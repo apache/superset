@@ -118,21 +118,50 @@ def process_html_links(html_content: str) -> str:
         return html_content
 
 
+# Characters that browsers remove from URLs during parsing per the WHATWG
+# URL spec (TAB, LF, CR). Both literal and percent-encoded forms must be
+# stripped before any structural check, otherwise a path like
+# ``/%09///host`` slips past a leading-``//`` guard because the percent-
+# encoded TAB only disappears after the browser parses the URL.
+_URL_STRIPPED_CONTROL_CHARS = re.compile(r"[\t\n\r]|%09|%0[ADad]")
+
+
+def normalize_redirect_url(url: str) -> str:
+    """
+    Return *url* in the form a browser will parse it, so the safety check and
+    the value that is ultimately emitted agree on a single string.
+
+    Browsers (per the WHATWG URL spec) drop the TAB/LF/CR characters that the
+    URL parser removes (plus their percent-encoded forms, which some browsers
+    also strip when following a ``Location`` header) and treat backslashes as
+    forward slashes in special schemes, while urllib does neither. Applying
+    both transformations up front means :func:`is_safe_redirect_url` inspects
+    the same string a caller should emit, rather than a stricter normalized
+    form diverging from a looser original.
+    """
+    stripped = _URL_STRIPPED_CONTROL_CHARS.sub("", url.strip())
+    return stripped.replace("\\", "/")
+
+
 def is_safe_redirect_url(url: str) -> bool:
     """
     Return True if *url* is an internal Superset URL (safe to redirect to
     without showing a warning).
+
+    The URL is first run through :func:`normalize_redirect_url`; callers that
+    act on a safe result must emit that same normalized form so the check and
+    the emission agree.
     """
     if not url or not url.strip():
         return False
 
-    stripped = url.strip()
+    normalized = normalize_redirect_url(url)
 
-    # Block protocol-relative URLs
-    if stripped.startswith("//") or stripped.startswith("\\\\"):
+    # Block protocol-relative URLs (any leading mix of slash and backslash)
+    if normalized.startswith("//"):
         return False
 
-    parsed = urlparse(stripped)
+    parsed = urlparse(normalized)
 
     # Relative paths are safe
     if not parsed.scheme and not parsed.netloc:

@@ -25,10 +25,12 @@ import {
   FeatureFlag,
   getLabelsColorMap,
   SupersetClient,
+  getErrorText,
   getClientErrorObject,
   getCategoricalSchemeRegistry,
   promiseTimeout,
   JsonObject,
+  DatasourceType,
 } from '@superset-ui/core';
 import {
   addChart,
@@ -54,22 +56,32 @@ import {
 } from 'src/components/MessageToasts/actions';
 import serializeActiveFilterValues from 'src/dashboard/util/serializeActiveFilterValues';
 import serializeFilterScopes from 'src/dashboard/util/serializeFilterScopes';
+import { shouldAutoRefreshSkipChart } from 'src/dashboard/util/charts/isChartLoading';
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CONFIRM_OVERWRITE_DASHBOARD_METADATA } from 'src/logger/LogUtils';
-import { isEqual } from 'lodash';
+import { isEqual } from 'lodash-es';
 import { navigateWithState, navigateTo } from 'src/utils/navigationUtils';
 import type { AnyAction } from 'redux';
 import type { ThunkDispatch } from 'redux-thunk';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import type { AgGridChartState } from '@superset-ui/core';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
+import { nanoid } from 'nanoid';
+// Written out rather than through `announceIfDeferred`: both save
+// handlers below settle editor state first, and the announce has to
+// come after that, so the order is worth keeping visible here.
+import {
+  announceDeferred,
+  read as readDeferredWrite,
+} from 'src/core/deferredWrites';
 import { UPDATE_COMPONENTS_PARENTS_LIST } from './dashboardLayout';
 import {
-  saveChartConfiguration,
   dashboardInfoChanged,
   SAVE_CHART_CONFIG_COMPLETE,
+  provenSemanticDatasets,
+  replaceDashboardSemanticDatasets,
 } from './dashboardInfo';
 import { fetchDatasourceMetadata, setDatasources } from './datasources';
 import { updateDirectPathToFilter } from './dashboardFilters';
@@ -160,27 +172,48 @@ export function toggleFaveStar(isStarred: boolean): ToggleFaveStarAction {
 }
 
 export function fetchFaveStar(id: number) {
-  return function fetchFaveStarThunk(dispatch: AppDispatch) {
+  return function fetchFaveStarThunk(
+    dispatch: AppDispatch,
+    getState: GetState,
+  ) {
     return SupersetClient.get({
       endpoint: `/api/v1/dashboard/favorite_status/?q=${rison.encode([id])}`,
     })
       .then(({ json }: { json: JsonObject }) => {
-        dispatch(toggleFaveStar(!!(json?.result as JsonObject[])?.[0]?.value));
+        // Only update state if this is still the current dashboard
+        // This prevents stale responses from affecting the UI after navigation
+        const currentId = getState().dashboardInfo?.id;
+        if (currentId === id) {
+          dispatch(
+            toggleFaveStar(!!(json?.result as JsonObject[])?.[0]?.value),
+          );
+        }
       })
-      .catch(() =>
-        dispatch(
-          addDangerToast(
-            t(
-              'There was an issue fetching the favorite status of this dashboard.',
+      .catch(error => {
+        // A 404 means the favorite status isn't available to this user (a
+        // non-editor viewing a draft dashboard, or a dashboard deleted after
+        // navigation); swallow it silently instead of alarming them.
+        if (error instanceof Response && error.status === 404) {
+          return;
+        }
+        // Only show the error if this is still the current dashboard (prevents
+        // toasts for dashboards the user already navigated away from).
+        const currentId = getState().dashboardInfo?.id;
+        if (currentId === id) {
+          dispatch(
+            addDangerToast(
+              t(
+                'There was an issue fetching the favorite status of this dashboard.',
+              ),
             ),
-          ),
-        ),
-      );
+          );
+        }
+      });
   };
 }
 
 export function saveFaveStar(id: number, isStarred: boolean) {
-  return function saveFaveStarThunk(dispatch: AppDispatch) {
+  return function saveFaveStarThunk(dispatch: AppDispatch, getState: GetState) {
     const endpoint = `/api/v1/dashboard/${id}/favorites/`;
     const apiCall = isStarred
       ? SupersetClient.delete({
@@ -190,13 +223,21 @@ export function saveFaveStar(id: number, isStarred: boolean) {
 
     return apiCall
       .then(() => {
-        dispatch(toggleFaveStar(!isStarred));
+        // Only update state if this is still the current dashboard
+        const currentId = getState().dashboardInfo?.id;
+        if (currentId === id) {
+          dispatch(toggleFaveStar(!isStarred));
+        }
       })
-      .catch(() =>
-        dispatch(
-          addDangerToast(t('There was an issue favoriting this dashboard.')),
-        ),
-      );
+      .catch(() => {
+        // Only show error if this is still the current dashboard
+        const currentId = getState().dashboardInfo?.id;
+        if (currentId === id) {
+          dispatch(
+            addDangerToast(t('There was an issue favoriting this dashboard.')),
+          );
+        }
+      });
   };
 }
 
@@ -214,8 +255,11 @@ export function togglePublished(isPublished: boolean): TogglePublishedAction {
 export function savePublished(
   id: number,
   isPublished: boolean,
-): (dispatch: AppDispatch) => Promise<void> {
-  return function savePublishedThunk(dispatch: AppDispatch): Promise<void> {
+): (dispatch: AppDispatch, getState: GetState) => Promise<void> {
+  return function savePublishedThunk(
+    dispatch: AppDispatch,
+    getState: GetState,
+  ): Promise<void> {
     return SupersetClient.put({
       endpoint: `/api/v1/dashboard/${id}`,
       headers: { 'Content-Type': 'application/json' },
@@ -223,22 +267,43 @@ export function savePublished(
         published: isPublished,
       }),
     })
-      .then(() => {
-        dispatch(
-          addSuccessToast(
-            isPublished
-              ? t('This dashboard is now published')
-              : t('This dashboard is now hidden'),
-          ),
-        );
-        dispatch(togglePublished(isPublished));
+      .then((response: JsonObject) => {
+        // Only update state if this is still the current dashboard
+        // This prevents stale responses from affecting the UI after navigation
+        const currentId = getState().dashboardInfo?.id;
+        if (currentId === id) {
+          // Held, so the dashboard is still as published as it was. Saying
+          // otherwise would be wrong twice: the sentence, and a toggle moved
+          // to a state the server did not accept.
+          const deferred = readDeferredWrite(response);
+          if (deferred) {
+            dispatch(addSuccessToast(deferred.message));
+            announceDeferred(deferred);
+            return;
+          }
+          dispatch(
+            addSuccessToast(
+              isPublished
+                ? t('This dashboard is now published')
+                : t('This dashboard is now hidden'),
+            ),
+          );
+          dispatch(togglePublished(isPublished));
+        }
       })
-      .catch(() => {
-        dispatch(
-          addDangerToast(
-            t('You do not have permissions to edit this dashboard.'),
-          ),
-        );
+      .catch(async (response: Response) => {
+        const { error } = await getClientErrorObject(response);
+        // Only show error if this is still the current dashboard
+        const currentId = getState().dashboardInfo?.id;
+        if (currentId === id) {
+          dispatch(
+            addDangerToast(
+              error && error !== 'Forbidden'
+                ? error
+                : t('You do not have permissions to edit this dashboard.'),
+            ),
+          );
+        }
       });
   };
 }
@@ -411,8 +476,8 @@ interface DashboardSaveData extends JsonObject {
   certification_details?: string;
   css?: string;
   dashboard_title?: string;
-  owners?: { id: number }[] | number[];
-  roles?: JsonObject[];
+  editors?: { id: number }[] | number[];
+  viewers?: { id: number }[] | number[];
   slug?: string | null;
   tags?: JsonObject[];
   metadata?: JsonObject;
@@ -450,9 +515,10 @@ export function saveDashboardRequest(
       certification_details,
       css,
       dashboard_title,
-      owners,
-      roles,
+      editors,
+      viewers,
       slug,
+      description,
       tags,
     } = data;
 
@@ -468,20 +534,26 @@ export function saveDashboardRequest(
     );
     const cleanedData: JsonObject = {
       ...data,
-      certified_by: certified_by || '',
-      certification_details:
-        certified_by && certification_details ? certification_details : '',
+      ...('positions' in data && { positions: layout }),
+      ...(certified_by !== undefined && {
+        certified_by,
+        certification_details: certified_by
+          ? (certification_details ?? '')
+          : '',
+      }),
       css: css || '',
       dashboard_title: dashboard_title || t('[ untitled dashboard ]'),
-      owners: ensureIsArray(owners as JsonObject[]).map((o: JsonObject) =>
+      editors: ensureIsArray(editors as JsonObject[]).map((o: JsonObject) =>
         hasId(o) ? o.id : o,
       ),
-      roles: !isFeatureEnabled(FeatureFlag.DashboardRbac)
-        ? undefined
-        : ensureIsArray(roles as JsonObject[]).map((r: JsonObject) =>
-            hasId(r) ? r.id : r,
-          ),
+      // omit when not provided so the backend leaves viewers untouched
+      ...(viewers != null && {
+        viewers: ensureIsArray(viewers as JsonObject[]).map((o: JsonObject) =>
+          hasId(o) ? o.id : o,
+        ),
+      }),
       slug: slug || null,
+      description: description || null,
       tags: !isFeatureEnabled(FeatureFlag.TaggingSystem)
         ? undefined
         : ensureIsArray((tags || []) as JsonObject[]).map((r: JsonObject) =>
@@ -489,6 +561,7 @@ export function saveDashboardRequest(
           ),
       metadata: {
         ...data.metadata,
+        ...(data.metadata?.positions && { positions: layout }),
         color_namespace: getColorNamespace(
           data.metadata?.color_namespace as string | undefined,
         ),
@@ -497,6 +570,7 @@ export function saveDashboardRequest(
           ? getColorSchemeDomain(colorScheme)
           : [],
         expanded_slices: data.metadata?.expanded_slices || {},
+        expand_all_slices: data.metadata?.expand_all_slices || false,
         label_colors: customLabelsColor,
         shared_label_colors: getFreshSharedLabels(sharedLabelsColor),
         map_label_colors: getFreshLabelsColorMapEntries(customLabelsColor),
@@ -524,32 +598,82 @@ export function saveDashboardRequest(
     };
 
     const onCopySuccess = (response: JsonObject): JsonObject => {
+      // Nothing was copied, so there is no new dashboard to go to. The
+      // optional chaining below keeps this from throwing, which is why it
+      // reads as a success: the redirect just builds `/dashboard/undefined/`.
+      const heldCopy = readDeferredWrite(response);
+      if (heldCopy) {
+        dispatch(saveDashboardFinished());
+        dispatch(addSuccessToast(heldCopy.message));
+        announceDeferred(heldCopy);
+        return response;
+      }
       const lastModifiedTime = (response.json as JsonObject).result
         ?.last_modified_time as number;
       if (lastModifiedTime) {
         dispatch(saveDashboardRequestSuccess(lastModifiedTime));
       }
-      const { chartConfiguration, globalChartConfiguration } =
-        handleChartConfiguration();
-      dispatch(
-        saveChartConfiguration({
-          chartConfiguration,
-          globalChartConfiguration,
-        }),
-      );
       dispatch(saveDashboardFinished());
-      navigateTo(
-        `/superset/dashboard/${(response.json as JsonObject).result?.id}/`,
-      );
+      navigateTo(`/dashboard/${(response.json as JsonObject).result?.id}/`);
       dispatch(addSuccessToast(t('This dashboard was saved successfully.')));
       return response;
     };
 
     const onUpdateSuccess = (response: JsonObject): JsonObject => {
+      // A write the server accepted without applying. The body carries no
+      // updated dashboard to sync local state from, and what viewers see is
+      // unchanged. `Response.ok` is true for a 202, so without this the
+      // success path below reads a `result` that is not there.
+      const deferred = readDeferredWrite(response);
+      if (deferred) {
+        dispatch(saveDashboardFinished());
+        // Held, not lost: whoever deferred the write has the work. Leaving
+        // the dashboard dirty invites a second save, which is a second held
+        // write for the same edit.
+        dispatch(setUnsavedChanges(false));
+        // The holder's own sentence. Only they know what happens next.
+        dispatch(addSuccessToast(deferred.message));
+        dispatch(setOverrideConfirm(undefined));
+        // Said last, once the state above is settled: a listener reads the
+        // store, so announcing mid-sequence publishes a half-applied state.
+        announceDeferred(deferred);
+        return response;
+      }
       const updatedDashboard = (response.json as JsonObject)
         .result as JsonObject;
       const lastModifiedTime = (response.json as JsonObject)
         .last_modified_time as number;
+      // A successful save can change the source schema. Until its response
+      // arrives, the previous snapshot cannot prove an axis is non-temporal.
+      const requestId = nanoid();
+      dispatch(replaceDashboardSemanticDatasets(id, null, requestId, true));
+      SupersetClient.get({
+        endpoint: `/api/v1/dashboard/${id}/datasets`,
+        headers: { 'Content-Type': 'application/json' },
+      })
+        .then(({ json }: { json: JsonObject }) => {
+          const datasources = json?.result;
+          dispatch(
+            replaceDashboardSemanticDatasets(
+              id,
+              provenSemanticDatasets(datasources),
+              requestId,
+            ),
+          );
+          if (Array.isArray(datasources) && datasources.length) {
+            dispatch(
+              setDatasources(
+                datasources as Parameters<typeof setDatasources>[0],
+              ),
+            );
+          }
+        })
+        .catch((error: Error) => {
+          // A settled failure has no proven columns, but must release queries
+          // waiting for this refresh. Keep the request-id guard for late replies.
+          dispatch(replaceDashboardSemanticDatasets(id, [], requestId));
+          logging.error('Error fetching dashboard datasets:', error);
+        });
       // syncing with the backend transformations of the metadata
       if (updatedDashboard.json_metadata) {
         const parsedMetadata: JsonObject = JSON.parse(
@@ -568,32 +692,18 @@ export function saveDashboardRequest(
             filterConfig: parsedMetadata.native_filter_configuration,
           });
         }
-
-        // fetch datasets to make sure they are up to date
-        SupersetClient.get({
-          endpoint: `/api/v1/dashboard/${id}/datasets`,
-          headers: { 'Content-Type': 'application/json' },
-        })
-          .then(({ json }: { json: JsonObject }) => {
-            const datasources = json?.result ?? [];
-            if ((datasources as JsonObject[]).length) {
-              dispatch(
-                setDatasources(
-                  datasources as Parameters<typeof setDatasources>[0],
-                ),
-              );
-            }
-          })
-          .catch((error: Error) => {
-            logging.error('Error fetching dashboard datasets:', error);
-          });
       }
       if (lastModifiedTime) {
         dispatch(saveDashboardRequestSuccess(lastModifiedTime));
       }
       dispatch(saveDashboardFinished());
-      // redirect to the new slug or id
-      navigateWithState(`/superset/dashboard/${slug || id}/`, {
+      // Redirect using the slug from the update response, not the raw
+      // submitted slug. The backend sanitizes reserved URL characters out of
+      // the slug (BaseDashboardSchema.post_load strips `[^\w\-]`), so the raw
+      // slug can differ from what was persisted and would build a malformed
+      // URL on first render. Fall back to the id when the response has no slug.
+      const updatedSlug = updatedDashboard.slug as string | null | undefined;
+      navigateWithState(`/dashboard/${updatedSlug || id}/`, {
         event: 'dashboard_properties_changed',
       });
 
@@ -603,18 +713,8 @@ export function saveDashboardRequest(
     };
 
     const onError = async (response: Response): Promise<void> => {
-      const { error, message } = await getClientErrorObject(response);
-      let errorText = t('Sorry, an unknown error occurred');
-
-      if (error) {
-        errorText = t(
-          'Sorry, there was an error saving this dashboard: %s',
-          error,
-        );
-      }
-      if (typeof message === 'string' && message === 'Forbidden') {
-        errorText = t('You do not have permission to edit this dashboard');
-      }
+      logging.error(response);
+      const errorText = await getErrorText(response, 'dashboard');
       dispatch(saveDashboardFinished());
       dispatch(addDangerToast(errorText));
     };
@@ -633,8 +733,11 @@ export function saveDashboardRequest(
               css: cleanedData.css,
               dashboard_title: cleanedData.dashboard_title,
               slug: cleanedData.slug,
-              owners: cleanedData.owners,
-              roles: cleanedData.roles,
+              description: cleanedData.description,
+              editors: cleanedData.editors,
+              ...(cleanedData.viewers != null && {
+                viewers: cleanedData.viewers,
+              }),
               tags: cleanedData.tags || [],
               theme_id: cleanedData.theme_id,
               json_metadata: safeStringify({
@@ -646,64 +749,64 @@ export function saveDashboardRequest(
               }),
             };
 
-      const updateDashboard = (): Promise<JsonObject | void> =>
-        SupersetClient.put({
-          endpoint: `/api/v1/dashboard/${id}`,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updatedDashboard),
-        })
-          .then(response => onUpdateSuccess(response))
-          .catch(response => onError(response));
-      return new Promise<void>((resolve, reject) => {
-        if (
-          !isFeatureEnabled(FeatureFlag.ConfirmDashboardDiff) ||
-          saveType === SAVE_TYPE_OVERWRITE_CONFIRMED
-        ) {
-          // skip overwrite precheck
-          resolve();
-          return;
+      const updateDashboard = async (): Promise<JsonObject | void> => {
+        try {
+          const response = await SupersetClient.put({
+            endpoint: `/api/v1/dashboard/${id}`,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(updatedDashboard),
+          });
+          return await onUpdateSuccess(response);
+        } catch (error) {
+          return onError(error as Response);
         }
+      };
 
-        // precheck for overwrite items
-        SupersetClient.get({
-          endpoint: `/api/v1/dashboard/${id}`,
-        }).then((response: JsonObject) => {
+      if (
+        !isFeatureEnabled(FeatureFlag.ConfirmDashboardDiff) ||
+        saveType === SAVE_TYPE_OVERWRITE_CONFIRMED
+      ) {
+        // skip overwrite precheck
+        return updateDashboard();
+      }
+
+      // precheck for overwrite items
+      return SupersetClient.get({
+        endpoint: `/api/v1/dashboard/${id}`,
+      })
+        .then((response: JsonObject) => {
           const dashboard = (response.json as JsonObject).result as JsonObject;
           const overwriteConfirmItems = getOverwriteItems(
             dashboard,
             updatedDashboard,
           );
-          if (overwriteConfirmItems.length > 0) {
-            dispatch(
-              setOverrideConfirm({
-                updatedAt: dashboard.changed_on as string,
-                updatedBy: dashboard.changed_by_name as string,
-                overwriteConfirmItems:
-                  overwriteConfirmItems as DashboardState['overwriteConfirmMetadata'] extends
-                    | { overwriteConfirmItems: infer I }
-                    | undefined
-                    ? I
-                    : never,
-                dashboardId: id,
-                data: updatedDashboard,
-              }),
-            );
-            return reject(overwriteConfirmItems);
+          if (overwriteConfirmItems.length === 0) {
+            return updateDashboard();
           }
-          return resolve();
-        });
-      })
-        .then(updateDashboard)
-        .catch((overwriteConfirmItems: JsonObject[]) => {
-          const errorText = t('Please confirm the overwrite values.');
+          dispatch(
+            setOverrideConfirm({
+              updatedAt: dashboard.changed_on as string,
+              updatedBy: dashboard.changed_by_name as string,
+              overwriteConfirmItems:
+                overwriteConfirmItems as DashboardState['overwriteConfirmMetadata'] extends
+                  | { overwriteConfirmItems: infer I }
+                  | undefined
+                  ? I
+                  : never,
+              dashboardId: id,
+              data: updatedDashboard,
+            }),
+          );
           dispatch(
             logEvent(LOG_ACTIONS_CONFIRM_OVERWRITE_DASHBOARD_METADATA, {
               dashboard_id: id,
               items: overwriteConfirmItems,
             }),
           );
-          dispatch(addDangerToast(errorText));
-        });
+          dispatch(addDangerToast(t('Please confirm the overwrite values.')));
+          return undefined;
+        })
+        .catch(onError);
     }
     // changing the data as the endpoint requires
     if (
@@ -715,6 +818,15 @@ export function saveDashboardRequest(
     (cleanedData.metadata as JsonObject).default_filters =
       safeStringify(serializedFilters);
     (cleanedData.metadata as JsonObject).filter_scopes = serializedFilterScopes;
+    // Send the cross-filter configuration with the copy itself. Saving it
+    // after the copy would write to the source dashboard, since that is
+    // still the one held in dashboardInfo, and bump its changed_on/changed_by.
+    const { chartConfiguration, globalChartConfiguration } =
+      handleChartConfiguration();
+    (cleanedData.metadata as JsonObject).chart_configuration =
+      chartConfiguration;
+    (cleanedData.metadata as JsonObject).global_chart_configuration =
+      globalChartConfiguration;
     const copyPayload = {
       dashboard_title: cleanedData.dashboard_title,
       css: cleanedData.css,
@@ -740,14 +852,24 @@ export function fetchCharts(
   force = false,
   interval = 0,
   dashboardId?: number,
+  onSkipLoadingChart?: (chartId: number) => void,
 ): (dispatch: AppDispatch, getState: GetState) => Promise<void> {
   return (dispatch: AppDispatch, getState: GetState) => {
+    const refresh = (chartKey: number): Promise<unknown> => {
+      if (
+        onSkipLoadingChart &&
+        shouldAutoRefreshSkipChart(getState(), chartKey)
+      ) {
+        onSkipLoadingChart(chartKey);
+        return Promise.resolve();
+      }
+      return Promise.resolve(
+        dispatch(refreshChart(chartKey, force, dashboardId)),
+      );
+    };
+
     if (!interval) {
-      return Promise.all(
-        chartList.map(chartKey =>
-          Promise.resolve(dispatch(refreshChart(chartKey, force, dashboardId))),
-        ),
-      ).then(() => undefined);
+      return Promise.all(chartList.map(refresh)).then(() => undefined);
     }
 
     const { metadata } = getState().dashboardInfo;
@@ -776,9 +898,7 @@ export function fetchCharts(
         (chartKey: number, i: number) =>
           new Promise<void>((resolve, reject) => {
             setTimeout(() => {
-              Promise.resolve(
-                dispatch(refreshChart(chartKey, force, dashboardId)),
-              )
+              refresh(chartKey)
                 .then(() => resolve())
                 .catch(reject);
             }, delay * i);
@@ -794,17 +914,21 @@ const refreshCharts = (
   interval: number,
   dashboardId: number | undefined,
   dispatch: AppDispatch,
+  onSkipLoadingChart?: (chartId: number) => void,
 ): Promise<void> =>
-  dispatch(fetchCharts(chartList, force, interval, dashboardId));
+  dispatch(
+    fetchCharts(chartList, force, interval, dashboardId, onSkipLoadingChart),
+  );
 
 export const ON_FILTERS_REFRESH = 'ON_FILTERS_REFRESH';
 
 interface OnFiltersRefreshAction {
   type: typeof ON_FILTERS_REFRESH;
+  force: boolean;
 }
 
-export function onFiltersRefresh(): OnFiltersRefreshAction {
-  return { type: ON_FILTERS_REFRESH };
+export function onFiltersRefresh(force = true): OnFiltersRefreshAction {
+  return { type: ON_FILTERS_REFRESH, force };
 }
 
 export const ON_FILTERS_REFRESH_SUCCESS = 'ON_FILTERS_REFRESH_SUCCESS';
@@ -836,6 +960,7 @@ export function onRefresh(
   dashboardId?: number,
   skipFiltersRefresh = false,
   isLazyLoad = false,
+  onSkipLoadingChart?: (chartId: number) => void,
 ): (dispatch: AppDispatch) => Promise<void> {
   return (dispatch: AppDispatch) => {
     // Only dispatch ON_REFRESH for dashboard-level refreshes
@@ -850,10 +975,11 @@ export function onRefresh(
       interval,
       dashboardId,
       dispatch,
+      onSkipLoadingChart,
     ).then(() => {
       dispatch(onRefreshSuccess());
       if (!skipFiltersRefresh && !isLazyLoad) {
-        dispatch(onFiltersRefresh());
+        dispatch(onFiltersRefresh(force));
       }
     });
   };
@@ -900,7 +1026,16 @@ export function addSliceToDashboard(
 
     return Promise.all([
       dispatch(addChart(newChart, id)),
-      dispatch(fetchDatasourceMetadata(form_data.datasource as string)),
+      dispatch(
+        fetchDatasourceMetadata(
+          form_data.datasource as string,
+          (form_data.datasource as string).endsWith(
+            `__${DatasourceType.SemanticView}`,
+          )
+            ? getState().dashboardInfo.id
+            : undefined,
+        ),
+      ),
     ]).then(() => {
       dispatch(addSlice(selectedSlice as Slice));
     });
@@ -1239,14 +1374,17 @@ export const persistDashboardLabelsColor =
   () =>
   async (dispatch: AppDispatch, getState: GetState): Promise<void> => {
     const {
-      dashboardInfo: { id, metadata },
+      dashboardInfo: { id, metadata, dash_edit_perm: canEdit },
       dashboardState: { labelsColorMapMustSync, sharedLabelsColorsMustSync },
     } = getState();
 
     if (labelsColorMapMustSync || sharedLabelsColorsMustSync) {
       dispatch(setDashboardLabelsColorMapSynced());
       dispatch(setDashboardSharedLabelsColorsSynced());
-      storeDashboardColorConfig(id, metadata);
+      // the backend refuses color updates from users who cannot edit
+      if (canEdit) {
+        storeDashboardColorConfig(id, metadata);
+      }
     }
   };
 
@@ -1350,35 +1488,51 @@ export const applyDashboardLabelsColorOnLoad =
  * Ensure that the stored color map matches fresh map.
  *
  * @param metadata - the dashboard metadata
+ * @param forceFresh - when true (all charts have rendered and no filter is
+ * applied) the stored map is replaced by the fresh one, dropping labels no
+ * chart renders anymore
  * @returns void
  */
 export const ensureSyncedLabelsColorMap =
-  (metadata: JsonObject) =>
+  (metadata: JsonObject, forceFresh = false) =>
   (dispatch: AppDispatch, getState: GetState): void => {
     const syncLabelsColorMap = (): void => {
       const {
+        dashboardInfo,
         dashboardState: { labelsColorMapMustSync },
       } = getState();
-      const customLabelsColor = (metadata.label_colors || {}) as Record<
+      // the metadata may have changed during the delay (e.g. a new color scheme)
+      const currentMetadata: JsonObject = dashboardInfo?.metadata ?? metadata;
+      const customLabelsColor = (currentMetadata.label_colors || {}) as Record<
         string,
         string
       >;
       const fullLabelsColors = getDynamicLabelsColors(
-        (metadata.map_label_colors || {}) as Record<string, string>,
+        (currentMetadata.map_label_colors || {}) as Record<string, string>,
         customLabelsColor,
       );
       const freshColorMapEntries =
         getFreshLabelsColorMapEntries(customLabelsColor);
-      const isMapSynced = isLabelsColorMapSynced(
-        fullLabelsColors,
-        freshColorMapEntries,
-        customLabelsColor,
-      );
+      const hasStaleLabels =
+        forceFresh &&
+        Object.keys(fullLabelsColors).some(
+          label => !Object.hasOwn(freshColorMapEntries, label),
+        );
+      const isMapSynced =
+        !hasStaleLabels &&
+        isLabelsColorMapSynced(
+          fullLabelsColors,
+          freshColorMapEntries,
+          customLabelsColor,
+        );
 
       if (!isMapSynced) {
         dispatch(
           setDashboardMetadata({
-            map_label_colors: freshColorMapEntries,
+            map_label_colors: forceFresh
+              ? freshColorMapEntries
+              : // keep stored labels of charts that have not rendered yet (e.g. other tabs)
+                { ...fullLabelsColors, ...freshColorMapEntries },
           }),
         );
       }

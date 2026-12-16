@@ -35,10 +35,11 @@ import { chart } from 'src/components/Chart/chartReducer';
 import componentTypes from 'src/dashboard/util/componentTypes';
 import Database from 'src/types/Database';
 import { UrlParamEntries } from 'src/utils/urlUtils';
+import { AsyncModeOverride } from 'src/utils/asyncMode';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
-import Owner from 'src/types/Owner';
-import Role from 'src/types/Role';
+import User from 'src/types/User';
+import Subject from 'src/types/Subject';
 import { TagType } from 'src/components/Tag/TagType';
 import { ChartState } from '../explore/types';
 import { AutoRefreshStatus } from './types/autoRefresh';
@@ -121,8 +122,10 @@ export type DashboardState = {
   fullSizeChartId: number | null;
   isRefreshing: boolean;
   isFiltersRefreshing: boolean;
+  isFiltersRefreshForced?: boolean;
   hasUnsavedChanges: boolean;
   dashboardIsSaving: boolean;
+  lastModifiedTime?: number;
   colorScheme: string;
   sliceIds: number[];
   directPathLastUpdated: number;
@@ -160,8 +163,16 @@ export type DashboardState = {
   inactiveTabs?: string[];
   datasetsStatus?: ResourceStatus;
   expandedSlices?: Record<number, boolean>;
+  expandAllSlices?: boolean;
   refreshFrequency: number;
   shouldPersistRefreshFrequency?: boolean;
+  // Display-only localized dashboard title (read-only; canonical title is in
+  // the header layout meta). Mirrors the canonical title when translation is
+  // off or no translation exists, so it is never a signal that one was found.
+  localizedTitle?: string | null;
+  // The canonical title `localizedTitle` was resolved for; the translation is
+  // only displayed while the live title still matches it.
+  localizedTitleFor?: string | null;
   colorNamespace?: string;
   isStarred?: boolean;
   lastRefreshTime?: number;
@@ -169,6 +180,7 @@ export type DashboardState = {
 };
 export type DashboardInfo = {
   id: number;
+  uuid?: string;
   common: {
     conf: JsonObject;
   };
@@ -192,19 +204,36 @@ export type DashboardInfo = {
     )[];
     timed_refresh_immune_slices?: number[];
     refresh_frequency?: number;
+    show_chart_timestamps?: boolean;
     positions?: JsonObject;
     filter_scopes?: JsonObject;
+    async_mode?: AsyncModeOverride;
+    custom_time_presets?: string[];
   };
   crossFiltersEnabled: boolean;
   filterBarOrientation: FilterBarOrientation;
   created_on_delta_humanized: string;
   changed_on_delta_humanized: string;
-  changed_by?: Owner;
-  created_by?: Owner;
-  owners: Owner[];
+  changed_by?: User;
+  created_by?: User;
+  editors: Subject[];
+  viewers?: Subject[];
   chartCustomizationData?: { [itemId: string]: ColumnOption[] };
   chartCustomizationLoading?: { [itemId: string]: boolean };
   pendingChartCustomizations?: Record<string, ChartCustomization>;
+  semanticDatasets?: {
+    dashboardId: number;
+    datasets: Pick<Datasource, 'uid' | 'type' | 'columns'>[];
+  } | null;
+  semanticDatasetsRequestId?: string;
+  semanticDatasetRequests?: Record<string, string>;
+  semanticDatasetOverrides?: Record<
+    string,
+    Pick<Datasource, 'uid' | 'type' | 'columns'> | null
+  >;
+  semanticDatasetsGeneration?: number;
+  semanticDatasetsSaveGeneration?: number;
+  semanticDatasetMutationGenerations?: Record<string, number>;
   theme?: {
     id: number;
     theme_name: string;
@@ -212,10 +241,10 @@ export type DashboardInfo = {
   } | null;
   css?: string;
   slug?: string;
+  description?: string | null;
   last_modified_time: number;
   certified_by?: string;
   certification_details?: string;
-  roles?: Role[];
   tags?: TagType[];
   is_managed_externally?: boolean;
   dash_share_perm?: boolean;
@@ -227,9 +256,17 @@ export type ChartsState = { [key: string]: Chart };
 
 export type Datasource = Dataset & {
   uid: string;
+  chart_display_labels?: Record<string, Record<string, string>>;
   column_types: GenericDataType[];
   table_name: string;
   database?: Database;
+  // Populated by the dashboard datasets API alongside ``type``; declared here
+  // so callers can rely on structural typing instead of casting.
+  datasource_type?: DatasourceType;
+  /** False when the datasource can't return row samples (e.g. semantic views). */
+  supports_samples?: boolean;
+  /** False when the datasource can't answer drill-to-detail requests. */
+  supports_drill_to_detail?: boolean;
 };
 export type DatasourcesState = {
   [key: string]: Datasource;
@@ -339,6 +376,7 @@ export type EmbeddedDashboard = {
 export type Slice = {
   slice_id: number;
   slice_name: string;
+  localized_name?: string | null;
   description: string;
   description_markdown: string;
   form_data: any;
@@ -352,7 +390,7 @@ export type Slice = {
   datasource_type: DatasourceType;
   datasource_url: string;
   datasource_name: string;
-  owners: { id: number }[];
+  editors: { id: number }[];
   created_by: { id: number };
 };
 
@@ -365,6 +403,9 @@ export interface SliceEntitiesState {
 
 export enum MenuKeys {
   DownloadAsImage = 'download_as_image',
+  DownloadAsPngTransparent = 'download_as_png_transparent',
+  DownloadAsPngSolid = 'download_as_png_solid',
+  DownloadAsPdf = 'download_as_pdf',
   ExploreChart = 'explore_chart',
   ExportCsv = 'export_csv',
   ExportPivotCsv = 'export_pivot_csv',
@@ -381,6 +422,7 @@ export enum MenuKeys {
   Share = 'share',
   ShareByEmail = 'share_by_email',
   CopyLink = 'copy_link',
+  CopyTabLink = 'copy_tab_link',
   Download = 'download',
   SaveModal = 'save_modal',
   RefreshDashboard = 'refresh_dashboard',
@@ -393,4 +435,5 @@ export enum MenuKeys {
   ManageEmailReports = 'manage_email_reports',
   ExportPivotXlsx = 'export_pivot_xlsx',
   EmbedCode = 'embed_code',
+  VersionHistory = 'version_history',
 }

@@ -20,6 +20,7 @@ import { PickingInfo, Viewport } from '@deck.gl/core';
 import {
   ContextMenuFilters,
   FilterState,
+  QueryFormColumn,
   QueryObjectFilterClause,
   SqlaFormData,
 } from '@superset-ui/core';
@@ -54,6 +55,8 @@ export interface LayerFormData extends SqlaFormData {
   spatial?: SpatialData;
   line_column?: string;
   geojson?: string;
+  cross_filter_column?: string | null;
+  h3_index?: QueryFormColumn | QueryFormColumn[];
 }
 
 export interface FilterResult {
@@ -408,10 +411,47 @@ const getLineColumnFilters = ({
   data: PickingInfo;
 }): FilterResult => {
   const path = (data?.object?.path || data.object?.polygon) as string;
-  const val = JSON.stringify(path);
 
   if (!formData.line_column) throw new Error('Line column is required');
   if (!path) throw new Error('Position of picked data is required');
+
+  // Preferred path: emit on a dimension column the user selected. The value
+  // lands directly on the picked feature (groupby/excluded keys are spread
+  // by addPropertiesToFeature).
+  if (formData.cross_filter_column) {
+    const col = formData.cross_filter_column;
+    const obj = data.object ?? {};
+    const dimensionVal = obj[col] as
+      | string
+      | number
+      | boolean
+      | null
+      | undefined;
+
+    if (dimensionVal == null) {
+      throw new Error(
+        `Cross-filter column "${col}" not present on picked feature. ` +
+          `Re-save the chart to refresh its query.`,
+      );
+    }
+
+    return {
+      values: [dimensionVal],
+      filters: [
+        {
+          col,
+          op: '==',
+          val: dimensionVal,
+        },
+      ],
+    };
+  }
+
+  // No cross_filter_column configured: emit a filter on the geometry column.
+  // This is preserved for backwards compatibility, but typically does not
+  // match anything stored as a full GeoJSON Feature; users should set
+  // cross_filter_column instead.
+  const val = JSON.stringify(path);
 
   return {
     values: [val],
@@ -436,6 +476,40 @@ const getGeojsonFilters = ({
   formData: LayerFormData;
   data: PickingInfo;
 }): FilterResult => {
+  // Preferred path: emit on a property of the picked GeoJSON Feature.
+  if (formData.cross_filter_column) {
+    const col = formData.cross_filter_column;
+    const properties = (data.object?.properties ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const dimensionVal = properties[col] as
+      | string
+      | number
+      | boolean
+      | null
+      | undefined;
+
+    if (dimensionVal == null) {
+      throw new Error(
+        `Cross-filter column "${col}" not present on picked feature properties`,
+      );
+    }
+
+    return {
+      values: [dimensionVal],
+      filters: [
+        {
+          col,
+          op: '==',
+          val: dimensionVal,
+        },
+      ],
+    };
+  }
+
+  // No cross_filter_column configured: substring match against the stored
+  // geojson string. Preserved for backwards compatibility.
   const geometry = data.object?.geometry?.coordinates;
 
   if (!geometry) throw new Error('Position of picked data is required');
@@ -453,6 +527,35 @@ const getGeojsonFilters = ({
         },
         op: 'LIKE',
         val,
+      },
+    ],
+  };
+};
+
+const getH3Filters = ({
+  formData,
+  data,
+}: {
+  formData: LayerFormData;
+  data: PickingInfo;
+}): FilterResult => {
+  const col = Array.isArray(formData.h3_index)
+    ? formData.h3_index[0]
+    : formData.h3_index;
+
+  if (!col) return { values: [], filters: [] };
+
+  const hexagon = data.object?.hexagon;
+
+  if (!hexagon) throw new Error('Position of picked data is required');
+
+  return {
+    values: [hexagon],
+    filters: [
+      {
+        col,
+        op: '==',
+        val: hexagon,
       },
     ],
   };
@@ -482,6 +585,9 @@ export const getCrossFilterDataMask = ({
     ({ values, filters, customColumnLabel } = result);
   } else if (formData.geojson) {
     const result = getGeojsonFilters({ formData, data });
+    ({ values, filters, customColumnLabel } = result);
+  } else if (formData.h3_index) {
+    const result = getH3Filters({ formData, data });
     ({ values, filters, customColumnLabel } = result);
   } else {
     throw new Error('No valid spatial configuration found in form data');

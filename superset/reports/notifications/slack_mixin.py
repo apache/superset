@@ -15,24 +15,60 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from typing import Any
+
 import pandas as pd
 from flask_babel import gettext as __
 
+from superset.reports.models import ReportRecipients
 from superset.reports.notifications.base import NotificationContent
+from superset.reports.notifications.exceptions import NotificationParamException
+from superset.utils import json
+from superset.utils.number_format import raw_string
+from superset.utils.slack import (
+    NO_SLACK_RECIPIENTS_MESSAGE,
+    parse_slack_recipient_targets,
+)
 
 # Slack only allows Markdown messages up to 4k chars
 MAXIMUM_MESSAGE_SIZE = 4000
 
 
+def _column_alignment(cells: tuple[Any, ...]) -> str:
+    """Right-align a column when all its non-empty cells are numbers."""
+    try:
+        for cell in cells:
+            if cell != "":
+                float(str(cell).replace(",", ""))
+    except ValueError:
+        return "left"
+    return "right"
+
+
 # pylint: disable=too-few-public-methods
 class SlackMixin:
+    _recipient: ReportRecipients
+
+    def _get_channels(self) -> list[str]:
+        """Return normalized Slack targets without duplicates."""
+        try:
+            recipient_str = json.loads(self._recipient.recipient_config_json)["target"]
+        except (KeyError, TypeError, ValueError) as ex:
+            raise NotificationParamException(NO_SLACK_RECIPIENTS_MESSAGE) from ex
+
+        if not isinstance(recipient_str, str):
+            raise NotificationParamException(NO_SLACK_RECIPIENTS_MESSAGE)
+
+        return parse_slack_recipient_targets(recipient_str)
+
     def _message_template(
         self,
         content: NotificationContent,
         table: str = "",
     ) -> str:
-        return __(
-            """*%(name)s*
+        if content.include_cta:
+            return __(
+                """*%(name)s*
 
 %(description)s
 
@@ -40,14 +76,64 @@ class SlackMixin:
 
 %(table)s
 """,
+                name=content.name,
+                description=content.description or "",
+                url=content.url,
+                table=table,
+            )
+        return __(
+            """*%(name)s*
+
+%(description)s
+
+%(table)s
+""",
             name=content.name,
             description=content.description or "",
-            url=content.url,
             table=table,
         )
 
     @staticmethod
-    def _error_template(name: str, description: str, text: str) -> str:
+    def _error_template(
+        name: str,
+        description: str,
+        text: str,
+        retry_attempt: int | None = None,
+        retry_max_attempts: int | None = None,
+    ) -> str:
+        if retry_attempt is not None:
+            retries_remaining = (retry_max_attempts or 0) - retry_attempt
+            return __(
+                """*Report Retry [%(attempt)s of %(max)s]: %(name)s*
+
+%(description)s
+
+Retry attempt: %(attempt)s of %(max)s  |  Retries remaining: %(remaining)s
+
+Error: %(text)s
+""",
+                name=name,
+                description=description,
+                attempt=retry_attempt,
+                max=retry_max_attempts,
+                remaining=retries_remaining,
+                text=__("Contact the report owner for error details."),
+            )
+        if retry_max_attempts is not None:
+            return __(
+                """*Report Failed - All Retries Exhausted: %(name)s*
+
+%(description)s
+
+The report failed after %(max)s retry attempts.
+
+Error: %(text)s
+""",
+                name=name,
+                description=description,
+                max=retry_max_attempts,
+                text=__("Contact the report owner for error details."),
+            )
         return __(
             """*%(name)s*
 
@@ -57,20 +143,24 @@ class SlackMixin:
     """,
             name=name,
             description=description,
-            text=text,
+            text=__("Contact the report owner for error details."),
         )
 
     def _get_body(self, content: NotificationContent) -> str:
         if content.text:
             return self._error_template(
-                content.name, content.description or "", content.text
+                content.name,
+                content.description or "",
+                content.text,
+                retry_attempt=content.retry_attempt,
+                retry_max_attempts=content.retry_max_attempts,
             )
 
         if content.embedded_data is None:
             return self._message_template(content=content)
 
-        # Embed data in the message
-        df = content.embedded_data
+        # Embed data in the message (copy so we do not mutate shared embedded_data)
+        df = content.embedded_data.copy()
 
         # Flatten columns/index so they show up nicely in the table
         df.columns = [
@@ -90,25 +180,27 @@ class SlackMixin:
             for index in df.index
         ]
 
+        # Blank out nulls and drop the ".0" that Python adds to whole floats
+        df = (
+            df.astype(object)
+            .fillna("")
+            .map(lambda cell: raw_string(cell) if isinstance(cell, float) else cell)
+        )
+
         # Slack Markdown only works on messages shorter than 4k chars, so we might
         # need to truncate the data
+        truncated_row = pd.DataFrame(
+            [["..."] * len(df.columns)], columns=df.columns, index=["..."]
+        )
         for i in range(len(df) - 1):
-            truncated_df = df[: i + 1].fillna("")
-            truncated_row = pd.Series({k: "..." for k in df.columns})
-            truncated_df = pd.concat(
-                [truncated_df, truncated_row.to_frame().T], ignore_index=True
-            )
-            tabulated = df.to_markdown()
+            truncated_df = pd.concat([df[: i + 1], truncated_row])
+            tabulated = truncated_df.to_markdown()
             table = f"```\n{tabulated}\n```\n\n(table was truncated)"
             message = self._message_template(table=table, content=content)
             if len(message) > MAXIMUM_MESSAGE_SIZE:
                 # Decrement i and build a message that is under the limit
-                truncated_df = df[:i].fillna("")
-                truncated_row = pd.Series({k: "..." for k in df.columns})
-                truncated_df = pd.concat(
-                    [truncated_df, truncated_row.to_frame().T], ignore_index=True
-                )
-                tabulated = df.to_markdown()
+                truncated_df = pd.concat([df[:i], truncated_row])
+                tabulated = truncated_df.to_markdown()
                 table = (
                     f"```\n{tabulated}\n```\n\n(table was truncated)"
                     if len(truncated_df) > 0
@@ -118,7 +210,13 @@ class SlackMixin:
 
         # Send full data
         else:
-            tabulated = df.to_markdown()
+            # tabulate would parse the cells as numbers and rewrite them, e.g.
+            # "1,234,567.80" as "1.23457e+06"
+            columns = zip(*df.itertuples(name=None), strict=True)
+            tabulated = df.to_markdown(
+                disable_numparse=True,
+                colalign=[_column_alignment(cells) for cells in columns],
+            )
             table = f"```\n{tabulated}\n```"
 
         return self._message_template(table=table, content=content)

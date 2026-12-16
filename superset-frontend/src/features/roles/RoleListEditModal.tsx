@@ -30,9 +30,11 @@ import {
 import {
   BaseModalProps,
   RoleForm,
+  RolePermissions,
   SelectOption,
 } from 'src/features/roles/types';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
+import { SupersetClient } from '@superset-ui/core';
 import { fetchPaginatedData } from 'src/utils/fetchOptions';
 import { type UserObject } from 'src/pages/UsersList/types';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
@@ -48,7 +50,9 @@ import {
   updateRolePermissions,
   updateRoleUsers,
   formatPermissionLabel,
+  sortPermissionOptions,
 } from './utils';
+import { toUserSelectOption } from 'src/features/groups/utils';
 
 export interface RoleListEditModalProps extends BaseModalProps {
   role: RoleObject;
@@ -119,21 +123,39 @@ function RoleListEditModal({
   const [loadingRoleUsers, setLoadingRoleUsers] = useState(true);
   const [loadingRolePermissions, setLoadingRolePermissions] = useState(true);
   const [loadingRoleGroups, setLoadingRoleGroups] = useState(true);
+  const [usersHydrated, setUsersHydrated] = useState(false);
   const formRef = useRef<FormInstance | null>(null);
   const permissionFetchSucceeded = useRef(false);
   const groupFetchSucceeded = useRef(false);
 
   useEffect(() => {
+    let cancelled = false;
     const filters = [{ col: 'roles', opr: 'rel_m_m', value: id }];
 
     fetchPaginatedData({
       endpoint: `/api/v1/security/users/`,
       pageSize: 100,
-      setData: setRoleUsers,
+      setData: (users: UserObject[]) => {
+        if (cancelled) return;
+        setUsersHydrated(true);
+        const seen = new Set<number>();
+        setRoleUsers(
+          users.filter(u => {
+            if (seen.has(u.id)) return false;
+            seen.add(u.id);
+            return true;
+          }),
+        );
+      },
       filters,
-      setLoadingState: (loading: boolean) => setLoadingRoleUsers(loading),
+      orderBy: { column: 'id', direction: 'asc' },
+      setLoadingState: () => {
+        if (!cancelled) setLoadingRoleUsers(false);
+      },
       loadingKey: 'roleUsers',
-      addDangerToast,
+      addDangerToast: message => {
+        if (!cancelled) addDangerToast(message);
+      },
       errorMessage: t('There was an error loading users.'),
       mapResult: (user: UserObject) => ({
         id: user.id,
@@ -143,6 +165,9 @@ function RoleListEditModal({
         email: user.email,
       }),
     });
+    return () => {
+      cancelled = true;
+    };
   }, [addDangerToast, id]);
 
   useEffect(() => {
@@ -152,34 +177,38 @@ function RoleListEditModal({
       return;
     }
 
+    let cancelled = false;
     setLoadingRolePermissions(true);
     permissionFetchSucceeded.current = false;
-    const filters = [{ col: 'id', opr: 'in', value: stablePermissionIds }];
 
-    fetchPaginatedData({
-      endpoint: `/api/v1/security/permissions-resources/`,
-      pageSize: 100,
-      setData: (data: SelectOption[]) => {
+    SupersetClient.get({
+      endpoint: `/api/v1/security/roles/${id}/permissions/`,
+    })
+      .then(response => {
+        if (cancelled) return;
         permissionFetchSucceeded.current = true;
-        setRolePermissions(data);
-      },
-      filters,
-      setLoadingState: (loading: boolean) => setLoadingRolePermissions(loading),
-      loadingKey: 'rolePermissions',
-      addDangerToast,
-      errorMessage: t('There was an error loading permissions.'),
-      mapResult: (permission: {
-        id: number;
-        permission: { name: string };
-        view_menu: { name: string };
-      }) => ({
-        value: permission.id,
-        label: formatPermissionLabel(
-          permission.permission.name,
-          permission.view_menu.name,
-        ),
-      }),
-    });
+        const result: RolePermissions[] = response.json.result ?? [];
+        setRolePermissions(
+          result.map(p => ({
+            value: p.id,
+            label: formatPermissionLabel(p.permission_name, p.view_menu_name),
+          })),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) {
+          addDangerToast(t('There was an error loading permissions.'));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingRolePermissions(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [addDangerToast, id, stablePermissionIds]);
 
   useEffect(() => {
@@ -189,6 +218,7 @@ function RoleListEditModal({
       return;
     }
 
+    let cancelled = false;
     setLoadingRoleGroups(true);
     groupFetchSucceeded.current = false;
     const filters = [{ col: 'id', opr: 'in', value: stableGroupIds }];
@@ -197,28 +227,32 @@ function RoleListEditModal({
       endpoint: `/api/v1/security/groups/`,
       pageSize: 100,
       setData: (data: SelectOption[]) => {
+        if (cancelled) return;
         groupFetchSucceeded.current = true;
         setRoleGroups(data);
       },
       filters,
-      setLoadingState: (loading: boolean) => setLoadingRoleGroups(loading),
+      setLoadingState: () => {
+        if (!cancelled) setLoadingRoleGroups(false);
+      },
       loadingKey: 'roleGroups',
-      addDangerToast,
+      addDangerToast: message => {
+        if (!cancelled) addDangerToast(message);
+      },
       errorMessage: t('There was an error loading groups.'),
       mapResult: (group: { id: number; name: string }) => ({
         value: group.id,
         label: group.name,
       }),
     });
+    return () => {
+      cancelled = true;
+    };
   }, [addDangerToast, stableGroupIds, id]);
 
   useEffect(() => {
     if (!loadingRoleUsers && formRef.current) {
-      const userOptions = roleUsers.map(user => ({
-        value: user.id,
-        label: user.username,
-      }));
-
+      const userOptions = roleUsers.map(toUserSelectOption);
       formRef.current.setFieldsValue({
         roleUsers: userOptions,
       });
@@ -233,10 +267,13 @@ function RoleListEditModal({
     ) {
       const fetchedIds = new Set(rolePermissions.map(p => p.value));
       const missingIds = stablePermissionIds.filter(id => !fetchedIds.has(id));
-      const allPermissions = [
+      // The API returns permissions in database order; sort them, together
+      // with any unresolved ID placeholders, so the selected tags read in a
+      // predictable, natural order.
+      const allPermissions = sortPermissionOptions([
         ...rolePermissions,
         ...missingIds.map(id => ({ value: id, label: String(id) })),
-      ];
+      ]);
       if (missingIds.length > 0 && permissionFetchSucceeded.current) {
         addDangerToast(
           t('Some permissions could not be resolved and are shown as IDs.'),
@@ -277,17 +314,24 @@ function RoleListEditModal({
       typeof option === 'number' ? option : option.value,
     ) || [];
 
+  const hydrationPending =
+    loadingRoleUsers || loadingRolePermissions || loadingRoleGroups;
+  const saveDisabled = hydrationPending || !usersHydrated;
+
   const handleFormSubmit = async (values: RoleForm) => {
+    if (saveDisabled) throw new Error('Role is not ready to save');
     try {
-      const userIds = values.roleUsers?.map(user => user.value) || [];
       const permissionIds = mapSelectedIds(values.rolePermissions);
+      const userIds = mapSelectedIds(values.roleUsers);
       const groupIds = mapSelectedIds(values.roleGroups);
-      await Promise.all([
+      const results = await Promise.allSettled([
         updateRoleName(id, values.roleName),
         updateRolePermissions(id, permissionIds),
         updateRoleUsers(id, userIds),
         updateRoleGroups(id, groupIds),
       ]);
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure?.status === 'rejected') throw failure.reason;
       addSuccessToast(t('The role has been updated successfully.'));
     } catch (err) {
       addDangerToast(
@@ -303,11 +347,7 @@ function RoleListEditModal({
       value: permissionId,
       label: String(permissionId),
     })),
-    roleUsers:
-      roleUsers?.map(user => ({
-        value: user.id,
-        label: user.username,
-      })) || [],
+    roleUsers: roleUsers?.map(toUserSelectOption) || [],
     roleGroups: group_ids.map(groupId => ({
       value: groupId,
       label: String(groupId),
@@ -326,6 +366,7 @@ function RoleListEditModal({
         />
       }
       onSave={onSave}
+      disablePrimaryButton={saveDisabled}
       formSubmitHandler={handleFormSubmit}
       initialValues={initialValues}
       requiredFields={['roleName']}
@@ -349,14 +390,17 @@ function RoleListEditModal({
                   <PermissionsField
                     addDangerToast={addDangerToast}
                     loading={loadingRolePermissions}
+                    disabled={loadingRolePermissions}
                   />
                   <UsersField
                     addDangerToast={addDangerToast}
                     loading={loadingRoleUsers}
+                    disabled={loadingRoleUsers || !usersHydrated}
                   />
                   <GroupsField
                     addDangerToast={addDangerToast}
                     loading={loadingRoleGroups}
+                    disabled={loadingRoleGroups}
                   />
                 </>
               </Tabs.TabPane>

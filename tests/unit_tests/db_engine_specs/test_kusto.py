@@ -19,9 +19,10 @@ from datetime import datetime
 from typing import Optional
 
 import pytest
+import sqlglot
 from sqlalchemy import column
 
-from superset.db_engine_specs.kusto import KustoKqlEngineSpec
+from superset.db_engine_specs.kusto import KustoKqlEngineSpec, KustoSqlEngineSpec
 from superset.sql.parse import SQLScript
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
@@ -139,3 +140,130 @@ def test_timegrain_expressions(in_duration: str, expected_result: str) -> None:
         col=col, pdf=None, time_grain=in_duration
     )
     assert str(actual_result) == expected_result
+
+
+@pytest.mark.parametrize(
+    "time_grain",
+    [grain for grain in KustoSqlEngineSpec._time_grain_expressions if grain],
+)
+def test_sql_timegrain_expressions_are_valid_tsql(time_grain: str) -> None:
+    """
+    Every KustoSQL time grain expression must parse as T-SQL.
+    """
+    actual_result = KustoSqlEngineSpec.get_timestamp_expr(
+        col=column("temporal"), pdf=None, time_grain=time_grain
+    )
+    sqlglot.parse_one(f"SELECT {actual_result}", read="tsql")
+
+
+def test_sql_timegrain_thirty_minutes() -> None:
+    actual_result = KustoSqlEngineSpec.get_timestamp_expr(
+        col=column("temporal"), pdf=None, time_grain="PT30M"
+    )
+    assert str(actual_result) == (
+        "DATEADD(minute, DATEDIFF(minute, 0, temporal) / 30 * 30, 0)"
+    )
+
+
+def test_sql_timegrain_second() -> None:
+    actual_result = KustoSqlEngineSpec.get_timestamp_expr(
+        col=column("temporal"), pdf=None, time_grain="PT1S"
+    )
+    assert " ".join(str(actual_result).split()) == (
+        "DATEADD(second, DATEDIFF(second, '2000-01-01', temporal), '2000-01-01')"
+    )
+
+
+def test_epoch_to_dttm() -> None:
+    """
+    Test that KQL engine spec returns correct epoch to datetime conversion template.
+    """
+    result = KustoKqlEngineSpec.epoch_to_dttm()
+    assert result == "unixtime_seconds_todatetime({col})"
+
+
+def test_epoch_ms_to_dttm() -> None:
+    """
+    Test that KQL engine spec returns correct epoch milliseconds to
+    datetime conversion template.
+    """
+    result = KustoKqlEngineSpec.epoch_ms_to_dttm()
+    assert result == "unixtime_milliseconds_todatetime({col})"
+
+
+def test_handle_null_filter() -> None:
+    """
+    Test that KQL engine spec uses isnull/isnotnull functions for null filters.
+    """
+    from superset.utils.core import FilterOperator
+
+    test_col = column("test_column")
+
+    # Test IS_NULL - should return isnull(col)
+    result_null = KustoKqlEngineSpec.handle_null_filter(
+        test_col, FilterOperator.IS_NULL
+    )
+    assert str(result_null) == "isnull(test_column)"
+
+    # Test IS_NOT_NULL - should return isnotnull(col)
+    result_not_null = KustoKqlEngineSpec.handle_null_filter(
+        test_col, FilterOperator.IS_NOT_NULL
+    )
+    assert str(result_not_null) == "isnotnull(test_column)"
+
+    # Test invalid operator - should raise ValueError
+    with pytest.raises(ValueError, match="Invalid null filter operator"):
+        KustoKqlEngineSpec.handle_null_filter(test_col, "INVALID_OPERATOR")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("raw_query", "expected_query"),
+    [
+        (
+            'database("superset").["FreeCodeCamp"] | extend ["age"] = ARRAY(["age"]) '
+            '| project ["age"] | take 100',
+            'database("superset").["FreeCodeCamp"] | extend ["age"] = ["age"] '
+            '| project ["age"] | take 100',
+        ),
+        (
+            'database("superset").["FreeCodeCamp"] | project ["age"] | take 100',
+            'database("superset").["FreeCodeCamp"] | project ["age"] | take 100',
+        ),
+        (
+            'database("superset").["VideoGameSales"]'
+            ' | where ["rank"]<= 25'
+            ' | summarize ["SUM(Global_Sales)"] = sum(["global_sales"])'
+            '  by ["publisher"]'
+            ' | project ["publisher"], ["SUM(Global_Sales)"]'
+            ' | order by ["SUM(Global_Sales)"] desc'
+            " | take 50000",
+            'database("superset").["VideoGameSales"]'
+            ' | where ["rank"]<= 25'
+            ' | summarize ["SUM(Global_Sales)"] = sum(["global_sales"])'
+            '  by ["publisher"]'
+            ' | project ["publisher"], ["SUM(Global_Sales)"]'
+            ' | order by ["SUM(Global_Sales)"] desc'
+            " | take 50000",
+        ),
+    ],
+)
+def test_kql_execute_array_processing(raw_query: str, expected_query: str) -> None:
+    """Ensure `execute` replaces ARRAY wrappers and leaves other queries unchanged."""
+    from unittest.mock import Mock
+
+    mock_cursor = Mock()
+    mock_db = Mock()
+
+    KustoKqlEngineSpec.execute(mock_cursor, raw_query, mock_db)
+
+    mock_cursor.execute.assert_called_once_with(expected_query)
+
+
+def test_kql_metadata() -> None:
+    from superset.db_engine_specs.kusto import KustoSqlEngineSpec
+
+    assert "known_incompatibilities" in KustoKqlEngineSpec.metadata
+    assert (
+        KustoKqlEngineSpec.metadata["known_incompatibilities"]
+        == KustoSqlEngineSpec.metadata["known_incompatibilities"]
+    )

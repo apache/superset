@@ -99,8 +99,6 @@ const ExcelSpecificFields = [
 
 const ColumnarSpecificFields: string[] = [];
 
-const NonNullFields = ['rows_to_read', 'index_column'];
-
 const AllSpecificFields = [
   ...CSVSpecificFields,
   ...ExcelSpecificFields,
@@ -209,6 +207,15 @@ const SwitchContainer = ({
     {children}
   </StyledSwitchContainer>
 );
+
+const UploadDataModalTitle: FC<{ type: UploadType }> = ({ type }) => {
+  const uploadTitles = {
+    csv: t('CSV upload'),
+    excel: t('Excel upload'),
+    columnar: t('Columnar upload'),
+  };
+  return <ModalTitleWithIcon title={uploadTitles[type] || t('Upload')} />;
+};
 
 const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
   addDangerToast,
@@ -359,7 +366,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
 
   const loadSchemaOptions = useMemo(
     () =>
-      (input = '', page: number, pageSize: number) => {
+      (_input = '', _page: number, _pageSize: number) => {
         if (!currentDatabaseId) {
           return Promise.resolve({ data: [], totalCount: 0 });
         }
@@ -440,11 +447,9 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     const allFieldsNotInType = getAllFieldsNotInType();
     Object.entries(data).forEach(([key, value]) => {
       if (
-        !(
-          allFieldsNotInType.includes(key) ||
-          (NonNullFields.includes(key) &&
-            (value === undefined || value === null))
-        )
+        !allFieldsNotInType.includes(key) &&
+        value !== undefined &&
+        value !== null
       ) {
         formData.append(key, value);
       }
@@ -563,7 +568,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     }
   }, [show]);
 
-  const validateUpload = (_: any, value: string) => {
+  const validateUpload = (_: any, _value: string) => {
     if (fileList.length === 0) {
       return Promise.reject(t('Uploading a file is required'));
     }
@@ -578,22 +583,14 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     return Promise.resolve();
   };
 
-  const validateDatabase = (_: any, value: string) => {
-    if (!currentDatabaseId) {
+  const validateDatabase = (
+    _: any,
+    value: { value: number; label: string } | null | undefined,
+  ) => {
+    if (!value?.value) {
       return Promise.reject(t('Selecting a database is required'));
     }
     return Promise.resolve();
-  };
-
-  const uploadTitles = {
-    csv: t('CSV upload'),
-    excel: t('Excel upload'),
-    columnar: t('Columnar upload'),
-  };
-
-  const UploadTitle: FC = () => {
-    const title = uploadTitles[type] || t('Upload');
-    return <ModalTitleWithIcon title={title} />;
   };
 
   return (
@@ -612,7 +609,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
       primaryButtonName={t('Upload')}
       centered
       show={show}
-      title={<UploadTitle />}
+      title={<UploadDataModalTitle type={type} />}
     >
       <Form
         form={form}

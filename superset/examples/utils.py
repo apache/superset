@@ -241,10 +241,16 @@ def load_contents(load_test_data: bool = False) -> dict[str, Any]:
 
 
 def load_configs_from_directory(
-    root: Path, overwrite: bool = True, force_data: bool = False
-) -> None:
+    root: Path,
+    overwrite: bool = True,
+    force_data: bool = False,
+    ignore_unknown_fields: bool = False,
+) -> list[str]:
     """
     Load all the examples from a given directory.
+
+    :returns: the fields skipped with ``ignore_unknown_fields``, as
+        ``<file>: <field path>``; empty if the import fails
     """
     contents: dict[str, str] = {}
     queue = [root]
@@ -258,7 +264,7 @@ def load_configs_from_directory(
 
     # removing "type" from the metadata allows us to import any exported model
     # from the unzipped directory directly
-    metadata = yaml.load(contents.get(METADATA_FILE_NAME, "{}"), Loader=yaml.Loader)  # noqa: S506
+    metadata = yaml.safe_load(contents.get(METADATA_FILE_NAME, "{}"))
     if "type" in metadata:
         del metadata["type"]
     contents[METADATA_FILE_NAME] = yaml.dump(metadata)
@@ -267,8 +273,11 @@ def load_configs_from_directory(
         contents,
         overwrite=overwrite,
         force_data=force_data,
+        ignore_unknown_fields=ignore_unknown_fields,
     )
     try:
         command.run()
     except CommandInvalidError as ex:
         _logger.error("An error occurred: %s", ex.normalized_messages())
+        return []
+    return command.warnings

@@ -23,6 +23,8 @@ Orchestrates schema, dataset, and runtime validations.
 import logging
 from typing import Any, Dict, List, Tuple
 
+from pydantic import ValidationError
+
 from superset.mcp_service.chart.schemas import (
     ChartConfig,
     GenerateChartRequest,
@@ -107,9 +109,18 @@ class ValidationPipeline:
             if not is_valid:
                 return ValidationResult(is_valid=False, error=error)
 
-            # Ensure request is not None
             if request is None:
                 return ValidationResult(is_valid=False, error=error)
+            if request.dataset_id is None:
+                return ValidationResult(
+                    is_valid=False,
+                    request=request,
+                    error=ChartGenerationError(
+                        error_type="invalid_target",
+                        message="The dataset pipeline requires a dataset_id.",
+                        details="Semantic targets use the authorized view validator.",
+                    ),
+                )
 
             # config is already a typed ChartConfig (validated by Pydantic)
             typed_config = request.config
@@ -118,6 +129,68 @@ class ValidationPipeline:
             dataset_context = ValidationPipeline._get_dataset_context(
                 request.dataset_id
             )
+
+            # Canonicalize against the same authorized schema used by
+            # validation. Ambiguous case-insensitive matches must fail rather
+            # than silently selecting one dataset field.
+            from .dataset_validator import (
+                DatasetValidator,
+                GanttSemanticNormalizationError,
+            )
+
+            try:
+                normalized_request = ValidationPipeline._normalize_column_names(
+                    request, dataset_context, typed_config=typed_config
+                )
+            except GanttSemanticNormalizationError as ex:
+                # A semantic conflict can be the downstream symptom of dataset
+                # metadata that collides only by case. Report that more specific
+                # diagnosis when dataset validation can name it.
+                _is_valid, dataset_error = ValidationPipeline._validate_dataset(
+                    typed_config, request.dataset_id, dataset_context
+                )
+                if dataset_error is not None:
+                    return ValidationResult(
+                        is_valid=False, request=request, error=dataset_error
+                    )
+                return ValidationResult(
+                    is_valid=False,
+                    request=request,
+                    error=ChartGenerationError(
+                        error_type="gantt_semantic_validation_error",
+                        message="Gantt chart column roles are invalid",
+                        details=str(ex),
+                        suggestions=[
+                            "Use different physical columns for start_time and "
+                            "end_time",
+                            "Use different physical columns for category and series",
+                            "Use exact dataset column casing when names differ only "
+                            "by case",
+                        ],
+                        error_code="GANTT_SEMANTIC_VALIDATION_ERROR",
+                    ),
+                )
+            except ValidationError as ex:
+                return ValidationResult(
+                    is_valid=False,
+                    request=request,
+                    error=DatasetValidator.normalization_error(ex),
+                )
+            except ValueError as ex:
+                return ValidationResult(
+                    is_valid=False,
+                    request=request,
+                    error=ChartGenerationError(
+                        error_type="ambiguous_column_reference",
+                        message="Chart references could not be canonicalized",
+                        details=str(ex),
+                        suggestions=[
+                            "Use get_dataset_info and copy exact-case field names"
+                        ],
+                        error_code="AMBIGUOUS_COLUMN_REFERENCE",
+                    ),
+                )
+            typed_config = normalized_request.config
 
             # Layer 2: Dataset validation (reuses context)
             is_valid, error = ValidationPipeline._validate_dataset(
@@ -132,11 +205,6 @@ class ValidationPipeline:
             )
             # Runtime validation always returns True now, warnings are informational
 
-            # Layer 4: Column name normalization (reuses context)
-            normalized_request = ValidationPipeline._normalize_column_names(
-                request, dataset_context, typed_config=typed_config
-            )
-
             return ValidationResult(
                 is_valid=True,
                 request=normalized_request,
@@ -144,17 +212,21 @@ class ValidationPipeline:
             )
 
         except Exception as e:
-            logger.exception("Validation pipeline error")
             from superset.mcp_service.utils.error_builder import (
                 ChartErrorBuilder,
             )
+            from superset.mcp_service.utils.tool_errors import (
+                log_tool_exception,
+                tool_error_message,
+            )
 
-            # SECURITY FIX: Sanitize validation error to prevent information disclosure
-            sanitized_reason = _sanitize_validation_error(e)
+            log_tool_exception("Validation pipeline error", e)
             error = ChartErrorBuilder.build_error(
                 error_type="validation_system_error",
                 template_key="validation_error",
-                template_vars={"reason": sanitized_reason},
+                template_vars={
+                    "reason": tool_error_message("Validation pipeline error", e)
+                },
                 error_code="VALIDATION_PIPELINE_ERROR",
             )
             return ValidationResult(is_valid=False, error=error)
@@ -248,8 +320,14 @@ class ValidationPipeline:
             A new request with normalized column names
         """
         try:
-            from .dataset_validator import DatasetValidator
+            from .dataset_validator import (
+                AmbiguousDatasetReferenceError,
+                DatasetValidator,
+                GanttSemanticNormalizationError,
+            )
 
+            if request.dataset_id is None:
+                return request
             config = typed_config or request.config
             normalized_config = DatasetValidator.normalize_column_names(
                 config,
@@ -257,12 +335,24 @@ class ValidationPipeline:
                 dataset_context=dataset_context,
             )
 
-            # Create a new request with the normalized config
-            request_dict = request.model_dump()
-            request_dict["config"] = normalized_config.model_dump()
+            # Create a new request with the normalized config. The name is
+            # already sanitized; carry it over instead of sanitizing it again.
+            request_dict = request.model_dump(exclude={"chart_name"})
+            request_dict["config"] = normalized_config.model_dump(exclude_unset=True)
 
-            return GenerateChartRequest.model_validate(request_dict)
+            return GenerateChartRequest.model_validate(request_dict).model_copy(
+                update={"chart_name": request.chart_name}
+            )
 
+        except (
+            GanttSemanticNormalizationError,
+            AmbiguousDatasetReferenceError,
+            ValidationError,
+        ):
+            # These name a real, actionable schema conflict rather than a
+            # transient normalization failure; callers map them to structured
+            # errors instead of silently querying an unresolved reference.
+            raise
         except (ImportError, AttributeError, KeyError, ValueError, TypeError) as e:
             # If normalization fails, return the original request
             # Validation has already passed, so this is a non-critical failure
@@ -285,7 +375,6 @@ class ValidationPipeline:
         if not filters:
             return True, None
 
-        # Check for contradictory filters
         if ValidationPipeline._has_contradictory_filters(filters):
             from superset.mcp_service.utils.error_builder import (
                 ChartErrorBuilder,
@@ -304,7 +393,6 @@ class ValidationPipeline:
                 error_code="CONTRADICTORY_FILTERS",
             )
 
-        # Check for filters likely to return empty
         if empty_warnings := ValidationPipeline._check_empty_result_filters(filters):
             from superset.mcp_service.utils.error_builder import (
                 ChartErrorBuilder,
@@ -335,7 +423,6 @@ class ValidationPipeline:
                 column_filters[col] = []
             column_filters[col].append(f)
 
-        # Check for contradictions within same column
         for _col, col_filters in column_filters.items():
             # Check for > X AND < Y where X >= Y
             gt_values = [f.value for f in col_filters if f.op == ">"]
@@ -365,7 +452,6 @@ class ValidationPipeline:
             col_lower = f.column.lower()
             val_str = str(f.value).lower() if f.value is not None else ""
 
-            # Check for common empty result patterns
             if f.op == "=" and any(
                 pattern in val_str
                 for pattern in ["deleted", "archived", "inactive", "disabled"]

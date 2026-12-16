@@ -16,11 +16,19 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { SupersetTheme } from '@apache-superset/core/theme';
+import { ColorSchemeEnum } from '@superset-ui/chart-controls';
+import { colord, extend } from 'colord';
+import namesPlugin from 'colord/plugins/names';
+import { rgbaToHex } from '@superset-ui/core';
 import {
   headerFontSize,
   subheaderFontSize,
   metricNameFontSize,
 } from '../sharedControls';
+
+// comparison colors can be named, such as `papayawhip`
+extend([namesPlugin]);
 
 const headerFontSizes = [16, 20, 30, 48, 60];
 const sharedFontSizes = [16, 20, 26, 32, 40];
@@ -74,3 +82,123 @@ export const getHeaderFontSize = (proportionValue: number) =>
 export const getComparisonFontSize = (proportionValue: number) =>
   comparisonFontSizesMapping[proportionValue] ??
   sharedFontSizes[sharedFontSizes.length - 1];
+
+export interface ComparisonColorTokens {
+  /** Color for the arrow indicator and (when the symbol is index 0) text. */
+  text: string;
+  /** Background color for the increase/decrease pill. */
+  background: string;
+  /** Foreground color for the increase/decrease pill's text. */
+  strongText: string;
+}
+
+/**
+ * Resolves the increase/decrease colors to use for rendering, given the
+ * chart's current `increaseColor` / `decreaseColor` (from the
+ * `ColorPickerControl`s added after this became customizable) and the
+ * legacy `comparisonColorScheme` field.
+ *
+ * Charts saved before `increaseColor` / `decreaseColor` existed only have
+ * `comparisonColorScheme`, a 2-choice select ('Green' | 'Red') where 'Green'
+ * meant "green for increase, red for decrease" and 'Red' meant the reverse.
+ * Both legacy choices map onto the same 'Green' | 'Red' semantic token names
+ * used by the new controls' presets, so resolving through it here
+ * reproduces the exact old behavior (including the reversed case) without a
+ * data migration.
+ */
+export const resolveComparisonColorKeys = (
+  comparisonColorScheme: string | undefined,
+  increaseColor: string | undefined,
+  decreaseColor: string | undefined,
+): { increaseColor: string; decreaseColor: string } => {
+  const legacyReversed = comparisonColorScheme === ColorSchemeEnum.Red;
+  // Same-named controls in other charts (e.g. Waterfall, Candlestick) hold
+  // `{r, g, b, a}` objects, and switching the viz type keeps the saved value.
+  // The picker displays such an object as its color, so paint that same
+  // color rather than silently falling back to the semantic default.
+  const isChannel = (channel: unknown): channel is number =>
+    typeof channel === 'number' && Number.isFinite(channel);
+  const asColor = (value: unknown): string | undefined => {
+    if (typeof value === 'string') return value !== '' ? value : undefined;
+    if (value && typeof value === 'object') {
+      const { r, g, b, a } = value as Record<string, unknown>;
+      if (isChannel(r) && isChannel(g) && isChannel(b)) {
+        return rgbaToHex({ r, g, b, a: isChannel(a) ? a : 1 });
+      }
+    }
+    return undefined;
+  };
+  return {
+    increaseColor:
+      asColor(increaseColor) ??
+      (legacyReversed ? ColorSchemeEnum.Red : ColorSchemeEnum.Green),
+    decreaseColor:
+      asColor(decreaseColor) ??
+      (legacyReversed ? ColorSchemeEnum.Green : ColorSchemeEnum.Red),
+  };
+};
+
+/**
+ * Hex alpha suffix appended to a custom comparison color to build the pill
+ * background tint: 0x1A / 0xFF is roughly 10% opacity.
+ */
+export const COMPARISON_TINT_ALPHA_HEX = '1A';
+
+/**
+ * Resolves a single color value (semantic token name or literal hex from
+ * the color picker) to the (arrow/text, background, strong-text) triad used
+ * across the comparison pills. 'Green' / 'Red' keep using the paired
+ * success/error theme tokens exactly as before these colors were
+ * customizable; any other value is either a theme token name (e.g.
+ * 'colorPrimary', emitted by the picker's `resolveThemeTokens` option) or a
+ * literal hex -- 6-digit, or 8-digit when the alpha-enabled picker is used
+ * -- in which case the background is a light (~10% opacity) tint of that
+ * same color.
+ */
+export const getComparisonColorTokens = (
+  colorValue: string,
+  theme: SupersetTheme,
+): ComparisonColorTokens => {
+  if (colorValue === ColorSchemeEnum.Green) {
+    return {
+      text: theme.colorSuccess,
+      background: theme.colorSuccessBg,
+      strongText: theme.colorSuccessText,
+    };
+  }
+  if (colorValue === ColorSchemeEnum.Red) {
+    return {
+      text: theme.colorError,
+      background: theme.colorErrorBg,
+      strongText: theme.colorErrorText,
+    };
+  }
+  const themeColors = theme as unknown as Record<string, unknown>;
+  const themeValue = Object.prototype.hasOwnProperty.call(
+    themeColors,
+    colorValue,
+  )
+    ? themeColors[colorValue]
+    : undefined;
+  const rawColor = typeof themeValue === 'string' ? themeValue : colorValue;
+  const color = colord(rawColor);
+  // A value that isn't a color is passed through rather than risk invalid CSS
+  if (!color.isValid()) {
+    return { text: rawColor, background: rawColor, strongText: rawColor };
+  }
+  // A hex color stays hex (shorthand expanded) with a hex tint suffix, dropping
+  // its own alpha first; any other format gets an rgba() tint of its channels
+  if (rawColor.startsWith('#')) {
+    const hex = color.toHex();
+    return {
+      text: hex,
+      background: `${color.alpha(1).toHex()}${COMPARISON_TINT_ALPHA_HEX}`,
+      strongText: hex,
+    };
+  }
+  return {
+    text: rawColor,
+    background: color.alpha(0.1).toRgbString(),
+    strongText: rawColor,
+  };
+};

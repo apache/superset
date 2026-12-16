@@ -23,18 +23,19 @@ into the abstract superset-core API modules. This allows the core API
 to be used with direct imports while maintaining loose coupling.
 """
 
+import logging
 from typing import Any, Callable, TYPE_CHECKING, TypeVar
 
 from sqlalchemy.orm import scoped_session
 
 from superset.extensions.context import get_current_extension_context
+from superset.extensions.permissions import register_extension_resource
 
 if TYPE_CHECKING:
     from superset_core.common.models import Database
     from superset_core.rest_api.api import RestApi
 
-
-__all__ = ["initialize_core_api_dependencies"]
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 def inject_dao_implementations() -> None:
@@ -45,19 +46,24 @@ def inject_dao_implementations() -> None:
     import superset_core.common.daos as core_common_dao_module
     import superset_core.queries.daos as core_queries_dao_module
     import superset_core.tasks.daos as core_tasks_dao_module
+    import superset_core.widgets.daos as core_widgets_dao_module
 
     from superset.daos.chart import ChartDAO as HostChartDAO
     from superset.daos.dashboard import DashboardDAO as HostDashboardDAO
     from superset.daos.database import DatabaseDAO as HostDatabaseDAO
     from superset.daos.dataset import DatasetDAO as HostDatasetDAO
+    from superset.daos.group import GroupDAO as HostGroupDAO
     from superset.daos.key_value import KeyValueDAO as HostKeyValueDAO
     from superset.daos.query import (
         QueryDAO as HostQueryDAO,
         SavedQueryDAO as HostSavedQueryDAO,
     )
+    from superset.daos.role import RoleDAO as HostRoleDAO
+    from superset.daos.subject import SubjectDAO as HostSubjectDAO
     from superset.daos.tag import TagDAO as HostTagDAO
     from superset.daos.tasks import TaskDAO as HostTaskDAO
     from superset.daos.user import UserDAO as HostUserDAO
+    from superset.daos.widget import WidgetDAO as HostWidgetDAO
 
     # Replace abstract classes in common.daos with concrete implementations
     core_common_dao_module.DatasetDAO = HostDatasetDAO  # type: ignore[assignment,misc]
@@ -65,8 +71,11 @@ def inject_dao_implementations() -> None:
     core_common_dao_module.ChartDAO = HostChartDAO  # type: ignore[assignment,misc]
     core_common_dao_module.DashboardDAO = HostDashboardDAO  # type: ignore[assignment,misc]
     core_common_dao_module.UserDAO = HostUserDAO  # type: ignore[assignment,misc]
+    core_common_dao_module.RoleDAO = HostRoleDAO  # type: ignore[assignment,misc]
+    core_common_dao_module.GroupDAO = HostGroupDAO  # type: ignore[assignment,misc]
     core_common_dao_module.TagDAO = HostTagDAO  # type: ignore[assignment,misc]
     core_common_dao_module.KeyValueDAO = HostKeyValueDAO  # type: ignore[assignment,misc]
+    core_common_dao_module.SubjectDAO = HostSubjectDAO  # type: ignore[assignment,misc]
 
     # Replace abstract classes in queries.daos
     core_queries_dao_module.QueryDAO = HostQueryDAO  # type: ignore[assignment,misc]
@@ -74,6 +83,9 @@ def inject_dao_implementations() -> None:
 
     # Replace abstract classes in tasks.daos
     core_tasks_dao_module.TaskDAO = HostTaskDAO  # type: ignore[assignment,misc]
+
+    # Replace abstract classes in widgets.daos
+    core_widgets_dao_module.WidgetDAO = HostWidgetDAO  # type: ignore[assignment,misc]
 
 
 def inject_model_implementations() -> None:
@@ -86,7 +98,12 @@ def inject_model_implementations() -> None:
     import superset_core.common.models as core_common_models_module
     import superset_core.queries.models as core_queries_models_module
     import superset_core.tasks.models as core_tasks_models_module
-    from flask_appbuilder.security.sqla.models import User as HostUser
+    import superset_core.widgets.models as core_widgets_models_module
+    from flask_appbuilder.security.sqla.models import (
+        Group as HostGroup,
+        Role as HostRole,
+        User as HostUser,
+    )
 
     from superset.connectors.sqla.models import SqlaTable as HostDataset
     from superset.key_value.models import KeyValueEntry as HostKeyValue
@@ -95,7 +112,9 @@ def inject_model_implementations() -> None:
     from superset.models.slice import Slice as HostChart
     from superset.models.sql_lab import Query as HostQuery, SavedQuery as HostSavedQuery
     from superset.models.tasks import Task as HostTask
+    from superset.subjects.models import Subject as HostSubject
     from superset.tags.models import Tag as HostTag
+    from superset.widgets.models import Widget as HostWidget
 
     # In-place replacement in common.models
     core_common_models_module.Database = HostDatabase  # type: ignore[misc]
@@ -103,8 +122,11 @@ def inject_model_implementations() -> None:
     core_common_models_module.Chart = HostChart  # type: ignore[misc]
     core_common_models_module.Dashboard = HostDashboard  # type: ignore[misc]
     core_common_models_module.User = HostUser  # type: ignore[misc]
+    core_common_models_module.Role = HostRole  # type: ignore[misc]
+    core_common_models_module.Group = HostGroup  # type: ignore[misc]
     core_common_models_module.Tag = HostTag  # type: ignore[misc]
     core_common_models_module.KeyValue = HostKeyValue  # type: ignore[misc]
+    core_common_models_module.Subject = HostSubject  # type: ignore[misc]
 
     # In-place replacement in queries.models
     core_queries_models_module.Query = HostQuery  # type: ignore[misc]
@@ -112,6 +134,9 @@ def inject_model_implementations() -> None:
 
     # In-place replacement in tasks.models
     core_tasks_models_module.Task = HostTask  # type: ignore[misc]
+
+    # In-place replacement in widgets.models
+    core_widgets_models_module.WidgetModel = HostWidget  # type: ignore[misc]
 
 
 def inject_query_implementations() -> None:
@@ -177,9 +202,14 @@ def inject_rest_api_implementations() -> None:
 
             if context:
                 # EXTENSION CONTEXT
-                manifest = context.manifest
-                base_path = f"/extensions/{manifest.publisher}/{manifest.name}"
-                prefixed_id = f"extensions.{manifest.publisher}.{manifest.name}.{id}"
+                base_path = (
+                    f"/extensions/{context.extension.publisher}/"
+                    f"{context.extension.name}"
+                )
+                prefixed_id = (
+                    f"extensions.{context.extension.publisher}."
+                    f"{context.extension.name}.{id}"
+                )
 
             else:
                 # HOST CONTEXT
@@ -202,9 +232,50 @@ def inject_rest_api_implementations() -> None:
                 "context": context,
             }
 
+            if context is not None:
+                # Record the resource so role sync keeps its permissions off
+                # stock Gamma and Alpha. `_is_gamma_pvm` is a denylist, so
+                # anything the host does not recognise -- which is every
+                # extension resource -- would otherwise be granted to them on
+                # the next `superset init`, and a page gated on one of these
+                # permissions would quietly stop being gated.
+                #
+                # Done here because this is where the host knows the
+                # registration came from an extension, and it covers every
+                # extension permission rather than only the ones a page
+                # happens to name.
+                #
+                # Written *before* Flask-AppBuilder publishes the permission.
+                # `add_permission_view_menu` commits each PVM as it creates
+                # it, so recording afterwards leaves a window where another
+                # process's `superset init` sees the permission while the
+                # record is still absent -- and role sync persists what it
+                # grants, so a record arriving later does not take those
+                # grants back until the next init. Recording first means a
+                # reader sees either neither or the record first, and a
+                # record naming a resource that never got published costs
+                # nothing: role sync only consults it for permissions that
+                # exist.
+                #
+                # The name is the one FAB resolves to. `class_permission_name`
+                # is a class attribute, defaulted in `BaseApi.__init__` to
+                # `class_permission_name or self.__class__.__name__`, so it
+                # can be read off the class before instantiation.
+                register_extension_resource(
+                    getattr(api_class, "class_permission_name", None)
+                    or api_class.__name__
+                )
+
             # Register with Flask-AppBuilder immediately
             view = appbuilder.add_api(api_class)
             appbuilder._add_permission(view, True)
+
+            if context is not None:
+                # Belt and braces: if FAB ever resolves the name differently
+                # from the line above, record what it actually used too,
+                # rather than silently leaving that resource unrecognised.
+                resolved = view.class_permission_name or type(view).__name__
+                register_extension_resource(resolved)
 
             return api_class
 
@@ -238,22 +309,49 @@ def inject_semantic_layer_implementations() -> None:
     import superset_core.semantic_layers.decorators as core_sl_module
 
     import superset.extensions.context as context_module
+    from superset.semantic_layers.display import (
+        clean_short_name,
+        ExtensionRef,
+        resolve_logo_url,
+    )
     from superset.semantic_layers.registry import registry
 
     def semantic_layer_impl(
         id: str,
         name: str,
         description: str | None = None,
+        short_name: str | None = None,
+        logo: str | None = None,
+        **unsupported: Any,
     ) -> Callable[[Any], Any]:
         def decorator(cls: Any) -> Any:
+            extension: ExtensionRef | None = None
             if context := context_module.get_current_extension_context():
-                manifest = context.manifest
-                prefixed_id = f"extensions.{manifest.publisher}.{manifest.name}.{id}"
+                extension = ExtensionRef(
+                    publisher=context.extension.publisher,
+                    name=context.extension.name,
+                    version=context.extension.version,
+                )
+                prefixed_id = f"extensions.{extension.publisher}.{extension.name}.{id}"
             else:
                 prefixed_id = id
 
+            if unsupported:
+                # Registration arguments are display metadata that is safe to
+                # ignore, so a provider built against a newer superset-core
+                # still loads here. Behavior belongs on the provider class.
+                logger.warning(
+                    "Semantic layer %r passed registration arguments this "
+                    "Superset version does not support (or misspelled them); "
+                    "ignoring: %r",
+                    prefixed_id,
+                    sorted(unsupported),
+                )
+
             cls.name = name
             cls.description = description
+            cls.short_name = clean_short_name(short_name, prefixed_id)
+            cls.logo_url = resolve_logo_url(logo, prefixed_id, extension)
             cls._semantic_layer_id = prefixed_id
             registry[prefixed_id] = cls
             return cls
@@ -261,6 +359,126 @@ def inject_semantic_layer_implementations() -> None:
         return decorator
 
     core_sl_module.semantic_layer = semantic_layer_impl  # type: ignore[assignment]
+
+
+def inject_widget_implementations() -> None:
+    """
+    Replace the abstract widget decorator in ``superset_core.widgets.decorators``
+    with a concrete implementation that registers widget control sets in the
+    host registry, then register the built-in widgets.
+
+    Registration raises on a genuine ``widget_type`` collision (naming both the
+    existing and the new class) so a careless or malicious extension cannot
+    silently replace another widget's schema; extension registrations are
+    namespaced by publisher/name, mirroring semantic layers.
+
+    A widget whose static schema fails to build (see ``validate_control_schema``
+    below) raises the same way — deliberately: this is meant to be a loud,
+    fail-at-import check, not one an author can silently ship past. For a
+    built-in widget that failure aborts application startup (as any other
+    error importing ``superset.widgets.builtin`` would). For an
+    extension-registered widget, the raise unwinds through that extension's own
+    backend entrypoint import — `init_extensions`'s per-extension `try/except`
+    (in `superset/initialization/__init__.py`) catches it there, so one
+    broken widget's schema disables that whole extension's backend for this
+    process (any other widget or route the same entrypoint module would have
+    registered after it never runs), not just Superset overall or just the
+    one widget — the same containment boundary a collision in an extension's
+    own widget already has.
+
+    Built-ins are imported here — *after* the decorator is concrete — because
+    ``superset.widgets.types_api`` is imported during ``init_views()``, which runs
+    before this injection. This mirrors how the MCP layer imports its host tool
+    modules only after injecting ``@tool``.
+    """
+    import superset_core.widgets as core_widgets_pkg
+    import superset_core.widgets.decorators as core_widgets_decorators
+
+    from superset.widgets.registry import registry
+
+    def widget_impl(
+        widget_type: str,
+        name: str,
+        description: str | None = None,
+    ) -> Callable[[Any], Any]:
+        def decorator(cls: Any) -> Any:
+            if context := get_current_extension_context():
+                key = (
+                    f"extensions.{context.extension.publisher}."
+                    f"{context.extension.name}.{widget_type}"
+                )
+            else:
+                key = widget_type
+
+            existing = registry.get(key)
+            if existing is not None and existing is not cls:
+                raise ValueError(
+                    f"Widget type {key!r} is already registered by "
+                    f"{existing.__module__}.{existing.__qualname__}; "
+                    f"{cls.__module__}.{cls.__qualname__} cannot replace it."
+                )
+
+            cls.widget_type = key
+            cls.name = name
+            cls.description = description or ""
+            registry[key] = cls
+            try:
+                # Validate the static schema and dependency graph at import
+                # time. Runtime enrichers may perform permission-scoped data
+                # lookups, so they must wait until a request user exists.
+                cls.validate_control_schema()
+                cls.validate_contract()
+            except Exception:
+                registry.pop(key, None)
+                raise
+            return cls
+
+        return decorator
+
+    # Rebind on both the decorators module and the package re-export, so a
+    # consumer using either `from superset_core.widgets import widget` or
+    # `from superset_core.widgets.decorators import widget` resolves to the
+    # concrete implementation after injection.
+    core_widgets_decorators.widget = widget_impl  # type: ignore[assignment]
+    core_widgets_pkg.widget = widget_impl  # type: ignore[assignment]
+
+    # Register the built-in widgets now that the decorator is concrete (their
+    # module applies @widget at import time).
+    import superset.widgets.builtin  # noqa: F401  pylint: disable=unused-import
+
+
+def inject_storage_implementations() -> None:
+    """
+    Replace abstract storage classes in superset_core.extensions.storage with concrete
+    implementations from Superset.
+    """
+    import superset_core.extensions.storage.dao as core_storage_dao
+    import superset_core.extensions.storage.ephemeral as core_ephemeral_state
+    import superset_core.extensions.storage.models as core_storage_models
+    import superset_core.extensions.storage.persistent as core_persistent_state
+
+    from superset.extensions.storage.ephemeral import EphemeralState
+    from superset.extensions.storage.persistent import PersistentState
+    from superset.extensions.storage.persistent_dao import ExtensionStorageDAO
+    from superset.extensions.storage.persistent_model import ExtensionStorage
+
+    # Replace abstract classes with concrete implementations
+    core_ephemeral_state.EphemeralState = EphemeralState  # type: ignore[misc,assignment]
+    core_persistent_state.PersistentState = PersistentState  # type: ignore[misc,assignment]
+    core_storage_models.ExtensionStorageEntry = ExtensionStorage  # type: ignore[misc,assignment]
+    core_storage_dao.ExtensionStorageDAO = ExtensionStorageDAO  # type: ignore[misc,assignment]
+
+
+def inject_extension_context() -> None:
+    """
+    Replace abstract get_context in superset_core.extensions.context
+    with concrete implementation from Superset.
+    """
+    import superset_core.extensions.context as core_context
+
+    from superset.extensions.context import get_context
+
+    core_context.get_context = get_context
 
 
 def initialize_core_api_dependencies() -> None:
@@ -277,3 +495,6 @@ def initialize_core_api_dependencies() -> None:
     inject_task_implementations()
     inject_rest_api_implementations()
     inject_semantic_layer_implementations()
+    inject_widget_implementations()
+    inject_storage_implementations()
+    inject_extension_context()

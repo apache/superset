@@ -16,13 +16,15 @@
 # under the License.
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import sqlalchemy as sa
 
 from superset import db
 from superset.commands.base import BaseCommand
+from superset.commands.retention import is_valid_retention_days
 from superset.models.core import Log
+from superset.utils.dates import naive_utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +61,26 @@ class LogPruneCommand(BaseCommand):
         """
         Executes the prune command
         """
+        if not is_valid_retention_days(self.retention_period_days):
+            # Pruning never widens on bad configuration: an invalid
+            # retention (missing, negative, oversized) skips the run
+            # instead of crashing it or deleting fresh rows.
+            logger.warning(
+                "Invalid retention_period_days=%r; skipping log prune run",
+                self.retention_period_days,
+            )
+            return
+
         batch_size = 999  # SQLite has a IN clause limit of 999
         total_deleted = 0
         start_time = time.time()
 
         # Select all IDs that need to be deleted
+        # Log.dttm is stored as a naive UTC datetime (no tzinfo), so compute
+        # the cutoff as a naive UTC datetime to avoid a naive/aware mismatch that raises
+        # on PostgreSQL ("operator does not exist: timestamp without time zone").
         select_stmt = sa.select(Log.id).where(
-            Log.dttm < datetime.now() - timedelta(days=self.retention_period_days)
+            Log.dttm < naive_utcnow() - timedelta(days=self.retention_period_days)
         )
 
         # Optionally limited by max_rows_per_run

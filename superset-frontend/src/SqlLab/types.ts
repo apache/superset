@@ -27,6 +27,7 @@ import type {
   DropdownButtonProps,
 } from '@superset-ui/core/components';
 import type { TableMetaData } from 'src/hooks/apiResources';
+import type Subject from 'src/types/Subject';
 
 export type QueryButtonProps = DropdownButtonProps | ButtonProps;
 
@@ -72,6 +73,12 @@ export interface QueryEditor {
   cursorPosition?: CursorPosition;
   isDataset?: boolean;
   tabViewId?: string;
+  /**
+   * ID of the extension-registered `sqllab.northPane` view this tab opens
+   * with, when it was created through the extension API with one. Held in
+   * client state only; SqlEditor persists it per tab so it survives reloads.
+   */
+  northPaneViewId?: string;
 }
 
 export type toastState = {
@@ -135,17 +142,10 @@ export const EXPLORE_CHART_DEFAULT = {
   row_limit: 1000,
 };
 
-export interface DatasetOwner {
-  first_name: string;
-  id: number;
-  last_name: string;
-  username: string;
-}
-
 export interface DatasetOptionAutocomplete {
-  value: string;
+  value: number;
   datasetId: number;
-  owners: [DatasetOwner];
+  editors: Subject[];
 }
 
 export interface SchemaOption {

@@ -1,0 +1,434 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+from typing import Any
+
+import pytest
+from marshmallow import ValidationError
+from pytest_mock import MockerFixture
+
+from superset.dashboards.permalink.schemas import DashboardPermalinkStateSchema
+from superset.dashboards.schemas import (
+    DashboardCopySchema,
+    DashboardDatasetSchema,
+    DashboardJSONMetadataSchema,
+    DashboardPostSchema,
+    DashboardPutSchema,
+    ImportV1DashboardSchema,
+)
+from superset.utils import json
+
+GUEST_RESTRICTED_FIELDS = [
+    "editors",
+    "database",
+    "sql",
+    "select_star",
+    "perm",
+    "edit_url",
+    "fetch_values_predicate",
+    "template_params",
+]
+
+
+def _dataset_payload() -> dict[str, Any]:
+    return {
+        "id": 1,
+        "database": {"id": 1, "name": "test_db"},
+        "editors": [{"id": 1, "label": "Admin", "type": 1}],
+        "sql": "SELECT 1",
+        "select_star": "SELECT * FROM t",
+        "perm": "[db].[table]",
+        "edit_url": "/edit/1",
+        "fetch_values_predicate": "1 = 1",
+        "template_params": "{}",
+        "table_name": "t",
+    }
+
+
+def test_dashboard_dataset_guest_filtering(mocker: MockerFixture) -> None:
+    """Guest users should not receive sensitive dataset fields."""
+    mocker.patch(
+        "superset.dashboards.schemas.security_manager.is_guest_user",
+        return_value=True,
+    )
+    result = DashboardDatasetSchema().dump(_dataset_payload())
+    for field in GUEST_RESTRICTED_FIELDS:
+        assert field not in result, f"{field} should be removed for guest users"
+    assert result["table_name"] == "t"
+
+
+def test_dashboard_dataset_non_guest_keeps_fields(mocker: MockerFixture) -> None:
+    """Non-guest users keep the sensitive dataset fields."""
+    mocker.patch(
+        "superset.dashboards.schemas.security_manager.is_guest_user",
+        return_value=False,
+    )
+    result = DashboardDatasetSchema().dump(_dataset_payload())
+    assert result["sql"] == "SELECT 1"
+    assert result["perm"] == "[db].[table]"
+    assert "database" in result
+
+
+def test_dashboard_external_url_accepts_https() -> None:
+    """A valid https external_url is accepted."""
+    schema = DashboardPostSchema()
+    result = schema.load(
+        {
+            "dashboard_title": "test",
+            "external_url": "https://example.com/managed",
+        }
+    )
+    assert result["external_url"] == "https://example.com/managed"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "vbscript:msgbox(1)",
+    ],
+)
+def test_dashboard_external_url_rejects_non_http(url: str) -> None:
+    """external_url rejects non-http(s) schemes."""
+    schema = DashboardPostSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"dashboard_title": "test", "external_url": url})
+    assert "external_url" in exc_info.value.messages
+
+
+@pytest.mark.parametrize(
+    "css",
+    [
+        "",
+        ".header { color: red; font-weight: bold; }",
+        "div { background: url('/static/assets/images/bg.png') no-repeat; }",
+        "div { background: url(data:image/png;base64,iVBORw0KGgo=); }",
+        "a { color: #fff; } /* link to https://example.com is fine */",
+    ],
+)
+def test_dashboard_css_accepts_legitimate_styles(css: str) -> None:
+    """Ordinary CSS, including image url() references, is accepted."""
+    schema = DashboardPostSchema()
+    result = schema.load({"dashboard_title": "test", "css": css})
+    assert result["css"] == css
+
+
+@pytest.mark.parametrize(
+    "css",
+    [
+        "div { width: expression(alert(1)); }",
+        "div { background: url(javascript:alert(1)); }",
+        "body { background: url( 'javascript:alert(1)' ); }",
+        "@import url('https://evil.example.com/x.css');",
+        "a { content: 'javascript:alert(1)'; }",
+        "div { behavior: url(vbscript:msgbox(1)); }",
+    ],
+)
+def test_dashboard_css_rejects_dangerous_constructs(css: str) -> None:
+    """Custom CSS with script-ish constructs is rejected on input."""
+    schema = DashboardPostSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"dashboard_title": "test", "css": css})
+    assert "css" in exc_info.value.messages
+
+
+def test_dashboard_put_schema_does_not_validate_css() -> None:
+    """The PUT schema deliberately does not validate css.
+
+    A dashboard PUT resends the full object on every save (renaming, moving
+    a chart, editing a filter), so a schema-level validator here would
+    re-reject a dashboard's existing css on any unrelated edit. Enforcement
+    moved to ``UpdateDashboardCommand``, which only validates css when it's
+    actually changing -- see ``tests/unit_tests/commands/dashboard/update_test.py``.
+    """
+    schema = DashboardPutSchema()
+    result = schema.load({"css": "div { width: expression(alert(1)); }"})
+    assert result["css"] == "div { width: expression(alert(1)); }"
+
+
+def test_dashboard_copy_css_rejects_dangerous_constructs() -> None:
+    """The Copy schema applies the same CSS hardening."""
+    schema = DashboardCopySchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load(
+            {
+                "json_metadata": "{}",
+                "css": "div { width: expression(alert(1)); }",
+            }
+        )
+    assert "css" in exc_info.value.messages
+
+
+def test_dashboard_import_css_rejects_dangerous_constructs() -> None:
+    """Dashboard import applies the same CSS hardening as create/update.
+
+    A bundle import bypassing this check would let ``@import``-laden css
+    reach the database (and execute at render, since the css is injected
+    into the page unsanitised) despite the API paths blocking it.
+    """
+    schema = ImportV1DashboardSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load(
+            {
+                "dashboard_title": "test",
+                "uuid": "3e1a1c0e-8b9d-4b0d-9b1e-6c9b1c0e8b9d",
+                "version": "1.0.0",
+                "css": "@import url('https://evil.example.com/x.css');",
+            }
+        )
+    assert "css" in exc_info.value.messages
+
+
+def test_permalink_state_schema_accepts_null_in_active_tabs() -> None:
+    """Regression test for #40934.
+
+    Legacy v5 dashboard exports persist ``null`` entries inside
+    ``activeTabs`` (one ``None`` per tab level that has no active child).
+    The permalink schema must accept those entries instead of rejecting
+    the whole payload with ``'activeTabs': {N: ['Field may not be null.']}``.
+    """
+    schema = DashboardPermalinkStateSchema()
+    loaded = schema.load({"activeTabs": ["TAB-abc", None, "TAB-xyz", None]})
+    assert loaded["activeTabs"] == ["TAB-abc", None, "TAB-xyz", None]
+
+
+def test_permalink_state_schema_still_accepts_null_active_tabs_list() -> None:
+    """A ``None`` for the whole ``activeTabs`` list (not just entries) must
+    keep working — this was the only ``allow_none`` path before #40934."""
+    schema = DashboardPermalinkStateSchema()
+    loaded = schema.load({"activeTabs": None})
+    assert loaded["activeTabs"] is None
+
+
+def test_permalink_state_schema_still_rejects_non_string_entries() -> None:
+    """Allowing ``None`` entries should NOT widen the type to ``Any`` —
+    non-string entries like ``int`` or ``dict`` must still be rejected."""
+    schema = DashboardPermalinkStateSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"activeTabs": ["TAB-abc", 42]})
+    assert "activeTabs" in exc_info.value.messages
+
+
+@pytest.mark.parametrize("json_metadata", ["null", "[]", "42", '"str"'])
+def test_dashboard_put_schema_rejects_non_object_json_metadata(
+    json_metadata: str,
+) -> None:
+    """Regression test for a TypeError crash (Sentry SUPERSET-PYTHON-1DZ1).
+
+    A ``json_metadata`` string that parses to something other than a JSON
+    object (e.g. the literal ``"null"``) used to reach
+    ``DashboardJSONMetadataSchema().validate()`` unchecked, which crashed with
+    ``TypeError: argument of type 'NoneType' is not iterable`` inside its
+    ``pre_load`` hook instead of returning a normal 422.
+    """
+    schema = DashboardPutSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"json_metadata": json_metadata})
+    assert "json_metadata" in exc_info.value.messages
+
+
+@pytest.mark.parametrize("replace_metadata", [None, False, True])
+def test_dashboard_copy_replace_metadata_opt_in(replace_metadata: bool | None) -> None:
+    payload: dict[str, object] = {"json_metadata": "{}"}
+    if replace_metadata is not None:
+        payload["replace_metadata"] = replace_metadata
+    assert DashboardCopySchema().load(payload)["replace_metadata"] is bool(
+        replace_metadata
+    )
+
+
+VALID_CUSTOM_TIME_PRESETS = [
+    "Last 1 second",
+    "Last 30 seconds",
+    "Last 5 minutes",
+    "Last 2 hours",
+    "Last 3 days",
+    "Last 1 week",
+    "Last 10 weeks",
+    "Last 6 months",
+    "Last 2 quarters",
+    "Last 5 years",
+]
+
+INVALID_CUSTOM_TIME_PRESETS = [
+    "Last 0 minutes",  # zero is not a usable range
+    "Last -5 hours",  # negative numbers are rejected
+    "Last 05 minutes",  # leading zeros are rejected
+    "Last five minutes",  # number must be numeric
+    "Last 5",  # missing unit
+    "Last minutes",  # missing number
+    "5 minutes",  # missing "Last"
+    "Next 5 minutes",  # only "Last" presets are supported
+    "Last 5 fortnights",  # unsupported unit
+    "Last 5 minutes ago",  # trailing text
+    "",  # empty
+    "   ",  # whitespace only
+]
+
+
+@pytest.mark.parametrize("preset", VALID_CUSTOM_TIME_PRESETS)
+def test_custom_time_presets_accepts_valid_preset(preset: str) -> None:
+    """Each "Last <number> <unit>" preset passes schema validation."""
+    schema = DashboardJSONMetadataSchema()
+    assert schema.validate({"custom_time_presets": [preset]}) == {}
+
+
+def test_custom_time_presets_accepts_valid_preset_list() -> None:
+    """A list of valid presets loads unchanged."""
+    schema = DashboardJSONMetadataSchema()
+    result = schema.load({"custom_time_presets": VALID_CUSTOM_TIME_PRESETS})
+    assert result["custom_time_presets"] == VALID_CUSTOM_TIME_PRESETS
+
+
+@pytest.mark.parametrize("presets", [[], None])
+def test_custom_time_presets_accepts_empty_or_null(presets: list[str] | None) -> None:
+    """An empty list or null means "no custom presets" and is accepted."""
+    schema = DashboardJSONMetadataSchema()
+    assert schema.validate({"custom_time_presets": presets}) == {}
+
+
+@pytest.mark.parametrize("preset", INVALID_CUSTOM_TIME_PRESETS)
+def test_custom_time_presets_rejects_invalid_preset(preset: str) -> None:
+    """Presets not matching "Last <positive int> <unit>" raise an error."""
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": [preset]})
+    assert "custom_time_presets" in exc_info.value.messages
+
+
+def test_custom_time_presets_rejects_list_with_one_invalid_preset() -> None:
+    """A single invalid preset rejects the whole list, naming the bad preset."""
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": ["Last 5 minutes", "Last 0 minutes"]})
+    assert "Last 0 minutes" in str(exc_info.value.messages["custom_time_presets"])
+
+
+def test_custom_time_presets_rejects_non_string_entries() -> None:
+    """Entries must be strings."""
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": [5]})
+    assert "custom_time_presets" in exc_info.value.messages
+
+
+@pytest.mark.parametrize("schema_cls", [DashboardPostSchema, DashboardPutSchema])
+def test_json_metadata_accepts_valid_custom_time_presets(
+    schema_cls: type[DashboardPostSchema] | type[DashboardPutSchema],
+) -> None:
+    """A dashboard payload whose json_metadata holds valid presets is accepted."""
+    json_metadata = json.dumps(
+        {
+            "color_scheme": "supersetColors",
+            "custom_time_presets": ["Last 5 minutes", "Last 2 hours"],
+        }
+    )
+    result = schema_cls().load(
+        {"dashboard_title": "test", "json_metadata": json_metadata}
+    )
+    assert result["json_metadata"] == json_metadata
+    assert json.loads(result["json_metadata"])["custom_time_presets"] == [
+        "Last 5 minutes",
+        "Last 2 hours",
+    ]
+
+
+@pytest.mark.parametrize("schema_cls", [DashboardPostSchema, DashboardPutSchema])
+@pytest.mark.parametrize(
+    "presets",
+    [
+        ["Last 0 minutes"],
+        ["Last -5 hours"],
+        ["Last 5 minutes", "Last 0 minutes"],
+    ],
+)
+def test_json_metadata_rejects_invalid_custom_time_presets(
+    schema_cls: type[DashboardPostSchema] | type[DashboardPutSchema],
+    presets: list[str],
+) -> None:
+    """A dashboard payload whose json_metadata holds invalid presets is rejected."""
+    json_metadata = json.dumps({"custom_time_presets": presets})
+    with pytest.raises(ValidationError) as exc_info:
+        schema_cls().load({"dashboard_title": "test", "json_metadata": json_metadata})
+    assert "json_metadata" in exc_info.value.messages
+    assert "custom_time_presets" in str(exc_info.value.messages["json_metadata"])
+
+
+def test_custom_time_presets_rejects_duplicate_preset() -> None:
+    """A preset listed twice is rejected, naming the duplicate."""
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": ["Last 5 minutes", "Last 5 minutes"]})
+    assert exc_info.value.messages["custom_time_presets"] == [
+        "Duplicate time range preset 'Last 5 minutes'."
+    ]
+
+
+def test_custom_time_presets_accepts_fifty_distinct_presets() -> None:
+    """Exactly 50 distinct presets is the largest accepted list."""
+    presets = [f"Last {n} minutes" for n in range(1, 51)]
+    schema = DashboardJSONMetadataSchema()
+    result = schema.load({"custom_time_presets": presets})
+    assert result["custom_time_presets"] == presets
+
+
+def test_custom_time_presets_rejects_more_than_fifty_presets() -> None:
+    """51 distinct, individually valid presets exceed the list limit."""
+    presets = [f"Last {n} minutes" for n in range(1, 52)]
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": presets})
+    assert exc_info.value.messages["custom_time_presets"] == [
+        "Longer than maximum length 50."
+    ]
+
+
+@pytest.mark.parametrize(
+    "preset",
+    [
+        "Last 10000 seconds",  # one past the 4-digit cap
+        "Last 100000000000000000000 months",  # used to 500 in the date parser
+    ],
+)
+def test_custom_time_presets_rejects_over_cap_count(preset: str) -> None:
+    """Counts above 4 digits fail the format check instead of the date parser."""
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": [preset]})
+    assert exc_info.value.messages["custom_time_presets"] == [
+        f"Invalid time range preset '{preset}'. "
+        'Use the format "Last <number> <unit>", e.g. "Last 5 minutes".'
+    ]
+
+
+@pytest.mark.parametrize("preset", ["Last 9999 years", "Last 9999 quarters"])
+def test_custom_time_presets_rejects_range_before_year_one(preset: str) -> None:
+    """A preset within the 4-digit cap that reaches before year 1 says so."""
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": [preset]})
+    assert exc_info.value.messages["custom_time_presets"] == [
+        f"Time range preset '{preset}' reaches before year 1. "
+        "Use a smaller number or a smaller unit."
+    ]
+
+
+def test_dashboard_dataset_dumps_fractional_offset() -> None:
+    """A fractional Hours offset is returned as-is rather than truncated."""
+    result = DashboardDatasetSchema().dump({**_dataset_payload(), "offset": 3.5})
+    assert result["offset"] == 3.5

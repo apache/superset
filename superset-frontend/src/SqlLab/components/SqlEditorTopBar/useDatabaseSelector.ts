@@ -17,7 +17,8 @@
  * under the License.
  */
 import { useEffect, useCallback, useMemo, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 
 import { SqlLabRootState } from 'src/SqlLab/types';
 import {
@@ -41,7 +42,7 @@ export default function useDatabaseSelector(queryEditorId: string) {
     SqlLabRootState,
     SqlLabRootState['sqlLab']['databases']
   >(({ sqlLab }) => sqlLab.databases);
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
   const queryEditor = useQueryEditor(queryEditorId, [
     'dbId',
     'catalog',
@@ -76,9 +77,9 @@ export default function useDatabaseSelector(queryEditorId: string) {
   );
 
   const handleSchemaChange = useCallback(
-    (schema: string) => {
+    (schema?: string) => {
       if (queryEditor) {
-        dispatch(queryEditorSetSchema(queryEditor, schema));
+        dispatch(queryEditorSetSchema(queryEditor, schema ?? ''));
       }
     },
     [dispatch, queryEditor],

@@ -16,58 +16,25 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ControlPanelsContainerProps } from '@superset-ui/chart-controls/types';
+import {
+  ControlPanelsContainerProps,
+  ControlPanelState,
+  ControlSetItem,
+  ControlState,
+} from '@superset-ui/chart-controls/types';
+import {
+  expandControlConfig,
+  sharedControls,
+} from '@superset-ui/chart-controls';
+import { DatasourceType } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import controlPanel from '../../../src/Timeseries/Regular/Scatter/controlPanel';
+import { getControl, mockControls } from '../helpers';
 
 const config = controlPanel;
 
-const getControl = (controlName: string) => {
-  for (const section of config.controlPanelSections) {
-    if (section && section.controlSetRows) {
-      for (const row of section.controlSetRows) {
-        for (const control of row) {
-          if (
-            typeof control === 'object' &&
-            control !== null &&
-            'name' in control &&
-            control.name === controlName
-          ) {
-            return control;
-          }
-        }
-      }
-    }
-  }
-
-  return null;
-};
-
-const mockControls = (
-  xAxisColumn: string | null,
-  typeGeneric: GenericDataType | null,
-): ControlPanelsContainerProps => {
-  const columns =
-    xAxisColumn && typeGeneric !== null
-      ? [{ column_name: xAxisColumn, type_generic: typeGeneric }]
-      : [];
-
-  return {
-    controls: {
-      // @ts-expect-error
-      x_axis: {
-        value: xAxisColumn,
-      },
-      // @ts-expect-error
-      datasource: {
-        datasource: { columns },
-      },
-    },
-  };
-};
-
 // tests for x_axis_time_format control
-const timeFormatControl: any = getControl('x_axis_time_format');
+const timeFormatControl = getControl(config, 'x_axis_time_format')!;
 
 test('scatter chart control panel should include x_axis_time_format control in the panel', () => {
   expect(timeFormatControl).toBeDefined();
@@ -108,7 +75,7 @@ test('x_axis_time_format control should be hidden for non-temporal data types', 
 });
 
 // tests for x_axis_number_format control
-const numberFormatControl: any = getControl('x_axis_number_format');
+const numberFormatControl = getControl(config, 'x_axis_number_format')!;
 
 test('scatter chart control panel should include x_axis_number_format control in the panel', () => {
   expect(numberFormatControl).toBeDefined();
@@ -147,4 +114,98 @@ test('x_axis_number_format control should be hidden for non-numeric data types',
   expect(isNumberVisible('string_column', GenericDataType.String)).toBe(false);
   expect(isNumberVisible(null, null)).toBe(false);
   expect(isNumberVisible('time_column', GenericDataType.Temporal)).toBe(false);
+});
+
+// tests for orientation and dot size controls
+const orientationControl = getControl(config, 'orientation')!;
+const sizeControl = getControl(config, 'size')!;
+const minMarkerSizeControl = getControl(config, 'minMarkerSize')!;
+const maxMarkerSizeControl = getControl(config, 'maxMarkerSize')!;
+
+test('scatter chart control panel should include an orientation control defaulting to vertical', () => {
+  expect(orientationControl).toBeDefined();
+  expect(orientationControl.config.default).toBe('vertical');
+  expect(orientationControl.config.options).toEqual([
+    ['vertical', expect.anything()],
+    ['horizontal', expect.anything()],
+  ]);
+});
+
+test('scatter chart control panel should include an optional dot size metric control', () => {
+  expect(sizeControl).toBeDefined();
+  expect(sizeControl.config.validators).toEqual([]);
+  expect(sizeControl.config.default).toBeNull();
+});
+
+const mockSizeControls = (
+  sizeValue: string | null,
+): ControlPanelsContainerProps =>
+  ({
+    controls: {
+      size: { value: sizeValue },
+      markerEnabled: { value: true },
+    },
+  }) as unknown as ControlPanelsContainerProps;
+
+test('dot size range controls should only be visible when a size metric is set', () => {
+  expect(minMarkerSizeControl.config.visibility(mockSizeControls(null))).toBe(
+    false,
+  );
+  expect(maxMarkerSizeControl.config.visibility(mockSizeControls(null))).toBe(
+    false,
+  );
+  expect(
+    minMarkerSizeControl.config.visibility(mockSizeControls('size_metric')),
+  ).toBe(true);
+  expect(
+    maxMarkerSizeControl.config.visibility(mockSizeControls('size_metric')),
+  ).toBe(true);
+});
+
+test('fixed marker size control should hide when a size metric is set', () => {
+  const markerSizeControl = getControl(config, 'markerSize')!;
+  expect(markerSizeControl.config.visibility(mockSizeControls(null))).toBe(
+    true,
+  );
+  expect(
+    markerSizeControl.config.visibility(mockSizeControls('size_metric')),
+  ).toBe(false);
+});
+
+test('Sort by may name the dot-size metric on a semantic view', () => {
+  // The dot-size metric is queried too, so sorting by it is a valid query.
+  const sortBy = controlPanel.controlPanelSections
+    .flatMap(section => section?.controlSetRows ?? [])
+    .flat()
+    .map(item => expandControlConfig(item as ControlSetItem, sharedControls))
+    .find(
+      item =>
+        !!item &&
+        typeof item === 'object' &&
+        'name' in item &&
+        item.name === 'timeseries_limit_metric',
+    ) as { config: Record<string, any> };
+  const state = {
+    datasource: {
+      id: 7,
+      type: DatasourceType.SemanticView,
+      columns: [],
+      metrics: [
+        { metric_name: 'm1', expression: 'm1' },
+        { metric_name: 'm2', expression: 'm2' },
+        { metric_name: 'm3', expression: 'm3' },
+      ],
+    },
+    form_data: { metrics: ['m1'], size: 'm2' },
+    controls: {},
+  } as unknown as ControlPanelState;
+  const props = sortBy.config.mapStateToProps(state, {
+    ...sortBy.config,
+    value: 'm2',
+  } as ControlState);
+
+  expect(
+    props.savedMetrics.map((m: { metric_name: string }) => m.metric_name),
+  ).toEqual(['m1', 'm2']);
+  expect(props.externalValidationErrors).toEqual([]);
 });

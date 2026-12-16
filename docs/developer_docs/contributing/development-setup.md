@@ -37,14 +37,16 @@ the first few sections - ("Fork & Clone", "docker compose" and "Installing Dev T
 ## Fork and Clone
 
 First, [fork the repository on GitHub](https://help.github.com/articles/about-forks/),
-then clone it.
-
-Second, you can clone the main repository directly, but you won't be able to send pull requests.
+then clone your fork and add the official repository as an `upstream` remote so you can stay synced:
 
 ```bash
+# Clone via SSH (or use https://github.com/your-username/superset.git with a Personal Access Token)
 git clone git@github.com:your-username/superset.git
 cd superset
+git remote add upstream https://github.com/apache/superset.git
 ```
+
+Second, you can clone the main repository directly (`https://github.com/apache/superset.git`), but you won't be able to send pull requests without a fork.
 
 ## docker compose (recommended!)
 
@@ -71,7 +73,7 @@ Note that:
   [docker-compose.yml](https://github.com/apache/superset/blob/master/docker-compose.yml)
 - The local repository is mounted within the services, meaning updating
   the code on the host will be reflected in the docker images
-- Superset is served at localhost:9000/
+- Superset is served at `http://localhost:9000/` (the webpack dev server, with hot reloading), and also at `http://localhost:8088/` (Flask directly) or `http://localhost/` (the `nginx` reverse proxy on port `80`)
 - You can login with admin/admin
 
 :::note
@@ -88,7 +90,6 @@ using our `docker compose` constructs to support production-type use-cases. For 
 environments, we recommend using [minikube](https://minikube.sigs.k8s.io/docs/start/) along
 our [installing on k8s](https://superset.apache.org/docs/installation/running-on-kubernetes)
 documentation.
-configured to be secure.
 :::
 
 ### Supported environment variables
@@ -96,13 +97,16 @@ configured to be secure.
 Affecting the Docker build process:
 
 - **SUPERSET_BUILD_TARGET (default=dev):** which --target to build, either `lean` or `dev` are commonly used
-- **INCLUDE_FIREFOX (default=false):** whether to include the Firefox headless browser in the build
-- **INCLUDE_CHROMIUM (default=false):** whether to include the Chromium headless browser in the build
+- **INCLUDE_CHROMIUM (default=false):** whether to include Playwright and the Chromium headless browser in the build, which Alerts & Reports and thumbnails need to take screenshots
 - **BUILD_TRANSLATIONS(default=false):** whether to compile the translations from the .po files available
 - **SUPERSET_LOAD_EXAMPLES (default=yes):** whether to load the examples into the database upon startup,
-  save some precious time on startup by `SUPERSET_LOAD_EXAMPLES=no docker compose up`
+  save some precious time on startup by `SUPERSET_LOAD_EXAMPLES=no docker compose up`. Once the example
+  data and dashboards are present in the databases, later `docker compose up` runs skip loading
+  them; run `SUPERSET_FORCE_LOAD_EXAMPLES=yes docker compose up` to reload the examples anyway.
 - **SUPERSET_LOG_LEVEL (default=info)**: Can be set to debug, info, warning, error, critical
   for more verbose logging
+- **SUPERSET_DEBUG_ENABLED (default=false)**: Enable Werkzeug debugger with interactive console.
+  Set to `true` for debugging: `SUPERSET_DEBUG_ENABLED=true docker compose up`
 
 For more env vars that affect your configuration, see this
 [superset_config.py](https://github.com/apache/superset/blob/master/docker/pythonpath_dev/superset_config.py)
@@ -131,12 +135,12 @@ In that case, the easy solution is to nuke the postgres db and start fresh. Note
 state of the database will be gone after doing this, so be cautious.
 
 ```bash
-# first stop docker-compose if it's running
-docker-compose down
+# first stop docker compose if it's running
+docker compose down
 # delete the volume containing the database
 docker volume rm superset_db_home
-# restart docker-compose, which will init a fresh database and load examples
-docker-compose up
+# restart docker compose, which will init a fresh database and load examples
+docker compose up
 ```
 
 ### Running multiple instances
@@ -149,6 +153,7 @@ make up
 ```
 
 This automatically:
+
 - Generates a unique project name from your directory name
 - Finds available ports (incrementing from 8088, 9000, etc. if already in use)
 - Displays the assigned URLs before starting
@@ -157,16 +162,16 @@ Each clone gets isolated containers and volumes, so you can run them side-by-sid
 
 Available commands (run from repo root):
 
-| Command | Description |
-|---------|-------------|
-| `make up` | Start services (foreground) |
-| `make up-detached` | Start services (background) |
-| `make down` | Stop all services |
-| `make ps` | Show running containers |
-| `make logs` | Follow container logs |
-| `make ports` | Show assigned URLs and ports |
-| `make open` | Open browser to dev server |
-| `make nuke` | Stop, remove volumes & local images |
+| Command            | Description                         |
+| ------------------ | ----------------------------------- |
+| `make up`          | Start services (foreground)         |
+| `make up-detached` | Start services (background)         |
+| `make down`        | Stop all services                   |
+| `make ps`          | Show running containers             |
+| `make logs`        | Follow container logs               |
+| `make ports`       | Show assigned URLs and ports        |
+| `make open`        | Open browser to dev server          |
+| `make nuke`        | Stop, remove volumes & local images |
 
 From a subdirectory, use: `make -C $(git rev-parse --show-toplevel) up`
 
@@ -177,6 +182,7 @@ Always use these commands instead of plain `docker compose down`, which won't kn
 ## GitHub Codespaces (Cloud Development)
 
 GitHub Codespaces provides a complete, pre-configured development environment in the cloud. This is ideal for:
+
 - Quick contributions without local setup
 - Consistent development environments across team members
 - Working from devices that can't run Docker locally
@@ -252,7 +258,7 @@ Your work is preserved and you can restart anytime.
 While `docker compose` simplifies a lot of the setup, there are still
 many things you'll want to set up locally to power your IDE, and things like
 **commit hooks**, **linters**, and **test-runners**. Note that you can do these
-things inside docker images with commands like `docker compose exec superset_app bash` for
+things inside docker images with commands like `docker compose exec superset bash` for
 instance, but many people like to run that tooling from their host.
 :::
 
@@ -269,36 +275,36 @@ pip install -r requirements/development.txt
 
 ### Git Hooks
 
-Superset uses Git pre-commit hooks courtesy of [pre-commit](https://pre-commit.com/).
+Superset uses Git pre-commit hooks courtesy of [prek](https://prek.j178.dev/).
 To install run the following:
 
 ```bash
-pre-commit install
+prek install
 ```
 
 This will install the hooks in your local repository. From now on, a series of checks will
 automatically run whenever you make a Git commit.
 
-#### Running Pre-commit Manually
+#### Running Pre-commit Hooks Manually
 
 You can also run the pre-commit checks manually in various ways:
 
-- **Run pre-commit on all files (same as CI):**
+- **Run pre-commit hooks on all files (same as CI):**
 
   To run the pre-commit checks across all files in your repository, use the following command:
 
   ```bash
-  pre-commit run --all-files
+  prek run --all-files
   ```
 
   This is the same set of checks that will run during CI, ensuring your changes meet the project's standards.
 
-- **Run pre-commit on a specific file:**
+- **Run pre-commit hooks on a specific file:**
 
   If you want to check or fix a specific file, you can do so by specifying the file path:
 
   ```bash
-  pre-commit run --files path/to/your/file.py
+  prek run --files path/to/your/file.py
   ```
 
   This will only run the checks on the file(s) you specify.
@@ -308,13 +314,13 @@ You can also run the pre-commit checks manually in various ways:
   To run a specific check (hook) across all files or a particular file, use the following command:
 
   ```bash
-  pre-commit run <hook_id> --all-files
+  prek run <hook_id> --all-files
   ```
 
   Or for a specific file:
 
   ```bash
-  pre-commit run <hook_id> --files path/to/your/file.py
+  prek run <hook_id> --files path/to/your/file.py
   ```
 
   Replace `<hook_id>` with the ID of the specific hook you want to run. You can find the list
@@ -323,28 +329,33 @@ You can also run the pre-commit checks manually in various ways:
 ## Working with LLMs
 
 ### Environment Setup
+
 Ensure Docker Compose is running before starting LLM sessions:
+
 ```bash
 docker compose up
 ```
 
 Validate your environment:
+
 ```bash
 curl -f http://localhost:8088/health && echo "✅ Superset ready"
 ```
 
 ### LLM Session Best Practices
+
 - Always validate environment setup first using the health checks above
-- Use focused validation commands: `pre-commit run` (not `--all-files`)
-- **Read [LLMS.md](https://github.com/apache/superset/blob/master/LLMS.md) first** - Contains comprehensive development guidelines, coding standards, and critical refactor information
+- Use focused validation commands: `prek run` (not `--all-files`)
+- **Read [AGENTS.md](https://github.com/apache/superset/blob/master/AGENTS.md) first** - Contains comprehensive development guidelines, coding standards, and critical refactor information
 - **Check platform-specific files** when available:
   - `CLAUDE.md` - For Claude/Anthropic tools
   - `CURSOR.md` - For Cursor editor
   - `GEMINI.md` - For Google Gemini tools
   - `GPT.md` - For OpenAI/ChatGPT tools
-- Follow the TypeScript migration guidelines and avoid deprecated patterns listed in LLMS.md
+- Follow the TypeScript migration guidelines and avoid deprecated patterns listed in AGENTS.md
 
 ### Key Development Commands
+
 ```bash
 # Frontend development
 cd superset-frontend
@@ -354,13 +365,13 @@ npm run test -- filename.test.tsx  # Run single test file
 npm run lint         # Linting and type checking
 
 # Backend validation
-pre-commit run mypy  # Type checking
+prek run mypy  # Type checking
 pytest              # Run all tests
 pytest tests/unit_tests/specific_test.py  # Run single test file
 pytest tests/unit_tests/  # Run all tests in directory
 ```
 
-For detailed development context, environment setup, and coding guidelines, see [LLMS.md](https://github.com/apache/superset/blob/master/LLMS.md).
+For detailed development context, environment setup, and coding guidelines, see [AGENTS.md](https://github.com/apache/superset/blob/master/AGENTS.md).
 
 ## Alternatives to `docker compose`
 
@@ -378,7 +389,7 @@ functioning across environments.
 Make sure your machine meets the [OS dependencies](https://superset.apache.org/docs/installation/pypi#os-dependencies) before following these steps.
 You also need to install MySQL.
 
-Ensure that you are using Python version 3.9, 3.10 or 3.11, then proceed with:
+Ensure that you are using Python version 3.11 or 3.12, then proceed with:
 
 ```bash
 # Create a virtual environment and activate it (recommended)
@@ -388,8 +399,8 @@ source venv/bin/activate
 # Install external dependencies
 pip install -r requirements/development.txt
 
-# Install Superset in editable (development) mode
-pip install -e .
+# Install Superset and its matching core in editable (development) mode
+pip install -e ./superset-core -e .
 
 # Initialize the database
 superset db upgrade
@@ -485,8 +496,8 @@ Frontend assets (TypeScript, JavaScript, CSS, and images) must be compiled in or
 
 First, be sure you are using the following versions of Node.js and npm:
 
-- `Node.js`: Version 22 (LTS)
-- `npm`: Version 10
+- `Node.js`: Version 26 (see `superset-frontend/.nvmrc` for the exact version)
+- `npm`: Version 11
 
 We recommend using [nvm](https://github.com/nvm-sh/nvm) to manage your node environment:
 
@@ -499,8 +510,8 @@ export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
 
 cd superset-frontend
-nvm install --lts
-nvm use --lts
+nvm install
+nvm use
 ```
 
 Or if you use the default macOS starting with Catalina shell `zsh`, try:
@@ -510,6 +521,33 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.37.0/install
 ```
 
 For those interested, you may also try out [avn](https://github.com/nvm-sh/nvm#deeper-shell-integration) to automatically switch to the node version that is required to run Superset frontend.
+
+##### zstd
+
+`npm run dev-server` proxies requests to your local Superset server and rewrites the HTML it returns, so it has to decompress responses sent with `Content-Encoding: zstd`. It does that with [`simple-zstd`](https://www.npmjs.com/package/simple-zstd), which wraps the system `zstd` binary instead of bundling one. That binary has to be on your `PATH`:
+
+```bash
+# macOS
+brew install zstd
+
+# Ubuntu/Debian
+sudo apt install zstd
+
+# openSUSE
+sudo zypper install zstd
+
+# Windows
+choco install zstd
+```
+
+`simple-zstd` looks for the binary when it is first imported, not when a response is decompressed, so a missing `zstd` stops the dev server at startup with:
+
+```
+Error: Can not access zstd! Is it installed?
+    at Object.<anonymous> (.../node_modules/simple-zstd/dist/src/index.js:102:11)
+```
+
+The message names the dependency, but it surfaces from inside `webpack.proxy-config.js` while the webpack config is loading, which reads like a build-tooling failure rather than a missing system package.
 
 #### Install dependencies
 
@@ -542,7 +580,7 @@ There are three types of assets you can build:
 
 1. `npm run build`: the production assets, CSS/JSS minified and optimized
 2. `npm run dev-server`: local development assets, with sourcemaps and hot refresh support
-3. `npm run build-instrumented`: instrumented application code for collecting code coverage from Cypress tests
+3. `npm run build-instrumented`: instrumented application code for collecting code coverage from end-to-end tests
 
 If while using the above commands you encounter an error related to the limit of file watchers:
 
@@ -645,7 +683,7 @@ If you want to use the same flag in the client code, also add it to the FeatureF
 
 ```typescript
 export enum FeatureFlag {
-  SCOPED_FILTER = "SCOPED_FILTER",
+  SCOPED_FILTER = 'SCOPED_FILTER',
 }
 ```
 
@@ -657,11 +695,11 @@ The current status of the usability of each flag (stable vs testing, etc) can be
 
 ## Git Hooks
 
-Superset uses Git pre-commit hooks courtesy of [pre-commit](https://pre-commit.com/). To install run the following:
+Superset uses Git pre-commit hooks courtesy of [prek](https://prek.j178.dev/). To install run the following:
 
 ```bash
 pip3 install -r requirements/development.txt
-pre-commit install
+prek install
 ```
 
 A series of checks will now run when you make a git commit.
@@ -685,7 +723,7 @@ can find all of the workflows and other assets under the `.github/` folder. This
 
 - running the backend unit test suites (`tests/`)
 - running the frontend test suites (`superset-frontend/src/**.*.test.*`)
-- running our Playwright end-to-end tests (`superset-frontend/playwright/`) and legacy Cypress tests (`superset-frontend/cypress-base/`)
+- running our Playwright end-to-end tests (`superset-frontend/playwright/`)
 - linting the codebase, including all Python, Typescript and Javascript, yaml and beyond
 - checking for all sorts of other rules conventions
 
@@ -760,7 +798,7 @@ pytest tests/unit_tests/*
 
 #### Integration Tests
 
-For more complex pytest-defined integration tests (not to be confused with our end-to-end Cypress tests), many tests will require having a working test environment. Some tests require a database, Celery, and potentially other services or libraries installed.
+For more complex pytest-defined integration tests (not to be confused with our end-to-end Playwright tests), many tests will require having a working test environment. Some tests require a database, Celery, and potentially other services or libraries installed.
 
 ### Running Tests with `act`
 
@@ -801,6 +839,12 @@ To run a single test file:
 npm run test -- path/to/file.js
 ```
 
+Jest uses 80% of the machine's cores by default. On a shared or busy machine, cap the worker pool with `JEST_MAX_WORKERS` (a number or a percentage):
+
+```bash
+JEST_MAX_WORKERS=2 npm run test -- path/to/file.js
+```
+
 #### Known Issues and Workarounds
 
 **Jest Test Hanging (MessageChannel Issue)**
@@ -814,6 +858,7 @@ If Jest tests hang with "Jest did not exit one second after the test run has com
 **To verify if still needed**: Remove the MessageChannel mocking lines and run `npm test -- --shard=4/8`. If tests hang, the workaround is still required.
 
 **Future removal conditions**: This workaround can be removed when:
+
 - rc-overflow updates to properly clean up MessagePorts in test environments
 - Jest updates to handle MessageChannel/MessagePort cleanup better
 - Ant Design switches away from rc-overflow
@@ -870,8 +915,6 @@ superset:
     user: "root"
     depends_on: *superset-depends-on
     volumes: *superset-volumes
-    environment:
-      CYPRESS_CONFIG: "${CYPRESS_CONFIG}"
 ```
 
 Start Superset as usual
@@ -958,9 +1001,9 @@ VSCode will not stop on breakpoints right away. We've attached to PID 6 however 
 To debug Flask running in POD inside a kubernetes cluster, you'll need to make sure the pod runs as root and is granted the SYS_TRACE capability.These settings should not be used in production environments.
 
 ```yaml
-  securityContext:
-    capabilities:
-      add: ["SYS_PTRACE"]
+securityContext:
+  capabilities:
+    add: ['SYS_PTRACE']
 ```
 
 See [set capabilities for a container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-capabilities-for-a-container) for more details.

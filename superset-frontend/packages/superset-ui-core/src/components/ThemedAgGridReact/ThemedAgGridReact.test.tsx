@@ -185,7 +185,7 @@ test('onGridReady wrapper calls user callback and exposes api on container', () 
   );
 
   // Retrieve the wrapped handler that was passed to AgGridReact
-  const lastCall = (AgGridReact as jest.Mock).mock.calls.at(-1)[0];
+  const [lastCall] = (AgGridReact as jest.Mock).mock.calls.at(-1);
   const wrappedOnGridReady = lastCall.onGridReady as Function;
 
   const mockApi = { setGridOption: jest.fn() };
@@ -206,7 +206,7 @@ test('onFirstDataRendered wrapper calls user callback', () => {
     />,
   );
 
-  const lastCall = (AgGridReact as jest.Mock).mock.calls.at(-1)[0];
+  const [lastCall] = (AgGridReact as jest.Mock).mock.calls.at(-1);
   const wrappedOnFirstDataRendered = lastCall.onFirstDataRendered as Function;
 
   wrappedOnFirstDataRendered({ firstRow: 0 });
@@ -244,6 +244,34 @@ test('wraps component with proper container div', () => {
   expect(wrapper).toBeInTheDocument();
   // Styles are now applied via css prop, not inline styles
   expect(wrapper).toHaveAttribute('data-themed-ag-grid', 'true');
+});
+
+test('applies non-transparent backgrounds to native menus, tooltips and overlays', () => {
+  const customTheme = {
+    ...supersetTheme,
+    colorBgElevated: '#f2f2f2',
+  };
+
+  render(
+    <ThemeProvider theme={customTheme}>
+      <ThemedAgGridReact rowData={mockRowData} columnDefs={mockColumnDefs} />
+    </ThemeProvider>,
+  );
+
+  const agGrid = screen.getByTestId('ag-grid-react');
+  const theme = JSON.parse(agGrid.getAttribute('data-theme') || '{}');
+
+  // ag-grid's own context/column menus, side bar, tooltips and overlays are
+  // rendered against these params rather than `backgroundColor` (which is
+  // intentionally 'transparent' so the surrounding app shows through the
+  // grid body). Without explicit values they inherit transparency too,
+  // making native menus/popups unreadable.
+  expect(theme.chromeBackgroundColor).toBe('#f2f2f2');
+  expect(theme.menuBackgroundColor).toBe('#f2f2f2');
+  expect(theme.menuBorder).toBe(true);
+  expect(theme.sideBarBackgroundColor).toBe('#f2f2f2');
+  expect(theme.tooltipBackgroundColor).toBe('#f2f2f2');
+  expect(theme.modalOverlayBackgroundColor).toBe('#f2f2f2');
 });
 
 test('handles missing theme gracefully', () => {

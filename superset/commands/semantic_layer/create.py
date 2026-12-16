@@ -21,7 +21,9 @@ from functools import partial
 from typing import Any
 
 from flask_appbuilder.models.sqla import Model
+from flask_babel import lazy_gettext as _
 from sqlalchemy.exc import SQLAlchemyError
+from superset_core.semantic_layers.view import SemanticView as SemanticViewABC
 
 from superset.commands.base import BaseCommand
 from superset.commands.semantic_layer.exceptions import (
@@ -29,8 +31,16 @@ from superset.commands.semantic_layer.exceptions import (
     SemanticLayerInvalidError,
     SemanticLayerNotFoundError,
     SemanticViewCreateFailedError,
+    SemanticViewForbiddenError,
+    SemanticViewInvalidError,
 )
+from superset.commands.semantic_layer.utils import (
+    twin_error,
+    validate_configuration,
+)
+from superset.commands.utils import current_user_can_modify_object
 from superset.daos.semantic_layer import SemanticLayerDAO, SemanticViewDAO
+from superset.exceptions import SupersetSecurityException
 from superset.semantic_layers.registry import registry
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
@@ -68,7 +78,7 @@ class CreateSemanticLayerCommand(BaseCommand):
 
         # Validate configuration against the plugin
         cls = registry[sl_type]
-        cls.from_configuration(self._properties["configuration"])
+        validate_configuration(cls, self._properties["configuration"])
 
 
 class CreateSemanticViewCommand(BaseCommand):
@@ -92,13 +102,84 @@ class CreateSemanticViewCommand(BaseCommand):
 
     def validate(self) -> None:
         layer_uuid: str = self._properties.get("semantic_layer_uuid", "")
-        if not SemanticLayerDAO.find_by_uuid(layer_uuid):
+        layer = SemanticLayerDAO.find_by_uuid(layer_uuid)
+        if not layer:
             raise SemanticLayerNotFoundError()
+        try:
+            layer.raise_for_access()
+        except SupersetSecurityException as ex:
+            raise SemanticViewForbiddenError() from ex
+
+        if not current_user_can_modify_object(layer):
+            raise SemanticViewForbiddenError()
 
         name: str = self._properties.get("name", "")
-        configuration: dict[str, Any] = self._properties.get("configuration") or {}
-        if not SemanticViewDAO.validate_uniqueness(name, layer_uuid, configuration):
-            raise ValueError(
+        raw_configuration: dict[str, Any] | str = (
+            self._properties.get("configuration") or {}
+        )
+        try:
+            configuration: Any = (
+                json.loads(raw_configuration)
+                if isinstance(raw_configuration, str)
+                else raw_configuration
+            )
+        except ValueError:
+            configuration = None
+        if not isinstance(configuration, dict):
+            raise SemanticViewInvalidError(
+                _("The view configuration must be a JSON object.")
+            )
+        # Refuse known duplicates before spending a provider lookup on them, so a
+        # resent batch reaches its remaining views within the bulk time budget.
+        # No lock yet: it would be held across the provider call.
+        self._validate_uniqueness(name, layer_uuid, configuration, lock=False)
+        try:
+            configuration = layer.implementation.prepare_view_configuration(
+                name, configuration
+            )
+            view: SemanticViewABC | None = layer.implementation.get_semantic_view(
+                name, configuration
+            )
+        except Exception as ex:  # pylint: disable=broad-except
+            logger.warning(
+                "Semantic view lookup failed for layer %s, view %s: %s",
+                layer_uuid,
+                name,
+                type(ex).__name__,
+            )
+            view = None
+        if view is None:
+            logger.info(
+                "Semantic view lookup produced no view for layer %s, view %s",
+                layer_uuid,
+                name,
+            )
+            raise SemanticViewInvalidError(
+                _(
+                    "Couldn't validate this semantic view: it may not exist, "
+                    "or the semantic layer is unreachable."
+                )
+            ) from None
+
+        self._properties["configuration"] = configuration
+
+        # Check again after the lookup, this time locking the layer row until the
+        # insert commits, so a concurrent create, rename or restore of the same
+        # definition, or a layer delete, waits for this one.
+        self._validate_uniqueness(name, layer_uuid, configuration)
+
+    @staticmethod
+    def _validate_uniqueness(
+        name: str,
+        layer_uuid: str,
+        configuration: dict[str, Any],
+        lock: bool = True,
+    ) -> None:
+        if not SemanticViewDAO.validate_uniqueness(
+            name, layer_uuid, configuration, lock=lock
+        ):
+            raise twin_error(
+                SemanticViewDAO.find_twin(name, layer_uuid, configuration, lock=lock),
                 f"Semantic view '{name}' already exists for this layer"
-                " and configuration"
+                " and configuration",
             )

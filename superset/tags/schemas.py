@@ -18,6 +18,7 @@ from marshmallow import fields, Schema
 from marshmallow.validate import Length, Range
 
 from superset.dashboards.schemas import UserSchema
+from superset.subjects.schemas import SubjectResponseSchema
 
 delete_tags_schema = {"type": "array", "items": {"type": "string"}}
 object_type_description = "A title for the tag."
@@ -54,7 +55,10 @@ class TaggedObjectEntityResponseSchema(Schema):
     created_by = fields.Nested(UserSchema(exclude=["username"]))
     creator = fields.String()
     tags = fields.List(fields.Nested(TagGetResponseSchema()))
-    owners = fields.List(fields.Nested(UserSchema()))
+    editors = fields.List(fields.Nested(SubjectResponseSchema()))
+    viewers = fields.List(
+        fields.Nested(SubjectResponseSchema(only=("id", "label", "img", "type")))
+    )
 
 
 objects_to_tag_field = fields.List(
@@ -72,7 +76,7 @@ objects_to_tag_field = fields.List(
 
 
 class TagObjectSchema(Schema):
-    name = fields.String(validate=Length(min=1))
+    name = fields.String(required=True, validate=Length(min=1))
     description = fields.String(required=False, allow_none=True)
     objects_to_tag = objects_to_tag_field
 

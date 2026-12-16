@@ -23,27 +23,49 @@ import {
   userEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
-import { FeatureFlag, VizType } from '@superset-ui/core';
+import { FeatureFlag, VizType, getExtensionsRegistry } from '@superset-ui/core';
 import mockState from 'spec/fixtures/mockState';
 import { cachedSupersetGet } from 'src/utils/cachedSupersetGet';
+import downloadAsImage from 'src/utils/downloadAsImage';
+import downloadAsPdf from 'src/utils/downloadAsPdf';
+import * as chartAction from 'src/components/Chart/chartAction';
 import SliceHeaderControls, { SliceHeaderControlsProps } from '.';
+import { chart } from 'src/components/Chart/chartReducer';
 
 jest.mock('src/utils/cachedSupersetGet');
+jest.mock('src/explore/components/DataTablesPane', () => ({
+  ResultsPaneOnDashboard: ({
+    columnDisplayNames,
+  }: {
+    columnDisplayNames?: Record<string, string>;
+  }) => (
+    <div data-test="results-pane">
+      {JSON.stringify(columnDisplayNames ?? {})}
+    </div>
+  ),
+}));
+jest.mock('src/utils/downloadAsImage', () =>
+  jest.fn(() => jest.fn().mockResolvedValue(undefined)),
+);
+jest.mock('src/utils/downloadAsPdf', () =>
+  jest.fn(() => jest.fn().mockResolvedValue(undefined)),
+);
 
 const mockCachedSupersetGet = cachedSupersetGet as jest.MockedFunction<
   typeof cachedSupersetGet
 >;
 const SLICE_ID = 371;
-
 const createProps = (viz_type = VizType.Sunburst) =>
   ({
     addDangerToast: jest.fn(),
     addSuccessToast: jest.fn(),
+    addWarningToast: jest.fn(),
     exploreChart: jest.fn(),
     exportCSV: jest.fn(),
     exportFullCSV: jest.fn(),
     exportXLSX: jest.fn(),
     exportFullXLSX: jest.fn(),
+    exportPivotCSV: jest.fn(),
     exportPivotExcel: jest.fn(),
     forceRefresh: jest.fn(),
     handleToggleFullSize: jest.fn(),
@@ -78,16 +100,16 @@ const createProps = (viz_type = VizType.Sunburst) =>
       datasource: '58__table',
       description: 'test-description',
       description_markeddown: '',
-      owners: [],
       modified: '<span class="no-wrap">22 hours ago</span>',
       changed_on: 1617143411523,
+      editors: [],
     },
     isCached: [false],
     isExpanded: false,
     cachedDttm: [''],
     updatedDttm: 1617213803803,
     supersetCanExplore: true,
-    supersetCanCSV: true,
+    supersetCanDownload: true,
     componentId: 'CHART-fYo7IyvKZQ',
     dashboardId: 26,
     isFullSize: false,
@@ -123,10 +145,56 @@ const renderWrapper = (
   });
 };
 
-const openMenu = () => {
-  userEvent.click(screen.getByRole('button', { name: 'More Options' }));
+const openMenu = async () => {
+  await userEvent.click(screen.getByRole('button', { name: 'More Options' }));
 };
 
+test('Query inspector uses the dashboard slice when form data omits slice_id', async () => {
+  const props = createProps();
+  const request = '-- SQL\nSELECT saved_dashboard_chart';
+  render(
+    <SliceHeaderControls
+      {...props}
+      formData={{ datasource: '12__semantic_view', viz_type: 'table' }}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      initialState: {
+        ...mockState,
+        user: {
+          ...mockState.user,
+          roles: { Admin: [['can_view_query', 'Dashboard']] },
+        },
+        charts: {
+          0: {
+            ...chart,
+            queriesResponse: [{ query: '-- SQL\nSELECT unrelated' }],
+          },
+          [SLICE_ID]: {
+            ...chart,
+            id: SLICE_ID,
+            queriesResponse: [{ query: request }],
+          },
+        },
+      },
+    },
+  );
+  await openMenu();
+  await userEvent.click(await screen.findByText('Query inspector'));
+  await waitFor(() =>
+    expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe(
+      request,
+    ),
+  );
+});
+
+const mockDownloadAsImage = downloadAsImage as jest.MockedFunction<
+  typeof downloadAsImage
+>;
+const mockDownloadAsPdf = downloadAsPdf as jest.MockedFunction<
+  typeof downloadAsPdf
+>;
 const mockFullscreenElement = (getElement: () => Element | null) => {
   Object.defineProperty(document, 'fullscreenElement', {
     configurable: true,
@@ -136,6 +204,8 @@ const mockFullscreenElement = (getElement: () => Element | null) => {
 
 beforeEach(() => {
   mockCachedSupersetGet.mockClear();
+  mockDownloadAsImage.mockClear();
+  mockDownloadAsPdf.mockClear();
   mockCachedSupersetGet.mockResolvedValue({
     response: {} as Response,
     json: {
@@ -148,16 +218,72 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.restoreAllMocks();
   Reflect.deleteProperty(document, 'fullscreenElement');
+  // TypedRegistry has no remove(); reset to a no-op so a registered slot does
+  // not leak into other tests (the empty array is guarded, so nothing injects).
+  getExtensionsRegistry().set('dashboard.slice.header.menu', () => []);
 });
 
-test('Should render', () => {
+test('Should render', async () => {
   renderWrapper();
-  openMenu();
+  await openMenu();
   expect(screen.getByTestId(`slice_${SLICE_ID}-menu`)).toBeInTheDocument();
 });
 
-test('Should render default props', () => {
+test('Injects dashboard.slice.header.menu items at the top of the menu', async () => {
+  getExtensionsRegistry().set('dashboard.slice.header.menu', () => [
+    { key: 'custom-ext', label: 'Custom Menu Extension' },
+  ]);
+  renderWrapper();
+  await openMenu();
+
+  const injected = screen.getByText('Custom Menu Extension');
+  expect(injected).toBeInTheDocument();
+  // Sits above the built-in entries.
+  const forceRefresh = screen.getByText('Force refresh');
+  expect(
+    injected.compareDocumentPosition(forceRefresh) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test('Injects nothing when dashboard.slice.header.menu returns no items', async () => {
+  getExtensionsRegistry().set('dashboard.slice.header.menu', () => []);
+  renderWrapper();
+  await openMenu();
+
+  expect(screen.queryByText('Custom Menu Extension')).not.toBeInTheDocument();
+  // The menu still renders its built-in entries unchanged (no dangling divider
+  // is added since the empty array is guarded).
+  expect(screen.getByText('Force refresh')).toBeInTheDocument();
+});
+
+test('Menu survives a dashboard.slice.header.menu extension that throws', async () => {
+  getExtensionsRegistry().set('dashboard.slice.header.menu', () => {
+    throw new Error('boom');
+  });
+  renderWrapper();
+  await openMenu();
+
+  // The throw is isolated: the built-in menu still renders.
+  expect(screen.getByText('Force refresh')).toBeInTheDocument();
+  expect(screen.getByText('Enter fullscreen')).toBeInTheDocument();
+});
+
+test('Injects nothing when the extension returns a non-array', async () => {
+  getExtensionsRegistry().set(
+    'dashboard.slice.header.menu',
+    // JS registrations bypass the MenuItem[] type; a bad return must not crash.
+    (() => undefined) as never,
+  );
+  renderWrapper();
+  await openMenu();
+
+  expect(screen.getByText('Force refresh')).toBeInTheDocument();
+});
+
+test('Should render default props', async () => {
   const props = createProps();
 
   // @ts-expect-error - testing with missing required props
@@ -175,7 +301,7 @@ test('Should render default props', () => {
   delete props.isExpanded;
 
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   expect(screen.getByText('Enter fullscreen')).toBeInTheDocument();
   expect(screen.getByText('Force refresh')).toBeInTheDocument();
   expect(screen.getByText('Show chart description')).toBeInTheDocument();
@@ -192,23 +318,35 @@ test('Should render default props', () => {
 test('Should "export to CSV"', async () => {
   const props = createProps();
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   expect(props.exportCSV).toHaveBeenCalledTimes(0);
-  userEvent.hover(screen.getByText('Download'));
-  userEvent.click(await screen.findByText('Export to .CSV'));
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText('Export to .CSV'));
   expect(props.exportCSV).toHaveBeenCalledTimes(1);
-  expect(props.exportCSV).toHaveBeenCalledWith(371);
+  expect(props.exportCSV).toHaveBeenCalledWith(371, undefined);
+});
+
+test('Should pass the custom download filename without spaces', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  const input = await screen.findByTestId('download-filename-input');
+  await userEvent.type(input, 'my report 2026');
+  expect(input).toHaveValue('myreport2026');
+  await userEvent.click(await screen.findByText('Export to .CSV'));
+  expect(props.exportCSV).toHaveBeenCalledWith(371, 'myreport2026');
 });
 
 test('Should "export to Excel"', async () => {
   const props = createProps();
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   expect(props.exportXLSX).toHaveBeenCalledTimes(0);
-  userEvent.hover(screen.getByText('Download'));
-  userEvent.click(await screen.findByText('Export to Excel'));
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText('Export to Excel'));
   expect(props.exportXLSX).toHaveBeenCalledTimes(1);
-  expect(props.exportXLSX).toHaveBeenCalledWith(371);
+  expect(props.exportXLSX).toHaveBeenCalledWith(371, undefined);
 });
 
 test('Export full CSV is under featureflag', async () => {
@@ -217,8 +355,8 @@ test('Export full CSV is under featureflag', async () => {
   };
   const props = createProps(VizType.Table);
   renderWrapper(props);
-  openMenu();
-  userEvent.hover(screen.getByText('Download'));
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
   expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
   expect(screen.queryByText('Export to full .CSV')).not.toBeInTheDocument();
 });
@@ -229,12 +367,47 @@ test('Should "export full CSV"', async () => {
   };
   const props = createProps(VizType.Table);
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   expect(props.exportFullCSV).toHaveBeenCalledTimes(0);
-  userEvent.hover(screen.getByText('Download'));
-  userEvent.click(await screen.findByText('Export to full .CSV'));
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText('Export to full .CSV'));
   expect(props.exportFullCSV).toHaveBeenCalledTimes(1);
-  expect(props.exportFullCSV).toHaveBeenCalledWith(371);
+  expect(props.exportFullCSV).toHaveBeenCalledWith(371, undefined);
+});
+
+test('Should "export full CSV" for ag-grid table', async () => {
+  (global as any).featureFlags = {
+    [FeatureFlag.AllowFullCsvExport]: true,
+  };
+  const props = createProps(VizType.TableAgGrid);
+  renderWrapper(props);
+  await openMenu();
+  expect(props.exportFullCSV).toHaveBeenCalledTimes(0);
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText('Export to full .CSV'));
+  expect(props.exportFullCSV).toHaveBeenCalledTimes(1);
+  expect(props.exportFullCSV).toHaveBeenCalledWith(371, undefined);
+});
+
+test.each([
+  ['Export to full .CSV', 'exportFullCSV'],
+  ['Export to full Excel', 'exportFullXLSX'],
+] as const)('Tree mode offers %s with children', async (label, exportHook) => {
+  window.featureFlags = {
+    ...window.featureFlags,
+    [FeatureFlag.AllowFullCsvExport]: true,
+  };
+  const props = createProps(VizType.TableAgGrid);
+  props.formData = {
+    ...props.formData,
+    viz_type: VizType.TableAgGrid,
+    query_mode: 'tree',
+  };
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText(label));
+  expect(props[exportHook]).toHaveBeenCalledWith(371, undefined);
 });
 
 test('Should not show export full CSV if report is not table', async () => {
@@ -242,8 +415,8 @@ test('Should not show export full CSV if report is not table', async () => {
     [FeatureFlag.AllowFullCsvExport]: true,
   };
   renderWrapper();
-  openMenu();
-  userEvent.hover(screen.getByText('Download'));
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
   expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
   expect(screen.queryByText('Export to full .CSV')).not.toBeInTheDocument();
 });
@@ -254,8 +427,8 @@ test('Export full Excel is under featureflag', async () => {
   };
   const props = createProps(VizType.Table);
   renderWrapper(props);
-  openMenu();
-  userEvent.hover(screen.getByText('Download'));
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
   expect(await screen.findByText('Export to Excel')).toBeInTheDocument();
   expect(screen.queryByText('Export to full Excel')).not.toBeInTheDocument();
 });
@@ -266,12 +439,26 @@ test('Should "export full Excel"', async () => {
   };
   const props = createProps(VizType.Table);
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   expect(props.exportFullXLSX).toHaveBeenCalledTimes(0);
-  userEvent.hover(screen.getByText('Download'));
-  userEvent.click(await screen.findByText('Export to full Excel'));
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText('Export to full Excel'));
   expect(props.exportFullXLSX).toHaveBeenCalledTimes(1);
-  expect(props.exportFullXLSX).toHaveBeenCalledWith(371);
+  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, undefined);
+});
+
+test('Should "export full Excel" for ag-grid table', async () => {
+  (global as any).featureFlags = {
+    [FeatureFlag.AllowFullCsvExport]: true,
+  };
+  const props = createProps(VizType.TableAgGrid);
+  renderWrapper(props);
+  await openMenu();
+  expect(props.exportFullXLSX).toHaveBeenCalledTimes(0);
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText('Export to full Excel'));
+  expect(props.exportFullXLSX).toHaveBeenCalledTimes(1);
+  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, undefined);
 });
 
 test('Should not show export full Excel if report is not table', async () => {
@@ -279,8 +466,8 @@ test('Should not show export full Excel if report is not table', async () => {
     [FeatureFlag.AllowFullCsvExport]: true,
   };
   renderWrapper();
-  openMenu();
-  userEvent.hover(screen.getByText('Download'));
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
   expect(await screen.findByText('Export to Excel')).toBeInTheDocument();
   expect(screen.queryByText('Export to full Excel')).not.toBeInTheDocument();
 });
@@ -288,10 +475,10 @@ test('Should not show export full Excel if report is not table', async () => {
 test('Should export to pivoted Excel if report is pivot table', async () => {
   const props = createProps(VizType.PivotTable);
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   expect(props.exportPivotExcel).toHaveBeenCalledTimes(0);
-  userEvent.hover(screen.getByText('Download'));
-  userEvent.click(await screen.findByText('Export to Pivoted Excel'));
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText('Export to Pivoted Excel'));
   expect(props.exportPivotExcel).toHaveBeenCalledTimes(1);
   expect(props.exportPivotExcel).toHaveBeenCalledWith(
     '#chart-id-371 .pvtTable',
@@ -299,25 +486,81 @@ test('Should export to pivoted Excel if report is pivot table', async () => {
   );
 });
 
-test('Should "Show chart description"', () => {
+test('Should pass the custom download filename to the pivoted CSV export', async () => {
+  const props = createProps(VizType.PivotTable);
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.type(
+    await screen.findByTestId('download-filename-input'),
+    'pivot report',
+  );
+  await userEvent.click(await screen.findByText('Export to Pivoted .CSV'));
+  expect(props.exportPivotCSV).toHaveBeenCalledWith(371, 'pivotreport');
+});
+
+test('Should "Show chart description"', async () => {
   const props = createProps();
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   expect(props.toggleExpandSlice).toHaveBeenCalledTimes(0);
-  userEvent.click(screen.getByText('Show chart description'));
+  await userEvent.click(screen.getByText('Show chart description'));
   expect(props.toggleExpandSlice).toHaveBeenCalledTimes(1);
   expect(props.toggleExpandSlice).toHaveBeenCalledWith(371);
 });
 
-test('Should "Force refresh"', () => {
+test('Should "Force refresh"', async () => {
   const props = createProps();
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   expect(props.forceRefresh).toHaveBeenCalledTimes(0);
-  userEvent.click(screen.getByText('Force refresh'));
+  await userEvent.click(screen.getByText('Force refresh'));
   expect(props.forceRefresh).toHaveBeenCalledTimes(1);
   expect(props.forceRefresh).toHaveBeenCalledWith(371, 26);
   expect(props.addSuccessToast).toHaveBeenCalledTimes(1);
+});
+
+test('"Force refresh" is disabled while the chart is loading', async () => {
+  const props = createProps();
+  props.chartStatus = 'loading';
+  renderWrapper(props);
+  await openMenu();
+  const refreshItem = screen
+    .getByText('Force refresh')
+    .closest('[role="menuitem"]');
+  expect(refreshItem).toHaveAttribute('aria-disabled', 'true');
+  await userEvent.click(screen.getByText('Force refresh'));
+  expect(props.forceRefresh).not.toHaveBeenCalled();
+});
+
+test('"Force refresh" becomes enabled after the chart transitions from loading to done', async () => {
+  const props = createProps();
+  props.chartStatus = 'loading';
+  const { rerender } = renderWrapper(props);
+  await openMenu();
+  expect(
+    screen.getByText('Force refresh').closest('[role="menuitem"]'),
+  ).toHaveAttribute('aria-disabled', 'true');
+
+  rerender(<SliceHeaderControls {...props} chartStatus="success" />);
+
+  const refreshItemAfterLoad = screen
+    .getByText('Force refresh')
+    .closest('[role="menuitem"]');
+  expect(refreshItemAfterLoad).not.toHaveAttribute('aria-disabled', 'true');
+  await userEvent.click(screen.getByText('Force refresh'));
+  expect(props.forceRefresh).toHaveBeenCalledTimes(1);
+});
+
+test('"Force refresh" is enabled once the chart is done loading', async () => {
+  const props = createProps();
+  props.chartStatus = 'rendered';
+  renderWrapper(props);
+  await openMenu();
+  const refreshItem = screen
+    .getByText('Force refresh')
+    .closest('[role="menuitem"]');
+  expect(refreshItem).not.toHaveAttribute('aria-disabled', 'true');
 });
 
 test('Should sync local state after entering fullscreen', async () => {
@@ -334,7 +577,7 @@ test('Should sync local state after entering fullscreen', async () => {
     chartHolderRef: { current: mockDiv },
   };
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   expect(props.handleToggleFullSize).toHaveBeenCalledTimes(0);
   const fullscreenItem = screen.getByRole('menuitem', {
     name: /enter fullscreen/i,
@@ -363,7 +606,7 @@ test('Should sync local state after exiting fullscreen', async () => {
     chartHolderRef: { current: mockDiv },
   };
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   const fullscreenItem = screen.getByRole('menuitem', {
     name: /exit fullscreen/i,
   });
@@ -377,17 +620,17 @@ test('Should sync local state after exiting fullscreen', async () => {
   (document as any).exitFullscreen = originalExitFullscreen;
 });
 
-test('Drill to detail modal is under featureflag', () => {
+test('Drill to detail modal is under featureflag', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.DrillToDetail]: false,
   };
   const props = createProps();
   renderWrapper(props);
-  openMenu();
+  await openMenu();
   expect(screen.queryByText('Drill to detail')).not.toBeInTheDocument();
 });
 
-test('Should show "Drill to detail" with `can_explore`, `can_samples` & `can_get_drill_info` perms', () => {
+test('Should show "Drill to detail" with `can_explore`, `can_samples` & `can_get_drill_info` perms', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
@@ -400,11 +643,11 @@ test('Should show "Drill to detail" with `can_explore`, `can_samples` & `can_get
       ['can_get_drill_info', 'Dataset'],
     ],
   });
-  openMenu();
+  await openMenu();
   expect(screen.getByText('Drill to detail')).toBeInTheDocument();
 });
 
-test('Should show "Drill to detail" with `can_drill` & `can_samples` & `can_get_drill_info` perms', () => {
+test('Should show "Drill to detail" with `can_drill` & `can_samples` & `can_get_drill_info` perms', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
@@ -420,11 +663,11 @@ test('Should show "Drill to detail" with `can_drill` & `can_samples` & `can_get_
       ['can_get_drill_info', 'Dataset'],
     ],
   });
-  openMenu();
+  await openMenu();
   expect(screen.getByText('Drill to detail')).toBeInTheDocument();
 });
 
-test('Should show "Drill to detail" with both `canexplore` + `can_drill` & `can_samples` & `can_get_drill_info` perms', () => {
+test('Should show "Drill to detail" with both `canexplore` + `can_drill` & `can_samples` & `can_get_drill_info` perms', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
@@ -441,11 +684,11 @@ test('Should show "Drill to detail" with both `canexplore` + `can_drill` & `can_
       ['can_get_drill_info', 'Dataset'],
     ],
   });
-  openMenu();
+  await openMenu();
   expect(screen.getByText('Drill to detail')).toBeInTheDocument();
 });
 
-test('Should not show "Drill to detail" with neither of required perms', () => {
+test('Should not show "Drill to detail" with neither of required perms', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
@@ -457,11 +700,11 @@ test('Should not show "Drill to detail" with neither of required perms', () => {
   renderWrapper(props, {
     Admin: [['invalid_permission', 'Dashboard']],
   });
-  openMenu();
+  await openMenu();
   expect(screen.queryByText('Drill to detail')).not.toBeInTheDocument();
 });
 
-test('Should not show "Drill to detail" only `can_drill` perm', () => {
+test('Should not show "Drill to detail" only `can_drill` perm', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
@@ -473,11 +716,11 @@ test('Should not show "Drill to detail" only `can_drill` perm', () => {
   renderWrapper(props, {
     Admin: [['can_drill', 'Dashboard']],
   });
-  openMenu();
+  await openMenu();
   expect(screen.queryByText('Drill to detail')).not.toBeInTheDocument();
 });
 
-test('Should not show "Drill to detail" with only `can_drill` & `can_samples` perms', () => {
+test('Should not show "Drill to detail" with only `can_drill` & `can_samples` perms', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
@@ -492,11 +735,11 @@ test('Should not show "Drill to detail" with only `can_drill` & `can_samples` pe
       ['can_samples', 'Datasource'],
     ],
   });
-  openMenu();
+  await openMenu();
   expect(screen.queryByText('Drill to detail')).not.toBeInTheDocument();
 });
 
-test('Should not show "Drill to detail" with only `can_explore` & `can_samples` perms', () => {
+test('Should not show "Drill to detail" with only `can_explore` & `can_samples` perms', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
@@ -511,11 +754,11 @@ test('Should not show "Drill to detail" with only `can_explore` & `can_samples` 
       ['can_samples', 'Datasource'],
     ],
   });
-  openMenu();
+  await openMenu();
   expect(screen.queryByText('Drill to detail')).not.toBeInTheDocument();
 });
 
-test('Should not show "Drill to detail" with only `can_explore`, `can_drill` & `can_samples` perms', () => {
+test('Should not show "Drill to detail" with only `can_explore`, `can_drill` & `can_samples` perms', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
@@ -531,24 +774,69 @@ test('Should not show "Drill to detail" with only `can_explore`, `can_drill` & `
       ['can_drill', 'Dashboard'],
     ],
   });
-  openMenu();
+  await openMenu();
   expect(screen.queryByText('Drill to detail')).not.toBeInTheDocument();
 });
 
-test('Should show "View query"', () => {
+test('Should show "Query inspector"', async () => {
   const props = {
     ...createProps(),
     supersetCanExplore: false,
+    queriesResponse: null,
   };
   props.slice.slice_id = 18;
   renderWrapper(props, {
     Admin: [['can_view_query', 'Dashboard']],
   });
-  openMenu();
-  expect(screen.getByText('View query')).toBeInTheDocument();
+  await openMenu();
+  await userEvent.click(screen.getByText('Query inspector'));
+  expect(screen.getByRole('tab', { name: 'Stats' })).toBeInTheDocument();
+  expect(
+    screen.queryByRole('tab', { name: 'Response' }),
+  ).not.toBeInTheDocument();
 });
 
-test('Should not show "View query"', () => {
+test.each([
+  ['success', '250 ms'],
+  ['rendered', '250 ms'],
+  ['stopped', 'Not available'],
+])(
+  'shows the appropriate chart load time for a %s chart',
+  async (chartStatus, duration) => {
+    const getChartDataRequestSpy = jest
+      .spyOn(chartAction, 'getChartDataRequest')
+      .mockResolvedValue({ response: new Response(), json: { result: [] } });
+    const queriesResponse = [
+      { data: [{ country: 'KR' }, { country: 'US' }], is_cached: true },
+    ];
+    const props = {
+      ...createProps(),
+      chartStatus,
+      queriesResponse,
+      chartUpdateStartTime: 1000,
+      chartUpdateEndTime: 1250,
+    };
+    renderWrapper(props, {
+      Admin: [['can_view_query', 'Dashboard']],
+    });
+
+    await openMenu();
+    await userEvent.click(screen.getByText('Query inspector'));
+    await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
+
+    const stats = screen.getByTestId('query-inspector-stats');
+    expect(stats).toHaveTextContent('Queries1Returned rows2Cache hits1');
+    expect(stats).toHaveTextContent(
+      `Response size${new Blob([
+        JSON.stringify(queriesResponse),
+      ]).size.toLocaleString()} bytes`,
+    );
+    expect(stats).toHaveTextContent(`Chart load time${duration}`);
+    expect(getChartDataRequestSpy).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('Should not show "Query inspector"', async () => {
   const props = {
     ...createProps(),
     supersetCanExplore: false,
@@ -557,11 +845,28 @@ test('Should not show "View query"', () => {
   renderWrapper(props, {
     Admin: [['invalid_permission', 'Dashboard']],
   });
-  openMenu();
+  await openMenu();
+  expect(screen.queryByText('Query inspector')).not.toBeInTheDocument();
+});
+
+test('Should not show "View query" to a user who can explore but lacks can_view_query', async () => {
+  const props = {
+    ...createProps(),
+    supersetCanExplore: true,
+  };
+  renderWrapper(props, {
+    Admin: [
+      ['can_explore', 'Superset'],
+      ['can_samples', 'Datasource'],
+    ],
+  });
+  await openMenu();
+  // "Edit chart" shows with can_explore, so the menu has rendered.
+  expect(screen.getByText('Edit chart')).toBeInTheDocument();
   expect(screen.queryByText('View query')).not.toBeInTheDocument();
 });
 
-test('Should show "View as table"', () => {
+test('Should show "View as table"', async () => {
   const props = {
     ...createProps(),
     supersetCanExplore: false,
@@ -570,11 +875,11 @@ test('Should show "View as table"', () => {
   renderWrapper(props, {
     Admin: [['can_view_chart_as_table', 'Dashboard']],
   });
-  openMenu();
+  await openMenu();
   expect(screen.getByText('View as table')).toBeInTheDocument();
 });
 
-test('Should not show "View as table"', () => {
+test('Should not show "View as table"', async () => {
   const props = {
     ...createProps(),
     supersetCanExplore: false,
@@ -583,11 +888,11 @@ test('Should not show "View as table"', () => {
   renderWrapper(props, {
     Admin: [['invalid_permission', 'Dashboard']],
   });
-  openMenu();
+  await openMenu();
   expect(screen.queryByText('View as table')).not.toBeInTheDocument();
 });
 
-test('Should not show the "Edit chart" button', () => {
+test('Should not show the "Edit chart" button', async () => {
   const props = {
     ...createProps(),
     supersetCanExplore: false,
@@ -600,7 +905,7 @@ test('Should not show the "Edit chart" button', () => {
       ['can_view_chart_as_table', 'Dashboard'],
     ],
   });
-  openMenu();
+  await openMenu();
   expect(screen.queryByText('Edit chart')).not.toBeInTheDocument();
 });
 
@@ -638,14 +943,117 @@ test('Dataset drill info API call is not made when user lacks drill permissions'
   expect(mockCachedSupersetGet).not.toHaveBeenCalled();
 });
 
+test('Dataset drill info API call is made when user can only view chart as table', async () => {
+  (global as any).featureFlags = {
+    [FeatureFlag.DrillToDetail]: false,
+  };
+  const props = {
+    ...createProps(),
+    supersetCanExplore: false,
+  };
+  // "View as table" has its own permission, so label resolution must not be
+  // gated behind Drill to detail.
+  renderWrapper(props, {
+    Gamma: [
+      ['can_view_chart_as_table', 'Dashboard'],
+      ['can_get_drill_info', 'Dataset'],
+    ],
+  });
+
+  await waitFor(() =>
+    expect(mockCachedSupersetGet).toHaveBeenCalledWith({
+      endpoint: expect.stringContaining(
+        '/api/v1/dataset/58/drill_info/?q=(dashboard_id:26)',
+      ),
+    }),
+  );
+});
+
+test('Dataset drill info API call is made for an explore-only user', async () => {
+  (global as any).featureFlags = {
+    [FeatureFlag.DrillToDetail]: false,
+  };
+  // "View as table" is offered to `canExplore || canViewTable`, so the fetch that
+  // feeds its column headers has to cover the same set -- an explore user with
+  // neither `can_samples` nor `can_view_chart_as_table` opens the same modal.
+  renderWrapper(createProps(), {
+    Gamma: [['can_get_drill_info', 'Dataset']],
+  });
+
+  await waitFor(() =>
+    expect(mockCachedSupersetGet).toHaveBeenCalledWith({
+      endpoint: expect.stringContaining(
+        '/api/v1/dataset/58/drill_info/?q=(dashboard_id:26)',
+      ),
+    }),
+  );
+});
+
+test('Dataset drill info API call is not made without `can_get_drill_info`', async () => {
+  (global as any).featureFlags = {
+    [FeatureFlag.DrillToDetail]: false,
+  };
+  const props = {
+    ...createProps(),
+    supersetCanExplore: false,
+  };
+  // The endpoint is guarded by `can_get_drill_info` on Dataset, so requesting
+  // it without that permission would only ever produce a 403.
+  renderWrapper(props, {
+    Gamma: [['can_view_chart_as_table', 'Dashboard']],
+  });
+
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(mockCachedSupersetGet).not.toHaveBeenCalled();
+});
+
+test('Results grid receives verbose names for a view-as-table-only user', async () => {
+  (global as any).featureFlags = {
+    [FeatureFlag.DrillToDetail]: false,
+  };
+  mockCachedSupersetGet.mockResolvedValue({
+    response: {} as Response,
+    json: {
+      result: {
+        columns: [{ column_name: 'region', verbose_name: 'Region' }],
+        metrics: [{ metric_name: 'sum__num', verbose_name: 'Yearly Total' }],
+      },
+    },
+  } as any);
+  const props = {
+    ...createProps(),
+    supersetCanExplore: false,
+  };
+  renderWrapper(props, {
+    Gamma: [
+      ['can_view_chart_as_table', 'Dashboard'],
+      ['can_get_drill_info', 'Dataset'],
+    ],
+  });
+  // Let the drill_info request settle the way it would while the dashboard loads.
+  await waitFor(() => expect(mockCachedSupersetGet).toHaveBeenCalled());
+  await openMenu();
+  await userEvent.click(screen.getByTestId('view-query-menu-item'));
+
+  await waitFor(() =>
+    expect(
+      JSON.parse(screen.getByTestId('results-pane').textContent as string),
+    ).toEqual({
+      region: 'Region',
+      sum__num: 'Yearly Total',
+    }),
+  );
+});
+
 test('Should show "Embed code" in Share menu when feature flag is enabled and chart has data', async () => {
   window.featureFlags = {
     EMBEDDABLE_CHARTS: true,
   };
   const props = createProps();
   renderWrapper(props);
-  openMenu();
-  userEvent.hover(screen.getByText('Share'));
+  await openMenu();
+  await userEvent.hover(screen.getByText('Share'));
   expect(await screen.findByText('Embed code')).toBeInTheDocument();
 });
 
@@ -655,15 +1063,15 @@ test('Should NOT show "Embed code" in Share menu when feature flag is disabled',
   };
   const props = createProps();
   renderWrapper(props);
-  openMenu();
-  userEvent.hover(screen.getByText('Share'));
+  await openMenu();
+  await userEvent.hover(screen.getByText('Share'));
   expect(
     await screen.findByText('Copy permalink to clipboard'),
   ).toBeInTheDocument();
   expect(screen.queryByText('Embed code')).not.toBeInTheDocument();
 });
 
-test('Should pass formData to Share menu for embed code feature', () => {
+test('Should pass formData to Share menu for embed code feature', async () => {
   window.featureFlags = {
     EMBEDDABLE_CHARTS: true,
   };
@@ -671,6 +1079,428 @@ test('Should pass formData to Share menu for embed code feature', () => {
   const { container } = renderWrapper(props);
 
   expect(container).toBeInTheDocument();
-  openMenu();
+  await openMenu();
   expect(screen.getByText('Share')).toBeInTheDocument();
+});
+
+test('Download submenu shows standardized export screenshot and PDF labels', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  expect(
+    await screen.findByText('Export screenshot (jpeg)'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Export screenshot (png)')).toBeInTheDocument();
+  expect(screen.getByText('Export as PDF')).toBeInTheDocument();
+});
+
+test('Clicking "Export screenshot (jpeg)" calls downloadAsImage and logEvent', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText('Export screenshot (jpeg)'));
+  expect(downloadAsImage).toHaveBeenCalledWith(
+    `.dashboard-chart-id-${SLICE_ID}`,
+    props.slice.slice_name,
+    true,
+    expect.anything(),
+    { filename: undefined },
+    props.addWarningToast,
+  );
+  expect(props.logEvent).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ chartId: SLICE_ID }),
+  );
+});
+
+test('Export screenshot (png) submenu shows Transparent and Solid options', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.hover(await screen.findByText('Export screenshot (png)'));
+  expect(await screen.findByText('Transparent background')).toBeInTheDocument();
+  expect(screen.getByText('Solid background')).toBeInTheDocument();
+});
+
+test('Clicking "Transparent background" calls downloadAsImage with transparent option and logEvent', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.hover(await screen.findByText('Export screenshot (png)'));
+  await userEvent.click(await screen.findByText('Transparent background'));
+  expect(downloadAsImage).toHaveBeenCalledWith(
+    `.dashboard-chart-id-${SLICE_ID}`,
+    props.slice.slice_name,
+    true,
+    expect.anything(),
+    {
+      format: 'png',
+      backgroundType: 'transparent',
+      filename: undefined,
+    },
+    props.addWarningToast,
+  );
+  expect(props.logEvent).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      chartId: SLICE_ID,
+      backgroundType: 'transparent',
+    }),
+  );
+});
+
+test('Clicking "Solid background" calls downloadAsImage with solid option and logEvent', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.hover(await screen.findByText('Export screenshot (png)'));
+  await userEvent.click(await screen.findByText('Solid background'));
+  expect(downloadAsImage).toHaveBeenCalledWith(
+    `.dashboard-chart-id-${SLICE_ID}`,
+    props.slice.slice_name,
+    true,
+    expect.anything(),
+    {
+      format: 'png',
+      backgroundType: 'solid',
+      filename: undefined,
+    },
+    props.addWarningToast,
+  );
+  expect(props.logEvent).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      chartId: SLICE_ID,
+      backgroundType: 'solid',
+    }),
+  );
+});
+
+test('Clicking "Export as PDF" calls downloadAsPdf and logEvent', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText('Export as PDF'));
+  expect(downloadAsPdf).toHaveBeenCalledWith(
+    `.dashboard-chart-id-${SLICE_ID}`,
+    props.slice.slice_name,
+    true,
+    props.addWarningToast,
+    undefined,
+    undefined,
+  );
+  expect(props.logEvent).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ chartId: SLICE_ID }),
+  );
+});
+
+const typeDownloadFilename = async (filename: string) => {
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.type(
+    await screen.findByTestId('download-filename-input'),
+    filename,
+  );
+};
+
+test('Custom download filename is passed to the PDF export', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await typeDownloadFilename('My Chart');
+  await userEvent.click(await screen.findByText('Export as PDF'));
+  expect(downloadAsPdf).toHaveBeenCalledWith(
+    `.dashboard-chart-id-${SLICE_ID}`,
+    props.slice.slice_name,
+    true,
+    props.addWarningToast,
+    undefined,
+    'MyChart',
+  );
+});
+
+test('Custom download filename is passed to the image export', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await typeDownloadFilename('My Chart');
+  await userEvent.click(await screen.findByText('Export screenshot (jpeg)'));
+  expect(downloadAsImage).toHaveBeenCalledWith(
+    `.dashboard-chart-id-${SLICE_ID}`,
+    props.slice.slice_name,
+    true,
+    expect.anything(),
+    { filename: 'MyChart' },
+    props.addWarningToast,
+  );
+});
+
+test('Should show single fetched query tooltip with timestamp', async () => {
+  const updatedDttm = Date.parse('2024-01-28T10:00:00.000Z');
+  const props = createProps();
+  props.isCached = [false];
+  props.cachedDttm = [''];
+  props.updatedDttm = updatedDttm;
+
+  renderWrapper(props);
+  await openMenu();
+
+  const refreshButton = screen.getByText('Force refresh');
+  expect(refreshButton).toBeInTheDocument();
+
+  await userEvent.hover(refreshButton);
+  expect(await screen.findByText(/Fetched/)).toBeInTheDocument();
+});
+
+test('Should show single cached query tooltip with timestamp', async () => {
+  const cachedDttm = '2024-01-28T10:00:00.000Z';
+  const props = createProps();
+  props.isCached = [true];
+  props.cachedDttm = [cachedDttm];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  const refreshButton = screen.getByText('Force refresh');
+  expect(refreshButton).toBeInTheDocument();
+
+  await userEvent.hover(refreshButton);
+  expect(await screen.findByText(/Cached/)).toBeInTheDocument();
+});
+
+test('Should show when a cached query expires', async () => {
+  const props = createProps();
+  props.isCached = [true];
+  props.cachedDttm = [new Date(Date.now() - 5 * 60 * 1000).toISOString()];
+  // 5 minutes already elapsed, so 2 hours remain.
+  props.cacheTimeout = [2 * 3600 + 5 * 60];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(
+    await screen.findByText('Cached 5 minutes ago, expires in 2 hours'),
+  ).toBeInTheDocument();
+});
+
+test('Should say no expiry is set when the cache timeout is 0', async () => {
+  const props = createProps();
+  props.isCached = [true];
+  props.cachedDttm = [new Date(Date.now() - 5 * 60 * 1000).toISOString()];
+  props.cacheTimeout = [0];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(
+    await screen.findByText('Cached 5 minutes ago, no expiry set'),
+  ).toBeInTheDocument();
+});
+
+test('Should show the expiry per query when queries differ', async () => {
+  const props = createProps(VizType.Table);
+  props.isCached = [true, true];
+  props.cachedDttm = [
+    new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+    new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+  ];
+  props.cacheTimeout = [2 * 3600 + 5 * 60, 0];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(
+    await screen.findByText(
+      'Query 1: Cached 5 minutes ago, expires in 2 hours',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('Query 2: Cached 5 minutes ago, no expiry set'),
+  ).toBeInTheDocument();
+});
+
+test.each([
+  ['unknown', [null]],
+  ['not passed', undefined],
+])(
+  'Should not show an expiry when the cache timeout is %s',
+  async (_case, cacheTimeout) => {
+    const props = createProps();
+    props.isCached = [true];
+    props.cachedDttm = [new Date(Date.now() - 5 * 60 * 1000).toISOString()];
+    props.cacheTimeout = cacheTimeout;
+    props.updatedDttm = null;
+
+    renderWrapper(props);
+    await openMenu();
+
+    await userEvent.hover(screen.getByText('Force refresh'));
+    expect(await screen.findByText(/Cached/)).toBeInTheDocument();
+    expect(screen.queryByText(/expires/)).not.toBeInTheDocument();
+  },
+);
+
+test('Should not show an expiry once the cached result has already expired', async () => {
+  const props = createProps();
+  props.isCached = [true];
+  props.cachedDttm = [new Date(Date.now() - 2 * 3600 * 1000).toISOString()];
+  props.cacheTimeout = [3600];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(await screen.findByText(/Cached/)).toBeInTheDocument();
+  expect(screen.queryByText(/expires/)).not.toBeInTheDocument();
+});
+
+test('Should show multiple per-query tooltips when all queries are fetched', async () => {
+  const cachedDttm1 = '';
+  const cachedDttm2 = '';
+  const updatedDttm = Date.parse('2024-01-28T10:10:00.000Z');
+  const props = createProps(VizType.Table);
+  props.isCached = [false, false];
+  props.cachedDttm = [cachedDttm1, cachedDttm2];
+  props.updatedDttm = updatedDttm;
+
+  renderWrapper(props);
+  await openMenu();
+
+  const refreshButton = screen.getByText('Force refresh');
+  expect(refreshButton).toBeInTheDocument();
+
+  await userEvent.hover(refreshButton);
+  expect(await screen.findByText(/Fetched/)).toBeInTheDocument();
+});
+
+test('Should show multiple per-query tooltips when all queries are cached', async () => {
+  const cachedDttm1 = '2025-01-28T10:00:00.000Z';
+  const cachedDttm2 = '2024-01-28T10:05:00.000Z';
+  const props = createProps(VizType.Table);
+  props.isCached = [true, true];
+  props.cachedDttm = [cachedDttm1, cachedDttm2];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  const refreshButton = screen.getByText('Force refresh');
+  expect(refreshButton).toBeInTheDocument();
+
+  await userEvent.hover(refreshButton);
+  expect(await screen.findByText(/Query 1: Cached/)).toBeInTheDocument();
+  expect(await screen.findByText(/Query 2: Cached/)).toBeInTheDocument();
+});
+
+test('Should deduplicate identical cache times in tooltip', async () => {
+  const sameCachedDttm = '2024-01-28T10:00:00.000Z';
+  const props = createProps(VizType.Table);
+  props.isCached = [true, true];
+  props.cachedDttm = [sameCachedDttm, sameCachedDttm];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  const refreshButton = screen.getByText('Force refresh');
+  expect(refreshButton).toBeInTheDocument();
+
+  await userEvent.hover(refreshButton);
+  expect(await screen.findByText(/Cached/)).toBeInTheDocument();
+});
+
+test('Should handle three or more queries with different cache states', async () => {
+  const cachedDttm1 = '2024-01-28T10:00:00.000Z';
+  const cachedDttm2 = '2024-01-28T10:05:00.000Z';
+  const cachedDttm3 = '';
+  const updatedDttm = Date.parse('2024-01-28T10:15:00.000Z');
+  const props = createProps(VizType.Table);
+  props.isCached = [true, false, true];
+  props.cachedDttm = [cachedDttm1, cachedDttm2, cachedDttm3];
+  props.updatedDttm = updatedDttm;
+
+  renderWrapper(props);
+  await openMenu();
+
+  const refreshButton = screen.getByText('Force refresh');
+  expect(refreshButton).toBeInTheDocument();
+
+  await userEvent.hover(refreshButton);
+
+  expect(await screen.findByText(/Query 1:/)).toBeInTheDocument();
+  expect(await screen.findByText(/Query 2:/)).toBeInTheDocument();
+  expect(await screen.findByText(/Query 3:/)).toBeInTheDocument();
+});
+
+test('A Big Number chart offers image exports only, without CSV, Excel or PDF', async () => {
+  const props = createProps(VizType.BigNumberTotal);
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  expect(
+    await screen.findByText('Export screenshot (jpeg)'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Export screenshot (png)')).toBeInTheDocument();
+  expect(screen.queryByText('Export to .CSV')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to Excel')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export as PDF')).not.toBeInTheDocument();
+});
+
+test('Exit fullscreen is a named button that works from the keyboard', async () => {
+  const props = { ...createProps(), isFullSize: true };
+  renderWrapper(props);
+  const exitButton = screen.getByRole('button', { name: 'Exit fullscreen' });
+  exitButton.focus();
+  expect(exitButton).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  expect(props.handleToggleFullSize).toHaveBeenCalledTimes(1);
+});
+
+test('Download menu icons do not add to the menu item names', async () => {
+  renderWrapper(createProps());
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  expect(
+    await screen.findByRole('menuitem', { name: 'Export to .CSV' }),
+  ).toBeInTheDocument();
+});
+
+test('Exit fullscreen keeps the bare icon footprint and leaves More Options in place', () => {
+  renderWrapper({ ...createProps(), isFullSize: true });
+  const exitButton = screen.getByRole('button', { name: 'Exit fullscreen' });
+  expect(exitButton).toHaveStyle({ padding: '0px', color: 'inherit' });
+  // Superset's Button adds a left margin to a .superset-button that follows
+  // another one, which would push the More Options trigger to the right.
+  expect(exitButton).not.toHaveClass('superset-button');
+});
+
+test('menu strings the viewer reads use the displayed name', async () => {
+  // The header can show a translation or a panel title override while
+  // slice_name stays canonical for edits and download filenames, so these two
+  // strings have to follow what is on screen rather than the stored name.
+  const props = createProps();
+  renderWrapper({
+    ...props,
+    slice: { ...props.slice, display_name: 'Ventes' },
+  } as SliceHeaderControlsProps);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Edit chart'));
+  expect(await screen.findByText(/Click to edit Ventes/)).toBeInTheDocument();
+
+  await userEvent.click(screen.getByText('View as table'));
+  expect(await screen.findByText('Chart Data: Ventes')).toBeInTheDocument();
 });

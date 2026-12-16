@@ -133,7 +133,6 @@ def _generate_horizontal_bar_chart(
         else:
             bar_length = 1
 
-        # Create bar with gradient effect
         bar = _create_gradient_bar(bar_length, value, max_val)
 
         # Format value
@@ -163,7 +162,6 @@ def _generate_vertical_bar_chart(  # noqa: C901
     min_val = min(values) if values else 0
     chart_height = min(15, height - 8)  # Leave space for title and labels
 
-    # Create the chart grid
     grid = []
     for _ in range(chart_height):
         grid.append([" "] * len(values))
@@ -251,7 +249,7 @@ def _generate_ascii_line_chart(data: list[Any], width: int, height: int) -> str:
     lines.append("═" * min(width, 60))
 
     # Extract values and labels for plotting
-    values, labels = _extract_time_series_data(data)
+    values, labels, is_temporal = _extract_time_series_data(data)
 
     if not values:
         return "No numeric data found for line chart"
@@ -265,7 +263,7 @@ def _generate_ascii_line_chart(data: list[Any], width: int, height: int) -> str:
         lines.extend(sparkline_data)
 
     # Add trend analysis
-    trend_analysis = _analyze_trend(values)
+    trend_analysis = _analyze_trend(values, is_temporal=is_temporal)
     lines.append("")
     lines.append("📊 Trend Analysis:")
     lines.extend(trend_analysis)
@@ -273,10 +271,17 @@ def _generate_ascii_line_chart(data: list[Any], width: int, height: int) -> str:
     return "\n".join(lines)
 
 
-def _extract_time_series_data(data: list[Any]) -> tuple[list[float], list[str]]:
-    """Extract time series data with labels."""
+def _extract_time_series_data(
+    data: list[Any],
+) -> tuple[list[float], list[str], bool]:
+    """Extract time series data with labels.
+
+    Returns a tuple of (values, labels, is_temporal) where is_temporal indicates
+    whether the label column appears to represent temporal data based on its name.
+    """
     values = []
     labels = []
+    is_temporal = False
 
     for row in data[:20]:  # Limit points for readability
         if isinstance(row, dict):
@@ -299,6 +304,7 @@ def _extract_time_series_data(data: list[Any]) -> tuple[list[float], list[str]]:
                         for date_word in ["date", "time", "month", "day", "year"]
                     ):
                         label_val = str(val)[:10]  # Truncate long dates
+                        is_temporal = True
                     else:
                         label_val = str(val)[:8]  # Truncate long strings
 
@@ -306,7 +312,7 @@ def _extract_time_series_data(data: list[Any]) -> tuple[list[float], list[str]]:
                 values.append(numeric_val)
                 labels.append(label_val or f"P{len(values)}")
 
-    return values, labels
+    return values, labels, is_temporal
 
 
 def _create_enhanced_line_chart(
@@ -325,7 +331,6 @@ def _create_enhanced_line_chart(
     max_val = max(values)
     val_range = max_val - min_val if max_val != min_val else 1
 
-    # Create chart grid
     grid = [[" " for _ in range(chart_width)] for _ in range(chart_height)]
 
     # Plot the line with connecting segments
@@ -407,8 +412,15 @@ def _draw_line_segment(
                     grid[y][x] = "│"
 
 
-def _analyze_trend(values: list[float]) -> list[str]:
-    """Analyze trend in the data."""
+def _analyze_trend(values: list[float], *, is_temporal: bool = True) -> list[str]:
+    """Analyze trend in the data.
+
+    Args:
+        values: Numeric data points to analyze.
+        is_temporal: Whether the data represents a time series. When False,
+            directional trend analysis is skipped because the ordering of
+            categorical data is arbitrary.
+    """
     if len(values) < 2:
         return ["• Insufficient data for trend analysis"]
 
@@ -421,24 +433,28 @@ def _analyze_trend(values: list[float]) -> list[str]:
     max_val = max(values)
     avg_val = sum(values) / len(values)
 
-    # Overall trend
-    if last_val > first_val * 1.1:
-        trend_icon = "📈"
-        trend_desc = "Strong upward trend"
-    elif last_val > first_val * 1.05:
-        trend_icon = "📊"
-        trend_desc = "Moderate upward trend"
-    elif last_val < first_val * 0.9:
-        trend_icon = "📉"
-        trend_desc = "Strong downward trend"
-    elif last_val < first_val * 0.95:
-        trend_icon = "📊"
-        trend_desc = "Moderate downward trend"
-    else:
-        trend_icon = "➡️"
-        trend_desc = "Relatively stable"
+    if is_temporal:
+        # Overall trend (only meaningful for temporally ordered data)
+        if last_val > first_val * 1.1:
+            trend_icon = "📈"
+            trend_desc = "Strong upward trend"
+        elif last_val > first_val * 1.05:
+            trend_icon = "📊"
+            trend_desc = "Moderate upward trend"
+        elif last_val < first_val * 0.9:
+            trend_icon = "📉"
+            trend_desc = "Strong downward trend"
+        elif last_val < first_val * 0.95:
+            trend_icon = "📊"
+            trend_desc = "Moderate downward trend"
+        else:
+            trend_icon = "➡️"
+            trend_desc = "Relatively stable"
 
-    analysis.append(f"• {trend_icon} {trend_desc}")
+        analysis.append(f"• {trend_icon} {trend_desc}")
+    else:
+        analysis.append("• ⚠️ Data is categorical — directional trend not meaningful")
+
     analysis.append(f"• Range: {min_val:.1f} to {max_val:.1f} (avg: {avg_val:.1f})")
 
     # Volatility
@@ -516,7 +532,6 @@ def _generate_ascii_scatter_chart(data: list[Any], width: int, height: int) -> s
     # Add axis info
     lines.extend(_create_axis_info(x_values, y_values, x_column, y_column))
 
-    # Create and render grid
     grid = _create_scatter_grid(x_values, y_values, width, height)
     lines.extend(_render_scatter_grid(grid, x_values, y_values, width, height))
 
@@ -594,7 +609,6 @@ def _create_scatter_grid(
     x_range = x_max - x_min if x_max != x_min else 1
     y_range = y_max - y_min if y_max != y_min else 1
 
-    # Create grid
     grid = [[" " for _ in range(plot_width)] for _ in range(plot_height)]
 
     # Plot points
@@ -674,11 +688,9 @@ def generate_ascii_table(data: list[Any], width: int) -> str:
         # Calculate optimal column widths
         col_widths = _calculate_column_widths(headers, data, width)
 
-        # Create enhanced header
         lines.append(_create_table_header(headers, col_widths))
         lines.append(_create_table_separator(col_widths))
 
-        # Add data rows with better formatting
         row_count = min(15, len(data))  # Show more rows
         for i, row in enumerate(data[:row_count]):
             formatted_row = _format_table_row(row, headers, col_widths)
@@ -688,11 +700,9 @@ def generate_ascii_table(data: list[Any], width: int) -> str:
             if i > 0 and (i + 1) % 5 == 0 and i < row_count - 1:
                 lines.append(_create_light_separator(col_widths))
 
-        # Add footer with stats
         lines.append(_create_table_separator(col_widths))
         lines.append(f"📊 Showing {row_count} of {len(data)} rows")
 
-        # Add column summaries for numeric columns
         numeric_summaries = _create_numeric_summaries(data, headers)
         if numeric_summaries:
             lines.append("")

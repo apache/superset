@@ -14,28 +14,314 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from typing import Optional, Union
+import re
+from datetime import datetime, tzinfo
+from typing import Any, Optional, Union
 
 import pandas as pd
 from flask_babel import gettext as _
+from pandas.tseries.frequencies import to_offset
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.pandas_postprocessing.utils import RESAMPLE_METHOD
 
+# Upper bound on the number of rows a resample may project. ``rule`` arrives
+# through the post-processing ``options`` dict, which is not schema-validated;
+# without a cap, upsampling a multi-day span to e.g. ``1ns`` projects ~1e14
+# rows from a single request.
+MAX_RESAMPLE_ROWS = 1_000_000
 
-def resample(
+TimeBound = Union[datetime, str]
+
+# Frequency aliases that pandas deprecated in 2.2 and removed in 3.0, mapped to
+# their replacements. Saved charts and the Resample control carry the legacy
+# forms (``1T``, ``1H``, ``1M``, ``1AS``, ``1A``), so they are translated before
+# reaching pandas. Keys are case-sensitive, so valid aliases such as ``MS``,
+# ``ME`` or ``min`` are never mistaken for a legacy one.
+LEGACY_FREQ_ALIASES = {
+    "T": "min",
+    "H": "h",
+    "S": "s",
+    "L": "ms",
+    "U": "us",
+    "N": "ns",
+    "BH": "bh",
+    "CBH": "cbh",
+    "M": "ME",
+    "BM": "BME",
+    "CBM": "CBME",
+    "SM": "SME",
+    "Q": "QE",
+    "BQ": "BQE",
+    "A": "YE",
+    "Y": "YE",
+    "BA": "BYE",
+    "BY": "BYE",
+    "AS": "YS",
+    "BAS": "BYS",
+}
+
+# one term of a rule: optional sign and (possibly decimal) multiplier, the unit,
+# then an optional ``-ANCHOR`` suffix (``2A-DEC``, ``Q-JAN``, ``SM-15``). A
+# compound rule such as ``1H30T`` is a sequence of terms.
+_FREQ_TERM_PATTERN = re.compile(
+    r"(?P<multiplier>\s*[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)\s*)?)"
+    r"(?P<unit>[A-Za-z]+)"
+    r"(?P<anchor>-[A-Za-z0-9]+)?"
+)
+
+
+def _is_valid_rule(rule: str) -> bool:
+    try:
+        to_offset(rule)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _normalize_unit(unit: str) -> str:
+    """
+    Return the pandas 3 name of a single frequency unit.
+
+    pandas 2 matched units case-insensitively as a fallback (``15t``, ``1m``,
+    ``1Ms``), so the candidates mirror its lookup order: the unit itself, its
+    legacy replacement, the lowercase form (``Ms`` is milliseconds), then the
+    legacy replacement or uppercase form of the uppercased unit (``m`` is month
+    end, ``qs`` is quarter start).
+    """
+    candidates = (
+        unit,
+        LEGACY_FREQ_ALIASES.get(unit),
+        unit.lower(),
+        LEGACY_FREQ_ALIASES.get(unit.upper()),
+        unit.upper(),
+    )
+    for candidate in candidates:
+        if candidate and _is_valid_rule(candidate):
+            return candidate
+    return unit
+
+
+def normalize_resample_rule(rule: str) -> str:
+    """
+    Translate legacy pandas frequency aliases into their pandas 3 names.
+
+    Each unit of the rule is translated on its own, keeping its multiplier
+    (including decimal ones) and any anchor suffix: ``2A-DEC`` becomes
+    ``2YE-DEC``, ``1H30T`` becomes ``1h30min``, ``1.5H`` becomes ``1.5h`` and
+    ``15t`` becomes ``15min``; anchors are uppercased (``Q-jan`` becomes
+    ``QE-JAN``). A rule pandas already accepts is returned unchanged, and so is
+    one the translation cannot make valid, so pandas reports the rule as it was
+    written.
+
+    :param rule: A pandas offset alias, e.g. ``1T`` or ``1MS``.
+    :return: The equivalent rule pandas 3 accepts.
+    """
+    if not isinstance(rule, str) or _is_valid_rule(rule):
+        return rule
+    # match the terms back to back and stop at the first gap, so the parse
+    # stays linear in the length of the rule
+    end = len(rule.rstrip())
+    pos = 0
+    parts: list[str] = []
+    while pos < end:
+        term = _FREQ_TERM_PATTERN.match(rule, pos, end)
+        if term is None:
+            # not a plain sequence of terms
+            return rule
+        parts.append(
+            f"{term.group('multiplier')}"
+            f"{_normalize_unit(term.group('unit'))}"
+            # pandas 2 also read anchors case-insensitively (``Q-jan``)
+            f"{(term.group('anchor') or '').upper()}"
+        )
+        pos = term.end()
+    normalized = "".join(parts) + rule[end:]
+    return normalized if _is_valid_rule(normalized) else rule
+
+
+def _coerce_bound(
+    value: Optional[TimeBound], tz: Optional[tzinfo]
+) -> Optional[pd.Timestamp]:
+    """
+    Normalize a time range boundary into a ``Timestamp`` comparable with the index.
+
+    :param value: Boundary as a datetime or a parseable string.
+    :param tz: Timezone of the DataFrame index, if any.
+    :return: Timestamp aligned with the index timezone awareness, or None.
+    :raises InvalidPostProcessingError: If the boundary cannot be parsed.
+    """
+    if value is None:
+        return None
+    try:
+        timestamp = pd.Timestamp(value)
+    except (TypeError, ValueError) as ex:
+        raise InvalidPostProcessingError(
+            _("Invalid time range boundary for resample: %(value)s", value=value)
+        ) from ex
+
+    if timestamp.tzinfo is None:
+        return timestamp if tz is None else timestamp.tz_localize(tz)
+    # an index and a boundary in different timezones would append into an
+    # object-dtype index that ``resample`` cannot bin
+    return timestamp.tz_convert(None) if tz is None else timestamp.tz_convert(tz)
+
+
+def _pad_to_time_range(
+    df: pd.DataFrame,
+    time_range_start: Optional[pd.Timestamp],
+    time_range_end: Optional[pd.Timestamp],
+) -> pd.DataFrame:
+    """
+    Add empty rows at the edges of the target period.
+
+    ``DataFrame.resample`` derives its bins from the first and last index entries,
+    so a series that only covers part of the requested time range is only filled
+    between its own extremes. Anchoring the index to the boundaries of the period
+    makes pandas emit buckets for the whole period instead.
+
+    :param df: DataFrame with a DatetimeIndex.
+    :param time_range_start: Inclusive lower boundary of the period.
+    :param time_range_end: Exclusive upper boundary of the period.
+    :return: DataFrame whose index spans the target period.
+    """
+    index = df.index
+    anchors = []
+
+    if time_range_start is not None and (index.empty or time_range_start < index.min()):
+        anchors.append(time_range_start)
+
+    if time_range_end is not None:
+        # the upper boundary of a Superset time range is exclusive, so anchor on
+        # the last instant that still belongs to the period
+        last_instant = time_range_end - pd.Timedelta(1, unit="ns")
+        if index.empty or last_instant > index.max():
+            anchors.append(last_instant)
+
+    if not anchors:
+        return df
+
+    # `copy` detaches the empty slice from the index engine of `df`, which would
+    # otherwise refuse to reindex whenever `df` holds duplicate timestamps
+    padding = df.iloc[:0].copy().reindex(pd.DatetimeIndex(anchors, name=index.name))
+    return pd.concat([df, padding]).sort_index(kind="stable")
+
+
+def _period_freq_for_offset(offset: Any) -> str:
+    """
+    Map a DatetimeIndex/resample offset to a Period frequency string.
+
+    Resample uses anchors like ``MS`` / ``QE`` / ``YE``, but ``Timestamp.to_period``
+    only accepts the Period forms ``M`` / ``Q`` / ``Y`` (and similarly for week).
+    Leading multipliers (``2MS``, ``3QE``) are stripped here; ``offset.n`` is applied
+    when converting the Period delta into a bin count.
+    """
+    # ``2QE-DEC``, ``2W-SUN``, ``QS-JAN`` → optional digits + unit [+ anchor]
+    head, _, tail = offset.freqstr.partition("-")
+    unit = head.lstrip("0123456789") or head
+    alias = {
+        "MS": "M",
+        "ME": "M",
+        "QS": "Q",
+        "QE": "Q",
+        "YS": "Y",
+        "YE": "Y",
+        "AS": "Y",
+        "A": "Y",
+    }.get(unit)
+    if alias is not None:
+        return alias
+    return f"{unit}-{tail}" if tail else unit
+
+
+def _estimate_projected_rows(start: pd.Timestamp, end: pd.Timestamp, rule: str) -> int:
+    """
+    Estimate how many bins ``resample(rule)`` would produce between two bounds.
+
+    Fixed-duration rules use Timedelta arithmetic plus a +2 alignment margin
+    (pandas may snap bins outside the observed span). Calendar frequencies
+    (month, quarter, year, …) have no fixed Timedelta; those are estimated via
+    Period arithmetic (or a day-span upper bound) so the DoS cap still applies
+    without materializing a DatetimeIndex.
+    """
+    if end < start:
+        return 0
+    offset = to_offset(rule)
+    try:
+        nanos = offset.nanos
+    except ValueError:
+        # Non-fixed frequencies: never build a ``date_range`` just to count bins.
+        try:
+            period_freq = _period_freq_for_offset(offset)
+            delta = end.to_period(period_freq) - start.to_period(period_freq)
+            # Modern pandas returns an offset (``MonthEnd(n=…)``); older versions
+            # returned a plain int. ``.n`` is the shared bin count either way.
+            count = int(getattr(delta, "n", delta))
+            step = max(int(getattr(offset, "n", 1) or 1), 1)
+            return count // step + 1
+        except (TypeError, ValueError):
+            # Remaining non-fixed freqs (e.g. some business calendars): a day
+            # count is a safe upper bound for day-or-coarser bins and stays O(1).
+            return max((end - start).days, 0) + 1
+    if nanos <= 0:
+        return 0
+    # pandas snaps the first resample bin to the nearest frequency multiple at
+    # or before the observed span (and may extend the last bin similarly), so
+    # the actual bin count can exceed a naive span/step projection by one. Add
+    # a margin so the check cannot under-count due to that alignment.
+    return int((end - start) / pd.Timedelta(nanoseconds=nanos)) + 2
+
+
+def _validate_projected_rows(start: pd.Timestamp, end: pd.Timestamp, rule: str) -> None:
+    try:
+        projected_rows = _estimate_projected_rows(start, end, rule)
+    except (TypeError, ValueError) as ex:
+        raise InvalidPostProcessingError(
+            _("Invalid resample rule: %(rule)s", rule=rule)
+        ) from ex
+    if projected_rows > MAX_RESAMPLE_ROWS:
+        raise InvalidPostProcessingError(
+            _(
+                "Resample rule would project %(rows)s rows, "
+                "exceeding the limit of %(max)s rows",
+                rows=projected_rows,
+                max=MAX_RESAMPLE_ROWS,
+            )
+        )
+
+
+def resample(  # pylint: disable=too-many-arguments
     df: pd.DataFrame,
     rule: str,
     method: str,
     fill_value: Optional[Union[float, int]] = None,
+    time_range_start: Optional[TimeBound] = None,
+    time_range_end: Optional[TimeBound] = None,
 ) -> pd.DataFrame:
     """
     support upsampling in resample
+
+    Note: If a query returns 0 rows, Superset's primary execution path in
+    ``helpers.py`` skips ``exec_post_processing`` entirely. While ``resample``
+    is fully equipped to expand empty DataFrames when given explicit bounds,
+    zero-row query results will be returned as empty frames by upstream engine
+    behavior.
+
+    Projected row count is capped by ``MAX_RESAMPLE_ROWS`` (including calendar
+    frequencies such as month/quarter/year).
 
     :param df: DataFrame to resample.
     :param rule: The offset string representing target conversion.
     :param method: How to fill the NaN value after resample.
     :param fill_value: What values do fill missing.
+    :param time_range_start: Inclusive start of the period to cover. When set, the
+                             result is padded so it starts at the beginning of the
+                             period even if the data starts later. An empty
+                             DataFrame with a DatetimeIndex is expanded into
+                             zero-filled buckets across the period.
+    :param time_range_end: Exclusive end of the period to cover. When set, the
+                           result is padded so it ends at the end of the period
+                           even if the data ends earlier.
     :return: DataFrame after resample
     :raises InvalidPostProcessingError: If the request in incorrect
     """
@@ -46,11 +332,36 @@ def resample(
             _("Resample method should be in ") + ", ".join(RESAMPLE_METHOD) + "."
         )
 
+    rule = normalize_resample_rule(rule)
+    tz = df.index.tz
+    df = _pad_to_time_range(
+        df,
+        _coerce_bound(time_range_start, tz),
+        _coerce_bound(time_range_end, tz),
+    )
+    # An empty frame with no time-range anchors has nothing to bin. Returning
+    # early keeps the DatetimeIndex intact; ``resample`` on a zero-length index
+    # would otherwise degrade it to an object Index.
+    if df.empty:
+        return df
+
+    _validate_projected_rows(df.index.min(), df.index.max(), rule)
+
     if method == "asfreq" and fill_value is not None:
-        _df = df.resample(rule).asfreq(fill_value=fill_value)
-        _df = _df.fillna(fill_value)
+        # fill_value only makes sense for numeric (metric) columns; a non-numeric
+        # (dimension/label) column has no meaningful "zero" and, since pandas 3.0
+        # enforces per-column dtype purity, writing a number into a string column
+        # now raises instead of silently coercing.
+        _df = df.resample(rule).asfreq()
+        numeric_cols = _df.select_dtypes(include="number").columns
+        _df[numeric_cols] = _df[numeric_cols].fillna(fill_value)
     elif method == "linear":
-        _df = df.resample(rule).interpolate()
+        # interpolate() only supports numeric dtypes; leave non-numeric columns
+        # as the NaN that resample's upsampling introduced for them.
+        resampled = df.resample(rule).asfreq()
+        _df = resampled.copy()
+        numeric_cols = resampled.select_dtypes(include="number").columns
+        _df[numeric_cols] = resampled[numeric_cols].interpolate()
     else:
         _df = getattr(df.resample(rule), method)()
         if method in ("ffill", "bfill"):

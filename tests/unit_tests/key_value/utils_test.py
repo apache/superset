@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+import base64
 from unittest.mock import MagicMock
 from uuid import UUID
 
@@ -23,10 +24,73 @@ import pytest
 
 from superset.key_value.exceptions import KeyValueParseKeyError
 from superset.key_value.types import KeyValueResource
+from tests.unit_tests.fips import fips_restricted_hashlib
 
 RESOURCE = KeyValueResource.APP
 UUID_KEY = UUID("3e7a2ab8-bcaf-49b0-a5df-dfb432f291cc")
 ID_KEY = 123
+
+
+def _decoded_byte_length(key: str) -> int:
+    """Return the number of random bytes encoded in a token_urlsafe string."""
+    padding = "=" * (-len(key) % 4)
+    return len(base64.urlsafe_b64decode(key + padding))
+
+
+def test_random_key_default_entropy() -> None:
+    """random_key defaults to at least 128 bits (16 bytes) of entropy."""
+    from superset.key_value.utils import MIN_KEY_NBYTES, random_key
+
+    assert MIN_KEY_NBYTES == 16
+    key = random_key()
+    assert _decoded_byte_length(key) >= 16
+
+
+def test_random_key_explicit_nbytes() -> None:
+    """random_key honors an explicit nbytes value at or above the minimum."""
+    from superset.key_value.utils import random_key
+
+    key = random_key(48)
+    assert _decoded_byte_length(key) == 48
+
+
+@pytest.mark.parametrize("nbytes", [0, 8, 15])
+def test_random_key_rejects_weak_entropy(nbytes: int) -> None:
+    """random_key rejects requests for fewer than 16 bytes of entropy."""
+    from superset.key_value.utils import random_key
+
+    with pytest.raises(ValueError, match="at least"):
+        random_key(nbytes)
+
+
+def test_uuid_namespace_from_md5_logs_deprecation_at_info(caplog) -> None:
+    """The deprecated MD5 namespace path logs at info (fires on every legacy
+    fallback lookup, so warning would be indefinite noise)."""
+    import logging
+
+    from superset.key_value.utils import _uuid_namespace_from_md5
+
+    with caplog.at_level(logging.INFO):
+        _uuid_namespace_from_md5("seed")
+
+    assert any(
+        "deprecated" in record.message.lower() and record.levelno == logging.INFO
+        for record in caplog.records
+    )
+
+
+def test_uuid_namespace_from_md5_under_fips() -> None:
+    """
+    HASH_ALGORITHM_FALLBACKS defaults to ["md5"], so this path runs on every
+    not-yet-migrated legacy lookup -- including on FIPS hosts. The
+    namespace must stay byte-identical or those entries stop resolving.
+    """
+    from superset.key_value.utils import _uuid_namespace_from_md5
+
+    expected = _uuid_namespace_from_md5("seed")
+
+    with fips_restricted_hashlib():
+        assert _uuid_namespace_from_md5("seed") == expected
 
 
 @pytest.mark.parametrize(

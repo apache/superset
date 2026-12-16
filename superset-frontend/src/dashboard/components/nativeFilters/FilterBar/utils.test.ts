@@ -20,15 +20,24 @@
 import {
   DataMaskStateWithId,
   DataRecordValue,
+  DatasourceType,
   Filter,
   FilterState,
 } from '@superset-ui/core';
+import { renderHook } from '@testing-library/react';
+import { createWrapper } from 'spec/helpers/testing-library';
 import {
+  useChartsVerboseMaps,
   checkIsApplyDisabled,
+  getApplyState,
+  getMissingRequiredFilters,
   checkIsValidateError,
   checkIsMissingRequiredValue,
+  clearedCustomizationTarget,
+  getAppliedFilterLogPayload,
   getOnlyExtraFormData,
   getFiltersToApply,
+  isRequiredFirst,
 } from './utils';
 
 // Factory functions for test data
@@ -56,11 +65,13 @@ function createFilter(
   overrides: {
     enableEmptyFilter?: boolean;
     controlValues?: Record<string, unknown>;
+    name?: string;
   } = {},
 ): Filter {
-  const { enableEmptyFilter, controlValues = {} } = overrides;
+  const { enableEmptyFilter, controlValues = {}, name } = overrides;
   return {
     id,
+    ...(name !== undefined && { name }),
     controlValues: {
       ...(enableEmptyFilter !== undefined && { enableEmptyFilter }),
       ...controlValues,
@@ -197,6 +208,27 @@ test('checkIsMissingRequiredValue returns true for required filter with null val
   expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
 });
 
+test('checkIsMissingRequiredValue returns true for required filter with [null, null] value', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [null, null] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
+});
+
+test('checkIsMissingRequiredValue returns true for required filter with empty array value', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
+});
+
+test('checkIsMissingRequiredValue returns false for a partially filled range', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [null, 70] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(false);
+});
+
 test('checkIsMissingRequiredValue returns false for required filter with valid value', () => {
   const filter = createFilter('test-filter', { enableEmptyFilter: true });
   const filterState: FilterState = { value: ['CA'] };
@@ -211,11 +243,151 @@ test('checkIsMissingRequiredValue returns false for non-required filter with und
   expect(checkIsMissingRequiredValue(filter, filterState)).toBe(false);
 });
 
+test('checkIsMissingRequiredValue returns false when only defaultToFirstItem is set', () => {
+  const filter = createFilter('test-filter', {
+    enableEmptyFilter: false,
+    controlValues: { defaultToFirstItem: true },
+  });
+
+  expect(checkIsMissingRequiredValue(filter, { value: null })).toBe(false);
+  expect(checkIsMissingRequiredValue(filter, { value: undefined })).toBe(false);
+});
+
 test('checkIsMissingRequiredValue returns falsy for filter without controlValues', () => {
   const filter = { id: 'test-filter' } as Filter;
   const filterState: FilterState = { value: undefined };
 
   expect(checkIsMissingRequiredValue(filter, filterState)).toBeFalsy();
+});
+
+// getApplyState tests
+test('getApplyState names a required filter out of scope when only out-of-scope filters changed', () => {
+  // A descendant cleared by a parent change on another tab: nothing in scope
+  // changed, so Apply is judged against every filter — and the name of the one
+  // blocking it has to come from that same set.
+  const inScope = createFilter('filter-in-scope', { name: 'State' });
+  const outOfScope = createFilter('filter-out-of-scope', {
+    enableEmptyFilter: true,
+    name: 'City',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [inScope.id]: {
+      id: inScope.id,
+      filterState: { value: ['CA'] },
+      extraFormData: createExtraFormDataWithFilter('state', ['CA']),
+    },
+    [outOfScope.id]: createDataMaskEntry(outOfScope.id, { value: null }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [inScope.id]: {
+      id: inScope.id,
+      filterState: { value: ['CA'] },
+      extraFormData: createExtraFormDataWithFilter('state', ['CA']),
+    },
+    [outOfScope.id]: {
+      id: outOfScope.id,
+      filterState: { value: ['Oakland'] },
+      extraFormData: createExtraFormDataWithFilter('city', ['Oakland']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [inScope],
+    [inScope, outOfScope],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(filter => filter.name)).toEqual(['City']);
+  // Asked about the in-scope filters alone, the blocker is invisible — which
+  // is why the two answers have to come from the same pass.
+  expect(
+    getMissingRequiredFilters(dataMaskSelected, dataMaskApplied, [inScope]),
+  ).toEqual([]);
+});
+
+test('getApplyState names a required filter that is carrying a validation error', () => {
+  // The error is drawn on the control, which may be folded away under "More
+  // filters" — so Apply has to name it rather than assume it has been seen.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'Channel',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, {
+      value: null,
+      validateStatus: 'error',
+    }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: ['Paid Search'] },
+      extraFormData: createExtraFormDataWithFilter('channel', ['Paid Search']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(f => f.name)).toEqual(['Channel']);
+});
+
+test('getApplyState names a required Range filter staged empty', () => {
+  // A range filter spells its empty state [null, null], and that is what a
+  // cascade stages into one. Reading the pair as a selection would leave Apply
+  // disabled with nothing named to explain it.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'Age',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, {
+      value: [null, null],
+      validateStatus: 'error',
+    }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: [20, 60] },
+      extraFormData: { filters: [{ col: 'age', op: '>=', val: 20 }] },
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(f => f.name)).toEqual(['Age']);
+});
+
+test('getApplyState names no blockers when nothing changed', () => {
+  // Apply is disabled because there is nothing to apply, which needs no
+  // explanation of its own.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'State',
+  });
+  const dataMask: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, { value: null }),
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMask,
+    dataMask,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters).toEqual([]);
 });
 
 // checkIsApplyDisabled tests
@@ -299,7 +471,52 @@ test('checkIsApplyDisabled returns true when required filter is missing value in
   );
 });
 
-test('checkIsApplyDisabled handles filter count mismatch', () => {
+test('checkIsApplyDisabled enables Apply after clearing a cascading defaultToFirstItem child', () => {
+  // Regression: a child filter that is dependent on a parent and configured with
+  // "Select first filter value by default" but NOT "Filter value is required"
+  // must stay clearable — clearing it may not disable Apply.
+  const parent = createFilter('parent', {
+    enableEmptyFilter: true,
+    controlValues: { defaultToFirstItem: true },
+  });
+  const child = createFilter('child', {
+    enableEmptyFilter: false,
+    controlValues: { defaultToFirstItem: true },
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    parent: {
+      id: 'parent',
+      filterState: { value: ['USA'] },
+      extraFormData: createExtraFormDataWithFilter('country', ['USA']),
+    },
+    child: {
+      id: 'child',
+      filterState: { value: null },
+      extraFormData: {},
+    },
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    parent: {
+      id: 'parent',
+      filterState: { value: ['USA'] },
+      extraFormData: createExtraFormDataWithFilter('country', ['USA']),
+    },
+    child: {
+      id: 'child',
+      filterState: { value: ['CA'] },
+      extraFormData: createExtraFormDataWithFilter('state', ['CA']),
+    },
+  };
+
+  expect(
+    checkIsApplyDisabled(dataMaskSelected, dataMaskApplied, [parent, child]),
+  ).toBe(false);
+});
+
+test('checkIsApplyDisabled enables Apply when Selected has a filter value not yet in Applied', () => {
+  // Regression: when a required filter's default isn't applied (Applied missing
+  // the entry) and the user types a value, Selected gains an entry Applied
+  // doesn't have. Apply must be enabled so the user can commit the value.
   const dataMaskSelected: DataMaskStateWithId = {
     'filter-1': {
       id: 'filter-1',
@@ -322,7 +539,7 @@ test('checkIsApplyDisabled handles filter count mismatch', () => {
   const filters = [createFilter('filter-1'), createFilter('filter-2')];
 
   expect(checkIsApplyDisabled(dataMaskSelected, dataMaskApplied, filters)).toBe(
-    true,
+    false,
   );
 });
 
@@ -685,6 +902,29 @@ test('CRITICAL: getFiltersToApply includes in-scope filters regardless of value'
   expect(result).toContain('in-scope-empty');
 });
 
+test('getFiltersToApply includes forced out-of-scope filters even without a value', () => {
+  const dataMaskSelected: DataMaskStateWithId = {
+    'cascade-cleared': {
+      id: 'cascade-cleared',
+      filterState: { value: null },
+      extraFormData: {},
+    },
+    'untouched-empty': {
+      id: 'untouched-empty',
+      filterState: { value: undefined },
+      extraFormData: {},
+    },
+  };
+
+  const result = getFiltersToApply(
+    dataMaskSelected,
+    new Set(),
+    new Set(['cascade-cleared']),
+  );
+
+  expect(result).toEqual(['cascade-cleared']);
+});
+
 test('CRITICAL: getFiltersToApply includes out-of-scope filters ONLY if they have a value', () => {
   const dataMaskSelected: DataMaskStateWithId = {
     'in-scope': {
@@ -784,4 +1024,107 @@ test('getFiltersToApply handles null dataMask entries', () => {
 
   expect(result).not.toContain('filter-1');
   expect(result).toContain('filter-2');
+});
+
+test('getAppliedFilterLogPayload records id, name, and whether a value is set', () => {
+  const dataMaskSelected = {
+    'filter-1': createDataMaskEntry('filter-1', { value: 'name@example.com' }),
+    'filter-2': createDataMaskEntry('filter-2', { value: null }),
+    'customization-1': createDataMaskEntry('customization-1', {
+      value: 'hidden',
+    }),
+  } as DataMaskStateWithId;
+
+  const result = getAppliedFilterLogPayload(
+    ['filter-1', 'filter-2', 'customization-1'],
+    {
+      'filter-1': { name: 'Customer' },
+      'filter-2': { name: 'Status' },
+    },
+    dataMaskSelected,
+  );
+
+  expect(result).toEqual([
+    { id: 'filter-1', name: 'Customer', hasValue: true },
+    { id: 'filter-2', name: 'Status', hasValue: false },
+  ]);
+  expect(JSON.stringify(result)).not.toContain('name@example.com');
+  expect(JSON.stringify(result)).not.toContain('hidden');
+});
+
+test('clearedCustomizationTarget preserves the datasourceType of a semantic view through a clear', () => {
+  const cleared = clearedCustomizationTarget({
+    datasetId: 306,
+    datasourceType: DatasourceType.SemanticView,
+    column: { name: 'Orders Status' },
+  });
+
+  // The selected column is dropped, but the binding (id + type) survives —
+  // dropping datasourceType would rebind the view to the colliding regular
+  // dataset on the next resolution.
+  expect(cleared).toEqual({
+    datasetId: 306,
+    datasourceType: DatasourceType.SemanticView,
+  });
+});
+
+test('clearedCustomizationTarget omits datasourceType for a regular dataset target', () => {
+  const cleared = clearedCustomizationTarget({
+    datasetId: 306,
+    column: { name: 'city' },
+  });
+
+  // No type key is emitted (not `datasourceType: undefined`), matching a
+  // regular dataset and the legacy shape.
+  expect(cleared).toEqual({ datasetId: 306 });
+  expect('datasourceType' in cleared).toBe(false);
+});
+
+test('clearedCustomizationTarget tolerates an absent target', () => {
+  // toStrictEqual (not toEqual) so the `datasetId` key must actually be present,
+  // rather than the assertion passing against a bare {}.
+  expect(clearedCustomizationTarget(undefined)).toStrictEqual({
+    datasetId: undefined,
+  });
+});
+
+test('cross-filter verbose maps use each chart own labels on a shared datasource', () => {
+  const datasource = {
+    verbose_map: { shared_column: 'Dataset label' },
+    chart_display_labels: {
+      '12': { country_name: 'Country', shared_column: 'Chart label' },
+      '13': { sum__num: 'Population' },
+    },
+  };
+  const { result } = renderHook(() => useChartsVerboseMaps(), {
+    wrapper: createWrapper({
+      useRedux: true,
+      initialState: {
+        datasources: { '7__table': datasource },
+        sliceEntities: {
+          slices: {
+            12: { form_data: { datasource: '7__table' } },
+            13: { form_data: { datasource: '7__table' } },
+            14: { form_data: { datasource: 'missing__table' } },
+          },
+        },
+      },
+    }),
+  });
+
+  expect(result.current).toEqual({
+    '12': { country_name: 'Country', shared_column: 'Dataset label' },
+    '13': { sum__num: 'Population', shared_column: 'Dataset label' },
+    '14': {},
+  });
+  expect(datasource.verbose_map).toEqual({ shared_column: 'Dataset label' });
+});
+
+test('isRequiredFirst is true only for requiredFirst === true', () => {
+  expect(isRequiredFirst({ requiredFirst: true })).toBe(true);
+  expect(isRequiredFirst({ requiredFirst: {} as unknown as boolean })).toBe(
+    false,
+  );
+  expect(isRequiredFirst({ requiredFirst: false })).toBe(false);
+  expect(isRequiredFirst({})).toBe(false);
 });

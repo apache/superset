@@ -19,11 +19,11 @@ from __future__ import annotations
 import calendar
 import logging
 import re
-from datetime import datetime, timedelta
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from time import struct_time
 
-import pandas as pd
 import parsedatetime
 from dateutil.parser import parse
 from dateutil.relativedelta import relativedelta
@@ -38,7 +38,7 @@ from pyparsing import (
     ParserElement,
     ParseResults,
     pyparsing_common,
-    quotedString,
+    quoted_string,
     Suppress,
 )
 
@@ -48,16 +48,47 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.constants import InstantTimeComparison, LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
+from superset.utils.dates import normalize_time_bound
 
 ParserElement.enable_packrat()
 
+# parsedatetime emits a noisy DEBUG record ("eval now with context - False, False")
+# on every relative-date evaluation. Superset has no actionable use for that
+# internal trace, and it floods production logs whenever the root logger is at
+# DEBUG. Suppress the library's own logger to WARNING; real failures still
+# surface, just not the per-call chatter.
+logging.getLogger("parsedatetime").setLevel(logging.WARNING)
+
 logger = logging.getLogger(__name__)
+
+# Source times used by ``is_constant_human_timedelta`` to tell a delta from an
+# anchor. The first two share a date and differ only in the hour, detecting
+# sensitivity to time of day. The third changes the date and weekday, detecting
+# weekday and month-name anchors. All are mid-month and mid-year, away from any
+# boundary a relative shift could clamp against. Neither hour is parsedatetime's
+# 09:00 default, so an anchor cannot coincide with a probe and masquerade as a
+# zero shift.
+_SHIFT_PROBE_TIMES: tuple[datetime, ...] = (
+    datetime(2024, 6, 15, 3, 0, 0),
+    datetime(2024, 6, 15, 21, 0, 0),
+    datetime(2024, 6, 18, 3, 0, 0),
+)
 
 # Mapping of ordinal words to their numeric values for date expressions
 ORDINAL_MAP: dict[str, int] = {
     "first": 1,
     "1st": 1,
 }
+
+# parsedatetime does not understand "N quarters" (it leaves the source time
+# unchanged), so such phrases are rewritten to the equivalent number of months
+# before parsing. The lookbehind and the bounded repetition keep matching
+# linear on user-provided strings (every suffix of an unbounded digit run
+# would be re-scanned) and keep the int() conversion small; longer digit
+# runs fall through to parsedatetime like any other unparseable phrase.
+_QUARTERS_PATTERN: re.Pattern[str] = re.compile(
+    r"(?<![0-9])([0-9]{1,10})\s+quarters?\b", re.IGNORECASE
+)
 
 
 def parse_human_datetime(human_readable: str) -> datetime:
@@ -83,14 +114,21 @@ def parse_human_datetime(human_readable: str) -> datetime:
 
 
 def normalize_time_delta(human_readable: str) -> dict[str, int]:
-    x_unit = r"^\s*([0-9]+)\s+(second|minute|hour|day|week|month|quarter|year)s?\s+(ago|later)*$"  # noqa: E501
+    # The ago/later suffix is required: a bare "1 year" is ambiguous
+    # (the comparison fetch reads it as a past range), so it must fail
+    # here rather than silently mean a forward shift. Callers that
+    # know the direction accept the bare form themselves.
+    x_unit = r"^\s*([0-9]+)\s+(second|minute|hour|day|week|month|quarter|year)s?\s+(ago|later)\s*$"  # noqa: E501
     matched = re.match(x_unit, human_readable, re.IGNORECASE)
     if not matched:
         raise TimeDeltaAmbiguousError(human_readable)
 
-    key = matched[2] + "s"
+    key = matched[2].lower() + "s"
     value = int(matched[1])
-    value = -value if matched[3] == "ago" else value
+    value = -value if (matched[3] or "").lower() == "ago" else value
+    if key == "quarters":
+        # pd.DateOffset does not accept a `quarters` argument
+        key, value = "months", value * 3
     return {key: value}
 
 
@@ -105,6 +143,13 @@ def dttm_from_timetuple(date_: struct_time) -> datetime:
     )
 
 
+def _rewrite_quarters_as_months(human_readable: str | None) -> str:
+    return _QUARTERS_PATTERN.sub(
+        lambda match: f"{int(match[1]) * 3} months",
+        human_readable or "",
+    )
+
+
 def get_past_or_future(
     human_readable: str | None,
     source_time: datetime | None = None,
@@ -113,7 +158,49 @@ def get_past_or_future(
     source_dttm = dttm_from_timetuple(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
-    return dttm_from_timetuple(cal.parse(human_readable or "", source_dttm)[0])
+    human_readable = _rewrite_quarters_as_months(human_readable)
+    return dttm_from_timetuple(cal.parse(human_readable, source_dttm)[0]).replace(
+        tzinfo=source_time.tzinfo if source_time else None
+    )
+
+
+def is_parseable_human_timedelta(human_readable: str | None) -> bool:
+    """
+    Returns whether parsedatetime understands the phrase.
+
+    parsedatetime echoes the source time back for phrases it cannot parse,
+    so a zero ``parse_human_timedelta`` result cannot distinguish an
+    uninterpretable phrase from one that legitimately parses to no shift
+    (e.g. "0 days ago"). The parse flag makes that distinction: it is 0
+    only when nothing in the phrase was understood.
+    """
+    cal = parsedatetime.Calendar()
+    return cal.parse(_rewrite_quarters_as_months(human_readable))[1] != 0
+
+
+def is_constant_human_timedelta(human_readable: str | None) -> bool:
+    """
+    Returns whether the phrase shifts every source time by the same amount.
+
+    ``is_parseable_human_timedelta`` accepts anchors such as "yesterday" and
+    "last month" alongside true deltas such as "1 year ago", but the two
+    behave differently when applied per row: an anchor resolves to a single
+    timestamp (parsedatetime defaults to 09:00) no matter where the source
+    time sits within the day, so it shifts each row by a different amount.
+
+    Probing source times across hours and dates separates the two. A delta
+    shifts every probe equally; an anchor depends on at least the source hour,
+    weekday, or month and therefore yields differing shifts. The probes avoid
+    calendar boundaries so leap years and month lengths cannot skew the
+    comparison.
+    """
+    if not is_parseable_human_timedelta(human_readable):
+        return False
+    deltas = {
+        get_past_or_future(human_readable, probe) - probe
+        for probe in _SHIFT_PROBE_TIMES
+    }
+    return len(deltas) == 1
 
 
 def parse_human_timedelta(
@@ -129,7 +216,9 @@ def parse_human_timedelta(
     source_dttm = dttm_from_timetuple(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
-    return get_past_or_future(human_readable, source_time) - source_dttm
+    return get_past_or_future(human_readable, source_time) - source_dttm.replace(
+        tzinfo=source_time.tzinfo if source_time else None
+    )
 
 
 def parse_past_timedelta(
@@ -269,7 +358,7 @@ def handle_nth_of(
         "DATETRUNC(..., year) : DATEADD(DATETRUNC(..., year), 1, week)"
     """
     # Convert ordinal to number
-    n = ORDINAL_MAP.get(ordinal.lower(), int(ordinal) if ordinal.isdigit() else 1)
+    n = ORDINAL_MAP.get(ordinal.lower(), int(ordinal) if ordinal.isdecimal() else 1)
 
     relative_base = get_relative_base(unit, relative_start)
     effective_scope = scope.lower() if scope else "this"
@@ -378,6 +467,54 @@ def handle_scope_and_unit(scope: str, delta: str, unit: str, relative_base: str)
         raise ValueError(f"Invalid scope: {scope}")
 
 
+# Shared by _shorthand_unit_pattern below and the "this|last|next|prior <unit>"
+# regex in get_since_until()'s time_range_lookup -- kept as one constant so the
+# two can't drift out of sync the way this alternation once did (it was missing
+# "hour" in one of the two, which is what caused this file's sub-day bug).
+_RELATIVE_UNIT_PATTERN = r"(second|minute|hour|day|week|month|quarter|year)"
+
+_shorthand_unit_pattern = re.compile(
+    r"^(?:Last|Next)\s{1,5}(?:[0-9]+\s{0,5})?" + _RELATIVE_UNIT_PATTERN + r"s?$",
+    re.IGNORECASE,
+)
+
+
+def get_default_bound_for_shorthand(time_range: str) -> str:
+    """
+    Determines the default anchor (`now` or `today`) for the bound not covered by
+    a separator-less "Last <unit>" / "Next <unit>" `time_range` shorthand, matching
+    the anchor `get_relative_base` picks for the unit that *is* covered.
+
+    Without this, a sub-day unit (second/minute/hour) paired an unconditional
+    "today" (midnight) against a "now"-anchored other bound, so "Last hour" and
+    similar resolved to since > until whenever evaluated after local midnight.
+
+    Args:
+        time_range (str): The separator-less shorthand, e.g. "Last hour".
+
+    Returns:
+        str: `now` for a granular unit (second/minute/hour), `today` otherwise.
+    """
+    match = _shorthand_unit_pattern.match(time_range)
+    return get_relative_base(match.group(1)) if match else "today"
+
+
+def is_no_time_range(time_range: str | None) -> bool:
+    """Recognize the canonical or request-localized unbounded time range."""
+    return time_range == NO_TIME_RANGE or time_range == _(NO_TIME_RANGE)
+
+
+def get_comparable_bounds(
+    since: datetime, until: datetime
+) -> tuple[datetime, datetime]:
+    """Use legacy wall-clock ordering for mixed bounds without mutating them."""
+    if (since.utcoffset() is None) != (until.utcoffset() is None):
+        # No common timezone exists at the parser layer, so mixed bounds are
+        # ordered by their wall-clock values.
+        return since.replace(tzinfo=None), until.replace(tzinfo=None)
+    return since, until
+
+
 def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches,too-many-statements  # noqa: C901
     time_range: str | None = None,
     since: str | None = None,
@@ -386,6 +523,8 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     relative_start: str | None = None,
     relative_end: str | None = None,
     instant_time_comparison_range: str | None = None,
+    time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
+    | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Return `since` and `until` date time tuple from string representations of
     time_range, since, until and time_shift.
@@ -409,20 +548,25 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
         - No filter
         - Last X seconds/minutes/hours/days/weeks/months/years
         - Next X seconds/minutes/hours/days/weeks/months/years
+        - Week to date
+        - Month to date
+        - Quarter to date
+        - Year to date
 
     """
     separator = " : "
-    _relative_start = relative_start if relative_start else "today"
     _relative_end = relative_end if relative_end else "today"
 
-    if time_range == NO_TIME_RANGE or time_range == _(NO_TIME_RANGE):
+    if is_no_time_range(time_range):
         return None, None
 
     if time_range and time_range.startswith("Last") and separator not in time_range:
-        time_range = time_range + separator + _relative_end
+        _end = relative_end or get_default_bound_for_shorthand(time_range)
+        time_range = time_range + separator + _end
 
     if time_range and time_range.startswith("Next") and separator not in time_range:
-        time_range = _relative_start + separator + time_range
+        _start = relative_start or get_default_bound_for_shorthand(time_range)
+        time_range = _start + separator + time_range
 
     if (
         time_range
@@ -482,6 +626,22 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     ):
         time_range = "DATETRUNC(DATEADD(DATETIME('today'), 0, YEAR), YEAR) : DATETRUNC(DATEADD(DATETIME('today'), 1, YEAR), YEAR)"  # noqa: E501
 
+    # Handle "<unit> to date" phrases, which run from the start of the
+    # current unit through the end of today, e.g. "month to date" covers
+    # the 1st of the current month up to and including today.
+    if time_range and separator not in time_range:
+        to_date_match = re.fullmatch(
+            r"(week|month|quarter|year)\s{1,5}to\s{1,5}date",
+            time_range.strip(),
+            re.IGNORECASE,
+        )
+        if to_date_match:
+            to_date_unit = to_date_match.group(1).upper()
+            time_range = (
+                f"DATETRUNC(DATETIME('today'), {to_date_unit}) : "
+                "DATEADD(DATETIME('today'), 1, DAY)"
+            )
+
     # Handle "first [subunit] of [scope] [unit]" patterns that produce a range
     # e.g., "first week of this year" -> returns start of year to end of first week
     # e.g., "first month of this quarter" -> returns start of first month to end
@@ -538,9 +698,37 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                 ),
             ),
             (
+                # Pattern for "last day of [scope] [unit]" — mirrors the
+                # "first day of" pattern with an end-of modifier.
+                # e.g., "last day of this quarter", "last day of next month"
+                r"^(?:last\s{1,5}day\s{1,5}of|last\s{1,5}of)\s{1,5}"
+                r"(this|last|next|prior)\s{1,5}"
+                r"([0-9]+)?\s{0,5}"
+                r"(day|week|month|quarter|year)s?$",
+                lambda scope, delta, unit: handle_modifier_and_unit(
+                    "end of",
+                    scope,
+                    delta,
+                    unit,
+                    get_relative_base(unit, relative_start),
+                ),
+            ),
+            (
+                # Pattern for "last day of the [unit]" / "last of the [unit]"
+                # - single date with default scope.
+                # e.g., "last of the month", "last day of the quarter"
+                r"^(?:last\s{1,5}day\s{1,5}of|last\s{1,5}of)\s{1,5}"
+                r"(?:the\s{1,5})?"
+                r"(week|month|quarter|year)$",
+                lambda unit: handle_modifier_and_unit(
+                    "end of", "this", "", unit, get_relative_base(unit, relative_start)
+                ),
+            ),
+            (
                 r"^(this|last|next|prior)\s{1,5}"
                 r"([0-9]+)?\s{0,5}"
-                r"(second|minute|day|week|month|quarter|year)s?$",  # Matches "next 5 days" or "last 2 weeks" # noqa: E501
+                + _RELATIVE_UNIT_PATTERN
+                + r"s?$",  # Matches "next 5 days" or "last 2 weeks" # noqa: E501
                 lambda scope, delta, unit: handle_scope_and_unit(
                     scope, delta, unit, get_relative_base(unit, relative_start)
                 ),
@@ -573,6 +761,10 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
 
         _since, _until = map(datetime_eval, since_and_until)
     else:
+        # Only an omitted time_range may use the legacy separate bounds.
+        # Explicit values must resolve through the range grammar above.
+        if time_range is not None:
+            raise TimeRangeParseFailError(time_range)
         since = since or ""
         if since:
             since = add_ago_to_since(since)
@@ -607,8 +799,23 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
         from superset import feature_flag_manager
 
         if feature_flag_manager.is_feature_enabled("CHART_PLUGINS_EXPERIMENTAL"):
+            if (
+                instant_time_comparison_range == InstantTimeComparison.INHERITED
+                and _since
+                and _until
+                and (_since.utcoffset() is not None or _until.utcoffset() is not None)
+            ):
+                _since, _until = (
+                    time_range_normalizer(_since, _until)
+                    if time_range_normalizer
+                    else (
+                        normalize_time_bound(_since).replace(tzinfo=timezone.utc),
+                        normalize_time_bound(_until).replace(tzinfo=timezone.utc),
+                    )
+                )
+
             time_unit = ""
-            delta_in_days = None
+            duration: timedelta | None = None
             if instant_time_comparison_range == InstantTimeComparison.YEAR:
                 time_unit = "YEAR"
             elif instant_time_comparison_range == InstantTimeComparison.MONTH:
@@ -616,32 +823,33 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
             elif instant_time_comparison_range == InstantTimeComparison.WEEK:
                 time_unit = "WEEK"
             elif instant_time_comparison_range == InstantTimeComparison.INHERITED:
-                delta_in_days = (_until - _since).days if _since and _until else None
+                if _since and _until:
+                    since_comparison, until_comparison = get_comparable_bounds(
+                        _since, _until
+                    )
+                    duration = until_comparison - since_comparison
                 time_unit = "DAY"
 
             if time_unit:
-                strtfime_since = (
-                    _since.strftime("%Y-%m-%dT%H:%M:%S") if _since else relative_start
-                )
-                strtfime_until = (
-                    _until.strftime("%Y-%m-%dT%H:%M:%S") if _until else relative_end
-                )
+                if duration is not None and _since is not None:
+                    if duration < timedelta(0):
+                        raise ValueError(_("From date cannot be larger than to date"))
+                    return _since - duration, _since
+
+                iso_since = _since.isoformat() if _since else relative_start
+                iso_until = _until.isoformat() if _until else relative_end
 
                 since_and_until = [
-                    (
-                        f"DATEADD(DATETIME('{strtfime_since}'), "
-                        f"-{delta_in_days or 1}, {time_unit})"
-                    ),
-                    (
-                        f"DATEADD(DATETIME('{strtfime_until}'), "
-                        f"-{delta_in_days or 1}, {time_unit})"
-                    ),
+                    f"DATEADD(DATETIME('{iso_since}'), -1, {time_unit})",
+                    f"DATEADD(DATETIME('{iso_until}'), -1, {time_unit})",
                 ]
 
                 _since, _until = map(datetime_eval, since_and_until)
 
-    if _since and _until and _since > _until:
-        raise ValueError(_("From date cannot be larger than to date"))
+    if _since and _until:
+        since_comparison, until_comparison = get_comparable_bounds(_since, _until)
+        if since_comparison > until_comparison:
+            raise ValueError(_("From date cannot be larger than to date"))
 
     return _since, _until
 
@@ -698,16 +906,14 @@ class EvalDateDiffFunc:  # pylint: disable=too-few-public-methods
         self.value = tokens[1]
 
     def eval(self) -> int:
-        if len(self.value) == 2:
-            _dttm_from, _dttm_to = self.value
-            return (_dttm_to.eval() - _dttm_from.eval()).days
-
-        if len(self.value) == 3:
-            _dttm_from, _dttm_to, _unit = self.value
-            if _unit == "year":
-                return _dttm_to.eval().year - _dttm_from.eval().year
-            if _unit == "day":
-                return (_dttm_to.eval() - _dttm_from.eval()).days
+        if len(self.value) in (2, 3):
+            since, until = get_comparable_bounds(
+                self.value[0].eval(), self.value[1].eval()
+            )
+            if len(self.value) == 2 or self.value[2] == "day":
+                return (until - since).days
+            if self.value[2] == "year":
+                return until.year - since.year
         raise ValueError(_("Unable to calculate such a date delta"))
 
 
@@ -723,8 +929,13 @@ class EvalDateTruncFunc:  # pylint: disable=too-few-public-methods
                 month=1, day=1, hour=0, minute=0, second=0, microsecond=0
             )
         if unit == "quarter":
-            dttm = (
-                pd.Period(pd.Timestamp(dttm), freq="Q").to_timestamp().to_pydatetime()
+            dttm = dttm.replace(
+                month=3 * ((dttm.month - 1) // 3) + 1,
+                day=1,
+                hour=0,
+                minute=0,
+                second=0,
+                microsecond=0,
             )
         elif unit == "month":
             dttm = dttm.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -753,6 +964,19 @@ class EvalLastDayFunc:  # pylint: disable=too-few-public-methods
             return dttm.replace(
                 month=12, day=31, hour=0, minute=0, second=0, microsecond=0
             )
+        if unit == "quarter":
+            # Both arguments are passed to a single `replace` so the day is
+            # never briefly out of range for the new month (e.g. the 31st
+            # moving into a 30-day quarter-end month).
+            last_month = 3 * ((dttm.month - 1) // 3) + 3
+            return dttm.replace(
+                month=last_month,
+                day=calendar.monthrange(dttm.year, last_month)[1],
+                hour=0,
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
         if unit == "month":
             return dttm.replace(
                 day=calendar.monthrange(dttm.year, dttm.month)[1],
@@ -761,6 +985,11 @@ class EvalLastDayFunc:  # pylint: disable=too-few-public-methods
                 second=0,
                 microsecond=0,
             )
+        if unit == "day":
+            # The last day of a day is that same day. Truncating to midnight
+            # keeps the result consistent with every other unit here, which
+            # all return the final day at midnight rather than at its end.
+            return dttm.replace(hour=0, minute=0, second=0, microsecond=0)
         # unit == "week":
         mon = dttm - relativedelta(days=dttm.weekday())
         mon = mon.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -773,15 +1002,32 @@ class EvalHolidayFunc:  # pylint: disable=too-few-public-methods
 
     def eval(self) -> datetime:
         holiday = self.value[0].eval()
-        dttm, country = [None, None]
-        if len(self.value) >= 2:
-            dttm = self.value[1].eval()
-        if len(self.value) == 3:
-            country = self.value[2]
+        dttm: datetime | None = None
+        country: str | None = None
+        # Both arguments after the holiday name are optional, so the second one
+        # is the datetime or the country depending on which were supplied. What
+        # tells them apart is the kind of argument: a datetime is always a
+        # function call (`datetime(...)`, `dateadd(...)`, ...) and a country is
+        # always quoted text.
+        for argument in self.value[1:]:
+            if isinstance(argument, EvalText):
+                country = argument.eval()
+            else:
+                dttm = argument.eval()
         holiday_year = dttm.year if dttm else parse_human_datetime("today").year
-        country = country.eval() if country else "US"
 
-        holiday_lookup = country_holidays(country, years=[holiday_year], observed=False)
+        try:
+            holiday_lookup = country_holidays(
+                country or "US", years=[holiday_year], observed=False
+            )
+        except NotImplementedError as ex:
+            # `country_holidays` has no calendar for the country, which the
+            # caller can correct: the accepted spellings are the ISO code and
+            # the registered name, so a lowercase code or a country written out
+            # in full both land here.
+            raise ValueError(
+                _("Unable to find such a country: [%(country)s]", country=country)
+            ) from ex
         searched_result = holiday_lookup.get_named(holiday, lookup="istartswith")
         if len(searched_result) > 0:
             return dttm_from_timetuple(searched_result[0].timetuple())
@@ -813,25 +1059,25 @@ def datetime_parser() -> ParseResults:  # pylint: disable=too-many-locals
         "year quarter month week day hour minute second".split(),
     )
     lparen, rparen, comma = map(Suppress, "(),")
-    text_operand = quotedString.setName("text_operand").setParseAction(EvalText)
+    text_operand = quoted_string.set_name("text_operand").set_parse_action(EvalText)
 
     # allow expression to be used recursively
-    datetime_func = Forward().setName("datetime")
-    dateadd_func = Forward().setName("dateadd")
-    datetrunc_func = Forward().setName("datetrunc")
-    lastday_func = Forward().setName("lastday")
-    holiday_func = Forward().setName("holiday")
+    datetime_func = Forward().set_name("datetime")
+    dateadd_func = Forward().set_name("dateadd")
+    datetrunc_func = Forward().set_name("datetrunc")
+    lastday_func = Forward().set_name("lastday")
+    holiday_func = Forward().set_name("holiday")
     date_expr = (
         datetime_func | dateadd_func | datetrunc_func | lastday_func | holiday_func
     )
 
     # literal integer and expression that return a literal integer
-    datediff_func = Forward().setName("datediff")
+    datediff_func = Forward().set_name("datediff")
     int_operand = (
-        pyparsing_common.signed_integer().setName("int_operand") | datediff_func
+        pyparsing_common.signed_integer().set_name("int_operand") | datediff_func
     )
 
-    datetime_func <<= (DATETIME + lparen + text_operand + rparen).setParseAction(
+    datetime_func <<= (DATETIME + lparen + text_operand + rparen).set_parse_action(
         EvalDateTimeFunc
     )
     dateadd_func <<= (
@@ -846,7 +1092,7 @@ def datetime_parser() -> ParseResults:  # pylint: disable=too-many-locals
             + ppOptional(comma)
         )
         + rparen
-    ).setParseAction(EvalDateAddFunc)
+    ).set_parse_action(EvalDateAddFunc)
     datetrunc_func <<= (
         DATETRUNC
         + lparen
@@ -857,13 +1103,18 @@ def datetime_parser() -> ParseResults:  # pylint: disable=too-many-locals
             + ppOptional(comma)
         )
         + rparen
-    ).setParseAction(EvalDateTruncFunc)
+    ).set_parse_action(EvalDateTruncFunc)
     lastday_func <<= (
         LASTDAY
         + lparen
-        + Group(date_expr + comma + (YEAR | MONTH | WEEK) + ppOptional(comma))
+        + Group(
+            date_expr
+            + comma
+            + (YEAR | QUARTER | MONTH | WEEK | DAY)
+            + ppOptional(comma)
+        )
         + rparen
-    ).setParseAction(EvalLastDayFunc)
+    ).set_parse_action(EvalLastDayFunc)
     holiday_func <<= (
         HOLIDAY
         + lparen
@@ -876,7 +1127,7 @@ def datetime_parser() -> ParseResults:  # pylint: disable=too-many-locals
             + ppOptional(comma)
         )
         + rparen
-    ).setParseAction(EvalHolidayFunc)
+    ).set_parse_action(EvalHolidayFunc)
     datediff_func <<= (
         DATEDIFF
         + lparen
@@ -887,7 +1138,7 @@ def datetime_parser() -> ParseResults:  # pylint: disable=too-many-locals
             + ppOptional(comma + (YEAR | DAY) + ppOptional(comma))
         )
         + rparen
-    ).setParseAction(EvalDateDiffFunc)
+    ).set_parse_action(EvalDateDiffFunc)
 
     return date_expr | datediff_func
 
@@ -895,9 +1146,14 @@ def datetime_parser() -> ParseResults:  # pylint: disable=too-many-locals
 def datetime_eval(datetime_expression: str | None = None) -> datetime | None:
     if datetime_expression:
         try:
-            return datetime_parser().parseString(datetime_expression)[0].eval()
+            return datetime_parser().parse_string(datetime_expression)[0].eval()
         except ParseException as ex:
             raise ValueError(ex) from ex
+        except RecursionError as ex:
+            # The expression grammar recurses once per nesting level, so a
+            # pathological or pasted expression exhausts the interpreter stack
+            # before the parser can report it as a parse failure.
+            raise ValueError(_("Expression is nested too deeply")) from ex
     return None
 
 

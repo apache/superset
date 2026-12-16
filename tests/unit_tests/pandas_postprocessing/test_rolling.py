@@ -107,6 +107,23 @@ def test_rolling():
         )
 
 
+def test_rolling_rejects_window_over_max():
+    """
+    ``window`` comes from the unvalidated post-processing options dict; the
+    documented schema range (1-10000) is enforced at the point ``window`` is
+    consumed, since a huge integer window combined with ``win_type`` makes
+    scipy allocate a weights array proportional to it.
+    """
+    with pytest.raises(InvalidPostProcessingError, match="must not exceed"):
+        pp.rolling(
+            df=timeseries_df,
+            columns={"y": "y"},
+            rolling_type="sum",
+            window=10001,
+            min_periods=0,
+        )
+
+
 def test_rolling_min_periods_trims_correctly():
     pivot_df = pp.pivot(
         df=single_metric_df,
@@ -122,6 +139,161 @@ def test_rolling_min_periods_trims_correctly():
         columns={"sum_metric": "sum_metric"},
     )
     assert len(rolling_df) == 1
+
+
+def test_rolling_center_min_periods_trims_both_ends():
+    """
+    With ``center=True`` the incomplete-window rows sit at both ends of the
+    series, so trimming must not drop valid leading rows or keep incomplete
+    trailing ones.
+    """
+    df = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="mean",
+        columns={"x": "x_roll"},
+        window=3,
+        center=True,
+        min_periods=3,
+    )
+    # pandas yields valid centered means for rows 1..4 only
+    assert rolling_df.index.tolist() == [1, 2, 3, 4]
+    assert series_to_list(rolling_df["x_roll"]) == [2.0, 3.0, 4.0, 5.0]
+
+
+def test_rolling_center_min_periods_keeps_valid_leading_row():
+    df = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="mean",
+        columns={"x": "x_roll"},
+        window=3,
+        center=True,
+        min_periods=2,
+    )
+    # the first row's centered window holds two observations, so it is
+    # complete and must be kept
+    assert rolling_df.index.tolist() == [0, 1, 2, 3, 4, 5]
+    assert series_to_list(rolling_df["x_roll"]) == [1.5, 2.0, 3.0, 4.0, 5.0, 5.5]
+
+
+def test_rolling_center_min_periods_single_complete_row():
+    df = pd.DataFrame({"x": [1.0, 2.0, 3.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="mean",
+        columns={"x": "x_roll"},
+        window=3,
+        center=True,
+        min_periods=3,
+    )
+    assert rolling_df.index.tolist() == [1]
+    assert series_to_list(rolling_df["x_roll"]) == [2.0]
+
+
+def test_rolling_min_periods_trims_rows_short_of_observations():
+    """
+    ``min_periods`` counts observations, so a leading gap in the data makes
+    more leading rows incomplete than ``min_periods - 1``.
+    """
+    df = pd.DataFrame({"x": [float("nan"), 1.0, 2.0, 3.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="mean",
+        columns={"x": "x_roll"},
+        window=2,
+        min_periods=2,
+    )
+    assert rolling_df.index.tolist() == [2, 3]
+    assert series_to_list(rolling_df["x_roll"]) == [1.5, 2.5]
+
+
+def test_rolling_min_periods_no_complete_row_returns_empty():
+    """
+    When no window reaches ``min_periods`` observations (here the series
+    starts with a gap, so every window is short), trimming returns an
+    empty frame instead of keeping an incomplete trailing row.
+    """
+    df = pd.DataFrame({"x": [float("nan"), 1.0, 2.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="mean",
+        columns={"x": "x_roll"},
+        window=3,
+        min_periods=3,
+    )
+    assert rolling_df.empty
+    assert rolling_df.index.tolist() == []
+    assert list(rolling_df.columns) == ["x", "x_roll"]
+
+
+def test_rolling_center_min_periods_no_complete_row_returns_empty():
+    """
+    Centered windows can also leave every row incomplete: with a gap in
+    the middle, no centered window holds ``min_periods`` observations.
+    """
+    df = pd.DataFrame({"x": [1.0, float("nan"), 3.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="mean",
+        columns={"x": "x_roll"},
+        window=3,
+        center=True,
+        min_periods=3,
+    )
+    assert rolling_df.empty
+    assert rolling_df.index.tolist() == []
+    assert list(rolling_df.columns) == ["x", "x_roll"]
+
+
+def test_rolling_count_min_periods_counts_rows_including_nulls():
+    """
+    ``rolling_type="count"`` applies ``min_periods`` to every row in the
+    window, nulls included, so trimming must count rows rather than
+    non-null observations for it.
+    """
+    df = pd.DataFrame({"x": [1.0, 2.0, float("nan"), 4.0, 5.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="count",
+        columns={"x": "x_roll"},
+        window=3,
+        min_periods=3,
+    )
+    assert rolling_df.index.tolist() == [2, 3, 4]
+    assert series_to_list(rolling_df["x_roll"]) == [2.0, 2.0, 2.0]
+
+
+def test_rolling_win_type_min_periods_trims_incomplete_windows():
+    """
+    Weighted windows (``win_type``) have no ``count()``, so trimming must
+    count observations on a plain window with the same bounds instead of
+    failing.
+    """
+    pytest.importorskip("scipy")
+    df = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0, 5.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="mean",
+        columns={"x": "x_roll"},
+        window=3,
+        win_type="triang",
+        min_periods=3,
+    )
+    assert rolling_df.index.tolist() == [2, 3, 4]
+    assert series_to_list(rolling_df["x_roll"]) == [2.0, 3.0, 4.0]
+
+    centered_df = pp.rolling(
+        df=df,
+        rolling_type="mean",
+        columns={"x": "x_roll"},
+        window=3,
+        win_type="triang",
+        center=True,
+        min_periods=3,
+    )
+    assert centered_df.index.tolist() == [1, 2, 3]
+    assert series_to_list(centered_df["x_roll"]) == [2.0, 3.0, 4.0]
 
 
 def test_rolling_after_pivot_with_single_metric():

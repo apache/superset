@@ -63,6 +63,7 @@ export type QueryObjectFilterClause =
   | UnaryQueryObjectFilterClause;
 
 export type QueryObjectExtras = Partial<{
+  semantic_selection_version?: string;
   /** HAVING condition for SQLAlchemy */
   having?: string;
   relative_start?: string;
@@ -122,6 +123,12 @@ export interface QueryObject
   /** Should the rowcount of the query be fetched */
   is_rowcount?: boolean;
 
+  /**
+   * Return each metric summed over the first `row_limit` rows: the
+   * denominators of "Row limit" percentages on a paged table.
+   */
+  is_window_totals?: boolean;
+
   /** Free-form HAVING SQL, multiple clauses are concatenated by AND */
   having?: string;
 
@@ -164,12 +171,19 @@ export interface QueryContext {
   };
   /** Force refresh of all queries */
   force: boolean;
+  /** Idempotency token for a forced refresh (present only when forcing) */
+  force_nonce?: string;
   /** Type of result to return for queries */
   result_type: string;
   /** Response format */
   result_format: string;
   queries: QueryObject[];
   form_data?: QueryFormData;
+  /**
+   * Client-generated id for this chart query, used to locate the query
+   * server-side so it can be cancelled while still running.
+   */
+  client_id?: string;
 }
 
 // Keep in sync with superset/errors.py
@@ -243,6 +257,7 @@ export const ErrorTypeEnum = {
   INVALID_PAYLOAD_FORMAT_ERROR: 'INVALID_PAYLOAD_FORMAT_ERROR',
   INVALID_PAYLOAD_SCHEMA_ERROR: 'INVALID_PAYLOAD_SCHEMA_ERROR',
   MARSHMALLOW_ERROR: 'MARSHMALLOW_ERROR',
+  CSRF_ERROR: 'CSRF_ERROR',
 
   // Report errors
   REPORT_NOTIFICATION_ERROR: 'REPORT_NOTIFICATION_ERROR',
@@ -492,5 +507,3 @@ export enum ContributionType {
 export type DatasourceSamplesQuery = {
   filters?: QueryObjectFilterClause[];
 };
-
-export default {};

@@ -18,18 +18,36 @@
  */
 import { useSelector, useDispatch } from 'react-redux';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { isAutoSelectSingleValueEnabled } from 'src/filters/components/Select/autoSelect';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { RootState } from 'src/dashboard/types';
-import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
+import {
+  isFeatureEnabled,
+  FeatureFlag,
+  Filter,
+  Divider,
+} from '@superset-ui/core';
 import {
   useFilters,
   useNativeFiltersDataMask,
 } from '../nativeFilters/FilterBar/state';
-import { useChartCustomizationFromRedux } from '../nativeFilters/state';
+import {
+  useChartCustomizationFromRedux,
+  useSelectFiltersInScope,
+} from '../nativeFilters/state';
 import { toggleNativeFiltersBar } from '../../actions/dashboardState';
 
-export const useNativeFilters = () => {
+export interface UseNativeFiltersResult {
+  showDashboard: boolean;
+  missingInitialFilters: string[];
+  dashboardFiltersOpen: boolean;
+  toggleDashboardFiltersOpen: (visible?: boolean) => void;
+  nativeFiltersEnabled: boolean;
+  hasFilters: boolean;
+}
+
+export const useNativeFilters = (): UseNativeFiltersResult => {
   const dispatch = useDispatch();
 
   const [isInitialized, setIsInitialized] = useState(false);
@@ -45,7 +63,11 @@ export const useNativeFilters = () => {
   );
 
   const filters = useFilters();
-  const filterValues = useMemo(() => Object.values(filters), [filters]);
+  const filterValues = useMemo(
+    () => Object.values(filters) as (Filter | Divider)[],
+    [filters],
+  );
+  const [filtersInScope] = useSelectFiltersInScope(filterValues);
   const expandFilters = getUrlParam(URL_PARAMS.expandFilters);
   const chartCustomizations = useChartCustomizationFromRedux();
 
@@ -66,13 +88,49 @@ export const useNativeFilters = () => {
     [filterValues],
   );
   const dataMask = useNativeFiltersDataMask();
+  const [autoSelectTimedOut, setAutoSelectTimedOut] = useState(false);
+  const pendingAutoSelectFilters = useMemo(
+    () =>
+      filtersInScope.filter(
+        filter =>
+          isAutoSelectSingleValueEnabled(
+            filter.filterType,
+            filter.controlValues,
+          ) &&
+          dataMask[filter.id]?.filterState?.value === undefined &&
+          (!dataMask[filter.id]?.filterState?.autoSelectEvaluated ||
+            !!dataMask[filter.id]?.filterState?.autoSelectPending),
+      ),
+    [filtersInScope, dataMask],
+  );
+  const hasPendingAutoSelect = pendingAutoSelectFilters.length > 0;
+  useEffect(() => {
+    if (isInitialized || !hasPendingAutoSelect || autoSelectTimedOut)
+      return undefined;
+    // A failed or invisible option loader must not block charts indefinitely.
+    const timer = setTimeout(() => setAutoSelectTimedOut(true), 30000);
+    return () => clearTimeout(timer);
+  }, [isInitialized, hasPendingAutoSelect, autoSelectTimedOut]);
 
   const missingInitialFilters = useMemo(
     () =>
-      requiredFirstFilter
-        .filter(({ id }) => dataMask[id]?.filterState?.value === undefined)
-        .map(({ name }) => name),
-    [requiredFirstFilter, dataMask],
+      [
+        ...requiredFirstFilter.filter(
+          ({ id }) => dataMask[id]?.filterState?.value === undefined,
+        ),
+        ...(isInitialized || autoSelectTimedOut
+          ? []
+          : pendingAutoSelectFilters),
+      ]
+        .map(({ name }) => name)
+        .filter((name): name is string => name !== undefined),
+    [
+      isInitialized,
+      requiredFirstFilter,
+      dataMask,
+      autoSelectTimedOut,
+      pendingAutoSelectFilters,
+    ],
   );
 
   const showDashboard =
@@ -121,5 +179,6 @@ export const useNativeFilters = () => {
     dashboardFiltersOpen,
     toggleDashboardFiltersOpen,
     nativeFiltersEnabled,
+    hasFilters: filterValues.length > 0 || chartCustomizations.length > 0,
   };
 };

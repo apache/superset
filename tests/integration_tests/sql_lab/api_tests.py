@@ -32,6 +32,7 @@ from flask_appbuilder.security.sqla.models import Role
 from tests.integration_tests.test_app import app
 from superset import db, sql_lab
 from superset.common.db_query_status import QueryStatus
+from superset.db_engine_specs.base import BaseEngineSpec
 from superset.models.core import Database  # noqa: F401
 from superset.utils.database import (
     get_example_database,
@@ -44,6 +45,7 @@ from tests.integration_tests.base_tests import SupersetTestCase
 from tests.integration_tests.constants import (
     ADMIN_USERNAME,
     GAMMA_SQLLAB_NO_DATA_USERNAME,
+    GAMMA_SQLLAB_USERNAME,
 )
 from tests.integration_tests.fixtures.birth_names_dashboard import load_birth_names_data  # noqa: F401
 from tests.integration_tests.fixtures.users import create_gamma_sqllab_no_data  # noqa: F401
@@ -256,14 +258,19 @@ class TestSqlLabApi(SupersetTestCase):
         ]
 
         db_mock = mock.Mock()
-        db_mock.db_engine_spec = mock.Mock()
+        db_mock.db_engine_spec = mock.Mock(
+            wraps=BaseEngineSpec, engine=BaseEngineSpec.engine
+        )
         db_mock.db_engine_spec.estimate_query_cost = mock.Mock(return_value=100)
         db_mock.db_engine_spec.query_cost_formatter = mock.Mock(
             return_value=formatter_response
         )
 
-        with mock.patch("superset.commands.sql_lab.estimate.db") as mock_superset_db:
-            mock_superset_db.session.query().get.return_value = db_mock
+        with (
+            mock.patch("superset.commands.sql_lab.estimate.DatabaseDAO") as mock_dao,
+            mock.patch("superset.security_manager.raise_for_access"),
+        ):
+            mock_dao.find_by_id.return_value = db_mock
 
             data = {"database_id": 1, "sql": "SELECT 1"}
             rv = self.client.post(
@@ -336,6 +343,29 @@ class TestSqlLabApi(SupersetTestCase):
         assert "{{tbl}}" not in resp_data["result"]
         assert resp_data["result"] == expected
 
+    def test_format_sql_request_with_undefined_jinja_attribute(self):
+        self.login(ADMIN_USERNAME)
+        example_db = get_example_database()
+
+        # Attribute access on an undefined Jinja variable (``tbl`` is not in the
+        # template params) raises a jinja2 ``UndefinedError`` from within
+        # ``process_template``. This should surface as a typed 400, not an opaque
+        # 500 from the global exception handler. A non-empty ``template_params``
+        # dict is required so the endpoint actually invokes ``process_template``.
+        data = {
+            "sql": "select * from {{ tbl.name }}",
+            "database_id": example_db.id,
+            "template_params": json.dumps({"unrelated": "value"}),
+        }
+        rv = self.client.post(
+            "/api/v1/sqllab/format_sql/",
+            json=data,
+        )
+        resp_data = json.loads(rv.data.decode("utf-8"))
+        assert rv.status_code == 400
+        assert "tbl" in resp_data["errors"][0]["message"]
+        assert "undefined" in resp_data["errors"][0]["message"]
+
     @mock.patch("superset.commands.sql_lab.results.results_backend_use_msgpack", False)
     def test_execute_required_params(self):
         self.login(ADMIN_USERNAME)
@@ -394,6 +424,32 @@ class TestSqlLabApi(SupersetTestCase):
         resp_data = json.loads(rv.data.decode("utf-8"))
         assert resp_data.get("status") == "success"
         assert rv.status_code == 200
+
+    @mock.patch("superset.commands.sql_lab.results.results_backend_use_msgpack", False)
+    def test_execute_no_executable_statements(self):
+        """
+        Empty, whitespace-only, comment-only, or bare-semicolon SQL has no
+        executable statements and must be rejected with a typed 400
+        (INVALID_SQL_ERROR), not an internal 500 whose message leaks
+        "list index out of range".
+        """
+        self.login(ADMIN_USERNAME)
+
+        for sql in ["", "   ", "-- nothing to run", "/* just a comment */", ";"]:
+            for run_async in [False, True]:
+                data = {
+                    "sql": sql,
+                    "database_id": 1,
+                    "client_id": f"{random.getrandbits(64)}"[:10],
+                    "runAsync": run_async,
+                }
+                rv = self.client.post(
+                    "/api/v1/sqllab/execute/",
+                    json=data,
+                )
+                resp_data = json.loads(rv.data.decode("utf-8"))
+                assert rv.status_code == 400, (sql, run_async, resp_data)
+                assert resp_data["errors"][0]["error_type"] == "INVALID_SQL_ERROR"
 
     @mock.patch(
         "tests.integration_tests.superset_test_custom_template_processors.datetime"
@@ -530,3 +586,32 @@ class TestSqlLabApi(SupersetTestCase):
         assert data == expected_data, f"CSV data mismatch. Got: {data}"
         db.session.delete(query_obj)
         db.session.commit()
+
+    def test_export_streaming_csv_requires_export_csv_permission(self) -> None:
+        """
+        Streaming CSV export is gated on ``can_export_csv`` on SQLLab, not on
+        the generic SQL Lab ``read`` permission.
+        """
+        sqllab_user = self.get_user(GAMMA_SQLLAB_USERNAME)
+        self.logout()
+
+        # A SQL Lab user without can_export_csv is refused.
+        with self.temporary_user(
+            sqllab_user,
+            pvms_to_remove=[("can_export_csv", "SQLLab")],
+            login=True,
+        ):
+            resp = self.client.post(
+                "/api/v1/sqllab/export_streaming/",
+                data={"client_id": "nonexistent"},
+            )
+            assert resp.status_code == 403
+
+        # The same user with can_export_csv gets past the permission check
+        # (the unknown client_id then fails for another reason).
+        with self.temporary_user(sqllab_user, login=True):
+            resp = self.client.post(
+                "/api/v1/sqllab/export_streaming/",
+                data={"client_id": "nonexistent"},
+            )
+            assert resp.status_code != 403

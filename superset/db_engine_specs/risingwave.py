@@ -14,6 +14,10 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import Callable
+
+from sqlalchemy.sql.elements import ColumnElement
+
 from superset.db_engine_specs.base import DatabaseCategory
 from superset.db_engine_specs.postgres import PostgresEngineSpec
 
@@ -21,10 +25,20 @@ from superset.db_engine_specs.postgres import PostgresEngineSpec
 class RisingWaveDbEngineSpec(PostgresEngineSpec):
     engine = "risingwave"
     engine_name = "RisingWave"
+
+    # ``TO_TIMESTAMP(text, text)`` with PostgreSQL templates is not verified
+    # against RisingWave, so temporal string columns keep the plain ``CAST``.
+    supports_to_timestamp_template = False
     default_driver = ""
     sqlalchemy_uri_placeholder = (
         "risingwave://user:password@host:port/dbname[?key=value&key=value...]"
     )
+
+    # `PostgresEngineSpec._extended_aggregations` (MEDIAN/STDDEV_SAMP/VAR_SAMP) is
+    # verified against real Postgres behavior, not RisingWave's streaming query
+    # engine; disable it here until someone confirms the same expressions against
+    # a live RisingWave instance.
+    _extended_aggregations: dict[str, Callable[[ColumnElement], ColumnElement]] = {}
 
     metadata = {
         "description": "RisingWave is a distributed streaming database.",

@@ -18,7 +18,7 @@ from datetime import datetime
 from io import BytesIO
 from zipfile import is_zipfile, ZipFile
 
-from flask import request, Response, send_file
+from flask import request, Response
 from flask_appbuilder.api import expose, protect
 
 from superset.commands.export.assets import ExportAssetsCommand
@@ -27,11 +27,22 @@ from superset.commands.importers.exceptions import (
     NoValidFilesFoundError,
 )
 from superset.commands.importers.v1.assets import ImportAssetsCommand
-from superset.commands.importers.v1.utils import get_contents_from_bundle
+from superset.commands.importers.v1.utils import (
+    get_contents_from_bundle,
+    open_import_bundle,
+)
 from superset.extensions import event_logger
-from superset.utils import json
-from superset.utils.core import parse_boolean_string
-from superset.views.base_api import BaseSupersetApi, requires_form_data, statsd_metrics
+from superset.utils.core import (
+    parse_boolean_string,
+    send_export_zip,
+    write_zip_entry,
+)
+from superset.views.base_api import (
+    BaseSupersetApi,
+    parse_json_form_field,
+    requires_form_data,
+    statsd_metrics,
+)
 
 
 class ImportExportRestApi(BaseSupersetApi):
@@ -80,17 +91,10 @@ class ImportExportRestApi(BaseSupersetApi):
         buf = BytesIO()
         with ZipFile(buf, "w") as bundle:
             for file_name, file_content in ExportAssetsCommand().run():
-                with bundle.open(f"{root}/{file_name}", "w") as fp:
-                    fp.write(file_content().encode())
+                write_zip_entry(bundle, f"{root}/{file_name}", file_content().encode())
         buf.seek(0)
 
-        response = send_file(
-            buf,
-            mimetype="application/zip",
-            as_attachment=True,
-            download_name=filename,
-        )
-        return response
+        return send_export_zip(buf, filename)
 
     @expose("/import/", methods=("POST",))
     @protect()
@@ -98,6 +102,8 @@ class ImportExportRestApi(BaseSupersetApi):
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.import_",
         log_to_statsd=False,
+        # The form carries secrets.
+        include_request_data=False,
     )
     @requires_form_data
     def import_(self) -> Response:
@@ -164,6 +170,11 @@ class ImportExportRestApi(BaseSupersetApi):
                         backwards compatibility. When ``false``, the import
                         fails if any of the assets already exist.
                       type: boolean
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Assets import result
@@ -174,6 +185,13 @@ class ImportExportRestApi(BaseSupersetApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -189,7 +207,7 @@ class ImportExportRestApi(BaseSupersetApi):
         if not is_zipfile(upload):
             raise IncorrectFormatError("Not a ZIP file")
 
-        with ZipFile(upload) as bundle:
+        with open_import_bundle(upload) as bundle:
             contents = get_contents_from_bundle(bundle)
 
         if not contents:
@@ -198,37 +216,23 @@ class ImportExportRestApi(BaseSupersetApi):
         # Defaults to True for backwards compatibility: historically this
         # endpoint always overwrote existing assets.
         overwrite = parse_boolean_string(request.form.get("overwrite", "true"))
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
 
-        passwords = (
-            json.loads(request.form["passwords"])
-            if "passwords" in request.form
-            else None
+        passwords = parse_json_form_field("passwords")
+        ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
+        ssh_tunnel_private_keys = parse_json_form_field("ssh_tunnel_private_keys")
+        ssh_tunnel_priv_key_passwords = parse_json_form_field(
+            "ssh_tunnel_private_key_passwords"
         )
-        ssh_tunnel_passwords = (
-            json.loads(request.form["ssh_tunnel_passwords"])
-            if "ssh_tunnel_passwords" in request.form
-            else None
-        )
-        ssh_tunnel_private_keys = (
-            json.loads(request.form["ssh_tunnel_private_keys"])
-            if "ssh_tunnel_private_keys" in request.form
-            else None
-        )
-        ssh_tunnel_priv_key_passwords = (
-            json.loads(request.form["ssh_tunnel_private_key_passwords"])
-            if "ssh_tunnel_private_key_passwords" in request.form
-            else None
-        )
-        encrypted_extra_secrets = (
-            json.loads(request.form["encrypted_extra_secrets"])
-            if "encrypted_extra_secrets" in request.form
-            else None
-        )
+        encrypted_extra_secrets = parse_json_form_field("encrypted_extra_secrets")
 
         command = ImportAssetsCommand(
             contents,
             sparse=sparse,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             passwords=passwords,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
@@ -236,4 +240,4 @@ class ImportExportRestApi(BaseSupersetApi):
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
         command.run()
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)

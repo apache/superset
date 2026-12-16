@@ -18,23 +18,33 @@
  */
 import type { ReactChild } from 'react';
 import fetchMock from 'fetch-mock';
-import { render, screen, waitFor } from 'spec/helpers/testing-library';
+import {
+  act,
+  createStore,
+  render,
+  screen,
+  waitFor,
+} from 'spec/helpers/testing-library';
+import reducerIndex from 'spec/helpers/reducerIndex';
+import type { RootState } from 'src/views/store';
 import userEvent from '@testing-library/user-event';
-import { initialState, defaultQueryEditor } from 'src/SqlLab/fixtures';
+import { api } from 'src/hooks/apiResources/queryApi';
+import { initialState, defaultQueryEditor, table } from 'src/SqlLab/fixtures';
 
-import { ViewLocations } from 'src/SqlLab/contributions';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   registerToolbarAction,
   cleanupExtensions,
 } from 'spec/helpers/extensionTestHelpers';
 import TableExploreTree from '.';
 
-jest.mock(
-  'react-virtualized-auto-sizer',
-  () =>
-    ({ children }: { children: (params: { height: number }) => ReactChild }) =>
-      children({ height: 500 }),
-);
+jest.mock('react-virtualized-auto-sizer', () => ({
+  AutoSizer: ({
+    renderProp,
+  }: {
+    renderProp: (params: { height: number }) => ReactChild;
+  }) => renderProp({ height: 500 }),
+}));
 
 const mockedQueryEditorId = defaultQueryEditor.id;
 const mockedDatabase = {
@@ -345,4 +355,186 @@ test('closes a schema while searchTerm is active and keeps it closed', async () 
   });
   // The schema node itself remains visible as a matching ancestor (just collapsed)
   expect(screen.getByText('public')).toBeInTheDocument();
+});
+
+test('clears the OAuth error banner after a Tables invalidateTags refetch', async () => {
+  // Regression test for the OAuth2 crud symptom (follow-up to PR #41101).
+  // Expanding a schema lazily fetches its tables; when that fails with an
+  // OAuth2 auth error the banner is held in local reducer state and, before
+  // this fix, only cleared when a table list loaded via manual re-expansion.
+  // After the OAuth2 redirect, OAuth2RedirectMessage dispatches
+  // invalidateTags(['Tables']); the errored node's subscribed tables query must
+  // now refetch automatically and clear the banner.
+  fetchMock.removeRoutes().clearHistory();
+  fetchMock.get('glob:*/api/v1/database/1/schemas/?*', {
+    count: mockSchemas.length,
+    result: mockSchemas,
+  });
+  let tablesShouldFail = true;
+  fetchMock.get('glob:*/api/v1/database/1/tables/*', () =>
+    tablesShouldFail
+      ? {
+          status: 500,
+          body: {
+            errors: [
+              {
+                error_type: 'GENERIC_DB_ENGINE_ERROR',
+                level: 'error',
+                message: 'Tables could not be loaded',
+                extra: {},
+              },
+            ],
+          },
+        }
+      : { count: mockTables.length, result: mockTables },
+  );
+
+  const store = createStore(getInitialState(), reducerIndex);
+  render(<TableExploreTree queryEditorId={mockedQueryEditorId} />, {
+    useRedux: true,
+    store,
+  });
+
+  await waitFor(() => {
+    expect(screen.getByText('public')).toBeInTheDocument();
+  });
+
+  // Expand the schema node → its table fetch rejects → the banner appears.
+  await userEvent.click(screen.getByText('public'));
+  expect(await screen.findByText('Unexpected error')).toBeInTheDocument();
+
+  // The OAuth2 redirect completes: the stored token makes the next fetch
+  // succeed, and the redirect handler invalidates the Tables cache.
+  tablesShouldFail = false;
+  act(() => {
+    store.dispatch(api.util.invalidateTags(['Tables']));
+  });
+
+  // The subscribed tables query refetches, the tables load, and the banner is
+  // cleared without the user manually re-expanding the node.
+  expect(await screen.findByText('users')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByText('Unexpected error')).not.toBeInTheDocument(),
+  );
+});
+
+test.each([undefined, 'active-tab-view'])(
+  'pins and unpins tables only for the active editor (tab view: %s)',
+  async tabViewId => {
+    const catalog = tabViewId ? 'warehouse' : null;
+    const otherEditorTable = {
+      ...table,
+      id: 'other-editor-table',
+      name: 'users',
+      schema: 'public',
+      queryEditorId: 'other-editor',
+      persistData: { columns: mockColumns },
+    };
+    const store = createStore(
+      getInitialState({
+        queryEditors: [
+          {
+            ...defaultQueryEditor,
+            dbId: 1,
+            catalog,
+            schema: 'public',
+            tabViewId,
+          },
+        ],
+        tables: [otherEditorTable],
+      }),
+      reducerIndex,
+    );
+    render(<TableExploreTree queryEditorId={mockedQueryEditorId} />, {
+      useRedux: true,
+      store,
+    });
+    await userEvent.click(await screen.findByText('public'));
+    await userEvent.click(await screen.findByText('users'));
+    await screen.findByText('id');
+
+    await userEvent.click(screen.getByTestId('pin-public-users'));
+    await waitFor(() =>
+      expect((store.getState() as RootState).sqlLab.tables).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            dbId: 1,
+            catalog,
+            schema: 'public',
+            name: 'users',
+            queryEditorId: tabViewId ?? mockedQueryEditorId,
+          }),
+          expect.objectContaining({ id: otherEditorTable.id }),
+        ]),
+      ),
+    );
+    await userEvent.click(await screen.findByTestId('unpin-public-users'));
+    await waitFor(() =>
+      expect((store.getState() as RootState).sqlLab.tables).toEqual([
+        otherEditorTable,
+      ]),
+    );
+    expect(await screen.findByTestId('pin-public-users')).toBeInTheDocument();
+  },
+);
+
+test('pin keys include catalog so same-named tables do not share pin state', async () => {
+  const tabViewId = 'active-tab-view';
+  const catalog = 'warehouse';
+  const otherCatalogTable = {
+    ...table,
+    id: 'archive-users',
+    name: 'users',
+    schema: 'public',
+    catalog: 'archive',
+    queryEditorId: tabViewId,
+    persistData: { columns: mockColumns },
+  };
+  const store = createStore(
+    getInitialState({
+      queryEditors: [
+        {
+          ...defaultQueryEditor,
+          dbId: 1,
+          catalog,
+          schema: 'public',
+          tabViewId,
+        },
+      ],
+      tables: [otherCatalogTable],
+    }),
+    reducerIndex,
+  );
+  render(<TableExploreTree queryEditorId={mockedQueryEditorId} />, {
+    useRedux: true,
+    store,
+  });
+  await userEvent.click(await screen.findByText('public'));
+  await userEvent.click(await screen.findByText('users'));
+  await screen.findByText('id');
+
+  expect(screen.queryByTestId('pinned-public-users')).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByTestId('pin-public-users'));
+  await waitFor(() =>
+    expect((store.getState() as RootState).sqlLab.tables).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          dbId: 1,
+          catalog,
+          schema: 'public',
+          name: 'users',
+          queryEditorId: tabViewId,
+        }),
+        expect.objectContaining({ id: otherCatalogTable.id }),
+      ]),
+    ),
+  );
+
+  await userEvent.click(await screen.findByTestId('unpin-public-users'));
+  await waitFor(() =>
+    expect((store.getState() as RootState).sqlLab.tables).toEqual([
+      otherCatalogTable,
+    ]),
+  );
 });

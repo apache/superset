@@ -38,8 +38,8 @@ test('type number and blur triggers onChange', async () => {
   };
   render(<NumberControl {...props} />);
   const input = screen.getByRole('spinbutton');
-  userEvent.type(input, '9');
-  userEvent.tab(); // Trigger blur to dispatch
+  await userEvent.type(input, '9');
+  await userEvent.tab(); // Trigger blur to dispatch
   expect(props.onChange).toHaveBeenLastCalledWith(9);
 });
 
@@ -50,8 +50,8 @@ test('type value exceeding max and blur', async () => {
   };
   render(<NumberControl {...props} />);
   const input = screen.getByRole('spinbutton');
-  userEvent.type(input, '20');
-  userEvent.tab(); // Trigger blur to dispatch
+  await userEvent.type(input, '20');
+  await userEvent.tab(); // Trigger blur to dispatch
   expect(props.onChange).toHaveBeenCalled();
 });
 
@@ -63,8 +63,8 @@ test('type NaN keeps original value', async () => {
   };
   render(<NumberControl {...props} />);
   const input = screen.getByRole('spinbutton');
-  userEvent.type(input, 'not a number');
-  userEvent.tab(); // Trigger blur
+  await userEvent.type(input, 'not a number');
+  await userEvent.tab(); // Trigger blur
 
   expect(props.onChange).toHaveBeenLastCalledWith(5);
 });
@@ -77,8 +77,8 @@ test('can clear field completely', async () => {
   };
   render(<NumberControl {...props} />);
   const input = screen.getByRole('spinbutton');
-  userEvent.clear(input);
-  userEvent.tab(); // Trigger blur
+  await userEvent.clear(input);
+  await userEvent.tab(); // Trigger blur
   expect(props.onChange).toHaveBeenLastCalledWith(undefined);
 });
 
@@ -90,7 +90,7 @@ test('stepper arrows trigger onChange immediately', async () => {
   };
   render(<NumberControl {...props} />);
   const upButton = document.querySelector(
-    '.ant-input-number-handler-up',
+    '.ant-input-number-action-up',
   ) as HTMLElement;
   expect(upButton).toBeInTheDocument();
   await userEvent.click(upButton);
@@ -109,4 +109,32 @@ test('updates local value when prop changes', () => {
 
   rerender(<NumberControl {...props} value={8} />);
   expect(input).toHaveValue('8');
+});
+
+test('identifies validation errors on the input for assistive technology', () => {
+  render(
+    <NumberControl
+      {...mockedProps}
+      name="row_limit"
+      label="Row limit"
+      validationErrors={['must be a number']}
+    />,
+  );
+  const input = screen.getByRole('spinbutton');
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  const errorId = input.getAttribute('aria-describedby');
+  expect(errorId).toBeTruthy();
+  const error = document.getElementById(errorId as string);
+  expect(error).toHaveTextContent('must be a number');
+  expect(error).not.toHaveAttribute('role');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getAllByText('must be a number')).toHaveLength(1);
+});
+
+test('does not mark the input invalid without validation errors', () => {
+  render(<NumberControl {...mockedProps} name="row_limit" label="Row limit" />);
+  const input = screen.getByRole('spinbutton');
+  expect(input).not.toHaveAttribute('aria-invalid');
+  expect(input).not.toHaveAttribute('aria-describedby');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });

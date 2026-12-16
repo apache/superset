@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import { Store } from 'redux';
 import {
@@ -39,13 +39,15 @@ jest.mock('@superset-ui/core/components/Select/AsyncSelect', () => () => (
   <div data-test="mock-async-select" />
 ));
 jest.mock('src/core/editors', () => ({
-  EditorHost: ({ value }: { value: string }) => (
-    <div data-test="mock-async-ace-editor">{value}</div>
+  EditorHost: ({ value, height }: { value: string; height: string }) => (
+    <div data-test="mock-async-ace-editor" data-height={height}>
+      {value}
+    </div>
   ),
 }));
 
 const middlewares = [thunk];
-const mockStore = configureStore(middlewares);
+const mockStore = createMockStore(middlewares);
 const setup = (
   otherProps: Partial<TemplateParamsEditorProps> = {},
   store?: Store,
@@ -64,53 +66,60 @@ const setup = (
     },
   );
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('TemplateParamsEditor', () => {
-  test('should render with a title', () => {
-    const { container } = setup();
-    expect(container.querySelector('div[role="button"]')).toBeInTheDocument();
-  });
+test('should render with a title', () => {
+  const { container } = setup();
+  expect(container.querySelector('div[role="button"]')).toBeInTheDocument();
+});
 
-  test('should open a modal with the ace editor', async () => {
-    const { container, getByTestId } = setup();
-    fireEvent.click(getByText(container, 'Parameters'));
-    await waitFor(() => {
-      expect(getByTestId('mock-async-ace-editor')).toBeInTheDocument();
-    });
+test('should open a modal with the ace editor', async () => {
+  const { container, getByTestId } = setup();
+  fireEvent.click(getByText(container, 'Parameters'));
+  await waitFor(() => {
+    expect(getByTestId('mock-async-ace-editor')).toBeInTheDocument();
   });
+});
 
-  test('renders templateParams', async () => {
-    const { container, getByTestId } = setup();
-    fireEvent.click(getByText(container, 'Parameters'));
-    await waitFor(() => {
-      expect(getByTestId('mock-async-ace-editor')).toBeInTheDocument();
-    });
-    expect(getByTestId('mock-async-ace-editor')).toHaveTextContent(
-      defaultQueryEditor.templateParams,
-    );
+test('renders the editor with a bounded height to avoid overflowing the popover', async () => {
+  const { container, getByTestId } = setup();
+  fireEvent.click(getByText(container, 'Parameters'));
+  await waitFor(() => {
+    expect(getByTestId('mock-async-ace-editor')).toBeInTheDocument();
   });
+  expect(getByTestId('mock-async-ace-editor')).toHaveAttribute(
+    'data-height',
+    '360px',
+  );
+});
 
-  test('renders code from unsaved changes', async () => {
-    const expectedCode = 'custom code value';
-    const { container, getByTestId } = setup(
-      {},
-      mockStore({
-        ...initialState,
-        sqlLab: {
-          ...initialState.sqlLab,
-          unsavedQueryEditor: {
-            id: defaultQueryEditor.id,
-            templateParams: expectedCode,
-          },
+test('renders templateParams', async () => {
+  const { container, getByTestId } = setup();
+  fireEvent.click(getByText(container, 'Parameters'));
+  await waitFor(() => {
+    expect(getByTestId('mock-async-ace-editor')).toBeInTheDocument();
+  });
+  expect(getByTestId('mock-async-ace-editor')).toHaveTextContent(
+    defaultQueryEditor.templateParams,
+  );
+});
+
+test('renders code from unsaved changes', async () => {
+  const expectedCode = 'custom code value';
+  const { container, getByTestId } = setup(
+    {},
+    mockStore({
+      ...initialState,
+      sqlLab: {
+        ...initialState.sqlLab,
+        unsavedQueryEditor: {
+          id: defaultQueryEditor.id,
+          templateParams: expectedCode,
         },
-      }),
-    );
-    fireEvent.click(getByText(container, 'Parameters'));
-    await waitFor(() => {
-      expect(getByTestId('mock-async-ace-editor')).toBeInTheDocument();
-    });
-    expect(getByTestId('mock-async-ace-editor')).toHaveTextContent(
-      expectedCode,
-    );
+      },
+    }),
+  );
+  fireEvent.click(getByText(container, 'Parameters'));
+  await waitFor(() => {
+    expect(getByTestId('mock-async-ace-editor')).toBeInTheDocument();
   });
+  expect(getByTestId('mock-async-ace-editor')).toHaveTextContent(expectedCode);
 });

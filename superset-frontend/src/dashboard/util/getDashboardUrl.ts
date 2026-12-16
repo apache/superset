@@ -16,8 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { JsonObject } from '@superset-ui/core';
-import { isEmpty } from 'lodash';
+import { JsonObject, stringifyWithBigInt } from '@superset-ui/core';
+import { isEmpty } from 'lodash-es';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import serializeActiveFilterValues from './serializeActiveFilterValues';
@@ -40,7 +40,7 @@ export default function getDashboardUrl({
     // to nested filter object
     newSearchParams.set(
       URL_PARAMS.preselectFilters.name,
-      JSON.stringify(serializeActiveFilterValues(filters)),
+      stringifyWithBigInt(serializeActiveFilterValues(filters)),
     );
   }
 

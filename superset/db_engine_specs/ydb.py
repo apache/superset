@@ -63,7 +63,7 @@ class YDBEngineSpec(BaseEngineSpec):
             DatabaseCategory.TRADITIONAL_RDBMS,
             DatabaseCategory.OPEN_SOURCE,
         ],
-        "pypi_packages": ["ydb-sqlalchemy"],
+        "pypi_packages": ["ydb-sqlalchemy", "ydb-sqlglot-plugin"],
         "connection_string": "ydb://{host}:{port}/{database_name}",
         "default_port": 2135,
         "engine_parameters": [
@@ -119,7 +119,11 @@ class YDBEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
-        return "DateTime::MakeDatetime({col})"
+        # DateTime::MakeDatetime takes a Resource<TM> (or a date/time value,
+        # which is split implicitly), not a number. DateTime::FromSeconds takes
+        # the epoch seconds as Uint32, so columns of any other integer type
+        # need the cast.
+        return "DateTime::FromSeconds(CAST(({col}) AS Uint32))"
 
     @classmethod
     def convert_dttm(

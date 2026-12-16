@@ -34,39 +34,34 @@ import {
 import { FoldersEditorItemType } from '../types';
 
 // Mock react-virtualized-auto-sizer to provide dimensions in tests
-jest.mock(
-  'react-virtualized-auto-sizer',
-  () =>
-    ({
-      children,
-    }: {
-      children: (params: { height: number; width: number }) => ReactChild;
-    }) =>
-      children({ height: 500, width: 400 }),
-);
-
-// Mock react-window VariableSizeList to render all items for testing
-jest.mock('react-window', () => ({
-  VariableSizeList: ({
-    children: Row,
-    itemCount,
-    itemData,
+jest.mock('react-virtualized-auto-sizer', () => ({
+  AutoSizer: ({
+    renderProp,
   }: {
-    children: React.ComponentType<{
-      index: number;
-      style: React.CSSProperties;
-      data: unknown;
-    }>;
-    itemCount: number;
-    itemData: unknown;
+    renderProp: (params: { height: number; width: number }) => ReactChild;
+  }) => renderProp({ height: 500, width: 400 }),
+}));
+
+// Mock react-window List to render all items for testing
+jest.mock('react-window', () => ({
+  List: ({
+    rowComponent: Row,
+    rowCount,
+    rowProps,
+  }: {
+    rowComponent: React.ComponentType<
+      { index: number; style: React.CSSProperties } & Record<string, unknown>
+    >;
+    rowCount: number;
+    rowProps: Record<string, unknown>;
   }) => (
     <div data-testid="virtualized-list">
-      {Array.from({ length: itemCount }, (_, index) => (
+      {Array.from({ length: rowCount }, (_, index) => (
         <Row
           key={index}
           index={index}
           style={{ height: 'auto', position: 'relative' }}
-          data={itemData}
+          {...rowProps}
         />
       ))}
     </div>
@@ -289,7 +284,7 @@ test('edits folder name when clicked in edit mode', async () => {
   await waitFor(() => {
     expect(onChange).toHaveBeenCalled();
     const lastCall = onChange.mock.calls[onChange.mock.calls.length - 1];
-    const folders = lastCall[0];
+    const [folders] = lastCall;
     expect(folders[0].name).toBe('Updated Folder');
   });
 });
@@ -407,7 +402,7 @@ test('folders are rendered with proper @dnd-kit integration', () => {
     '[aria-roledescription="sortable"]',
   );
   expect(sortableElements.length).toBeGreaterThan(0);
-  const sortableElement = sortableElements[0];
+  const [sortableElement] = sortableElements;
   expect(sortableElement).toHaveAttribute('tabindex', '0');
   expect(sortableElement).toHaveAttribute('role', 'button');
 });
@@ -599,7 +594,7 @@ test('auto-expands folders when searching for items inside them', async () => {
   renderEditor(<FoldersEditor {...testProps} />);
 
   // Collapse the Metrics folder first
-  const metricsIcon = screen.getAllByRole('img', { name: 'down' })[0];
+  const [metricsIcon] = screen.getAllByRole('img', { name: 'down' });
   fireEvent.click(metricsIcon);
 
   await waitFor(() => {
@@ -753,7 +748,7 @@ test('restores previous collapsed state when search is cleared', async () => {
   renderEditor(<FoldersEditor {...testProps} />);
 
   // Collapse Metrics folder
-  const metricsIcon = screen.getAllByRole('img', { name: 'down' })[0];
+  const [metricsIcon] = screen.getAllByRole('img', { name: 'down' });
   fireEvent.click(metricsIcon);
 
   await waitFor(() => {

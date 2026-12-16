@@ -23,23 +23,34 @@ from urllib import parse
 
 import msgpack
 import pyarrow as pa
-from flask import current_app as app, g, has_request_context, redirect, request
+from flask import (
+    current_app as app,
+    g,
+    has_request_context,
+    redirect,
+    request,
+    url_for,
+)
 from flask_appbuilder.security.sqla import models as ab_models
 from flask_appbuilder.security.sqla.models import User
 from flask_babel import _
-from sqlalchemy.exc import NoResultFound
+from werkzeug.exceptions import BadRequest
 
-from superset import appbuilder, dataframe, db, result_set, viz
+from superset import appbuilder, dataframe, db, result_set
+from superset.charts.data.dashboard_filter_context import (
+    get_dashboard_filter_context,
+)
 from superset.common.db_query_status import QueryStatus
-from superset.daos.datasource import DatasourceDAO
-from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.constants import (
+    EXTRA_FORM_DATA_OVERRIDE_EXTRA_KEYS,
+    EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS,
+)
 from superset.exceptions import (
-    CacheLoadError,
     SerializationError,
     SupersetException,
     SupersetSecurityException,
 )
-from superset.extensions import cache_manager, feature_flag_manager, security_manager
+from superset.extensions import security_manager
 from superset.legacy import update_time_range
 from superset.models.core import Database
 from superset.models.dashboard import Dashboard
@@ -53,14 +64,9 @@ from superset.superset_typing import (
 from superset.utils import json
 from superset.utils.core import DatasourceType
 from superset.utils.decorators import stats_timing
-from superset.viz import BaseViz
 
 logger = logging.getLogger(__name__)
 stats_logger = app.config["STATS_LOGGER"]
-
-REJECTED_FORM_DATA_KEYS: list[str] = []
-if not feature_flag_manager.is_feature_enabled("ENABLE_JAVASCRIPT_CONTROLS"):
-    REJECTED_FORM_DATA_KEYS = ["js_tooltip", "js_onclick_href", "js_data_mutator"]
 
 
 def redirect_to_login(next_target: str | None = None) -> FlaskResponse:
@@ -161,29 +167,193 @@ def get_permissions(
     return roles_permissions, transformed_permissions
 
 
-def get_viz(
-    form_data: FormData,
-    datasource_type: str,
-    datasource_id: int,
-    force: bool = False,
-    force_cached: bool = False,
-) -> BaseViz:
-    viz_type = form_data.get("viz_type", "table")
-    datasource = DatasourceDAO.get_datasource(
-        DatasourceType(datasource_type),
-        datasource_id,
-    )
-    viz_obj = viz.viz_types[viz_type](
-        datasource, form_data=form_data, force=force, force_cached=force_cached
-    )
-    return viz_obj
-
-
 def loads_request_json(request_json_data: str) -> dict[Any, Any]:
+    """Parse a JSON request payload, coercing non-objects to ``{}``.
+
+    Callers (notably ``get_form_data``) chain ``.update()`` / ``.get()`` on
+    the result assuming a dict. A bare scalar payload (``form_data=42``)
+    used to surface as ``TypeError: 'int' object is not iterable`` inside
+    ``event_logger.log_this`` and bubble out as 500.
+    """
     try:
-        return json.loads(request_json_data)
+        parsed = json.loads(request_json_data)
     except (TypeError, json.JSONDecodeError):
         return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def get_request_json_body() -> dict[Any, Any]:
+    """Parse the request body as JSON, coercing failures to ``{}``.
+
+    ``request.is_json`` only inspects the Content-Type header, not whether the
+    body is actually parseable JSON. Callers reaching ``get_form_data`` from a
+    non-HTTP-chart-data context (e.g. an MCP tool call rendering
+    ``filter_values()``) can have a request context whose Content-Type claims
+    JSON but whose body isn't a JSON chart-data payload, which makes Werkzeug
+    raise ``BadRequest`` from ``request.get_json()``. A well-formed but
+    non-object JSON body (e.g. ``null``, a scalar, or an array) is coerced to
+    ``{}`` too, since callers treat the result as a mapping.
+    """
+    if not request.is_json:
+        return {}
+    try:
+        data = request.get_json(cache=True)
+    except BadRequest:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+#: Parameter names `url_for` interprets itself rather than appending to the
+#: query string. Request-supplied query keys matching these must never be
+#: forwarded as `url_for` kwargs.
+_RESERVED_URL_FOR_KWARGS = frozenset(
+    {"endpoint", "_external", "_scheme", "_anchor", "_method"}
+)
+
+
+def get_explore_redirect_url(form_data: dict[str, Any] | None = None) -> str | None:  # noqa: C901
+    """Construct the `/explore/?form_data_key=...` redirect URL, or None.
+
+    Returns ``None`` when the request should render the SPA fall-through
+    instead of redirecting — covers all of:
+    - no/empty/non-dict ``form_data``;
+    - ``form_data`` missing a ``datasource`` (e.g. legacy ``slice_url``
+      payloads carrying only ``slice_id``);
+    - ``datasource`` that doesn't decompose as ``"<id>__<type>"``;
+    - ``datasource`` whose type is not a valid ``DatasourceType``;
+    - cache-write failure (``CreateFormDataCommand.run`` raises ``ValueError``
+      or ``TemporaryCacheCreateFailedError``) — avoid redirecting to missing state;
+    - the current request already matches the would-be redirect target
+      (loop guard via ``(endpoint, sorted(query_items))`` equality).
+
+    The legacy POST view supplies its normalized ``form_data`` explicitly;
+    GET callers use the query string. Both enter the SPA through the same
+    cache-and-redirect contract.
+    """
+    # Local imports break a circular dependency: `views/utils.py` is imported
+    # transitively by `commands/base.py`'s dependency graph, so importing
+    # `CreateFormDataCommand` at module level would loop back through this
+    # file before initialisation finishes (matches the prior inline
+    # `from superset.views.core import Superset` pattern in `views/explore.py`).
+    from superset.commands.explore.form_data.create import (  # noqa: PLC0415
+        CreateFormDataCommand,
+    )
+    from superset.commands.explore.form_data.parameters import (  # noqa: PLC0415
+        CommandParameters,
+    )
+    from superset.commands.temporary_cache.exceptions import (  # noqa: PLC0415
+        TemporaryCacheCreateFailedError,
+    )
+
+    request_form_data = (
+        json.dumps(form_data)
+        if form_data is not None
+        else request.args.get("form_data")
+    )
+    if not request_form_data:
+        return None
+    # `loads_request_json` coerces any non-object payload (scalar, list) to
+    # `{}`, so a non-dict `form_data` falls through to the `not datasource`
+    # guard below — no separate isinstance check is needed here.
+    parsed_form_data = (
+        form_data if form_data is not None else loads_request_json(request_form_data)
+    )
+    datasource = parsed_form_data.get("datasource")
+    if not datasource:
+        return None
+    if not isinstance(datasource, str):
+        # Malformed `form_data.datasource` of a
+        # non-string shape (number, list, dict) used to raise
+        # `AttributeError: ... has no attribute 'split'` and surface as 500.
+        return None
+
+    parts = datasource.split("__")
+    if len(parts) != 2:
+        # Malformed `datasource` (missing the `__type` suffix) used to
+        # raise `ValueError: not enough values to unpack` and surface as 500.
+        return None
+    datasource_id_str, datasource_type_str = parts
+    try:
+        datasource_type_enum = DatasourceType(datasource_type_str)
+    except ValueError:
+        # An unknown `datasource_type` used to raise `ValueError` from
+        # `DatasourceType(...)` and surface as 500. Fall through to SPA.
+        return None
+    try:
+        datasource_id = int(datasource_id_str)
+    except ValueError:
+        # Non-integer `datasource_id` (e.g. `"abc__table"`)
+        # would crash deeper inside the form-data write. Fall through to SPA.
+        return None
+
+    slice_id = parsed_form_data.get("slice_id")
+    if isinstance(slice_id, str):
+        with contextlib.suppress(ValueError):
+            slice_id = int(slice_id)
+    if not isinstance(slice_id, int) or isinstance(slice_id, bool):
+        # A non-int, non-None `form_data.slice_id` (`"abc"`, `[1, 2]`, `{}`,
+        # `True`) used to survive the `is None` guard and surface as 500
+        # downstream when `CommandParameters(chart_id=...)` reached the
+        # cache write. Treat any other shape the same as missing and
+        # fall back to the typed query parse. `bool` is excluded because
+        # it is a subclass of `int` in Python — `True` would otherwise
+        # become `chart_id=1`.
+        # Previously `int(request.args.get("slice_id", 0))` blew up on
+        # non-numeric values (`?slice_id=abc`). `type=int` returns None on
+        # parse failure; coerce to 0 to preserve historical default.
+        slice_id = request.args.get("slice_id", type=int) or 0
+
+    parameters = CommandParameters(
+        datasource_id=datasource_id,
+        datasource_type=datasource_type_enum,
+        chart_id=slice_id,
+        form_data=request_form_data,
+    )
+    try:
+        form_data_key = CreateFormDataCommand(parameters).run()
+    except (ValueError, TemporaryCacheCreateFailedError):
+        # GET falls through to the SPA; POST reports the failed state handoff.
+        # Permission errors must propagate instead of becoming cache failures.
+        return None
+
+    if not form_data_key:
+        return None
+
+    # Use `url_for` with the query as kwargs so subdirectory deployments
+    # inherit SCRIPT_NAME *and* CodeQL sees a sanctioned Flask URL builder
+    # (the prior `f"{url_for(...)}?{urlencode(...)}"` form tripped
+    # `py/url-redirection` because string concatenation isn't recognised
+    # as sanitization). The endpoint params here (slice_id, dataset_id,
+    # form_data_key, ...) are single-valued; we keep the first value if a
+    # caller ever repeats a key so `url_for` receives scalars, not lists.
+    raw_query_string = request.query_string.decode()
+    query_multi = parse.parse_qs(raw_query_string)
+    query_multi.pop("form_data", None)
+    query_multi["form_data_key"] = [form_data_key]
+    # Drop keys that collide with `url_for`'s own parameters: a query string
+    # like `?_external=1&_scheme=ftp` would otherwise steer URL building
+    # (absolute URLs, scheme injection, fragment injection), and `?endpoint=x`
+    # would raise TypeError on the duplicated positional argument.
+    query: dict[str, str] = {
+        k: vals[0]
+        for k, vals in query_multi.items()
+        if vals and k not in _RESERVED_URL_FOR_KWARGS
+    }
+    target_url = url_for("ExploreView.root", **query)
+
+    # Loop guard: if the current request is already at the redirect target
+    # (same endpoint, same sorted query items), render the SPA instead of
+    # 302-looping. Compare on `(endpoint, sorted_query_items)` rather than
+    # `full_path` so SCRIPT_NAME (subdir deployment) is irrelevant.
+    current_query_items = sorted(parse.parse_qsl(raw_query_string))
+    target_query_items = sorted(query.items())
+    if (
+        request.endpoint == "ExploreView.root"
+        and current_query_items == target_query_items
+    ):
+        return None
+
+    return target_url
 
 
 def get_form_data(
@@ -194,7 +364,7 @@ def get_form_data(
     form_data: dict[str, Any] = initial_form_data or {}
 
     if has_request_context():
-        json_data = request.get_json(cache=True) if request.is_json else {}
+        json_data = get_request_json_body()
 
         # chart data API requests are JSON
         first_query = (
@@ -228,8 +398,6 @@ def get_form_data(
         json_data = form_data["queries"][0] if "queries" in form_data else {}
         form_data.update(json_data)
 
-    form_data = {k: v for k, v in form_data.items() if k not in REJECTED_FORM_DATA_KEYS}
-
     # When a slice_id is present, load from DB and override
     # the form_data from the DB with the other form_data provided
     slice_id = form_data.get("slice_id") or slice_id
@@ -243,10 +411,12 @@ def get_form_data(
     # or if form_data only contains slice_id and additional filters
     if slice_id and (use_slice_data or valid_slice_id):
         slc = db.session.query(Slice).filter_by(id=slice_id).one_or_none()
-        if slc:
+        if slc and security_manager.can_access_chart(slc):
             slice_form_data = slc.form_data.copy()
             slice_form_data.update(form_data)
             form_data = slice_form_data
+        else:
+            slc = None
 
     update_time_range(form_data)
     return form_data, slc
@@ -257,17 +427,22 @@ def add_sqllab_custom_filters(form_data: dict[Any, Any]) -> Any:
     SQLLab can include a "filters" attribute in the templateParams.
     The filters attribute is a list of filters to include in the
     request. Useful for testing templates in SQLLab.
+
+    Running a query sends the params as a JSON string in ``templateParams``.
+    Formatting a query (``/api/v1/sqllab/format_sql/``) sends them as a JSON
+    string in ``template_params``, and estimating its cost
+    (``/api/v1/sqllab/estimate/``) as an object in ``template_params``.
     """
     try:
         data = json.loads(request.data)
         if isinstance(data, dict):
-            params_str = data.get("templateParams")
-            if isinstance(params_str, str):
-                params = json.loads(params_str)
-                if isinstance(params, dict):
-                    filters = params.get("_filters")
-                    if filters:
-                        form_data.update({"filters": filters})
+            params = data.get("templateParams") or data.get("template_params")
+            if isinstance(params, str):
+                params = json.loads(params)
+            if isinstance(params, dict):
+                filters = params.get("_filters")
+                if filters:
+                    form_data.update({"filters": filters})
     except (TypeError, json.JSONDecodeError):
         data = {}
 
@@ -337,10 +512,23 @@ def apply_display_max_row_limit(
 # /superset-frontend/src/dashboard/util/componentTypes.js
 CONTAINER_TYPES = ["COLUMN", "GRID", "TABS", "TAB", "ROW"]
 
+# Native filter keys that override a query's settings rather than add clauses
+DASHBOARD_OVERRIDE_KEYS = (
+    EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS.keys()
+    | EXTRA_FORM_DATA_OVERRIDE_EXTRA_KEYS
+)
 
-def get_dashboard_extra_filters(
+
+def get_dashboard_extra_filters_and_overrides(
     slice_id: int, dashboard_id: int
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """
+    Resolve a chart's dashboard default filter clauses and native overrides.
+
+    The overrides are the in-scope native defaults the dashboard applies to each
+    query besides its filter clauses, such as the Time Range, Time Grain and
+    Time Column defaults.
+    """
     dashboard = db.session.query(Dashboard).filter_by(id=dashboard_id).one_or_none()
 
     # is chart in this dashboard?
@@ -350,14 +538,39 @@ def get_dashboard_extra_filters(
         or not dashboard.slices
         or not any(slc for slc in dashboard.slices if slc.id == slice_id)
     ):
-        return []
+        return [], {}
+
+    # Does the caller actually have access to this dashboard? A chart can
+    # legitimately be reused across multiple dashboards, so passing chart
+    # membership above isn't an entitlement check -- without this, a
+    # principal who owns/can access some chart also embedded on a
+    # dashboard they have no access to could pull that dashboard's default
+    # filter configuration into their own request.
+    try:
+        security_manager.raise_for_access(dashboard=dashboard)
+    except SupersetSecurityException:
+        return [], {}
 
     with contextlib.suppress(json.JSONDecodeError):
-        # does this dashboard have default filters?
         json_metadata = json.loads(dashboard.json_metadata)
+        extra_form_data = get_dashboard_filter_context(
+            dashboard_id=dashboard_id,
+            chart_id=slice_id,
+        ).extra_form_data
+        native_filters = [
+            flt for flt in extra_form_data.get("filters", []) if isinstance(flt, dict)
+        ]
+        # Only non-empty string defaults are usable overrides.
+        overrides = {
+            key: value
+            for key, value in extra_form_data.items()
+            if key in DASHBOARD_OVERRIDE_KEYS and isinstance(value, str) and value
+        }
+
+        # does this dashboard have legacy default filters?
         default_filters = json.loads(json_metadata.get("default_filters", "null"))
         if not default_filters:
-            return []
+            return native_filters, overrides
 
         # are default filters applicable to the given slice?
         filter_scopes = json_metadata.get("filter_scopes", {})
@@ -368,8 +581,16 @@ def get_dashboard_extra_filters(
             and isinstance(filter_scopes, dict)
             and isinstance(default_filters, dict)
         ):
-            return build_extra_filters(layout, filter_scopes, default_filters, slice_id)
-    return []
+            return [
+                *build_extra_filters(
+                    layout,
+                    filter_scopes,
+                    default_filters,
+                    slice_id,
+                ),
+                *native_filters,
+            ], overrides
+    return [], {}
 
 
 def build_extra_filters(  # pylint: disable=too-many-locals,too-many-nested-blocks  # noqa: C901
@@ -466,81 +687,6 @@ def check_resource_permissions(
     return decorator
 
 
-def check_explore_cache_perms(_self: Any, cache_key: str) -> None:
-    """
-    Loads async explore_json request data from cache and performs access check
-
-    :param _self: the Superset view instance
-    :param cache_key: the cache key passed into /explore_json/data/
-    :raises SupersetSecurityException: If the user cannot access the resource
-    """
-    cached = cache_manager.cache.get(cache_key)
-    if not cached:
-        raise CacheLoadError("Cached data not found")
-
-    check_datasource_perms(_self, form_data=cached["form_data"])
-
-
-def check_datasource_perms(
-    _self: Any,
-    datasource_type: Optional[str] = None,
-    datasource_id: Optional[int] = None,
-    **kwargs: Any,
-) -> None:
-    """
-    Check if user can access a cached response from explore_json.
-
-    This function takes `self` since it must have the same signature as the
-    the decorated method.
-
-    :param datasource_type: The datasource type
-    :param datasource_id: The datasource ID
-    :raises SupersetSecurityException: If the user cannot access the resource
-    """
-
-    form_data = kwargs["form_data"] if "form_data" in kwargs else get_form_data()[0]
-
-    try:
-        datasource_id, datasource_type = get_datasource_info(
-            datasource_id, datasource_type, form_data
-        )
-    except SupersetException as ex:
-        raise SupersetSecurityException(
-            SupersetError(
-                error_type=SupersetErrorType.FAILED_FETCHING_DATASOURCE_INFO_ERROR,
-                level=ErrorLevel.ERROR,
-                message=str(ex),
-            )
-        ) from ex
-
-    if datasource_type is None:
-        raise SupersetSecurityException(
-            SupersetError(
-                error_type=SupersetErrorType.UNKNOWN_DATASOURCE_TYPE_ERROR,
-                level=ErrorLevel.ERROR,
-                message=_("Could not determine datasource type"),
-            )
-        )
-
-    try:
-        viz_obj = get_viz(
-            datasource_type=datasource_type,
-            datasource_id=datasource_id,
-            form_data=form_data,
-            force=False,
-        )
-    except NoResultFound as ex:
-        raise SupersetSecurityException(
-            SupersetError(
-                error_type=SupersetErrorType.UNKNOWN_DATASOURCE_TYPE_ERROR,
-                level=ErrorLevel.ERROR,
-                message=_("Could not find viz object"),
-            )
-        ) from ex
-
-    viz_obj.raise_for_access()
-
-
 def _deserialize_results_payload(
     payload: Union[bytes, str], query: Query, use_msgpack: Optional[bool] = False
 ) -> dict[str, Any]:
@@ -559,7 +705,7 @@ def _deserialize_results_payload(
                 raise SerializationError("Unable to deserialize table") from ex
 
         df = result_set.SupersetResultSet.convert_table_to_df(pa_table)
-        ds_payload["data"] = dataframe.df_to_records(df) or []
+        ds_payload["data"] = dataframe.df_to_records(df, convert_decimals=True) or []
 
         for column in ds_payload["selected_columns"]:
             if "name" in column:

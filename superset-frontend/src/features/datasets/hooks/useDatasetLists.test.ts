@@ -31,7 +31,7 @@ jest.mock('src/components/MessageToasts/actions', () => ({
 const mockDb = {
   id: 1,
   database_name: 'test_db',
-  owners: [1] as [number],
+  editors: [1] as [number],
 };
 
 const mockDatasets = [
@@ -347,7 +347,7 @@ test('useDatasetsList skips fetching when db.id is undefined', () => {
   // Create db object without id property
   const dbWithoutId = {
     database_name: 'test_db',
-    owners: [1] as [number],
+    editors: [1] as [number],
   } as typeof mockDb;
 
   const { result } = renderHook(() => useDatasetsList(dbWithoutId, 'public'));
@@ -362,7 +362,7 @@ test('useDatasetsList fetches datasets for schema-less databases without schema 
   const schemalessDb = {
     id: 2,
     database_name: 'ydb',
-    owners: [1] as [number],
+    editors: [1] as [number],
     supports_schemas: false,
   };
 
@@ -407,9 +407,9 @@ test('useDatasetsList skips fetching when schema-less database id is undefined',
 
   const schemalessDb = {
     database_name: 'ydb',
-    owners: [1] as [number],
+    editors: [1] as [number],
     supports_schemas: false,
-  } as typeof mockDb & { supports_schemas: boolean };
+  };
 
   const { result } = renderHook(() => useDatasetsList(schemalessDb, null));
 
@@ -452,5 +452,40 @@ test('useDatasetsList encodes schemas with spaces and special characters in endp
     col: 'schema',
     opr: 'eq',
     value: 'sales%20analytics', // This is what encodeURIComponent produces
+  });
+});
+
+test('useDatasetsList fetches datasets for an empty-string schema (e.g. Spanner default schema)', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: {
+      count: 1,
+      result: [{ id: 20, table_name: 'people', schema: '' }],
+    },
+  } as unknown as JsonResponse);
+
+  const { result } = renderHook(() => useDatasetsList(mockDb, ''));
+
+  await waitFor(() => {
+    expect(result.current.datasetNames).toEqual(['people']);
+  });
+
+  expect(getSpy).toHaveBeenCalledTimes(1);
+
+  const callArg = getSpy.mock.calls[0]?.[0]?.endpoint;
+  expect(callArg).toBeDefined();
+
+  const risonParam = new URL(callArg!, 'http://localhost').searchParams.get(
+    'q',
+  );
+  expect(risonParam).toBeTruthy();
+  const decoded = rison.decode(risonParam!) as {
+    filters: Array<{ col: string; opr: string; value: unknown }>;
+  };
+
+  // The empty schema is still sent as a filter
+  expect(decoded.filters.find(f => f.col === 'schema')).toEqual({
+    col: 'schema',
+    opr: 'eq',
+    value: '',
   });
 });

@@ -37,7 +37,7 @@ import { FILTER_TYPE, CUSTOMIZATION_TYPE } from '../DraggableFilter';
 import { isFilterId, isChartCustomizationId, isDivider } from '../utils';
 
 // max-height constrains the sidebar so its inner Collapse can scroll when
-// there are many filters (sc-101839). The parent height chain through the
+// there are many filters. The parent height chain through the
 // antd Form is unreliable, so a viewport-relative max-height is used instead
 // of height: 100%.
 const StyledSidebarFlex = styled(Flex)`
@@ -63,7 +63,7 @@ const BaseStyledCollapse = styled(Collapse)<{ isDragging: boolean }>`
   flex: 1;
   min-height: 0; /* required for flex item to shrink */
   overflow: auto;
-  .ant-collapse-content-box {
+  .ant-collapse-body {
     padding: 0;
     ${({ isDragging }) =>
       isDragging &&

@@ -15,16 +15,24 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import time
 from collections.abc import Iterator
+from datetime import datetime, timedelta
+from typing import cast
 from uuid import UUID
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 from superset_core.tasks.types import TaskProperties, TaskScope, TaskStatus
 
 from superset.commands.tasks.exceptions import TaskNotAbortableError
 from superset.models.tasks import Task
-from superset.tasks.utils import get_active_dedup_key, get_finished_dedup_key
+from superset.tasks.utils import (
+    get_active_dedup_key,
+    get_finished_dedup_key,
+    naive_utcnow,
+)
 
 # Test constants
 TASK_UUID = UUID("e7765491-40c1-4f35-a4f5-06308e79310e")
@@ -108,6 +116,35 @@ def test_find_by_task_key_active(session_with_task: Session) -> None:
     assert result.task_key == TEST_TASK_KEY
     assert result.task_type == TEST_TASK_TYPE
     assert result.status == TaskStatus.PENDING.value
+    # A task with no declared prerequisites has empty dependencies
+    assert result.depends_on == []
+
+
+def test_find_one_or_none_refreshes_stale_task(session_with_task: Session) -> None:
+    """TaskDAO fetches refresh identity-map state after external-style updates."""
+    from superset.daos.tasks import TaskDAO
+
+    create_task(session_with_task, task_uuid=TASK_UUID, task_key="stale-task")
+
+    loaded = TaskDAO.find_one_or_none(uuid=TASK_UUID, skip_base_filter=True)
+    assert loaded is not None
+    assert loaded.status == TaskStatus.PENDING.value
+
+    TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.IN_PROGRESS,
+        expected_status=TaskStatus.PENDING,
+        set_started_at=True,
+    )
+
+    # The atomic update uses synchronize_session=False, matching worker status
+    # transitions. Without force_fetch, the identity-map instance remains stale.
+    assert loaded.status == TaskStatus.PENDING.value
+
+    refreshed = TaskDAO.find_one_or_none(uuid=TASK_UUID, skip_base_filter=True)
+
+    assert refreshed is loaded
+    assert refreshed.status == TaskStatus.IN_PROGRESS.value
 
 
 def test_find_by_task_key_not_found(session_with_task: Session) -> None:
@@ -312,6 +349,90 @@ def test_abort_task_already_finished(session_with_task: Session) -> None:
     assert result is None
 
 
+def _move_status_after_lookup(
+    mocker: MockerFixture,
+    new_status: TaskStatus,
+    expected_status: TaskStatus,
+) -> None:
+    """Make the worker's status update land right after abort_task loads the task,
+    i.e. between the lookup and the status check."""
+    from superset.daos.tasks import TaskDAO
+
+    original_find = TaskDAO.find_one_or_none
+
+    def find_then_worker_update(*args, **kwargs):
+        found = original_find(*args, **kwargs)
+        assert TaskDAO.conditional_status_update(
+            task_uuid=TASK_UUID,
+            new_status=new_status,
+            expected_status=expected_status,
+        )
+        return found
+
+    mocker.patch.object(
+        TaskDAO, "find_one_or_none", side_effect=find_then_worker_update
+    )
+
+
+def _stored_status(session: Session) -> str:
+    from sqlalchemy import select
+
+    return session.execute(
+        select(Task.status).where(Task.uuid == TASK_UUID)
+    ).scalar_one()
+
+
+def test_abort_task_does_not_overwrite_concurrent_success(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A task that finishes after the cancel loaded it as PENDING is left as
+    SUCCESS instead of being rewritten to ABORTED."""
+    from superset.daos.tasks import TaskDAO
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="finishes-during-abort",
+        status=TaskStatus.PENDING,
+    )
+    _move_status_after_lookup(
+        mocker, new_status=TaskStatus.SUCCESS, expected_status=TaskStatus.PENDING
+    )
+
+    result = TaskDAO.abort_task(TASK_UUID, skip_base_filter=True)
+    session_with_task.flush()
+
+    assert result is None
+    assert _stored_status(session_with_task) == TaskStatus.SUCCESS.value
+
+
+def test_abort_task_uses_concurrent_in_progress_status(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A task that a worker starts after the cancel loaded it as PENDING is moved
+    to ABORTING (so its abort handler runs), not straight to ABORTED while the
+    body keeps running."""
+    from superset.daos.tasks import TaskDAO
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="starts-during-abort",
+        status=TaskStatus.PENDING,
+        properties={"is_abortable": True},
+    )
+    _move_status_after_lookup(
+        mocker, new_status=TaskStatus.IN_PROGRESS, expected_status=TaskStatus.PENDING
+    )
+
+    result = TaskDAO.abort_task(TASK_UUID, skip_base_filter=True)
+    session_with_task.flush()
+
+    assert result is not None
+    assert result.status == TaskStatus.ABORTING.value
+    assert _stored_status(session_with_task) == TaskStatus.ABORTING.value
+
+
 def test_add_subscriber(session_with_task: Session) -> None:
     """Test adding a subscriber to a task"""
     from superset.daos.tasks import TaskDAO
@@ -356,6 +477,83 @@ def test_add_subscriber_idempotent(session_with_task: Session) -> None:
     assert len(task.subscribers) == 1
 
 
+def test_get_subscriber_principals(session_with_task: Session) -> None:
+    """get_subscriber_principals returns subscriber identities."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_key="shared-subscriber-principals",
+        scope=TaskScope.SHARED,
+        user_id=None,
+    )
+    TaskDAO.add_subscriber(task.id, user_id=7)
+    TaskDAO.add_guest_subscriber(task.id, guest_key="guest:abc")
+
+    subscribers = TaskDAO.get_subscriber_principals(task.id)
+
+    assert subscribers == [
+        {"principal_type": "user", "sub": "7"},
+        {"principal_type": "guest", "sub": "guest:abc"},
+    ]
+
+
+def test_add_guest_subscriber_full_length_key(session_with_task: Session) -> None:
+    """A realistic guest key (``guest:`` + 64-char SHA256 hex = 70 chars) persists.
+
+    Regression guard for the guest_key column width: the real key from
+    superset.tasks.guest is 70 chars, so a String(64) column would error/truncate.
+    """
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_key="shared-guest-len",
+        scope=TaskScope.SHARED,
+        user_id=None,
+    )
+    guest_key = "guest:" + "a" * 64  # mirrors superset.tasks.guest (70 chars)
+
+    assert TaskDAO.add_guest_subscriber(task.id, guest_key=guest_key) is True
+
+    session_with_task.refresh(task)
+    assert task.subscribers[0].guest_key == guest_key
+
+
+def test_get_subscriber_principals_empty(session_with_task: Session) -> None:
+    """get_subscriber_principals returns [] for a task with no subscribers."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_key="no-subs",
+        scope=TaskScope.SHARED,
+        user_id=None,
+    )
+
+    assert TaskDAO.get_subscriber_principals(task.id) == []
+
+
+def test_subscribed_at_defaults_per_insert(session_with_task: Session) -> None:
+    """``subscribed_at`` is evaluated at insert time, not at class definition."""
+    from superset.models.task_subscribers import TaskSubscriber
+    from superset.tasks.utils import naive_utcnow
+
+    task = create_task(
+        session_with_task,
+        task_key="default-subscribed-at",
+        scope=TaskScope.SHARED,
+        user_id=None,
+    )
+
+    before = naive_utcnow()
+    subscription = TaskSubscriber(task_id=task.id, user_id=TEST_USER_ID)
+    session_with_task.add(subscription)
+    session_with_task.flush()
+
+    assert subscription.subscribed_at >= before
+
+
 def test_remove_subscriber(session_with_task: Session) -> None:
     """Test removing a subscriber from a task"""
     from superset.daos.tasks import TaskDAO
@@ -395,9 +593,15 @@ def test_remove_subscriber_not_subscribed(session_with_task: Session) -> None:
     assert result is None
 
 
-def test_get_status(session_with_task: Session) -> None:
+def test_get_status(session_with_task: Session, mocker: MockerFixture) -> None:
     """Test get_status returns status string when task found by UUID"""
     from superset.daos.tasks import TaskDAO
+    from superset.models.task_subscribers import TaskSubscriber
+
+    # get_status enforces the TaskFilter, so the polling user must be
+    # authenticated and subscribed to see the task.
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+    mocker.patch("superset.security_manager.is_admin", return_value=False)
 
     task = create_task(
         session_with_task,
@@ -405,6 +609,8 @@ def test_get_status(session_with_task: Session) -> None:
         task_key="status-task",
         status=TaskStatus.IN_PROGRESS,
     )
+    session_with_task.add(TaskSubscriber(task_id=task.id, user_id=TEST_USER_ID))
+    session_with_task.flush()
 
     result = TaskDAO.get_status(task.uuid)
 
@@ -501,3 +707,544 @@ def test_conditional_status_update_terminal_state_updates_dedup_key(
     assert task.dedup_key != original_dedup_key, (
         f"dedup_key should have changed for {terminal_state.value}"
     )
+
+
+def test_conditional_status_update_set_heartbeat_stamps_only_on_success(
+    session_with_task: Session,
+) -> None:
+    """Only a successful claim can write the first heartbeat."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="heartbeat-claim-task",
+        status=TaskStatus.PENDING,
+    )
+    assert task.last_heartbeat is None
+
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.IN_PROGRESS,
+        expected_status=TaskStatus.PENDING,
+        set_started_at=True,
+        set_heartbeat=True,
+    )
+    session_with_task.refresh(task)
+    assert task.status == TaskStatus.IN_PROGRESS.value
+    first_heartbeat = task.last_heartbeat
+    assert first_heartbeat is not None
+
+    # Give the owner a stale heartbeat so a late refresh is visible even when
+    # both claims run in the same second of the database clock.
+    stale_heartbeat = first_heartbeat - timedelta(minutes=5)
+    task.last_heartbeat = stale_heartbeat
+    session_with_task.flush()
+
+    assert not TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.IN_PROGRESS,
+        expected_status=TaskStatus.PENDING,
+        set_started_at=True,
+        set_heartbeat=True,
+    )
+    session_with_task.refresh(task)
+    assert task.last_heartbeat == stale_heartbeat
+
+
+def test_add_dependencies_bulk_inserts_edges(session_with_task: Session) -> None:
+    """add_dependencies bulk-inserts edges; Task.depends_on resolves them."""
+    from superset.daos.tasks import TaskDAO
+
+    parent1 = create_task(session_with_task, task_key="parent1")
+    parent2 = create_task(session_with_task, task_key="parent2")
+    child = create_task(session_with_task, task_key="child")
+
+    TaskDAO.add_dependencies(child.id, [parent1.id, parent2.id])
+
+    # Task.depends_on resolves to the prerequisite Task entities
+    session_with_task.refresh(child)
+    assert {t.id for t in child.depends_on} == {parent1.id, parent2.id}
+    # Prerequisites themselves have no dependencies
+    assert parent1.depends_on == []
+
+
+def test_add_dependencies_empty_is_noop(session_with_task: Session) -> None:
+    """add_dependencies with no ids does nothing."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(session_with_task, task_key="lonely")
+    TaskDAO.add_dependencies(task.id, [])
+    session_with_task.refresh(task)
+    assert task.depends_on == []
+
+
+def test_get_statuses_changed_since_baseline_returns_no_statuses(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """Without a cursor the call establishes a baseline: no statuses, fresh cursor."""
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    create_task(session_with_task, task_key="baseline-task")
+    before = datetime.now()
+
+    statuses, cursor = TaskDAO.get_statuses_changed_since(None)
+
+    assert statuses == {}
+    # The cursor is floored to whole seconds (metastore datetime precision, e.g.
+    # MySQL DATETIME), so compare against a floored baseline.
+    assert cursor.microsecond == 0
+    assert cursor >= before.replace(microsecond=0)
+
+
+def test_get_statuses_changed_since_redelivers_task_on_the_cursor_boundary(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """The ``>=`` bound re-delivers a task whose changed_on equals the cursor.
+
+    Re-delivery is idempotent for the client, whereas a strict ``>`` would drop a
+    transition landing exactly on the boundary and hang the poller.
+    """
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    boundary = datetime(2026, 8, 26, 12, 0, 0)
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="boundary-task",
+        status=TaskStatus.IN_PROGRESS,
+        properties={"progress_percent": 0.25},
+    )
+    task.changed_on = boundary
+    session_with_task.flush()
+
+    statuses, _ = TaskDAO.get_statuses_changed_since(boundary)
+
+    assert statuses == {
+        str(TASK_UUID): {"status": TaskStatus.IN_PROGRESS.value, "progress": 0.25}
+    }
+
+
+def test_get_statuses_changed_since_tolerates_non_dict_properties(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A properties column holding a JSON scalar yields ``progress: None``, not an
+    exception — one malformed row must not fail the polling endpoint."""
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    boundary = datetime(2026, 8, 26, 12, 0, 0)
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="scalar-properties-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    task.properties = "42"
+    task.changed_on = boundary
+    session_with_task.flush()
+
+    statuses, _ = TaskDAO.get_statuses_changed_since(boundary)
+
+    assert statuses[str(TASK_UUID)] == {
+        "status": TaskStatus.IN_PROGRESS.value,
+        "progress": None,
+    }
+
+
+def test_get_statuses_changed_since_cursor_advances_when_nothing_changed(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """The next cursor is the server clock, so it advances even on an empty batch.
+
+    Deriving it from ``max(changed_on)`` would freeze the watermark on an idle
+    in-progress task, re-fetching that row on every poll forever.
+    """
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    stale = datetime(2020, 1, 1, 0, 0, 0)
+    task = create_task(session_with_task, task_key="idle-task")
+    task.changed_on = stale
+    session_with_task.flush()
+
+    _, first_cursor = TaskDAO.get_statuses_changed_since(stale)
+    statuses, second_cursor = TaskDAO.get_statuses_changed_since(first_cursor)
+
+    assert statuses == {}
+    assert second_cursor >= first_cursor > stale
+
+
+def test_get_statuses_changed_since_narrows_by_task_type(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """``task_type`` restricts the result to a single kind of task."""
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    boundary = datetime(2026, 8, 26, 12, 0, 0)
+    tracked = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="tracked",
+        task_type="tracked_type",
+    )
+    other = create_task(session_with_task, task_key="other", task_type="other_type")
+    tracked.changed_on = boundary
+    other.changed_on = boundary
+    session_with_task.flush()
+
+    statuses, _ = TaskDAO.get_statuses_changed_since(boundary, task_type="tracked_type")
+
+    assert list(statuses) == [str(TASK_UUID)]
+
+
+def test_set_properties_and_payload_preserves_subscription_state(
+    session_with_task: Session,
+) -> None:
+    """An executor whole-blob write keeps the policy-owned subscription subtree.
+
+    Models a browser tab joining a SHARED task after the worker snapshotted the
+    properties at pickup: the executor's next write must not drop the tab.
+    """
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="preserve-subscription",
+        properties={"is_abortable": False},
+    )
+    executor_snapshot = task.properties_dict.copy()  # worker pickup: no tabs yet
+
+    TaskDAO.merge_subscription_state(task, {"consumers": ["user:1:tabA"]})
+    session_with_task.flush()
+
+    executor_snapshot["is_abortable"] = True
+    executor_snapshot["private"] = {"task": {"cancel_query_id": "q1"}}
+    assert TaskDAO.set_properties_and_payload(
+        TASK_UUID,
+        properties=executor_snapshot,
+    )
+
+    session_with_task.expire_all()
+    fresh = session_with_task.query(Task).filter(Task.uuid == TASK_UUID).one()
+    private = fresh.properties_dict["private"]
+    assert fresh.properties_dict["is_abortable"] is True
+    assert private["task"] == {"cancel_query_id": "q1"}
+    assert private["subscription"] == {"consumers": ["user:1:tabA"]}
+
+
+def test_persist_cancellation_preserves_subscription_state(
+    session_with_task: Session,
+) -> None:
+    """Replacing or clearing a running task's cancel handle keeps its tab consumers.
+
+    The chart-data executor rewrites the handle as its query moves from one
+    operation to the next; a tab that joined the SHARED task after the worker
+    picked it up must survive those writes.
+    """
+    from superset.daos.tasks import TaskDAO
+    from superset.tasks.context import TaskContext
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="persist-cancellation",
+        properties={"is_abortable": True},
+    )
+    ctx = TaskContext(task)  # worker pickup: no tabs yet
+
+    TaskDAO.merge_subscription_state(task, {"consumers": ["user:1:tabA"]})
+    session_with_task.flush()
+
+    ctx.persist_cancellation(7, "aaaaaaaaaaaaaaaa:0000000000000001")
+    ctx.persist_cancellation(7, None)
+
+    session_with_task.expire_all()
+    fresh = session_with_task.query(Task).filter(Task.uuid == TASK_UUID).one()
+    private = fresh.properties_dict["private"]
+    assert fresh.properties_dict["is_abortable"] is True
+    assert private["task"] == {"cancel_database_id": 7, "cancel_query_id": None}
+    assert private["subscription"] == {"consumers": ["user:1:tabA"]}
+
+
+def test_conditional_status_update_preserves_subscription_state(
+    session_with_task: Session,
+) -> None:
+    """A terminal transition carrying properties keeps the subscription subtree."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="terminal-preserve-subscription",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    TaskDAO.merge_subscription_state(task, {"consumers": ["user:1:tabA"]})
+    session_with_task.flush()
+
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.FAILURE,
+        expected_status=TaskStatus.IN_PROGRESS,
+        properties={"error_message": "boom"},
+        set_ended_at=True,
+    )
+
+    session_with_task.expire_all()
+    fresh = session_with_task.query(Task).filter(Task.uuid == TASK_UUID).one()
+    assert fresh.status == TaskStatus.FAILURE.value
+    assert fresh.properties_dict["error_message"] == "boom"
+    assert fresh.properties_dict["private"]["subscription"] == {
+        "consumers": ["user:1:tabA"]
+    }
+
+
+def test_merge_subscription_state_keeps_executor_written_keys(
+    session_with_task: Session,
+) -> None:
+    """A policy write lands on top of what the executor committed meanwhile.
+
+    The caller's entity is stale (loaded before the executor's write); the merge
+    must refresh first so the executor's keys survive the flush.
+    """
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="merge-keeps-executor-keys",
+        properties={"is_abortable": False},
+    )
+    # Executor writes while the caller still holds the pre-write entity.
+    assert TaskDAO.set_properties_and_payload(
+        TASK_UUID,
+        properties={
+            "is_abortable": True,
+            "private": {"task": {"cancel_query_id": "q1"}},
+        },
+    )
+    assert task.properties_dict["is_abortable"] is False  # stale copy
+
+    TaskDAO.merge_subscription_state(task, {"consumers": ["user:1:tabA"]})
+    session_with_task.flush()
+
+    session_with_task.expire_all()
+    fresh = session_with_task.query(Task).filter(Task.uuid == TASK_UUID).one()
+    assert fresh.properties_dict["is_abortable"] is True
+    assert fresh.properties_dict["private"]["task"] == {"cancel_query_id": "q1"}
+    assert fresh.properties_dict["private"]["subscription"] == {
+        "consumers": ["user:1:tabA"]
+    }
+
+
+def test_merge_subscription_state_on_detached_task_merges_in_memory() -> None:
+    """A bare model (no session) is merged in memory, keeping other namespaces."""
+    from superset.daos.tasks import TaskDAO
+
+    task = Task()
+    task.update_properties({"private": {"task": {"cancel_query_id": "q1"}}})
+    TaskDAO.merge_subscription_state(task, {"consumers": ["user:1:tabA"]})
+    assert task.properties_dict["private"] == {
+        "task": {"cancel_query_id": "q1"},
+        "subscription": {"consumers": ["user:1:tabA"]},
+    }
+
+
+def test_chart_policy_join_during_execution_survives_executor_write(
+    session_with_task: Session,
+) -> None:
+    """End-to-end shape of the bug: a second tab joins while the worker runs.
+
+    Tab A submits, the worker snapshots the properties, tab B joins, then the
+    worker flags the task abortable. Afterwards both tabs must still be routed
+    and tab A's detach must not abort the task tab B is waiting on.
+    """
+    from superset.daos.tasks import TaskDAO
+    from superset.tasks.async_queries import ChartQueryConsumerPolicy
+
+    policy = ChartQueryConsumerPolicy()
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="join-during-execution",
+        properties={"is_abortable": False},
+    )
+    policy.on_subscribe(task, principal="user:1", client_ref="tabA")
+    session_with_task.flush()
+    executor_snapshot = task.properties_dict.copy()  # worker pickup: sees tab A
+
+    policy.on_subscribe(task, principal="user:1", client_ref="tabB")
+    session_with_task.flush()
+
+    executor_snapshot["is_abortable"] = True  # ctx._set_abortable() write
+    assert TaskDAO.set_properties_and_payload(
+        TASK_UUID,
+        properties=executor_snapshot,
+    )
+
+    session_with_task.expire_all()
+    fresh = session_with_task.query(Task).filter(Task.uuid == TASK_UUID).one()
+    assert fresh.properties_dict["is_abortable"] is True
+    assert policy.routing_channels(fresh) == ["user:1:tabA", "user:1:tabB"]
+    assert policy.on_unsubscribe(fresh, principal="user:1", client_ref="tabA") is False
+
+
+def test_find_by_uuids_share_locks_prerequisites(mocker: MockerFixture) -> None:
+    """Prerequisites are share-locked so the prune job cannot delete them mid-submit"""
+    from superset.daos.tasks import TaskDAO
+
+    query = mocker.patch.object(TaskDAO, "_query").return_value
+    query.filter.return_value.with_for_update.return_value.all.return_value = []
+
+    assert TaskDAO.find_by_uuids([TASK_UUID]) == []
+
+    query.filter.return_value.with_for_update.assert_called_once_with(
+        read=True, key_share=True
+    )
+
+
+def test_find_unclaimed_returns_only_old_pending_tasks_no_worker_picked_up(
+    session_with_task: Session,
+) -> None:
+    """A PENDING task with no heartbeat past the queue timeout is returned.
+
+    Recent, heartbeating, Celery-id-carrying, running and DAG-deferred tasks are
+    not.
+    """
+    from superset.daos.tasks import TaskDAO
+
+    long_ago = datetime.now() - timedelta(days=2)
+    lost = create_task(session_with_task, task_key="lost")
+    recent = create_task(session_with_task, task_key="recent")
+    claimed = create_task(session_with_task, task_key="claimed")
+    picked_up = create_task(
+        session_with_task,
+        task_key="picked_up",
+        properties=cast(
+            TaskProperties, {"private": {"framework": {"celery_task_id": "c-1"}}}
+        ),
+    )
+    running = create_task(
+        session_with_task, task_key="running", status=TaskStatus.IN_PROGRESS
+    )
+    dependent = create_task(session_with_task, task_key="dependent")
+    just_done = create_task(
+        session_with_task, task_key="just_done", status=TaskStatus.SUCCESS
+    )
+    backing_off = create_task(session_with_task, task_key="backing_off")
+    for task in (lost, claimed, picked_up, running, dependent, just_done, backing_off):
+        task.created_on = long_ago
+    recent.created_on = datetime.now()
+    claimed.last_heartbeat = datetime.now()
+    just_done.ended_at = naive_utcnow()
+    session_with_task.flush()
+    # The dependent waits on a prerequisite that is still running.
+    TaskDAO.add_dependencies(dependent.id, [running.id])
+    # This one is in its retry backoff right after a long prerequisite finished.
+    TaskDAO.add_dependencies(backing_off.id, [just_done.id])
+
+    assert TaskDAO.find_unclaimed(3600) == [lost.uuid]
+
+
+def test_find_unclaimed_does_not_fail_a_task_early_at_dst_spring_forward(
+    session_with_task: Session,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task queued at 01:59 EST is not past a 1h timeout at 03:00 EDT."""
+    from superset.daos.tasks import TaskDAO
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("Changing the process timezone requires tzset")
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "America/New_York")
+            time.tzset()
+            # 03:00 EDT is 07:00 UTC, one real minute after 01:59 EST.
+            clock = mocker.patch("superset.daos.tasks.datetime")
+            clock.now.return_value = datetime(2026, 3, 8, 3, 0)
+            mocker.patch.object(
+                TaskDAO, "_db_utcnow", return_value=datetime(2026, 3, 8, 7, 0)
+            )
+            queued = create_task(session_with_task, task_key="queued")
+            queued.created_on = datetime(2026, 3, 8, 1, 59)
+            session_with_task.flush()
+
+            assert TaskDAO.find_unclaimed(3600) == []
+    finally:
+        time.tzset()
+
+
+def test_find_unclaimed_does_not_fail_a_task_early_at_dst_fall_back(
+    session_with_task: Session,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task queued at 01:10 EST is not past a 1h timeout at 01:20 EST."""
+    from superset.daos.tasks import TaskDAO
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("Changing the process timezone requires tzset")
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "America/New_York")
+            time.tzset()
+            # 01:20 EST is 06:20 UTC. One hour earlier the local clock also read
+            # 01:20, in EDT, which is later than the task's 01:10.
+            clock = mocker.patch("superset.daos.tasks.datetime")
+            clock.now.return_value = datetime(2026, 11, 1, 1, 20)
+            mocker.patch.object(
+                TaskDAO, "_db_utcnow", return_value=datetime(2026, 11, 1, 6, 20)
+            )
+            queued = create_task(session_with_task, task_key="queued")
+            queued.created_on = datetime(2026, 11, 1, 1, 10)
+            session_with_task.flush()
+
+            assert TaskDAO.find_unclaimed(3600) == []
+    finally:
+        time.tzset()
+
+
+def test_conditional_status_update_require_unclaimed_skips_claimed_task(
+    session_with_task: Session,
+) -> None:
+    """With require_unclaimed, a task whose Celery id is written is left alone."""
+    from superset.daos.tasks import TaskDAO
+
+    unclaimed = create_task(session_with_task, task_key="unclaimed")
+    claimed = create_task(
+        session_with_task,
+        task_key="claimed",
+        properties=cast(
+            TaskProperties, {"private": {"framework": {"celery_task_id": "c-1"}}}
+        ),
+    )
+
+    for task, expected in ((unclaimed, True), (claimed, False)):
+        assert (
+            TaskDAO.conditional_status_update(
+                task_uuid=task.uuid,
+                new_status=TaskStatus.FAILURE,
+                expected_status=TaskStatus.PENDING,
+                set_ended_at=True,
+                require_unclaimed=True,
+            )
+            is expected
+        )
+    session_with_task.expire_all()
+    assert unclaimed.status == TaskStatus.FAILURE.value
+    assert claimed.status == TaskStatus.PENDING.value

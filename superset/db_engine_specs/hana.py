@@ -15,9 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from sqlalchemy import types
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import DatabaseCategory
@@ -28,6 +29,11 @@ from superset.sql.parse import LimitMethod
 class HanaEngineSpec(PostgresBaseEngineSpec):
     engine = "hana"
     engine_name = "SAP HANA"
+
+    # `PostgresBaseEngineSpec._extended_aggregations` (MEDIAN/STDDEV_SAMP/VAR_SAMP)
+    # is verified against real Postgres behavior, not HANA's; disable it here
+    # until someone confirms the same expressions against a live HANA instance.
+    _extended_aggregations: dict[str, Callable[[ColumnElement], ColumnElement]] = {}
 
     metadata = {
         "description": (
@@ -61,6 +67,12 @@ class HanaEngineSpec(PostgresBaseEngineSpec):
                    TO_DATE({col}), 1), 7, 1) as int)-1)*3 +1 as text),2,'0') ||'-01')",
         TimeGrain.YEAR: "TO_DATE(YEAR({col})||'-01-01')",
     }
+
+    @classmethod
+    def epoch_to_dttm(cls) -> str:
+        # The inherited Postgres expression (`timestamp 'epoch'` plus an
+        # `interval` literal) is not valid HANA SQL.
+        return "ADD_SECONDS(TO_TIMESTAMP('1970-01-01 00:00:00'), {col})"
 
     @classmethod
     def convert_dttm(

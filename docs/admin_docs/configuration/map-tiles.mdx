@@ -6,7 +6,28 @@ version: 1
 
 # Map tiles
 
-Superset uses OSM and Mapbox tiles by default. OSM is free but you still need setting your MAPBOX_API_KEY if you want to use mapbox maps.
+Map charts (the deck.gl charts and the point cluster map) draw their base map with one of
+two renderers, chosen per chart with the **Map Renderer** control:
+
+- **MapLibre** (`maplibre`) is open source and needs no API key. It offers Carto, OpenFreeMap
+  and OpenStreetMap styles; on the deck.gl charts, `DECKGL_BASE_MAP` replaces that list when
+  set. The point cluster map always uses its own built-in list.
+- **Mapbox** (`mapbox`) draws `mapbox://` styles and needs `MAPBOX_API_KEY`. Without a key
+  the Mapbox option is not offered (an existing chart that already uses it shows it disabled).
+
+## Default map renderer
+
+`DEFAULT_MAP_RENDERER` sets which renderer the **Map Renderer** control starts with on a new
+chart. It defaults to `maplibre` and can also be set with the `DEFAULT_MAP_RENDERER`
+environment variable:
+
+```python
+DEFAULT_MAP_RENDERER = "mapbox"
+MAPBOX_API_KEY = "your-mapbox-token"
+```
+
+Set it to `mapbox` only together with `MAPBOX_API_KEY`: when no key is configured, the
+control falls back to `maplibre`. Charts that already chose a renderer keep their choice.
 
 ## Setting map tiles
 
@@ -18,34 +39,62 @@ DECKGL_BASE_MAP = [
     ['tile://https://your_personal_url/{z}/{x}/{y}.png', 'MyTile']
 ]
 ```
+
 Openstreetmap tiles url can be added without prefix.
+
 ```python
 DECKGL_BASE_MAP = [
     ['https://c.tile.openstreetmap.org/{z}/{x}/{y}.png', 'OpenStreetMap']
 ]
 ```
 
-Default values are:
+[Yandex Tiles API](https://yandex.ru/maps-api/docs/tiles-api/request.html) can be used as a custom tile provider. The URL must include the `apikey` from the [Yandex Developer Dashboard](https://developer.tech.yandex.ru/services), tile coordinates (`x`, `y`, and `z`), and the required map layer parameters.
+
 ```python
 DECKGL_BASE_MAP = [
-    ['https://tile.openstreetmap.org/{z}/{x}/{y}.png', 'Streets (OSM)'],
-    ['https://tile.osm.ch/osm-swiss-style/{z}/{x}/{y}.png', 'Topography (OSM)'],
-    ['mapbox://styles/mapbox/streets-v9', 'Streets'],
-    ['mapbox://styles/mapbox/dark-v9', 'Dark'],
-    ['mapbox://styles/mapbox/light-v9', 'Light'],
-    ['mapbox://styles/mapbox/satellite-streets-v9', 'Satellite Streets'],
-    ['mapbox://styles/mapbox/satellite-v9', 'Satellite'],
-    ['mapbox://styles/mapbox/outdoors-v9', 'Outdoors'],
+    [
+        "tile://https://tiles.api-maps.yandex.ru/v1/tiles/"
+        "?apikey=YOUR_YANDEX_API_KEY"
+        "&lang=ru_RU"
+        "&x={x}&y={y}&z={z}"
+        "&l=map"
+        "&projection=web_mercator"
+        "&maptype=map",
+        "Yandex Maps - Web Mercator",
+    ],
+    [
+        "tile://https://tiles.api-maps.yandex.ru/v1/tiles/"
+        "?apikey=YOUR_YANDEX_API_KEY"
+        "&lang=ru_RU"
+        "&x={x}&y={y}&z={z}"
+        "&l=map"
+        "&projection=wgs84_mercator"
+        "&maptype=map",
+        "Yandex Maps - WGS84 Mercator",
+    ],
 ]
 ```
 
-It is possible to set only mapbox by removing osm tiles and other way around.
+When `DECKGL_BASE_MAP` isn't set, the deck.gl charts offer these MapLibre styles:
+
+```python
+DECKGL_BASE_MAP = [
+    ['https://basemaps.cartocdn.com/gl/positron-gl-style/style.json', 'Light (Carto)'],
+    ['https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json', 'Dark (Carto)'],
+    ['https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json', 'Streets (Carto)'],
+    ['https://tiles.openfreemap.org/styles/liberty', 'Liberty (OpenFreeMap)'],
+    ['https://tile.openstreetmap.org/{z}/{x}/{y}.png', 'Streets (OSM)'],
+]
+```
+
+The Mapbox renderer always offers its own fixed list of `mapbox://` styles, which `DECKGL_BASE_MAP` doesn't change.
 
 :::warning
-Setting `DECKGL_BASE_MAP` overwrite default values
+Setting `DECKGL_BASE_MAP` overwrites the default values
 :::
 
 After defining your map tiles, set them in these variables:
+
 - `CORS_OPTIONS`
 - `connect-src` of `TALISMAN_CONFIG` and `TALISMAN_CONFIG_DEV` variables.
 
@@ -56,6 +105,7 @@ CORS_OPTIONS: dict[Any, Any] = {
         "https://tile.openstreetmap.org",
         "https://tile.osm.ch",
         "https://your_personal_url/{z}/{x}/{y}.png",
+        "https://tiles.api-maps.yandex.ru",
     ]
 }
 
@@ -72,6 +122,7 @@ TALISMAN_CONFIG = {
             "https://tile.openstreetmap.org",
             "https://tile.osm.ch",
             "https://your_personal_url/{z}/{x}/{y}.png",
+            "https://tiles.api-maps.yandex.ru",
         ],
         ...
 }

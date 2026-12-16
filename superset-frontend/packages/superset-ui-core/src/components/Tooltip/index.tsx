@@ -16,17 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { Tooltip as AntdTooltip } from 'antd';
 
-import type { TooltipProps, TooltipPlacement } from './types';
-
-export const Tooltip = ({ overlayStyle, ...props }: TooltipProps) => (
-  <AntdTooltip
-    styles={{
-      body: { overflow: 'hidden', textOverflow: 'ellipsis' },
-      root: overlayStyle ?? {},
-    }}
-    {...props}
-  />
-);
-export type { TooltipProps, TooltipPlacement };
+/** Re-exported from `@apache-superset/core/components`; Button depends on it. */
+export { Tooltip } from '@apache-superset/core/components';
+export type {
+  TooltipProps,
+  TooltipPlacement,
+} from '@apache-superset/core/components';

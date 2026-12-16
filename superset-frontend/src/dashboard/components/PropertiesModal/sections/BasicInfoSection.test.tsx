@@ -29,7 +29,7 @@ const defaultProps = {
   },
 };
 
-test('renders name and slug fields', () => {
+test('renders name, description and slug fields', () => {
   render(
     <Form>
       <BasicInfoSection {...defaultProps} />
@@ -38,6 +38,7 @@ test('renders name and slug fields', () => {
 
   expect(screen.getByTestId('dashboard-name-field')).toBeInTheDocument();
   expect(screen.getByTestId('dashboard-slug-field')).toBeInTheDocument();
+  expect(screen.getByTestId('dashboard-description-field')).toBeInTheDocument();
   expect(screen.getByTestId('dashboard-title-input')).toBeInTheDocument();
 });
 
@@ -112,4 +113,39 @@ test('can type in name field', async () => {
   await userEvent.type(nameInput, 'My Dashboard');
 
   expect(nameInput).toHaveValue('My Dashboard');
+});
+
+const FormWithSection = ({ slug }: { slug: string }) => {
+  const [form] = Form.useForm();
+  return (
+    <Form form={form} initialValues={{ title: 'Sales Overview (Q3)', slug }}>
+      <BasicInfoSection
+        form={form}
+        validationStatus={defaultProps.validationStatus}
+      />
+    </Form>
+  );
+};
+
+test('suggests a slug from the title without requiring one', async () => {
+  render(<FormWithSection slug="" />);
+
+  const suggestion = await screen.findByTestId('dashboard-slug-suggestion');
+  expect(suggestion).toHaveTextContent('Use suggested slug: sales-overview-q3');
+  await userEvent.click(suggestion);
+
+  expect(screen.getByTestId('dashboard-slug-input')).toHaveValue(
+    'sales-overview-q3',
+  );
+  expect(
+    screen.queryByTestId('dashboard-slug-suggestion'),
+  ).not.toBeInTheDocument();
+});
+
+test('does not suggest a slug when the dashboard has one', () => {
+  render(<FormWithSection slug="existing" />);
+
+  expect(
+    screen.queryByTestId('dashboard-slug-suggestion'),
+  ).not.toBeInTheDocument();
 });

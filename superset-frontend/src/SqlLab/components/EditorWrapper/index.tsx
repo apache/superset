@@ -17,7 +17,8 @@
  * under the License.
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { shallowEqual, useDispatch, useSelector } from 'react-redux';
+import { shallowEqual, useSelector } from 'react-redux';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { usePrevious } from '@superset-ui/core';
 import { css, useTheme } from '@apache-superset/core/theme';
 import { Global } from '@emotion/react';
@@ -51,6 +52,7 @@ type EditorWrapperProps = {
   queryEditorId: string;
   onCursorPositionChange: (position: CursorPosition) => void;
   height: string;
+  fontSize?: number;
   hotkeys: HotKey[];
 };
 
@@ -134,9 +136,10 @@ const EditorWrapper = ({
   queryEditorId,
   onCursorPositionChange,
   height,
+  fontSize,
   hotkeys,
 }: EditorWrapperProps) => {
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
   const queryEditor = useQueryEditor(queryEditorId, [
     'id',
     'dbId',
@@ -343,14 +346,9 @@ const EditorWrapper = ({
         }
 
         .ace_autocomplete {
-          // Use !important because Ace Editor applies extra CSS at the last second
-          // when opening the autocomplete.
+          /* Use !important because Ace Editor applies extra CSS at the last second */
+          /* when opening the autocomplete. */
           width: ${theme.sizeUnit * 130}px !important;
-        }
-
-        .ace_completion-highlight {
-          color: ${theme.colorPrimaryText} !important;
-          background-color: ${theme.colorPrimaryBgHover};
         }
 
         .ace_tooltip {
@@ -382,6 +380,7 @@ const EditorWrapper = ({
         hotkeys={editorHotkeys}
         height={height}
         width="100%"
+        fontSize={fontSize}
         metadata={metadata}
         keywords={keywords}
       />

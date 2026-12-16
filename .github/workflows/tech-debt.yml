@@ -1,19 +1,24 @@
 name: Upload Technical Debt Metrics to Google Sheets
 
 on:
-  push:
-    branches:
-      - master
-      - "[0-9].[0-9]*"
+  # Daily is plenty for a trend chart; running on every push to master and
+  # release branches cost ~38 runs a day.
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
 jobs:
-  config:
-    runs-on: ubuntu-24.04
-    outputs:
-      has-secrets: ${{ steps.check.outputs.has-secrets }}
+  tech-debt:
+    if: github.repository == 'apache/superset'
+    runs-on: ubuntu-slim
+    timeout-minutes: 20
     steps:
       - name: "Check for secrets"
         id: check
@@ -22,28 +27,30 @@ jobs:
           if [ -n "${GSHEET_KEY}" ]; then
             echo "has-secrets=1" >> "$GITHUB_OUTPUT"
           fi
-
         env:
           GSHEET_KEY: ${{ (secrets.GSHEET_KEY != '' ) || '' }}
-  process-and-upload:
-    needs: config
-    if: needs.config.outputs.has-secrets
-    runs-on: ubuntu-24.04
-    name: Generate Reports
-    steps:
+
       - name: Checkout Repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: steps.check.outputs.has-secrets
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        if: steps.check.outputs.has-secrets
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: './superset-frontend/.nvmrc'
+          node-version-file: "./superset-frontend/.nvmrc"
+          cache: npm
+          cache-dependency-path: superset-frontend/package-lock.json
 
       - name: Install Dependencies
+        if: steps.check.outputs.has-secrets
         run: npm ci
         working-directory: ./superset-frontend
 
       - name: Run Script
+        if: steps.check.outputs.has-secrets
         env:
           SPREADSHEET_ID: "1oABNnzxJYzwUrHjr_c9wfYEq9dFL1ScVof9LlaAdxvo"
           SERVICE_ACCOUNT_KEY: ${{ secrets.GSHEET_KEY }}

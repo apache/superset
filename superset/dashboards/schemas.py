@@ -17,16 +17,35 @@
 import re
 from typing import Any, Mapping, Union
 
-from marshmallow import fields, post_dump, post_load, pre_load, Schema
-from marshmallow.validate import Length, ValidationError
+from marshmallow import fields, post_dump, post_load, pre_load, Schema, validates
+from marshmallow.validate import Length, OneOf, ValidationError
 
 from superset import security_manager
+from superset.exceptions import SupersetException
+from superset.subjects.schemas import SubjectReferenceField, SubjectResponseSchema
 from superset.tags.models import TagType
 from superset.utils import json
+from superset.utils.date_parser import get_since_until
+from superset.utils.schema import (
+    DiscardIsManagedExternallyMixin,
+    validate_external_url,
+)
 
-get_delete_ids_schema = {"type": "array", "items": {"type": "integer"}}
-get_export_ids_schema = {"type": "array", "items": {"type": "integer"}}
-get_fav_star_ids_schema = {"type": "array", "items": {"type": "integer"}}
+get_delete_ids_schema = {
+    "type": "array",
+    "items": {"type": "integer"},
+    "example": [1, 2, 3],
+}
+get_export_ids_schema = {
+    "type": "array",
+    "items": {"type": "integer"},
+    "example": [1, 2, 3],
+}
+get_fav_star_ids_schema = {
+    "type": "array",
+    "items": {"type": "integer"},
+    "example": [1, 2, 3],
+}
 thumbnail_query_schema = {
     "type": "object",
     "properties": {"force": {"type": "boolean"}},
@@ -45,16 +64,17 @@ screenshot_query_schema = {
     },
 }
 dashboard_title_description = "A title for the dashboard."
-slug_description = "Unique identifying part for the web address of the dashboard."
-owners_description = (
-    "Owner are users ids allowed to delete or change this dashboard. "
-    "If left empty you will be one of the owners of the dashboard."
+description_description = "A description for the dashboard."
+localized_title_description = (
+    "The dashboard title resolved for the viewer's locale (read-only). "
+    "Falls back to dashboard_title when no translation applies."
 )
-roles_description = (
-    "Roles is a list which defines access to the dashboard. "
-    "These roles are always applied in addition to restrictions on dataset "
-    "level access. "
-    "If no roles defined then the dashboard is available to all roles."
+slug_description = "Unique identifying part for the web address of the dashboard."
+editors_description = (
+    "Subject IDs or explicit principal references that can alter the dashboard."
+)
+viewers_description = (
+    "Subject IDs or explicit principal references that can view the dashboard."
 )
 position_json_description = (
     "This json object describes the positioning of the widgets "
@@ -91,9 +111,15 @@ openapi_spec_methods_override = {
     },
     "info": {"get": {"summary": "Get metadata information about this API resource"}},
     "related": {
-        "get": {"description": "Get a list of all possible owners for a dashboard."}
+        "get": {
+            "description": "Get a list of all possible related entities for a dashboard"
+        }
     },
 }
+
+CUSTOM_TIME_PRESET_REGEX = re.compile(
+    r"^(Last) [1-9][0-9]{0,3} (second|minute|hour|day|week|month|quarter|year)s?$"
+)
 
 
 def validate_json(value: Union[bytes, bytearray, str]) -> None:
@@ -110,9 +136,56 @@ def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
         value_obj = json.loads(value)
     except json.JSONDecodeError as ex:
         raise ValidationError("JSON not valid") from ex
+    if not isinstance(value_obj, dict):
+        raise ValidationError("JSON metadata must be an object")
     errors = DashboardJSONMetadataSchema().validate(value_obj, partial=False)
     if errors:
         raise ValidationError(errors)
+
+
+# Patterns for CSS constructs that can be abused to execute scripts or pull in
+# remote stylesheets/resources. The custom CSS is stored verbatim and re-served
+# into the dashboard page, so these are rejected at validation time. Ordinary
+# styling (including ``url(...)`` referencing relative paths or ``data:`` image
+# URIs) is left untouched.
+_CSS_SCRIPT_SCHEME = r"(?:javascript|vbscript|livescript|mocha)\s*:"
+_DANGEROUS_CSS_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
+    # Legacy IE dynamic expressions, e.g. ``width: expression(alert(1))``.
+    ("expression(", re.compile(r"expression\s*\(", re.IGNORECASE)),
+    # Inline script schemes anywhere in the declaration.
+    ("script scheme", re.compile(_CSS_SCRIPT_SCHEME, re.IGNORECASE)),
+    # Remote stylesheet imports.
+    ("@import", re.compile(r"@import\b", re.IGNORECASE)),
+    # url(...) pointing at a script scheme. Legitimate image/relative/data URLs
+    # are intentionally not matched here.
+    (
+        "url() with script scheme",
+        re.compile(r"url\(\s*['\"]?\s*" + _CSS_SCRIPT_SCHEME, re.IGNORECASE),
+    ),
+)
+
+
+def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
+    """Reject custom dashboard CSS containing known-dangerous constructs.
+
+    Lightweight input hardening for the user-supplied ``css`` field, which is
+    persisted and re-served into the dashboard page. Blocks ``expression(``,
+    script-scheme URIs (e.g. ``javascript:``), ``@import``, and ``url(...)``
+    referencing a script scheme, while leaving ordinary styling intact.
+
+    CSS escape sequences (e.g. ``\\6a avascript:``) are not expanded before
+    matching, so this validator is a first-line filter and not a complete XSS
+    sanitiser; it should not be treated as a substitute for other defences.
+    """
+    if not value:
+        return
+    if isinstance(value, (bytes, bytearray)):
+        text = value.decode("utf-8", errors="ignore")
+    else:
+        text = value
+    for label, pattern in _DANGEROUS_CSS_PATTERNS:
+        if pattern.search(text):
+            raise ValidationError(f"CSS contains a disallowed construct ({label}).")
 
 
 class SharedLabelsColorsField(fields.Field):
@@ -150,6 +223,7 @@ class DashboardJSONMetadataSchema(Schema):
     # deprecated wrt dashboard-native filters
     filter_scopes = fields.Dict()
     expanded_slices = fields.Dict()
+    expand_all_slices = fields.Boolean()
     refresh_frequency = fields.Integer()
     # deprecated wrt dashboard-native filters
     default_filters = fields.Str()
@@ -159,17 +233,65 @@ class DashboardJSONMetadataSchema(Schema):
     color_namespace = fields.Str(allow_none=True)
     positions = fields.Dict(allow_none=True)
     label_colors = fields.Dict()
-    shared_label_colors = SharedLabelsColorsField()
+    shared_label_colors = SharedLabelsColorsField(
+        metadata={"type": "array", "items": {"type": "string"}}
+    )
     map_label_colors = fields.Dict()
     color_scheme_domain = fields.List(fields.Str())
     cross_filters_enabled = fields.Boolean(dump_default=True)
     # controls visibility of "last queried at" timestamp on charts in dashboard view
     show_chart_timestamps = fields.Boolean(dump_default=False)
+    # used for time range presets
+    custom_time_presets = fields.List(
+        fields.Str(),
+        validate=Length(max=50),
+        allow_none=True,
+        metadata={
+            "description": "List of custom time range presets for this dashboard."
+        },
+    )
+
+    @validates("custom_time_presets")
+    def validate_custom_time_presets(self, presets: list[str], **kwargs: Any) -> None:
+        if not presets:
+            return
+        seen_presets: set[str] = set()
+        for preset in presets:
+            # if not valid time range string, raise ValidationError
+            if not preset or not preset.strip():
+                raise ValidationError("Time range preset cannot be empty.")
+            if not CUSTOM_TIME_PRESET_REGEX.fullmatch(preset):
+                raise ValidationError(
+                    f"Invalid time range preset '{preset}'. "
+                    'Use the format "Last <number> <unit>", e.g. "Last 5 minutes".'
+                )
+            if preset in seen_presets:
+                raise ValidationError(f"Duplicate time range preset '{preset}'.")
+            seen_presets.add(preset)
+            try:
+                since, until = get_since_until(preset)
+            except (ValueError, OverflowError, SupersetException) as e:
+                raise ValidationError(
+                    f"Invalid time range preset '{preset}': {e}"
+                ) from e
+            # A preset that matches the format can only fail to resolve by
+            # reaching back past the earliest representable date, e.g.
+            # "Last 9999 years" or "Last 9999 quarters".
+            if since is None or until is None or since >= until:
+                raise ValidationError(
+                    f"Time range preset '{preset}' reaches before year 1. "
+                    "Use a smaller number or a smaller unit."
+                )
+
     # used for v0 import/export
     import_time = fields.Integer()
     remote_id = fields.Integer()
     filter_bar_orientation = fields.Str(allow_none=True)
     native_filter_migration = fields.Dict()
+    async_mode = fields.Str(
+        allow_none=True,
+        validate=OneOf(["default", "force_on", "force_off"]),
+    )
 
     @pre_load
     def remove_show_native_filters(  # pylint: disable=unused-argument
@@ -196,11 +318,6 @@ class UserSchema(Schema):
     last_name = fields.String()
 
 
-class RolesSchema(Schema):
-    id = fields.Int()
-    name = fields.String()
-
-
 class TagSchema(Schema):
     id = fields.Int()
     name = fields.String()
@@ -220,6 +337,11 @@ class DashboardGetResponseSchema(Schema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description}
     )
+    localized_title = fields.String(
+        dump_only=True,
+        allow_none=True,
+        metadata={"description": localized_title_description},
+    )
     thumbnail_url = fields.String(allow_none=True)
     published = fields.Boolean()
     css = fields.String(metadata={"description": css_description})
@@ -235,14 +357,15 @@ class DashboardGetResponseSchema(Schema):
     changed_on = fields.DateTime()
     created_by = fields.Nested(UserSchema(exclude=["username"]))
     charts = fields.List(fields.String(metadata={"description": charts_description}))
-    owners = fields.List(fields.Nested(UserSchema(exclude=["username"])))
-    roles = fields.List(fields.Nested(RolesSchema))
+    editors = fields.List(fields.Nested(SubjectResponseSchema))
+    viewers = fields.List(fields.Nested(SubjectResponseSchema))
     tags = fields.Nested(TagSchema, many=True)
     custom_tags = fields.Nested(TagSchema, many=True)
     changed_on_humanized = fields.String(data_key="changed_on_delta_humanized")
     created_on_humanized = fields.String(data_key="created_on_delta_humanized")
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
     uuid = fields.UUID(allow_none=True)
+    description = fields.String(allow_none=True)
 
     # pylint: disable=unused-argument
     @post_dump()
@@ -254,9 +377,10 @@ class DashboardGetResponseSchema(Schema):
             serialized["tags"] = serialized.pop("custom_tags")
 
         if security_manager.is_guest_user():
-            del serialized["owners"]
             del serialized["changed_by_name"]
             del serialized["changed_by"]
+            serialized.pop("editors", None)
+            serialized.pop("viewers", None)
         return serialized
 
 
@@ -274,6 +398,13 @@ class DatabaseSchema(Schema):
 
 
 class DashboardDatasetSchema(Schema):
+    metadata_error: fields.String = fields.String(
+        metadata={"description": "Validation error for this dataset only."}
+    )
+    supports_drill_to_detail: fields.Bool = fields.Bool()
+    supports_samples: fields.Bool = fields.Bool()
+    parent: fields.Dict = fields.Dict()
+    semantic_view_features: fields.List = fields.List(fields.Str())
     id = fields.Int()
     uid = fields.Str()
     column_formats = fields.Dict()
@@ -287,7 +418,7 @@ class DashboardDatasetSchema(Schema):
     table_name = fields.Str()
     type = fields.Str()
     schema = fields.Str()
-    offset = fields.Int()
+    offset = fields.Float()
     cache_timeout = fields.Int()
     params = fields.Str()
     perm = fields.Str()
@@ -299,24 +430,66 @@ class DashboardDatasetSchema(Schema):
     health_check_message = fields.Str()
     fetch_values_predicate = fields.Str()
     template_params = fields.Str()
-    owners = fields.List(fields.Dict())
+    editors = fields.List(fields.Nested(SubjectResponseSchema))
     columns = fields.List(fields.Dict())
     column_types = fields.List(fields.Int())
     column_names = fields.List(fields.Str())
     metrics = fields.List(fields.Dict())
     order_by_choices = fields.List(fields.List(fields.Str()))
     verbose_map = fields.Dict(fields.Str(), fields.Str())
+    # Built server-side from accessible member charts only, so it survives both
+    # datasource-access narrowing (which removes ``verbose_map``) and guest narrowing.
+    chart_display_labels = fields.Dict(
+        keys=fields.Str(),
+        values=fields.Dict(keys=fields.Str(), values=fields.Str()),
+        metadata={
+            "description": "Display labels keyed by member chart ID, then by the "
+            "raw column or metric ID that chart uses. Only charts the caller can "
+            "access and labels configured for their saved dimensions and metrics "
+            "are included. Semantic views get them only for embedded guests. "
+            "Omitted when there are none, or when the caller has datasource "
+            "access and already receives verbose_map."
+        },
+    )
     time_grain_sqla = fields.List(fields.List(fields.Str()))
     granularity_sqla = fields.List(fields.List(fields.Str()))
     normalize_columns = fields.Bool()
     always_filter_main_dttm = fields.Bool()
+    # Nullable, because `SqlaTable.data` includes all three unconditionally:
+    # the first two are `None` on any dataset without a mapping, and
+    # `partition_mapped_column` is `None` whenever the mapping follows
+    # `main_dttm_col`. Declared non-nullable, the generated spec rejected an
+    # ordinary successful response under strict client validation.
+    partition_column = fields.Str(allow_none=True)
+    partition_mapped_column = fields.Str(allow_none=True)
+    partition_filter_mapping = fields.Dict(allow_none=True)
 
     # pylint: disable=unused-argument
     @post_dump()
     def post_dump(self, serialized: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
         if security_manager.is_guest_user():
-            del serialized["owners"]
-            del serialized["database"]
+            serialized.pop("database", None)
+            serialized.pop("parent", None)
+            serialized.pop("semantic_view_features", None)
+            serialized.pop("editors", None)
+            # Guest users should never receive fields that expose internal
+            # connection or query details. The partition filter mapping is in
+            # the list for the reason `sql` is: `evaluated_transform` is a SQL
+            # expression, and the other two name columns. Only the dataset
+            # editor and Explore's pruning indicator read them, neither of
+            # which is a guest surface.
+            for key in (
+                "sql",
+                "select_star",
+                "perm",
+                "edit_url",
+                "fetch_values_predicate",
+                "template_params",
+                "partition_column",
+                "partition_mapped_column",
+                "partition_filter_mapping",
+            ):
+                serialized.pop(key, None)
         return serialized
 
 
@@ -355,12 +528,22 @@ class DashboardPostSchema(BaseDashboardSchema):
         allow_none=True,
         validate=[Length(1, 255)],
     )
-    owners = fields.List(fields.Integer(metadata={"description": owners_description}))
-    roles = fields.List(fields.Integer(metadata={"description": roles_description}))
+    description = fields.String(
+        metadata={"description": description_description},
+        allow_none=True,
+    )
+    editors = fields.List(
+        SubjectReferenceField(metadata={"description": editors_description})
+    )
+    viewers = fields.List(
+        SubjectReferenceField(metadata={"description": viewers_description})
+    )
     position_json = fields.String(
         metadata={"description": position_json_description}, validate=validate_json
     )
-    css = fields.String(metadata={"description": css_description})
+    css = fields.String(
+        metadata={"description": css_description}, validate=validate_css
+    )
     theme_id = fields.Integer(
         metadata={"description": "Theme ID for the dashboard"}, allow_none=True
     )
@@ -376,7 +559,7 @@ class DashboardPostSchema(BaseDashboardSchema):
         metadata={"description": certification_details_description}, allow_none=True
     )
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
-    external_url = fields.String(allow_none=True)
+    external_url = fields.String(allow_none=True, validate=validate_external_url)
     uuid = fields.UUID(allow_none=True)
 
 
@@ -386,11 +569,21 @@ class DashboardCopySchema(Schema):
         allow_none=True,
         validate=Length(0, 500),
     )
-    css = fields.String(metadata={"description": css_description})
+    css = fields.String(
+        metadata={"description": css_description}, validate=validate_css
+    )
     json_metadata = fields.String(
         metadata={"description": json_metadata_description},
         validate=validate_json_metadata,
         required=True,
+    )
+    replace_metadata = fields.Boolean(
+        load_default=False,
+        metadata={
+            "description": "Use json_metadata as the complete copy settings instead of "
+            "merging with the source dashboard's settings. Defaults to false. "
+            "Chart-specific settings are pruned and remapped in both modes."
+        },
     )
     duplicate_slices = fields.Boolean(
         metadata={
@@ -399,29 +592,46 @@ class DashboardCopySchema(Schema):
     )
 
 
-class DashboardPutSchema(BaseDashboardSchema):
+class DashboardPutSchema(DiscardIsManagedExternallyMixin, BaseDashboardSchema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
         validate=Length(0, 500),
+    )
+    description = fields.String(
+        metadata={"description": description_description},
+        allow_none=True,
     )
     slug = fields.String(
         metadata={"description": slug_description},
         allow_none=True,
         validate=Length(0, 255),
     )
-    owners = fields.List(
-        fields.Integer(metadata={"description": owners_description}, allow_none=True)
+    editors = fields.List(
+        SubjectReferenceField(
+            metadata={"description": editors_description}, allow_none=True
+        )
     )
-    roles = fields.List(
-        fields.Integer(metadata={"description": roles_description}, allow_none=True)
+    viewers = fields.List(
+        SubjectReferenceField(
+            metadata={"description": viewers_description}, allow_none=True
+        )
     )
     position_json = fields.String(
         metadata={"description": position_json_description},
         allow_none=True,
         validate=validate_json,
     )
-    css = fields.String(metadata={"description": css_description}, allow_none=True)
+    # Not validated here: a dashboard PUT sends the full object on every save
+    # (renaming, moving a chart, editing a filter all resend the unchanged
+    # css), so a field-level validator would re-reject a dashboard's existing
+    # css on any edit, not just an edit to css itself. UpdateDashboardCommand
+    # validates it, but only when the incoming value actually differs from
+    # what's stored.
+    css = fields.String(
+        metadata={"description": css_description},
+        allow_none=True,
+    )
     theme_id = fields.Integer(
         metadata={"description": "Theme ID for the dashboard"}, allow_none=True
     )
@@ -439,8 +649,7 @@ class DashboardPutSchema(BaseDashboardSchema):
     certification_details = fields.String(
         metadata={"description": certification_details_description}, allow_none=True
     )
-    is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
-    external_url = fields.String(allow_none=True)
+    external_url = fields.String(allow_none=True, validate=validate_external_url)
     tags = fields.List(
         fields.Integer(metadata={"description": tags_description}, allow_none=True)
     )
@@ -463,7 +672,9 @@ class DashboardColorsConfigUpdateSchema(BaseDashboardSchema):
     color_namespace = fields.String(allow_none=True)
     color_scheme = fields.String(allow_none=True)
     map_label_colors = fields.Dict(allow_none=False)
-    shared_label_colors = SharedLabelsColorsField()
+    shared_label_colors = SharedLabelsColorsField(
+        metadata={"type": "array", "items": {"type": "string"}}
+    )
     label_colors = fields.Dict(allow_none=False)
     color_scheme_domain = fields.List(fields.String(), allow_none=False)
 
@@ -505,20 +716,30 @@ class GetFavStarIdsSchema(Schema):
 class ImportV1DashboardSchema(Schema):
     dashboard_title = fields.String(required=True)
     description = fields.String(allow_none=True)
-    css = fields.String(allow_none=True)
+    # Unlike DashboardPutSchema, this is validated unconditionally, even for
+    # a value that matches what's already stored under the same uuid. A ZIP
+    # bundle is an untrusted input -- it may come from another instance, a
+    # different export era, or a tampered file -- so there's no equivalent
+    # to the PUT grandfather clause here: exempting "unchanged" css would
+    # only be safe if the existing row itself were still known-safe, which
+    # this path can't establish. A bundle carrying css that predates this
+    # check needs its css cleaned (or dropped) before it's importable again.
+    css = fields.String(allow_none=True, validate=validate_css)
     slug = fields.String(allow_none=True)
     uuid = fields.UUID(required=True)
     position = fields.Dict()
     metadata = fields.Dict()
     version = fields.String(required=True)
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
-    external_url = fields.String(allow_none=True)
+    external_url = fields.String(allow_none=True, validate=validate_external_url)
     certified_by = fields.String(allow_none=True)
     certification_details = fields.String(allow_none=True)
     published = fields.Boolean(allow_none=True)
     tags = fields.List(fields.String(), allow_none=True)
+    roles = fields.List(fields.Raw(), allow_none=True, load_only=True)
     theme_uuid = fields.UUID(allow_none=True)
     theme_id = fields.Integer(allow_none=True)
+    extra = fields.Dict(allow_none=True, load_only=True)
 
 
 class EmbeddedDashboardConfigSchema(Schema):
@@ -544,6 +765,13 @@ class DashboardCacheScreenshotResponseSchema(Schema):
     task_status = fields.String(
         metadata={"description": "The status of the async screenshot"}
     )
+    task_timeout_seconds = fields.Integer(
+        metadata={
+            "description": (
+                "The client wait budget for the Pending and Computing task states"
+            )
+        }
+    )
     task_updated_at = fields.String(
         metadata={"description": "The timestamp of the last change in status"}
     )
@@ -557,3 +785,30 @@ class CacheScreenshotSchema(Schema):
         fields.List(fields.Str(), validate=lambda x: len(x) == 2), required=False
     )
     permalinkKey = fields.Str(required=False)  # noqa: N815
+
+
+class DashboardExportXlsxPostSchema(Schema):
+    active_data_mask = fields.Dict(
+        keys=fields.Str(),
+        values=fields.Dict(),
+        load_default=dict,
+        metadata={
+            "description": "Live dashboard filter state keyed by native filter id, "
+            "each carrying an extraFormData object."
+        },
+    )
+    mode = fields.String(
+        load_default="data",
+        validate=OneOf(["data", "images"]),
+        metadata={
+            "description": "Export mode: 'data' streams each chart's tabular result "
+            "(default); 'images' embeds non-table charts as rendered images and "
+            "keeps table charts tabular."
+        },
+    )
+
+
+class DashboardExportXlsxResponseSchema(Schema):
+    job_id = fields.String(
+        metadata={"description": "Correlation id for the async export task"}
+    )

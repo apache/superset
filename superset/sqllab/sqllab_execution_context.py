@@ -22,11 +22,14 @@ from dataclasses import dataclass
 from typing import Any, cast, TYPE_CHECKING
 
 from flask import g
+from flask_babel import gettext as __
 from sqlalchemy.orm.exc import DetachedInstanceError
 
 from superset import is_feature_enabled
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetErrorException
 from superset.models.sql_lab import Query
-from superset.sql.parse import CTASMethod
+from superset.sql.parse import CTASMethod, Table
 from superset.utils import core as utils, json
 from superset.utils.core import apply_max_row_limit, get_user_id
 from superset.utils.dates import now_as_float
@@ -59,11 +62,15 @@ class SqlJsonExecutionContext:  # pylint: disable=too-many-instance-attributes
     create_table_as_select: CreateTableAsSelect | None
     database: Database | None
     query: Query
+    # Tables partition macros may read while the query renders; ``None`` leaves
+    # them unrestricted (see ``superset.sqllab.utils.get_allowed_partition_tables``)
+    allowed_partition_tables: set[Table] | None
     _sql_result: SqlResults | None
 
     def __init__(self, query_params: dict[str, Any]):
         self.create_table_as_select = None
         self.database = None
+        self.allowed_partition_tables = None
         self._init_from_query_params(query_params)
         self.user_id = get_user_id()
         self.client_id_or_short_id = cast(str, self.client_id or utils.shortid()[:10])
@@ -128,8 +135,44 @@ class SqlJsonExecutionContext:  # pylint: disable=too-many-instance-attributes
         if self.catalog is None:
             self.catalog = database.get_default_catalog()
         if self.select_as_cta:
+            self._validate_ctas_is_allowed(database)
             schema_name = self._get_ctas_target_schema_name(database)
             self.create_table_as_select.target_schema_name = schema_name  # type: ignore
+
+    def _validate_ctas_is_allowed(self, database: Database) -> None:
+        """
+        Enforce the per-database CTAS/CVAS grants server-side.
+
+        The database's ``allow_ctas``/``allow_cvas`` flags are checked at
+        submission, mirroring the ``allow_dml`` gate on the execution path.
+        """
+        ctas = cast(CreateTableAsSelect, self.create_table_as_select)
+        if ctas.ctas_method == CTASMethod.TABLE and not database.allow_ctas:
+            raise SupersetErrorException(
+                SupersetError(
+                    message=__(
+                        "This database does not allow creating tables from "
+                        "queries (CTAS). Please contact your administrator "
+                        "for more assistance."
+                    ),
+                    error_type=SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR,
+                    level=ErrorLevel.ERROR,
+                ),
+                status=403,
+            )
+        if ctas.ctas_method == CTASMethod.VIEW and not database.allow_cvas:
+            raise SupersetErrorException(
+                SupersetError(
+                    message=__(
+                        "This database does not allow creating views from "
+                        "queries (CVAS). Please contact your administrator "
+                        "for more assistance."
+                    ),
+                    error_type=SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR,
+                    level=ErrorLevel.ERROR,
+                ),
+                status=403,
+            )
 
     def _get_ctas_target_schema_name(self, database: Database) -> str | None:
         if database.force_ctas_schema:

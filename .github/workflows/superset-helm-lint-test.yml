@@ -1,0 +1,77 @@
+name: "Helm: lint and test charts"
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - "helm/**"
+      - ".github/workflows/superset-helm-lint-test.yml"
+
+permissions:
+  contents: read
+
+# A newer push cancels the PR's earlier run. lint-test isn't a required check,
+# so the one hazard of cancelling (on a first-time contributor's PR, runs
+# approved together can start out of order and an older run can cancel the
+# newer one) leaves a cancelled check that blocks nothing; re-run it if needed.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-slim
+    steps:
+      - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.21.3
+
+      - name: Setup Python
+        uses: $/.github/actions/setup-backend/
+        with:
+          install-superset: "false"
+
+      # chart-testing-action v2.9.0 bundles the cosign installer, whose setup
+      # script calls envsubst. The ubuntu-slim runner image does not ship it,
+      # so the action's setup step exits 127 before any chart is linted.
+      # gettext-base provides envsubst.
+      - name: Install envsubst (gettext) for chart-testing-action
+        run: sudo apt-get update && sudo apt-get install -y gettext-base
+
+      - name: Set up chart-testing
+        uses: helm/chart-testing-action@720270857a28afd41e2426521a7801db09e9b510 # v2.9.0
+
+      - name: Run chart-testing (list-changed)
+        id: list-changed
+        run: |
+          changed=$(ct list-changed --target-branch "${GITHUB_EVENT_REPOSITORY_DEFAULT_BRANCH}" --print-config)
+          if [[ -n "$changed" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          CT_CHART_DIRS: helm
+          CT_SINCE: HEAD
+          GITHUB_EVENT_REPOSITORY_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+      - name: Run chart-testing (lint)
+        run: ct lint --target-branch "${GITHUB_EVENT_REPOSITORY_DEFAULT_BRANCH}" --print-config
+        env:
+          CT_CHART_DIRS: helm
+          CT_LINT_CONF: lintconf.yaml
+          CT_SINCE: HEAD
+          CT_CHART_REPOS: bitnami=https://charts.bitnami.com/bitnami
+          GITHUB_EVENT_REPOSITORY_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+      - name: Set up helm-unittest
+        run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.1.1
+
+      - name: Run helm-unittest
+        run: helm unittest helm/superset

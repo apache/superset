@@ -28,6 +28,11 @@ import {
 describe('CategoricalColorScale', () => {
   beforeEach(() => {
     window.featureFlags = {};
+    // the labels color map is a singleton: start every test from a clean
+    // explore-sourced state so dashboard-mode tests cannot leak into others
+    const labelsColorMap = getLabelsColorMap();
+    labelsColorMap.reset();
+    labelsColorMap.source = LabelsColorMapSource.Explore;
   });
 
   test('exists', () => {
@@ -71,7 +76,7 @@ describe('CategoricalColorScale', () => {
     >;
     let getNextAvailableColorSpy: jest.SpyInstance<
       string,
-      [currentLabel: string, currentColor: string]
+      [currentLabel: string, currentColor: string, reservedColors?: Set<string>]
     >;
 
     beforeEach(() => {
@@ -159,9 +164,14 @@ describe('CategoricalColorScale', () => {
           colorSet[color] = 1;
         }
       });
+      // collision avoidance redistributes recycled colors, so counts are
+      // not uniform; every color from the palette is still used and no
+      // color outside the palette appears
       expect(Object.keys(colorSet)).toHaveLength(3);
+      const total = Object.values(colorSet).reduce((sum, n) => sum + n, 0);
+      expect(total).toBe(6);
       ['blue', 'red', 'green'].forEach(color => {
-        expect(colorSet[color]).toBe(2);
+        expect(colorSet[color]).toBeGreaterThanOrEqual(1);
       });
     });
     test('get analogous colors when number of items exceed available colors', () => {
@@ -201,9 +211,6 @@ describe('CategoricalColorScale', () => {
       expect(returnedColor).toBe(expectedColor);
     });
     test('reassigns colliding colors when no sliceId is provided', () => {
-      window.featureFlags = {
-        [FeatureFlag.AvoidColorsCollision]: true,
-      };
       const PALETTE = ['red', 'blue', 'green'];
 
       const chartAScale = new CategoricalColorScale(PALETTE);
@@ -228,13 +235,10 @@ describe('CategoricalColorScale', () => {
         expect(classicCarsColor).not.toBe('red');
       } finally {
         labelsColorMap.reset();
-        labelsColorMap.source = LabelsColorMapSource.Dashboard;
+        labelsColorMap.source = LabelsColorMapSource.Explore;
       }
     });
-    test('conditionally calls getNextAvailableColor', () => {
-      window.featureFlags = {
-        [FeatureFlag.AvoidColorsCollision]: true,
-      };
+    test('calls getNextAvailableColor for new labels with used colors', () => {
       scale.labelsColorMapInstance.source = LabelsColorMapSource.Explore;
 
       scale.getColor('testValue1');
@@ -246,23 +250,17 @@ describe('CategoricalColorScale', () => {
       expect(getNextAvailableColorSpy).toHaveBeenCalledWith(
         'testValue4',
         'blue',
+        expect.any(Set),
       );
 
       getNextAvailableColorSpy.mockClear();
 
-      window.featureFlags = {
-        [FeatureFlag.AvoidColorsCollision]: false,
-      };
-
+      // existing labels reuse their assigned color without reassignment
       scale.getColor('testValue3');
 
       expect(getNextAvailableColorSpy).not.toHaveBeenCalled();
     });
     test('reassigns non-forced labels when a dashboard-synced label would duplicate their color', () => {
-      window.featureFlags = {
-        [FeatureFlag.AvoidColorsCollision]: true,
-      };
-
       const dashScale = new CategoricalColorScale(['red', 'blue', 'green']);
       const sliceId = 501;
       const colorScheme = 'preset';
@@ -278,6 +276,196 @@ describe('CategoricalColorScale', () => {
       expect(dashScale.chartLabelsColorMap.get('Trains')).toBe('red');
       expect(dashScale.chartLabelsColorMap.get('Classic Cars')).not.toBe('red');
       expect(dashScale.chartLabelsColorMap.get('Classic Cars')).toBeDefined();
+    });
+    test('returns distinct colors within a chart when the dashboard color map is incomplete (issue #36406)', () => {
+      const PALETTE = ['lightblue', 'darkblue', 'green'];
+      const labelsColorMap = getLabelsColorMap();
+      labelsColorMap.source = LabelsColorMapSource.Dashboard;
+
+      // the first chart renders first and claims the head of the palette
+      const chart1Scale = new CategoricalColorScale(PALETTE);
+      chart1Scale.getColor('Playstation', 1, 'preset');
+      chart1Scale.getColor('Xbox', 1, 'preset');
+
+      // the second chart has an extra label missing from the shared color map
+      const chart2Scale = new CategoricalColorScale(PALETTE);
+      const pcColor = chart2Scale.getColor('PC', 2, 'preset');
+      const playstationColor = chart2Scale.getColor('Playstation', 2, 'preset');
+      const xboxColor = chart2Scale.getColor('Xbox', 2, 'preset');
+
+      // shared labels keep the color assigned by the first chart
+      expect(playstationColor).toBe('lightblue');
+      expect(xboxColor).toBe('darkblue');
+      // the new label must not be handed a color owned by another label
+      expect(new Set([pcColor, playstationColor, xboxColor]).size).toBe(3);
+    });
+    test('returns distinct colors within a chart when the shared color map is empty (issue #36406)', () => {
+      const PALETTE = ['lightblue', 'darkblue', 'green'];
+      const labelsColorMap = getLabelsColorMap();
+      labelsColorMap.source = LabelsColorMapSource.Dashboard;
+
+      const scale = new CategoricalColorScale(PALETTE);
+      const colors = ['PC', 'Playstation', 'Xbox'].map(label =>
+        scale.getColor(label, 7, 'preset'),
+      );
+
+      expect(colors).toEqual(PALETTE);
+    });
+    test('keeps forced colors even when they duplicate a shared color (issue #36406)', () => {
+      const PALETTE = ['lightblue', 'darkblue', 'green'];
+      const labelsColorMap = getLabelsColorMap();
+      labelsColorMap.source = LabelsColorMapSource.Dashboard;
+
+      const chart1Scale = new CategoricalColorScale(PALETTE);
+      chart1Scale.getColor('Playstation', 1, 'preset');
+
+      // PC is pinned to the same color as the shared Playstation label
+      const chart2Scale = new CategoricalColorScale(PALETTE, {
+        PC: 'lightblue',
+      });
+      expect(chart2Scale.getColor('PC', 2, 'preset')).toBe('lightblue');
+      expect(chart2Scale.getColor('Playstation', 2, 'preset')).toBe(
+        'lightblue',
+      );
+    });
+    test('a new label avoids colors reserved by forced colors (issue #36406)', () => {
+      const PALETTE = ['lightblue', 'darkblue', 'green'];
+      const labelsColorMap = getLabelsColorMap();
+      labelsColorMap.source = LabelsColorMapSource.Dashboard;
+
+      // Xbox has a custom label color matching the head of the palette
+      const scale = new CategoricalColorScale(PALETTE, { Xbox: 'lightblue' });
+      const pcColor = scale.getColor('PC', 3, 'preset');
+      const xboxColor = scale.getColor('Xbox', 3, 'preset');
+
+      expect(xboxColor).toBe('lightblue');
+      expect(pcColor).not.toBe('lightblue');
+    });
+
+    // Dashboard simulation: each chart gets its own scale (as the color
+    // namespace hands out), all charts share the labels color map singleton,
+    // and persisted `map_label_colors` reach the scale as forced colors.
+    const renderChart = (
+      palette: string[],
+      forcedColors: Record<string, string>,
+      sliceId: number,
+      labels: string[],
+    ) => {
+      const scale = new CategoricalColorScale(palette, forcedColors);
+      return labels.map(label => scale.getColor(label, sliceId, 'preset'));
+    };
+    const hasDuplicates = (colors: string[]) =>
+      new Set(colors).size !== colors.length;
+
+    test('dashboard load order: empty color map, chart with a shared label set loads first (issue #36406)', () => {
+      const PALETTE = ['c1', 'c2', 'c3'];
+      getLabelsColorMap().source = LabelsColorMapSource.Dashboard;
+
+      const chart1 = renderChart(PALETTE, {}, 1, ['Playstation', 'Xbox']);
+      const chart2 = renderChart(PALETTE, {}, 2, ['PC', 'Playstation', 'Xbox']);
+
+      expect(hasDuplicates(chart1)).toBe(false);
+      expect(hasDuplicates(chart2)).toBe(false);
+      expect(chart2.slice(1)).toEqual(chart1);
+    });
+    test('dashboard load order: empty color map, chart with the extra label loads first (issue #36406)', () => {
+      const PALETTE = ['c1', 'c2', 'c3'];
+      getLabelsColorMap().source = LabelsColorMapSource.Dashboard;
+
+      const chart2 = renderChart(PALETTE, {}, 2, ['PC', 'Playstation', 'Xbox']);
+      const chart1 = renderChart(PALETTE, {}, 1, ['Playstation', 'Xbox']);
+
+      expect(hasDuplicates(chart1)).toBe(false);
+      expect(hasDuplicates(chart2)).toBe(false);
+      expect(chart2.slice(1)).toEqual(chart1);
+    });
+    test('dashboard load order: partial color map pinning a shared label, shared-label chart first (issue #36406)', () => {
+      const PALETTE = ['c1', 'c2', 'c3'];
+      const forcedColors = { Playstation: 'c1' };
+      getLabelsColorMap().source = LabelsColorMapSource.Dashboard;
+
+      const chart1 = renderChart(PALETTE, forcedColors, 1, [
+        'Playstation',
+        'Xbox',
+      ]);
+      const chart2 = renderChart(PALETTE, forcedColors, 2, [
+        'PC',
+        'Playstation',
+        'Xbox',
+      ]);
+
+      expect(hasDuplicates(chart1)).toBe(false);
+      expect(hasDuplicates(chart2)).toBe(false);
+      expect(chart2.slice(1)).toEqual(chart1);
+    });
+    test('dashboard load order: partial color map pinning a shared label, extra-label chart first (issue #36406)', () => {
+      const PALETTE = ['c1', 'c2', 'c3'];
+      const forcedColors = { Xbox: 'c1' };
+      getLabelsColorMap().source = LabelsColorMapSource.Dashboard;
+
+      const chart2 = renderChart(PALETTE, forcedColors, 2, [
+        'PC',
+        'Playstation',
+        'Xbox',
+      ]);
+      const chart1 = renderChart(PALETTE, forcedColors, 1, [
+        'Playstation',
+        'Xbox',
+      ]);
+
+      expect(hasDuplicates(chart1)).toBe(false);
+      expect(hasDuplicates(chart2)).toBe(false);
+      expect(chart2.slice(1)).toEqual(chart1);
+    });
+    test('dashboard load order: three charts with overlapping labels get distinct, consistent colors in every load order (issue #36406)', () => {
+      const PALETTE = ['c1', 'c2', 'c3', 'c4', 'c5'];
+      const chartLabels: Record<number, string[]> = {
+        1: ['Playstation', 'Xbox'],
+        2: ['PC', 'Playstation', 'Xbox'],
+        3: ['Switch', 'PC', 'Xbox', 'Mobile'],
+      };
+      const loadOrders = [
+        [1, 2, 3],
+        [1, 3, 2],
+        [2, 1, 3],
+        [2, 3, 1],
+        [3, 1, 2],
+        [3, 2, 1],
+      ];
+
+      loadOrders.forEach(loadOrder => {
+        const labelsColorMap = getLabelsColorMap();
+        labelsColorMap.reset();
+        labelsColorMap.source = LabelsColorMapSource.Dashboard;
+
+        const colorsByLabel = new Map<string, Set<string>>();
+        loadOrder.forEach(sliceId => {
+          const labels = chartLabels[sliceId];
+          const colors = renderChart(PALETTE, {}, sliceId, labels);
+
+          // no two labels of one chart share a color
+          expect([loadOrder, sliceId, hasDuplicates(colors)]).toEqual([
+            loadOrder,
+            sliceId,
+            false,
+          ]);
+          labels.forEach((label, index) => {
+            colorsByLabel.set(
+              label,
+              (colorsByLabel.get(label) ?? new Set()).add(colors[index]),
+            );
+          });
+        });
+
+        // a label keeps one color across all charts
+        colorsByLabel.forEach((colors, label) => {
+          expect([loadOrder, label, colors.size]).toEqual([
+            loadOrder,
+            label,
+            1,
+          ]);
+        });
+      });
     });
   });
 
@@ -391,11 +579,12 @@ describe('CategoricalColorScale', () => {
 
     test('returns the least used color among all', () => {
       const scale = new CategoricalColorScale(['blue', 'red', 'green']);
-      scale.getColor('cat'); // blue
-      scale.getColor('dog'); // red
-      scale.getColor('fish'); // green
-      scale.getColor('puppy'); // blue
-      scale.getColor('teddy'); // red
+      // seed usage directly: getColor would itself redistribute collisions
+      scale.chartLabelsColorMap.set('cat', 'blue');
+      scale.chartLabelsColorMap.set('dog', 'red');
+      scale.chartLabelsColorMap.set('fish', 'green');
+      scale.chartLabelsColorMap.set('puppy', 'blue');
+      scale.chartLabelsColorMap.set('teddy', 'red');
       // All colors used, so the function should return least used
       expect(scale.getNextAvailableColor('darling', 'red')).toBe('green');
     });
@@ -407,13 +596,14 @@ describe('CategoricalColorScale', () => {
         'green',
         'yellow',
       ]);
-      scale.getColor('cat'); // blue
-      scale.getColor('dog'); // red
-      scale.getColor('frog'); // green
-      scale.getColor('fish'); // yellow
-      scale.getColor('goat'); // blue
-      scale.getColor('horse'); // red
-      scale.getColor('pony'); // green
+      // seed usage directly: getColor would itself redistribute collisions
+      scale.chartLabelsColorMap.set('cat', 'blue');
+      scale.chartLabelsColorMap.set('dog', 'red');
+      scale.chartLabelsColorMap.set('frog', 'green');
+      scale.chartLabelsColorMap.set('fish', 'yellow');
+      scale.chartLabelsColorMap.set('goat', 'blue');
+      scale.chartLabelsColorMap.set('horse', 'red');
+      scale.chartLabelsColorMap.set('pony', 'green');
 
       // Yellow is the least used color, so it should be returned.
       expect(scale.getNextAvailableColor('pony', 'blue')).toBe('yellow');
@@ -537,9 +727,6 @@ describe('CategoricalColorScale', () => {
     let labelsColorMap: ReturnType<typeof getLabelsColorMap>;
 
     beforeEach(() => {
-      window.featureFlags = {
-        [FeatureFlag.AvoidColorsCollision]: true,
-      };
       const sentinel = new CategoricalColorScale(['red', 'blue', 'green']);
       labelsColorMap = sentinel.labelsColorMapInstance;
       labelsColorMap.reset();
@@ -549,29 +736,6 @@ describe('CategoricalColorScale', () => {
     afterEach(() => {
       jest.restoreAllMocks();
       labelsColorMap.reset();
-    });
-
-    test('reproduces the bug without the fix: Classic Cars and Trains would both be red', () => {
-      window.featureFlags = {
-        [FeatureFlag.AvoidColorsCollision]: false,
-      };
-
-      const PALETTE = ['red', 'blue', 'green'];
-
-      const chartAScale = new CategoricalColorScale(PALETTE);
-      chartAScale.getColor('Trains', 101, 'testScheme');
-      expect(labelsColorMap.getColorMap().get('Trains')).toBe('red');
-
-      const chartBScale = new CategoricalColorScale(PALETTE);
-      chartBScale.getColor('Classic Cars', 102, 'testScheme');
-      chartBScale.getColor('Trains', 102, 'testScheme');
-
-      const classicCarsColor =
-        chartBScale.chartLabelsColorMap.get('Classic Cars');
-      const trainsColor = chartBScale.chartLabelsColorMap.get('Trains');
-
-      expect(trainsColor).toBe('red');
-      expect(classicCarsColor).toBe('red');
     });
 
     test('fix: Classic Cars is reassigned when Trains locks red from the dashboard', () => {
@@ -612,14 +776,17 @@ describe('CategoricalColorScale', () => {
 
     test('fix: increments analogous color range for dashboard collisions when UseAnalogousColors is enabled', () => {
       window.featureFlags = {
-        [FeatureFlag.AvoidColorsCollision]: true,
         [FeatureFlag.UseAnalogousColors]: true,
       };
 
       const PALETTE = ['red', 'blue', 'green'];
 
+      // the whole palette is claimed by another chart, so a new label in
+      // chart B cannot avoid a color owned by a dashboard label
       const chartAScale = new CategoricalColorScale(PALETTE);
       chartAScale.getColor('Trains', 101, 'testScheme');
+      chartAScale.getColor('Boats', 101, 'testScheme');
+      chartAScale.getColor('Planes', 101, 'testScheme');
 
       const chartBScale = new CategoricalColorScale(PALETTE);
       const addSliceSpy = jest.spyOn(
@@ -627,7 +794,6 @@ describe('CategoricalColorScale', () => {
         'addSlice',
       );
       chartBScale.getColor('Classic Cars', 102, 'testScheme');
-      chartBScale.getColor('Model T', 102, 'testScheme');
       chartBScale.getColor('Trains', 102, 'testScheme');
 
       expect(chartBScale.chartLabelsColorMap.get('Trains')).toBe('red');

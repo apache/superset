@@ -22,6 +22,9 @@ import {
   addAlpha,
   hexToRgb,
   rgbToHex,
+  rgbaToHex,
+  forceHexAlpha,
+  getAnalogousColors,
 } from '@superset-ui/core';
 
 describe('color utils', () => {
@@ -53,15 +56,18 @@ describe('color utils', () => {
       expect(color2).toBe('#FFF');
     });
 
-    test('when called with rgba color, throw error', () => {
-      expect(() => {
-        getContrastingColor('rgba(0, 0, 0, 0.1)');
-      }).toThrow();
+    test('when called with other CSS colors', () => {
+      expect(getContrastingColor('rgba(0, 0, 0, 0.1)')).toBe('#FFF');
+      expect(getContrastingColor('hsl(0, 0%, 100%)')).toBe('#000');
+      expect(getContrastingColor('white')).toBe('#000');
     });
 
     test('when called with invalid color, throw error', () => {
       expect(() => {
-        getContrastingColor('#0000');
+        getContrastingColor('#00000');
+      }).toThrow();
+      expect(() => {
+        getContrastingColor('not a color');
       }).toThrow();
     });
   });
@@ -104,6 +110,77 @@ describe('color utils', () => {
     });
     test('convert rgb to hex - black', () => {
       expect(rgbToHex(0, 0, 0)).toBe('#000000');
+    });
+  });
+  describe('rgbaToHex', () => {
+    test('omits the alpha channel for opaque colors', () => {
+      expect(rgbaToHex({ r: 255, g: 0, b: 0 })).toBe('#ff0000');
+      expect(rgbaToHex({ r: 255, g: 0, b: 0, a: 1 })).toBe('#ff0000');
+    });
+    test('appends the alpha channel for translucent colors', () => {
+      expect(rgbaToHex({ r: 0, g: 150, b: 0, a: 0.2 })).toBe('#00960033');
+      expect(rgbaToHex({ r: 0, g: 0, b: 0, a: 0.5 })).toBe('#00000080');
+    });
+    test('fully transparent colors keep an explicit 00 alpha', () => {
+      expect(rgbaToHex({ r: 255, g: 255, b: 255, a: 0 })).toBe('#ffffff00');
+    });
+    test('zero-pads single-digit channels', () => {
+      expect(rgbaToHex({ r: 1, g: 2, b: 3 })).toBe('#010203');
+    });
+    test('rounds fractional channel values', () => {
+      expect(rgbaToHex({ r: 254.6, g: 0.4, b: 0 })).toBe('#ff0000');
+    });
+    test('clamps out-of-range channel and alpha values', () => {
+      expect(rgbaToHex({ r: 300, g: -10, b: 0 })).toBe('#ff0000');
+      expect(rgbaToHex({ r: 0, g: 0, b: 0, a: 1.5 })).toBe('#000000');
+      expect(rgbaToHex({ r: 0, g: 0, b: 0, a: -0.5 })).toBe('#00000000');
+    });
+  });
+  describe('forceHexAlpha', () => {
+    test('appends 60% alpha to a 6-digit hex string', () => {
+      expect(forceHexAlpha('#ff0000')).toBe('#ff000099');
+    });
+    test('adds the # prefix when missing', () => {
+      expect(forceHexAlpha('ff0000')).toBe('#ff000099');
+    });
+    test('replaces the existing alpha on an 8-digit hex string', () => {
+      expect(forceHexAlpha('#ff000033')).toBe('#ff000099');
+    });
+    test('converts an RGBColor object using 60% alpha', () => {
+      expect(forceHexAlpha({ r: 255, g: 0, b: 0 })).toBe('#ff000099');
+    });
+    test('overrides the alpha of a translucent RGBColor object', () => {
+      expect(forceHexAlpha({ r: 0, g: 150, b: 0, a: 0.2 })).toBe('#00960099');
+    });
+    test('expands a shorthand 3-digit hex string before adding alpha', () => {
+      expect(forceHexAlpha('#fff')).toBe('#ffffff99');
+    });
+    test('expands a shorthand 4-digit hex string before replacing alpha', () => {
+      expect(forceHexAlpha('#ff03')).toBe('#ffff0099');
+    });
+  });
+
+  describe('getAnalogousColors', () => {
+    // Expected values come from the previous implementation,
+    // so the generated palettes stay the same
+    test('interleaves the analogous colors of each base color', () => {
+      expect(getAnalogousColors(['#1f77b4', '#ff7f0e'], 3)).toEqual([
+        '#1f77b4',
+        '#ff7f0e',
+        '#1f59b4',
+        '#ffaf0e',
+        '#1f3bb4',
+        '#ffdf0e',
+      ]);
+    });
+
+    test('keeps the hue spread for an odd number of colors', () => {
+      expect(getAnalogousColors(['#e04355'], 4)).toEqual([
+        '#e04365',
+        '#e04345',
+        '#e06043',
+        '#e08043',
+      ]);
     });
   });
 });

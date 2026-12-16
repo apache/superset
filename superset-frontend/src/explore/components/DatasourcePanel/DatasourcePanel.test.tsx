@@ -42,12 +42,13 @@ import {
 } from '../controls/DndColumnSelectControl';
 import { FoldersEditorItemType } from 'src/components/Datasource/types';
 
-jest.mock(
-  'react-virtualized-auto-sizer',
-  () =>
-    ({ children }: { children: (params: { height: number }) => ReactChild }) =>
-      children({ height: 500 }),
-);
+jest.mock('react-virtualized-auto-sizer', () => ({
+  AutoSizer: ({
+    renderProp,
+  }: {
+    renderProp: (params: { height: number }) => ReactChild;
+  }) => renderProp({ height: 500 }),
+}));
 
 const datasource: IDatasource = {
   id: 1,
@@ -151,9 +152,9 @@ const metricProps = {
   onChange: jest.fn(),
 };
 
-const search = (value: string, input: HTMLElement) => {
-  userEvent.clear(input);
-  userEvent.type(input, value);
+const search = async (value: string, input: HTMLElement) => {
+  await userEvent.clear(input);
+  await userEvent.type(input, value);
 };
 
 test('should render', async () => {
@@ -198,18 +199,8 @@ test('should render the columns', async () => {
   );
 });
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('DatasourcePanel', () => {
-  beforeAll(() => {
-    jest.setTimeout(30000);
-  });
-
-  afterEach(async () => {
-    cleanup();
-    await new Promise(resolve => setTimeout(resolve, 0));
-  });
-
-  test('should search and render matching columns', async () => {
+test('should search and render matching columns', async () => {
+  try {
     const { unmount } = render(
       <ExploreContainer>
         <DatasourcePanel {...props} />
@@ -224,7 +215,7 @@ describe('DatasourcePanel', () => {
       expect(searchInput).toBeInTheDocument();
     });
 
-    search(columns[0].column_name, searchInput);
+    await search(columns[0].column_name, searchInput);
 
     await waitFor(
       () => {
@@ -237,8 +228,11 @@ describe('DatasourcePanel', () => {
     );
 
     unmount();
-  }, 15000);
-});
+  } finally {
+    cleanup();
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+}, 15000);
 
 test('should search and render matching metrics', async () => {
   render(
@@ -250,7 +244,7 @@ test('should search and render matching metrics', async () => {
   );
   const searchInput = screen.getByPlaceholderText('Search Metrics & Columns');
 
-  search(metrics[0].metric_name, searchInput);
+  await search(metrics[0].metric_name, searchInput);
 
   await waitFor(() => {
     expect(screen.getByText(metrics[0].metric_name)).toBeInTheDocument();
@@ -389,7 +383,7 @@ test('Renders with custom folders', () => {
   expect(screen.getAllByTestId('datasource-panel-divider').length).toEqual(3);
 });
 
-test('Collapse folders', () => {
+test('Collapse folders', async () => {
   render(
     <ExploreContainer>
       <DatasourcePanel {...propsWithFolders} />
@@ -401,7 +395,7 @@ test('Collapse folders', () => {
     },
   );
 
-  userEvent.click(screen.getByText('Test folder'));
+  await userEvent.click(screen.getByText('Test folder'));
 
   expect(screen.getByText('Test folder')).toBeInTheDocument();
   expect(screen.queryByText('Test nested folder')).not.toBeInTheDocument();
@@ -411,7 +405,7 @@ test('Collapse folders', () => {
 
   expect(screen.queryByText(metrics[0].metric_name)).not.toBeInTheDocument();
 
-  userEvent.click(screen.getByText('Test folder'));
+  await userEvent.click(screen.getByText('Test folder'));
 
   expect(screen.getByText('Test folder')).toBeInTheDocument();
   expect(screen.getByText('Test nested folder')).toBeInTheDocument();

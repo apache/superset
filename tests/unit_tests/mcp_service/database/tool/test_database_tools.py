@@ -18,17 +18,21 @@
 
 import importlib
 import logging
+from collections.abc import Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastmcp import Client
+from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
+from superset.commands.exceptions import CommandException
 from superset.mcp_service.app import mcp
+from superset.mcp_service.constants import MAX_PAGE_SIZE
 from superset.mcp_service.database.schemas import DatabaseFilter, ListDatabasesRequest
 from superset.mcp_service.privacy import DATA_MODEL_METADATA_ERROR_TYPE
 from superset.utils import json
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -97,7 +101,7 @@ def create_mock_database(
     database.created_by_name = "admin"
     database.created_by = None
     database.created_on = None
-    database.owners = []
+    database.editors = []
     return database
 
 
@@ -120,7 +124,7 @@ def mock_auth():
 
 
 @pytest.fixture(autouse=True)
-def allow_data_model_metadata():
+def _allow_data_model_metadata() -> Iterator[None]:
     """Keep database tests in the normal metadata-allowed path by default."""
     with (
         patch.object(
@@ -335,4 +339,210 @@ async def test_get_database_info_not_found(mock_find, mcp_server):
         result = await client.call_tool(
             "get_database_info", {"request": {"identifier": 999}}
         )
-        assert result.data["error_type"] == "not_found"
+        assert result.structured_content["error_type"] == "not_found"
+
+
+@patch("superset.daos.database.DatabaseDAO.list")
+@pytest.mark.asyncio
+async def test_list_databases_does_not_expose_sensitive_credential_columns(
+    mock_list, mcp_server
+) -> None:
+    """Sensitive credential columns cannot be surfaced via select_columns."""
+    database = create_mock_database()
+    database._mapping = {
+        "id": database.id,
+        "database_name": database.database_name,
+    }
+    mock_list.return_value = ([database], 1)
+
+    async with Client(mcp_server) as client:
+        request = ListDatabasesRequest(
+            page=1,
+            page_size=10,
+            select_columns=[
+                "id",
+                "database_name",
+                "password",
+                "sqlalchemy_uri",
+                "encrypted_extra",
+                "server_cert",
+            ],
+        )
+        result = await client.call_tool(
+            "list_databases", {"request": request.model_dump()}
+        )
+
+    data = json.loads(result.content[0].text)
+    assert data["columns_requested"] == ["id", "database_name"]
+    assert data["columns_loaded"] == ["id", "database_name"]
+    sensitive = {"password", "sqlalchemy_uri", "encrypted_extra", "server_cert"}
+    assert not sensitive.intersection(data.get("columns_available", []))
+    for row in data.get("databases", []):
+        assert not sensitive.intersection(row.keys())
+    # Verify the exploit path: DAO must never receive sensitive column names.
+    dao_columns = mock_list.call_args.kwargs["columns"]
+    assert not sensitive.intersection(dao_columns)
+
+
+# ---------------------------------------------------------------------------
+# Pagination edge cases
+# ---------------------------------------------------------------------------
+
+
+class TestListDatabasesRequestPagination:
+    """Schema-level pagination boundary tests — ``page`` is PositiveInt and
+    ``page_size`` is constrained to (0, MAX_PAGE_SIZE]."""
+
+    def test_page_zero_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="greater than 0"):
+            ListDatabasesRequest(page=0)
+
+    def test_negative_page_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="greater than 0"):
+            ListDatabasesRequest(page=-1)
+
+    def test_page_size_zero_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="greater than 0"):
+            ListDatabasesRequest(page_size=0)
+
+    def test_page_size_over_max_rejected(self) -> None:
+        with pytest.raises(
+            ValidationError,
+            match=f"less than or equal to {MAX_PAGE_SIZE}",
+        ):
+            ListDatabasesRequest(page_size=MAX_PAGE_SIZE + 1)
+
+    def test_page_size_at_max_accepted(self) -> None:
+        request = ListDatabasesRequest(page_size=MAX_PAGE_SIZE)
+        assert request.page_size == MAX_PAGE_SIZE
+
+
+@pytest.mark.asyncio
+async def test_list_databases_invalid_page_size_surfaces_as_tool_error(
+    mcp_server: FastMCP,
+) -> None:
+    """page_size=0 is rejected before the tool body runs, surfacing as a
+    structured ToolError rather than a raw 500."""
+    async with Client(mcp_server) as client:
+        with pytest.raises(ToolError, match="greater than 0"):
+            await client.call_tool("list_databases", {"request": {"page_size": 0}})
+
+
+@patch("superset.daos.database.DatabaseDAO.list")
+@pytest.mark.asyncio
+async def test_list_databases_page_beyond_last_page_returns_empty(
+    mock_list: MagicMock, mcp_server: FastMCP
+) -> None:
+    """A page far past the last page returns an empty list, not an error."""
+    # DAO's offset lands past all rows; total_count still reflects the full set.
+    mock_list.return_value = ([], 2)
+    async with Client(mcp_server) as client:
+        request = ListDatabasesRequest(page=9999, page_size=10)
+        result = await client.call_tool(
+            "list_databases", {"request": request.model_dump()}
+        )
+        data = json.loads(result.content[0].text)
+
+    assert data["databases"] == []
+    assert data["count"] == 0
+    assert data["total_count"] == 2
+    assert data["page"] == 9999
+    assert data["total_pages"] == 1
+    assert data["has_next"] is False
+    assert data["has_previous"] is True
+
+
+_LEAK_MARKER = "password=hunter2 host=db.internal"
+
+
+_TOOL_ERROR_CASES = pytest.mark.parametrize(
+    ("dao_target", "tool_name", "arguments", "summary", "raises"),
+    [
+        (
+            "superset.daos.database.DatabaseDAO.find_by_id",
+            "get_database_info",
+            {"request": {"identifier": 1}},
+            "Failed to get database info",
+            False,
+        ),
+        (
+            "superset.daos.database.DatabaseDAO.list",
+            "list_databases",
+            {},
+            "Failed to list databases",
+            True,
+        ),
+    ],
+)
+
+
+@_TOOL_ERROR_CASES
+@pytest.mark.asyncio
+async def test_tool_errors_hide_exception_text(
+    mcp_server, dao_target, tool_name, arguments, summary, raises
+):
+    """Exception text goes to the server log, never to the client."""
+    notifications: list[str] = []
+
+    async def log_handler(message: object) -> None:
+        notifications.append(str(getattr(message, "data", message)))
+
+    with patch(dao_target, side_effect=RuntimeError(_LEAK_MARKER)):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            if raises:
+                # The tool re-raises; rendering the raised error is the job
+                # of the error-handling middleware, not of the tool.
+                with pytest.raises(ToolError):
+                    await client.call_tool(tool_name, arguments)
+            else:
+                result = await client.call_tool(tool_name, arguments)
+                response = result.content[0].text
+                assert _LEAK_MARKER not in response
+                data = json.loads(response)
+                assert data["error_type"] == "InternalError"
+                assert data["error"].startswith(f"{summary}: ")
+                assert "logged on the server" in data["error"]
+
+    assert not any(_LEAK_MARKER in text for text in notifications)
+    assert any(
+        summary in text and "logged on the server" in text for text in notifications
+    )
+
+
+@pytest.mark.parametrize("guest", [False, True])
+@_TOOL_ERROR_CASES
+@pytest.mark.asyncio
+async def test_tool_errors_report_superset_message_to_signed_in_users_only(
+    mcp_server, dao_target, tool_name, arguments, summary, raises, guest
+):
+    """A Superset exception's message reaches signed-in users, not guests."""
+    notifications: list[str] = []
+
+    async def log_handler(message: object) -> None:
+        notifications.append(str(getattr(message, "data", message)))
+
+    with (
+        patch(dao_target, side_effect=CommandException(_LEAK_MARKER)),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+    ):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            if raises:
+                with pytest.raises(ToolError):
+                    await client.call_tool(tool_name, arguments)
+                texts = list(notifications)
+            else:
+                result = await client.call_tool(tool_name, arguments)
+                data = json.loads(result.content[0].text)
+                assert data["error_type"] == "InternalError"
+                texts = [*notifications, data["error"]]
+
+    reported = [text for text in texts if summary in text]
+    assert reported
+    if guest:
+        assert not any(_LEAK_MARKER in text for text in texts)
+        assert all(str(GENERIC_ERROR_MESSAGE) in text for text in reported)
+    else:
+        assert all(f"{summary}: {_LEAK_MARKER}" in text for text in reported)

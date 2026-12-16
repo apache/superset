@@ -28,7 +28,9 @@ import {
 import { t } from '@apache-superset/core/translation';
 import {
   Filter,
+  ensureIsArray,
   ChartCustomization,
+  DatasourceType,
   getChartControlPanelRegistry,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
@@ -47,7 +49,8 @@ import { ColumnSelect } from './ColumnSelect';
 
 export interface ControlItemsProps {
   expanded: boolean;
-  datasetId: number;
+  datasetId?: number;
+  datasourceType?: DatasourceType;
   disabled: boolean;
   forceUpdate: Function;
   formChanged: Function;
@@ -67,6 +70,7 @@ const CleanFormItem = styled(FormItem)`
 export default function getControlItemsMap({
   expanded,
   datasetId,
+  datasourceType,
   disabled,
   forceUpdate,
   formChanged,
@@ -139,10 +143,12 @@ export default function getControlItemsMap({
               form={form}
               filterId={filterId}
               datasetId={datasetId}
+              datasourceType={datasourceType}
               filterValues={column =>
                 doesColumnMatchFilterType(
                   formFilter?.filterType || '',
                   column,
+                  datasourceType,
                 ) && !!column?.filterable
               }
               onChange={() => {
@@ -168,13 +174,33 @@ export default function getControlItemsMap({
         controlItem?.config?.renderTrigger &&
         controlItem.name !== 'sortAscending' &&
         controlItem.name !== 'enableSingleValue' &&
-        controlItem.name !== 'operatorType',
+        controlItem.name !== 'operatorType' &&
+        controlItem.name !== 'displayFormat',
     )
     .forEach(controlItem => {
       const initialValue =
         filterToEdit?.controlValues?.[controlItem.name] ??
         customizationToEdit?.controlValues?.[controlItem.name] ??
         controlItem?.config?.default;
+      // A control can be greyed out while one of the controls it names in
+      // `disabledByControls` is checked in the form.
+      const disablingControls: string[] =
+        controlItem.config.disabledByControls ?? [];
+      const isDisabledByControls = disablingControls.some(
+        name =>
+          formFilter?.controlValues?.[name] ??
+          filterToEdit?.controlValues?.[name],
+      );
+      const isControlDisabled =
+        (controlItem.config.affectsDataMask && disabled) ||
+        isDisabledByControls;
+      const tooltipTitle = isDisabledByControls
+        ? typeof controlItem.config.disabledTooltip === 'function'
+          ? controlItem.config.disabledTooltip()
+          : controlItem.config.disabledTooltip
+        : controlItem.config.affectsDataMask &&
+          disabled &&
+          t('Populate "Default value" to enable this control');
       const element = (
         <>
           <CleanFormItem
@@ -184,61 +210,75 @@ export default function getControlItemsMap({
               controlItem?.config?.requiredFirst && filterToEdit?.requiredFirst
             }
           />
-          <Tooltip
-            key={controlItem.name}
-            placement="left"
-            title={
-              controlItem.config.affectsDataMask &&
-              disabled &&
-              t('Populate "Default value" to enable this control')
-            }
-          >
-            <StyledRowFormItem
-              expanded={expanded}
-              key={controlItem.name}
-              name={['filters', filterId, 'controlValues', controlItem.name]}
-              initialValue={initialValue}
-              valuePropName="checked"
-              colon={false}
-            >
-              <Checkbox
-                disabled={controlItem.config.affectsDataMask && disabled}
-                onChange={checked => {
-                  if (controlItem.config.requiredFirst) {
-                    setNativeFilterFieldValues(form, filterId, {
-                      requiredFirst: {
-                        ...formFilter?.requiredFirst,
-                        [controlItem.name]: checked,
-                      },
-                    });
-                  }
-                  if (controlItem.config.resetConfig) {
-                    setNativeFilterFieldValues(form, filterId, {
-                      defaultDataMask: null,
-                    });
-                  }
-                  formChanged();
-                  forceUpdate();
-                }}
+          <Tooltip key={controlItem.name} placement="left" title={tooltipTitle}>
+            {/* Wrap in span so antd Tooltip can attach a ref without
+                relying on findDOMNode (deprecated in React 18+). */}
+            <span>
+              <StyledRowFormItem
+                expanded={expanded}
+                key={controlItem.name}
+                name={['filters', filterId, 'controlValues', controlItem.name]}
+                initialValue={initialValue}
+                valuePropName="checked"
+                colon={false}
               >
-                <>
-                  {typeof controlItem.config.label === 'function'
-                    ? (controlItem.config.label as Function)()
-                    : controlItem.config.label}
-                  &nbsp;
-                  {controlItem.config.description && (
-                    <InfoTooltip
-                      placement="top"
-                      tooltip={
-                        typeof controlItem.config.description === 'function'
-                          ? (controlItem.config.description as Function)()
-                          : (controlItem.config.description as React.ReactNode)
-                      }
-                    />
-                  )}
-                </>
-              </Checkbox>
-            </StyledRowFormItem>
+                <Checkbox
+                  disabled={isControlDisabled}
+                  onChange={({ target: { checked } }) => {
+                    if (controlItem.config.requiredFirst) {
+                      setNativeFilterFieldValues(form, filterId, {
+                        requiredFirst: {
+                          ...formFilter?.requiredFirst,
+                          [controlItem.name]: checked,
+                        },
+                      });
+                    }
+                    const defaultDataMask =
+                      form.getFieldValue([
+                        'filters',
+                        filterId,
+                        'defaultDataMask',
+                      ]) ??
+                      formFilter?.defaultDataMask ??
+                      filterToEdit?.defaultDataMask;
+                    if (
+                      controlItem.name === 'autoSelectSingleValue' &&
+                      checked &&
+                      !ensureIsArray(defaultDataMask?.filterState?.value).length
+                    ) {
+                      setNativeFilterFieldValues(form, filterId, {
+                        defaultDataMask: { filterState: {}, extraFormData: {} },
+                      });
+                    }
+                    if (controlItem.config.resetConfig) {
+                      setNativeFilterFieldValues(form, filterId, {
+                        defaultDataMask: null,
+                      });
+                    }
+                    formChanged();
+                    forceUpdate();
+                  }}
+                >
+                  <>
+                    {typeof controlItem.config.label === 'function'
+                      ? (controlItem.config.label as Function)()
+                      : controlItem.config.label}
+                    &nbsp;
+                    {controlItem.config.description && (
+                      <InfoTooltip
+                        placement="top"
+                        tooltip={
+                          typeof controlItem.config.description === 'function'
+                            ? (controlItem.config.description as Function)()
+                            : (controlItem.config
+                                .description as React.ReactNode)
+                        }
+                      />
+                    )}
+                  </>
+                </Checkbox>
+              </StyledRowFormItem>
+            </span>
           </Tooltip>
         </>
       );
@@ -247,5 +287,15 @@ export default function getControlItemsMap({
   return {
     controlItems: mapControlItems,
     mainControlItems: mapMainControlItems,
+    // Reset mounted fields to plugin defaults, not saved selection-bearing values.
+    defaultControlValues: Object.fromEntries(
+      controlItems
+        .filter(
+          item =>
+            item?.config?.renderTrigger &&
+            (item.name in mapControlItems || item.name === 'operatorType'),
+        )
+        .map(item => [item.name, item.config.default]),
+    ),
   };
 }

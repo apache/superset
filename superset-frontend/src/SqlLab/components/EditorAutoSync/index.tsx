@@ -19,7 +19,8 @@
 
 import { useRef, useEffect, FC, useMemo } from 'react';
 
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { logging } from '@apache-superset/core/utils';
 import {
   SqlLabRootState,
@@ -86,7 +87,7 @@ const EditorAutoSync: FC = () => {
   const editorTabLastUpdatedAt = useSelector<SqlLabRootState, number>(
     state => state.sqlLab.editorTabLastUpdatedAt,
   );
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
   const lastSavedTimestampRef = useRef<number>(editorTabLastUpdatedAt);
 
   const currentQueryEditorId = useSelector<SqlLabRootState, string>(
@@ -184,6 +185,9 @@ const EditorAutoSync: FC = () => {
 
   useEffect(() => {
     const unsaved = getUnsavedItems(debouncedUnsavedQueryEditor);
+    // Taken before the requests are sent: changes made while they are in
+    // flight are newer than what they save and must stay unsaved.
+    const savedAt = Date.now();
 
     Promise.all(
       unsaved
@@ -191,7 +195,10 @@ const EditorAutoSync: FC = () => {
         .map(queryEditor => updateSqlEditor({ queryEditor })),
     ).then(resolvers => {
       if (!resolvers.some(result => 'error' in result)) {
-        lastSavedTimestampRef.current = Date.now();
+        lastSavedTimestampRef.current = Math.max(
+          lastSavedTimestampRef.current,
+          savedAt,
+        );
         dispatch(setEditorTabLastUpdate(lastSavedTimestampRef.current));
       }
     });

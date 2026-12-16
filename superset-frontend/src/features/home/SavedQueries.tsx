@@ -16,27 +16,23 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useState, useEffect, KeyboardEvent } from 'react';
+import { Link, useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
-import { SupersetClient } from '@superset-ui/core';
+import { SupersetClient, handleKeyboardActivation } from '@superset-ui/core';
 import { styled, useTheme, css } from '@apache-superset/core/theme';
-import CodeSyntaxHighlighter, {
+import {
+  CodeSyntaxHighlighter,
   preloadLanguages,
 } from '@superset-ui/core/components/CodeSyntaxHighlighter';
 import { LoadingCards } from 'src/pages/Home';
 import { TableTab } from 'src/views/CRUD/types';
 import withToasts from 'src/components/MessageToasts/withToasts';
-import {
-  Dropdown,
-  DeleteModal,
-  Button,
-  ListViewCard,
-} from '@superset-ui/core/components';
+import { DeleteModal, Icons, ListViewCard } from '@superset-ui/core/components';
 import { MenuItem } from '@superset-ui/core/components/Menu';
 import { copyQueryLink, useListViewResource } from 'src/views/CRUD/hooks';
-import { Icons } from '@superset-ui/core/components/Icons';
 import { User } from 'src/types/bootstrapTypes';
+import { KebabMenuButton } from 'src/components';
 import {
   CardContainer,
   createErrorHandler,
@@ -45,7 +41,6 @@ import {
   shortenSQL,
 } from 'src/views/CRUD/utils';
 import { assetUrl } from 'src/utils/assetUrl';
-import { ensureAppRoot } from 'src/utils/pathUtils';
 import { navigateTo } from 'src/utils/navigationUtils';
 import SubMenu from './SubMenu';
 import EmptyState from './EmptyState';
@@ -67,6 +62,7 @@ interface Query {
 
 interface SavedQueriesProps {
   user: User;
+  canSqlLab: boolean;
   queryFilter: string;
   addDangerToast: (arg0: string) => void;
   addSuccessToast: (arg0: string) => void;
@@ -94,7 +90,6 @@ export const CardStyles = styled.div`
     display: inline-block;
     width: 100%;
     height: 179px;
-    background-repeat: no-repeat;
     vertical-align: middle;
   }
 `;
@@ -119,6 +114,7 @@ const QueryContainer = styled.div`
 
 export const SavedQueries = ({
   user,
+  canSqlLab,
   addDangerToast,
   addSuccessToast,
   mine,
@@ -146,6 +142,11 @@ export const SavedQueries = ({
   const canEdit = hasPerm('can_edit');
   const canDelete = hasPerm('can_delete');
 
+  const history = useHistory();
+  const openQuery = useCallback(
+    (query: Query) => history.push(`/sqllab?savedQueryId=${query.id}`),
+    [history],
+  );
   const theme = useTheme();
 
   // Preload SQL language since we'll likely show SQL snippets
@@ -201,46 +202,51 @@ export const SavedQueries = ({
       filters: getFilterValues(tab, WelcomeTable.SavedQueries, user),
     });
 
-  const menuItems = useCallback((query: Query) => {
-    const menuItems: MenuItem[] = [];
-    if (canEdit) {
+  const menuItems = useCallback(
+    (query: Query) => {
+      const menuItems: MenuItem[] = [];
+      if (canEdit && canSqlLab) {
+        menuItems.push({
+          key: 'edit',
+          label: (
+            <Link to={`/sqllab?savedQueryId=${query.id}`}>{t('Edit')}</Link>
+          ),
+        });
+      }
       menuItems.push({
-        key: 'edit',
-        label: <Link to={`/sqllab?savedQueryId=${query.id}`}>{t('Edit')}</Link>,
-      });
-    }
-    menuItems.push({
-      key: 'share-query',
-      label: (
-        <>
-          <Icons.UploadOutlined
-            iconSize="l"
-            css={css`
-              margin-right: ${theme.sizeUnit}px;
-            `}
-          />
-          {t('Share')}
-        </>
-      ),
-      onClick: () => {
-        if (query.id) {
-          copyQueryLink(query.id, addDangerToast, addSuccessToast);
-        }
-      },
-    });
-
-    if (canDelete) {
-      menuItems.push({
-        key: 'delete-query',
-        label: t('Delete'),
+        key: 'share-query',
+        label: (
+          <>
+            <Icons.UploadOutlined
+              iconSize="l"
+              css={css`
+                margin-right: ${theme.sizeUnit}px;
+              `}
+            />
+            {t('Share')}
+          </>
+        ),
         onClick: () => {
-          setQueryDeleteModal(true);
-          setCurrentlyEdited(query);
+          if (query.id) {
+            copyQueryLink(query.id, addDangerToast, addSuccessToast);
+          }
         },
       });
-    }
-    return menuItems;
-  }, []);
+
+      if (canDelete) {
+        menuItems.push({
+          key: 'delete-query',
+          label: t('Delete'),
+          onClick: () => {
+            setQueryDeleteModal(true);
+            setCurrentlyEdited(query);
+          },
+        });
+      }
+      return menuItems;
+    },
+    [canEdit, canDelete, canSqlLab],
+  );
 
   if (loading) return <LoadingCards cover={showThumbnails} />;
   return (
@@ -274,23 +280,27 @@ export const SavedQueries = ({
           },
         ]}
         buttons={[
-          {
-            icon: <Icons.PlusOutlined iconSize="m" />,
-            name: (
-              <Link
-                to="/sqllab?new=true"
-                css={css`
-                  &:hover {
-                    color: currentColor;
-                    text-decoration: none;
-                  }
-                `}
-              >
-                {t('SQL Query')}
-              </Link>
-            ),
-            buttonStyle: 'secondary',
-          },
+          ...(canSqlLab
+            ? [
+                {
+                  icon: <Icons.PlusOutlined iconSize="m" />,
+                  name: (
+                    <Link
+                      to="/sqllab?new=true"
+                      css={css`
+                        &:hover {
+                          color: currentColor;
+                          text-decoration: none;
+                        }
+                      `}
+                    >
+                      {t('SQL Query')}
+                    </Link>
+                  ),
+                  buttonStyle: 'secondary' as const,
+                },
+              ]
+            : []),
           {
             name: t('View All »'),
             buttonStyle: 'link',
@@ -303,10 +313,30 @@ export const SavedQueries = ({
       {queries.length > 0 ? (
         <CardContainer showThumbnails={showThumbnails}>
           {queries.map(q => (
-            <CardStyles key={q.id}>
+            <CardStyles
+              key={q.id}
+              {...(canSqlLab
+                ? {
+                    // Deliberate role="button" on this card wrapper — it wraps
+                    // a nested interactive control (the kebab menu button
+                    // below), so a real <button> tag would produce invalid
+                    // nested buttons.
+                    // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
+                    role: 'button',
+                    tabIndex: 0,
+                    'aria-label': q.label,
+                    onClick: () => openQuery(q),
+                    onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+                      // Let controls inside the card handle their own keys.
+                      if (event.target !== event.currentTarget) return;
+                      handleKeyboardActivation(() => openQuery(q))(event);
+                    },
+                  }
+                : {})}
+              style={canSqlLab ? undefined : { cursor: 'default' }}
+            >
               <ListViewCard
                 imgURL=""
-                url={ensureAppRoot(`/sqllab?savedQueryId=${q.id}`)}
                 title={q.label}
                 imgFallbackURL={assetUrl(
                   '/static/assets/images/empty-query.svg',
@@ -344,14 +374,10 @@ export const SavedQueries = ({
                       e.preventDefault();
                     }}
                   >
-                    <Dropdown
-                      menu={{ items: menuItems(q) }}
-                      trigger={['click', 'hover']}
-                    >
-                      <Button buttonSize="xsmall" buttonStyle="link">
-                        <Icons.MoreOutlined iconSize="xl" />
-                      </Button>
-                    </Dropdown>
+                    <KebabMenuButton
+                      menuItems={menuItems(q)}
+                      dataTest="saved-query-card-menu"
+                    />
                   </ListViewCard.Actions>
                 }
               />
@@ -359,7 +385,11 @@ export const SavedQueries = ({
           ))}
         </CardContainer>
       ) : (
-        <EmptyState tableName={WelcomeTable.SavedQueries} tab={activeTab} />
+        <EmptyState
+          tableName={WelcomeTable.SavedQueries}
+          tab={activeTab}
+          canSqlLab={canSqlLab}
+        />
       )}
     </>
   );

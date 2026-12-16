@@ -16,23 +16,21 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ChartProps } from '@superset-ui/core';
-import {
-  processSpatialData,
-  addJsColumnsToExtraProps,
-  DataRecord,
-} from '../spatialUtils';
+import { ChartProps, getMetricLabel } from '@superset-ui/core';
+import { processSpatialData, DataRecord } from '../spatialUtils';
 import {
   createBaseTransformResult,
   getRecordsFromQuery,
   addPropertiesToFeature,
 } from '../transformUtils';
 import { DeckArcFormData } from './buildQuery';
+import { NULL_CATEGORY_KEY } from '../../utils';
 
 interface ArcPoint {
   sourcePosition: [number, number];
   targetPosition: [number, number];
   cat_color?: string;
+  width?: number;
   __timestamp?: number;
   extraProps?: Record<string, unknown>;
   [key: string]: unknown;
@@ -43,7 +41,7 @@ function processArcData(
   startSpatial: DeckArcFormData['start_spatial'],
   endSpatial: DeckArcFormData['end_spatial'],
   dimension?: string,
-  jsColumns?: string[],
+  widthMetricLabel?: string,
 ): ArcPoint[] {
   if (!startSpatial || !endSpatial || !records.length) {
     return [];
@@ -52,9 +50,7 @@ function processArcData(
   const startFeatures = processSpatialData(records, startSpatial);
   const endFeatures = processSpatialData(records, endSpatial);
   const excludeKeys = new Set(
-    ['__timestamp', dimension, ...(jsColumns || [])].filter(
-      (key): key is string => key != null,
-    ),
+    ['__timestamp', dimension].filter((key): key is string => key != null),
   );
 
   return records
@@ -72,12 +68,6 @@ function processArcData(
         extraProps: {},
       };
 
-      arcPoint = addJsColumnsToExtraProps(arcPoint, record, jsColumns);
-
-      if (dimension && record[dimension] != null) {
-        arcPoint.cat_color = String(record[dimension]);
-      }
-
       // eslint-disable-next-line no-underscore-dangle
       if (record.__timestamp != null) {
         // eslint-disable-next-line no-underscore-dangle
@@ -85,24 +75,71 @@ function processArcData(
       }
 
       arcPoint = addPropertiesToFeature(arcPoint, record, excludeKeys);
+
+      // Assigned after the property copy so a column named `cat_color` cannot
+      // overwrite the selected dimension's category.
+      if (dimension) {
+        arcPoint.cat_color =
+          record[dimension] != null
+            ? String(record[dimension])
+            : NULL_CATEGORY_KEY;
+      }
+      if (widthMetricLabel) {
+        const raw = record[widthMetricLabel];
+        // NULL metric values leave the arc at the minimum width. Always assign,
+        // so a source column named `width` copied above cannot stand in for it.
+        const width = raw == null || raw === '' ? NaN : Number(raw);
+        arcPoint.width = Number.isFinite(width) ? width : undefined;
+      }
       return arcPoint;
     })
     .filter((point): point is ArcPoint => point !== null);
 }
 
+/**
+ * Adds each arc's `widthRatio`: its width metric value scaled to 0..1 over the
+ * full result. Computing this here rather than in the layer keeps widths stable
+ * when legend categories are toggled off, since the layer only receives the
+ * visible arcs. Arcs with a NULL value get no ratio (drawn at the minimum
+ * width), and when every value is equal each arc gets 1 (the maximum width).
+ */
+export function addWidthRatios<T extends { width?: number }>(
+  points: T[],
+): (T & { widthRatio?: number })[] {
+  // A single pass instead of spreading into Math.min/max, which throws a
+  // RangeError once the result set exceeds the engine's argument limit.
+  let min = Infinity;
+  let max = -Infinity;
+  points.forEach(({ width }) => {
+    if (width === undefined) return;
+    if (width < min) min = width;
+    if (width > max) max = width;
+  });
+  const range = max - min;
+  return points.map(point => {
+    // Always assign, so a source column named `widthRatio` cannot stand in.
+    let widthRatio: number | undefined;
+    if (point.width !== undefined) {
+      widthRatio = range > 0 ? (point.width - min) / range : 1;
+    }
+    return { ...point, widthRatio };
+  });
+}
+
 export default function transformProps(chartProps: ChartProps) {
   const { rawFormData: formData } = chartProps;
-  const { start_spatial, end_spatial, dimension, js_columns } =
+  const { start_spatial, end_spatial, dimension, width_metric } =
     formData as DeckArcFormData;
 
   const records = getRecordsFromQuery(chartProps.queriesData);
-  const features = processArcData(
+  const arcs = processArcData(
     records,
     start_spatial,
     end_spatial,
     dimension,
-    js_columns,
+    width_metric ? getMetricLabel(width_metric) : undefined,
   );
+  const features = width_metric ? addWidthRatios(arcs) : arcs;
 
   return createBaseTransformResult(chartProps, features);
 }

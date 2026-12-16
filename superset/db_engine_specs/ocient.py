@@ -238,13 +238,16 @@ class OcientEngineSpec(BaseEngineSpec):
 
     metadata = {
         "description": "Ocient is a hyperscale data analytics database.",
+        "homepage_url": "https://www.ocient.com/",
         "categories": [
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.PROPRIETARY,
         ],
         "pypi_packages": ["sqlalchemy-ocient"],
         "connection_string": "ocient://{username}:{password}@{host}:{port}/{database}",
+        "default_port": 4050,
         "install_instructions": "pip install sqlalchemy-ocient",
+        "docs_url": "https://docs.ocient.com/",
     }
 
     custom_errors: dict[Pattern[str], tuple[str, SupersetErrorType, dict[str, Any]]] = {
@@ -308,6 +311,7 @@ class OcientEngineSpec(BaseEngineSpec):
         TimeGrain.DAY: "ROUND({col}, 'DAY')",
         TimeGrain.WEEK: "ROUND({col}, 'WEEK')",
         TimeGrain.MONTH: "ROUND({col}, 'MONTH')",
+        TimeGrain.QUARTER: "ROUND({col}, 'QUARTER')",
         TimeGrain.QUARTER_YEAR: "ROUND({col}, 'QUARTER')",
         TimeGrain.YEAR: "ROUND({col}, 'YEAR')",
     }
@@ -392,7 +396,13 @@ class OcientEngineSpec(BaseEngineSpec):
     def cancel_query(cls, cursor: Any, query: Query, cancel_query_id: str) -> bool:
         with OcientEngineSpec.query_id_mapping_lock:
             if query.id in OcientEngineSpec.query_id_mapping:
-                cursor.execute(f"CANCEL {OcientEngineSpec.query_id_mapping[query.id]}")
+                ocient_query_id = OcientEngineSpec.query_id_mapping[query.id]
+                # Validate query ID to prevent SQL injection (defense-in-depth)
+                # Ocient query IDs are alphanumeric with underscores and dashes
+                if not cls.validate_cancel_query_id(str(ocient_query_id), r"^[\w\-]+$"):
+                    return False
+
+                cursor.execute(f"CANCEL {ocient_query_id}")
                 # Query has been cancelled, so we can safely remove the cursor from
                 # the cache
                 del OcientEngineSpec.query_id_mapping[query.id]

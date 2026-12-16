@@ -16,72 +16,79 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { PureComponent } from 'react';
+import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { EditableTabs } from '@superset-ui/core/components/Tabs';
 import { connect } from 'react-redux';
 import type { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
 import { t } from '@apache-superset/core/translation';
 import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
-import { styled } from '@apache-superset/core/theme';
+import { logging } from '@apache-superset/core/utils';
+import { styled, css } from '@apache-superset/core/theme';
 import { Logger } from 'src/logger/LogUtils';
-import { EmptyState, Tooltip } from '@superset-ui/core/components';
+import { Dropdown, EmptyState, Tooltip } from '@superset-ui/core/components';
+import { MenuItemType } from '@superset-ui/core/components/Menu';
+import { ErrorBoundary } from 'src/components/ErrorBoundary';
 import { detectOS } from 'src/utils/common';
 import * as Actions from 'src/SqlLab/actions/sqlLab';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { SQLLAB_TAB_OVERFLOW_POPUP_CLASS } from 'src/SqlLab/SqlLabGlobalStyles';
+import { menus, commands } from 'src/core';
+import { ViewLocations } from 'src/core/viewLocations';
+import { useExtensionsReady } from 'src/extensions/useExtensionsReady';
 import SqlEditor from '../SqlEditor';
 import SqlEditorTabHeader from '../SqlEditorTabHeader';
 
 const DEFAULT_PROPS = {
-  queryEditors: [],
+  queryEditors: [] as QueryEditor[],
   offline: false,
-  saveQueryWarning: null,
-  scheduleQueryWarning: null,
+  saveQueryWarning: null as string | null,
+  scheduleQueryWarning: null as string | null,
 };
 
 const StyledEditableTabs = styled(EditableTabs)`
   height: 100%;
   display: flex;
   flex-direction: column;
-  & .ant-tabs-nav::before {
-    border-color: ${({ theme }) => theme.colorBorder} !important;
+  && .ant-tabs-nav::before {
+    border-color: ${({ theme }) => theme.colorBorder};
   }
-  & .ant-tabs-nav-add {
-    border-color: ${({ theme }) => theme.colorBorder} !important;
+  && .ant-tabs-nav-add {
+    border-color: ${({ theme }) => theme.colorBorder};
     height: 34px;
   }
-  & .ant-tabs-nav-list {
+  && .ant-tabs-nav-list {
     align-items: end;
     padding-top: 1px;
     column-gap: ${({ theme }) => theme.sizeUnit}px;
   }
-  & .ant-tabs-tab-active {
-    border-left-color: ${({ theme }) => theme.colorPrimaryActive} !important;
-    border-top-color: ${({ theme }) => theme.colorPrimaryActive} !important;
-    border-right-color: ${({ theme }) => theme.colorPrimaryActive} !important;
-    box-shadow: 0 0 2px ${({ theme }) => theme.colorPrimaryActive} !important;
+  && .ant-tabs-tab-active {
+    border-left-color: ${({ theme }) => theme.colorPrimaryActive};
+    border-top-color: ${({ theme }) => theme.colorPrimaryActive};
+    border-right-color: ${({ theme }) => theme.colorPrimaryActive};
+    box-shadow: 0 0 2px ${({ theme }) => theme.colorPrimaryActive};
     border-top: 2px;
   }
-  & .ant-tabs-tab {
-    border-radius: 2px 2px 0px 0px !important;
+  && .ant-tabs-tab {
+    border-radius: 2px 2px 0px 0px;
     padding: ${({ theme }) => theme.sizeUnit}px
-      ${({ theme }) => theme.sizeUnit * 2}px !important;
+      ${({ theme }) => theme.sizeUnit * 2}px;
     & + .ant-tabs-nav-add {
       margin-right: ${({ theme }) => theme.sizeUnit * 4}px;
     }
     &:not(.ant-tabs-tab-active) {
-      border-color: ${({ theme }) => theme.colorBorder} !important;
-      box-shadow: inset 0 0 1px ${({ theme }) => theme.colorBorder} !important;
+      border-color: ${({ theme }) => theme.colorBorder};
+      box-shadow: inset 0 0 1px ${({ theme }) => theme.colorBorder};
     }
   }
-  & .ant-tabs-nav-add {
-    border-radius: 2px 2px 0px 0px !important;
-    min-height: auto !important;
+  && .ant-tabs-nav-add {
+    border-radius: 2px 2px 0px 0px;
+    min-height: auto;
     align-self: flex-end;
   }
 `;
 
 const StyledTab = styled.span`
-  line-height: 24px;
+  line-height: 1.5;
 `;
 
 const TabTitle = styled.span`
@@ -89,168 +96,373 @@ const TabTitle = styled.span`
   text-transform: none;
 `;
 
-const AddTabIconWrapper = styled.span`
-  display: inline-flex;
-  vertical-align: middle;
-`;
-
 // Get the user's OS
 const userOS = detectOS();
 
-type TabbedSqlEditorsProps = ReturnType<typeof mergeProps>;
+const PlusIcon = (
+  <Icons.PlusOutlined
+    iconSize="l"
+    css={css`
+      vertical-align: middle;
+    `}
+    data-test="add-tab-icon"
+  />
+);
 
-class TabbedSqlEditors extends PureComponent<TabbedSqlEditorsProps> {
-  constructor(props: TabbedSqlEditorsProps) {
-    super(props);
-    this.removeQueryEditor = this.removeQueryEditor.bind(this);
-    this.handleSelect = this.handleSelect.bind(this);
-    this.handleEdit = this.handleEdit.bind(this);
-  }
+// Shown in place of PlusIcon while extensions are still loading — see the
+// extensionsReady guard in NewTabButton below.
+const LoadingIcon = (
+  <Icons.LoadingOutlined
+    iconSize="l"
+    css={css`
+      vertical-align: middle;
+    `}
+    data-test="add-tab-icon"
+  />
+);
 
-  componentDidMount() {
-    const qe = this.activeQueryEditor();
-    const latestQuery = this.props.queries[qe?.latestQueryId || ''];
-    if (
-      isFeatureEnabled(FeatureFlag.SqllabBackendPersistence) &&
-      latestQuery?.resultsKey
-    ) {
-      // when results are not stored in localStorage they need to be
-      // fetched from the results backend (if configured)
-      this.props.actions.fetchQueryResults(
-        latestQuery,
-        this.props.displayLimit,
-      );
+function NewTabButton({ onAddSqlEditor }: { onAddSqlEditor: () => void }) {
+  const [open, setOpen] = useState(false);
+  // Until this is true, menus.getMenu(sqllab.newTab) can't be trusted to
+  // reflect the final set of contributions — an extension that hasn't
+  // finished loading yet looks identical to "no extensions at all". Without
+  // this, clicking "+" during that window fell back to adding a plain SQL
+  // tab instead of waiting to show the real dropdown.
+  const extensionsReady = useExtensionsReady();
+
+  // Resolved at render time rather than module load so `t()` runs after the
+  // translator has been configured.
+  const newTabTooltip = !extensionsReady
+    ? t('Loading...')
+    : userOS === 'Windows'
+      ? t('New tab (Ctrl + q)')
+      : t('New tab (Ctrl + t)');
+
+  const dropdownItems = useMemo<MenuItemType[]>(() => {
+    if (!open) return [];
+    const primaryItems =
+      menus.getMenu(ViewLocations.sqllab.newTab)?.primary ?? [];
+    return [
+      {
+        key: 'sql-editor',
+        label: t('SQL Editor'),
+        icon: <Icons.TableOutlined iconSize="m" />,
+        onClick: () => {
+          setOpen(false);
+          onAddSqlEditor();
+        },
+      },
+      ...primaryItems.flatMap(item => {
+        const command = commands.getCommand(item.command);
+        if (!command) {
+          // An extension contributed this menu item but its command isn't
+          // registered (load is still pending or failed). Skip it so clicking
+          // can't throw "Command not found" and break the add-tab flow.
+          return [];
+        }
+        const Icon = command.icon
+          ? ((Icons as Record<string, typeof Icons.FileOutlined>)[
+              command.icon
+            ] ?? Icons.FileOutlined)
+          : Icons.FileOutlined;
+        return [
+          {
+            key: command.id,
+            label: command.title ?? item.command,
+            icon: <Icon iconSize="m" />,
+            onClick: () => {
+              setOpen(false);
+              commands.executeCommand(item.command).catch(error => {
+                logging.error(
+                  `Failed to execute command ${item.command}`,
+                  error,
+                );
+              });
+            },
+          } as MenuItemType,
+        ];
+      }),
+    ];
+  }, [open, onAddSqlEditor]);
+
+  const activate = useCallback(() => {
+    if (!extensionsReady) {
+      // Still loading — ignore the click rather than guessing. The button
+      // shows a spinner for this window (see the render below), so there's
+      // no dropdown to open and no way yet to tell whether falling back to
+      // a plain tab would be correct.
+      return;
     }
-  }
-
-  activeQueryEditor() {
-    if (this.props.tabHistory.length === 0) {
-      return this.props.queryEditors[0];
+    const primaryItems =
+      menus.getMenu(ViewLocations.sqllab.newTab)?.primary ?? [];
+    if (primaryItems.length === 0) {
+      onAddSqlEditor();
+    } else {
+      setOpen(prev => !prev);
     }
-    const qeid = this.props.tabHistory[this.props.tabHistory.length - 1];
-    return this.props.queryEditors.find(qe => qe.id === qeid) || null;
-  }
+  }, [extensionsReady, onAddSqlEditor]);
 
-  newQueryEditor() {
-    this.props.actions.addNewQueryEditor();
-  }
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
 
-  handleSelect(key: string) {
-    const qeid = this.props.tabHistory[this.props.tabHistory.length - 1];
-    if (key !== qeid) {
-      const queryEditor = this.props.queryEditors.find(qe => qe.id === key);
-      if (!queryEditor) {
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+    // `trigger={[]}` opts the Dropdown out of rc-trigger's own outside-click
+    // handling (it derives that from the trigger actions), so provide the
+    // equivalent here: a mousedown anywhere outside the "+" button and the
+    // menu, or an Escape keypress, closes the dropdown. Mousedowns on the
+    // button and on menu items are left to their click handlers.
+    const handleMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      const button = anchorRef.current?.closest('button') ?? anchorRef.current;
+      if (
+        target &&
+        (button?.contains(target) || popupRef.current?.contains(target))
+      ) {
         return;
       }
-      this.props.actions.setActiveQueryEditor(queryEditor);
-    }
-  }
-
-  handleEdit(key: string, action: string) {
-    if (action === 'remove') {
-      const qe = this.props.queryEditors.find(qe => qe.id === key);
-      if (qe) {
-        this.removeQueryEditor(qe);
+      setOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
       }
-    }
-    if (action === 'add') {
-      Logger.markTimeOrigin();
-      this.newQueryEditor();
-    }
-  }
+    };
+    window.addEventListener('mousedown', handleMouseDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('mousedown', handleMouseDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [open]);
 
-  removeQueryEditor(qe: QueryEditor) {
-    this.props.actions.removeQueryEditor(qe);
-  }
+  useEffect(() => {
+    // Antd's Tabs wraps addIcon in its own <button onClick={() => onEdit('add')}>,
+    // and that button is the element that actually receives focus and activation.
+    // Intercept on the button itself in the capture phase so the extension
+    // dropdown is reached before antd's default add-tab path runs. A native button
+    // synthesizes a click for both mouse and keyboard (Enter/Space) activation, so
+    // a single capture-phase click listener keeps keyboard and mouse behavior in
+    // sync — a handler on the inner span only fires when the span is the event
+    // target and is bypassed when the button is activated via the keyboard.
+    // In the empty state there is no antd add button around the anchor (the
+    // Tabs are not editable-card), so fall back to the anchor itself and stop
+    // the click before it bubbles to the tab's own plain-create handler.
+    const button = anchorRef.current?.closest('button') ?? anchorRef.current;
+    if (!button) {
+      return undefined;
+    }
+    const handleActivate = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      activate();
+    };
+    button.addEventListener('click', handleActivate, true);
+    return () => {
+      button.removeEventListener('click', handleActivate, true);
+    };
+  }, [activate]);
 
-  onTabClicked = () => {
+  return (
+    <Tooltip id="add-tab" placement="left" title={newTabTooltip}>
+      <Dropdown
+        open={open}
+        onOpenChange={setOpen}
+        menu={{ items: dropdownItems }}
+        trigger={[]}
+        popupRender={node => (
+          // The popup is DOM-portaled to document.body, but it's still a
+          // React-tree descendant of this button — and antd's Tabs wraps
+          // addIcon in its own <button onClick={() => onEdit('add')}>.
+          // React's synthetic events bubble along the React tree (piercing
+          // straight through the portal), so without this, clicking any
+          // item here also fires that ancestor button's onEdit('add'),
+          // creating an unwanted second plain tab alongside whatever was
+          // actually picked.
+          // Pure event-boundary wrapper: only stops the click from reaching
+          // antd's ancestor add-tab button, not itself interactive.
+          // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+          <div ref={popupRef} onClick={e => e.stopPropagation()}>
+            {node}
+          </div>
+        )}
+      >
+        <span ref={anchorRef}>{extensionsReady ? PlusIcon : LoadingIcon}</span>
+      </Dropdown>
+    </Tooltip>
+  );
+}
+
+type TabbedSqlEditorsProps = ReturnType<typeof mergeProps>;
+
+function TabbedSqlEditors({
+  actions,
+  queryEditors = DEFAULT_PROPS.queryEditors,
+  queries,
+  tabHistory,
+  displayLimit,
+  offline = DEFAULT_PROPS.offline,
+  defaultQueryLimit,
+  maxRow,
+  saveQueryWarning = DEFAULT_PROPS.saveQueryWarning,
+  scheduleQueryWarning = DEFAULT_PROPS.scheduleQueryWarning,
+}: TabbedSqlEditorsProps) {
+  const activeQueryEditor = useMemo(() => {
+    if (tabHistory.length === 0) {
+      return queryEditors[0];
+    }
+    const qeid = tabHistory[tabHistory.length - 1];
+    return queryEditors.find(qe => qe.id === qeid) || null;
+  }, [tabHistory, queryEditors]);
+
+  // Track the last persisted resultsKey we fetched, so the effect retries when
+  // the active query editor resolves after mount (or its latest query changes)
+  // but dedupes when the same resultsKey has already been fetched.
+  const fetchedResultsKeyRef = useRef<string | null>(null);
+
+  // Fetch query results for the active editor's latest query when its
+  // persisted resultsKey changes (equivalent to componentDidMount, but resilient
+  // to async hydration of activeQueryEditor).
+  useEffect(() => {
+    const latestQuery = queries[activeQueryEditor?.latestQueryId || ''];
+    const resultsKey = latestQuery?.resultsKey;
+    if (
+      isFeatureEnabled(FeatureFlag.SqllabBackendPersistence) &&
+      resultsKey &&
+      fetchedResultsKeyRef.current !== resultsKey
+    ) {
+      fetchedResultsKeyRef.current = resultsKey;
+      // when results are not stored in localStorage they need to be
+      // fetched from the results backend (if configured)
+      actions.fetchQueryResults(latestQuery, displayLimit);
+    }
+  }, [queries, activeQueryEditor, actions, displayLimit]);
+
+  const newQueryEditor = useCallback(() => {
+    // Mark the timing origin for add-tab performance telemetry. Centralized here
+    // so every add-tab entry point (the "+" button, its dropdown, and antd's
+    // onEdit) records it consistently.
     Logger.markTimeOrigin();
-    const noQueryEditors = this.props.queryEditors?.length === 0;
+    actions.addNewQueryEditor();
+  }, [actions]);
+
+  const removeQueryEditor = useCallback(
+    (qe: QueryEditor) => {
+      actions.removeQueryEditor(qe);
+    },
+    [actions],
+  );
+
+  const handleSelect = useCallback(
+    (key: string) => {
+      const qeid = tabHistory[tabHistory.length - 1];
+      if (key !== qeid) {
+        const queryEditor = queryEditors.find(qe => qe.id === key);
+        if (!queryEditor) {
+          return;
+        }
+        actions.setActiveQueryEditor(queryEditor);
+      }
+    },
+    [tabHistory, queryEditors, actions],
+  );
+
+  const handleEdit = useCallback(
+    (key: string, action: string) => {
+      if (action === 'remove') {
+        const qe = queryEditors.find(qe => qe.id === key);
+        if (qe) {
+          removeQueryEditor(qe);
+        }
+      }
+      if (action === 'add') {
+        newQueryEditor();
+      }
+    },
+    [queryEditors, removeQueryEditor, newQueryEditor],
+  );
+
+  const onTabClicked = useCallback(() => {
+    const noQueryEditors = queryEditors?.length === 0;
     if (noQueryEditors) {
-      this.newQueryEditor();
+      // newQueryEditor marks the timing origin itself.
+      newQueryEditor();
+    } else {
+      Logger.markTimeOrigin();
     }
+  }, [queryEditors, newQueryEditor]);
+
+  const editors = useMemo(
+    () =>
+      queryEditors?.map(qe => ({
+        key: qe.id,
+        label: <SqlEditorTabHeader queryEditor={qe} />,
+        children: (
+          <ErrorBoundary>
+            <SqlEditor
+              queryEditor={qe}
+              defaultQueryLimit={defaultQueryLimit}
+              maxRow={maxRow}
+              displayLimit={displayLimit}
+              saveQueryWarning={saveQueryWarning}
+              scheduleQueryWarning={scheduleQueryWarning}
+            />
+          </ErrorBoundary>
+        ),
+      })),
+    [
+      queryEditors,
+      defaultQueryLimit,
+      maxRow,
+      displayLimit,
+      saveQueryWarning,
+      scheduleQueryWarning,
+    ],
+  );
+
+  const emptyTab = (
+    <StyledTab>
+      <TabTitle>{t('Add a new tab')}</TabTitle>
+      {/* Reuses the toolbar's own add-tab control (dropdown when an
+          extension contributes to sqllab.newTab, plain create otherwise)
+          instead of a bare icon, so this empty-state entry point offers the
+          same choices as the "+" in the tab bar once tabs exist. */}
+      <NewTabButton onAddSqlEditor={newQueryEditor} />
+    </StyledTab>
+  );
+
+  const emptyTabState = {
+    key: '0',
+    label: emptyTab,
+    children: (
+      <EmptyState
+        image="empty_sql_chart.svg"
+        size="large"
+        description={t('Add a new tab to create SQL Query')}
+      />
+    ),
   };
 
-  render() {
-    const editors = this.props.queryEditors?.map(qe => ({
-      key: qe.id,
-      label: <SqlEditorTabHeader queryEditor={qe} />,
-      children: (
-        <SqlEditor
-          queryEditor={qe}
-          defaultQueryLimit={this.props.defaultQueryLimit}
-          maxRow={this.props.maxRow}
-          displayLimit={this.props.displayLimit}
-          saveQueryWarning={this.props.saveQueryWarning}
-          scheduleQueryWarning={this.props.scheduleQueryWarning}
-        />
-      ),
-    }));
+  const tabItems = queryEditors?.length > 0 ? editors : [emptyTabState];
 
-    const emptyTab = (
-      <StyledTab>
-        <TabTitle>{t('Add a new tab')}</TabTitle>
-        <Tooltip
-          id="add-tab"
-          placement="bottom"
-          title={
-            userOS === 'Windows'
-              ? t('New tab (Ctrl + q)')
-              : t('New tab (Ctrl + t)')
-          }
-        >
-          <AddTabIconWrapper>
-            <Icons.PlusCircleOutlined iconSize="s" data-test="add-tab-icon" />
-          </AddTabIconWrapper>
-        </Tooltip>
-      </StyledTab>
-    );
-
-    const emptyTabState = {
-      key: '0',
-      label: emptyTab,
-      children: (
-        <EmptyState
-          image="empty_sql_chart.svg"
-          size="large"
-          description={t('Add a new tab to create SQL Query')}
-        />
-      ),
-    };
-
-    const tabItems =
-      this.props.queryEditors?.length > 0 ? editors : [emptyTabState];
-
-    return (
-      <StyledEditableTabs
-        activeKey={this.props.tabHistory[this.props.tabHistory.length - 1]}
-        id="a11y-query-editor-tabs"
-        className="SqlEditorTabs"
-        data-test="sql-editor-tabs"
-        onChange={this.handleSelect}
-        hideAdd={this.props.offline}
-        onTabClick={this.onTabClicked}
-        onEdit={this.handleEdit}
-        type={this.props.queryEditors?.length === 0 ? 'card' : 'editable-card'}
-        addIcon={
-          <Tooltip
-            id="add-tab"
-            placement="left"
-            title={
-              userOS === 'Windows'
-                ? t('New tab (Ctrl + q)')
-                : t('New tab (Ctrl + t)')
-            }
-          >
-            <AddTabIconWrapper>
-              <Icons.PlusOutlined iconSize="l" data-test="add-tab-icon" />
-            </AddTabIconWrapper>
-          </Tooltip>
-        }
-        items={tabItems}
-      />
-    );
-  }
+  return (
+    <StyledEditableTabs
+      activeKey={tabHistory[tabHistory.length - 1]}
+      id="a11y-query-editor-tabs"
+      className="SqlEditorTabs"
+      data-test="sql-editor-tabs"
+      onChange={handleSelect}
+      hideAdd={offline}
+      onTabClick={onTabClicked}
+      onEdit={handleEdit}
+      popupClassName={SQLLAB_TAB_OVERFLOW_POPUP_CLASS}
+      type={queryEditors?.length === 0 ? 'card' : 'editable-card'}
+      addIcon={<NewTabButton onAddSqlEditor={newQueryEditor} />}
+      items={tabItems}
+    />
+  );
 }
 
 export function mapStateToProps({ sqlLab, common }: SqlLabRootState) {

@@ -16,6 +16,9 @@
 # under the License.
 from __future__ import annotations
 
+from collections.abc import Iterator
+from io import BytesIO
+from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -27,10 +30,17 @@ from superset.commands.dashboard.export_example import (
     _make_bytes_generator,
     _make_yaml_generator,
     export_chart,
+    export_dataset_data,
     export_dataset_yaml,
     ExportExampleCommand,
+    prune_excluded_references,
+    remap_position,
     sanitize_filename,
 )
+from superset.common.db_query_status import QueryStatus
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetSecurityException
+from superset.utils import json
 
 
 def test_sanitize_filename_basic():
@@ -321,3 +331,319 @@ def test_export_example_command_no_data():
         assert "dataset.yaml" in files
         assert "data.parquet" not in files
         assert "dashboard.yaml" in files
+
+
+def _make_data_export_dataset(rows: list[dict[str, Any]]) -> MagicMock:
+    """A dataset mock whose query() returns ``rows`` as a DataFrame."""
+    import pandas as pd
+
+    dataset = MagicMock()
+    dataset.table_name = "private_table"
+    dataset.database = MagicMock()  # truthy
+    dataset.columns = [
+        MagicMock(column_name=name, expression=None) for name in ("uid", "data")
+    ]
+    result = MagicMock()
+    result.status = QueryStatus.SUCCESS
+    result.df = pd.DataFrame(rows)
+    dataset.query.return_value = result
+    return dataset
+
+
+@pytest.fixture
+def patched_db() -> Iterator[MagicMock]:
+    """Patch ``superset.db`` so merge() returns the dataset unchanged."""
+    with patch("superset.db") as mock_db:
+        mock_db.session.merge.side_effect = lambda d: d
+        yield mock_db
+
+
+def test_export_dataset_data_skips_when_access_denied(patched_db: MagicMock) -> None:
+    """
+    A requester without access to the dataset must get no data file, and the
+    underlying rows must never be fetched (no fallback raw read).
+    """
+    dataset = _make_data_export_dataset([{"uid": 1, "data": "secret"}])
+    dataset.raise_for_access.side_effect = SupersetSecurityException(
+        SupersetError(
+            message="denied",
+            error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+
+    assert export_dataset_data(dataset) is None
+
+    dataset.raise_for_access.assert_called_once()
+    dataset.query.assert_not_called()
+
+
+def test_export_dataset_data_fetches_through_query_path(patched_db: MagicMock) -> None:
+    """
+    Rows are fetched through the dataset's own query builder (which applies the
+    per-row filters), and exactly those rows are what gets written to Parquet.
+    """
+    import pandas as pd
+
+    own_rows = [{"uid": 6, "data": "row-for-user-6"}]
+    dataset = _make_data_export_dataset(own_rows)
+
+    payload = export_dataset_data(dataset)
+
+    assert payload is not None
+    dataset.raise_for_access.assert_called_once()
+    dataset.query.assert_called_once()
+
+    # The fetch goes through query() with a column projection, not a raw read.
+    query_obj = dataset.query.call_args.args[0]
+    assert query_obj["columns"] == ["uid", "data"]
+    assert query_obj["is_timeseries"] is False
+    assert "row_limit" in query_obj
+
+    # Only the rows query() returned are exported.
+    exported = pd.read_parquet(BytesIO(payload))
+    assert exported.to_dict("records") == own_rows
+
+
+def test_export_dataset_data_applies_row_limit_at_query_level(
+    patched_db: MagicMock,
+) -> None:
+    """sample_rows is passed as a SQL-level row_limit, not applied post-fetch."""
+    dataset = _make_data_export_dataset([{"uid": 1, "data": "a"}])
+
+    export_dataset_data(dataset, sample_rows=5)
+
+    query_obj = dataset.query.call_args.args[0]
+    assert query_obj["row_limit"] == 5
+
+
+def test_export_dataset_data_skips_on_failed_query(patched_db: MagicMock) -> None:
+    """
+    The query path signals failure via status rather than raising, so a failed
+    query must yield no data file instead of an empty/partial Parquet.
+    """
+    dataset = _make_data_export_dataset([{"uid": 1, "data": "a"}])
+    dataset.query.return_value.status = QueryStatus.FAILED
+
+    assert export_dataset_data(dataset) is None
+
+
+def _make_definition_dataset(dataset_id: int, table_name: str) -> MagicMock:
+    """A dataset mock populated enough for export_dataset_yaml to serialize."""
+    dataset = MagicMock()
+    dataset.id = dataset_id
+    dataset.uuid = uuid4()
+    dataset.table_name = table_name
+    dataset.main_dttm_col = None
+    dataset.description = None
+    dataset.default_endpoint = None
+    dataset.offset = 0
+    dataset.cache_timeout = None
+    dataset.catalog = None
+    dataset.schema = None
+    dataset.sql = None
+    dataset.template_params = None
+    dataset.filter_select_enabled = True
+    dataset.fetch_values_predicate = None
+    dataset.extra = None
+    dataset.normalize_columns = False
+    dataset.always_filter_main_dttm = False
+    dataset.metrics = []
+    dataset.columns = []
+    dataset.database = MagicMock()
+    return dataset
+
+
+def _make_definition_chart(chart_id: int, name: str, dataset: MagicMock) -> MagicMock:
+    chart = MagicMock()
+    chart.id = chart_id
+    chart.uuid = uuid4()
+    chart.slice_name = name
+    chart.description = None
+    chart.certified_by = None
+    chart.certification_details = None
+    chart.viz_type = "table"
+    chart.params_dict = {}
+    chart.cache_timeout = None
+    chart.datasource = dataset
+    return chart
+
+
+def _make_definition_dashboard(charts: list[MagicMock]) -> MagicMock:
+    dashboard = MagicMock()
+    dashboard.id = 1
+    dashboard.uuid = uuid4()
+    dashboard.dashboard_title = "Test Dashboard"
+    dashboard.description = None
+    dashboard.css = None
+    dashboard.slug = "test-dashboard"
+    dashboard.certified_by = None
+    dashboard.certification_details = None
+    dashboard.published = True
+    dashboard.position = {}
+    dashboard.json_metadata = "{}"
+    dashboard.slices = charts
+    return dashboard
+
+
+def test_export_example_command_omits_definitions_without_access() -> None:
+    """
+    A member dataset the requester cannot access (raise_for_access raising) and
+    the chart backed by it must be left out of the exported definitions, while
+    an accessible dataset and its chart are still exported. This mirrors the
+    per-dataset access check #40976 applied to the exported sample data.
+    """
+    accessible_a = _make_definition_dataset(10, "accessible_a")
+    accessible_b = _make_definition_dataset(11, "accessible_b")
+    restricted_ds = _make_definition_dataset(12, "restricted_table")
+    restricted_ds.raise_for_access.side_effect = SupersetSecurityException(
+        SupersetError(
+            message="denied",
+            error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+
+    chart_a = _make_definition_chart(1, "Accessible Chart A", accessible_a)
+    chart_b = _make_definition_chart(2, "Accessible Chart B", accessible_b)
+    restricted_chart = _make_definition_chart(3, "Restricted Chart", restricted_ds)
+    dashboard = _make_definition_dashboard([chart_a, chart_b, restricted_chart])
+    dashboard.position = {
+        "ROOT_ID": {"id": "ROOT_ID", "type": "ROOT", "children": ["GRID_ID"]},
+        "GRID_ID": {"id": "GRID_ID", "type": "GRID", "children": ["ROW-1"]},
+        "ROW-1": {
+            "id": "ROW-1",
+            "type": "ROW",
+            "children": ["CHART-a", "CHART-r"],
+        },
+        "CHART-a": {
+            "id": "CHART-a",
+            "type": "CHART",
+            "children": [],
+            "meta": {"chartId": 1, "sliceName": "Accessible Chart A"},
+        },
+        "CHART-r": {
+            "id": "CHART-r",
+            "type": "CHART",
+            "children": [],
+            "meta": {"chartId": 3, "sliceName": "Restricted Chart"},
+        },
+    }
+    dashboard.json_metadata = json.dumps(
+        {
+            "native_filter_configuration": [
+                {
+                    "id": "NATIVE_FILTER-ok",
+                    "targets": [{"datasetId": 10, "column": {"name": "x"}}],
+                    "chartsInScope": [1, 2, 3],
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": [3]},
+                },
+                {
+                    "id": "NATIVE_FILTER-restricted",
+                    "targets": [{"datasetId": 12, "column": {"name": "y"}}],
+                    "chartsInScope": [1, 2, 3],
+                },
+            ],
+            "chart_configuration": {
+                "1": {"id": 1, "crossFilters": {"chartsInScope": [2, 3]}},
+                "3": {"id": 3, "crossFilters": {"chartsInScope": [1, 2]}},
+            },
+            "global_chart_configuration": {"chartsInScope": [1, 2, 3]},
+        }
+    )
+
+    with (
+        patch("superset.commands.dashboard.export_example.DashboardDAO") as mock_dao,
+        patch(
+            "superset.commands.dashboard.export_example.export_dataset_data"
+        ) as mock_export_data,
+    ):
+        mock_dao.find_by_id.return_value = dashboard
+        mock_export_data.return_value = b"parquet data"
+
+        command = ExportExampleCommand(dashboard_id=1, export_data=True)
+        files = dict(command.run())
+
+    # The accessible datasets and their charts are exported.
+    assert "datasets/accessible_a.yaml" in files
+    assert "datasets/accessible_b.yaml" in files
+    assert "charts/Accessible_Chart_A.yaml" in files
+    assert "charts/Accessible_Chart_B.yaml" in files
+    # The dataset the requester cannot access, and the chart backed by it, are
+    # omitted entirely from the bundle.
+    assert "datasets/restricted_table.yaml" not in files
+    assert "charts/Restricted_Chart.yaml" not in files
+    # No parquet data file is emitted for the omitted dataset either.
+    assert not any("restricted" in name for name in files)
+    # The dashboard definition is still exported, without references to the
+    # omitted chart or dataset.
+    dashboard_yaml = files["dashboard.yaml"]().decode()
+    assert "Restricted Chart" not in dashboard_yaml
+    exported = yaml.safe_load(dashboard_yaml)
+    assert "CHART-r" not in exported["position"]
+    assert exported["position"]["ROW-1"]["children"] == ["CHART-a"]
+    assert exported["position"]["CHART-a"]["meta"]["uuid"] == str(chart_a.uuid)
+    metadata = exported["metadata"]
+    native_filters = metadata["native_filter_configuration"]
+    assert [f["id"] for f in native_filters] == ["NATIVE_FILTER-ok"]
+    assert native_filters[0]["chartsInScope"] == [str(chart_a.uuid), str(chart_b.uuid)]
+    assert native_filters[0]["scope"]["excluded"] == []
+    assert list(metadata["chart_configuration"]) == [str(chart_a.uuid)]
+    assert metadata["chart_configuration"][str(chart_a.uuid)]["crossFilters"][
+        "chartsInScope"
+    ] == [str(chart_b.uuid)]
+    assert metadata["global_chart_configuration"]["chartsInScope"] == [
+        str(chart_a.uuid),
+        str(chart_b.uuid),
+    ]
+
+
+def test_export_example_command_exports_all_definitions_with_full_access() -> None:
+    """
+    When the requester can access every member dataset, every dataset and chart
+    definition is exported (behavior is unchanged for a fully entitled user).
+    """
+    ds_one = _make_definition_dataset(10, "table_one")
+    ds_two = _make_definition_dataset(11, "table_two")
+    # Both datasets grant access (MagicMock.raise_for_access returns normally).
+    chart_one = _make_definition_chart(1, "Chart One", ds_one)
+    chart_two = _make_definition_chart(2, "Chart Two", ds_two)
+    dashboard = _make_definition_dashboard([chart_one, chart_two])
+
+    with (
+        patch("superset.commands.dashboard.export_example.DashboardDAO") as mock_dao,
+        patch(
+            "superset.commands.dashboard.export_example.export_dataset_data"
+        ) as mock_export_data,
+    ):
+        mock_dao.find_by_id.return_value = dashboard
+        mock_export_data.return_value = b"parquet data"
+
+        command = ExportExampleCommand(dashboard_id=1, export_data=True)
+        files = dict(command.run())
+
+    assert "datasets/table_one.yaml" in files
+    assert "datasets/table_two.yaml" in files
+    assert "charts/Chart_One.yaml" in files
+    assert "charts/Chart_Two.yaml" in files
+
+
+def test_remap_position_tolerates_null_children() -> None:
+    position = {
+        "ROOT_ID": {"type": "ROOT", "children": None},
+        "CHART-a": {"type": "CHART", "meta": {"chartId": 1}},
+    }
+
+    result = remap_position(position, {1: "uuid-a"}, set())
+
+    assert result["ROOT_ID"]["children"] is None
+    assert result["CHART-a"]["meta"]["uuid"] == "uuid-a"
+
+
+def test_prune_excluded_references_accepts_null_native_filters() -> None:
+    """A null filter list is pruned to an empty list instead of failing."""
+    json_metadata: dict[str, Any] = {"native_filter_configuration": None}
+
+    prune_excluded_references(json_metadata, {1}, {7})
+
+    assert json_metadata["native_filter_configuration"] == []

@@ -47,6 +47,10 @@ export const URL_PARAMS = {
     name: 'show_filters',
     type: 'boolean',
   },
+  showDownload: {
+    name: 'show_download',
+    type: 'boolean',
+  },
   expandFilters: {
     name: 'expand_filters',
     type: 'boolean',
@@ -83,6 +87,10 @@ export const URL_PARAMS = {
     name: 'permalink_key',
     type: 'string',
   },
+  activeTabs: {
+    name: 'active_tabs',
+    type: 'string',
+  },
   vizType: {
     name: 'viz_type',
     type: 'string',
@@ -107,6 +115,10 @@ export const URL_PARAMS = {
     name: 'edit',
     type: 'boolean',
   },
+  versionHistory: {
+    name: 'version_history',
+    type: 'boolean',
+  },
 } as const;
 
 export const RESERVED_CHART_URL_PARAMS: string[] = [
@@ -115,13 +127,17 @@ export const RESERVED_CHART_URL_PARAMS: string[] = [
   URL_PARAMS.datasourceId.name,
   URL_PARAMS.datasourceType.name,
   URL_PARAMS.datasetId.name,
+  URL_PARAMS.permalinkKey.name,
+  URL_PARAMS.versionHistory.name,
 ];
 export const RESERVED_DASHBOARD_URL_PARAMS: string[] = [
   URL_PARAMS.nativeFilters.name,
   URL_PARAMS.nativeFiltersKey.name,
   URL_PARAMS.permalinkKey.name,
+  URL_PARAMS.activeTabs.name,
   URL_PARAMS.preselectFilters.name,
   URL_PARAMS.editMode.name,
+  URL_PARAMS.versionHistory.name,
 ];
 
 export const DEFAULT_COMMON_BOOTSTRAP_DATA: CommonBootstrapData = {
@@ -144,6 +160,7 @@ export const DEFAULT_COMMON_BOOTSTRAP_DATA: CommonBootstrapData = {
   },
   extra_categorical_color_schemes: [],
   extra_sequential_color_schemes: [],
+  extra_theme_tokens: [],
   theme: {
     default: {},
     dark: {},

@@ -16,7 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, within } from '@superset-ui/core/spec';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  within,
+} from '@superset-ui/core/spec';
+import { Constants } from '@superset-ui/core/components';
 import TimeTable from './TimeTable';
 
 const mockData = {
@@ -91,13 +99,28 @@ test('should render table headers', () => {
   );
 
   const visibleTimeSeriesHeaders = allTimeSeriesHeaders.filter(
-    el => !el.closest('.ant-table-measure-cell-content'),
+    el => !el.closest('.ant-table-measure-row'),
   );
 
   expect(visibleTimeSeriesHeaders.length).toBe(1);
   visibleTimeSeriesHeaders.forEach(header => {
     expect(header).toBeInTheDocument();
   });
+});
+
+test('column header keeps the same DOM node across re-renders', () => {
+  const { rerender } = render(<TimeTable {...defaultProps} />);
+
+  const getVisibleHeader = () =>
+    within(screen.getByRole('table'))
+      .getAllByText('Time series columns')
+      .find(el => !el.closest('.ant-table-measure-row'));
+
+  const headerBefore = getVisibleHeader();
+  rerender(<TimeTable {...defaultProps} />);
+  const headerAfter = getVisibleHeader();
+
+  expect(headerAfter).toBe(headerBefore);
 });
 test('should render table with data rows', () => {
   render(<TimeTable {...defaultProps} />);
@@ -176,13 +199,62 @@ test('should handle column type sparkline correctly', () => {
     'Time series columns',
   );
   const visibleTimeSeriesColumns = allTimeSeriesElements.filter(
-    el => !el.closest('.ant-table-measure-cell-content'),
+    el => !el.closest('.ant-table-measure-row'),
   );
 
   expect(visibleTimeSeriesColumns.length).toBeGreaterThan(0);
   visibleTimeSeriesColumns.forEach(el => {
     expect(el).toBeInTheDocument();
   });
+});
+
+test('should hide the table while the window is resizing and reveal it again after the debounce delay', () => {
+  jest.useFakeTimers();
+
+  const { container } = render(<TimeTable {...defaultProps} />);
+  const timeTable = container.querySelector('[data-test="time-table"]');
+
+  expect(timeTable).not.toHaveStyle('display: none');
+
+  act(() => {
+    fireEvent(window, new Event('resize'));
+  });
+  expect(timeTable).toHaveStyle('display: none');
+
+  act(() => {
+    jest.advanceTimersByTime(499);
+  });
+  expect(timeTable).toHaveStyle('display: none');
+
+  act(() => {
+    jest.advanceTimersByTime(1);
+  });
+  expect(timeTable).not.toHaveStyle('display: none');
+
+  jest.clearAllTimers();
+  jest.useRealTimers();
+});
+
+test('should clear the resize listener and pending timer on unmount', () => {
+  jest.useFakeTimers();
+  const removeEventListenerSpy = jest.spyOn(window, 'removeEventListener');
+
+  const { unmount } = render(<TimeTable {...defaultProps} />);
+
+  act(() => {
+    fireEvent(window, new Event('resize'));
+  });
+
+  unmount();
+
+  expect(removeEventListenerSpy).toHaveBeenCalledWith(
+    'resize',
+    expect.any(Function),
+  );
+
+  removeEventListenerSpy.mockRestore();
+  jest.clearAllTimers();
+  jest.useRealTimers();
 });
 
 test('should not render empty table due to missing column id property', () => {
@@ -196,4 +268,155 @@ test('should not render empty table due to missing column id property', () => {
   expect(screen.getAllByRole('columnheader')).toHaveLength(2);
   expect(dataRows).toHaveLength(1);
   expect(dataCells).toHaveLength(2);
+});
+
+const sortData = {
+  '2003-01-01 00:00:00': { alpha: 1, beta: 2, gamma: 3 },
+  '2004-01-01 00:00:00': { alpha: 5, beta: 30, gamma: -2 },
+};
+
+const sortRows = ['alpha', 'beta', 'gamma'].map(name => ({
+  label: name,
+  metric_name: name,
+}));
+
+const sortColumnConfigs = [
+  {
+    colType: 'time',
+    comparisonType: '',
+    d3format: '',
+    key: 'latest-key',
+    label: 'Latest',
+    timeLag: 0,
+  },
+  {
+    colType: 'spark',
+    key: 'spark-key',
+    label: 'Trend',
+    width: '',
+    height: '',
+  },
+];
+
+const getRowLabels = () =>
+  screen
+    .getAllByTestId('table-row')
+    .map(row => within(row).getAllByTestId('table-row-cell')[0].textContent);
+
+const clickHeader = async (label: string) => {
+  const header = screen
+    .getAllByTestId('sort-header')
+    .find(el => el.textContent?.includes(label));
+  await userEvent.click(header!);
+};
+
+test('sorts rows by the clicked time and sparkline column values', async () => {
+  render(
+    <TimeTable
+      {...defaultProps}
+      data={sortData}
+      rows={sortRows}
+      columnConfigs={sortColumnConfigs}
+    />,
+  );
+
+  expect(getRowLabels()).toEqual(['alpha', 'beta', 'gamma']);
+
+  await clickHeader('Latest');
+  expect(getRowLabels()).toEqual(['gamma', 'alpha', 'beta']);
+
+  await clickHeader('Latest');
+  expect(getRowLabels()).toEqual(['beta', 'alpha', 'gamma']);
+
+  await clickHeader('Trend');
+  expect(getRowLabels()).toEqual(['gamma', 'alpha', 'beta']);
+
+  await clickHeader('Trend');
+  expect(getRowLabels()).toEqual(['beta', 'alpha', 'gamma']);
+});
+
+test('shows null values as N/A instead of 0', () => {
+  render(
+    <TimeTable
+      {...defaultProps}
+      data={{
+        '2003-01-01 00:00:00': { alpha: 4, beta: 7 },
+        '2004-01-01 00:00:00': { alpha: null, beta: 0 },
+      }}
+      rows={[
+        { label: 'alpha', metric_name: 'alpha' },
+        { label: 'beta', metric_name: 'beta' },
+      ]}
+      columnConfigs={[
+        {
+          colType: 'time',
+          comparisonType: '',
+          d3format: '',
+          key: 'latest-key',
+          label: 'Latest',
+          timeLag: 0,
+        },
+        {
+          colType: 'time',
+          comparisonType: '',
+          d3format: '.2f',
+          key: 'latest-formatted-key',
+          label: 'Latest (formatted)',
+          timeLag: 0,
+        },
+      ]}
+    />,
+  );
+
+  const [alphaRow, betaRow] = screen.getAllByTestId('table-row');
+  const alphaCells = within(alphaRow).getAllByTestId('table-row-cell');
+  const betaCells = within(betaRow).getAllByTestId('table-row-cell');
+
+  expect(alphaCells[1]).toHaveTextContent(Constants.NULL_DISPLAY);
+  expect(alphaCells[2]).toHaveTextContent(Constants.NULL_DISPLAY);
+  // A real zero still renders as zero.
+  expect(betaCells[1]).toHaveTextContent(/^0$/);
+  expect(betaCells[2]).toHaveTextContent(/^0\.00$/);
+});
+
+const groupedProps = {
+  ...defaultProps,
+  rowType: 'column' as const,
+  rows: [{ label: 'low' }, { label: 'high' }],
+  columnConfigs: [
+    {
+      key: 'latest',
+      label: 'Latest',
+      colType: 'time',
+      comparisonType: 'value',
+      timeLag: 0,
+      d3format: '',
+      bounds: [null, null],
+    },
+  ],
+  data: {
+    '2004-01-01 00:00:00': { low: 1, high: 20 },
+    '2005-01-01 00:00:00': { low: 2, high: 30 },
+  },
+};
+
+const firstRowLabel = () =>
+  within(screen.getAllByRole('row')[1]).getByText(/low|high/).textContent;
+
+test('should sort grouped rows descending by default', () => {
+  render(<TimeTable {...groupedProps} />);
+  expect(firstRowLabel()).toBe('high');
+});
+
+test('should sort grouped rows ascending when orderDesc is false', () => {
+  render(<TimeTable {...groupedProps} orderDesc={false} />);
+  expect(firstRowLabel()).toBe('low');
+});
+
+test('should re-sort grouped rows when orderDesc changes without a remount', () => {
+  const { rerender } = render(<TimeTable {...groupedProps} />);
+  expect(firstRowLabel()).toBe('high');
+
+  rerender(<TimeTable {...groupedProps} orderDesc={false} />);
+  expect(firstRowLabel()).toBe('low');
 });

@@ -27,7 +27,8 @@ export enum DatasetActionType {
 }
 
 export interface DatasetObject {
-  db: DatabaseObject & { owners: [number] };
+  db: DatabaseObject & { editors?: number[] };
+  editors?: number[];
   catalog?: string | null;
   schema?: string | null;
   dataset_name: string;
@@ -37,7 +38,7 @@ export interface DatasetObject {
 
 export interface DatasetReducerPayloadType {
   name: string;
-  value?: string;
+  value?: string | null;
 }
 
 export type Schema = {

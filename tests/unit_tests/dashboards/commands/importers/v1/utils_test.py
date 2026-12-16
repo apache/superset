@@ -18,6 +18,10 @@
 
 from typing import Any
 
+import pytest
+
+from superset.utils import json
+
 
 def test_update_id_refs_immune_missing(  # pylint: disable=invalid-name
     app_context: None,
@@ -82,6 +86,153 @@ def test_update_id_refs_immune_missing(  # pylint: disable=invalid-name
     }
 
 
+def test_update_id_refs_timed_refresh_immune_slices_missing(  # pylint: disable=invalid-name
+    app_context: None,
+):
+    """
+    Test that missing timed refresh immune charts are ignored.
+
+    Nothing prunes ``timed_refresh_immune_slices`` when a chart leaves the
+    dashboard, and a chart in the layout is skipped at import when its dataset
+    is not in the bundle. Either way the list can name a chart that has no new
+    ID, and that entry should be dropped rather than failing the import.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {"timed_refresh_immune_slices": [101, 999]},
+    }
+    chart_ids = {"uuid1": 1}
+    dataset_info: dict[str, dict[str, Any]] = {}  # not used
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    assert fixed["metadata"]["timed_refresh_immune_slices"] == [1]
+
+
+def test_update_id_refs_expanded_slices_missing(  # pylint: disable=invalid-name
+    app_context: None,
+):
+    """
+    Test that missing expanded charts are ignored.
+
+    ``expanded_slices`` is keyed by chart ID as a string and is not pruned when
+    a chart leaves the dashboard, so it can name a chart that has no new ID.
+    That entry should be dropped rather than failing the import, and so should a
+    key that is not a chart ID at all.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {"expanded_slices": {"101": True, "999": False, "abc": True}},
+    }
+    chart_ids = {"uuid1": 1}
+    dataset_info: dict[str, dict[str, Any]] = {}  # not used
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    assert fixed["metadata"]["expanded_slices"] == {"1": True}
+
+
+def test_update_id_refs_remaps_string_typed_chart_ids(  # pylint: disable=invalid-name
+    app_context: None,
+):
+    """
+    Test that string-typed chart IDs are remapped rather than dropped.
+
+    Both fields are written by the frontend and by older exports, so a live
+    reference can arrive as a string. The exporter coerces these with ``int``,
+    and the import side has to do the same or the reference is lost.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "timed_refresh_immune_slices": ["101"],
+            "expanded_slices": {101: True},
+        },
+    }
+    chart_ids = {"uuid1": 1}
+    dataset_info: dict[str, dict[str, Any]] = {}  # not used
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    assert fixed["metadata"]["timed_refresh_immune_slices"] == [1]
+    assert fixed["metadata"]["expanded_slices"] == {"1": True}
+
+
+def test_update_id_refs_filter_scopes_and_default_filters_unresolvable(  # pylint: disable=invalid-name
+    app_context: None,
+):
+    """
+    Test that unresolvable keys in the string-keyed filter fields are dropped.
+
+    ``filter_scopes`` and ``default_filters`` are keyed by chart ID as a string,
+    and ``filter_scopes`` carries chart IDs in its ``immune`` lists. A key that
+    names no chart in the bundle was already dropped, but one that is not a
+    number at all failed the import, and a resolvable ``immune`` entry given as
+    a string was dropped instead of remapped.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+            "CHART2": {
+                "id": "CHART2",
+                "meta": {"chartId": 102, "uuid": "uuid2"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "filter_scopes": {
+                "101": {"region": {"scope": ["ROOT_ID"], "immune": ["102", 999]}},
+                "999": {"region": {"scope": ["ROOT_ID"], "immune": []}},
+                "abc": {"region": {"scope": ["ROOT_ID"], "immune": []}},
+            },
+            "default_filters": json.dumps(
+                {
+                    "101": {"region": ["East"]},
+                    "999": {"region": ["West"]},
+                    "abc": {"region": ["North"]},
+                }
+            ),
+        },
+    }
+    chart_ids = {"uuid1": 1, "uuid2": 2}
+    dataset_info: dict[str, dict[str, Any]] = {}  # not used
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    assert fixed["metadata"]["filter_scopes"] == {
+        "1": {"region": {"scope": ["ROOT_ID"], "immune": [2]}}
+    }
+    assert json.loads(fixed["metadata"]["default_filters"]) == {
+        "1": {"region": ["East"]}
+    }
+
+
 def test_update_native_filter_config_scope_excluded():
     from superset.commands.dashboard.importers.v1.utils import update_id_refs
 
@@ -121,6 +272,251 @@ def test_update_native_filter_config_scope_excluded():
         },
         "metadata": {"native_filter_configuration": [{"scope": {"excluded": [1, 2]}}]},
     }
+
+
+def test_update_native_filter_config_preserves_rootpath_and_remaps_excluded():
+    """
+    Regression guard for #19944: a native filter's ``scope`` has two parts that
+    must both survive an export/import roundtrip:
+
+    - ``rootPath`` controls *which* dashboard sections (tabs/rows) the filter
+      applies to. It uses position keys (``ROOT_ID``, ``TAB-xxx``), not chart
+      IDs, so ``update_id_refs`` must leave it untouched.
+    - ``excluded`` is a list of chart IDs the filter does NOT apply to within
+      its rootPath. Those IDs must be remapped to destination-env IDs.
+
+    The original bug report — "filters are automatically applied to all charts,
+    even if a different scoping was defined before the export" — describes a
+    rootPath silently being collapsed back to ``["ROOT_ID"]`` (i.e. "apply
+    everywhere"). This test pins the post-refactor contract: the import path
+    must not mutate or drop ``rootPath``.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+            "CHART2": {
+                "id": "CHART2",
+                "meta": {"chartId": 102, "uuid": "uuid2"},
+                "type": "CHART",
+            },
+            "CHART3": {
+                "id": "CHART3",
+                "meta": {"chartId": 103, "uuid": "uuid3"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "id": "NATIVE_FILTER-region",
+                    "name": "Region",
+                    "scope": {
+                        # Filter applies only to charts under TAB-revenue,
+                        # except chart 102 which is explicitly excluded.
+                        "rootPath": ["TAB-revenue"],
+                        "excluded": [102],
+                    },
+                },
+                {
+                    "id": "NATIVE_FILTER-product",
+                    "name": "Product",
+                    "scope": {
+                        # Different filter, different rootPath; must not be
+                        # cross-contaminated with the first filter's scope.
+                        "rootPath": ["TAB-inventory", "TAB-revenue"],
+                        "excluded": [101, 103],
+                    },
+                },
+            ],
+        },
+    }
+    chart_ids = {"uuid1": 1, "uuid2": 2, "uuid3": 3}
+    dataset_info: dict[str, dict[str, Any]] = {}
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    filters = fixed["metadata"]["native_filter_configuration"]
+
+    # rootPath uses position keys, not chart IDs — must pass through unchanged.
+    assert filters[0]["scope"]["rootPath"] == ["TAB-revenue"]
+    assert filters[1]["scope"]["rootPath"] == ["TAB-inventory", "TAB-revenue"]
+
+    # excluded uses chart IDs — must be remapped to destination-env IDs.
+    assert filters[0]["scope"]["excluded"] == [2]
+    assert filters[1]["scope"]["excluded"] == [1, 3]
+
+
+def test_update_native_filter_config_default_rootpath_preserved():
+    """
+    The "apply everywhere" default — ``rootPath: ["ROOT_ID"]`` — must also
+    survive untouched. A regression that special-cased this value (e.g. by
+    deleting it) would silently change "apply everywhere" into "apply nowhere"
+    on import, since downstream consumers treat a missing rootPath as empty
+    rather than as the default.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "id": "NATIVE_FILTER-global",
+                    "name": "Global",
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                }
+            ],
+        },
+    }
+    chart_ids = {"uuid1": 1}
+    dataset_info: dict[str, dict[str, Any]] = {}
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    scope = fixed["metadata"]["native_filter_configuration"][0]["scope"]
+
+    assert scope["rootPath"] == ["ROOT_ID"]
+    assert scope["excluded"] == []
+
+
+def test_update_id_refs_remaps_charts_in_scope():
+    """
+    Regression for #26338: ``chartsInScope`` on a native filter holds chart
+    IDs and must be remapped from source-env IDs to destination-env IDs
+    during import.
+
+    The export side already converts ``chartsInScope`` IDs to UUIDs (see
+    ``export_example.py:325``). The import side must symmetrically convert
+    them back to the destination environment's chart IDs. Without that
+    remap, the field carries stale source IDs into the imported dashboard
+    and breaks ``filtersInScope`` / ``filtersOutScope`` computation —
+    filters end up applied to the wrong charts (or none at all).
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+            "CHART2": {
+                "id": "CHART2",
+                "meta": {"chartId": 102, "uuid": "uuid2"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "id": "NATIVE_FILTER-region",
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                    # chartsInScope contains source-env chart IDs.
+                    "chartsInScope": [101, 102, 103],
+                }
+            ],
+        },
+    }
+    chart_ids = {"uuid1": 1, "uuid2": 2}
+    dataset_info: dict[str, dict[str, Any]] = {}
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    filter_config = fixed["metadata"]["native_filter_configuration"][0]
+
+    # Resolved IDs are remapped; unknown IDs (103) are dropped rather than
+    # left to silently bind to whatever chart owns that integer in the
+    # destination environment.
+    assert filter_config["chartsInScope"] == [1, 2]
+
+
+def test_update_id_refs_remaps_cross_filter_charts_in_scope():
+    """
+    Companion to test_update_id_refs_remaps_charts_in_scope. Cross-filter
+    config also stores ``chartsInScope`` (under ``crossFilters`` per chart)
+    and must be remapped on import for the same reason.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+            "CHART2": {
+                "id": "CHART2",
+                "meta": {"chartId": 102, "uuid": "uuid2"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "chart_configuration": {
+                "101": {
+                    "id": 101,
+                    "crossFilters": {
+                        "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                        "chartsInScope": [101, 102, 103],
+                    },
+                },
+            },
+        },
+    }
+    chart_ids = {"uuid1": 1, "uuid2": 2}
+    dataset_info: dict[str, dict[str, Any]] = {}
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    cross_filters = fixed["metadata"]["chart_configuration"]["1"]["crossFilters"]
+
+    assert cross_filters["chartsInScope"] == [1, 2]
+
+
+def test_update_id_refs_remaps_global_chart_configuration_charts_in_scope():
+    """
+    Per-chart and native-filter ``chartsInScope`` are remapped by their own
+    branches; ``global_chart_configuration.chartsInScope`` lives next to
+    ``global_chart_configuration.scope.excluded`` and needs the same treatment
+    so the global cross-filter scope cache doesn't keep stale source-env IDs.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+            "CHART2": {
+                "id": "CHART2",
+                "meta": {"chartId": 102, "uuid": "uuid2"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "global_chart_configuration": {
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                "chartsInScope": [101, 102, 103],
+            },
+        },
+    }
+    chart_ids = {"uuid1": 1, "uuid2": 2}
+    dataset_info: dict[str, dict[str, Any]] = {}
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+
+    assert fixed["metadata"]["global_chart_configuration"]["chartsInScope"] == [1, 2]
 
 
 def test_update_id_refs_cross_filter_chart_configuration_key_and_excluded_mapping():
@@ -321,6 +717,47 @@ def test_update_id_refs_fixes_display_control_dataset_references():
     assert customizations[1]["targets"] == []
 
 
+def test_update_id_refs_remaps_display_control_scope() -> None:
+    """
+    A display control's ``scope.excluded`` and ``chartsInScope`` hold chart IDs
+    and must be remapped to the destination environment's IDs, the same way a
+    native filter's are.
+
+    The destination reuses source ID 103 for an unrelated chart, so an ID left
+    as it was would exclude the wrong chart instead of none.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {
+            f"CHART{i}": {
+                "id": f"CHART{i}",
+                "meta": {"chartId": 100 + i, "uuid": f"uuid{i}"},
+                "type": "CHART",
+            }
+            for i in (1, 2, 3)
+        },
+        "metadata": {
+            "chart_customization_config": [
+                {
+                    "id": "CHART_CUSTOMIZATION-1",
+                    "type": "CHART_CUSTOMIZATION",
+                    # 999 is not in the bundle and cannot be resolved
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": [103, 999]},
+                    "chartsInScope": [101, 102, 999],
+                    "targets": [],
+                },
+            ],
+        },
+    }
+
+    fixed = update_id_refs(config, {"uuid1": 103, "uuid2": 104, "uuid3": 105}, {})
+
+    display_control = fixed["metadata"]["chart_customization_config"][0]
+    assert display_control["scope"] == {"rootPath": ["ROOT_ID"], "excluded": [105]}
+    assert display_control["chartsInScope"] == [103, 104]
+
+
 def test_update_id_refs_removes_stale_dataset_id_when_uuid_unresolvable():
     """
     When a target has both datasetId and datasetUuid but the UUID is absent
@@ -421,3 +858,279 @@ def test_update_id_refs_handles_missing_time_grains():
     filter_config = fixed["metadata"]["native_filter_configuration"][0]
     assert filter_config.get("filterType") == "filter_timegrain"
     assert "time_grains" not in filter_config
+
+
+def test_update_id_refs_cross_filter_uuid_keyed_config_remapped() -> None:
+    """
+    Test that UUID-keyed chart_configuration entries (from example exports) are
+    properly remapped to new integer IDs during import, including UUID values in
+    chartsInScope.
+
+    export_example.remap_chart_configuration produces chart_configuration keyed by
+    chart UUIDs with UUID values in crossFilters.chartsInScope.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+            "CHART2": {
+                "id": "CHART2",
+                "meta": {"chartId": 102, "uuid": "uuid2"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "chart_configuration": {
+                # UUID-keyed format from export_example
+                "uuid1": {
+                    "id": "uuid1",
+                    "crossFilters": {
+                        "chartsInScope": ["uuid2"],  # UUID reference
+                        "scope": {"excluded": []},
+                    },
+                },
+                "uuid2": {
+                    "id": "uuid2",
+                    "crossFilters": {
+                        "chartsInScope": ["uuid1"],  # UUID reference
+                        "scope": {"excluded": []},
+                    },
+                },
+            }
+        },
+    }
+
+    chart_ids = {"uuid1": 1, "uuid2": 2}
+    dataset_info: dict[str, dict[str, Any]] = {}
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+
+    chart_cfg = fixed["metadata"]["chart_configuration"]
+    # UUID keys should be remapped to new integer keys
+    assert "1" in chart_cfg
+    assert "2" in chart_cfg
+    assert "uuid1" not in chart_cfg
+    assert "uuid2" not in chart_cfg
+    # Inner id fields should be new integer IDs
+    assert chart_cfg["1"]["id"] == 1
+    assert chart_cfg["2"]["id"] == 2
+    # chartsInScope UUIDs should be remapped to new integer IDs
+    assert chart_cfg["1"]["crossFilters"]["chartsInScope"] == [2]
+    assert chart_cfg["2"]["crossFilters"]["chartsInScope"] == [1]
+
+
+def test_update_id_refs_cross_filter_uuid_keyed_unknown_preserved() -> None:
+    """
+    Test that UUID-keyed chart_configuration entries with no matching position
+    entry are preserved unchanged rather than silently dropped.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    unknown_uuid = "ffffffff-0000-0000-0000-000000000000"
+    config: dict[str, Any] = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "chart_configuration": {
+                "101": {"id": 101, "crossFilters": {"scope": {"excluded": []}}},
+                unknown_uuid: {"id": unknown_uuid, "crossFilters": {}},
+            }
+        },
+    }
+
+    chart_ids = {"uuid1": 1}
+    dataset_info: dict[str, dict[str, Any]] = {}
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+
+    chart_cfg = fixed["metadata"]["chart_configuration"]
+    # Integer-keyed entry should be remapped
+    assert "1" in chart_cfg
+    assert "101" not in chart_cfg
+    # Unknown UUID-keyed entry should be preserved unchanged
+    assert unknown_uuid in chart_cfg
+
+
+def test_update_id_refs_cross_filter_charts_in_scope() -> None:
+    """
+    Test that chartsInScope references in cross-filter configurations are updated.
+
+    This is a fix for issue #26338 - chartsInScope references in chart_configuration
+    and global_chart_configuration were not being updated during dashboard import.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+            "CHART2": {
+                "id": "CHART2",
+                "meta": {"chartId": 102, "uuid": "uuid2"},
+                "type": "CHART",
+            },
+            "CHART3": {
+                "id": "CHART3",
+                "meta": {"chartId": 103, "uuid": "uuid3"},
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "chart_configuration": {
+                "101": {
+                    "id": 101,
+                    "crossFilters": {
+                        "chartsInScope": [102, 103],
+                        "scope": {"excluded": [101]},
+                    },
+                },
+                "102": {
+                    "id": 102,
+                    "crossFilters": {
+                        "chartsInScope": [101, 103, 999],  # 999 should be dropped
+                        "scope": {"excluded": []},
+                    },
+                },
+            },
+            "global_chart_configuration": {
+                "chartsInScope": [101, 102, 103, 999],  # 999 should be dropped
+                "scope": {"excluded": [103]},
+            },
+        },
+    }
+
+    chart_ids = {"uuid1": 1, "uuid2": 2, "uuid3": 3}
+    dataset_info: dict[str, dict[str, Any]] = {}
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+
+    metadata = fixed["metadata"]
+
+    # Check chart_configuration chartsInScope is updated
+    assert metadata["chart_configuration"]["1"]["crossFilters"]["chartsInScope"] == [
+        2,
+        3,
+    ]
+    assert metadata["chart_configuration"]["2"]["crossFilters"]["chartsInScope"] == [
+        1,
+        3,
+    ]
+
+    # Check global_chart_configuration chartsInScope is updated
+    assert metadata["global_chart_configuration"]["chartsInScope"] == [1, 2, 3]
+    assert metadata["global_chart_configuration"]["scope"]["excluded"] == [3]
+
+
+def test_update_id_refs_native_filter_missing_dataset_uuid(caplog: Any) -> None:
+    """
+    When a native filter target's datasetUuid is absent from dataset_info,
+    update_id_refs removes datasetUuid and any stale datasetId and logs a
+    warning instead of raising KeyError.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {},
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "id": "NATIVE_FILTER-1",
+                    "targets": [{"datasetId": 99, "datasetUuid": "uuid-missing"}],
+                },
+                {
+                    "id": "NATIVE_FILTER-2",
+                    "targets": [{"datasetUuid": "uuid-missing-only"}],
+                },
+                {
+                    "id": "NATIVE_FILTER-3",
+                    "targets": [{"datasetUuid": "ds-uuid-1"}],
+                },
+            ],
+        },
+    }
+    dataset_info: dict[str, dict[str, Any]] = {
+        "ds-uuid-1": {"datasource_id": 42},
+    }
+
+    with caplog.at_level("WARNING"):
+        fixed = update_id_refs(config, {}, dataset_info)
+
+    filters = fixed["metadata"]["native_filter_configuration"]
+    assert filters[0]["targets"][0] == {}
+    assert filters[1]["targets"][0] == {}
+    assert filters[2]["targets"][0] == {"datasetId": 42}
+    assert "unknown dataset UUID uuid-missing" in caplog.text
+    assert "unknown dataset UUID uuid-missing-only" in caplog.text
+
+
+def test_update_id_refs_handles_null_native_filter_lists() -> None:
+    """
+    When native_filter_configuration or a filter's targets is explicitly null,
+    update_id_refs skips them without raising TypeError.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    fixed_null_list = update_id_refs(
+        {"position": {}, "metadata": {"native_filter_configuration": None}},
+        {},
+        {},
+    )
+    assert fixed_null_list["metadata"]["native_filter_configuration"] is None
+
+    fixed_null_targets = update_id_refs(
+        {
+            "position": {},
+            "metadata": {
+                "native_filter_configuration": [
+                    {"id": "NATIVE_FILTER-1", "targets": None}
+                ]
+            },
+        },
+        {},
+        {},
+    )
+    assert (
+        fixed_null_targets["metadata"]["native_filter_configuration"][0]["targets"]
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "native_filters",
+    [
+        pytest.param(None, id="null-filter-list"),
+        pytest.param([{"id": "NATIVE_FILTER-1", "targets": None}], id="null-targets"),
+    ],
+)
+def test_find_native_filter_datasets_accepts_null_native_filters(
+    native_filters: list[dict[str, Any]] | None,
+) -> None:
+    """
+    A bundle can carry a null filter list or null filter targets, and the
+    datasets of its display controls must still be found.
+    """
+    from superset.commands.dashboard.importers.v1.utils import (
+        find_native_filter_datasets,
+    )
+
+    metadata: dict[str, Any] = {
+        "native_filter_configuration": native_filters,
+        "chart_customization_config": [
+            {"targets": [{"datasetUuid": "uuid-display-1"}]},
+        ],
+    }
+
+    assert find_native_filter_datasets(metadata) == {"uuid-display-1"}

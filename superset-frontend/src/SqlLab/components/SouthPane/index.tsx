@@ -16,9 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { createRef, useCallback, useMemo } from 'react';
-import { shallowEqual, useDispatch, useSelector } from 'react-redux';
-import { nanoid } from 'nanoid';
+import { createRef, useCallback, useId, useMemo } from 'react';
+import { useSelector } from 'react-redux';
+import { shallowEqual } from 'src/utils/shallowEqual';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import Tabs from '@superset-ui/core/components/Tabs';
 import { t } from '@apache-superset/core/translation';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
@@ -28,9 +29,9 @@ import { removeTables, setActiveSouthPaneTab } from 'src/SqlLab/actions/sqlLab';
 import { Flex, Label } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { SqlLabRootState } from 'src/SqlLab/types';
-import { ViewLocations } from 'src/SqlLab/contributions';
+import { ViewLocations } from 'src/core/viewLocations';
 import PanelToolbar from 'src/components/PanelToolbar';
-import { views } from 'src/core';
+import { useViews } from 'src/core';
 import { resolveView } from 'src/core/views';
 import useQueryEditor from 'src/SqlLab/hooks/useQueryEditor';
 import useLogAction from 'src/logger/useLogAction';
@@ -64,7 +65,7 @@ const StyledPane = styled.div`
   width: 100%;
   height: 100%;
 
-  .ant-tabs .ant-tabs-content-holder {
+  .ant-tabs .ant-tabs-body-holder {
     overflow: visible;
   }
   .SouthPaneTabs {
@@ -79,7 +80,7 @@ const StyledPane = styled.div`
     margin: 0 ${({ theme }) => theme.sizeUnit * 4}px
       ${({ theme }) => theme.sizeUnit * 2}px;
   }
-  .ant-tabs-tabpane {
+  .ant-tabs-content {
     padding-top: ${({ theme }) => theme.sizeUnit * 3}px;
     .scrollable {
       overflow-y: auto;
@@ -105,8 +106,9 @@ const SouthPane = ({
   const { id, tabViewId } = useQueryEditor(queryEditorId, ['tabViewId']);
   const editorId = tabViewId ?? id;
   const theme = useTheme();
-  const dispatch = useDispatch();
-  const viewItems = views.getViews(ViewLocations.sqllab.panels) || [];
+  const tabsId = useId();
+  const dispatch = useAppDispatch();
+  const viewItems = useViews(ViewLocations.sqllab.panels) || [];
   const { offline, tables } = useSelector(
     ({ sqlLab: { offline, tables } }: SqlLabRootState) => ({
       offline,
@@ -248,7 +250,7 @@ const SouthPane = ({
         activeKey={pinnedTableKeys[activeSouthPaneTab] || activeSouthPaneTab}
         className="SouthPaneTabs"
         onChange={switchTab}
-        id={nanoid(11)}
+        id={tabsId}
         animated={false}
         onEdit={removeTable}
         hideAdd

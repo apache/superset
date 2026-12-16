@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  type ComponentProps,
   FunctionComponent,
   useState,
   useRef,
@@ -37,12 +38,13 @@ import {
   Loading,
   Modal,
   TableView,
+  type InputRef,
 } from '@superset-ui/core/components';
 import {
   ServerPagination,
   SortByType,
 } from '@superset-ui/core/components/TableView/types';
-import { FacePile } from 'src/components';
+import { SubjectPile } from 'src/features/subjects/SubjectPile';
 import { useListViewResource } from 'src/views/CRUD/hooks';
 import Dataset from 'src/types/Dataset';
 import { useDebouncedEffect } from 'src/explore/exploreUtils';
@@ -51,7 +53,6 @@ import {
   SORT_BY as DATASET_SORT_BY,
 } from 'src/features/datasets/constants';
 import withToasts from 'src/components/MessageToasts/withToasts';
-import { InputRef } from 'antd';
 import type { Datasource, ChangeDatasourceModalProps } from '../types';
 import { datasetLabelLower } from 'src/features/semanticLayers/label';
 
@@ -84,13 +85,30 @@ const ConfirmModalStyled = styled.div`
   }
 `;
 
-const StyledSpan = styled.span`
+const StyledSpan = styled.button`
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
   cursor: pointer;
   color: ${({ theme }) => theme.colorPrimaryText};
   &: hover {
     color: ${({ theme }) => theme.colorPrimaryTextActive};
   }
 `;
+
+function EditorsCell({
+  row: {
+    original: { editors = [] },
+  },
+}: {
+  row: {
+    original: { editors?: ComponentProps<typeof SubjectPile>['subjects'] };
+  };
+}) {
+  return <SubjectPile subjects={editors} />;
+}
 
 const ChangeDatasourceModal: FunctionComponent<ChangeDatasourceModalProps> = ({
   addDangerToast,
@@ -198,18 +216,28 @@ const ChangeDatasourceModal: FunctionComponent<ChangeDatasourceModalProps> = ({
     setConfirmChange(false);
   };
 
+  const renderNameCell = useCallback(
+    ({ row: { original } }: { row: { original: Dataset } }) => (
+      <StyledSpan
+        type="button"
+        data-test="datasource-link"
+        onClick={() =>
+          selectDatasource({
+            type: 'table',
+            uid: `${original.id}__table`,
+            ...original,
+          })
+        }
+      >
+        {original?.table_name}
+      </StyledSpan>
+    ),
+    [selectDatasource],
+  );
+
   const columns = [
     {
-      Cell: ({ row: { original } }: any) => (
-        <StyledSpan
-          role="button"
-          tabIndex={0}
-          data-test="datasource-link"
-          onClick={() => selectDatasource({ type: 'table', ...original })}
-        >
-          {original?.table_name}
-        </StyledSpan>
-      ),
+      Cell: renderNameCell,
       Header: t('Name'),
       accessor: 'table_name',
       id: 'table_name',
@@ -232,13 +260,9 @@ const ChangeDatasourceModal: FunctionComponent<ChangeDatasourceModalProps> = ({
       id: 'database.database_name',
     },
     {
-      Cell: ({
-        row: {
-          original: { owners = [] },
-        },
-      }: any) => <FacePile users={owners} />,
-      Header: t('Owners'),
-      id: 'owners',
+      Cell: EditorsCell,
+      Header: t('Editors'),
+      id: 'editors',
       disableSortBy: true,
     },
   ];

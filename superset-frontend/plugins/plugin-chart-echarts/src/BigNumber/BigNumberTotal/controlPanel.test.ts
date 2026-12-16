@@ -57,7 +57,7 @@ describe('BigNumber Total Control Panel Config', () => {
     expect(sections[0]!.controlSetRows[1]).toEqual(['adhoc_filters']);
 
     // Second section should contain a control named subtitle
-    const secondSectionRow = sections[1]!.controlSetRows[1];
+    const [, secondSectionRow] = sections[1]!.controlSetRows;
     expect(secondSectionRow[0]).toHaveProperty('name', 'subtitle');
 
     // Second section should include controls for time_format and conditional_formatting
@@ -72,6 +72,16 @@ describe('BigNumber Total Control Panel Config', () => {
       row.some((control: any) => control.name === 'conditional_formatting'),
     );
     expect(conditionalFormattingRow).toBeTruthy();
+
+    // Check header_alignment control exists in one of the rows
+    const headerAlignmentRow = thirdSection.find(row =>
+      row.some((control: any) => control.name === 'header_alignment'),
+    );
+    expect(headerAlignmentRow).toBeTruthy();
+    expect(headerAlignmentRow![0]).toMatchObject({
+      name: 'header_alignment',
+      config: expect.objectContaining({ default: 'left' }),
+    });
   });
 
   test('should have y_axis_format override with correct label', () => {

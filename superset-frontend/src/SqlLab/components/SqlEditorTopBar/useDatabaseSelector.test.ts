@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import { renderHook, act } from '@testing-library/react';
 import { createWrapper } from 'spec/helpers/testing-library';
@@ -26,7 +26,7 @@ import * as localStorageHelpers from 'src/utils/localStorageHelpers';
 import useDatabaseSelector from './useDatabaseSelector';
 
 const middlewares = [thunk];
-const mockStore = configureStore(middlewares);
+const mockStore = createMockStore(middlewares);
 
 const mockDatabase = {
   id: 1,
@@ -177,6 +177,30 @@ test('dispatches queryEditorSetSchema action on onSchemaChange', () => {
   );
 });
 
+test('dispatches empty string schema when onSchemaChange receives undefined', () => {
+  const store = mockStore(createInitialState());
+  const { result } = renderHook(
+    () => useDatabaseSelector(defaultQueryEditor.id),
+    {
+      wrapper: createWrapper({
+        useRedux: true,
+        store,
+      }),
+    },
+  );
+
+  act(() => {
+    result.current.onSchemaChange(undefined);
+  });
+
+  expect(store.getActions()).toContainEqual(
+    expect.objectContaining({
+      type: 'QUERY_EDITOR_SET_SCHEMA',
+      schema: '',
+    }),
+  );
+});
+
 test('dispatches setDatabases action on getDbList', () => {
   const store = mockStore(createInitialState());
   const { result } = renderHook(
@@ -244,11 +268,9 @@ test('reads database from localStorage when URL has db param', () => {
 
   jest.spyOn(localStorageHelpers, 'getItem').mockReturnValue(localStorageDb);
 
-  const originalLocation = window.location;
-  Object.defineProperty(window, 'location', {
-    value: { search: '?db=true' },
-    writable: true,
-  });
+  const locationSpy = jest
+    .spyOn(window, 'location', 'get')
+    .mockReturnValue({ ...window.location, search: '?db=true' } as Location);
 
   const store = mockStore(createInitialState());
   const { result, rerender } = renderHook(
@@ -269,10 +291,7 @@ test('reads database from localStorage when URL has db param', () => {
     null,
   );
 
-  Object.defineProperty(window, 'location', {
-    value: originalLocation,
-    writable: true,
-  });
+  locationSpy.mockRestore();
 });
 
 test('returns null db when dbId does not exist in databases', () => {

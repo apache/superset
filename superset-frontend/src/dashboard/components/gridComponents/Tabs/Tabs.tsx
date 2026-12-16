@@ -20,6 +20,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   memo,
   ReactElement,
@@ -98,8 +99,6 @@ interface ShowDropIndicatorsResult {
 
 interface CloseIconWithDropIndicatorProps {
   showDropIndicators: ShowDropIndicatorsResult;
-  role?: string;
-  tabIndex?: number;
 }
 
 const CloseIconWithDropIndicator = (
@@ -124,6 +123,8 @@ const Tabs = (props: TabsProps): ReactElement => {
   const activeTabs = useSelector(
     (state: RootState) => state.dashboardState.activeTabs,
   );
+  const activeTabsRef = useRef(activeTabs);
+  activeTabsRef.current = activeTabs;
   const directPathToChild = useSelector(
     (state: RootState) => state.dashboardState.directPathToChild,
   );
@@ -132,20 +133,16 @@ const Tabs = (props: TabsProps): ReactElement => {
   );
 
   const { tabIndex: initTabIndex, activeKey: initActiveKey } = useMemo(() => {
-    let tabIndex = Math.max(
-      0,
-      findTabIndexByComponentId({
-        currentComponent: props.component,
-        directPathToChild,
-      }),
-    );
-    if (tabIndex === 0 && activeTabs?.length) {
-      props.component.children.forEach((tabId, index) => {
-        if (tabIndex === 0 && activeTabs?.includes(tabId)) {
-          tabIndex = index;
-        }
-      });
+    let tabIndex = findTabIndexByComponentId({
+      currentComponent: props.component,
+      directPathToChild,
+    });
+    if (tabIndex === -1) {
+      tabIndex = props.component.children.findIndex(tabId =>
+        activeTabs?.includes(tabId),
+      );
     }
+    tabIndex = Math.max(0, tabIndex);
     const { children: tabIds } = props.component;
     const activeKey = tabIds[tabIndex];
 
@@ -155,7 +152,7 @@ const Tabs = (props: TabsProps): ReactElement => {
     };
   }, [activeTabs, props.component, directPathToChild]);
 
-  const [activeKey, setActiveKey] = useState<string>(initActiveKey);
+  const [activeKey, setActiveKey] = useState<string | undefined>(initActiveKey);
   const [selectedTabIndex, setSelectedTabIndex] =
     useState<number>(initTabIndex);
   const [dropPosition, setDropPosition] = useState<string | null>(null);
@@ -168,10 +165,40 @@ const Tabs = (props: TabsProps): ReactElement => {
   const prevTabIds = usePrevious(props.component.children);
 
   useEffect(() => {
+    // Resolve missing or deleted active keys when children become available
+    // so a tab added to an empty container is selected and registered.
+    const tabId = props.component.children[selectedTabIndex];
+    if (
+      tabId &&
+      (!activeKey || !props.component.children.includes(activeKey))
+    ) {
+      setActiveKey(tabId);
+    }
+  }, [activeKey, props.component.children, selectedTabIndex]);
+
+  useEffect(() => {
+    // A TABS component with no children resolves no tab id, so there is
+    // nothing to activate. Dispatching the unresolved id would register an
+    // `undefined` entry in dashboardState.activeTabs, which JSON.stringify
+    // coerces to `null` when the dashboard state is posted to the permalink
+    // endpoint.
+    if (!activeKey) {
+      return;
+    }
     if (prevActiveKey) {
       props.setActiveTab(activeKey, prevActiveKey);
     } else {
-      props.setActiveTab(activeKey);
+      // A deep link can select a tab other than the one seeded into
+      // `activeTabs` (e.g. from `active_tabs`); replace those siblings so only
+      // one tab per TABS component stays active.
+      const seededSiblings = props.component.children.filter(
+        tabId => tabId !== activeKey && activeTabsRef.current?.includes(tabId),
+      );
+      if (seededSiblings.length) {
+        seededSiblings.forEach(tabId => props.setActiveTab(activeKey, tabId));
+      } else {
+        props.setActiveTab(activeKey);
+      }
     }
   }, [props.setActiveTab, prevActiveKey, activeKey]);
 
@@ -481,9 +508,9 @@ const Tabs = (props: TabsProps): ReactElement => {
           </>
         ),
         closeIcon: (
+          // rc-tabs already wraps closeIcon content in its own
+          // <button role="tab" aria-label="remove">.
           <CloseIconWithDropIndicator
-            role="button"
-            tabIndex={tabIndex}
             showDropIndicators={showDropIndicators(tabIndex)}
           />
         ),
@@ -582,7 +609,7 @@ const Tabs = (props: TabsProps): ReactElement => {
           show={!!tabToDelete}
           onHide={handleCancelTabDelete}
           onHandledPrimaryAction={handleConfirmTabDelete}
-          primaryButtonName={t('DELETE')}
+          primaryButtonName={t('Delete')}
           primaryButtonStyle="danger"
           title={t('Delete dashboard tab?')}
           centered

@@ -17,7 +17,16 @@
  * under the License.
  */
 
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  type MouseEventHandler,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { t } from '@apache-superset/core/translation';
 import {
   BinaryQueryObjectFilterClause,
@@ -32,6 +41,7 @@ import {
 import { Alert } from '@apache-superset/core/components';
 import { css, useTheme } from '@apache-superset/core/theme';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { Link } from 'react-router-dom';
 import {
   Button,
@@ -54,13 +64,14 @@ import {
   LOG_ACTIONS_FURTHER_DRILL_BY,
 } from 'src/logger/LogUtils';
 import { findPermission } from 'src/utils/findPermission';
-import { getQuerySettings, exportChart } from 'src/explore/exploreUtils';
+import { exportChart } from 'src/explore/exploreUtils';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
+import { useAsyncModeOverride } from 'src/utils/asyncMode';
 import { Dataset, DrillByType } from '../types';
 import DrillByChart from './DrillByChart';
 import { ContextMenuItem } from '../ChartContextMenu/ChartContextMenu';
 import { useContextMenu } from '../ChartContextMenu/useContextMenu';
-import { getChartDataRequest, handleChartDataResponse } from '../chartAction';
+import { requestChartDataResolved } from '../chartAction';
 import { useDisplayModeToggle } from './useDisplayModeToggle';
 import { useResultsTableView } from './useResultsTableView';
 
@@ -75,7 +86,7 @@ interface DrillByBreadcrumb {
 }
 
 const ModalFooter = ({ formData, closeModal }: ModalFooterProps) => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const { addDangerToast } = useToasts();
   const theme = useTheme();
   const [url, setUrl] = useState('');
@@ -166,6 +177,42 @@ export interface DrillByModalProps {
 
 type DrillByConfigs = (ContextMenuFilters['drillBy'] & { column?: Column })[];
 
+interface DrillByBreadcrumbItem {
+  title?: ReactNode;
+  onClick?: MouseEventHandler<HTMLButtonElement>;
+}
+
+function renderDrillByBreadcrumbItem(
+  route: DrillByBreadcrumbItem,
+  _: unknown,
+  routes: DrillByBreadcrumbItem[],
+  paths: string[],
+) {
+  const isLastElement = routes.indexOf(route) === routes.length - 1;
+  return isLastElement ? (
+    <span data-test="drill-by-breadcrumb-item">
+      {route.title}
+      {paths}
+    </span>
+  ) : (
+    <button
+      type="button"
+      data-test="drill-by-breadcrumb-item"
+      onClick={route.onClick}
+      css={css`
+        appearance: none;
+        border: none;
+        background: none;
+        padding: 0;
+        font: inherit;
+        cursor: pointer;
+      `}
+    >
+      {route.title}
+    </button>
+  );
+}
+
 export default function DrillByModal({
   column,
   dataset,
@@ -174,10 +221,12 @@ export default function DrillByModal({
   onHideModal,
   canDownload,
 }: DrillByModalProps) {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const theme = useTheme();
   const { addDangerToast } = useToasts();
   const [isChartDataLoading, setIsChartDataLoading] = useState(true);
+  // Drill-by queries honor the same async policy as the dashboard's charts.
+  const asyncModeOverride = useAsyncModeOverride();
 
   const [drillByConfigs, setDrillByConfigs] = useState<DrillByConfigs>([
     { ...drillByConfig, column },
@@ -398,26 +447,40 @@ export default function DrillByModal({
     [handleDownload],
   );
 
+  const chartDataController = useRef<AbortController>();
   const handleReload = useCallback(() => {
+    chartDataController.current?.abort();
     setChartDataResult(undefined);
     setIsChartDataLoading(true);
-    const [useLegacyApi] = getQuerySettings(drilledFormData);
-    getChartDataRequest({
-      formData: drilledFormData,
-    })
-      .then(({ response, json }) =>
-        handleChartDataResponse(response, json, useLegacyApi),
-      )
+
+    const controller = new AbortController();
+    chartDataController.current = controller;
+    requestChartDataResolved(
+      {
+        formData: drilledFormData,
+        requestParams: {
+          async_mode_override: asyncModeOverride,
+          signal: controller.signal,
+        },
+      },
+      controller.signal,
+    )
       .then(queriesResponse => {
-        setChartDataResult(queriesResponse);
+        if (!controller.signal.aborted) {
+          setChartDataResult(queriesResponse);
+        }
       })
       .catch(() => {
-        addDangerToast(t('Failed to load chart data.'));
+        if (!controller.signal.aborted) {
+          addDangerToast(t('Failed to load chart data.'));
+        }
       })
       .finally(() => {
-        setIsChartDataLoading(false);
+        if (!controller.signal.aborted) {
+          setIsChartDataLoading(false);
+        }
       });
-  }, [addDangerToast, drilledFormData]);
+  }, [addDangerToast, asyncModeOverride, drilledFormData]);
 
   const resultsTable = useResultsTableView(
     chartDataResult,
@@ -426,6 +489,7 @@ export default function DrillByModal({
     handleDownloadCSV,
     handleDownloadXLSX,
     handleReload,
+    dataset.verbose_map,
   );
 
   useEffect(() => {
@@ -490,27 +554,11 @@ export default function DrillByModal({
   });
 
   useEffect(() => {
-    if (drilledFormData) {
-      const [useLegacyApi] = getQuerySettings(drilledFormData);
-      setIsChartDataLoading(true);
-      setChartDataResult(undefined);
-      getChartDataRequest({
-        formData: drilledFormData,
-      })
-        .then(({ response, json }) =>
-          handleChartDataResponse(response, json, useLegacyApi),
-        )
-        .then(queriesResponse => {
-          setChartDataResult(queriesResponse);
-        })
-        .catch(() => {
-          addDangerToast(t('Failed to load chart data.'));
-        })
-        .finally(() => {
-          setIsChartDataLoading(false);
-        });
-    }
-  }, [addDangerToast, drilledFormData]);
+    handleReload();
+    return () => {
+      chartDataController.current?.abort();
+    };
+  }, [handleReload]);
   const { metadataBar } = useDatasetMetadataBar({ dataset });
 
   return (
@@ -552,27 +600,7 @@ export default function DrillByModal({
             margin-bottom: ${theme.sizeUnit * 2}px;
           `}
           items={breadcrumbItems}
-          itemRender={(route, _, routes, paths) => {
-            const isLastElement = routes.indexOf(route) === routes.length - 1;
-            return isLastElement ? (
-              <span data-test="drill-by-breadcrumb-item">
-                {route.title}
-                {paths}
-              </span>
-            ) : (
-              <span
-                data-test="drill-by-breadcrumb-item"
-                role="button"
-                tabIndex={0}
-                onClick={route.onClick}
-                css={css`
-                  cursor: pointer;
-                `}
-              >
-                {route.title}
-              </span>
-            );
-          }}
+          itemRender={renderDrillByBreadcrumbItem}
         />
         {displayModeToggle}
         {isChartDataLoading && <Loading />}

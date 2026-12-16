@@ -16,7 +16,6 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-
 import { useCallback, useState, FormEvent } from 'react';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import { Radio, RadioChangeEvent } from '@superset-ui/core/components/Radio';
@@ -34,7 +33,6 @@ import { t } from '@apache-superset/core/translation';
 import {
   SupersetClient,
   JsonResponse,
-  JsonObject,
   QueryResponse,
   QueryFormData,
   VizType,
@@ -44,22 +42,27 @@ import {
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { extendedDayjs as dayjs } from '@superset-ui/core/utils/dates';
-import { useSelector, useDispatch } from 'react-redux';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
+import { useAppSelector } from 'src/SqlLab/hooks/useAppSelector';
 import rison from 'rison';
 import { createDatasource } from 'src/SqlLab/actions/sqlLab';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
-import { UserWithPermissionsAndRoles as User } from 'src/types/bootstrapTypes';
 import {
   DatasetRadioState,
   EXPLORE_CHART_DEFAULT,
-  DatasetOwner,
-  SqlLabRootState,
+  type DatasetOptionAutocomplete,
 } from 'src/SqlLab/types';
 import { mountExploreUrl } from 'src/explore/exploreUtils';
 import { postFormData } from 'src/explore/exploreUtils/formData';
 import { URL_PARAMS } from 'src/constants';
-import { isEmpty } from 'lodash';
+import { isEmpty } from 'lodash-es';
 import { clearDatasetCache } from 'src/utils/cachedSupersetGet';
+import type Subject from 'src/types/Subject';
+import { openInNewTab, redirect } from 'src/utils/navigationUtils';
+import { mapSubjectValuesToIds } from 'src/features/subjects/SubjectPicker';
+
+// Derived so it can't drift from what `getClientErrorObject` accepts.
+type SaveErrorSource = Parameters<typeof getClientErrorObject>[0];
 
 interface QueryDatabase {
   id?: number;
@@ -154,9 +157,13 @@ type UpdateDatasetPayload = {
   datasetId: number;
   sql: string;
   columns: Array<Record<string, any>>;
-  owners: number[];
+  editors: number[];
   overrideColumns: boolean;
   templateParams?: string;
+};
+
+type DatasetOverwriteOption = DatasetOptionAutocomplete & {
+  label: string;
 };
 
 const updateDataset = async ({
@@ -164,7 +171,7 @@ const updateDataset = async ({
   datasetId,
   sql,
   columns,
-  owners,
+  editors,
   overrideColumns,
   templateParams,
 }: UpdateDatasetPayload) => {
@@ -173,7 +180,7 @@ const updateDataset = async ({
   const body = JSON.stringify({
     sql,
     columns,
-    owners,
+    editors,
     database_id: dbId,
     ...(templateParams !== undefined && { template_params: templateParams }),
   });
@@ -190,6 +197,39 @@ const updateDataset = async ({
 };
 
 const UNTITLED = t('Untitled Dataset');
+
+/**
+ * Datasets are unique by database, catalog, schema and table name, so a label
+ * built from anything less can be ambiguous — e.g. `examples.public.sales`.
+ */
+const qualifiedLabel = (dataset: {
+  database?: { database_name?: string };
+  catalog?: string | null;
+  schema?: string | null;
+  table_name: string;
+}) =>
+  [
+    dataset.database?.database_name || undefined,
+    dataset.catalog || undefined,
+    // Keep the schema slot even when empty, or a catalog-only dataset
+    // (`db.reporting..sales`) would read like a schema-only one.
+    dataset.schema || '',
+    dataset.table_name,
+  ]
+    .filter(part => part !== undefined)
+    .join('.');
+
+/**
+ * Break a search typed against those labels into its parts. The trailing part
+ * is the table name, unless the user has just typed a separator.
+ */
+const parseQualifiedSearch = (input: string) => {
+  const parts = input.split('.').filter(Boolean);
+  return {
+    parts,
+    tableSearch: input.endsWith('.') ? '' : (parts[parts.length - 1] ?? ''),
+  };
+};
 
 // The filters param is only used to test jinja templates.
 // Remove the special filters entry from the templateParams
@@ -221,7 +261,7 @@ export const SaveDatasetModal = ({
   openWindow = true,
   formData = {},
 }: SaveDatasetModalProps) => {
-  const defaultVizType = useSelector<SqlLabRootState, string>(
+  const defaultVizType = useAppSelector(
     state => state.common?.conf?.DEFAULT_VIZ_TYPE || VizType.Table,
   );
 
@@ -233,23 +273,24 @@ export const SaveDatasetModal = ({
   );
   const [shouldOverwriteDataset, setShouldOverwriteDataset] = useState(false);
   const [datasetToOverwrite, setDatasetToOverwrite] = useState<
-    Record<string, any>
+    Partial<DatasetOverwriteOption>
   >({});
   const [selectedDatasetToOverwrite, setSelectedDatasetToOverwrite] = useState<
     SelectValue | undefined
   >(undefined);
   const [loading, setLoading] = useState<boolean>(false);
 
-  const user = useSelector<SqlLabRootState, User>(state => state.user);
-  const dispatch = useDispatch<(dispatch: any) => Promise<JsonObject>>();
+  const dispatch = useAppDispatch();
   const [includeTemplateParameters, setIncludeTemplateParameters] =
     useState(false);
 
   const createWindow = (url: string) => {
+    // `url` is from `mountExploreUrl(..., includeAppRoot=true)`; the
+    // navigationUtils helpers re-apply `ensureAppRoot` idempotently.
     if (openWindow) {
-      window.open(url, '_blank', 'noreferrer');
+      openInNewTab(url);
     } else {
-      window.location.href = url;
+      redirect(url);
     }
   };
   const formDataWithDefaults = {
@@ -272,7 +313,7 @@ export const SaveDatasetModal = ({
       const [, key] = await Promise.all([
         updateDataset({
           dbId: datasource?.dbId,
-          datasetId: datasetToOverwrite?.datasetid,
+          datasetId: datasetToOverwrite.datasetId!,
           sql: datasource?.sql,
           columns: datasource?.columns?.map(
             (d: { column_name: string; type: string; is_dttm: boolean }) => ({
@@ -281,13 +322,13 @@ export const SaveDatasetModal = ({
               is_dttm: d.is_dttm,
             }),
           ),
-          owners: datasetToOverwrite?.owners?.map((o: DatasetOwner) => o.id),
+          editors: mapSubjectValuesToIds(datasetToOverwrite.editors || []),
           overrideColumns: true,
           templateParams,
         }),
-        postFormData(datasetToOverwrite.datasetid, 'table', {
+        postFormData(datasetToOverwrite.datasetId!, 'table', {
           ...formDataWithDefaults,
-          datasource: `${datasetToOverwrite.datasetid}__table`,
+          datasource: `${datasetToOverwrite.datasetId}__table`,
           ...(defaultVizType === VizType.Table && {
             all_columns: datasource?.columns?.map(column => column.column_name),
           }),
@@ -316,40 +357,56 @@ export const SaveDatasetModal = ({
   };
 
   const loadDatasetOverwriteOptions = useCallback(
-    async (input = '') => {
-      const { userId } = user;
+    async (input: string, page: number, pageSize: number) => {
+      // Only the table part can be filtered server-side — `database` is a
+      // relationship the list endpoint cannot match on by name. Sending the
+      // whole search as a `table_name` filter matches nothing once the user
+      // types a separator; filterAutocompleteOption narrows the qualifiers.
+      const { tableSearch } = parseQualifiedSearch(input);
+
       const queryParams = rison.encode({
         filters: [
           {
             col: 'table_name',
             opr: 'ct',
-            value: input,
+            value: tableSearch,
           },
           {
-            col: 'owners',
-            opr: 'rel_m_m',
-            value: userId,
+            col: 'id',
+            opr: 'is_editable',
+            value: true,
           },
         ],
         order_column: 'changed_on_delta_humanized',
         order_direction: 'desc',
+        page,
+        page_size: pageSize,
       });
 
       return SupersetClient.get({
         endpoint: `/api/v1/dataset/?q=${queryParams}`,
       }).then(response => ({
         data: response.json.result.map(
-          (r: { table_name: string; id: number; owners: [DatasetOwner] }) => ({
-            value: r.table_name,
-            label: r.table_name,
-            datasetid: r.id,
-            owners: r.owners,
+          (r: {
+            table_name: string;
+            id: number;
+            editors: Subject[];
+            database?: { database_name?: string };
+            catalog?: string | null;
+            schema?: string | null;
+          }) => ({
+            // `id` is unique; `table_name` is not. Keying by the table name
+            // collapses same-named datasets onto a single Select key.
+            value: r.id,
+            label: qualifiedLabel(r),
+            datasetId: r.id,
+            editors: r.editors,
           }),
         ),
         totalCount: response.json.count,
       }));
     },
-    [user],
+    [],
   );
 
   const handleSaveInDataset = () => {
@@ -367,7 +424,7 @@ export const SaveDatasetModal = ({
         catalog: datasource?.catalog ?? null,
         schema: datasource?.schema ?? '',
         templateParams,
-        datasourceName: datasetName,
+        datasourceName: datasetName.trim(),
       }),
     )
       .then((data: { id: number }) => {
@@ -390,13 +447,25 @@ export const SaveDatasetModal = ({
         setDatasetName(getDefaultDatasetName());
         onHide();
       })
-      .catch(() => {
+      .catch((error?: SaveErrorSource) => {
         setLoading(false);
-        addDangerToast(t('An error occurred saving dataset'));
+        // `createDatasource` already toasted the server's message and rejects
+        // with nothing; only the chart-payload step needs its own.
+        if (!error) {
+          return;
+        }
+        getClientErrorObject(error).then(e =>
+          dispatch(
+            addDangerToast(e.error || t('An error occurred saving dataset')),
+          ),
+        );
       });
   };
 
-  const handleOverwriteDatasetOption = (value: SelectValue, option: any) => {
+  const handleOverwriteDatasetOption = (
+    value: SelectValue,
+    option: DatasetOverwriteOption,
+  ) => {
     setDatasetToOverwrite(option);
     setSelectedDatasetToOverwrite(value);
   };
@@ -413,14 +482,21 @@ export const SaveDatasetModal = ({
 
   const disableSaveAndExploreBtn =
     (newOrOverwrite === DatasetRadioState.SaveNew &&
-      datasetName.length === 0) ||
+      datasetName.trim().length === 0) ||
     (newOrOverwrite === DatasetRadioState.OverwriteDataset &&
       isEmpty(selectedDatasetToOverwrite));
 
   const filterAutocompleteOption = (
     inputValue: string,
-    option: { value: string; datasetid: number },
-  ) => option.value.toLowerCase().includes(inputValue.toLowerCase());
+    option: DatasetOverwriteOption,
+  ) => {
+    const label = option.label.toLowerCase();
+    // Position-independent: a dataset may or may not have a catalog, and a
+    // search skipping a part (`examples.sales`) should still match.
+    return parseQualifiedSearch(inputValue.toLowerCase()).parts.every(part =>
+      label.includes(part),
+    );
+  };
 
   return (
     <Modal
@@ -516,7 +592,7 @@ export const SaveDatasetModal = ({
                     placeholder={t('Select or type dataset name')}
                     ariaLabel={t('Existing dataset')}
                     onChange={handleOverwriteDatasetOption}
-                    options={input => loadDatasetOverwriteOptions(input)}
+                    options={loadDatasetOverwriteOptions}
                     value={selectedDatasetToOverwrite}
                     filterOption={filterAutocompleteOption}
                     disabled={newOrOverwrite !== 2}

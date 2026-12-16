@@ -18,8 +18,8 @@
  */
 import { useState, DragEvent } from 'react';
 
-import type { Meta, StoryFn } from '@storybook/react';
-import { action } from '@storybook/addon-actions';
+import type { Meta, StoryFn } from '@storybook/react-webpack5';
+import { action } from 'storybook/actions';
 import {
   ColumnsType,
   ETableAction,
@@ -30,10 +30,11 @@ import {
   TableProps,
 } from './index';
 import { alphabeticalSort, numericalSort } from './sorters';
-import ButtonCell from './cell-renderers/ButtonCell';
-import ActionCell from './cell-renderers/ActionCell';
+import { ButtonCell } from './cell-renderers/ButtonCell';
+import { ActionCell } from './cell-renderers/ActionCell';
 import { exampleMenuOptions } from './cell-renderers/ActionCell/fixtures';
-import NumericCell, {
+import {
+  NumericCell,
   CurrencyCode,
   LocaleCode,
   Style,

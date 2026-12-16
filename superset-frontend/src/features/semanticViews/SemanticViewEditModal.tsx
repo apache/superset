@@ -19,7 +19,7 @@
 import { useState, useEffect } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
-import { Input, InputNumber } from '@superset-ui/core/components';
+import { Button, Input, InputNumber } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import Tabs from '@superset-ui/core/components/Tabs';
 import {
@@ -35,6 +35,10 @@ import {
   MODAL_LARGE_WIDTH,
 } from 'src/components/Modal';
 
+import AddSemanticViewModal, {
+  ExistingSemanticView,
+} from './AddSemanticViewModal';
+
 const ModalContent = styled.div`
   padding: ${({ theme }) => theme.sizeUnit * 4}px;
 `;
@@ -46,7 +50,10 @@ interface SemanticDimension {
   type: string;
   definition: string | null;
   description: string | null;
-  grain: string | null;
+  grains: string[];
+  allows_default_grain: boolean;
+  omitted_grain: string;
+  ungrained_filter: string;
 }
 
 interface SemanticMetric {
@@ -57,6 +64,11 @@ interface SemanticMetric {
 }
 
 interface SemanticViewStructure {
+  // Optional because an older backend may not emit them (deploy skew); the
+  // hydration effect only overwrites the form when they are present.
+  description?: string | null;
+  cache_timeout?: number | null;
+  time_grains?: { duration: string; name: string }[];
   dimensions: SemanticDimension[];
   metrics: SemanticMetric[];
 }
@@ -75,10 +87,44 @@ interface SemanticViewEditModalProps {
   } | null;
 }
 
-const DIMENSION_COLUMNS: ColumnsType<SemanticDimension> = [
+const dimensionColumns = (
+  timeGrains: { duration: string; name: string }[],
+): ColumnsType<SemanticDimension> => [
   { title: t('Name'), dataIndex: 'name', key: 'name' },
   { title: t('Type'), dataIndex: 'type', key: 'type' },
-  { title: t('Grain'), dataIndex: 'grain', key: 'grain' },
+  {
+    title: t('Supported grains'),
+    dataIndex: 'grains',
+    key: 'grains',
+    render: (grains: string[]) =>
+      [
+        ...timeGrains
+          .filter(grain => grains.includes(grain.duration))
+          .map(grain => grain.name),
+        ...grains.filter(
+          duration => !timeGrains.some(grain => grain.duration === duration),
+        ),
+      ].join(', '),
+  },
+  {
+    title: t('Native grain'),
+    dataIndex: 'allows_default_grain',
+    key: 'allows_default_grain',
+    render: (allowed: boolean) =>
+      allowed ? t('Native allowed') : t('Explicit grain required'),
+  },
+  {
+    title: t('Omitted grain'),
+    dataIndex: 'omitted_grain',
+    key: 'omitted_grain',
+    render: (selector: string) =>
+      selector === 'native'
+        ? t('Native')
+        : selector === 'reject'
+          ? t('Explicit grain required')
+          : (timeGrains.find(grain => grain.duration === selector)?.name ??
+            selector),
+  },
   { title: t('Description'), dataIndex: 'description', key: 'description' },
   { title: t('Expression'), dataIndex: 'definition', key: 'definition' },
 ];
@@ -89,6 +135,11 @@ const METRIC_COLUMNS: ColumnsType<SemanticMetric> = [
   { title: t('Description'), dataIndex: 'description', key: 'description' },
   { title: t('Definition'), dataIndex: 'definition', key: 'definition' },
 ];
+
+// Structure tables are read-only; small catalogs render in full, but a
+// large semantic layer can expose hundreds of rows, so switch to
+// pagination past this threshold instead of rendering unboundedly.
+const STRUCTURE_PAGINATION_THRESHOLD = 100;
 
 const STRUCTURE_INFO_MESSAGE = t(
   'Structure is managed by the upstream semantic layer and is read-only.',
@@ -102,6 +153,9 @@ export default function SemanticViewEditModal({
   addSuccessToast,
   semanticView,
 }: SemanticViewEditModalProps) {
+  const [recovery, setRecovery] = useState<ExistingSemanticView | null>(null);
+  const [reselecting, setReselecting] = useState(false);
+  const [recoveryMessage, setRecoveryMessage] = useState('');
   const [description, setDescription] = useState<string>('');
   const [cacheTimeout, setCacheTimeout] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
@@ -110,36 +164,96 @@ export default function SemanticViewEditModal({
   );
   const [structureLoading, setStructureLoading] = useState(false);
 
+  // Seeds the form from the caller's copy — what the form falls back to if
+  // /structure fails (a spinner covers the form while that fetch is in
+  // flight). Keyed to open/identity rather than the semanticView object so a
+  // parent re-render cannot clobber in-progress edits.
   useEffect(() => {
     if (semanticView) {
       setDescription(semanticView.description || '');
       setCacheTimeout(semanticView.cache_timeout ?? null);
     }
-  }, [semanticView]);
+  }, [show, semanticView?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (show && semanticView) {
-      setStructureLoading(true);
-      SupersetClient.get({
-        endpoint: `/api/v1/semantic_view/${semanticView.id}/structure`,
-      })
-        .then(({ json }) => {
-          setStructure(json.result);
-        })
-        .catch(async error => {
-          const clientError = await getClientErrorObject(error);
-          addDangerToast?.(
-            clientError.error ||
-              t('An error occurred while fetching the semantic view structure'),
-          );
-        })
-        .finally(() => {
-          setStructureLoading(false);
-        });
-    } else {
+    if (!show || !semanticView) {
       setStructure(null);
+      setStructureLoading(false);
+      return undefined;
     }
-  }, [show, semanticView]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    let cancelled = false;
+    setRecovery(null);
+    setReselecting(false);
+    setRecoveryMessage('');
+    setStructureLoading(true);
+    SupersetClient.get({
+      endpoint: `/api/v1/semantic_view/${semanticView.id}/structure`,
+    })
+      .then(({ json }) => {
+        if (cancelled) return;
+        setStructure(json.result);
+        // The caller's copy of these fields goes stale the moment this modal
+        // saves, so re-open hydrates from the server rather than the prop.
+        // Only overwrite when the response carries the field: an older
+        // backend that omits it (deploy skew) must not blank the form — while
+        // an explicit null still means "cleared on the server".
+        if ('description' in json.result) {
+          setDescription(json.result.description || '');
+        }
+        if ('cache_timeout' in json.result) {
+          setCacheTimeout(json.result.cache_timeout ?? null);
+        }
+      })
+      .catch(async error => {
+        if (cancelled) return;
+        if (typeof error?.clone === 'function') {
+          const body: unknown = await error
+            .clone()
+            .json()
+            .catch(() => null);
+          if (cancelled) return;
+          if (
+            body !== null &&
+            typeof body === 'object' &&
+            'error_type' in body &&
+            body.error_type === 'SemanticViewConfigurationError' &&
+            'message' in body &&
+            typeof body.message === 'string' &&
+            'recovery' in body &&
+            body.recovery !== null &&
+            typeof body.recovery === 'object' &&
+            'id' in body.recovery &&
+            'name' in body.recovery &&
+            'semantic_layer_uuid' in body.recovery &&
+            typeof body.recovery?.id === 'number' &&
+            typeof body.recovery?.name === 'string' &&
+            typeof body.recovery?.semantic_layer_uuid === 'string'
+          ) {
+            setRecovery({
+              id: body.recovery.id,
+              name: body.recovery.name,
+              semantic_layer_uuid: body.recovery.semantic_layer_uuid,
+            });
+            setRecoveryMessage(body.message);
+            return;
+          }
+        }
+        const clientError = await getClientErrorObject(error);
+        if (cancelled) return;
+        addDangerToast?.(
+          clientError.error ||
+            t('An error occurred while fetching the semantic view structure'),
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setStructureLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [show, semanticView?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async () => {
     if (!semanticView) return;
@@ -169,6 +283,22 @@ export default function SemanticViewEditModal({
   const dimensions = structure?.dimensions ?? [];
   const metrics = structure?.metrics ?? [];
 
+  if (reselecting && recovery) {
+    return (
+      <AddSemanticViewModal
+        show={show}
+        existingView={recovery}
+        onHide={() => setReselecting(false)}
+        onSuccess={() => {
+          onSave();
+          onHide();
+        }}
+        addDangerToast={addDangerToast ?? (() => {})}
+        addSuccessToast={addSuccessToast ?? (() => {})}
+      />
+    );
+  }
+
   return (
     <StandardModal
       show={show}
@@ -179,13 +309,27 @@ export default function SemanticViewEditModal({
       isEditMode
       width={MODAL_LARGE_WIDTH}
       saveLoading={saving}
+      saveDisabled={Boolean(recovery)}
       contentLoading={structureLoading}
     >
       <ModalContent>
+        {recovery && (
+          <Alert
+            type="warning"
+            message={recoveryMessage}
+            description={
+              <Button onClick={() => setReselecting(true)}>
+                {t('Re-select fields')}
+              </Button>
+            }
+            showIcon
+          />
+        )}
         <Tabs>
           <Tabs.TabPane tab={t('Details')} key="details">
             <ModalFormField label={t('Description')}>
               <Input.TextArea
+                aria-label={t('Description')}
                 value={description}
                 onChange={e => setDescription(e.target.value)}
                 rows={4}
@@ -213,10 +357,11 @@ export default function SemanticViewEditModal({
             />
             <Table<SemanticDimension>
               data={dimensions}
-              columns={DIMENSION_COLUMNS}
+              columns={dimensionColumns(structure?.time_grains ?? [])}
               size={TableSize.Small}
               rowKey="name"
-              usePagination={false}
+              usePagination={dimensions.length > STRUCTURE_PAGINATION_THRESHOLD}
+              defaultPageSize={STRUCTURE_PAGINATION_THRESHOLD}
             />
           </Tabs.TabPane>
           <Tabs.TabPane tab={t('Metrics (%s)', metrics.length)} key="metrics">
@@ -231,7 +376,8 @@ export default function SemanticViewEditModal({
               columns={METRIC_COLUMNS}
               size={TableSize.Small}
               rowKey="name"
-              usePagination={false}
+              usePagination={metrics.length > STRUCTURE_PAGINATION_THRESHOLD}
+              defaultPageSize={STRUCTURE_PAGINATION_THRESHOLD}
             />
           </Tabs.TabPane>
         </Tabs>

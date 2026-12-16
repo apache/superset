@@ -16,8 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
+import { styled } from '@apache-superset/core/theme';
 import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
 import {
   Actions,
@@ -26,15 +27,17 @@ import {
 } from 'src/views/CRUD/utils';
 import { useListViewResource, useFavoriteStatus } from 'src/views/CRUD/hooks';
 import {
+  ActionButton,
   ConfirmStatusChange,
-  Tooltip,
   FaveStar,
 } from '@superset-ui/core/components';
 import {
   Tag as AntdTag,
   ListView,
+  type ListViewColumn,
   ModifiedInfo,
   ListViewFilterOperator as FilterOperator,
+  type ListViewFilter,
   type ListViewFilters,
   type ListViewProps,
 } from 'src/components';
@@ -48,6 +51,89 @@ import { QueryObjectColumns, Tag } from 'src/views/CRUD/types';
 import TagModal from 'src/features/tags/TagModal';
 
 const PAGE_SIZE = 25;
+
+// A long tag name ellipsizes inside its pill instead of clipping the pill.
+const TitleTag = styled(AntdTag)`
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+`;
+
+// The cell components below live at module scope so each column keeps a
+// stable component type across renders; a definition nested in TagList would
+// remount the cells on every render (see #45312).
+function TagNameCell({ row: { original } }: { row: { original: Tag } }) {
+  return (
+    <TitleTag>
+      <Link to={`/all_entities/?id=${original.id}`}>{original.name}</Link>
+    </TitleTag>
+  );
+}
+
+function TagModifiedCell({ row: { original } }: { row: { original: Tag } }) {
+  return (
+    <ModifiedInfo
+      date={original.changed_on_delta_humanized}
+      user={original.changed_by}
+    />
+  );
+}
+
+function TagActionsCell({
+  tag,
+  canDelete,
+  canEdit,
+  onDelete,
+  onEdit,
+}: {
+  tag: Tag;
+  canDelete: boolean;
+  canEdit: boolean;
+  onDelete: (tags: Tag[]) => void;
+  onEdit: (tag: Tag) => void;
+}) {
+  return (
+    <Actions className="actions">
+      {canDelete && (
+        <ConfirmStatusChange
+          title={t('Please confirm')}
+          description={
+            <>
+              {t('Are you sure you want to delete')} <b>{tag.name}</b>?
+            </>
+          }
+          onConfirm={() => onDelete([tag])}
+        >
+          {confirmDelete => (
+            <ActionButton
+              label={t('Delete')}
+              tooltip={t('Delete')}
+              placement="bottom"
+              icon={
+                <Icons.DeleteOutlined
+                  data-test="dashboard-list-trash-icon"
+                  iconSize="l"
+                />
+              }
+              onClick={confirmDelete}
+            />
+          )}
+        </ConfirmStatusChange>
+      )}
+      {canEdit && (
+        <ActionButton
+          label={t('Edit')}
+          tooltip={t('Edit')}
+          placement="bottom"
+          icon={<Icons.EditOutlined data-test="edit-alt" iconSize="l" />}
+          onClick={() => onEdit(tag)}
+        />
+      )}
+    </Actions>
+  );
+}
 
 interface TagListProps {
   addDangerToast: (msg: string) => void;
@@ -111,143 +197,94 @@ function TagList(props: TagListProps) {
 
   const initialSort = [{ id: 'changed_on_delta_humanized', desc: true }];
 
-  function handleTagsDelete(tags: Tag[]) {
-    deleteTags(
-      tags,
-      (msg: string) => {
-        addSuccessToast(msg);
-        refreshData();
-      },
-      msg => {
-        addDangerToast(msg);
-        refreshData();
-      },
-    );
-  }
+  const handleTagsDelete = useCallback(
+    (tags: Tag[]) => {
+      deleteTags(
+        tags,
+        (msg: string) => {
+          addSuccessToast(msg);
+          refreshData();
+        },
+        msg => {
+          addDangerToast(msg);
+          refreshData();
+        },
+      );
+    },
+    [addSuccessToast, addDangerToast, refreshData],
+  );
 
-  const handleTagEdit = (tag: Tag) => {
+  const handleTagEdit = useCallback((tag: Tag) => {
     setShowTagModal(true);
     setTagToEdit(tag);
-  };
+  }, []);
 
   const emptyState = {
     title: t('No Tags created'),
     image: 'dashboard.svg',
-    description:
+    description: t(
       'Create a new tag and assign it to existing entities like charts or dashboards',
+    ),
     buttonAction: () => setShowTagModal(true),
     buttonIcon: <Icons.PlusOutlined iconSize="m" data-test="add-rule-empty" />,
     buttonText: t('Create a new Tag'),
   };
 
-  const columns = useMemo(
+  // Stable renderers so the columns do not define components during render.
+  const renderFaveStarCell = useCallback(
+    ({ row: { original } }: { row: { original: Tag } }) =>
+      userId && (
+        <FaveStar
+          itemId={original.id}
+          saveFaveStar={saveFavoriteStatus}
+          isStarred={favoriteStatus[original.id]}
+        />
+      ),
+    [userId, saveFavoriteStatus, favoriteStatus],
+  );
+
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: Tag } }) => (
+      <TagActionsCell
+        tag={original}
+        canDelete={canDelete}
+        canEdit={canEdit}
+        onDelete={handleTagsDelete}
+        onEdit={handleTagEdit}
+      />
+    ),
+    [canDelete, canEdit, handleTagsDelete, handleTagEdit],
+  );
+
+  const columns = useMemo<ListViewColumn<Tag>[]>(
     () => [
       {
-        Cell: ({
-          row: {
-            original: { id },
-          },
-        }: any) =>
-          userId && (
-            <FaveStar
-              itemId={id}
-              saveFaveStar={saveFavoriteStatus}
-              isStarred={favoriteStatus[id]}
-            />
-          ),
+        Cell: renderFaveStarCell,
         Header: '',
         id: 'id',
         disableSortBy: true,
-        size: 'xs',
+        layout: 'icon',
         hidden: !userId,
       },
       {
-        Cell: ({
-          row: {
-            original: { id, name: tagName },
-          },
-        }: any) => (
-          <AntdTag>
-            <Link to={`/superset/all_entities/?id=${id}`}>{tagName}</Link>
-          </AntdTag>
-        ),
+        Cell: TagNameCell,
         Header: t('Name'),
         accessor: 'name',
-        size: 'xxl',
+        layout: 'title',
         id: 'name',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_on_delta_humanized: changedOn,
-              changed_by: changedBy,
-            },
-          },
-        }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
+        Cell: TagModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handleEdit = () => handleTagEdit(original);
-          return (
-            <Actions className="actions">
-              {canDelete && (
-                <ConfirmStatusChange
-                  title={t('Please confirm')}
-                  description={
-                    <>
-                      {t('Are you sure you want to delete')}{' '}
-                      <b>{original.dashboard_title}</b>?
-                    </>
-                  }
-                  onConfirm={() => handleTagsDelete([original])}
-                >
-                  {confirmDelete => (
-                    <Tooltip
-                      id="delete-action-tooltip"
-                      title={t('Delete')}
-                      placement="bottom"
-                    >
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className="action-button"
-                        onClick={confirmDelete}
-                      >
-                        <Icons.DeleteOutlined
-                          data-test="dashboard-list-trash-icon"
-                          iconSize="l"
-                        />
-                      </span>
-                    </Tooltip>
-                  )}
-                </ConfirmStatusChange>
-              )}
-              {canEdit && (
-                <Tooltip
-                  id="edit-action-tooltip"
-                  title={t('Edit')}
-                  placement="bottom"
-                >
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    className="action-button"
-                    onClick={handleEdit}
-                  >
-                    <Icons.EditOutlined data-test="edit-alt" iconSize="l" />
-                  </span>
-                </Tooltip>
-              )}
-            </Actions>
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
+        layout: 'actions',
         hidden: !canDelete,
         disableSortBy: true,
       },
@@ -257,7 +294,24 @@ function TagList(props: TagListProps) {
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [userId, canDelete, refreshData, addSuccessToast, addDangerToast],
+    [userId, canDelete, renderFaveStarCell, renderActionsCell],
+  );
+
+  const favoritesFilter: ListViewFilter = useMemo(
+    () => ({
+      Header: t('Favorite'),
+      key: 'favorite',
+      id: 'id',
+      urlDisplay: 'favorite',
+      input: 'select',
+      operator: FilterOperator.TagIsFav,
+      unfilteredLabel: t('Any'),
+      selects: [
+        { label: t('Yes'), value: true },
+        { label: t('No'), value: false },
+      ],
+    }),
+    [],
   );
 
   const filters: ListViewFilters = useMemo(() => {
@@ -269,6 +323,7 @@ function TagList(props: TagListProps) {
         operator: FilterOperator.Contains,
         inputName: 'tag_list_search',
       },
+      ...(userId ? [favoritesFilter] : []),
       {
         Header: t('Modified by'),
         key: 'changed_by',
@@ -291,7 +346,7 @@ function TagList(props: TagListProps) {
       },
     ] as ListViewFilters;
     return filters_list;
-  }, [addDangerToast, props.user]);
+  }, [addDangerToast, props.user, userId, favoritesFilter]);
 
   const sortTypes = [
     {

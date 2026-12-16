@@ -1,0 +1,919 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+import io
+import subprocess
+from pathlib import Path
+from unittest import mock
+from urllib.error import HTTPError, URLError
+
+import pytest
+
+from scripts import change_detector
+from superset.utils import json
+
+# The real git lookup, kept before the autouse fixture below replaces it.
+_fetch_changed_files_git = change_detector.fetch_changed_files_git
+
+
+@pytest.fixture(autouse=True)
+def _no_git_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests exercise the GitHub API path unless they opt into git.
+
+    The SHAs they use are made up, so a real git lookup would try to fetch
+    them from the network before falling back.
+    """
+    monkeypatch.setattr(
+        change_detector, "fetch_changed_files_git", lambda *a, **k: None
+    )
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603
+        ["git", "-C", str(repo), *args],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _commit(repo: Path, files: dict[str, str | None], message: str) -> str:
+    """Writes (or, for None, deletes) files, commits them, returns the SHA."""
+    for name, content in files.items():
+        path = repo / name
+        if content is None:
+            path.unlink()
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def git_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    monkeypatch.chdir(repo)
+    return repo
+
+
+def test_git_lists_files_changed_between_two_commits(git_repo: Path) -> None:
+    base = _commit(git_repo, {"superset/a.py": "a", "docs/b.md": "b"}, "base")
+    _commit(git_repo, {"superset/a.py": "a2"}, "middle")
+    head = _commit(
+        git_repo, {"superset-frontend/c.tsx": "c", "docs/b.md": None}, "head"
+    )
+
+    files = _fetch_changed_files_git(base, head)
+
+    assert sorted(files or []) == [
+        "docs/b.md",
+        "superset-frontend/c.tsx",
+        "superset/a.py",
+    ]
+
+
+def test_git_lists_both_paths_of_a_rename(git_repo: Path) -> None:
+    """Moving a file out of a watched directory must still trigger its group."""
+    content = "content " * 20
+    base = _commit(git_repo, {"superset/a.py": content}, "base")
+    head = _commit(git_repo, {"superset/a.py": None, "docs/a.py": content}, "move")
+
+    assert sorted(_fetch_changed_files_git(base, head) or []) == [
+        "docs/a.py",
+        "superset/a.py",
+    ]
+
+
+def test_git_returns_none_when_a_commit_cannot_be_fetched(git_repo: Path) -> None:
+    """No `origin` remote, so the fetch fails and the caller uses the API."""
+    head = _commit(git_repo, {"a.txt": "a"}, "only")
+
+    assert _fetch_changed_files_git("f" * 40, head, fetch=("f" * 40,)) is None
+
+
+def test_git_lists_non_ascii_paths_unquoted(git_repo: Path) -> None:
+    """Quoted paths ("superset/\\351...py") would match no group."""
+    base = _commit(git_repo, {"a.txt": "a"}, "base")
+    head = _commit(git_repo, {"superset/猛玛.py": "x"}, "head")
+
+    files = _fetch_changed_files_git(base, head) or []
+
+    assert files == ["superset/猛玛.py"]
+    assert change_detector.detect_languages(files) == ["python"]
+
+
+def test_git_lists_paths_with_quotes_and_tabs_verbatim(git_repo: Path) -> None:
+    """Even with core.quotePath=false, git quotes these unless -z is used."""
+    base = _commit(git_repo, {"a.txt": "a"}, "base")
+    head = _commit(git_repo, {'superset/it\'s "a"\tb.py': "x"}, "head")
+
+    files = _fetch_changed_files_git(base, head) or []
+
+    assert files == ['superset/it\'s "a"\tb.py']
+    assert change_detector.detect_languages(files) == ["python"]
+
+
+def _shallow_clone(
+    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    clone = tmp_path / "clone"
+    subprocess.run(  # noqa: S603
+        ["git", "clone", "-q", "--depth=1", f"file://{origin}", str(clone)],  # noqa: S607
+        check=True,
+    )
+    monkeypatch.chdir(clone)
+    return clone
+
+
+def test_git_fetches_missing_parents_in_a_shallow_clone(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A depth-1 checkout lacks `sha^1`; the fetch brings it in, so git answers
+    instead of falling back to the API."""
+    base = _commit(git_repo, {"docs/a.md": "a"}, "base")
+    head = _commit(git_repo, {"superset/b.py": "b"}, "head")
+    clone = _shallow_clone(tmp_path, git_repo, monkeypatch)
+    assert not change_detector._has_commit(f"{head}^1")
+
+    files = _fetch_changed_files_git(f"{head}^1", head, fetch=(head,))
+
+    assert files == ["superset/b.py"]
+    assert _git(clone, "rev-parse", f"{head}^1") == base
+    assert _git(clone, "rev-parse", "--is-shallow-repository") == "true"
+
+
+def test_git_fetches_an_unknown_base_commit(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A push's `before` commit isn't in a depth-1 checkout of `after`."""
+    before = _commit(git_repo, {"docs/a.md": "a"}, "before")
+    _commit(git_repo, {"superset/b.py": "b"}, "middle")
+    after = _commit(git_repo, {"superset-frontend/c.ts": "c"}, "after")
+    _shallow_clone(tmp_path, git_repo, monkeypatch)
+    assert not change_detector._has_commit(before)
+
+    files = _fetch_changed_files_git(before, after, fetch=(before, after))
+
+    assert sorted(files or []) == ["superset-frontend/c.ts", "superset/b.py"]
+
+
+def test_git_keeps_a_full_clone_full(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Workflows that check out with fetch-depth: 0 must not become shallow."""
+    base = _commit(git_repo, {"docs/a.md": "a"}, "base")
+    clone = tmp_path / "full"
+    subprocess.run(  # noqa: S603
+        ["git", "clone", "-q", f"file://{git_repo}", str(clone)],  # noqa: S607
+        check=True,
+    )
+    head = _commit(git_repo, {"superset/b.py": "b"}, "head")
+    monkeypatch.chdir(clone)
+
+    files = _fetch_changed_files_git(base, head, fetch=(head,))
+
+    assert files == ["superset/b.py"]
+    assert _git(clone, "rev-parse", "--is-shallow-repository") == "false"
+
+
+def test_main_pr_uses_git_and_skips_the_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The merge commit's first parent is the base branch, so the PR diff is
+    `sha^1..sha` and the GitHub API is never called."""
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/123/merge")
+    git_mock = mock.MagicMock(return_value=["superset/foo.py"])
+    monkeypatch.setattr(change_detector, "fetch_changed_files_git", git_mock)
+
+    with mock.patch.object(change_detector, "fetch_files_github_api") as api_mock:
+        change_detector.main("pull_request", "merge-sha", "apache/superset")
+
+    git_mock.assert_called_once_with("merge-sha^1", "merge-sha", fetch=("merge-sha",))
+    api_mock.assert_not_called()
+    output = output_file.read_text()
+    assert "python=true" in output
+    assert "frontend=true" not in output
+
+
+def test_main_pr_falls_back_to_the_api_when_git_cannot_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/123/merge")
+
+    with mock.patch.object(
+        change_detector,
+        "fetch_files_github_api",
+        return_value=[{"filename": "superset-frontend/src/foo.tsx"}],
+    ) as api_mock:
+        change_detector.main("pull_request", "merge-sha", "apache/superset")
+
+    api_mock.assert_called_once_with(
+        "https://api.github.com/repos/apache/superset/pulls/123/files?per_page=100"
+    )
+    assert "frontend=true" in output_file.read_text()
+
+
+def test_main_push_uses_git_for_the_push_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    event_file = tmp_path / "github-event.json"
+    event_file.write_text(json.dumps({"before": "before-sha", "after": "after-sha"}))
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    git_mock = mock.MagicMock(return_value=["docs/page.md"])
+    monkeypatch.setattr(change_detector, "fetch_changed_files_git", git_mock)
+
+    with mock.patch.object(change_detector, "fetch_files_github_api") as api_mock:
+        change_detector.main("push", "after-sha", "apache/superset")
+
+    git_mock.assert_called_once_with(
+        "before-sha", "after-sha", fetch=("before-sha", "after-sha")
+    )
+    api_mock.assert_not_called()
+    assert "docs=true" in output_file.read_text()
+
+
+def _make_response(body: bytes) -> mock.MagicMock:
+    """Builds a mock that mimics urlopen's context-manager response."""
+    response: mock.MagicMock = mock.MagicMock()
+    response.__enter__.return_value.read.return_value = body
+    return response
+
+
+def test_fetch_retries_transient_error_then_succeeds() -> None:
+    payload: list[dict[str, str]] = [{"filename": "superset/foo.py"}]
+    side_effects: list[object] = [
+        HTTPError("http://api", 500, "Server Error", {}, None),  # type: ignore
+        HTTPError("http://api", 502, "Bad Gateway", {}, None),  # type: ignore
+        _make_response(b'[{"filename": "superset/foo.py"}]'),
+    ]
+    with (
+        mock.patch.object(
+            change_detector, "urlopen", side_effect=side_effects
+        ) as urlopen_mock,
+        mock.patch.object(change_detector.time, "sleep") as sleep_mock,
+    ):
+        result = change_detector.fetch_files_github_api("http://api")
+
+    assert result == payload
+    assert urlopen_mock.call_count == 3
+    assert sleep_mock.call_count == 2
+
+
+def test_fetch_retries_rate_limit_then_succeeds() -> None:
+    side_effects: list[object] = [
+        HTTPError("http://api", 429, "Too Many Requests", {}, None),  # type: ignore
+        _make_response(b"[]"),
+    ]
+    with (
+        mock.patch.object(
+            change_detector, "urlopen", side_effect=side_effects
+        ) as urlopen_mock,
+        mock.patch.object(change_detector.time, "sleep") as sleep_mock,
+    ):
+        result = change_detector.fetch_files_github_api("http://api")
+
+    assert result == []
+    assert urlopen_mock.call_count == 2
+    assert sleep_mock.call_count == 1
+
+
+def test_fetch_does_not_retry_client_error() -> None:
+    with (
+        mock.patch.object(
+            change_detector,
+            "urlopen",
+            side_effect=HTTPError("http://api", 404, "Not Found", {}, None),  # type: ignore
+        ) as urlopen_mock,
+        mock.patch.object(change_detector.time, "sleep") as sleep_mock,
+    ):
+        with pytest.raises(HTTPError):
+            change_detector.fetch_files_github_api("http://api")
+
+    assert urlopen_mock.call_count == 1
+    assert sleep_mock.call_count == 0
+
+
+def test_fetch_gives_up_after_max_retries() -> None:
+    with (
+        mock.patch.object(
+            change_detector, "urlopen", side_effect=URLError("connection reset")
+        ) as urlopen_mock,
+        mock.patch.object(change_detector.time, "sleep"),
+    ):
+        with pytest.raises(URLError):
+            change_detector.fetch_files_github_api("http://api")
+
+    assert urlopen_mock.call_count == change_detector.MAX_RETRIES
+
+
+def _http_error(
+    status: int, headers: dict[str, str] | None = None, body: bytes = b""
+) -> HTTPError:
+    """Builds an HTTPError carrying headers and a readable body, as urllib does."""
+    return HTTPError(
+        "http://api",
+        status,
+        "Forbidden",
+        headers or {},  # type: ignore[arg-type]
+        io.BytesIO(body),
+    )
+
+
+def test_fetch_does_not_retry_a_permission_denied_403() -> None:
+    """A missing token scope is deterministic; retrying only delays the failure."""
+    error = _http_error(
+        403,
+        headers={"x-ratelimit-remaining": "4998"},
+        body=b'{"message": "Resource not accessible by integration"}',
+    )
+    with (
+        mock.patch.object(
+            change_detector, "urlopen", side_effect=error
+        ) as urlopen_mock,
+        mock.patch.object(change_detector.time, "sleep") as sleep_mock,
+    ):
+        with pytest.raises(HTTPError):
+            change_detector.fetch_files_github_api("http://api")
+
+    assert urlopen_mock.call_count == 1
+    sleep_mock.assert_not_called()
+
+
+def test_fetch_retries_a_rate_limited_403() -> None:
+    """GitHub signals rate limiting with 403 and an exhausted remaining count."""
+    side_effects: list[object] = [
+        _http_error(403, headers={"x-ratelimit-remaining": "0"}),
+        _make_response(b'[{"filename": "superset/foo.py"}]'),
+    ]
+    with (
+        mock.patch.object(change_detector, "urlopen", side_effect=side_effects),
+        mock.patch.object(change_detector.time, "sleep"),
+    ):
+        result = change_detector.fetch_files_github_api("http://api")
+
+    assert result == [{"filename": "superset/foo.py"}]
+
+
+def test_fetch_reports_the_api_error_message(capsys) -> None:
+    """The response body names the cause; without it a 403 is unactionable."""
+    error = _http_error(
+        403,
+        headers={"x-ratelimit-remaining": "4998"},
+        body=b'{"message": "Resource not accessible by integration"}',
+    )
+    with mock.patch.object(change_detector, "urlopen", side_effect=error):
+        with pytest.raises(HTTPError):
+            change_detector.fetch_files_github_api("http://api")
+
+    assert "Resource not accessible by integration" in capsys.readouterr().out
+
+
+def test_image_tag_compose_changes_trigger_python_tests() -> None:
+    assert change_detector.detect_changes(
+        ["docker-compose-image-tag.yml"],
+        change_detector.PATTERNS["python"],
+    )
+
+
+def test_docker_workflow_changes_trigger_docker_build() -> None:
+    """A change to only the docker-build workflow file itself (no
+    Dockerfile/docker-compose/app-code changes) must still be classified as
+    "docker", or docker-build's job-level `if:` skips the job entirely and a
+    broken workflow edit -- including to the vulnerability scan step it
+    runs -- is never actually exercised on merge."""
+    assert change_detector.detect_changes(
+        [".github/workflows/docker.yml"],
+        change_detector.PATTERNS["docker"],
+    )
+
+
+def test_grype_config_changes_trigger_docker_build() -> None:
+    """A change to only `.grype.yaml` (the vulnerability-scan config) must
+    still be classified as "docker", or an accidental broad exclusion in it
+    goes unexercised by CI until it reaches master."""
+    assert change_detector.detect_changes(
+        [".grype.yaml"],
+        change_detector.PATTERNS["docker"],
+    )
+
+
+def test_fetch_changed_files_push_uses_full_push_range() -> None:
+    changed_files = [
+        {"filename": "superset/foo.py"},
+        {"filename": "superset-frontend/src/foo.tsx"},
+    ]
+
+    with mock.patch.object(
+        change_detector,
+        "fetch_files_github_api",
+        return_value={"files": changed_files},
+    ) as fetch_mock:
+        result = change_detector.fetch_changed_files_push(
+            "apache/superset",
+            "after-sha",
+            "before-sha",
+        )
+
+    assert result == [
+        "superset/foo.py",
+        "superset-frontend/src/foo.tsx",
+    ]
+
+    fetch_mock.assert_called_once_with(
+        "https://api.github.com/repos/apache/superset/compare/before-sha...after-sha"
+    )
+
+
+def test_get_push_event_returns_empty_without_event_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Local runs have no event file, so there is no `before` to compare from."""
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+
+    assert change_detector.get_push_event() == {}
+
+
+def test_get_push_event_reads_event_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The webhook payload GitHub writes to GITHUB_EVENT_PATH is returned as-is."""
+    event = {"before": "before-sha", "after": "after-sha", "forced": False}
+    event_file = tmp_path / "github-event.json"
+    event_file.write_text(json.dumps(event))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+
+    assert change_detector.get_push_event() == event
+
+
+def test_main_push_detects_changes_from_multiple_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The push range is `before...after`: the final commit only touches the
+    frontend, yet python must be detected from the earlier commit. A revert to
+    the parent-only compare fails the python assertion."""
+    event_file = tmp_path / "github-event.json"
+    event_file.write_text(json.dumps({"before": "before-sha", "after": "after-sha"}))
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+
+    responses = {
+        "https://api.github.com/repos/apache/superset/compare/before-sha...after-sha": {
+            "files": [
+                {"filename": "superset/foo.py"},
+                {"filename": "superset-frontend/src/foo.tsx"},
+            ]
+        },
+        "https://api.github.com/repos/apache/superset/commits/after-sha": {
+            "parents": [{"sha": "parent-sha"}]
+        },
+        "https://api.github.com/repos/apache/superset/compare/parent-sha...after-sha": {
+            "files": [{"filename": "superset-frontend/src/foo.tsx"}]
+        },
+    }
+    with mock.patch.object(
+        change_detector,
+        "fetch_files_github_api",
+        side_effect=lambda url: responses[url],
+    ):
+        change_detector.main("push", "after-sha", "apache/superset")
+
+    output = output_file.read_text()
+    assert "python=true" in output
+    assert "frontend=true" in output
+
+
+def test_main_push_without_event_file_compares_against_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Local runs have no event file, so the parent-only compare is kept."""
+    output_file = tmp_path / "github-output"
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+
+    responses = {
+        "https://api.github.com/repos/apache/superset/commits/after-sha": {
+            "parents": [{"sha": "parent-sha"}]
+        },
+        "https://api.github.com/repos/apache/superset/compare/parent-sha...after-sha": {
+            "files": [{"filename": "superset-frontend/src/foo.tsx"}]
+        },
+    }
+    with mock.patch.object(
+        change_detector,
+        "fetch_files_github_api",
+        side_effect=lambda url: responses[url],
+    ):
+        change_detector.main("push", "after-sha", "apache/superset")
+
+    output = output_file.read_text()
+    assert "frontend=true" in output
+    assert "python=true" not in output
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        pytest.param(
+            {"before": "a" * 40, "after": "b" * 40, "forced": True},
+            id="forced-push",
+        ),
+        pytest.param(
+            {"before": change_detector.ZERO_SHA, "after": "b" * 40, "forced": False},
+            id="new-branch-first-push",
+        ),
+    ],
+)
+def test_main_push_assumes_all_changed_for_forced_or_new_branch_push(
+    event: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A force push rewrites history, so `before...after` can skip real changes,
+    and a zero `before` has no base to compare against. Both must run every
+    group and every language without calling the GitHub API."""
+    event_file = tmp_path / "github-event.json"
+    event_file.write_text(json.dumps(event))
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+
+    with mock.patch.object(change_detector, "fetch_files_github_api") as fetch_mock:
+        change_detector.main("push", "b" * 40, "apache/superset")
+
+    fetch_mock.assert_not_called()
+    output = output_file.read_text().splitlines()
+    for group in change_detector.PATTERNS:
+        assert f"{group}=true" in output
+    assert 'languages=["javascript", "python"]' in output
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/coordination/cache_backend.py",
+        "superset/utils/cache_manager.py",
+        "superset/semantic_layers/cache_repository.py",
+    ],
+)
+def test_lease_backend_changes_trigger_semantic_cache_coordination(path: str) -> None:
+    """The real-Redis coordination job must run for the owner-token lease code
+    it exercises, which lives outside the semantic_layers package."""
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["semantic-layers"]
+    )
+
+
+def test_detect_languages_classifies_js_outside_frontend_dir() -> None:
+    """A .js file outside superset-frontend/ is still "javascript", even
+    though PATTERNS groups it under "python" by directory -- the gap
+    https://github.com/apache/superset/issues/44822 tracks."""
+    files = ["superset/mcp_service/index.js"]
+    assert change_detector.detect_languages(files) == ["javascript"]
+    assert change_detector.detect_changes(files, change_detector.PATTERNS["python"])
+    assert not change_detector.detect_changes(
+        files, change_detector.PATTERNS["frontend"]
+    )
+
+
+def test_detect_languages_mixed_py_and_ts() -> None:
+    files = ["superset/foo.py", "superset-frontend/src/bar.tsx"]
+    assert change_detector.detect_languages(files) == ["javascript", "python"]
+
+
+def test_detect_languages_ignores_unmapped_extensions() -> None:
+    assert change_detector.detect_languages(["docs/intro.md", "Dockerfile"]) == []
+
+
+def test_detect_languages_none_means_every_language() -> None:
+    """workflow_dispatch/schedule runs assume everything changed."""
+    assert change_detector.detect_languages(None) == ["javascript", "python"]
+
+
+def test_group_language_extensions_reuses_pattern_group_names() -> None:
+    """The language map is keyed by the same group names as PATTERNS,
+    rather than introducing its own, so a group's language(s) can be looked
+    up directly."""
+    assert set(change_detector.GROUP_LANGUAGE_EXTENSIONS) <= set(
+        change_detector.PATTERNS
+    )
+    assert change_detector.GROUP_LANGUAGE_EXTENSIONS["python"] == {".py": "python"}
+    assert change_detector.GROUP_LANGUAGE_EXTENSIONS["frontend"][".tsx"] == (
+        "javascript"
+    )
+
+
+def test_main_writes_languages_to_github_output(tmp_path, monkeypatch) -> None:
+    """`main()` must write `languages` to $GITHUB_OUTPUT, not just compute it
+    -- a value that's assigned but never written is invisible to any
+    consuming workflow step."""
+    output_file = tmp_path / "github_output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    monkeypatch.setattr(
+        change_detector,
+        "fetch_changed_files_push",
+        lambda repo, sha, before_sha=None: [
+            "superset/foo.py",
+            "superset-frontend/src/bar.tsx",
+        ],
+    )
+
+    change_detector.main("push", "deadbeef", "apache/superset")
+
+    output = output_file.read_text()
+    assert 'languages=["javascript", "python"]' in output
+    assert "python=true" in output
+    assert "frontend=true" in output
+
+
+def test_main_languages_respects_the_99_file_cap(tmp_path, monkeypatch) -> None:
+    """A push/PR touching >= 99 files is treated as "everything changed" for
+    the PATTERNS groups; languages must honor the same cap so a consumer
+    combining both outputs never sees a language silently excluded by it."""
+    output_file = tmp_path / "github_output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    monkeypatch.setattr(
+        change_detector,
+        "fetch_changed_files_push",
+        lambda repo, sha, before_sha=None: [f"docs/page{i}.md" for i in range(99)],
+    )
+
+    change_detector.main("push", "deadbeef", "apache/superset")
+
+    output = output_file.read_text()
+    assert 'languages=["javascript", "python"]' in output
+
+
+@pytest.mark.parametrize("group", ["frontend", "python"])
+def test_composite_action_changes_trigger_tests(group: str) -> None:
+    """Composite actions are shared setup matched by nothing else, so a change
+    to one can break a job while touching neither superset-frontend/ nor
+    superset/. setup-backend is a backend action, so "python" needs it too."""
+    assert change_detector.detect_changes(
+        [".github/actions/setup-backend/action.yml"],
+        change_detector.PATTERNS[group],
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset-core/src/superset_core/semantic_layers/layer.py",
+        "superset-core/tests/semantic_layers/test_registration.py",
+        "superset-core/pyproject.toml",
+    ],
+)
+def test_sdk_changes_trigger_python_unit_workflow(path: str) -> None:
+    """SDK-only changes must run the workflow that contains the SDK test step."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
+RUNS_URL = (
+    "https://api.github.com/repos/apache/superset/actions/workflows/"
+    "superset-e2e.yml/runs?branch=master&event=push&per_page=100"
+)
+
+
+def _run_env(monkeypatch: pytest.MonkeyPatch, run_id: str = "500") -> None:
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF",
+        "apache/superset/.github/workflows/superset-e2e.yml@refs/heads/master",
+    )
+    monkeypatch.setenv("GITHUB_REF_NAME", "master")
+    monkeypatch.setenv("GITHUB_RUN_ID", run_id)
+
+
+def test_last_evaluated_sha_skips_cancelled_and_newer_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runs replaced in the queue are cancelled, so the diff starts at the last
+    run that actually ran, covering every replaced push."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 501, "head_sha": "newer", "conclusion": None},
+            {"id": 500, "head_sha": "this", "conclusion": None},
+            {"id": 499, "head_sha": "replaced-2", "conclusion": "cancelled"},
+            {"id": 498, "head_sha": "replaced-1", "conclusion": "cancelled"},
+            {"id": 497, "head_sha": "ran", "conclusion": "failure"},
+            {"id": 496, "head_sha": "older", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ) as api_mock:
+        base = change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+
+    api_mock.assert_called_once_with(RUNS_URL)
+    assert base == "ran"
+
+
+def test_last_evaluated_sha_counts_an_in_progress_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "running", "conclusion": None},
+            {"id": 498, "head_sha": "older", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        assert (
+            change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+            == "running"
+        )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        HTTPError("http://api", 403, "Forbidden", {}, None),  # type: ignore
+        {"message": "Not Found"},
+    ],
+)
+def test_last_evaluated_sha_checks_everything_when_runs_api_fails(
+    monkeypatch: pytest.MonkeyPatch, result: object
+) -> None:
+    """Without the run list, a replaced push could be skipped for good, so the
+    run checks everything rather than diffing from `before`."""
+    _run_env(monkeypatch)
+    api_mock = mock.MagicMock()
+    if isinstance(result, Exception):
+        api_mock.side_effect = result
+    else:
+        api_mock.return_value = result
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", api_mock)
+
+    assert (
+        change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+        == change_detector.EVALUATE_ALL
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"workflow_runs": []},
+        # Only this run and newer ones: there is nothing earlier to cover.
+        {"workflow_runs": [{"id": 501, "head_sha": "x", "conclusion": None}]},
+    ],
+)
+def test_last_evaluated_sha_falls_back_to_before(
+    monkeypatch: pytest.MonkeyPatch, result: object
+) -> None:
+    _run_env(monkeypatch)
+    api_mock = mock.MagicMock()
+    if isinstance(result, Exception):
+        api_mock.side_effect = result
+    else:
+        api_mock.return_value = result
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", api_mock)
+
+    assert change_detector.last_evaluated_sha("apache/superset", "this", "prev") == (
+        "prev"
+    )
+
+
+def test_last_evaluated_sha_checks_everything_when_every_earlier_run_was_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run that ran is out of reach, so diffing from `before` would skip the
+    replaced pushes."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 500, "head_sha": "this", "conclusion": None},
+            *(
+                {"id": 499 - i, "head_sha": f"replaced-{i}", "conclusion": "cancelled"}
+                for i in range(99)
+            ),
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        assert (
+            change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+            == change_detector.EVALUATE_ALL
+        )
+
+
+def test_last_evaluated_sha_needs_the_run_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for var in ("GITHUB_WORKFLOW_REF", "GITHUB_REF_NAME", "GITHUB_RUN_ID"):
+        monkeypatch.delenv(var, raising=False)
+    with mock.patch.object(change_detector, "fetch_files_github_api") as api_mock:
+        assert change_detector.last_evaluated_sha("apache/superset", "a", "b") == "b"
+    api_mock.assert_not_called()
+
+
+def _push_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, responses: dict[str, object]
+) -> str:
+    event_file = tmp_path / "github-event.json"
+    event_file.write_text(json.dumps({"before": "prev", "after": "this"}))
+    output_file = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    with mock.patch.object(
+        change_detector,
+        "fetch_files_github_api",
+        side_effect=lambda url: responses[url],
+    ):
+        change_detector.main("push", "this", "apache/superset")
+    return output_file.read_text()
+
+
+def test_main_push_since_last_run_covers_a_replaced_python_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The surviving push only touches the frontend; the replaced one touched
+    Python, so python must still be detected."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    output = _push_main(
+        tmp_path,
+        monkeypatch,
+        {
+            RUNS_URL: {
+                "workflow_runs": [
+                    {"id": 499, "head_sha": "prev", "conclusion": "cancelled"},
+                    {"id": 498, "head_sha": "ran", "conclusion": "success"},
+                ]
+            },
+            "https://api.github.com/repos/apache/superset/compare/ran...this": {
+                "files": [
+                    {"filename": "superset/foo.py"},
+                    {"filename": "superset-frontend/src/foo.tsx"},
+                ]
+            },
+        },
+    )
+    assert "python=true" in output
+    assert "frontend=true" in output
+
+
+def test_main_push_without_since_last_run_keeps_the_push_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run_env(monkeypatch)
+    monkeypatch.delenv("CHANGE_DETECTOR_SINCE_LAST_RUN", raising=False)
+    output = _push_main(
+        tmp_path,
+        monkeypatch,
+        {
+            "https://api.github.com/repos/apache/superset/compare/prev...this": {
+                "files": [{"filename": "superset-frontend/src/foo.tsx"}]
+            },
+        },
+    )
+    assert "python=true" not in output
+    assert "frontend=true" in output
+
+
+def test_main_push_since_last_run_assumes_all_changed_without_a_covering_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every earlier run was cancelled, so every group runs, even though this
+    push only touches the frontend."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    output = _push_main(
+        tmp_path,
+        monkeypatch,
+        {
+            RUNS_URL: {
+                "workflow_runs": [
+                    {"id": 499, "head_sha": "prev", "conclusion": "cancelled"},
+                    {"id": 498, "head_sha": "older", "conclusion": "cancelled"},
+                ]
+            },
+        },
+    )
+    for group in change_detector.PATTERNS:
+        assert f"{group}=true" in output

@@ -30,8 +30,9 @@ import {
 
 import type { editors } from '@apache-superset/core';
 import useEffectEvent from 'src/hooks/useEffectEvent';
-import { shallowEqual, useDispatch, useSelector } from 'react-redux';
-import AutoSizer from 'react-virtualized-auto-sizer';
+import { shallowEqual, useSelector } from 'react-redux';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
+import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { t } from '@apache-superset/core/translation';
 import {
   FeatureFlag,
@@ -39,6 +40,7 @@ import {
   getExtensionsRegistry,
   QueryResponse,
   Query,
+  QueryState,
 } from '@superset-ui/core';
 import { Alert } from '@apache-superset/core/components';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
@@ -48,16 +50,18 @@ import type {
   CursorPosition,
 } from 'src/SqlLab/types';
 import type { DatabaseObject } from 'src/features/databases/types';
-import { debounce, isEmpty } from 'lodash';
+import { debounce, isEmpty } from 'lodash-es';
 import Mousetrap from 'mousetrap';
 import {
   Button,
   Divider,
   EmptyState,
+  Flex,
   Input,
+  Loading,
   Modal,
+  Splitter,
 } from '@superset-ui/core/components';
-import { Splitter } from 'src/components/Splitter';
 import { Skeleton } from '@superset-ui/core/components/Skeleton';
 import { Switch } from '@superset-ui/core/components/Switch';
 import { Menu, MenuItemType } from '@superset-ui/core/components/Menu';
@@ -115,11 +119,17 @@ import ShareSqlLabQuery from '../ShareSqlLabQuery';
 import EditorWrapper from '../EditorWrapper';
 import RunQueryActionButton from '../RunQueryActionButton';
 import QueryLimitSelect from '../QueryLimitSelect';
+import TextSizeEditor from '../TextSizeEditor';
+import useEditorFontSize from '../TextSizeEditor/useEditorFontSize';
 import KeyboardShortcutButton, {
   KEY_MAP,
   KeyboardShortcut,
 } from '../KeyboardShortcutButton';
 import SqlEditorTopBar from '../SqlEditorTopBar';
+import SqlEditorLeftBar from '../SqlEditorLeftBar';
+import { resolveView } from 'src/core/views';
+import { useExtensionsReady } from 'src/extensions/useExtensionsReady';
+import useNorthPaneView from './useNorthPaneView';
 
 const bootstrapData = getBootstrapData();
 const scheduledQueriesConf = bootstrapData?.common?.conf?.SCHEDULED_QUERIES;
@@ -187,7 +197,7 @@ const StyledSqlEditor = styled.div`
     }
 
     .SouthPane {
-      & .ant-tabs-tabpane {
+      & .ant-tabs-content {
         margin: 0 ${theme.sizeUnit * 4}px;
         & .ant-tabs {
           margin: 0 ${theme.sizeUnit * -4}px;
@@ -237,39 +247,59 @@ const SqlEditor: FC<Props> = ({
   scheduleQueryWarning,
 }) => {
   const theme = useTheme();
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
 
-  const { database, latestQuery, currentQueryEditorId, hasSqlStatement } =
-    useSelector<
-      SqlLabRootState,
-      {
-        database?: DatabaseObject;
-        latestQuery?: QueryResponse;
-        hideLeftBar?: boolean;
-        currentQueryEditorId: QueryEditor['id'];
-        hasSqlStatement: boolean;
-      }
-    >(({ sqlLab: { unsavedQueryEditor, databases, queries, tabHistory } }) => {
-      let { dbId, latestQueryId, hideLeftBar } = queryEditor;
-      if (unsavedQueryEditor?.id === queryEditor.id) {
-        dbId = unsavedQueryEditor.dbId || dbId;
-        latestQueryId = unsavedQueryEditor.latestQueryId || latestQueryId;
-        hideLeftBar =
-          typeof unsavedQueryEditor.hideLeftBar === 'boolean'
-            ? unsavedQueryEditor.hideLeftBar
-            : hideLeftBar;
-      }
-      return {
-        hasSqlStatement: Boolean(queryEditor.sql?.trim().length > 0),
-        database: databases[dbId || ''],
-        latestQuery: queries[latestQueryId || ''],
-        hideLeftBar,
-        currentQueryEditorId: tabHistory.slice(-1)[0],
-      };
-    }, shallowEqual);
+  const {
+    database,
+    latestQuery,
+    hideLeftBar,
+    currentQueryEditorId,
+    hasSqlStatement,
+  } = useSelector<
+    SqlLabRootState,
+    {
+      database?: DatabaseObject;
+      latestQuery?: QueryResponse;
+      hideLeftBar?: boolean;
+      currentQueryEditorId: QueryEditor['id'];
+      hasSqlStatement: boolean;
+    }
+  >(({ sqlLab: { unsavedQueryEditor, databases, queries, tabHistory } }) => {
+    let { dbId, latestQueryId, hideLeftBar } = queryEditor;
+    if (unsavedQueryEditor?.id === queryEditor.id) {
+      dbId = unsavedQueryEditor.dbId || dbId;
+      latestQueryId = unsavedQueryEditor.latestQueryId || latestQueryId;
+      hideLeftBar = unsavedQueryEditor.hideLeftBar === true;
+    }
+    return {
+      hasSqlStatement: Boolean(queryEditor.sql?.trim().length > 0),
+      database: databases[dbId || ''],
+      latestQuery: queries[latestQueryId || ''],
+      hideLeftBar,
+      currentQueryEditorId: tabHistory.slice(-1)[0],
+    };
+  }, shallowEqual);
 
   const logAction = useLogAction({ queryEditorId: queryEditor.id });
   const isActive = currentQueryEditorId === queryEditor.id;
+
+  // ID of the northPane view active for this tab, or null for the default
+  // SQL editor layout, kept in sync with localStorage across reloads and
+  // other tabs.
+  const { northPaneViewId, northPaneViews } = useNorthPaneView(queryEditor);
+
+  const hasExtensionEditor =
+    !!northPaneViewId &&
+    northPaneViews.some(view => view.id === northPaneViewId);
+
+  // A tab bound to an extension view whose extension hasn't loaded yet (e.g.
+  // right after a reload) shows a loading state, with no editor shortcuts
+  // bound, rather than a runnable SQL editor.
+  const extensionsReady = useExtensionsReady();
+  const awaitingExtensionView =
+    !!northPaneViewId && !hasExtensionEditor && !extensionsReady;
+  const hideQueryPane = hasExtensionEditor || awaitingExtensionView;
+
   const [autorun, setAutorun] = useState(queryEditor.autorun);
   const [ctas, setCtas] = useState('');
   const [northPercent, setNorthPercent] = useState(
@@ -279,8 +309,14 @@ const SqlEditor: FC<Props> = ({
     getItem(LocalStorageKeys.SqllabIsAutocompleteEnabled, true),
   );
   const [renderHTMLEnabled, setRenderHTMLEnabled] = useState(
-    getItem(LocalStorageKeys.SqllabIsRenderHtmlEnabled, true),
+    getItem(LocalStorageKeys.SqllabIsRenderHtmlEnabled, false),
   );
+  const {
+    fontSize: editorFontSize,
+    increase: increaseEditorFontSize,
+    decrease: decreaseEditorFontSize,
+    reset: resetEditorFontSize,
+  } = useEditorFontSize();
   const [showCreateAsModal, setShowCreateAsModal] = useState(false);
   const [createAs, setCreateAs] = useState('');
   const currentSQL = useRef<string>(queryEditor.sql);
@@ -290,6 +326,9 @@ const SqlEditor: FC<Props> = ({
   );
 
   const SqlFormExtension = extensionsRegistry.get('sqleditor.extension.form');
+
+  const successful = latestQuery?.state === QueryState.Success;
+  const resultColumns = latestQuery?.results?.columns || [];
 
   const startQuery = useCallback(
     (
@@ -343,9 +382,9 @@ const SqlEditor: FC<Props> = ({
     if (autorun) {
       setAutorun(false);
       dispatch(queryEditorSetAutorun(queryEditor, false));
-      startQuery();
+      if (!northPaneViewId) startQuery();
     }
-  }, [autorun, dispatch, queryEditor, startQuery]);
+  }, [autorun, dispatch, northPaneViewId, queryEditor, startQuery]);
 
   const getHotkeyConfig = useCallback(() => {
     // Get the user's OS
@@ -626,16 +665,17 @@ const SqlEditor: FC<Props> = ({
   }, [onBeforeUnload, loadQueryEditor, isActive]);
 
   useEffect(() => {
-    // setup hotkeys
-    const hotkeys = getHotkeyConfig();
-    if (isActive) {
-      // MouseTrap always override the same key
-      // Unbind (reset) will be called when App component unmount
-      hotkeys.forEach(keyConfig => {
-        Mousetrap.bind([keyConfig.key], keyConfig.func);
-      });
-    }
-  }, [getHotkeyConfig, latestQuery, isActive]);
+    if (!isActive) return undefined;
+    const bindings = getHotkeyConfig().filter(
+      ({ name }) =>
+        !hideQueryPane ||
+        ['newTab', 'switchTabToLeft', 'switchTabToRight'].includes(name),
+    );
+    bindings.forEach(({ key, func }) => Mousetrap.bind(key, func));
+    return () => {
+      bindings.forEach(({ key }) => Mousetrap.unbind(key));
+    };
+  }, [getHotkeyConfig, hideQueryPane, isActive]);
 
   const onResizeStart = () => {
     // Set the heights on the ace editor and the ace content area after drag starts
@@ -708,7 +748,6 @@ const SqlEditor: FC<Props> = ({
 
   const getSecondaryMenuItems = () => {
     const qe = queryEditor;
-    const successful = latestQuery?.state === 'success';
     const scheduleToolTip = successful
       ? t('Schedule the query periodically')
       : t('You must run the query successfully first');
@@ -854,7 +893,7 @@ const SqlEditor: FC<Props> = ({
           )}
         <SaveQuery
           queryEditorId={queryEditor.id}
-          columns={latestQuery?.results?.columns || []}
+          columns={resultColumns}
           onSave={onSaveQuery}
           onUpdate={(query, remoteId) =>
             dispatch(updateSavedQuery(query, remoteId))
@@ -863,6 +902,13 @@ const SqlEditor: FC<Props> = ({
           database={database}
         />
         <ShareSqlLabQuery queryEditorId={queryEditor.id} />
+        <Divider type="vertical" />
+        <TextSizeEditor
+          fontSize={editorFontSize}
+          onIncreaseFontSize={increaseEditorFontSize}
+          onDecreaseFontSize={decreaseEditorFontSize}
+          onResetFontSize={resetEditorFontSize}
+        />
       </>
     );
   };
@@ -890,7 +936,7 @@ const SqlEditor: FC<Props> = ({
     callback(currentSQL.current);
   };
   const renderCopyQueryButton = () => (
-    <Button type="primary">{t('COPY QUERY')}</Button>
+    <Button type="primary">{t('Copy query')}</Button>
   );
 
   const renderDatasetWarning = () => (
@@ -898,7 +944,7 @@ const SqlEditor: FC<Props> = ({
       css={css`
         margin-bottom: ${theme.sizeUnit * 2}px;
         padding-top: ${theme.sizeUnit * 4}px;
-        .ant-alert-action {
+        .ant-alert-actions {
           align-self: center;
         }
       `}
@@ -974,12 +1020,17 @@ const SqlEditor: FC<Props> = ({
               queryEditorId={queryEditor.id}
               defaultPrimaryActions={renderEditorPrimaryAction()}
               defaultSecondaryActions={getSecondaryMenuItems()}
+              extra={
+                hideLeftBar && (
+                  <SqlEditorLeftBar queryEditorId={queryEditor.id} collapsed />
+                )
+              }
             />
           )}
           {queryEditor.isDataset && renderDatasetWarning()}
           <div className="sql-container">
-            <AutoSizer disableWidth>
-              {({ height }) =>
+            <AutoSizer
+              renderProp={({ height }) =>
                 isActive && (
                   <EditorWrapper
                     autocomplete={autocompleteEnabled}
@@ -987,12 +1038,13 @@ const SqlEditor: FC<Props> = ({
                     onChange={onSqlChanged}
                     queryEditorId={queryEditor.id}
                     onCursorPositionChange={handleCursorPositionChange}
-                    height={`${height}px`}
+                    height={`${height ?? 0}px`}
+                    fontSize={editorFontSize}
                     hotkeys={hotkeys}
                   />
                 )
               }
-            </AutoSizer>
+            />
           </div>
           {SqlFormExtension && (
             <SqlFormExtension
@@ -1036,6 +1088,29 @@ const SqlEditor: FC<Props> = ({
         >
           <Skeleton active />
         </div>
+      ) : northPaneViewId && hasExtensionEditor ? (
+        <Flex
+          vertical
+          css={css`
+            height: 100%;
+          `}
+        >
+          <div
+            css={css`
+              flex: 1;
+              overflow: auto;
+              padding: 0 ${theme.sizeUnit * 4}px;
+            `}
+          >
+            {resolveView(northPaneViewId)}
+          </div>
+        </Flex>
+      ) : awaitingExtensionView ? (
+        <Loading position="inline-centered" />
+      ) : northPaneViewId ? (
+        // Extensions have loaded but none registered this view; fall back to
+        // the query pane instead of an empty state.
+        queryPane()
       ) : showEmptyState && !hasSqlStatement ? (
         <EmptyState
           image="vector.svg"

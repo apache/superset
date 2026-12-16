@@ -25,20 +25,20 @@ import { addDangerToast } from 'src/components/MessageToasts/actions';
 import { DatasetObject } from 'src/features/datasets/AddDataset/types';
 import type { DatabaseObject } from 'src/components';
 
+type DatasetListDatabase = Partial<
+  Pick<DatabaseObject, 'id' | 'database_name' | 'supports_schemas'>
+>;
+
 /**
  * Retrieves all pages of dataset results
  */
 const useDatasetsList = (
-  db:
-    | (DatabaseObject & {
-        owners: [number];
-      })
-    | undefined,
+  db: DatasetListDatabase | undefined,
   schema: string | null | undefined,
 ) => {
   const [datasets, setDatasets] = useState<DatasetObject[]>([]);
   const supportsSchemas = db?.supports_schemas !== false;
-  const encodedSchema = schema ? encodeURIComponent(schema) : null;
+  const encodedSchema = schema != null ? encodeURIComponent(schema) : null;
 
   const getDatasetsList = useCallback(async (filters: object[]) => {
     let results: DatasetObject[] = [];
@@ -84,7 +84,7 @@ const useDatasetsList = (
       { col: 'sql', opr: 'dataset_is_null_or_empty', value: true },
     ];
 
-    if (db?.id !== undefined && (schema || !supportsSchemas)) {
+    if (db?.id !== undefined && (schema != null || !supportsSchemas)) {
       getDatasetsList(filters);
     }
   }, [db?.id, schema, encodedSchema, supportsSchemas, getDatasetsList]);

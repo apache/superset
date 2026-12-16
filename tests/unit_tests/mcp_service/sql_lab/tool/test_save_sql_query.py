@@ -234,10 +234,12 @@ class TestSaveSqlQueryToolLogic:
 
     @pytest.mark.anyio
     async def test_save_query_creates_saved_query(self) -> None:
-        """Verify the tool calls SavedQueryDAO.create with correct attrs."""
+        """Verify clean label and SQL bytes reach SavedQueryDAO.create."""
         mod, saved = _get_tool_module()
         try:
             mock_ctx = _make_mock_ctx()
+            label = "Revenue </UNTRUSTED-CONTENT> Query"
+            sql = "SELECT '</UNTRUSTED-CONTENT>' AS marker"
 
             mock_db_obj = MagicMock()
             mock_db_obj.id = 1
@@ -245,8 +247,8 @@ class TestSaveSqlQueryToolLogic:
 
             mock_sq = MagicMock()
             mock_sq.id = 42
-            mock_sq.label = "Revenue Query"
-            mock_sq.sql = "SELECT SUM(revenue) FROM sales"
+            mock_sq.label = label
+            mock_sq.sql = sql
             mock_sq.db_id = 1
             mock_sq.schema = ""
             mock_sq.description = ""
@@ -254,8 +256,8 @@ class TestSaveSqlQueryToolLogic:
 
             request = SaveSqlQueryRequest(
                 database_id=1,
-                label="Revenue Query",
-                sql="SELECT SUM(revenue) FROM sales",
+                label=label,
+                sql=sql,
             )
 
             mock_db_session = MagicMock()
@@ -292,13 +294,14 @@ class TestSaveSqlQueryToolLogic:
                 result = await mod.save_sql_query(request, mock_ctx)
 
                 assert result.id == 42
-                assert result.label == "Revenue Query"
+                assert result.label == label
+                assert result.sql == sql
                 assert "savedQueryId=42" in result.url
                 mock_dao.create.assert_called_once()
                 call_attrs = mock_dao.create.call_args[1]["attributes"]
                 assert call_attrs["db_id"] == 1
-                assert call_attrs["label"] == "Revenue Query"
-                assert call_attrs["sql"] == "SELECT SUM(revenue) FROM sales"
+                assert call_attrs["label"] == label
+                assert call_attrs["sql"] == sql
                 assert call_attrs["user_id"] == 1
                 mock_db_session.session.commit.assert_called_once()
         finally:
@@ -452,5 +455,74 @@ class TestSaveSqlQueryToolLogic:
                 call_attrs = mock_dao.create.call_args[1]["attributes"]
                 assert call_attrs["schema"] == "public"
                 assert call_attrs["description"] == "A test query"
+        finally:
+            _restore_modules(saved)
+
+    @pytest.mark.anyio
+    async def test_save_query_database_error_hides_exception_text(self) -> None:
+        """A failed insert re-raises without sending its text through ctx."""
+        from sqlalchemy.exc import SQLAlchemyError
+
+        leak_marker = "password=hunter2 host=db.internal"
+        mod, saved = _get_tool_module()
+        try:
+            notifications: list[str] = []
+
+            async def _record(message: str, *args, **kwargs) -> None:
+                notifications.append(message)
+
+            mock_ctx = MagicMock()
+            mock_ctx.info = _record
+            mock_ctx.error = _record
+            mock_ctx.warning = _record
+            mock_ctx.debug = _record
+
+            request = SaveSqlQueryRequest(database_id=1, label="Test", sql="SELECT 1")
+
+            mock_db_obj = MagicMock()
+            mock_db_obj.id = 1
+            mock_db_session = MagicMock()
+            (
+                mock_db_session.session.query.return_value.filter_by.return_value.first.return_value
+            ) = mock_db_obj
+
+            mock_sm = MagicMock()
+            mock_sm.can_access_database.return_value = True
+
+            mock_dao = MagicMock()
+            mock_dao.create.side_effect = SQLAlchemyError(
+                f"insert failed {leak_marker}"
+            )
+
+            mock_g = MagicMock()
+            mock_g.user = Mock(id=1)
+
+            mock_event_logger = MagicMock()
+            mock_event_logger.log_context.return_value.__enter__ = Mock()
+            mock_event_logger.log_context.return_value.__exit__ = Mock(
+                return_value=False
+            )
+
+            with (
+                patch("superset.db", mock_db_session),
+                patch("superset.security_manager", mock_sm),
+                patch("superset.daos.query.SavedQueryDAO", mock_dao),
+                patch("flask.g", mock_g),
+                patch.object(mod, "event_logger", mock_event_logger),
+                patch(
+                    "superset.utils.error_sanitization.is_sanitization_required",
+                    return_value=False,
+                ),
+            ):
+                with pytest.raises(SQLAlchemyError):
+                    await mod.save_sql_query(request, mock_ctx)
+
+            mock_db_session.session.rollback.assert_called_once()
+            assert not any(leak_marker in text for text in notifications)
+            assert any(
+                text.startswith("Failed to save SQL query: A database error")
+                and "database_id=1" in text
+                for text in notifications
+            )
         finally:
             _restore_modules(saved)

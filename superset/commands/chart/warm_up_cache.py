@@ -15,24 +15,26 @@
 # specific language governing permissions and limitations
 # under the License.
 
-
 from typing import Any, cast, Optional, Union
-
-from flask import g
 
 from superset.commands.base import BaseCommand
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.commands.chart.exceptions import (
+    ChartAccessDeniedError,
     ChartInvalidError,
     WarmUpCacheChartNotFoundError,
 )
 from superset.common.db_query_status import QueryStatus
-from superset.extensions import db
+from superset.exceptions import SupersetSecurityException
+from superset.extensions import db, security_manager
 from superset.models.slice import Slice
+from superset.semantic_layers.access import (
+    is_semantic_layers_enabled,
+    SemanticLayersDisabledError,
+)
 from superset.utils import json
-from superset.utils.core import error_msg_from_exception, QueryObjectFilterClause
-from superset.views.utils import get_dashboard_extra_filters, get_form_data, get_viz
-from superset.viz import viz_types
+from superset.utils.core import error_msg_from_exception
+from superset.views.utils import get_dashboard_extra_filters_and_overrides
 
 
 class ChartWarmUpCacheCommand(BaseCommand):
@@ -46,50 +48,43 @@ class ChartWarmUpCacheCommand(BaseCommand):
         self._dashboard_id = dashboard_id
         self._extra_filters = extra_filters
 
-    def _get_dashboard_filters(self, chart_id: int) -> list[dict[str, Any]]:
-        """Retrieve dashboard filters from extra_filters or dashboard metadata."""
+    def _get_dashboard_filters(
+        self, chart_id: int
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """
+        Retrieve dashboard filters and the dashboard's native overrides.
+
+        Explicit ``extra_filters`` leave the chart's saved time settings unchanged.
+        """
         if not self._dashboard_id:
-            return []
+            return [], {}
 
         if self._extra_filters:
-            return json.loads(self._extra_filters)
+            extra_filters = json.loads(self._extra_filters)
+            if not isinstance(extra_filters, list):
+                raise ChartInvalidError(
+                    "extra_filters must be a JSON list of filter clauses"
+                )
+            return extra_filters, {}
 
-        return get_dashboard_extra_filters(chart_id, self._dashboard_id)
-
-    def _warm_up_legacy_cache(
-        self, chart: Slice, form_data: dict[str, Any]
-    ) -> tuple[Any, Any]:
-        """Warm up cache for legacy visualizations."""
-        if not chart.datasource:
-            raise ChartInvalidError("Chart's datasource does not exist")
-
-        if self._dashboard_id:
-            form_data["extra_filters"] = self._get_dashboard_filters(chart.id)
-
-        g.form_data = form_data
-        payload = get_viz(
-            datasource_type=chart.datasource.type,
-            datasource_id=chart.datasource.id,
-            form_data=form_data,
-            force=True,
-        ).get_payload()
-        delattr(g, "form_data")
-
-        return payload["errors"] or None, payload["status"]
+        return get_dashboard_extra_filters_and_overrides(chart_id, self._dashboard_id)
 
     def _warm_up_non_legacy_cache(self, chart: Slice) -> tuple[Any, Any]:
         """Warm up cache for non-legacy visualizations."""
-        query_context = chart.get_query_context()
+        dashboard_filters, dashboard_overrides = self._get_dashboard_filters(chart.id)
+        # Apply the dashboard's filter clauses and its Time Range, Time Grain and
+        # Time Column defaults before the factory derives each query's bounds
+        # and time column, as the dashboard sends them.
+        query_context = chart.get_query_context(
+            dashboard_overrides=dashboard_overrides,
+            dashboard_filters=dashboard_filters,
+        )
 
         if not query_context:
-            raise ChartInvalidError("Chart's query context does not exist")
-
-        # Apply dashboard filters if dashboard_id is provided
-        if dashboard_filters := self._get_dashboard_filters(chart.id):
-            for query in query_context.queries:
-                query.filter.extend(
-                    cast(list[QueryObjectFilterClause], dashboard_filters)
-                )
+            raise ChartInvalidError(
+                "Chart's query context does not exist. Open the chart in "
+                "Explore once (or re-save it) to generate it."
+            )
 
         query_context.force = True
         command = ChartDataCommand(query_context)
@@ -105,17 +100,23 @@ class ChartWarmUpCacheCommand(BaseCommand):
 
         return None, QueryStatus.SUCCESS
 
-    def run(self) -> dict[str, Any]:
-        self.validate()
-        chart = cast(Slice, self._chart_or_id)
+    def run(self, *, skip_disabled: bool = False) -> dict[str, Any]:
+        """Warm one chart, optionally returning a disabled result for batch callers."""
+        try:
+            self.validate()
+        except SemanticLayersDisabledError:
+            if not skip_disabled:
+                raise
+            disabled_chart: Slice = cast(Slice, self._chart_or_id)
+            return {
+                "chart_id": disabled_chart.id,
+                "viz_error": SemanticLayersDisabledError.message,
+                "viz_status": None,
+            }
+        chart: Slice = cast(Slice, self._chart_or_id)
 
         try:
-            form_data = get_form_data(chart.id, use_slice_data=True)[0]
-
-            if form_data.get("viz_type") in viz_types:
-                error, status = self._warm_up_legacy_cache(chart, form_data)
-            else:
-                error, status = self._warm_up_non_legacy_cache(chart)
+            error, status = self._warm_up_non_legacy_cache(chart)
         except Exception as ex:  # pylint: disable=broad-except
             error = error_msg_from_exception(ex)
             status = None
@@ -124,8 +125,18 @@ class ChartWarmUpCacheCommand(BaseCommand):
 
     def validate(self) -> None:
         if isinstance(self._chart_or_id, Slice):
-            return
-        chart = db.session.query(Slice).filter_by(id=self._chart_or_id).scalar()
-        if not chart:
-            raise WarmUpCacheChartNotFoundError()
-        self._chart_or_id = chart
+            chart = self._chart_or_id
+        else:
+            chart = db.session.query(Slice).filter_by(id=self._chart_or_id).scalar()
+            if not chart:
+                raise WarmUpCacheChartNotFoundError()
+            self._chart_or_id = chart
+        if (
+            chart.datasource_type == "semantic_view"
+            and not is_semantic_layers_enabled()
+        ):
+            raise SemanticLayersDisabledError()
+        try:
+            security_manager.raise_for_access(chart=chart)
+        except SupersetSecurityException as ex:
+            raise ChartAccessDeniedError() from ex

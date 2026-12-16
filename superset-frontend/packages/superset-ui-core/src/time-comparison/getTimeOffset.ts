@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { isEmpty } from 'lodash';
+import { isEmpty } from 'lodash-es';
 import { ensureIsArray } from '../utils';
 import { customTimeRangeDecode } from './customTimeRangeDecode';
 
@@ -91,7 +91,7 @@ export const parseDttmToDate = (
   if (dttm?.includes('ago')) {
     const parts = dttm.split(' ');
     const amount = parseInt(parts[0], 10);
-    const unit = parts[1];
+    const [, unit] = parts;
     switch (unit) {
       case 'day':
       case 'days':

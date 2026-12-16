@@ -16,15 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { handleKeyboardActivation } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import type { NodeRendererProps } from 'react-arborist';
-import { Icons, Typography } from '@superset-ui/core/components';
-import RefreshLabel from '@superset-ui/core/components/RefreshLabel';
+import { Icons, Tooltip, Typography } from '@superset-ui/core/components';
 import ColumnElement from 'src/SqlLab/components/ColumnElement';
 import { ActionButton } from '@superset-ui/core/components/ActionButton';
 import copyTextToClipboard from 'src/utils/copy';
-import type { TreeNodeData } from './types';
+import { type TreeNodeData, type TableReference, getTableKey } from './types';
 
 const StyledColumnNode = styled.div`
   & > .ant-flex {
@@ -91,18 +91,24 @@ export interface TreeNodeRendererProps extends NodeRendererProps<TreeNodeData> {
     schemaName: string,
     catalogName: string | null,
   ) => void;
-  handleUnpinTable: (tableName: string, schemaName: string) => void;
+  handleUnpinTable: (
+    tableName: string,
+    schemaName: string,
+    catalogName: string | null,
+  ) => void;
   handlePinSchema: (schemaName: string) => void;
   handleUnpinSchema: (schemaName: string) => void;
   refreshTableSchema: (id: string) => void;
   sortedTables: Record<string, boolean>;
   toggleSortColumns: (tableId: string) => void;
+  showTablePins?: boolean;
+  existingTableKeys?: Set<string>;
+  onPreviewTable?: (table: TableReference) => void;
 }
 
 const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
   node,
   style,
-  manuallyOpenedNodes,
   loadingNodes,
   searchTerm,
   catalog,
@@ -117,14 +123,24 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
   refreshTableSchema,
   sortedTables,
   toggleSortColumns,
+  showTablePins = true,
+  existingTableKeys,
+  onPreviewTable,
 }) => {
   const theme = useTheme();
   const { data } = node;
   const parts = data.id.split(':');
-  const [identifier, _dbId, schema, tableName] = parts;
-
+  const [identifier, _dbId, parsedSchema, parsedTable] = parts;
+  const schema = data.schema ?? parsedSchema;
+  const tableName = data.type === 'table' ? data.name : parsedTable;
+  const table = { schema, table_name: tableName };
   const isManuallyOpen = node.isOpen && !node.data.disableCheckbox;
   const isLoading = loadingNodes[data.id] ?? false;
+  const isTablePreviewMode = Boolean(onPreviewTable);
+  const nodeOpacity =
+    isTablePreviewMode && identifier === 'table'
+      ? getOpacity(!node.isSelected)
+      : getOpacity(data.disableCheckbox);
 
   const renderIcon = () => {
     if (identifier === 'schema') {
@@ -175,19 +191,35 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
 
   // Column nodes use ColumnElement
   if (identifier === 'column' && data.columnData) {
+    const columnOpacity = isTablePreviewMode
+      ? getOpacity(!node.isSelected && !node.parent?.isSelected)
+      : 1;
     return (
       <StyledColumnNode
         className="tree-node"
         style={style}
+        css={css`
+          opacity: ${columnOpacity};
+        `}
         data-selected={node.isSelected}
-        onClick={() => node.select()}
+        onClick={e => {
+          if (isTablePreviewMode) {
+            e.stopPropagation();
+          } else {
+            node.select();
+          }
+        }}
       >
         <ColumnElement
           column={data.columnData}
           actions={
+            // Pure event-boundary wrapper: only stops the click/keydown from
+            // reaching the row's select handler, not itself interactive.
+            // eslint-disable-next-line jsx-a11y/no-static-element-interactions
             <span
               className="col-copy-action"
               onClick={e => e.stopPropagation()}
+              onKeyDown={e => e.stopPropagation()}
             >
               <ActionButton
                 label={`copy-col-${data.name}`}
@@ -205,23 +237,43 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
   }
 
   return (
+    // react-arborist's row wrapper (an ancestor of this element) already
+    // supplies role="treeitem" and roving tabIndex/keyboard nav; this div
+    // just forwards clicks/keys to node.select()/toggle(), so adding its
+    // own role would create a nested-interactive-role anti-pattern.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       className="tree-node"
       style={style}
       data-selected={node.isSelected}
       onClick={e => {
         e.stopPropagation();
+        if (data.type === 'table' && onPreviewTable) {
+          node.select();
+          onPreviewTable(table);
+        }
         if (node.isLeaf) {
           node.select();
         } else {
           node.toggle();
         }
       }}
+      onKeyDown={handleKeyboardActivation(() => {
+        if (data.type === 'table' && onPreviewTable) {
+          node.select();
+          onPreviewTable(table);
+        }
+        if (node.isLeaf) {
+          node.select();
+        } else {
+          node.toggle();
+        }
+      })}
     >
       <span
         className="tree-node-icon"
         css={css`
-          opacity: ${getOpacity(data.disableCheckbox)};
+          opacity: ${nodeOpacity};
         `}
       >
         {renderIcon()}
@@ -229,7 +281,7 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
       <Typography.Text
         className="tree-node-title"
         css={css`
-          opacity: ${getOpacity(data.disableCheckbox)};
+          opacity: ${nodeOpacity};
         `}
         ellipsis={{
           tooltip: { title: data.name, placement: 'topLeft' },
@@ -238,10 +290,13 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
         {highlightText(data.name, searchTerm)}
       </Typography.Text>
       {identifier === 'schema' && (
+        // Pure event-boundary wrapper: only stops the click/keydown from
+        // reaching the row's select handler, not itself interactive.
+        // eslint-disable-next-line jsx-a11y/no-static-element-interactions
         <div
           className="side-action-container"
-          role="menu"
           onClick={e => e.stopPropagation()}
+          onKeyDown={e => e.stopPropagation()}
         >
           {pinnedSchemas.has(schema) && (
             <div className="action-static">
@@ -260,16 +315,17 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
             </div>
           )}
           <div className="action-hover">
-            <RefreshLabel
-              onClick={e => {
-                e.stopPropagation();
+            <ActionButton
+              label={`refresh-schema-${schema}`}
+              tooltip={t('Force refresh table list')}
+              icon={<Icons.SyncOutlined iconSize="m" />}
+              onClick={() => {
                 handleRefreshTables({
                   dbId: Number(_dbId),
                   catalog,
                   schema,
                 });
               }}
-              tooltipContent={t('Force refresh table list')}
             />
             <ActionButton
               label={
@@ -301,15 +357,31 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
       {identifier === 'table' &&
         (() => {
           const nodeDbId = Number(_dbId);
-          const tableKey = `${nodeDbId}:${schema}:${tableName}`;
+          const tableKey = getTableKey(nodeDbId, catalog, schema, tableName);
           const isPinned = pinnedTableKeys.has(tableKey);
+          const hasExistingDataset = existingTableKeys?.has(tableKey) ?? false;
           const selectStar = selectStarMap[tableKey];
           return (
+            // Pure event-boundary wrapper: only stops the click/keydown from
+            // reaching the row's select handler, not itself interactive.
+            // eslint-disable-next-line jsx-a11y/no-static-element-interactions
             <div
               className="side-action-container"
-              role="menu"
               onClick={e => e.stopPropagation()}
+              onKeyDown={e => e.stopPropagation()}
             >
+              {hasExistingDataset && (
+                <Tooltip title={t('This table already has a dataset')}>
+                  <Icons.WarningOutlined
+                    iconSize="m"
+                    aria-label={t('This table already has a dataset')}
+                    css={css`
+                      color: ${theme.colorWarning};
+                      margin-right: ${theme.sizeUnit}px;
+                    `}
+                  />
+                </Tooltip>
+              )}
               {isPinned && (
                 <div className="action-static">
                   <ActionButton
@@ -322,7 +394,9 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
                         `}
                       />
                     }
-                    onClick={() => handleUnpinTable(tableName, schema)}
+                    onClick={() =>
+                      handleUnpinTable(tableName, schema, catalog ?? null)
+                    }
                   />
                 </div>
               )}
@@ -348,9 +422,9 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
                     <Icons.SortAscendingOutlined
                       iconSize="m"
                       css={css`
-                        color: ${sortedTables[data.id]
-                          ? theme.colorPrimary
-                          : 'inherit'};
+                        color: ${
+                          sortedTables[data.id] ? theme.colorPrimary : 'inherit'
+                        };
                       `}
                     />
                   }
@@ -362,30 +436,32 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
                   icon={<Icons.SyncOutlined iconSize="m" />}
                   onClick={() => refreshTableSchema(data.id)}
                 />
-                <ActionButton
-                  label={
-                    isPinned
-                      ? `unpin-${schema}-${tableName}`
-                      : `pin-${schema}-${tableName}`
-                  }
-                  tooltip={
-                    isPinned
-                      ? t('Unpin from the result panel')
-                      : t('Pin to the result panel')
-                  }
-                  icon={
-                    isPinned ? (
-                      <Icons.PushpinFilled iconSize="m" />
-                    ) : (
-                      <Icons.PushpinOutlined iconSize="m" />
-                    )
-                  }
-                  onClick={() =>
-                    isPinned
-                      ? handleUnpinTable(tableName, schema)
-                      : handlePinTable(tableName, schema, catalog ?? null)
-                  }
-                />
+                {showTablePins && (
+                  <ActionButton
+                    label={
+                      isPinned
+                        ? `unpin-${schema}-${tableName}`
+                        : `pin-${schema}-${tableName}`
+                    }
+                    tooltip={
+                      isPinned
+                        ? t('Unpin from the result panel')
+                        : t('Pin to the result panel')
+                    }
+                    icon={
+                      isPinned ? (
+                        <Icons.PushpinFilled iconSize="m" />
+                      ) : (
+                        <Icons.PushpinOutlined iconSize="m" />
+                      )
+                    }
+                    onClick={() =>
+                      isPinned
+                        ? handleUnpinTable(tableName, schema, catalog ?? null)
+                        : handlePinTable(tableName, schema, catalog ?? null)
+                    }
+                  />
+                )}
                 <ActionButton
                   label={`toggle-${schema}-${tableName}`}
                   tooltip={isManuallyOpen ? t('Collapse') : t('Expand')}

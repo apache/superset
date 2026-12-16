@@ -26,10 +26,12 @@ import {
   useMemo,
 } from 'react';
 
-import AutoSizer from 'react-virtualized-auto-sizer';
-import { shallowEqual, useDispatch, useSelector } from 'react-redux';
+import { AutoSizer } from 'react-virtualized-auto-sizer';
+import { useSelector } from 'react-redux';
+import { shallowEqual } from 'src/utils/shallowEqual';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { useHistory } from 'react-router-dom';
-import { pick } from 'lodash';
+import { pick } from 'lodash-es';
 import {
   Button,
   ButtonGroup,
@@ -43,8 +45,10 @@ import {
   FilterableTable,
   ErrorMessageWithStackTrace,
 } from 'src/components';
+import type { GridThemeOverrides } from 'src/components/GridTable/types';
+import { buildResultsGridThemeOverrides } from './buildResultsGridThemeOverrides';
 import { nanoid } from 'nanoid';
-import { t } from '@apache-superset/core/translation';
+import { t, tn } from '@apache-superset/core/translation';
 import {
   QueryState,
   usePrevious,
@@ -52,7 +56,6 @@ import {
   getExtensionsRegistry,
   ErrorTypeEnum,
 } from '@superset-ui/core';
-import { tn } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
 import { styled, useTheme, css } from '@apache-superset/core/theme';
 import {
@@ -86,18 +89,24 @@ import { usePermissions } from 'src/hooks/usePermissions';
 import { StreamingExportModal } from 'src/components/StreamingExportModal';
 import { useStreamingExport } from 'src/components/StreamingExportModal/useStreamingExport';
 import { useConfirmModal } from 'src/hooks/useConfirmModal';
-import { makeUrl } from 'src/utils/pathUtils';
+import { makeUrl, openInNewTab, redirect } from 'src/utils/navigationUtils';
+import {
+  isDownloadReasonRequired,
+  requestDownloadReason,
+  withDownloadReason,
+} from 'src/utils/downloadReason';
 import ExploreCtasResultsButton from '../ExploreCtasResultsButton';
 import ExploreResultsButton from '../ExploreResultsButton';
 import HighlightedSql from '../HighlightedSql';
 import PanelToolbar from 'src/components/PanelToolbar';
-import { ViewLocations } from 'src/SqlLab/contributions';
+import { ViewLocations } from 'src/core/viewLocations';
 
 enum LimitingFactor {
   Query = 'QUERY',
   QueryAndDropdown = 'QUERY_AND_DROPDOWN',
   Dropdown = 'DROPDOWN',
   NotLimited = 'NOT_LIMITED',
+  Memory = 'MEMORY',
 }
 
 export interface ResultSetProps {
@@ -105,14 +114,12 @@ export interface ResultSetProps {
   csv?: boolean;
   database?: Record<string, any>;
   displayLimit: number;
-  height?: number;
   queryId: string;
   search?: boolean;
   showSql?: boolean;
   showSqlInline?: boolean;
   visualize?: boolean;
   defaultQueryLimit: number;
-  useFixedHeight?: boolean;
 }
 
 const ResultContainer = styled.div`
@@ -137,7 +144,6 @@ const ResultlessStyles = styled.div`
 // but wrapping text too so text doesn't overflow
 const MonospaceDiv = styled.div`
   font-family: ${({ theme }) => theme.fontFamilyCode};
-  white-space: pre;
   word-break: break-word;
   overflow-x: auto;
   white-space: pre-wrap;
@@ -163,14 +169,12 @@ const ResultSet = ({
   csv = true,
   database = {},
   displayLimit,
-  height,
   queryId,
   search = true,
   showSql = false,
   showSqlInline = false,
   visualize = true,
   defaultQueryLimit,
-  useFixedHeight = false,
 }: ResultSetProps) => {
   const streamingThreshold = useSelector(
     (state: SqlLabRootState) =>
@@ -213,6 +217,12 @@ const ResultSet = ({
     extensionsRegistry.get('sqleditor.extension.resultTable') ??
     FilterableTable;
   const theme = useTheme();
+
+  const resultsGridThemeOverrides = useMemo<GridThemeOverrides | undefined>(
+    () => buildResultsGridThemeOverrides(theme),
+    [theme],
+  );
+
   const [searchText, setSearchText] = useState('');
   const [cachedData, setCachedData] = useState<Record<string, unknown>[]>([]);
   const [showSaveDatasetModal, setShowSaveDatasetModal] = useState(false);
@@ -231,7 +241,7 @@ const ResultSet = ({
     canCopyClipboardSqlLab: canCopyClipboard,
   } = usePermissions();
   const history = useHistory();
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
   const logAction = useLogAction({ queryId, sqlEditorId: query.sqlEditorId });
   const { showConfirm, ConfirmModal } = useConfirmModal();
 
@@ -310,7 +320,9 @@ const ResultSet = ({
         includeAppRoot,
       );
       if (openInNewWindow) {
-        window.open(url, '_blank', 'noreferrer');
+        // `url` is from `mountExploreUrl(..., includeAppRoot=true)`; the
+        // helper re-applies `ensureAppRoot` idempotently.
+        openInNewTab(url);
       } else {
         history.push(url);
       }
@@ -364,25 +376,59 @@ const ResultSet = ({
         schema: query?.schema,
       };
 
-      const handleDownloadCsv = (event: React.MouseEvent<HTMLElement>) => {
-        logAction(LOG_ACTIONS_SQLLAB_DOWNLOAD_CSV, {});
+      const handleDownloadCsv = async (
+        event: React.MouseEvent<HTMLElement>,
+      ) => {
+        const confirmLimit =
+          limitingFactor === LimitingFactor.Dropdown && limit === rowsCount;
+        if (!isDownloadReasonRequired() && !confirmLimit) {
+          // Flag off: keep the anchor's native navigation (cmd/ctrl-click,
+          // "open in new tab", ...) exactly as before.
+          logAction(LOG_ACTIONS_SQLLAB_DOWNLOAD_CSV, {});
+          return;
+        }
+        // Take over the navigation so the reason / confirm dialog runs first.
+        event.preventDefault();
 
-        if (limitingFactor === LimitingFactor.Dropdown && limit === rowsCount) {
-          event.preventDefault();
+        // Ask for the reason before the LIMIT confirm so the dialogs never stack.
+        let downloadReason = '';
+        if (isDownloadReasonRequired()) {
+          const reason = await requestDownloadReason();
+          if (reason === null) {
+            return; // the user cancelled the download reason dialog
+          }
+          downloadReason = reason;
+        }
 
+        const downloadCsv = () => {
+          // Only log once the download really starts (not on a cancelled dialog).
+          logAction(LOG_ACTIONS_SQLLAB_DOWNLOAD_CSV, {});
+          // `getExportCsvUrl` already runs the path through `makeUrl`;
+          // `redirect` re-applies `ensureAppRoot` idempotently and routes
+          // the sink through navigationUtils' barriers (scheme allowlist,
+          // userinfo rejection, backslash rejection), which is a
+          // strict superset of what `sanitizeUrl` from master PR #40546
+          // provides.
+          redirect(
+            withDownloadReason(getExportCsvUrl(query.id), downloadReason),
+          );
+        };
+
+        if (confirmLimit) {
           showConfirm({
             title: t('Download is on the way'),
             body: t(
               'Downloading %(rows)s rows based on the LIMIT configuration. If you want the entire result set, you need to adjust the LIMIT.',
               { rows: rowsCount.toLocaleString() },
             ),
-            onConfirm: () => {
-              window.location.href = getExportCsvUrl(query.id);
-            },
-            confirmText: t('OK'),
+            onConfirm: downloadCsv,
+            confirmText: t('Confirm'),
             cancelText: t('Close'),
           });
+          return;
         }
+
+        downloadCsv();
       };
 
       const defaultPrimaryActions = (
@@ -411,19 +457,34 @@ const ResultSet = ({
                   href: getExportCsvUrl(query.id),
                 })}
               data-test="export-csv-button"
-              onClick={e => {
+              onClick={async e => {
                 if (!canExportData) return;
                 const useStreaming = shouldUseStreamingExport();
 
                 if (useStreaming) {
                   e.preventDefault();
+                  let downloadReason = '';
+                  if (isDownloadReasonRequired()) {
+                    const reason = await requestDownloadReason();
+                    if (reason === null) return;
+                    downloadReason = reason;
+                  }
                   setShowStreamingModal(true);
 
                   startExport({
-                    url: makeUrl('/api/v1/sqllab/export_streaming/'),
+                    url: withDownloadReason(
+                      makeUrl('/api/v1/sqllab/export_streaming/'),
+                      downloadReason,
+                    ),
                     payload: { client_id: query.id },
                     exportType: 'csv',
-                    expectedRows: rows,
+                    exportSource: 'sqllab',
+                    // A memory-capped result shows fewer rows than the
+                    // uncapped export streams, so its count is no estimate.
+                    expectedRows:
+                      query.limitingFactor === LimitingFactor.Memory
+                        ? undefined
+                        : rows,
                   });
                 } else {
                   handleDownloadCsv(e);
@@ -514,6 +575,17 @@ const ResultSet = ({
         'The number of rows displayed is limited to %(rows)d by the query and limit dropdown.',
         { rows },
       );
+    } else if (limitingFactor === LimitingFactor.Memory) {
+      limitMessage =
+        csv && canExportData
+          ? t(
+              'The number of rows displayed is limited to %(rows)d due to memory constraints. CSV downloads rerun eligible read-only queries up to the query limit. Scripts with writes, opaque control-flow blocks on any engine, and BigQuery statements that cannot be fully parsed export only stored rows, which may remain memory-capped. Without stored results, their downloads fail.',
+              { rows },
+            )
+          : t(
+              'The number of rows displayed is limited to %(rows)d due to memory constraints.',
+              { rows },
+            );
     } else if (shouldUseDefaultDropdownAlert) {
       limitMessage = t(
         'The number of rows displayed is limited to %(rows)d by the dropdown.',
@@ -606,7 +678,26 @@ const ResultSet = ({
   }
 
   if (query.state === QueryState.Failed) {
-    const errors = [...(query.extra?.errors || []), ...(query.errors || [])];
+    // A failed query can carry the same error in both `query.errors` (set by
+    // the queryFailed action) and `query.extra.errors` (set by the async
+    // refresh). When falling back to async polling both get populated with
+    // identical errors, so deduplicate to avoid rendering each error twice.
+    const seenErrors = new Set<string>();
+    const errors = [
+      ...(query.extra?.errors || []),
+      ...(query.errors || []),
+    ].filter(error => {
+      // json-bigint parsing can leave native BigInt values in payloads,
+      // which JSON.stringify rejects; serialize them as strings.
+      const key = JSON.stringify(error, (_, value) =>
+        typeof value === 'bigint' ? value.toString() : value,
+      );
+      if (seenErrors.has(key)) {
+        return false;
+      }
+      seenErrors.add(key);
+      return true;
+    });
 
     return (
       <ResultlessStyles>
@@ -688,7 +779,7 @@ const ResultSet = ({
     if (data && data.length > 0) {
       const allowHTML = getItem(
         LocalStorageKeys.SqllabIsRenderHtmlEnabled,
-        true,
+        false,
       );
 
       const tableProps = {
@@ -698,6 +789,8 @@ const ResultSet = ({
         filterText: searchText,
         expandedColumns,
         allowHTML,
+        expandLongText: true,
+        themeOverrides: resultsGridThemeOverrides,
       };
 
       return (
@@ -755,22 +848,18 @@ const ResultSet = ({
                 />
               )}
             </div>
-            {useFixedHeight && height !== undefined ? (
-              <ResultTable {...tableProps} height={height} />
-            ) : (
-              <div
-                css={css`
-                  flex: 1 1 auto;
-                  padding-bottom: ${theme.sizeUnit * 3}px;
-                `}
-              >
-                <AutoSizer disableWidth>
-                  {({ height: autoHeight }) => (
-                    <ResultTable {...tableProps} height={autoHeight} />
-                  )}
-                </AutoSizer>
-              </div>
-            )}
+            <div
+              css={css`
+                flex: 1 1 auto;
+                padding-bottom: ${theme.sizeUnit * 3}px;
+              `}
+            >
+              <AutoSizer
+                renderProp={({ height }) => (
+                  <ResultTable {...tableProps} height={height ?? 0} />
+                )}
+              />
+            </div>
           </ResultContainer>
           <StreamingExportModal
             visible={showStreamingModal}

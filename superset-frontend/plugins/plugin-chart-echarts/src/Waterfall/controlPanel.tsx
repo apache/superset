@@ -16,13 +16,20 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import {
+  ensureIsArray,
+  getMetricLabel,
+  QueryFormMetric,
+} from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import {
+  columnChoices,
   ControlPanelConfig,
   ControlSubSectionHeader,
   D3_TIME_FORMAT_DOCS,
   DEFAULT_TIME_FORMAT,
   formatSelectOptions,
+  getStandardizedControls,
   sharedControls,
 } from '@superset-ui/chart-controls';
 import { showValueControl } from '../controls';
@@ -37,6 +44,74 @@ const config: ControlPanelConfig = {
         ['time_grain_sqla'],
         ['groupby'],
         ['metric'],
+        [
+          {
+            name: 'x_axis_sort',
+            config: {
+              // XAxisSortControl (rather than SelectControl) is what honors
+              // `shouldReset`, clearing the stored value when it goes stale.
+              type: 'XAxisSortControl',
+              label: t('Sort by'),
+              default: null,
+              clearable: true,
+              freeForm: false,
+              description: t(
+                'Column or metric used to order the X-axis categories. ' +
+                  'Pick a dedicated sort column to control the category ' +
+                  'order — for example, to drive a waterfall movement ' +
+                  'narrative. A column that is not the X-axis or the ' +
+                  'breakdown is ordered by its lowest value within each ' +
+                  'category, so the sort never changes what the bars ' +
+                  'aggregate. Leave empty to sort by the X-axis value.',
+              ),
+              // Re-run on every state change so the choices (and the reset
+              // check below) stay in sync when the metric changes.
+              shouldMapStateToProps: () => true,
+              mapStateToProps: ({ datasource, controls }, controlState) => {
+                const columns = columnChoices(datasource);
+                const metric = controls?.metric?.value as
+                  | QueryFormMetric
+                  | undefined;
+                const metricLabel = metric ? getMetricLabel(metric) : undefined;
+                const choices =
+                  metricLabel &&
+                  !columns.some(([value]) => value === metricLabel)
+                    ? [...columns, [metricLabel, metricLabel]]
+                    : columns;
+                // Reset the stored value when it is no longer a valid column
+                // or metric (e.g. the referenced metric was changed) so a
+                // stale key cannot leak into the query as an unknown column.
+                // An empty value has nothing to reset.
+                const currentValue = controlState?.value;
+                const shouldReset =
+                  currentValue !== null &&
+                  currentValue !== undefined &&
+                  currentValue !== '' &&
+                  !(
+                    typeof currentValue === 'string' &&
+                    choices.some(([value]) => value === currentValue)
+                  );
+                return { choices, shouldReset };
+              },
+            },
+          },
+        ],
+        [
+          {
+            name: 'x_axis_sort_asc',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Sort ascending'),
+              default: true,
+              description: t(
+                'Whether the X-axis categories are ordered ascending or ' +
+                  'descending by the selected sort field.',
+              ),
+              visibility: ({ controls }) =>
+                Boolean(controls?.x_axis_sort?.value),
+            },
+          },
+        ],
         ['adhoc_filters'],
         ['row_limit'],
       ],
@@ -175,12 +250,26 @@ const config: ControlPanelConfig = {
       controlSetRows: [
         [
           {
+            name: 'show_x_axis',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Show X axis'),
+              renderTrigger: true,
+              default: true,
+              description: t('Show or hide the X axis line, ticks, and labels'),
+            },
+          },
+        ],
+        [
+          {
             name: 'x_axis_label',
             config: {
               type: 'TextControl',
               label: t('X Axis Label'),
               renderTrigger: true,
               default: '',
+              visibility: ({ controls }) =>
+                controls?.show_x_axis?.value !== false,
             },
           },
         ],
@@ -191,6 +280,8 @@ const config: ControlPanelConfig = {
               ...sharedControls.x_axis_time_format,
               default: DEFAULT_TIME_FORMAT,
               description: `${D3_TIME_FORMAT_DOCS}.`,
+              visibility: ({ controls }) =>
+                controls?.show_x_axis?.value !== false,
             },
           },
         ],
@@ -211,6 +302,8 @@ const config: ControlPanelConfig = {
               clearable: false,
               renderTrigger: true,
               description: t('The way the ticks are laid out on the X-axis'),
+              visibility: ({ controls }) =>
+                controls?.show_x_axis?.value !== false,
             },
           },
         ],
@@ -222,12 +315,28 @@ const config: ControlPanelConfig = {
       controlSetRows: [
         [
           {
+            name: 'show_y_axis',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Show Y axis'),
+              renderTrigger: true,
+              default: true,
+              description: t(
+                'Show or hide the Y axis line, ticks, gridlines, and labels',
+              ),
+            },
+          },
+        ],
+        [
+          {
             name: 'y_axis_label',
             config: {
               type: 'TextControl',
               label: t('Y Axis Label'),
               renderTrigger: true,
               default: '',
+              visibility: ({ controls }) =>
+                controls?.show_y_axis?.value !== false,
             },
           },
         ],
@@ -237,6 +346,10 @@ const config: ControlPanelConfig = {
     },
   ],
   controlOverrides: {
+    // Note: y_axis_format and currency_format are intentionally NOT gated on
+    // show_y_axis. They drive `defaultFormatter`, which formats the bar labels
+    // and tooltips as well as the axis, so they must stay configurable even
+    // when the Y axis itself is hidden.
     groupby: {
       label: t('Breakdowns'),
       description:
@@ -245,6 +358,17 @@ const config: ControlPanelConfig = {
       multi: false,
     },
   },
+  formDataOverrides: formData => ({
+    ...formData,
+    metric: getStandardizedControls().shiftMetric(),
+    // Waterfall's `groupby` is a single-value control (multi: false;
+    // buildQuery groups by the whole array but transformProps only reads
+    // groupby[0]), so only one column should be taken off the queue here.
+    // Using popAllColumns() would let a memorized multi-column breakdown
+    // (e.g. from Table/Pivot) push extra dimensions into the SQL query
+    // that never surface in the rendered chart.
+    groupby: ensureIsArray(getStandardizedControls().shiftColumn()),
+  }),
 };
 
 export default config;

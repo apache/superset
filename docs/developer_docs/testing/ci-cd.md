@@ -44,21 +44,22 @@ Understanding Superset's continuous integration and deployment pipelines.
 
 ```bash
 # Install pre-commit hooks
-pre-commit install
+prek install
 
 # Run all hooks on staged files
-pre-commit run
+prek run
 
 # Run specific hook
-pre-commit run mypy
+prek run mypy
 
 # Run on all files (not just staged)
-pre-commit run --all-files
+prek run --all-files
 ```
 
 ## GitHub Actions
 
 Key workflows:
+
 - `test-frontend.yml` - Frontend tests
 - `test-backend.yml` - Backend tests
 - `docker.yml` - Docker image builds
@@ -67,4 +68,4 @@ Key workflows:
 
 ---
 
-*This documentation is under active development. Check back soon for updates!*
+_This documentation is under active development. Check back soon for updates!_

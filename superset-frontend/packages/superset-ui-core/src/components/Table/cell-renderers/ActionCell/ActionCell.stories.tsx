@@ -16,8 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { StoryFn, Meta } from '@storybook/react';
-import ActionCell from './index';
+import { StoryFn, Meta } from '@storybook/react-webpack5';
+import { ActionCell } from './index';
 import { exampleMenuOptions, exampleRow } from './fixtures';
 
 export default {

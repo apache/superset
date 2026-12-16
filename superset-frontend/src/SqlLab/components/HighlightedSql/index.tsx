@@ -19,7 +19,7 @@
 import { styled, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { ModalTrigger, Tabs } from '@superset-ui/core/components';
-import CodeSyntaxHighlighter from '@superset-ui/core/components/CodeSyntaxHighlighter';
+import { CodeSyntaxHighlighter } from '@superset-ui/core/components/CodeSyntaxHighlighter';
 
 export interface HighlightedSqlProps {
   sql: string;
@@ -45,6 +45,13 @@ const Title = styled.h4`
   font-size: ${({ theme }) => theme.fontSizeLG}px;
   margin: ${({ theme }) => theme.sizeUnit * 2}px 0;
   font-weight: ${({ theme }) => theme.fontWeightStrong};
+`;
+
+const StyledTabs = styled(Tabs)`
+  margin-top: ${({ theme }) => theme.sizeUnit * -8}px;
+  .ant-tabs-nav {
+    margin-bottom: ${({ theme }) => theme.sizeUnit * 4}px;
+  }
 `;
 
 const shrinkSql = (sql: string, maxLines: number, maxWidth: number) => {
@@ -94,7 +101,7 @@ function HighlightSqlModal({ rawSql, sql }: HighlightedSqlModalTypes) {
   }
 
   return (
-    <Tabs
+    <StyledTabs
       defaultActiveKey="executed"
       items={[
         {

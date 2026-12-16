@@ -19,10 +19,15 @@
 import Supercluster, {
   type Options as SuperclusterOptions,
 } from 'supercluster';
-import { ChartProps } from '@superset-ui/core';
+import { ChartProps, getMapProviderMapStyle } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
-import { DEFAULT_POINT_RADIUS, DEFAULT_MAX_ZOOM } from './MapLibre';
+import { colord, extend } from 'colord';
+import namesPlugin from 'colord/plugins/names';
+import { DEFAULT_POINT_RADIUS, DEFAULT_MAX_ZOOM } from './mapLibreDefaults';
 import roundDecimal from './utils/roundDecimal';
+
+// the map color can be named, such as `darkcyan`
+extend([namesPlugin]);
 
 const NOOP = () => {};
 
@@ -152,6 +157,7 @@ export default function transformProps(chartProps: ChartProps) {
     map_renderer: mapProvider,
     maplibre_style: maplibreStyle,
     mapbox_style: mapboxStyle = '',
+    map_style: legacyMapStyle,
     pandas_aggfunc: pandasAggfunc,
     point_radius: pointRadius,
     point_radius_unit: pointRadiusUnit,
@@ -197,22 +203,11 @@ export default function transformProps(chartProps: ChartProps) {
     ({ bounds } = built);
   }
 
-  // Validate color — supports hex (#rrggbb) and rgb(r, g, b) formats
-  let rgb: string[] | null = null;
-  const hexMatch = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(
-    maplibreColor,
-  );
-  if (hexMatch) {
-    rgb = [
-      maplibreColor,
-      String(parseInt(hexMatch[1], 16)),
-      String(parseInt(hexMatch[2], 16)),
-      String(parseInt(hexMatch[3], 16)),
-    ];
-  } else {
-    rgb = /^rgb\((\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})\)$/.exec(maplibreColor);
-  }
-  if (rgb === null) {
+  // Validate color — any CSS color works, such as hex or rgb(r, g, b)
+  const color = colord(maplibreColor);
+  const { r, g, b } = color.toRgb();
+  let rgb = [maplibreColor, String(r), String(g), String(b)];
+  if (!color.isValid()) {
     onError(t("Color field must be a hex color (#rrggbb) or 'rgb(r, g, b)'"));
     // Fall back to a safe default color so the chart can still render
     rgb = ['', '0', '0', '0'];
@@ -242,6 +237,12 @@ export default function transformProps(chartProps: ChartProps) {
   const clusterer = new Supercluster<PointProperties, ClusterProperties>(opts);
   // Disable strict typecheck on load since Supercluster typings have namespace issues with esModuleInterop
   clusterer.load(geoJSON.features as any);
+  const selectedMap = getMapProviderMapStyle({
+    mapProvider,
+    maplibreStyle,
+    mapboxStyle,
+    legacyMapStyle,
+  });
 
   return {
     width,
@@ -251,11 +252,8 @@ export default function transformProps(chartProps: ChartProps) {
     clusterer,
     globalOpacity: Math.min(1, Math.max(0, toFiniteNumber(globalOpacity) ?? 1)),
     hasCustomMetric,
-    mapProvider,
-    mapStyle:
-      mapProvider === 'mapbox'
-        ? (mapboxStyle as string)
-        : (maplibreStyle as string),
+    mapProvider: selectedMap.mapProvider,
+    mapStyle: selectedMap.mapStyle,
     onViewportChange({
       latitude,
       longitude,

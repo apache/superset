@@ -16,7 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+
 import { render, screen } from '@superset-ui/core/spec';
+import { Constants } from '@superset-ui/core/components';
 import ValueCell from './ValueCell';
 
 const mockColumn = {
@@ -25,196 +27,62 @@ const mockColumn = {
   d3format: '.2f',
 };
 
-const mockEntries = [
-  { time: '2023-01-03', sales: 300, price: 30 },
-  { time: '2023-01-02', sales: 200, price: 20 },
-  { time: '2023-01-01', sales: 100, price: 10 },
-];
+test('should render a formatted value', () => {
+  render(<ValueCell value={300} column={mockColumn} />);
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('ValueCell', () => {
-  test('should render simple value without special column type', () => {
-    render(
-      <ValueCell
-        valueField="sales"
-        column={mockColumn}
-        reversedEntries={mockEntries}
-      />,
-    );
+  expect(screen.getByText('300.00')).toBeInTheDocument();
+});
 
-    expect(screen.getByText('300.00')).toBeInTheDocument();
-  });
+test('should render decimal values', () => {
+  render(<ValueCell value={1.5} column={mockColumn} />);
 
-  test('should handle time column type with diff comparison', () => {
-    const timeColumn = {
-      ...mockColumn,
-      colType: 'time',
-      comparisonType: 'diff',
-      timeLag: 1,
-    };
+  expect(screen.getByText('1.50')).toBeInTheDocument();
+});
 
-    render(
-      <ValueCell
-        valueField="sales"
-        column={timeColumn}
-        reversedEntries={mockEntries}
-      />,
-    );
+test('should render zero', () => {
+  render(<ValueCell value={0} column={mockColumn} />);
 
-    expect(screen.getByText('100.00')).toBeInTheDocument();
-  });
+  expect(screen.getByText('0.00')).toBeInTheDocument();
+});
 
-  test('should handle time column type with percentage comparison', () => {
-    const timeColumn = {
-      ...mockColumn,
-      colType: 'time',
-      comparisonType: 'perc',
-      timeLag: 1,
-    };
+test('should render a null value as N/A rather than 0', () => {
+  render(<ValueCell value={null} column={mockColumn} />);
 
-    render(
-      <ValueCell
-        valueField="sales"
-        column={timeColumn}
-        reversedEntries={mockEntries}
-      />,
-    );
+  expect(screen.getByText(Constants.NULL_DISPLAY)).toBeInTheDocument();
+  expect(screen.queryByText('0.00')).not.toBeInTheDocument();
+});
 
-    expect(screen.getByText('1.50')).toBeInTheDocument();
-  });
+test('should render negative values', () => {
+  render(<ValueCell value={-200} column={mockColumn} />);
 
-  test('should handle time column type with percentage change', () => {
-    const timeColumn = {
-      ...mockColumn,
-      colType: 'time',
-      comparisonType: 'perc_change',
-      timeLag: 1,
-    };
+  expect(screen.getByText('-200.00')).toBeInTheDocument();
+});
 
-    render(
-      <ValueCell
-        valueField="sales"
-        column={timeColumn}
-        reversedEntries={mockEntries}
-      />,
-    );
+test('should render an error message instead of the value', () => {
+  render(
+    <ValueCell
+      value={null}
+      errorMsg="The time lag set at 10 is too large"
+      column={mockColumn}
+    />,
+  );
 
-    expect(screen.getByText('0.50')).toBeInTheDocument();
-  });
+  expect(
+    screen.getByText(/The time lag set at 10 is too large/),
+  ).toBeInTheDocument();
+});
 
-  test('should handle contrib column type', () => {
-    const contribColumn = {
-      ...mockColumn,
-      colType: 'contrib',
-    };
+test('should apply color styling when bounds are provided', () => {
+  const columnWithBounds = {
+    ...mockColumn,
+    bounds: [0, 1000] as [number, number],
+  };
 
-    render(
-      <ValueCell
-        valueField="sales"
-        column={contribColumn}
-        reversedEntries={mockEntries}
-      />,
-    );
+  const { container } = render(
+    <ValueCell value={300} column={columnWithBounds} />,
+  );
 
-    expect(screen.getByText('0.91')).toBeInTheDocument();
-  });
+  const span = container.querySelector('span[data-value="300"]');
 
-  test('should handle avg column type', () => {
-    const avgColumn = {
-      ...mockColumn,
-      colType: 'avg',
-      timeLag: 2,
-    };
-
-    render(
-      <ValueCell
-        valueField="sales"
-        column={avgColumn}
-        reversedEntries={mockEntries}
-      />,
-    );
-
-    expect(screen.getByText('250.00')).toBeInTheDocument();
-  });
-
-  test('should show error message for excessive time lag', () => {
-    const timeColumn = {
-      ...mockColumn,
-      colType: 'time',
-      timeLag: 10,
-    };
-
-    render(
-      <ValueCell
-        valueField="sales"
-        column={timeColumn}
-        reversedEntries={mockEntries}
-      />,
-    );
-
-    expect(
-      screen.getByText(/The time lag set at 10 is too large/),
-    ).toBeInTheDocument();
-  });
-
-  test('should handle negative time lag', () => {
-    const timeColumn = {
-      ...mockColumn,
-      colType: 'time',
-      comparisonType: 'diff',
-      timeLag: -1,
-    };
-
-    render(
-      <ValueCell
-        valueField="sales"
-        column={timeColumn}
-        reversedEntries={mockEntries}
-      />,
-    );
-
-    expect(screen.getByText('200.00')).toBeInTheDocument();
-  });
-
-  test('should handle null/undefined values in avg calculation', () => {
-    const avgColumn = {
-      ...mockColumn,
-      colType: 'avg',
-      timeLag: 3,
-    };
-
-    const entriesWithNulls = [
-      { time: '2023-01-03', sales: 300 },
-      { time: '2023-01-02', sales: null },
-      { time: '2023-01-01', sales: 100 },
-    ];
-
-    render(
-      <ValueCell
-        valueField="sales"
-        column={avgColumn}
-        reversedEntries={entriesWithNulls}
-      />,
-    );
-
-    expect(screen.getByText('200.00')).toBeInTheDocument();
-  });
-
-  test('should apply color styling when bounds are provided', () => {
-    const columnWithBounds = {
-      ...mockColumn,
-      bounds: [0, 1000] as [number, number],
-    };
-
-    const { container } = render(
-      <ValueCell
-        valueField="sales"
-        column={columnWithBounds}
-        reversedEntries={mockEntries}
-      />,
-    );
-
-    const span = container.querySelector('span[data-value="300"]');
-    expect(span).toBeInTheDocument();
-  });
+  expect(span).toBeInTheDocument();
 });

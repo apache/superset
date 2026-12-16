@@ -29,17 +29,25 @@ import {
   LOG_ACTIONS_SPA_NAVIGATION,
 } from '../logger/LogUtils';
 import DebouncedMessageQueue from '../utils/DebouncedMessageQueue';
-import { ensureAppRoot } from '../utils/pathUtils';
+import { canvas } from '../core/canvas';
+import { ensureAppRoot } from '../utils/navigationUtils';
 import type { DashboardInfo, DashboardLayoutState } from '../dashboard/types';
 import type { QueryEditor } from '../SqlLab/types';
 
-type LogEventSource = 'dashboard' | 'embedded_dashboard' | 'explore' | 'sqlLab' | 'slice';
+type LogEventSource =
+  | 'dashboard'
+  | 'embedded_dashboard'
+  | 'explore'
+  | 'sqlLab'
+  | 'slice'
+  | 'canvas';
 
 interface LogEventData {
   source?: LogEventSource;
   source_id?: string | number;
   dashboard_id?: number;
   slice_id?: number;
+  canvas_id?: number;
   db_id?: number;
   schema?: string;
   impression_id?: string;
@@ -88,7 +96,7 @@ interface LoggerStore {
   dispatch: Dispatch;
 }
 
-const LOG_ENDPOINT = '/superset/log/?explode=events';
+const LOG_ENDPOINT = '/log/?explode=events';
 
 const sendBeacon = (events: LogEventData[]): void => {
   if (events.length <= 0) {
@@ -103,6 +111,8 @@ const sendBeacon = (events: LogEventData[]): void => {
     endpoint += `&dashboard_id=${source_id}`;
   } else if (source === 'slice') {
     endpoint += `&slice_id=${source_id}`;
+  } else if (source === 'canvas') {
+    endpoint += `&canvas_id=${source_id}`;
   }
 
   if (navigator.sendBeacon) {
@@ -130,6 +140,12 @@ const logMessageQueue = new DebouncedMessageQueue<LogEventData>({
   sizeThreshold: MAX_EVENTS_PER_REQUEST,
   delayThreshold: 1000,
 });
+
+// Embedded dashboards are served from `/dashboard/:idOrSlug/embedded/` and
+// `/embedded/:uuid/`. Matching these specific shapes avoids false positives
+// for regular dashboards (e.g. a dashboard whose slug is "embedded").
+const EMBEDDED_ROUTE_REGEX =
+  /\/dashboard\/[^/]+\/embedded(?:[/?#]|$)|\/embedded\/[^/]+\/?/;
 
 let lastEventId: string | number = 0;
 
@@ -162,8 +178,28 @@ const loggerMiddleware: Middleware<
     }
     const path = navPath || window?.location?.href;
 
-    const isEmbedded = path?.includes('/embedded/');
-    if (dashboardInfo?.id && (path?.includes('/dashboard/') || isEmbedded)) {
+    // Match the actual embedded route patterns (`/dashboard/:idOrSlug/embedded/`
+    // and `/embedded/:uuid/`) rather than any URL containing "/embedded/", which
+    // would misclassify a regular dashboard whose slug is "embedded".
+    const isEmbedded = EMBEDDED_ROUTE_REGEX.test(path ?? '');
+    // The canvas page keeps `activeCanvas` current and clears it on the way
+    // out, so reading it attributes every event raised while a canvas is open
+    // -- including the `load_chart` and `render_chart` events that shared chart
+    // components raise inside one, which otherwise carry no source at all.
+    // Imported from the module rather than the `src/core` barrel: the barrel
+    // reaches modules that import the store, which applies this middleware.
+    const activeCanvas = canvas.getActiveCanvas();
+    if (activeCanvas) {
+      logMetadata = {
+        source: 'canvas',
+        source_id: activeCanvas.id,
+        canvas_id: activeCanvas.id,
+        ...logMetadata,
+      };
+    } else if (
+      dashboardInfo?.id &&
+      (path?.includes('/dashboard/') || isEmbedded)
+    ) {
       logMetadata = {
         source: isEmbedded ? 'embedded_dashboard' : 'dashboard',
         source_id: dashboardInfo.id,

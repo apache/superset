@@ -18,12 +18,14 @@
  */
 import {
   forwardRef,
+  ForwardedRef,
   FocusEvent,
   ReactElement,
   RefObject,
   UIEvent,
   useEffect,
   useMemo,
+  useContext,
   useState,
   useRef,
   useCallback,
@@ -32,31 +34,40 @@ import {
 } from 'react';
 
 import { t } from '@apache-superset/core/translation';
+import { ConfigProvider } from 'antd';
 import {
   ensureIsArray,
   usePrevious,
   getClientErrorObject,
 } from '@superset-ui/core';
 import {
+  BaseOptionType,
+  DefaultOptionType,
   LabeledValue as AntdLabeledValue,
   RefSelectProps,
 } from 'antd/es/select';
-import { debounce, isEqual, uniq } from 'lodash';
+import { debounce, isEqual, uniq } from 'lodash-es';
 import { Constants, Icons } from '@superset-ui/core/components';
-import { Space } from '../Space';
 import {
   getValue,
   hasOption,
+  hasSingleValueChanged,
   isLabeledValue,
+  isNewOption,
   sortSelectedFirstHelper,
   sortComparatorWithSearchHelper,
   sortComparatorForNoSearchHelper,
   getSuffixIcon,
   dropDownRenderHelper,
+  countPopupRows,
+  getPopupPlacement,
   handleFilterOptionHelper,
+  makeQuoteAwareTokenizer,
   mapOptions,
   getOption,
   isObject,
+  splitWithQuoteEscaping,
+  stripSurroundingQuotes,
   isEqual as utilsIsEqual,
 } from './utils';
 import {
@@ -74,6 +85,7 @@ import {
   StyledError,
   StyledErrorMessage,
   StyledHeader,
+  StyledNewOptionBadge,
   StyledSelect,
   StyledStopOutlined,
 } from './styles';
@@ -83,6 +95,7 @@ import {
   MAX_TAG_COUNT,
   TOKEN_SEPARATORS,
   DEFAULT_SORT_COMPARATOR,
+  DROPDOWN_BUILTIN_PLACEMENTS,
 } from './constants';
 
 const Error = ({ error }: { error: string }) => (
@@ -94,6 +107,24 @@ const Error = ({ error }: { error: string }) => (
 
 const getQueryCacheKey = (value: string, page: number, pageSize: number) =>
   `${value};${page};${pageSize}`;
+
+const normalizeOptionLabel = (label: unknown): string | undefined =>
+  typeof label === 'string' || typeof label === 'number'
+    ? String(label).trim().toLowerCase()
+    : undefined;
+
+const hasMatchingLabel = (
+  options: SelectOptionsType,
+  label: string | number,
+  caseSensitive: boolean,
+): boolean =>
+  options.some(option =>
+    isObject(option) && Array.isArray((option as any).options)
+      ? hasMatchingLabel((option as any).options, label, caseSensitive)
+      : caseSensitive
+        ? utilsIsEqual(option, label, 'label')
+        : normalizeOptionLabel(option.label) === normalizeOptionLabel(label),
+  );
 
 /**
  * This component is a customized version of the Antdesign 4.X Select component
@@ -112,8 +143,9 @@ const AsyncSelect = forwardRef(
     {
       allowClear,
       allowNewOptions = false,
+      caseSensitiveNewOptionMatching = true,
       ariaLabel,
-      autoClearSearchValue = false,
+      autoClearSearchValue = true,
       fetchOnlyOnSearch,
       filterOption = true,
       header = null,
@@ -146,21 +178,62 @@ const AsyncSelect = forwardRef(
       maxTagCount: propsMaxTagCount,
       ...props
     }: AsyncSelectProps,
-    ref: RefObject<AsyncSelectRef>,
+    ref: ForwardedRef<AsyncSelectRef>,
   ) => {
     const isSingleMode = mode === 'single';
+    // AntdThemeProvider can supply a context-aware container (e.g. chart
+    // fullscreen); an explicit callback below would otherwise shadow it.
+    const { getPopupContainer: configGetPopupContainer, direction } =
+      useContext(ConfigProvider.ConfigContext);
+    const { componentDisabled } = ConfigProvider.useConfig();
+    const shouldShowSearch = allowNewOptions ? true : Boolean(showSearch);
     const [selectValue, setSelectValue] = useState(value);
     const [inputValue, setInputValue] = useState('');
     const [isLoading, setIsLoading] = useState(loading);
     const [error, setError] = useState('');
     const [isDropdownVisible, setIsDropdownVisible] = useState(false);
+    const [isInModal, setIsInModal] = useState(false);
+    const [popupPlacement, setPopupPlacement] = useState<
+      'topLeft' | 'topRight'
+    >();
+    const selectContainerRef = useRef<HTMLDivElement>(null);
     const [page, setPage] = useState(0);
     const [totalCount, setTotalCount] = useState(0);
     const [loadingEnabled, setLoadingEnabled] = useState(!lazyLoading);
     const [allValuesLoaded, setAllValuesLoaded] = useState(false);
     const selectValueRef = useRef(selectValue);
     const fetchedQueries = useRef(new Map<string, number>());
+    const initialOptionsRef = useRef<SelectOptionsType>(EMPTY_OPTIONS);
+    const inputValueRef = useRef('');
+    // Counts fetches whose `.finally` has not yet run. Loading is cleared only
+    // when this drops to 0, so a stale response (which returns early without
+    // updating selectOptions) cannot flip the spinner off while a newer
+    // request is still pending.
+    const inFlightFetchesRef = useRef(0);
     const mappedMode = isSingleMode ? undefined : 'multiple';
+
+    const reconcileTokensRef = useRef<(tokens: string[]) => void>(() => {});
+    const fullSelectOptionsRef = useRef<SelectOptionsType>(EMPTY_OPTIONS);
+    // Every option any fetch has returned, keyed by value. A selection only
+    // stores { label, value }, so when a selected value is missing from the
+    // loaded options (e.g. it was picked or pasted from search results that
+    // have since been replaced) the option rebuilt for it is completed from
+    // here and keeps its aria-label, title and filter props.
+    const seenOptionsRef = useRef(
+      new Map<ReturnType<typeof getValue>, SelectOptionsType[number]>(),
+    );
+
+    const quoteAwareTokenSeparators = useMemo(() => {
+      const tokenize = makeQuoteAwareTokenizer(tokenSeparators);
+      return (input: string) => {
+        const tokens = tokenize(input);
+        if (tokens.length !== 1 || tokens[0] !== input) {
+          reconcileTokensRef.current(tokens);
+        }
+        return tokens;
+      };
+    }, [tokenSeparators]);
+
     const allowFetch = !fetchOnlyOnSearch || inputValue;
     const [maxTagCount, setMaxTagCount] = useState(
       propsMaxTagCount ?? MAX_TAG_COUNT,
@@ -182,6 +255,10 @@ const AsyncSelect = forwardRef(
     useEffect(() => {
       selectValueRef.current = selectValue;
     }, [selectValue]);
+
+    useEffect(() => {
+      inputValueRef.current = inputValue;
+    }, [inputValue]);
 
     const sortSelectedFirst = useCallback(
       (a: AntdLabeledValue, b: AntdLabeledValue) =>
@@ -215,19 +292,62 @@ const AsyncSelect = forwardRef(
     const [selectOptions, setSelectOptions] =
       useState<SelectOptionsType>(EMPTY_OPTIONS);
 
-    // add selected values to options list if they are not in it
+    const isRedundantNewOption = useCallback(
+      (
+        opt: DefaultOptionType | AntdLabeledValue,
+        incomingData: SelectOptionsType,
+        currentValue: typeof selectValue,
+      ) => {
+        if (!isNewOption(opt)) {
+          return false;
+        }
+        // A differently cased new option the user already picked stays.
+        if (
+          !caseSensitiveNewOptionMatching &&
+          hasOption(opt.value as string | number, currentValue)
+        ) {
+          return false;
+        }
+        const label =
+          typeof opt.label === 'string' || typeof opt.label === 'number'
+            ? opt.label
+            : undefined;
+        return (
+          label !== undefined &&
+          hasMatchingLabel(incomingData, label, caseSensitiveNewOptionMatching)
+        );
+      },
+      [caseSensitiveNewOptionMatching],
+    );
+
+    // add selected values to options list if they are not in it, keeping any
+    // extra option props (aria-label, title, filter props) a labeled value has
     const fullSelectOptions = useMemo(() => {
       const missingValues: SelectOptionsType = ensureIsArray(selectValue)
         .filter(opt => !hasOption(getValue(opt), selectOptions))
         .map(opt =>
           isLabeledValue(opt)
-            ? { value: opt.value, label: opt.label }
+            ? { ...seenOptionsRef.current.get(opt.value), ...opt }
             : { value: opt, label: String(opt) },
         );
-      return missingValues.length > 0
-        ? missingValues.concat(selectOptions)
-        : selectOptions;
-    }, [selectOptions, selectValue]);
+      const combined =
+        missingValues.length > 0
+          ? missingValues.concat(selectOptions)
+          : selectOptions;
+      if (caseSensitiveNewOptionMatching) {
+        return combined;
+      }
+      // A new option kept while selected becomes redundant once deselected.
+      const serverOptions = combined.filter(opt => !isNewOption(opt));
+      return combined.filter(
+        opt => !isRedundantNewOption(opt, serverOptions, selectValue),
+      );
+    }, [
+      caseSensitiveNewOptionMatching,
+      isRedundantNewOption,
+      selectOptions,
+      selectValue,
+    ]);
 
     const handleOnSelect: SelectProps['onSelect'] = (selectedItem, option) => {
       if (isSingleMode) {
@@ -256,7 +376,46 @@ const AsyncSelect = forwardRef(
         });
         fireOnChange();
       }
+      if (autoClearSearchValue) {
+        setInputValue('');
+        if (fetchOnlyOnSearch) {
+          setSelectOptions([]);
+        }
+      }
       onSelect?.(selectedItem, option);
+    };
+
+    // The underlying Select silently drops tokens it cannot match against the
+    // rendered options. That happens whenever tokenization outpaces the
+    // debounced option registration, e.g. dead-key keyboard layouts deliver a
+    // closing quote and a separator in a single input event.
+    reconcileTokensRef.current = (tokens: string[]) => {
+      if (isSingleMode || !allowNewOptions) {
+        return;
+      }
+      setTimeout(() => {
+        tokens.forEach(token => {
+          const matched = getOption(token, fullSelectOptionsRef.current, true);
+          const matchedValue = isObject(matched) ? matched.value : matched;
+          if (hasOption(matchedValue ?? token, selectValueRef.current)) {
+            return;
+          }
+          const option = isObject(matched)
+            ? (matched as AntdLabeledValue)
+            : { label: token, value: token, isNewOption: true };
+          if (!matched) {
+            setSelectOptions(previous =>
+              hasOption(token, previous, true)
+                ? previous
+                : [option, ...previous],
+            );
+          }
+          handleOnSelect(
+            { label: option.label, value: option.value } as AntdLabeledValue,
+            option as AntdLabeledValue,
+          );
+        });
+      });
     };
 
     const handleOnDeselect: SelectProps['onDeselect'] = (value, option) => {
@@ -271,10 +430,12 @@ const AsyncSelect = forwardRef(
           setSelectValue(array.filter(element => element !== value));
         }
         // removes new option
-        if (option.isNewOption) {
+        if (isNewOption(option)) {
+          const targetVal = getValue(value);
           setSelectOptions(
             fullSelectOptions.filter(
-              option => getValue(option.value) !== getValue(value),
+              opt =>
+                getValue(opt.value) !== targetVal && opt.label !== targetVal,
             ),
           );
         }
@@ -296,6 +457,8 @@ const AsyncSelect = forwardRef(
       [onError],
     );
 
+    fullSelectOptionsRef.current = fullSelectOptions;
+
     const mergeData = useCallback(
       (data: SelectOptionsType) => {
         let mergedData: SelectOptionsType = [];
@@ -305,20 +468,59 @@ const AsyncSelect = forwardRef(
           // merges with existing and creates unique options
           setSelectOptions(prevOptions => {
             mergedData = prevOptions
-              .filter(previousOption => !dataValues.has(previousOption.value))
+              .filter(previousOption => {
+                if (dataValues.has(previousOption.value)) {
+                  return false;
+                }
+                if (
+                  isRedundantNewOption(
+                    previousOption,
+                    data,
+                    selectValueRef.current,
+                  )
+                ) {
+                  return false;
+                }
+                return true;
+              })
               .concat(data)
-              .sort(sortComparatorForNoSearch);
+              // Forward-compat: TS 6.0 infers stricter antd option types; widen
+              // the comparator to accept the broader DefaultOptionType shape.
+              .sort(
+                sortComparatorForNoSearch as unknown as (
+                  a: BaseOptionType | DefaultOptionType,
+                  b: BaseOptionType | DefaultOptionType,
+                ) => number,
+              );
             return mergedData;
           });
         }
         return mergedData;
       },
-      [sortComparatorForNoSearch],
+      [isRedundantNewOption, sortComparatorForNoSearch],
+    );
+
+    // All fetches go through here so every option returned is remembered.
+    const fetchAndRememberOptions = useCallback(
+      (search: string, page: number, size: number) =>
+        (options as SelectOptionsPagePromise)(search, page, size).then(
+          (result: SelectOptionsTypePage) => {
+            result.data.forEach(opt =>
+              seenOptionsRef.current.set(opt.value, opt),
+            );
+            return result;
+          },
+        ),
+      [options],
     );
 
     const fetchPage = useMemo(
       () => (search: string, page: number) => {
         setPage(page);
+        // A previous fetch may have left an error on screen. Clear it before
+        // any early return so a page served from cache, or from an already
+        // complete option set, is not shown next to a stale error.
+        setError('');
         if (allValuesLoaded) {
           setIsLoading(false);
           return;
@@ -332,32 +534,112 @@ const AsyncSelect = forwardRef(
         }
         setIsLoading(true);
 
-        const fetchOptions = options as SelectOptionsPagePromise;
-        fetchOptions(search, page, pageSize)
+        inFlightFetchesRef.current += 1;
+        fetchAndRememberOptions(search, page, pageSize)
           .then(({ data, totalCount }: SelectOptionsTypePage) => {
-            const mergedData = mergeData(data);
-            fetchedQueries.current.set(key, totalCount);
-            setTotalCount(totalCount);
-            if (
-              !fetchOnlyOnSearch &&
-              search === '' &&
-              mergedData.length >= totalCount
-            ) {
-              setAllValuesLoaded(true);
+            // Drop responses whose search arg no longer matches the user's
+            // current input — otherwise a slow base fetch can land after a
+            // search fetch (or a stale debounced search after a clear) and
+            // re-pollute the dropdown via mergeData / search-replace. Search
+            // responses are never cached in fetchedQueries: the cache stores
+            // only totalCount, so a cache hit would short-circuit the fetch
+            // and leave selectOptions stale (e.g. after restore-on-clear).
+            // Re-issuing the search is cheap and correct.
+            const matchesCurrentSearch = inputValueRef.current === search;
+            if (search && !matchesCurrentSearch) {
+              return;
+            }
+            if (!search) {
+              // Accumulate base pages in a ref independent of selectOptions
+              // (during an active search, selectOptions holds search results
+              // and is not a safe accumulator). The accumulator is kept up
+              // to date even when this response landed during a search, so
+              // restore-on-clear has a complete snapshot. We don't sort here
+              // — restore-on-clear sorts a copy at consumption time, and the
+              // live selectOptions path below goes through mergeData which
+              // sorts there. Sorting here too would double the per-page sort
+              // cost on large cached option sets.
+              const dataValues = new Set(data.map(opt => opt.value));
+              const accumulated = initialOptionsRef.current
+                .filter(opt => !dataValues.has(opt.value))
+                .concat(data);
+              initialOptionsRef.current = accumulated;
+              if (!fetchOnlyOnSearch && accumulated.length >= totalCount) {
+                setAllValuesLoaded(true);
+                // Once every base value is loaded, searches are served by
+                // client-side filtering (fetchPage short-circuits), so the
+                // full set must reach the live options even when this
+                // response lands mid-search — otherwise the dropdown stays
+                // empty for the active search.
+                if (!matchesCurrentSearch) {
+                  mergeData(accumulated);
+                }
+              }
+              fetchedQueries.current.set(key, totalCount);
+              if (matchesCurrentSearch) {
+                // No active search — push to live selectOptions and update
+                // totalCount. When matchesCurrentSearch is false, the user
+                // is mid-search; leave the search's totalCount in place so
+                // pagination math stays correct.
+                mergeData(data);
+                setTotalCount(totalCount);
+              }
+            } else if (page === 0) {
+              // Replace cached options with server results; preserve
+              // optimistic isNewOption entries inserted by handleOnSearch
+              // so allowNewOptions users can still click the value they
+              // typed when the server returns no match.
+              setSelectOptions(prevOptions => {
+                const dataValues = new Set(data.map(opt => opt.value));
+                const preservedNew = prevOptions.filter(
+                  opt =>
+                    isNewOption(opt) &&
+                    !dataValues.has(opt.value) &&
+                    !isRedundantNewOption(opt, data, selectValueRef.current),
+                );
+                return preservedNew
+                  .concat(data)
+                  .sort(sortComparatorForNoSearch);
+              });
+              setTotalCount(totalCount);
+            } else {
+              // page > 0 during an active search — append normally.
+              mergeData(data);
+              setTotalCount(totalCount);
             }
           })
-          .catch(internalOnError)
+          .catch((response: Response) => {
+            // Mirror the results guard above: a failure belonging to a search
+            // the user has since moved on from must not replace the outcome
+            // of the fetch that superseded it. Base fetches (search === '')
+            // are exempt exactly as their results are — they maintain the
+            // accumulator and allValuesLoaded, so their failures must stay
+            // visible even when they land mid-search. The consumer's onError
+            // is skipped along with the banner for superseded searches.
+            if (search && inputValueRef.current !== search) {
+              return undefined;
+            }
+            return internalOnError(response);
+          })
           .finally(() => {
-            setIsLoading(false);
+            inFlightFetchesRef.current = Math.max(
+              0,
+              inFlightFetchesRef.current - 1,
+            );
+            if (inFlightFetchesRef.current === 0) {
+              setIsLoading(false);
+            }
           });
       },
       [
         allValuesLoaded,
         fetchOnlyOnSearch,
+        isRedundantNewOption,
         mergeData,
         internalOnError,
-        options,
+        fetchAndRememberOptions,
         pageSize,
+        sortComparatorForNoSearch,
       ],
     );
 
@@ -366,37 +648,95 @@ const AsyncSelect = forwardRef(
       [fetchPage],
     );
 
-    const handleOnSearch = debounce((search: string) => {
-      const searchValue = search.trim();
-      if (allowNewOptions) {
-        const newOption = searchValue &&
-          !hasOption(searchValue, fullSelectOptions, true) && {
-            label: searchValue,
-            value: searchValue,
-            isNewOption: true,
-          };
-        const cleanSelectOptions = fullSelectOptions.filter(
-          opt => !opt.isNewOption || hasOption(opt.value, selectValue),
-        );
-        const newOptions = newOption
-          ? [newOption, ...cleanSelectOptions]
-          : cleanSelectOptions;
-        setSelectOptions(newOptions);
-      }
-      if (
-        !allValuesLoaded &&
-        loadingEnabled &&
-        !fetchedQueries.current.has(getQueryCacheKey(searchValue, 0, pageSize))
-      ) {
-        // if fetch only on search but search value is empty, then should not be
-        // in loading state
-        setIsLoading(!(fetchOnlyOnSearch && !searchValue));
-      }
-      setInputValue(search);
-      onSearch?.(searchValue);
-    }, Constants.FAST_DEBOUNCE);
+    const searchStateRef = useRef({
+      allowNewOptions,
+      caseSensitiveNewOptionMatching,
+      fullSelectOptions,
+      selectValue,
+      allValuesLoaded,
+      loadingEnabled,
+      fetchOnlyOnSearch,
+      pageSize,
+      onSearch,
+    });
 
-    useEffect(() => () => handleOnSearch.cancel(), [handleOnSearch]);
+    useEffect(() => {
+      searchStateRef.current = {
+        allowNewOptions,
+        caseSensitiveNewOptionMatching,
+        fullSelectOptions,
+        selectValue,
+        allValuesLoaded,
+        loadingEnabled,
+        fetchOnlyOnSearch,
+        pageSize,
+        onSearch,
+      };
+    });
+
+    const handleOnSearch = useMemo(
+      () =>
+        debounce((search: string) => {
+          const {
+            allowNewOptions,
+            caseSensitiveNewOptionMatching,
+            fullSelectOptions,
+            selectValue,
+            allValuesLoaded,
+            loadingEnabled,
+            fetchOnlyOnSearch,
+            pageSize,
+            onSearch,
+          } = searchStateRef.current;
+
+          const searchValue = search.trim();
+
+          if (allowNewOptions) {
+            const unquotedSearch = stripSurroundingQuotes(searchValue);
+            const cleanSelectOptions = fullSelectOptions.filter(
+              opt => !isNewOption(opt) || hasOption(opt.value, selectValue),
+            );
+            // Unselected new options from earlier keystrokes are excluded, so
+            // correcting the casing of the search still offers a new option.
+            const hasMatch = caseSensitiveNewOptionMatching
+              ? hasOption(unquotedSearch, fullSelectOptions, true)
+              : hasMatchingLabel(cleanSelectOptions, unquotedSearch, false);
+            const newOption = unquotedSearch &&
+              !hasMatch && {
+                label: unquotedSearch,
+                value: unquotedSearch,
+                isNewOption: true,
+              };
+            const newOptions = newOption
+              ? [newOption, ...cleanSelectOptions]
+              : cleanSelectOptions;
+            setSelectOptions(newOptions);
+          }
+
+          if (
+            !allValuesLoaded &&
+            loadingEnabled &&
+            !fetchedQueries.current.has(
+              getQueryCacheKey(searchValue, 0, pageSize),
+            )
+          ) {
+            // if fetch only on search but search value is empty, then should not be
+            // in loading state
+            setIsLoading(!(fetchOnlyOnSearch && !searchValue));
+          }
+
+          setInputValue(search);
+          onSearch?.(searchValue);
+        }, Constants.FAST_DEBOUNCE),
+      [],
+    );
+
+    useEffect(
+      () => () => {
+        handleOnSearch.cancel?.();
+      },
+      [handleOnSearch],
+    );
 
     const handlePagination = (e: UIEvent<HTMLElement>) => {
       const vScroll = e.currentTarget;
@@ -415,6 +755,24 @@ const AsyncSelect = forwardRef(
 
     const handleOnDropdownVisibleChange = (isDropdownVisible: boolean) => {
       setIsDropdownVisible(isDropdownVisible);
+      if (isDropdownVisible) {
+        // Done is offered only inside a modal, where a click away from the
+        // popup can land outside the modal and close it.
+        setIsInModal(
+          Boolean(selectContainerRef.current?.closest('.ant-modal-container')),
+        );
+        // Inside a modal, open upward if the popup would cover the footer.
+        // Options load only after opening; size for a full page until then.
+        setPopupPlacement(
+          getPopupPlacement(
+            selectContainerRef.current,
+            fullSelectOptions.length
+              ? countPopupRows(fullSelectOptions, helperText)
+              : pageSize,
+            direction,
+          ),
+        );
+      }
 
       // loading is enabled when dropdown is open,
       // disabled when dropdown is closed
@@ -435,7 +793,13 @@ const AsyncSelect = forwardRef(
       if (isDropdownVisible && !inputValue && selectOptions.length > 1) {
         const sortedOptions = selectOptions
           .slice()
-          .sort(sortComparatorForNoSearch);
+          // Forward-compat: see note in mergeData above.
+          .sort(
+            sortComparatorForNoSearch as unknown as (
+              a: BaseOptionType | DefaultOptionType,
+              b: BaseOptionType | DefaultOptionType,
+            ) => number,
+          );
         if (!isEqual(sortedOptions, selectOptions)) {
           setSelectOptions(sortedOptions);
         }
@@ -445,6 +809,20 @@ const AsyncSelect = forwardRef(
         onOpenChange(isDropdownVisible);
       }
     };
+
+    const closeDropdown = () => handleOnDropdownVisibleChange(false);
+
+    // With `open` controlled (inside a modal), antd does not report closing
+    // when the select becomes disabled while open, so sync the state here.
+    // A select can be disabled by its own prop or by antd context
+    // (ConfigProvider, Form).
+    const isDisabled = props.disabled ?? componentDisabled;
+    useEffect(() => {
+      if (isInModal && isDisabled && isDropdownVisible) {
+        handleOnDropdownVisibleChange(false);
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isDisabled]);
 
     const popupRender = (
       originNode: ReactElement & { ref?: RefObject<HTMLElement> },
@@ -456,6 +834,8 @@ const AsyncSelect = forwardRef(
         fullSelectOptions.length,
         helperText,
         error ? <Error error={error} /> : undefined,
+        undefined,
+        isInModal && !isSingleMode ? closeDropdown : undefined,
       );
 
     const handleClear = () => {
@@ -500,6 +880,7 @@ const AsyncSelect = forwardRef(
       fetchedQueries.current.clear();
       setAllValuesLoaded(false);
       setSelectOptions(EMPTY_OPTIONS);
+      initialOptionsRef.current = EMPTY_OPTIONS;
     }, [options]);
 
     useEffect(() => {
@@ -514,16 +895,36 @@ const AsyncSelect = forwardRef(
       [debouncedFetchPage],
     );
 
+    const previousInputValue = usePrevious(inputValue, '');
     useEffect(() => {
       if (loadingEnabled && allowFetch) {
         // trigger fetch every time inputValue changes
         if (inputValue) {
           debouncedFetchPage(inputValue, 0);
         } else {
+          // Cancel any pending debounced search fetch so it can't fire after
+          // we've already restored the base list.
+          debouncedFetchPage.cancel();
+          // On returning to empty input after a search, restore the cached
+          // base options so the dropdown shows the original page-0 list
+          // instead of the stale search results.
+          if (previousInputValue && initialOptionsRef.current.length > 0) {
+            setSelectOptions(
+              [...initialOptionsRef.current].sort(sortComparatorForNoSearch),
+            );
+          }
           fetchPage('', 0);
         }
       }
-    }, [loadingEnabled, fetchPage, allowFetch, inputValue, debouncedFetchPage]);
+    }, [
+      loadingEnabled,
+      fetchPage,
+      allowFetch,
+      inputValue,
+      previousInputValue,
+      debouncedFetchPage,
+      sortComparatorForNoSearch,
+    ]);
 
     useEffect(() => {
       if (loading !== undefined && loading !== isLoading) {
@@ -531,25 +932,39 @@ const AsyncSelect = forwardRef(
       }
     }, [isLoading, loading]);
 
-    const clearCache = () => fetchedQueries.current.clear();
+    const clearCache = () => {
+      fetchedQueries.current.clear();
+      initialOptionsRef.current = EMPTY_OPTIONS;
+      setAllValuesLoaded(false);
+    };
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        ...(ref.current as RefSelectProps),
+    useImperativeHandle(ref, () => {
+      const current =
+        ref && typeof ref !== 'function' && ref.current
+          ? (ref.current as RefSelectProps)
+          : ({} as RefSelectProps);
+      return {
+        ...current,
         clearCache,
-      }),
-      [ref],
-    );
+      };
+    }, [ref]);
 
     const getPastedTextValue = useCallback(
       async (text: string) => {
-        let option = getOption(text, fullSelectOptions, true);
+        // An option with a React label has no text to compare the paste
+        // against, so match the plain text its caller put in `title`.
+        const findByText = (data: SelectOptionsType) =>
+          data.find(
+            item =>
+              (typeof item.label === 'string' ? item.label : item.title) ===
+              text,
+          );
+        let option =
+          getOption(text, fullSelectOptions, true) ??
+          findByText(fullSelectOptions);
         if (!option && !allValuesLoaded) {
-          const fetchOptions = options as SelectOptionsPagePromise;
-          option = await fetchOptions(text, 0, pageSize).then(
-            ({ data }: SelectOptionsTypePage) =>
-              data.find(item => item.label === text),
+          option = await fetchAndRememberOptions(text, 0, pageSize).then(
+            ({ data }: SelectOptionsTypePage) => findByText(data),
           );
         }
         if (!option && !allowNewOptions) {
@@ -565,32 +980,53 @@ const AsyncSelect = forwardRef(
         }
         return value;
       },
-      [allValuesLoaded, allowNewOptions, fullSelectOptions, options, pageSize],
+      [
+        allValuesLoaded,
+        allowNewOptions,
+        fetchAndRememberOptions,
+        fullSelectOptions,
+        pageSize,
+      ],
     );
 
     const onPaste = async (e: ClipboardEvent<HTMLInputElement>) => {
       const pastedText = e.clipboardData.getData('text');
       if (isSingleMode) {
         const value = await getPastedTextValue(pastedText);
-        if (value) {
+        if (value !== undefined) {
+          const valueChanged = hasSingleValueChanged(
+            value,
+            selectValueRef.current as RawValue | AntdLabeledValue,
+          );
           setSelectValue(value);
+          if (valueChanged) {
+            fireOnChange();
+          }
         }
       } else {
-        const token = tokenSeparators.find(token => pastedText.includes(token));
-        const array = token ? uniq(pastedText.split(token)) : [pastedText];
+        // Superset's prop is the array form; antd receives the function form
+        const separators = Array.isArray(tokenSeparators)
+          ? tokenSeparators
+          : [];
+        const array = uniq(splitWithQuoteEscaping(pastedText, separators));
         const values = (
           await Promise.all(array.map(item => getPastedTextValue(item)))
         ).filter(item => item !== undefined) as AntdLabeledValue[];
-        setSelectValue(previous => [
-          ...((previous || []) as AntdLabeledValue[]),
-          ...values.filter(value => !hasOption(value.value, previous)),
-        ]);
+        const newValues = values.filter(
+          value => !hasOption(value.value, selectValueRef.current),
+        );
+        if (newValues.length > 0) {
+          setSelectValue(previous => [
+            ...((previous || []) as AntdLabeledValue[]),
+            ...newValues.filter(value => !hasOption(value.value, previous)),
+          ]);
+          fireOnChange();
+        }
       }
-      fireOnChange();
     };
 
     return (
-      <StyledContainer headerPosition={headerPosition}>
+      <StyledContainer ref={selectContainerRef} headerPosition={headerPosition}>
         {header && (
           <StyledHeader headerPosition={headerPosition}>{header}</StyledHeader>
         )}
@@ -606,10 +1042,31 @@ const AsyncSelect = forwardRef(
           data-test={ariaLabel || name}
           autoClearSearchValue={autoClearSearchValue}
           popupRender={popupRender}
-          filterOption={handleFilterOption}
-          filterSort={sortComparatorWithSearch}
+          placement={popupPlacement}
+          // Controlled inside a modal so the multi-select "Done" action can
+          // close the popup; a mousedown inside it would otherwise keep it open.
+          open={isInModal ? isDropdownVisible : undefined}
+          // Forward-compat: TS 6.0 infers stricter antd option types; local
+          // helpers typed against AntdLabeledValue are behaviorally compatible
+          // with the broader BaseOptionType/DefaultOptionType antd expects.
+          filterOption={
+            handleFilterOption as unknown as (
+              search: string,
+              option?: BaseOptionType | DefaultOptionType,
+            ) => boolean
+          }
+          filterSort={
+            sortComparatorWithSearch as unknown as (
+              a: BaseOptionType | DefaultOptionType,
+              b: BaseOptionType | DefaultOptionType,
+            ) => number
+          }
           getPopupContainer={
-            getPopupContainer || (triggerNode => triggerNode.parentNode)
+            getPopupContainer ||
+            ((triggerNode: HTMLElement) =>
+              (triggerNode?.closest('.ant-modal-container') as HTMLElement) ||
+              configGetPopupContainer?.(triggerNode) ||
+              document.body)
           }
           headerPosition={headerPosition}
           labelInValue
@@ -617,21 +1074,55 @@ const AsyncSelect = forwardRef(
           mode={mappedMode}
           notFoundContent={isLoading ? t('Loading...') : notFoundContent}
           onBlur={handleOnBlur}
-          onDeselect={handleOnDeselect}
+          // Forward-compat: TS 6.0 narrows the Select value type handed to
+          // SelectHandler; our local handlers already accept the broader union.
+          onDeselect={
+            handleOnDeselect as unknown as (
+              value: unknown,
+              option: BaseOptionType | DefaultOptionType,
+            ) => void
+          }
           onOpenChange={handleOnDropdownVisibleChange}
-          // @ts-expect-error
+          // @ts-expect-error antd Select does not declare onPaste on its prop
+          // surface, but the underlying input accepts it and we rely on that.
           onPaste={onPaste}
           onPopupScroll={handlePagination}
-          onSearch={showSearch ? handleOnSearch : undefined}
-          onSelect={handleOnSelect}
+          onSearch={shouldShowSearch ? handleOnSearch : undefined}
+          onSelect={
+            handleOnSelect as unknown as (
+              value: unknown,
+              option: BaseOptionType | DefaultOptionType,
+            ) => void
+          }
           onClear={handleClear}
           options={fullSelectOptions}
-          optionRender={option => <Space>{option.label || option.value}</Space>}
+          // Filtering goes through `filterOption`, so antd only reads this to
+          // match a typed token such as `Jane Smith,` to an option. Like the
+          // paste path, that lets an option with a React label match on the
+          // plain text its caller put in `title`.
+          optionFilterProp="title"
+          optionRender={option =>
+            isNewOption(option.data) || isNewOption(option) ? (
+              <>
+                {option.label || option.value}
+                <StyledNewOptionBadge data-test="new-option-badge">
+                  {t('New')}
+                </StyledNewOptionBadge>
+              </>
+            ) : (
+              option.label || option.value
+            )
+          }
           placeholder={placeholder}
-          showSearch={allowNewOptions ? true : showSearch}
-          tokenSeparators={tokenSeparators}
+          showSearch={shouldShowSearch}
+          tokenSeparators={quoteAwareTokenSeparators}
+          builtinPlacements={DROPDOWN_BUILTIN_PLACEMENTS}
           value={selectValue}
-          suffixIcon={getSuffixIcon(isLoading, showSearch, isDropdownVisible)}
+          suffixIcon={getSuffixIcon(
+            isLoading,
+            shouldShowSearch,
+            isDropdownVisible,
+          )}
           menuItemSelectedIcon={
             invertSelection ? (
               <StyledStopOutlined iconSize="m" aria-label="stop" />

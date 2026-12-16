@@ -18,37 +18,35 @@
  */
 import extractUrlParams from './extractUrlParams';
 
-const originalWindowLocation = window.location;
+let locationSpy: jest.SpyInstance;
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('extractUrlParams', () => {
-  beforeAll(() => {
-    // @ts-expect-error
-    delete window.location;
-    // @ts-expect-error
-    window.location = { search: '?edit=true&abc=123' };
+beforeAll(() => {
+  locationSpy = jest.spyOn(window, 'location', 'get').mockReturnValue({
+    search: '?edit=true&abc=123&active_tabs=TAB-first%2CTAB-second',
+  } as Location);
+});
+
+afterAll(() => {
+  locationSpy.mockRestore();
+});
+
+test('returns all urlParams', () => {
+  expect(extractUrlParams('all')).toEqual({
+    edit: 'true',
+    active_tabs: 'TAB-first,TAB-second',
+    abc: '123',
   });
+});
 
-  afterAll(() => {
-    window.location = originalWindowLocation;
+test('returns reserved urlParams', () => {
+  expect(extractUrlParams('reserved')).toEqual({
+    edit: 'true',
+    active_tabs: 'TAB-first,TAB-second',
   });
+});
 
-  test('returns all urlParams', () => {
-    expect(extractUrlParams('all')).toEqual({
-      edit: 'true',
-      abc: '123',
-    });
-  });
-
-  test('returns reserved urlParams', () => {
-    expect(extractUrlParams('reserved')).toEqual({
-      edit: 'true',
-    });
-  });
-
-  test('returns regular urlParams', () => {
-    expect(extractUrlParams('regular')).toEqual({
-      abc: '123',
-    });
+test('returns regular urlParams', () => {
+  expect(extractUrlParams('regular')).toEqual({
+    abc: '123',
   });
 });
