@@ -100,6 +100,54 @@ function PartitionFilterLabel() {
   );
 }
 
+/** A change the owner can take back, as one line with its action. */
+interface PartitionFilterNotice {
+  message: string;
+  /** The link's label, such as "Undo". */
+  action: string;
+  onAction: () => void;
+}
+
+/**
+ * The notice inside the card, where the change happened: a floating message
+ * would cover the dataset modal it is about. Secondary text at the card's
+ * 12px label size, with a link, so it reads as part of the card in either
+ * theme.
+ */
+function NoticeLine({ notice }: { notice: PartitionFilterNotice }) {
+  const theme = useTheme();
+  return (
+    <Flex
+      // A status, so a screen reader hears it arrive.
+      component="output"
+      wrap
+      align="center"
+      // Room for the link's focus ring.
+      gap={theme.sizeUnit * 2}
+      data-test="partition-filter-notice"
+    >
+      <Typography.Text
+        type="secondary"
+        css={css`
+          font-size: ${theme.fontSizeSM}px;
+        `}
+      >
+        {notice.message}
+      </Typography.Text>
+      <Button
+        buttonStyle="link"
+        onClick={notice.onAction}
+        css={css`
+          padding: 0;
+          height: auto;
+        `}
+      >
+        {notice.action}
+      </Button>
+    </Flex>
+  );
+}
+
 interface PartitionFilterFieldsProps {
   datasource: PartitionMappingDatasource;
   /**
@@ -130,6 +178,8 @@ interface PartitionFilterFieldsProps {
   /** `null` removes the partition filter, as the delete icon does. */
   onPartitionColumnChange: (columnName: string | null) => void;
   onRemove: () => void;
+  /** The last change with a way back, until the next edit to the filter. */
+  notice?: PartitionFilterNotice;
 }
 
 /**
@@ -159,6 +209,7 @@ const PartitionFilterFields = forwardRef<
     onMonotonicChange,
     onPartitionColumnChange,
     onRemove,
+    notice,
   },
   ref,
 ) {
@@ -273,7 +324,8 @@ const PartitionFilterFields = forwardRef<
         data-test="partition-filter-fields"
       >
         <PartitionFilterLabel />
-        <div>
+        <Flex wrap align="center" gap={theme.sizeUnit * 4}>
+          {notice && <NoticeLine notice={notice} />}
           <Button
             buttonStyle="link"
             icon={<Icons.PlusOutlined />}
@@ -288,7 +340,7 @@ const PartitionFilterFields = forwardRef<
           >
             {t('Set up partition filter')}
           </Button>
-        </div>
+        </Flex>
       </Flex>
     );
   }
@@ -557,6 +609,8 @@ const PartitionFilterFields = forwardRef<
               />
             </Tooltip>
           </div>
+
+          {notice && <NoticeLine notice={notice} />}
 
           {isCustom && (
             <Flex vertical gap={theme.sizeUnit}>

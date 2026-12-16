@@ -17,7 +17,6 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import { act } from 'react';
 import {
   createStore,
   render,
@@ -30,7 +29,6 @@ import {
 import reducerIndex from 'spec/helpers/reducerIndex';
 import mockDatasource from 'spec/fixtures/mockDatasource';
 import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
-import type { ToastMeta } from 'src/components/MessageToasts/types';
 import DatasourceModal from '.';
 import { setupDatasourceEditorMocks } from '../components/DatasourceEditor/tests/DatasourceEditor.test.utils';
 
@@ -118,11 +116,6 @@ const renderModal = async () => {
   );
   await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
   await screen.findByTestId('partition-filter');
-  const toast = (text: string) =>
-    (
-      store.getState() as unknown as { messageToasts: ToastMeta[] }
-    ).messageToasts.find(candidate => candidate.text === text);
-  return { toast };
 };
 
 const save = async () => {
@@ -153,12 +146,15 @@ afterEach(() => {
 
 test('Remove, a new default datetime column, then Undo saves the conversion on the column now mapped', async () => {
   fetchMock.put(SAVE_ENDPOINT, {});
-  const { toast } = await renderModal();
+  await renderModal();
 
   await userEvent.click(screen.getByTestId('partition-filter-remove'));
   await selectOption('ingest_time', 'Default datetime column');
-  const removed = toast('Partition filter removed.');
-  act(() => removed!.action!.onClick());
+  await userEvent.click(
+    within(screen.getByTestId('partition-filter-notice')).getByRole('button', {
+      name: 'Undo',
+    }),
+  );
 
   // The card shows what will be saved: following the new default.
   const card = await screen.findByTestId('partition-filter');

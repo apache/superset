@@ -116,16 +116,18 @@ it, and the filter only exists from then on.
 To remove the partition filter, click the delete icon at the end of the row, or clear
 **Also filter partition column**. This removes the partition column, the column
 override and the conversion together; nothing falls back to the default datetime
-column. Click **Undo** in the confirmation message to put the filter back. A filter that
-followed the default datetime column follows it again — onto the current default, if
-you changed it in the meantime — with its conversion.
+column. The card then reads *Partition filter removed.*; click **Undo** there to put the
+filter back. A filter that followed the default datetime column follows it again — onto
+the current default, if you changed it in the meantime — with its conversion. Undo stays
+until you set up or edit the partition filter again, or close the dataset editor.
 
 The conversion belongs to the filter, not to a column. Picking another column in
 **When charts filter on** carries the conversion over, and picking the default
 datetime column again goes back to following it, with the conversion unchanged. If you
 change the default datetime column while the filter follows it, the filter moves with
-it and a message says so; click **Keep** in that message to stay on the old column,
-with the conversion as it is now.
+it and a line in the card says so; click **Keep** on that line to stay on the old
+column, with the conversion as it is now. Like Undo, it goes with the next edit to the
+partition filter.
 
 In the Columns table, the two columns the filter uses are tagged **Partition** and
 **Mapped**. Their row details say so in one line, with an **Edit partition filter**

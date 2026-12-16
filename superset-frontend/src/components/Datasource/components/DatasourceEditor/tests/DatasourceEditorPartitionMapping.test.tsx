@@ -17,7 +17,6 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import { act } from 'react';
 import {
   createStore,
   render,
@@ -30,7 +29,6 @@ import {
 import reducerIndex from 'spec/helpers/reducerIndex';
 import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
 import type { DatasetObject } from 'src/features/datasets/types';
-import type { ToastMeta } from 'src/components/MessageToasts/types';
 import DatasourceEditor from '..';
 import type { PartitionValueTransformPreset } from '../components/PartitionFilterMapping/types';
 import {
@@ -167,28 +165,21 @@ const configuredProps = (
   return props;
 };
 
-/** Render with a store this test can read toasts from. */
 const renderEditor = async (props: DatasourceEditorProps) => {
   const store = createStore(
     { common: { currencies: ['USD', 'GBP', 'EUR'] } },
     reducerIndex,
   );
-  const { unmount } = render(<DatasourceEditor {...props} />, {
-    store,
-    useRouter: true,
-  });
+  render(<DatasourceEditor {...props} />, { store, useRouter: true });
   await dismissDatasourceWarning();
   await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
   await screen.findByTestId('default-column-settings');
-  const toasts = () =>
-    (store.getState() as unknown as { messageToasts: ToastMeta[] })
-      .messageToasts;
-  const toast = (text: string) =>
-    toasts().find(candidate => candidate.text === text);
-  return { store, toasts, toast, unmount };
 };
 
 const card = () => screen.getByTestId('partition-filter');
+
+/** The card's one-line notice of the last change, with its way back. */
+const notice = () => screen.queryByTestId('partition-filter-notice');
 
 /** `selectOption`, for a test that has already opened another select. */
 const selectInLatest = async (option: string, selectName: string) => {
@@ -234,7 +225,7 @@ afterEach(async () => {
 
 test('setting up pre-fills the whole filter so it works straight away', async () => {
   const props = configuredProps({ partition_column: null }, null);
-  const { toast } = await renderEditor(props);
+  await renderEditor(props);
 
   await userEvent.click(screen.getByTestId('partition-filter-set-up'));
 
@@ -249,7 +240,8 @@ test('setting up pre-fills the whole filter so it works straight away', async ()
   expect(conversions(lastSavedColumns(props))).toEqual({
     ds: [EPOCH_DAY, true],
   });
-  expect(toast('Partition filter added.')).toBeDefined();
+  // The row appearing is the feedback.
+  expect(notice()).not.toBeInTheDocument();
   expect(
     within(card()).getByRole('combobox', { name: 'When charts filter on' }),
   ).toBeInTheDocument();
@@ -290,7 +282,7 @@ test('remove clears everything, and Undo restores exactly what was there', async
     'lower(:value)',
     false,
   );
-  const { toast } = await renderEditor(props);
+  await renderEditor(props);
 
   await userEvent.click(screen.getByTestId('partition-filter-remove'));
 
@@ -302,10 +294,12 @@ test('remove clears everything, and Undo restores exactly what was there', async
   });
   expect(conversions(lastSavedColumns(props))).toEqual({});
   expect(screen.getByTestId('partition-filter-set-up')).toBeInTheDocument();
-  const removed = toast('Partition filter removed.');
-  expect(removed?.action?.label).toBe('Undo');
+  expect(screen.getAllByRole('status')).toContain(notice());
+  expect(notice()).toHaveTextContent('Partition filter removed.');
 
-  act(() => removed!.action!.onClick());
+  await userEvent.click(
+    within(notice()!).getByRole('button', { name: 'Undo' }),
+  );
 
   await waitFor(() => {
     expect(lastSaved(props)).toMatchObject({
@@ -316,19 +310,19 @@ test('remove clears everything, and Undo restores exactly what was there', async
   expect(conversions(lastSavedColumns(props))).toEqual({
     state: ['lower(:value)', false],
   });
+  expect(notice()).not.toBeInTheDocument();
 });
 
-test('the Undo toast goes away with the editor', async () => {
-  // After Save or Cancel there is no editor state left for Undo to restore.
-  const props = configuredProps();
-  const { toast, toasts, unmount } = await renderEditor(props);
+test('Undo goes once the filter is set up again', async () => {
+  // It describes the filter that was removed, not the one on screen.
+  await renderEditor(configuredProps());
 
   await userEvent.click(screen.getByTestId('partition-filter-remove'));
-  expect(toast('Partition filter removed.')).toBeDefined();
+  expect(notice()).toHaveTextContent('Partition filter removed.');
 
-  unmount();
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
 
-  expect(toasts()).toHaveLength(0);
+  expect(notice()).not.toBeInTheDocument();
 });
 
 test('remove never falls back to the default datetime column', async () => {
@@ -347,7 +341,7 @@ test('remove never falls back to the default datetime column', async () => {
 
 test('clearing the partition column removes the filter like the delete icon', async () => {
   const props = configuredProps();
-  const { toast } = await renderEditor(props);
+  await renderEditor(props);
 
   const select = within(card()).getByRole('combobox', {
     name: 'Also filter partition column',
@@ -362,7 +356,7 @@ test('clearing the partition column removes the filter like the delete icon', as
     expect(lastSaved(props).partition_column).toBeNull();
   });
   expect(conversions(lastSavedColumns(props))).toEqual({});
-  expect(toast('Partition filter removed.')).toBeDefined();
+  expect(notice()).toHaveTextContent('Partition filter removed.');
 });
 
 test('A -> B -> A restores the original filter exactly', async () => {
@@ -417,7 +411,7 @@ test('each column select leaves out the column picked on the other side', async 
 
 test('a default datetime change is announced, and Keep pins the old column', async () => {
   const props = configuredProps();
-  const { toast } = await renderEditor(props);
+  await renderEditor(props);
 
   await selectOption('ingest_time', 'Default datetime column');
 
@@ -427,14 +421,16 @@ test('a default datetime change is announced, and Keep pins the old column', asy
     });
   });
   expect(lastSaved(props).partition_mapped_column).toBeNull();
-  const changed = toast(
+  // No confirm dialog: one line in the card.
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  const changed = within(card()).getByTestId('partition-filter-notice');
+  expect(changed).toHaveTextContent(
     'Default datetime column changed, so the partition filter now uses ingest_time.',
   );
-  expect(changed?.action?.label).toBe('Keep ds');
-  // No confirm dialog, nothing inside the card.
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-  act(() => changed!.action!.onClick());
+  await userEvent.click(
+    within(changed).getByRole('button', { name: 'Keep ds' }),
+  );
 
   await waitFor(() => {
     expect(lastSaved(props).partition_mapped_column).toBe('ds');
@@ -442,11 +438,12 @@ test('a default datetime change is announced, and Keep pins the old column', asy
   expect(conversions(lastSavedColumns(props))).toEqual({
     ds: [EPOCH_DAY, true],
   });
+  expect(notice()).not.toBeInTheDocument();
 });
 
 test('a filter pinned to a column ignores the default datetime column', async () => {
   const props = configuredProps({ partition_mapped_column: 'state' }, ':value');
-  const { toasts } = await renderEditor(props);
+  await renderEditor(props);
 
   await selectOption('ingest_time', 'Default datetime column');
 
@@ -456,7 +453,7 @@ test('a filter pinned to a column ignores the default datetime column', async ()
   expect(conversions(lastSavedColumns(props))).toEqual({
     state: [':value', true],
   });
-  expect(toasts()).toHaveLength(0);
+  expect(notice()).not.toBeInTheDocument();
 });
 
 test('a stored transform matching a preset reopens under its name', async () => {
@@ -629,11 +626,10 @@ test('setting up with no partition column to suggest adds nothing until one is p
   props.datasource.columns = props.datasource.columns.filter(
     column => !/INT|NUM|DEC|FLOAT|DOUBLE/i.test(column.type ?? ''),
   );
-  const { toast } = await renderEditor(props);
+  await renderEditor(props);
 
   await userEvent.click(screen.getByTestId('partition-filter-set-up'));
 
-  expect(toast('Partition filter added.')).toBeUndefined();
   expect(
     within(card()).getByText('Pick the partition column.'),
   ).toBeInTheDocument();
@@ -651,35 +647,29 @@ test('setting up with no partition column to suggest adds nothing until one is p
   expect(conversions(lastSavedColumns(props))).toEqual({
     ds: ["date_format(CAST(:value AS TIMESTAMP), 'yyyy-MM-dd')", true],
   });
-  expect(toast('Partition filter added.')).toBeDefined();
   expect(
     within(card()).queryByText('Pick the partition column.'),
   ).not.toBeInTheDocument();
 });
 
-test('Keep after an edit keeps the edit, on the old column', async () => {
+test('Keep goes with the next edit to the filter', async () => {
+  // Keep is about the column the filter left; once the filter is edited it
+  // would overwrite that edit, so the line goes.
   const props = configuredProps();
-  const { toast } = await renderEditor(props);
+  await renderEditor(props);
 
   await selectOption('ingest_time', 'Default datetime column');
-  const changed = toast(
-    'Default datetime column changed, so the partition filter now uses ingest_time.',
-  );
+  expect(notice()).toHaveTextContent('Keep ds');
+
   await selectInLatest('Same value', 'Convert the value');
+
   await waitFor(() => {
     expect(conversions(lastSavedColumns(props))).toEqual({
       ingest_time: [':value', true],
     });
   });
-
-  act(() => changed!.action!.onClick());
-
-  await waitFor(() => {
-    expect(lastSaved(props).partition_mapped_column).toBe('ds');
-  });
-  expect(conversions(lastSavedColumns(props))).toEqual({
-    ds: [':value', true],
-  });
+  expect(notice()).not.toBeInTheDocument();
+  expect(lastSaved(props).partition_mapped_column).toBeNull();
 });
 
 test('Jinja is reported once, at the expression', async () => {
