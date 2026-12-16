@@ -907,26 +907,43 @@ def parse_time_range(value: str) -> str:
     return value
 
 
-class FilterTimeRangeControls(BaseModel):
+class FilterTimeRangeControls(SourceControls):
     """Controls for the ``filter.time_range`` widget, a time range filter on
-    one temporal column. ``datasetId`` and ``column`` are enriched as for
-    ``filter.select``, with only the dataset's temporal columns offered."""
+    one temporal column of a dataset or semantic view. The source and
+    ``column`` are enriched as for ``filter.select``, with only the source's
+    temporal columns or dimensions offered."""
 
-    model_config = ConfigDict(populate_by_name=True)
-
-    dataset_id: int = Field(
+    dataset_id: SourceId = Field(
+        default=None,
         alias="datasetId",
         title="Dataset ID",
-        description="Numeric id of the dataset this filter targets.",
-        json_schema_extra={"x-dynamic": True},
+        description=(
+            "Numeric id of the dataset this filter targets. Set this or semanticViewId."
+        ),
+        json_schema_extra=_dynamic_no_default,
+    )
+    semantic_view_id: SourceId = Field(
+        default=None,
+        alias="semanticViewId",
+        title="Semantic view ID",
+        description=(
+            "Numeric id of the semantic view this filter targets, from "
+            "list_semantic_views. Set this or datasetId."
+        ),
+        json_schema_extra=_dynamic_no_default,
     )
     # Defaulted for the same reason as `FilterSelectControls.column`.
     column: str = Field(
         default="",
         min_length=1,
         title="Column",
-        description="The temporal column this filter constrains.",
-        json_schema_extra={"x-dynamic": True, "x-dependsOn": ["datasetId"]},
+        description=(
+            "The temporal column (or semantic dimension) this filter constrains."
+        ),
+        json_schema_extra={
+            "x-dynamic": True,
+            "x-dependsOn": ["datasetId", "semanticViewId"],
+        },
     )
     default_time_range: str = Field(
         default="",

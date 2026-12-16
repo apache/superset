@@ -23,6 +23,7 @@ import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import { Select } from '@superset-ui/core/components';
 import {
   datasourceOf,
+  filterSourceOf,
   type DataSource,
   type SelectFilterValue,
 } from './echarts/chartData';
@@ -184,27 +185,13 @@ function FilterSelect({
   );
 }
 
-/** The filter's source, with only the id it queries. */
-function sourceOf(props: Record<string, unknown> | undefined): DataSource {
-  const datasetId = Number(props?.datasetId);
-  if (datasetId > 0) return { datasetId };
-  const semanticViewId = Number(props?.semanticViewId);
-  const version = props?.semanticSelectionVersion;
-  return {
-    semanticViewId,
-    ...(typeof version === 'string'
-      ? { semanticSelectionVersion: version }
-      : {}),
-  };
-}
-
 /**
  * A multi-select over one dataset column or semantic view dimension. Its
  * value reaches the widgets in its scope as `{datasetId, column, values}`
  * (`semanticViewId` for a semantic view), or clears when nothing is selected.
  */
 export default function FilterSelectRenderer(widget: CanvasRendererProps) {
-  const source = sourceOf(widget.props);
+  const source = filterSourceOf(widget.props);
   const column =
     typeof widget.props?.column === 'string' ? widget.props.column : '';
   const sourceKey = JSON.stringify([

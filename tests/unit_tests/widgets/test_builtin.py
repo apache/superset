@@ -289,6 +289,44 @@ def test_filter_time_range_column_enum_blank_on_access_denied(mocker) -> None:
     assert schema["properties"]["column"]["enum"] == []
 
 
+def test_filter_time_range_column_enum_lists_a_semantic_views_temporal_dimensions(
+    mocker,
+) -> None:
+    _semantic_layers(mocker, True)
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
+        return_value=[],
+    )
+    view = MagicMock(id=4)
+    view.name = "orders"
+    view.columns = [
+        MagicMock(column_name="country", is_dttm=False),
+        MagicMock(column_name="order_date", is_dttm=True),
+    ]
+    view.implementation.selection_identity_version = None
+    mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_by_id", return_value=view
+    )
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+
+    widget = registry.get("filter.time_range")
+    assert widget is not None
+    schema = widget.get_control_schema({"semanticViewId": 4}, None)
+
+    assert schema["properties"]["semanticViewId"]["enum"] == [4]
+    assert schema["properties"]["column"]["enum"] == ["order_date"]
+    assert widget.validate_control_values({"semanticViewId": 4, "column": "x"}) == []
+    assert [
+        error["message"]
+        for error in widget.validate_control_values(
+            {"datasetId": 1, "semanticViewId": 4, "column": "x"}
+        )
+    ] == ["Value error, Set exactly one of datasetId or semanticViewId"]
+
+
 @pytest.mark.parametrize(
     "default",
     [

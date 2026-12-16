@@ -51,6 +51,22 @@ test('sends the time range filter values that have a range', () => {
   ).toEqual([{ datasetId: 13, column: 'order_date', timeRange: 'Last month' }]);
 });
 
+test('sends a time range on a semantic view dimension', () => {
+  expect(
+    runtimeFilters([
+      {
+        value: {
+          semanticViewId: 4,
+          column: 'order_date',
+          timeRange: 'Last month',
+        },
+      },
+    ]),
+  ).toEqual([
+    { semanticViewId: 4, column: 'order_date', timeRange: 'Last month' },
+  ]);
+});
+
 test('drops filter values not yet bound to a dataset column', () => {
   expect(
     runtimeFilters([

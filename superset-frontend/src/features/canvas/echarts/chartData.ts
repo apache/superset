@@ -68,6 +68,25 @@ const isId = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value > 0;
 
 /**
+ * The source a filter widget's props name, with only the id it queries and,
+ * for a semantic view, the version its members were selected under.
+ */
+export function filterSourceOf(
+  props: Record<string, unknown> | undefined,
+): DataSource {
+  const datasetId = Number(props?.datasetId);
+  if (datasetId > 0) return { datasetId };
+  const semanticViewId = Number(props?.semanticViewId);
+  const version = props?.semanticSelectionVersion;
+  return {
+    semanticViewId,
+    ...(typeof version === 'string'
+      ? { semanticSelectionVersion: version }
+      : {}),
+  };
+}
+
+/**
  * The source as Superset names datasources, e.g. `13__table` or
  * `4__semantic_view`; undefined when none is set.
  */
@@ -105,9 +124,13 @@ export interface SelectFilterValue {
   values: string[];
 }
 
-/** The value a `filter.time_range` widget publishes to the widgets in its scope. */
+/**
+ * The value a `filter.time_range` widget publishes to the widgets in its
+ * scope, on its dataset (`datasetId`) or semantic view (`semanticViewId`).
+ */
 export interface TimeRangeFilterValue {
-  datasetId: number;
+  datasetId?: number;
+  semanticViewId?: number;
   column: string;
   /** A time range as Explore spells it, e.g. `Last month`. */
   timeRange: string;
@@ -140,8 +163,7 @@ const toRuntimeFilter = (value: unknown): RuntimeFilterValue | null => {
     return values.length ? { ...source, values } : null;
   }
   const { timeRange } = value as Partial<TimeRangeFilterValue>;
-  // Time range filters are on datasets only.
-  return 'datasetId' in source && typeof timeRange === 'string' && timeRange
+  return typeof timeRange === 'string' && timeRange
     ? { ...source, timeRange }
     : null;
 };

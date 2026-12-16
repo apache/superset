@@ -484,9 +484,14 @@ class FilterTimeRange(Widget):
             "Select an accessible ID with list_datasets; "
             "choices are not enumerated here."
         ),
-        "column": (
-            "Discover temporal columns with get_dataset_info; "
+        "semanticViewId": (
+            "Select an accessible ID with list_semantic_views; "
             "choices are not enumerated here."
+        ),
+        "column": (
+            "Discover temporal columns with get_dataset_info, or a semantic "
+            "view's temporal dimensions with list_metrics; choices are not "
+            "enumerated here."
         ),
     }
     behavior = WidgetBehavior(filter=True)
@@ -500,11 +505,20 @@ class FilterTimeRange(Widget):
         _series: list[str],
         _upstream: dict[str, Any],
     ) -> None:
-        if dataset := _readable_dataset(node, parsed, "filter.time_range"):
+        view_id = getattr(parsed, "semantic_view_id", None) if parsed else None
+        if view_id:
+            node["enum"] = []
+            if view := _readable_semantic_view(view_id, "filter.time_range"):
+                node["enum"] = [
+                    column.column_name for column in view.columns if column.is_dttm
+                ]
+        elif dataset := _readable_dataset(node, parsed, "filter.time_range"):
             node["enum"] = dataset.dttm_cols
 
     enrichers: ClassVar[dict[str, EnricherFn]] = {
         "datasetId": FilterSelect._populate_datasets,
+        "semanticViewId": FilterSelect._populate_semantic_views,
+        "semanticSelectionVersion": _populate_selection_version,
         "column": _populate_columns,
     }
 
