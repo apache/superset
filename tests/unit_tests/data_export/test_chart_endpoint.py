@@ -35,7 +35,7 @@ from superset.utils import json
 MODULE = "superset.charts.data.api"
 URL = "/api/v1/chart/data/full_export/"
 
-QUERY_CONTEXT = {
+QUERY_CONTEXT: dict[str, Any] = {
     "datasource": {"type": "table", "id": 3},
     "queries": [{"columns": ["a"], "row_limit": 50_000}],
     "result_format": "csv",
@@ -484,7 +484,7 @@ def test_a_deployment_requiring_a_download_reason_refuses_without_one(
     assert allowed.status_code == 202
 
 
-TREE_CONTEXT = {
+TREE_CONTEXT: dict[str, Any] = {
     **QUERY_CONTEXT,
     "form_data": {
         "viz_type": "ag-grid-table",
@@ -659,3 +659,34 @@ def test_a_tree_export_runs_when_its_parent_list_fits(
 
     assert _post(client, TREE_CONTEXT).status_code == 202
     queued.assert_called_once()
+
+
+def test_a_server_paginated_tree_export_is_still_uncapped(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """Tree mode hides the server-pagination control but keeps its value
+    (``resetOnHide: false``), so a table switched into Tree can still carry
+    it. The Tree export query is written with SQL_MAX_ROW either way, so
+    measuring it against the larger paginated cap would read the injected
+    limit as the chart's own and stop the export at 100k."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    rows = _only_query()
+    rows.row_limit = current_app.config["SQL_MAX_ROW"]
+    rows.filter = []
+    context.queries = [rows]
+    context.cache_values = {"queries": [{"columns": ["a"]}]}
+    mocker.patch(f"{MODULE}.resolve_tree_export_parents")
+
+    body = {
+        **TREE_CONTEXT,
+        "form_data": {**TREE_CONTEXT["form_data"], "server_pagination": True},
+    }
+    _post(client, body)
+
+    assert _queued_query(queued)["query"]["row_limit"] is None
