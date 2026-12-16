@@ -93,6 +93,7 @@ function UsersList({ user }: UsersListProps) {
   const [currentUser, setCurrentUser] = useState<UserObject | null>(null);
   const [userCurrentlyDeleting, setUserCurrentlyDeleting] =
     useState<UserObject | null>(null);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [loadingState, setLoadingState] = useState({
     roles: true,
     groups: true,
@@ -166,7 +167,9 @@ function UsersList({ user }: UsersListProps) {
     const deletedUserNames: string[] = [];
 
     // One at a time: deletes of users who reference each other lock the same
-    // rows in opposite order when they run in parallel.
+    // rows in opposite order when they run in parallel. The list stays in its
+    // loading state until the last one is done.
+    setBulkDeleting(true);
     try {
       for (const user of usersToDelete) {
         try {
@@ -185,6 +188,7 @@ function UsersList({ user }: UsersListProps) {
         addSuccessToast(t('Deleted users: %s', deletedUserNames.join(', ')));
       }
     } finally {
+      setBulkDeleting(false);
       refreshData();
     }
   };
@@ -584,7 +588,7 @@ function UsersList({ user }: UsersListProps) {
               fetchData={fetchData}
               filters={filters}
               initialSort={initialSort}
-              loading={loading}
+              loading={loading || bulkDeleting}
               pageSize={PAGE_SIZE}
               bulkActions={bulkActions}
               bulkSelectEnabled={bulkSelectEnabled}
