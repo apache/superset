@@ -17,7 +17,7 @@
  * under the License.
  */
 import thunk from 'redux-thunk';
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 
 import {
   ensureIsArray,
@@ -97,7 +97,7 @@ const baseFormData = {
   datasource: 'table__1',
 };
 
-const mockStore = configureStore([thunk]);
+const mockStore = createMockStore([thunk]);
 const store = mockStore({ explore: {} });
 
 function setup({
@@ -333,6 +333,28 @@ test('when disallow_adhoc_metrics is set, can drop a column from the simple colu
 
   const filterConfigPopup = await screen.findByTestId('filter-edit-popover');
   expect(within(filterConfigPopup).getByText('column_b')).toBeInTheDocument();
+});
+
+test('dropping a temporal column adds a time filter with the dataset default time filter', async () => {
+  const column = { column_name: 'ds', is_dttm: true };
+  render(
+    setup({
+      datasource: {
+        ...PLACEHOLDER_DATASOURCE,
+        columns: [column],
+        extra: JSON.stringify({ default_time_filter: 'Last day' }),
+      },
+      columns: [column],
+    }),
+    { useDndKit: true, store },
+  );
+
+  act(() => {
+    simulateDrop(captured, { type: DndItemType.Column, value: column });
+  });
+
+  const filterConfigPopup = await screen.findByTestId('filter-edit-popover');
+  expect(within(filterConfigPopup).getByText('Last day')).toBeInTheDocument();
 });
 
 test('when disallow_adhoc_metrics is set, cannot drop anything but a simple column selection', async () => {

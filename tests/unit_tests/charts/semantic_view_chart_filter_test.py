@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""SC-119500 regression tests: the chart list for non-table datasource types.
+"""Regression tests: the chart list for non-table datasource types.
 
 ``ChartFilter``'s dataset-access fallback (branch C, the sole reachable
 path) inner-joined ``Slice.datasource_id == SqlaTable.id`` with no
@@ -29,8 +29,7 @@ non-table datasource types (semantic views foremost):
   unrelated table sharing its numeric id, listing the chart to a user
   entitled only to the colliding table's database.
 
-The tests pin the grant×type contract in
-``specs/sc-119500-chartfilter-datasource-parity/contracts/chart-list-access.md``,
+The tests pin the grant×type contract for the chart list,
 mirroring the dashboard-side tests shipped with apache/superset#43781.
 """
 
@@ -162,7 +161,8 @@ def chart_fixtures(session: Session) -> SimpleNamespace:
     # Core inserts bypass the ORM listener. The query-typed chart carries the
     # Query row's perm explicitly (``set_related_perm`` cannot denormalize a
     # Query source: it reads ``catalog_perm``, which Query lacks — the same
-    # unguarded-source class as SC-119782); a saved-query-backed chart (its
+    # unguarded-source class as an unknown datasource type); a
+    # saved-query-backed chart (its
     # source model carries no perm) and an unknown-type chart keep NULL perm
     # columns, and a chart with no datasource reference must never be
     # listed by the fallback nor error.
@@ -278,7 +278,7 @@ def test_list_hides_everything_without_grants(
 def test_list_shows_semantic_chart_to_entitled_user(
     chart_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """SC-119500 fail-closed case: a user with the semantic view's grant must
+    """Fail-closed case: a user with the semantic view's grant must
     see the view's chart in the list (the inner SqlaTable join used to drop
     it). Uses the NON-colliding view (id 2, no table with that id) so the
     assertion discriminates: under the old unconstrained join this chart had
@@ -326,7 +326,7 @@ def test_list_database_grant_does_not_leak_colliding_semantic_chart(
 def test_list_layer_grant_lists_all_layer_charts(
     chart_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """sc-119501 mirror (FR-002): a datasource_access grant on the PARENT
+    """Dashboard-side mirror: a datasource_access grant on the PARENT
     LAYER surfaces every chart built on the layer's views, matching the
     dashboard list and both object gates."""
     names: set[str] = _apply_chart_filter(
@@ -376,7 +376,7 @@ def test_list_all_datasource_access_lists_everything(
 def test_hard_deleted_dataset_hides_orphaned_chart_for_every_grant(
     chart_fixtures: SimpleNamespace, grant: str
 ) -> None:
-    """sc-119912: ORM deletion removes the dataset grant, and the orphaned
+    """ORM deletion removes the dataset grant, and the orphaned
     chart's perm columns are cleared, so no grant lists it; the list stays
     consistent with the object gate, which denies it."""
     from flask_appbuilder.security.sqla.models import PermissionView, Role, User
@@ -484,3 +484,41 @@ def test_hard_deleted_dataset_hides_orphaned_chart_for_every_grant(
         pytest.raises(SupersetSecurityException),
     ):
         security_manager.raise_for_access(chart=chart)
+
+
+def _search_chart_names(session: Session, value: str) -> set[str]:
+    """Run the chart list's all-text search and return matching chart names.
+
+    The outer join mirrors the list API, which joins ``Slice.table`` for its
+    ``table.table_name`` column.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.charts.filters import ChartAllTextFilter
+    from superset.models.slice import Slice
+
+    query: ORMQuery = session.query(Slice).outerjoin(Slice.table)
+    return {
+        chart.slice_name
+        for chart in ChartAllTextFilter("slice_name", MagicMock()).apply(query, value)
+    }
+
+
+def test_chart_all_text_matches_semantic_view_name(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """Searching by a semantic view's name finds the charts built on it."""
+    assert _search_chart_names(chart_fixtures.session, "view_2") == {"semantic chart 2"}
+
+
+def test_chart_all_text_semantic_view_name_is_type_guarded(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """Match each name only on its own datasource type.
+
+    The table and the semantic view share id 1, so an untyped join would leak.
+    """
+    assert _search_chart_names(chart_fixtures.session, "test_view") == {
+        "semantic chart",
+        "semantic chart 2",
+    }
+    assert _search_chart_names(chart_fixtures.session, "birth_names") == {"table chart"}

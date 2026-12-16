@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional, TYPE_CHECKING
 
 from flask_babel import gettext as __
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,14 +26,16 @@ from sqlalchemy.exc import SQLAlchemyError
 from superset import db
 from superset.commands.base import BaseCommand
 from superset.common.db_query_status import QueryStatus
-from superset.errors import SupersetErrorType
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetErrorException,
     SupersetErrorsException,
     SupersetGenericErrorException,
+    SupersetParseError,
 )
 from superset.models.core import Database
 from superset.models.sql_lab import Query
+from superset.sql.parse import SQLScript
 from superset.sqllab.command_status import SqlJsonExecutionStatus
 from superset.sqllab.exceptions import (
     QueryIsForbiddenToAccessException,
@@ -41,6 +43,7 @@ from superset.sqllab.exceptions import (
 )
 from superset.sqllab.execution_context_convertor import ExecutionContextConvertor
 from superset.sqllab.limiting_factor import LimitingFactor
+from superset.sqllab.utils import get_allowed_partition_tables, has_partition_macros
 from superset.utils.decorators import transaction
 
 if TYPE_CHECKING:
@@ -146,20 +149,17 @@ class ExecuteSqlCommand(BaseCommand):
         try:
             logger.info("Triggering query_id: %i", query.id)
 
-            # Necessary to check access before rendering the Jinjafied query as the
-            # some Jinja macros execute statements upon rendering.
-            self._validate_access(query, self._execution_context.template_params)
+            # Partition macros (e.g. ``latest_partition``) query the table they
+            # name while the template renders, so those tables are checked
+            # before rendering. The template is then rendered once, and that
+            # rendered text is what is checked and executed, so the checked
+            # text and the executed text are the same string even when a
+            # template renders differently from one call to the next.
+            self._validate_partition_macro_access(query)
             self._execution_context.set_query(query)
             rendered_query = self._sql_query_render.render(self._execution_context)
-            # The check above authorizes a render of query.sql + template_params
-            # performed before rendering, so that macros with side effects are
-            # gated before they run. self._sql_query_render.render() above is an
-            # independent second render of the same source; for a
-            # nondeterministic template (e.g. one using Jinja's `random` filter
-            # to pick a table) the two renders can diverge, letting a query
-            # read a table the first check never saw. Re-validate the literal
-            # rendered text that is about to execute.
             self._validate_rendered_access(query, rendered_query)
+            self._validate_query_has_statements(rendered_query)
             self._set_query_limit_if_required(rendered_query)
             self._query_dao.update(
                 query, {"limit": self._execution_context.query.limit}
@@ -225,30 +225,74 @@ class ExecuteSqlCommand(BaseCommand):
 
         db.session.commit()  # pylint: disable=consider-using-transaction
 
-    def _validate_access(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
-    ) -> None:
+    def _validate_partition_macro_access(self, query: Query) -> None:
+        """
+        Check the tables named in partition macros, without rendering.
+
+        Partition macros query the table they name while the template renders,
+        so those tables are checked before rendering runs them. An empty
+        ``rendered_sql`` checks only those tables; the full rendered text is
+        checked by ``_validate_rendered_access`` once it exists. The render
+        then refuses a partition macro call on any table not checked here.
+        """
+        database = cast(Database, self._execution_context.database)
+        self._execution_context.allowed_partition_tables = get_allowed_partition_tables(
+            query.sql, database
+        )
+        if not has_partition_macros(query.sql, database):
+            return
         try:
-            self._access_validator.validate(query, template_params)
+            self._access_validator.validate(
+                query, self._execution_context.template_params, rendered_sql=""
+            )
         except Exception as ex:
             raise QueryIsForbiddenToAccessException(self._execution_context, ex) from ex
 
     def _validate_rendered_access(self, query: Query, rendered_query: str) -> None:
         """
-        Re-authorize the exact SQL that is about to execute.
+        Authorize the exact SQL that is about to execute.
 
-        Pins ``query.executed_sql`` to the literal, already-rendered text so
-        ``security_manager.raise_for_access``'s "prefer executed_sql" path
-        authorizes that exact SQL directly, with no further Jinja
-        re-render (see its docstring). ``executed_sql`` is reset
-        afterwards so the execution path can assign its own final
-        (limited / per-block mutated) SQL.
+        The already-rendered text is handed to the access check as
+        ``rendered_sql``, so it is checked as-is with no further Jinja render,
+        even when it is empty.
         """
-        query.executed_sql = rendered_query
         try:
-            self._validate_access(query, self._execution_context.template_params)
-        finally:
-            query.executed_sql = None
+            self._access_validator.validate(
+                query,
+                self._execution_context.template_params,
+                rendered_sql=rendered_query,
+            )
+        except Exception as ex:
+            raise QueryIsForbiddenToAccessException(self._execution_context, ex) from ex
+
+    def _validate_query_has_statements(self, rendered_query: str) -> None:
+        """
+        Reject a rendered query that contains no executable statements
+        (an empty editor, whitespace only, comments only, or a bare
+        semicolon) with a typed client error, instead of letting it
+        crash deeper in the execution machinery.
+        """
+        db_engine_spec = self._execution_context.database.db_engine_spec  # type: ignore
+        try:
+            statements = SQLScript(
+                rendered_query, engine=db_engine_spec.engine
+            ).statements
+        except SupersetParseError:
+            # Unparseable SQL is left for the execution path, which
+            # reports the parse error as it does today.
+            return
+        if not statements:
+            raise SupersetErrorException(
+                SupersetError(
+                    message=__(
+                        "The query contains no executable statements. "
+                        "Please write a query and try again."
+                    ),
+                    error_type=SupersetErrorType.INVALID_SQL_ERROR,
+                    level=ErrorLevel.ERROR,
+                ),
+                status=400,
+            )
 
     def _set_query_limit_if_required(
         self,
@@ -283,7 +327,10 @@ class ExecuteSqlCommand(BaseCommand):
 
 class CanAccessQueryValidator:
     def validate(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        rendered_sql: Optional[str] = None,
     ) -> None:
         raise NotImplementedError()
 

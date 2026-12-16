@@ -14,17 +14,20 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import Any
+
 import pytest
 from pytest_mock import MockerFixture
 
 from superset.common.form_data_query_context import (
     adhoc_filters_to_query_filters,
     build_query_context_from_form_data,
+    build_query_objects_from_form_data,
     columns_from_form_data,
     FORM_DATA_QUERY_FIELD_ALIASES,
     query_fields_from_form_data,
 )
-from superset.utils.core import QueryObjectFilterClause
+from superset.utils.core import get_column_name, QueryObjectFilterClause
 
 DATASOURCE = {"id": 7, "type": "table"}
 
@@ -117,6 +120,21 @@ def test_columns_empty_columns_key_does_not_shadow_groupby() -> None:
     # group-by dimensions (which would silently change the aggregation).
     form_data = {"groupby": ["country"], "columns": []}
     assert columns_from_form_data(form_data) == ["country"]
+
+
+def test_columns_scalar_groupby_is_coerced_to_list() -> None:
+    # A single-select ``groupby`` control (e.g. heatmap_v2's Y axis, or a
+    # heatmap chart migrated via ``MigrateHeatmapChart``) stores the dimension
+    # as a bare string. It must be coerced to a one-element list rather than
+    # crashing on ``str.copy()``.
+    form_data = {"x_axis": "day", "groupby": "hour"}
+    assert columns_from_form_data(form_data) == ["day", "hour"]
+
+
+def test_columns_scalar_columns_is_coerced_to_list() -> None:
+    # The raw-columns branch must likewise tolerate a scalar ``columns`` value.
+    form_data = {"columns": "region"}
+    assert columns_from_form_data(form_data) == ["region"]
 
 
 def test_build_context_maps_groupby_metrics_and_filters() -> None:
@@ -401,6 +419,58 @@ def test_table_groupby_time_column_without_time_range_is_bucketed() -> None:
     assert query["columns"] == ["order_date"]
     assert query["extras"]["time_grain_sqla"] == "P1Y"
     assert query["granularity"] == "order_date"
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_table_grains_every_temporal_groupby_and_keeps_first_axis_first(
+    viz_type: str,
+) -> None:
+    form_data = {
+        "groupby": ["category", "EndDate", "StartDate"],
+        "metrics": ["count"],
+        "time_grain_sqla": "P1M",
+        "temporal_columns_lookup": {"EndDate": True, "StartDate": True},
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type)[
+        "queries"
+    ][0]
+
+    assert query["columns"] == [
+        {
+            "timeGrain": "P1M",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "EndDate",
+            "label": "EndDate",
+            "expressionType": "SQL",
+            "isColumnReference": True,
+        },
+        "category",
+        {
+            "timeGrain": "P1M",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "StartDate",
+            "label": "StartDate",
+            "expressionType": "SQL",
+            "isColumnReference": True,
+        },
+    ]
+
+
+def test_table_temporal_dimensions_use_dashboard_grain_override() -> None:
+    form_data = {
+        "groupby": ["StartDate", "EndDate"],
+        "metrics": ["count"],
+        "time_grain_sqla": "P1D",
+        "extra_form_data": {"time_grain_sqla": "P1M"},
+        "temporal_columns_lookup": {"StartDate": True, "EndDate": True},
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "table")[
+        "queries"
+    ][0]
+
+    assert [column["timeGrain"] for column in query["columns"]] == ["P1M", "P1M"]
 
 
 def test_simple_having_filter_rejected_by_default_but_not_where_only() -> None:
@@ -839,6 +909,57 @@ def test_table_pagination_keeps_query_builder_caller_cap(
     assert query["row_limit"] == expected
 
 
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize(
+    "result_format,expected_queries",
+    [("json", 3), ("csv", 2), ("xlsx", 2)],
+)
+def test_table_file_export_skips_summary_but_keeps_percent_denominator(
+    viz_type: str, result_format: str, expected_queries: int
+) -> None:
+    """A CSV or Excel export drops the summary query but keeps the all-records
+    query, which is the denominator of the percent metrics."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "percent_metric_calculation": "all_records",
+            "show_totals": True,
+            "result_format": result_format,
+        },
+        DATASOURCE,
+    )["queries"]
+    assert len(queries) == expected_queries
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize("result_format", ["csv", "xlsx"])
+def test_table_file_export_skips_the_summary_query(
+    viz_type: str, result_format: str
+) -> None:
+    """Show summary alone adds a totals query for json, but not for a file."""
+    form_data = {
+        "viz_type": viz_type,
+        "query_mode": "aggregate",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+        "show_totals": True,
+    }
+
+    display = build_query_context_from_form_data(
+        {**form_data, "result_format": "json"}, DATASOURCE
+    )["queries"]
+    export = build_query_context_from_form_data(
+        {**form_data, "result_format": result_format}, DATASOURCE
+    )["queries"]
+
+    assert len(display) == 2
+    assert len(export) == 1
+
+
 @pytest.mark.parametrize(
     "axis",
     [
@@ -966,3 +1087,203 @@ def test_legacy_sunburst_dashboard_grain_without_lookup(
         assert query.get("extras", {}).get("time_grain_sqla") == "P1M"
     else:
         assert "time_grain_sqla" not in query.get("extras", {})
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_paged_row_limit_percentages_request_the_window_totals(viz_type: str) -> None:
+    """A paged table's "Row limit" percentages are shares of the row-limit
+    window, so the page declares that window and a window-totals query follows
+    it in the slot the all-records query would use; the summary row keeps its
+    own denominator."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "show_totals": True,
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": 100,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    page, rowcount, window, summary = queries
+    assert page["post_processing"][0]["options"]["window_row_limit"] == 100
+    assert rowcount["is_rowcount"] is True
+    assert window["is_window_totals"] is True
+    assert (window["row_limit"], window["row_offset"]) == (100, 0)
+    assert window["post_processing"] == []
+    assert window["columns"] == page["columns"]
+    assert window["orderby"] == page["orderby"]
+    assert "window_row_limit" not in summary["post_processing"][0]["options"]
+
+
+@pytest.mark.parametrize("row_limit", [0, None], ids=["zero", "unset"])
+def test_paged_percentages_without_a_row_limit_still_declare_the_window(
+    row_limit: int | None,
+) -> None:
+    """Without a row limit the pages are still cut from the effective limit,
+    so the page declares a window of 0 (resolved by the server, which then
+    sets the page's window to match) rather than dividing by itself."""
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": "table",
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": row_limit,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    page, _rowcount, window = queries
+    assert page["post_processing"][0]["options"]["window_row_limit"] == 0
+    assert window["is_window_totals"] is True
+    assert window["row_limit"] == 0
+
+
+@pytest.mark.parametrize(
+    "form_data",
+    [
+        {"server_pagination": False},
+        {"percent_metric_calculation": "all_records"},
+        {"result_format": "csv"},
+        {"percent_metrics": []},
+    ],
+    ids=["unpaged", "all-records", "download", "no-percent"],
+)
+def test_window_totals_only_for_paged_row_limit_percentages(
+    form_data: dict[str, Any],
+) -> None:
+    queries = build_query_context_from_form_data(
+        {
+            "viz_type": "table",
+            "query_mode": "aggregate",
+            "groupby": ["region"],
+            "metrics": ["revenue"],
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": 100,
+            **form_data,
+        },
+        DATASOURCE,
+    )["queries"]
+
+    assert not any(query.get("is_window_totals") for query in queries)
+    for query in queries:
+        for rule in query.get("post_processing") or []:
+            assert "window_row_limit" not in (rule.get("options") or {})
+
+
+@pytest.mark.parametrize(
+    ("datasource", "expected_reference"),
+    [("7__semantic_view", {"isColumnReference": True}), ("7__table", {})],
+)
+def test_box_plot_marks_grained_time_column_only_on_semantic_views(
+    datasource: str, expected_reference: dict[str, Any]
+) -> None:
+    form_data: dict[str, Any] = {
+        "datasource": datasource,
+        "viz_type": "box_plot",
+        "columns": [],
+        "granularity_sqla": "ds",
+        "groupby": ["region"],
+        "metrics": ["count"],
+        "time_grain_sqla": "P1M",
+        "temporal_columns_lookup": {"ds": True},
+        "whiskerOptions": "Tukey / Outliers",
+    }
+
+    ctx: dict[str, Any] = build_query_context_from_form_data(
+        form_data, DATASOURCE, viz_type="box_plot"
+    )
+
+    assert ctx["queries"][0]["columns"] == [
+        {
+            "timeGrain": "P1M",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "ds",
+            "label": "ds",
+            "expressionType": "SQL",
+            **expected_reference,
+        },
+        "region",
+    ]
+
+
+WATERFALL_FORM_DATA = {
+    "viz_type": "waterfall",
+    "x_axis": "stage",
+    "groupby": ["region"],
+    "metric": "revenue",
+}
+
+
+def test_waterfall_orders_by_axis_columns_without_custom_sort() -> None:
+    query = build_query_objects_from_form_data(WATERFALL_FORM_DATA)[0]
+    assert query["orderby"] == [["stage", True], ["region", True]]
+
+
+def test_waterfall_sort_by_ungrouped_column_wraps_it_in_min() -> None:
+    """Mirror Waterfall buildQuery: the sort key must not widen the GROUP BY."""
+    query = build_query_objects_from_form_data(
+        {**WATERFALL_FORM_DATA, "x_axis_sort": "sort_order", "x_axis_sort_asc": False}
+    )[0]
+    # the sort key must not join the GROUP BY; the axis is a BASE_AXIS column
+    assert [get_column_name(column) for column in query["columns"]] == [
+        "stage",
+        "region",
+    ]
+    assert query["metrics"] == ["revenue"]
+    assert query["orderby"] == [
+        [
+            {
+                "expressionType": "SIMPLE",
+                "column": {"column_name": "sort_order"},
+                "aggregate": "MIN",
+                "label": "sort_order",
+                "hasCustomLabel": True,
+            },
+            False,
+        ],
+        ["stage", True],
+        ["region", True],
+    ]
+
+
+def test_waterfall_sort_by_metric_uses_its_label() -> None:
+    query = build_query_objects_from_form_data(
+        {**WATERFALL_FORM_DATA, "x_axis_sort": "revenue"}
+    )[0]
+    assert query["orderby"] == [["revenue", True], ["stage", True], ["region", True]]
+
+
+def test_waterfall_sort_by_axis_does_not_repeat_it_as_tiebreaker() -> None:
+    """``ORDER BY stage DESC, stage ASC`` is rejected by SQL Server."""
+    query = build_query_objects_from_form_data(
+        {**WATERFALL_FORM_DATA, "x_axis_sort": "stage", "x_axis_sort_asc": False}
+    )[0]
+    assert query["orderby"] == [["stage", False], ["region", True]]
+
+
+def test_waterfall_sort_by_adhoc_axis_matches_by_label() -> None:
+    query = build_query_objects_from_form_data(
+        {
+            **WATERFALL_FORM_DATA,
+            "x_axis": {
+                "label": "derived",
+                "sqlExpression": "UPPER(stage)",
+                "expressionType": "SQL",
+            },
+            "x_axis_sort": "derived",
+        }
+    )[0]
+    assert query["orderby"][0] == ["derived", True]
+    assert [entry[0] for entry in query["orderby"][1:]] == ["region"]

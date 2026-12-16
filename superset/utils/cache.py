@@ -42,6 +42,41 @@ from superset.utils.timing_metrics import timed
 logger = logging.getLogger(__name__)
 
 
+def saved_cache_timeout(chart: Any, datasource: Any) -> tuple[int | None, str | None]:
+    """The data cache timeout saved on a chart or, failing that, on its
+    datasource, and which of the two it comes from.
+
+    ``dataset`` covers the datasource's own fallback chain: a SQL dataset's
+    ``cache_timeout`` falls back to its database's.
+    """
+    if chart is not None and chart.cache_timeout is not None:
+        return chart.cache_timeout, "chart"
+    if (timeout := getattr(datasource, "cache_timeout", None)) is not None:
+        return timeout, "dataset"
+    return None, None
+
+
+def default_data_cache_timeout(config: Any) -> tuple[int, str]:
+    """The data cache timeout when neither chart nor datasource sets one, and
+    the config key it comes from."""
+    timeout = config["DATA_CACHE_CONFIG"].get("CACHE_DEFAULT_TIMEOUT")
+    if timeout is not None:
+        return timeout, "DATA_CACHE_CONFIG"
+    return config["CACHE_DEFAULT_TIMEOUT"], "CACHE_DEFAULT_TIMEOUT"
+
+
+def effective_cache_timeout(
+    chart: Any, datasource: Any, config: Any
+) -> tuple[int, str]:
+    """The data cache timeout a saved chart's queries get, and where it comes
+    from. ``QueryContextProcessor.get_cache_timeout`` resolves the same chain
+    with the same two helpers."""
+    timeout, source = saved_cache_timeout(chart, datasource)
+    if timeout is not None and source is not None:
+        return timeout, source
+    return default_data_cache_timeout(config)
+
+
 def generate_cache_key(values_dict: dict[str, Any], key_prefix: str = "") -> str:
     hash_str = hash_from_dict(values_dict, default=json_int_dttm_ser)
     cache_key = f"{key_prefix}{hash_str}"
@@ -209,14 +244,24 @@ def memoized_func(key: str, cache: Cache = cache_manager.cache) -> Callable[...,
             bound_args.apply_defaults()
             cache_key = key.format(**bound_args.arguments)
 
-            obj = cache.get(cache_key)
+            try:
+                obj = cache.get(cache_key)
+            except Exception:  # pylint: disable=broad-except
+                logger.warning("Could not get cache key %s", cache_key, exc_info=True)
+                obj = None
             if not force and obj is not None:
                 return obj
             obj = f(*args, **kwargs)
 
             # Skip caching if timeout is CACHE_DISABLED_TIMEOUT (no caching requested)
             if cache_timeout != CACHE_DISABLED_TIMEOUT:
-                cache.set(cache_key, obj, timeout=cache_timeout)
+                try:
+                    cache.set(cache_key, obj, timeout=cache_timeout)
+                except Exception:  # pylint: disable=broad-except
+                    # cache.set can fail if the backend is unreachable or times out;
+                    # the decorated function's result is still returned uncached
+                    # rather than failing the request, mirroring set_and_log_cache.
+                    logger.warning("Could not cache key %s", cache_key, exc_info=True)
             return obj
 
         return wrapped_f

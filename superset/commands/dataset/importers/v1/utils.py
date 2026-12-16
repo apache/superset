@@ -35,7 +35,7 @@ from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, String, Text
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.types import TypeEngine
 
-from superset import db, is_feature_enabled, security_manager
+from superset import db, security_manager
 from superset.commands.dataset.exceptions import (
     DatasetAccessDeniedError,
     DatasetForbiddenDataURI,
@@ -52,7 +52,6 @@ from superset.commands.importers.v1.utils import (
 from superset.connectors.sqla.models import SqlaTable
 from superset.connectors.sqla.partition_mapping import (
     drop_unmapped_value_transforms,
-    FEATURE_FLAG as PARTITION_FILTER_MAPPING,
     is_unfinished,
     stored_expression_error,
     validate_transform,
@@ -188,8 +187,9 @@ def validate_data_uri(data_uri: str) -> None:
     Validate that the data URI is permitted for dataset import.
 
     Local ``file://`` URIs are allowed only when the path is confined to the
-    bundled examples folder.  All other URIs must match a pattern in
-    ``DATASET_IMPORT_ALLOWED_DATA_URLS`` *and* resolve to a publicly-routable host.
+    bundled examples folder.  All remote URIs must use the ``http`` or ``https``
+    scheme, match a pattern in ``DATASET_IMPORT_ALLOWED_DATA_URLS`` *and* resolve
+    to a publicly-routable host.
 
     :param data_uri: the URI to validate
     :raises DatasetForbiddenDataURI: if the URI is not permitted
@@ -215,6 +215,15 @@ def validate_data_uri(data_uri: str) -> None:
         if not real_path.startswith(examples_folder + os.sep):
             raise DatasetForbiddenDataURI()
         return
+
+    # Remote data is fetched through urllib's http/https openers, which are the
+    # only schemes wired with the connected-peer check in ``load_data``. Keep
+    # the accepted schemes aligned with that handling by constraining remote
+    # fetches to ``http`` and ``https``; any other scheme (ftp, ftps, data,
+    # gopher, ...) would otherwise fall through to a stock urllib handler that
+    # the peer check does not cover.
+    if parsed.scheme not in ("http", "https"):
+        raise DatasetForbiddenDataURI()
 
     allowed_urls = app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"]
     for allowed_url in allowed_urls:
@@ -420,6 +429,25 @@ def _default_omitted_monotonic_declarations(columns: list[dict[str, Any]]) -> No
             column.setdefault("partition_transform_is_monotonic", False)
 
 
+def _default_omitted_partition_fields(config: dict[str, Any]) -> None:
+    """
+    Read an omitted partition mapping field as its default.
+
+    `ExportDatasetsCommand` leaves these fields out of a bundle while they hold
+    their defaults, so that a dataset that does not use the feature exports a
+    bundle an older Superset -- whose import schemas refuse a field they do not
+    know -- can still import. Omitted therefore has to mean "the default", not
+    "keep what is stored": the import applies the raw config, so on an overwrite
+    an omitted key would otherwise keep a mapping the source dataset does not
+    have.
+    """
+    config.setdefault("partition_column", None)
+    config.setdefault("partition_mapped_column", None)
+    for column in config.get("columns") or []:
+        column.setdefault("partition_value_transform", None)
+        column.setdefault("partition_transform_is_monotonic", False)
+
+
 def drop_unusable_partition_transforms(
     config: dict[str, Any], database: Database | None = None
 ) -> None:
@@ -439,14 +467,12 @@ def drop_unusable_partition_transforms(
     `DatasetDAO.clear_dangling_partition_mapping` already strikes for a mapping
     whose column went away.
 
-    Two kinds of check, and only one of them answers to the feature flag. The
-    usability checks ask whether a transform will ever mirror a filter, which
-    is a question about a live feature; with the flag off nothing mirrors, so
-    rewriting the bundle would discard configuration for no gain. The
-    structural check asks whether the expression is one this product stores at
-    all, and that answer does not change with a flag -- an import written while
-    the flag was off would otherwise sit in the metadata DB fully armed,
-    waiting for an operator to turn the flag on.
+    Neither check answers to the feature flag. The structural check asks
+    whether the expression is one this product stores at all; the blocking
+    tier of `validate_transform` asks the same question `UpdateDatasetCommand`
+    asks of every save, flag on or off. Skipped while the flag was off, a
+    transform no save would accept was imported, stored, and waiting for an
+    operator to turn the flag on.
 
     ``database`` is accepted already resolved for the v0 importer, whose bundles
     nest a dataset under the connection being imported and so carry no
@@ -467,7 +493,6 @@ def drop_unusable_partition_transforms(
     if database is None:
         return
 
-    check_usability = is_feature_enabled(PARTITION_FILTER_MAPPING)
     catalog = config.get("catalog")
     schema = config.get("schema")
 
@@ -489,12 +514,11 @@ def drop_unusable_partition_transforms(
         if not is_unfinished(transform, database.backend):
             if reason := stored_expression_error(database, catalog, schema, transform):
                 reasons.append(reason)
-        if check_usability:
-            reasons.extend(
-                str(issue.message)
-                for issue in validate_transform(transform, database.backend)
-                if issue.blocking
-            )
+        reasons.extend(
+            str(issue.message)
+            for issue in validate_transform(transform, database.backend)
+            if issue.blocking
+        )
 
         if reasons:
             logger.warning(
@@ -613,11 +637,24 @@ def import_dataset(  # noqa: C901
                 config.get("schema", existing.schema),
                 config.get("catalog", existing.catalog),
             )
-            if DatasetDAO.has_active_logical_duplicate(existing, incoming_identity):
+            changing_database = config["database_id"] != existing.database_id
+            if changing_database:
+                target_database = (
+                    db.session.query(Database).filter_by(id=config["database_id"]).one()
+                )
+                has_duplicate = not DatasetDAO.validate_update_uniqueness(
+                    target_database, incoming_identity, dataset_id=existing.id
+                )
+            else:
+                has_duplicate = DatasetDAO.has_active_logical_duplicate(
+                    existing, incoming_identity
+                )
+            if has_duplicate:
+                duplicate_kind = "dataset" if changing_database else "active dataset"
                 raise ImportFailedError(
                     f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
-                    "cannot be restored via re-import because another active "
-                    "dataset already references the same physical table "
+                    "cannot be restored via re-import because another "
+                    f"{duplicate_kind} already references the same physical table "
                     f"({incoming_identity.table!r}). Rename one of them and "
                     "retry."
                 )
@@ -682,8 +719,11 @@ def import_dataset(  # noqa: C901
                 config.get("schema", existing.schema),
                 config.get("catalog", existing.catalog),
             )
+            target_database = (
+                db.session.query(Database).filter_by(id=config["database_id"]).one()
+            )
             if not DatasetDAO.validate_update_uniqueness(
-                existing.database, overwrite_identity, dataset_id=existing.id
+                target_database, overwrite_identity, dataset_id=existing.id
             ):
                 raise ImportFailedError(
                     f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
@@ -761,6 +801,7 @@ def import_dataset(  # noqa: C901
                     )
                     attributes["extra"] = None
 
+    _default_omitted_partition_fields(config)
     drop_unusable_partition_transforms(config)
     # And the mapping's one-transform invariant, against the columns this bundle
     # writes. `DatasetDAO.clear_unmapped_partition_transforms` runs on both
@@ -772,18 +813,13 @@ def import_dataset(  # noqa: C901
     # same bargain the sanitizer above strikes and for the same reason: a bundle
     # is imported whole.
     #
-    # Each reference falls back to the stored dataset, because an overwrite
-    # keeps whatever the bundle omits -- so a bundle that says nothing about
-    # `partition_column` is still mapping onto the stored one.
+    # The mapping's own references are always in `config` by now, but
+    # `main_dttm_col` falls back to the stored dataset, because an overwrite
+    # keeps whatever the bundle omits.
     if cleared := drop_unmapped_value_transforms(
         config.get("columns"),
-        partition_column=config.get(
-            "partition_column", getattr(existing, "partition_column", None)
-        ),
-        partition_mapped_column=config.get(
-            "partition_mapped_column",
-            getattr(existing, "partition_mapped_column", None),
-        ),
+        partition_column=config["partition_column"],
+        partition_mapped_column=config["partition_mapped_column"],
         main_dttm_col=config.get(
             "main_dttm_col", getattr(existing, "main_dttm_col", None)
         ),
@@ -828,7 +864,9 @@ def import_dataset(  # noqa: C901
 
     # import recursively to include columns and metrics
     try:
-        dataset = SqlaTable.import_from_dict(config, recursive=True, sync=sync)
+        dataset = SqlaTable.import_from_dict(
+            config, recursive=True, sync=sync, allow_reparenting=True
+        )
     except ChildMultipleResultsFound as ex:
         # An ambiguous *child* (metric/column) lookup. Unlike the dataset-level
         # case handled below, this is raised after the dataset's own fields were
@@ -846,12 +884,9 @@ def import_dataset(  # noqa: C901
             "instance, or remove the UUID from the uploaded file, and retry."
         ) from ex
     except MultipleResultsFound as ex:
-        # Finding multiple results when importing a dataset only happens because initially  # noqa: E501
-        # datasets were imported without schemas (eg, `examples.NULL.users`), and later
-        # they were fixed to have the default schema (eg, `examples.public.users`). If a
-        # user created `examples.public.users` during that time the second import will
-        # fail because the UUID match will try to update `examples.NULL.users` to
-        # `examples.public.users`, resulting in a conflict.
+        # Legacy imports can match both a NULL-schema row and a row with an
+        # explicit schema. A database move can also match an unrelated target
+        # row because import_from_dict omits null identity keys from its lookup.
         #
         # In the soft-deleted-restore case we cannot silently return
         # the unmodified row: ``existing.deleted_at`` was already
@@ -866,6 +901,15 @@ def import_dataset(  # noqa: C901
             assert existing is not None
             existing.deleted_at = original_deleted_at
             db.session.flush()
+        if existing is not None and existing.database_id != config["database_id"]:
+            raise ImportFailedError(
+                f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
+                "cannot be moved because the target lookup is ambiguous. "
+                "Specify an explicit schema and catalog in the uploaded dataset "
+                "or resolve conflicting target datasets before retrying."
+            ) from ex
+        if is_soft_deleted_match:
+            assert existing is not None
             raise ImportFailedError(
                 f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
                 "matches more than one existing row, so the restore-and-"

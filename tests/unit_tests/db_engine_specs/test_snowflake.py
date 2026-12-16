@@ -20,13 +20,13 @@
 import logging
 from contextvars import Context
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, Optional, TYPE_CHECKING
 from unittest import mock
 
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.engine.url import make_url, URL
-from sqlalchemy.sql import quoted_name
 
 from superset.app import SupersetApp
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -63,7 +63,9 @@ def catalog_connection_cache(
         engine = mocker.MagicMock()
         engine.url = uri
         engine.connect.return_value.__enter__.return_value.execute.side_effect = (
-            lambda statement: [(name,) for name in visible_catalogs[uri.username]]
+            lambda statement: [
+                SimpleNamespace(name=name) for name in visible_catalogs[uri.username]
+            ]
         )
         return engine
 
@@ -322,32 +324,6 @@ def test_connection_catalogs_celery_task_context(mocker: MockerFixture) -> None:
 
     Context().run(run_tasks)
     assert listing.call_args_list == [mock.call(cache=False), mock.call(cache=False)]
-
-
-@pytest.mark.parametrize("name", ["lowercase", "UPPERCASE"])
-def test_prepare_identifier_quotes_exact_case_names(name: str) -> None:
-    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
-
-    identifier = SnowflakeEngineSpec.prepare_identifier(
-        name,
-        normalize_columns=False,
-    )
-
-    assert isinstance(identifier, quoted_name)
-    assert str(identifier) == name
-    assert identifier.quote is True
-
-
-def test_prepare_identifier_preserves_normalized_name() -> None:
-    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
-
-    name = "lowercase"
-    identifier = SnowflakeEngineSpec.prepare_identifier(
-        name,
-        normalize_columns=True,
-    )
-
-    assert identifier is name
 
 
 @pytest.mark.parametrize(
@@ -2120,3 +2096,21 @@ def test_unambiguous_catalog_does_not_need_listing(
         == catalog
     )
     listing.assert_not_called()
+
+
+def test_get_catalog_names_uses_show_databases() -> None:
+    """``SHOW DATABASES`` works without a current database on the session,
+    unlike ``information_schema.databases``."""
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    inspector = mock.MagicMock()
+    conn = inspector.engine.connect.return_value.__enter__.return_value
+    conn.execute.return_value = [
+        SimpleNamespace(name="ANALYTICS"),
+        SimpleNamespace(name="SALES"),
+    ]
+
+    result = SnowflakeEngineSpec.get_catalog_names(mock.MagicMock(), inspector)
+
+    assert result == {"ANALYTICS", "SALES"}
+    assert str(conn.execute.call_args[0][0]) == "SHOW DATABASES"

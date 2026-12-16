@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120031: the UPGRADING remediation for reports must actually work.
+"""The UPGRADING remediation for reports must actually work.
 
 The published-dashboard tightening makes an already-scheduled report
 against an unpublished dashboard fail on its next run, so UPDATING.md

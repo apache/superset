@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from types import SimpleNamespace
 from typing import Any, cast, TYPE_CHECKING
 
@@ -52,11 +51,16 @@ from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.report import ReportConfigDAO
 from superset.exceptions import SupersetParseError, SupersetSecurityException
+from superset.integrations.teams.validation import (
+    TeamsRecipientValidationError,
+    validate_teams_recipient,
+)
 from superset.models.core import Database
 from superset.reports.models import (
     ReportConfigKey,
     ReportCreationMethod,
     ReportDataFormat,
+    ReportRecipientType,
     ReportSchedule,
     ReportScheduleType,
 )
@@ -69,15 +73,29 @@ from superset.tasks.utils import get_executor
 from superset.utils import json
 from superset.utils.core import get_user, override_user
 from superset.utils.filters import is_excluded_by_extra_access
+from superset.utils.jinja_blocks import contains_jinja_block
 
 if TYPE_CHECKING:
     from flask_appbuilder.security.sqla.models import User
 
 logger = logging.getLogger(__name__)
 
-# Matches balanced Jinja blocks so templated alert SQL can be recognized and
-# its static validation deferred to execution time.
-_JINJA_BLOCK_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", re.DOTALL)
+
+def _load_json_object(raw: str | None) -> dict[str, Any] | None:
+    """
+    Parse a dashboard JSON column that should hold an object.
+
+    :param raw: The stored JSON text (``position_json`` or ``json_metadata``)
+    :returns: The parsed object (``{}`` when empty or ``null``), or ``None``
+        when the text is not valid JSON or holds a non-object such as a list
+    """
+    try:
+        data = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return None
+    if data is None:
+        return {}
+    return data if isinstance(data, dict) else None
 
 
 def resolve_save_time_executor(
@@ -142,7 +160,7 @@ class BaseReportScheduleCommand(BaseCommand):
         only parses after rendering is validated at execution time on the
         rendered query.
         """
-        contains_jinja = bool(_JINJA_BLOCK_RE.search(sql))
+        contains_jinja = contains_jinja_block(sql)
         try:
             script = SQLScript(sql, engine=database.backend)
         except SupersetParseError as ex:
@@ -361,12 +379,11 @@ class BaseReportScheduleCommand(BaseCommand):
             )
             return
 
-        try:
-            position_data = json.loads(dashboard.position_json or "{}")
-        except json.JSONDecodeError:
+        position_data = _load_json_object(dashboard.position_json)
+        if position_data is None:
             exceptions.append(
                 ValidationError(
-                    _("extra.dashboard.position_json is not valid JSON"),
+                    _("The dashboard layout (position_json) is not a JSON object"),
                     "extra",
                 )
             )
@@ -469,14 +486,18 @@ class BaseReportScheduleCommand(BaseCommand):
                 )
                 continue
             if valid_filter_ids is None:
-                try:
-                    json_metadata = json.loads(dashboard.json_metadata or "{}")
-                except json.JSONDecodeError:
+                json_metadata = _load_json_object(dashboard.json_metadata)
+                filter_config = (
+                    json_metadata.get("native_filter_configuration") or []
+                    if json_metadata is not None
+                    else None
+                )
+                if not isinstance(filter_config, list):
                     exceptions.append(
                         ValidationError(
                             _(
                                 "extra.nativeFilters could not be validated: "
-                                "dashboard metadata is not valid JSON"
+                                "dashboard metadata is not a valid JSON object"
                             ),
                             "extra",
                         )
@@ -484,8 +505,8 @@ class BaseReportScheduleCommand(BaseCommand):
                     break
                 valid_filter_ids = {
                     f["id"]
-                    for f in json_metadata.get("native_filter_configuration", [])
-                    if "id" in f
+                    for f in filter_config
+                    if isinstance(f, dict) and isinstance(f.get("id"), str)
                 }
             if filter_id not in valid_filter_ids:
                 exceptions.append(
@@ -552,6 +573,38 @@ class BaseReportScheduleCommand(BaseCommand):
             and report_format == ReportDataFormat.NONE
         ):
             exceptions.append(ReportScheduleFormatRequiredError())
+
+    def validate_teams_recipients(self, exceptions: list[ValidationError]) -> None:
+        """Validate the merged saved schedule, including recipients omitted on PUT."""
+        model = getattr(self, "_model", None)
+        recipients = self._properties.get(
+            "recipients", getattr(model, "recipients", [])
+        )
+        report_type = self._properties.get("type", getattr(model, "type", None))
+        report_format = self._properties.get(
+            "report_format", getattr(model, "report_format", ReportDataFormat.PNG)
+        )
+        destination_keys: set[str] = set()
+        for recipient in recipients or []:
+            if isinstance(recipient, dict):
+                recipient_type = recipient.get("type")
+                recipient_config = recipient.get("recipient_config_json")
+            else:
+                recipient_type = recipient.type
+                recipient_config = recipient.recipient_config_json
+            if recipient_type != ReportRecipientType.TEAMS:
+                continue
+            try:
+                _config, destination = validate_teams_recipient(
+                    recipient_config, report_type, report_format
+                )
+                if destination.key in destination_keys:
+                    raise TeamsRecipientValidationError(
+                        _("Teams destination keys must be unique within a schedule")
+                    )
+                destination_keys.add(destination.key)
+            except TeamsRecipientValidationError as ex:
+                exceptions.append(ValidationError(str(ex), field_name=ex.field))
 
     def validate_recipients_policy(self, exceptions: list[ValidationError]) -> None:
         """

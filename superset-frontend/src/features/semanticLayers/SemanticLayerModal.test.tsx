@@ -999,61 +999,56 @@ test.each([null, undefined, '', 42])(
   },
 );
 
-describe('setup documentation', () => {
-  test.each([
-    undefined,
-    null,
-    '',
-    '   ',
-    '/relative',
-    'https://',
-    'https:example.org',
-    '//example.org/docs',
-    // Deliberately unsafe input: the link must reject executable URLs.
-    // eslint-disable-next-line no-script-url
-    'javascript:alert(1)',
-    'data:text/html,test',
-    'https://user:secret@example.org/docs',
-    123,
-  ])('hides an unset or unsafe URL: %p', async url => {
-    mockSemanticDocsUrl = url;
-    mockedGet.mockReset().mockResolvedValue({ json: { result: [] } });
-    render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-    await screen.findByText(/No semantic layer/);
-    expect(
-      screen.queryByRole('link', { name: 'Semantic layer setup guide' }),
-    ).not.toBeInTheDocument();
-  });
-
-  test.each([
-    'https://docs.example.org/setup',
-    'http://docs.example.org/setup',
-  ])(
-    'keeps the configured help link available while loading and after failure: %s',
-    async url => {
-      mockSemanticDocsUrl = url;
-      let reject!: (reason: Error) => void;
-      mockedGet.mockReset().mockReturnValue(
-        new Promise((_, rejectRequest) => {
-          reject = rejectRequest;
-        }),
-      );
-      render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-      const link = screen.getByRole('link', {
-        name: 'Semantic layer setup guide',
-      });
-      expect(link).toHaveAttribute('href', url);
-      expect(link).toHaveAttribute('target', '_blank');
-      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-      await act(async () => reject(new Error('private detail')));
-      expect(screen.getByRole('alert')).toHaveTextContent('Unable to load');
-      expect(
-        screen.getByRole('link', { name: 'Semantic layer setup guide' }),
-      ).toHaveAttribute('href', url);
-      expect(screen.queryByText('private detail')).not.toBeInTheDocument();
-    },
-  );
+test.each([
+  undefined,
+  null,
+  '',
+  '   ',
+  '/relative',
+  'https://',
+  'https:example.org',
+  '//example.org/docs',
+  // Deliberately unsafe input: the link must reject executable URLs.
+  // eslint-disable-next-line no-script-url
+  'javascript:alert(1)',
+  'data:text/html,test',
+  'https://user:secret@example.org/docs',
+  123,
+])('hides an unset or unsafe URL: %p', async url => {
+  mockSemanticDocsUrl = url;
+  mockedGet.mockReset().mockResolvedValue({ json: { result: [] } });
+  render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+  await screen.findByText(/No semantic layer/);
+  expect(
+    screen.queryByRole('link', { name: 'Semantic layer setup guide' }),
+  ).not.toBeInTheDocument();
 });
+
+test.each(['https://docs.example.org/setup', 'http://docs.example.org/setup'])(
+  'keeps the configured help link available while loading and after failure: %s',
+  async url => {
+    mockSemanticDocsUrl = url;
+    let reject!: (reason: Error) => void;
+    mockedGet.mockReset().mockReturnValue(
+      new Promise((_, rejectRequest) => {
+        reject = rejectRequest;
+      }),
+    );
+    render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+    const link = screen.getByRole('link', {
+      name: 'Semantic layer setup guide',
+    });
+    expect(link).toHaveAttribute('href', url);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    await act(async () => reject(new Error('private detail')));
+    expect(screen.getByRole('alert')).toHaveTextContent('Unable to load');
+    expect(
+      screen.getByRole('link', { name: 'Semantic layer setup guide' }),
+    ).toHaveAttribute('href', url);
+    expect(screen.queryByText('private detail')).not.toBeInTheDocument();
+  },
+);
 
 test.each(['resolve', 'reject'])(
   'setup guidance ignores stale type %s after reopening',
