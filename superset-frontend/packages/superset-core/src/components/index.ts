@@ -24,3 +24,33 @@ export * from './Alert';
 export { Button } from './Button';
 export type * from './Button/types';
 export * from './Tooltip';
+// The Superset modal, and the styled antd modal under it, which a page
+// restyles through `styled(StyledModal)`.
+export { Modal, StyledModal } from './Modal';
+export type { ModalFuncProps, ModalProps } from './Modal';
+export { Tabs } from './Tabs';
+export type { TabsProps } from './Tabs';
+export {
+  CodeSyntaxHighlighter,
+  preloadLanguages,
+} from './CodeSyntaxHighlighter';
+export type {
+  CodeSyntaxHighlighterProps,
+  SupportedLanguage,
+} from './CodeSyntaxHighlighter';
+export {
+  ETableAction,
+  SelectionType,
+  SUPERSET_TABLE_COLUMN,
+  Table,
+  TableSize,
+} from './Table';
+export type {
+  ColumnsType,
+  OnChangeFunction,
+  SorterResult,
+  SortOrder,
+  TablePaginationConfig,
+  TableProps,
+  VirtualTableProps,
+} from './Table';

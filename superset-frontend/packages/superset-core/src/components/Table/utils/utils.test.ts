@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { cleanup } from '@superset-ui/core/spec';
+import { cleanup } from '../../../testing';
 import { withinRange } from './utils';
 
 // Add cleanup after each test

@@ -18,8 +18,8 @@
  */
 
 import { useState } from 'react';
-import { fireEvent, render, screen } from '@superset-ui/core/spec';
-import { Input } from '../Input';
+import { fireEvent, render, screen } from '../../testing';
+import { Input } from 'antd';
 import { mergeResizableConfig, Modal } from './Modal';
 
 const drag = (
