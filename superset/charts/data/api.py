@@ -874,7 +874,8 @@ class ChartDataRestApi(ChartRestApi):
         *is* -- a "Top 10" bar chart is ten rows -- so an uncapped export
         keeps it and takes off only the cap.
         """
-        if is_tree_export(json_body.get("form_data")):
+        tree_export = is_tree_export(json_body.get("form_data"))
+        if tree_export:
             # ``apply_tree_export`` swapped the request's queries for the Tree
             # table's own flat export query, so the body's ``queries[0]`` is
             # the on-screen page query and its page size is not a limit anyone
@@ -888,7 +889,15 @@ class ChartDataRestApi(ChartRestApi):
             # Falsy covers both an absent limit and the explicit 0 that
             # ``apply_max_row_limit`` reads as "the server's default".
             return None
-        server_pagination = bool(
+        # Tree mode hides the server-pagination control but keeps whatever it
+        # was set to (``resetOnHide: false``), so a table switched into Tree
+        # can still carry it. Its own export query is written with
+        # ``SQL_MAX_ROW`` regardless, so that is the cap to compare against --
+        # the same rule the Row limit control applies in Tree mode
+        # (``!isTreeMode(state) && ...`` in the AG Grid control panel).
+        # Measured against the larger paginated cap, the injected limit would
+        # read as the chart's own and bound the export at 100k.
+        server_pagination = not tree_export and bool(
             (json_body.get("form_data") or {}).get("server_pagination")
         )
         cap = app.config[
