@@ -18,6 +18,8 @@
 
 from typing import Any
 
+import pytest
+
 from superset.utils import json
 
 
@@ -1104,3 +1106,31 @@ def test_update_id_refs_handles_null_native_filter_lists() -> None:
         fixed_null_targets["metadata"]["native_filter_configuration"][0]["targets"]
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "native_filters",
+    [
+        pytest.param(None, id="null-filter-list"),
+        pytest.param([{"id": "NATIVE_FILTER-1", "targets": None}], id="null-targets"),
+    ],
+)
+def test_find_native_filter_datasets_accepts_null_native_filters(
+    native_filters: list[dict[str, Any]] | None,
+) -> None:
+    """
+    A bundle can carry a null filter list or null filter targets, and the
+    datasets of its display controls must still be found.
+    """
+    from superset.commands.dashboard.importers.v1.utils import (
+        find_native_filter_datasets,
+    )
+
+    metadata: dict[str, Any] = {
+        "native_filter_configuration": native_filters,
+        "chart_customization_config": [
+            {"targets": [{"datasetUuid": "uuid-display-1"}]},
+        ],
+    }
+
+    assert find_native_filter_datasets(metadata) == {"uuid-display-1"}

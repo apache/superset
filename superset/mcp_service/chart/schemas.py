@@ -3132,7 +3132,8 @@ class RadarChartConfig(BaseChartConfig):
     groupby: List[ColumnRef] | None = Field(
         None,
         description="Optional category columns; each row becomes one polygon. "
-        "Omit for a single-polygon radar.",
+        "Omit for a single-polygon radar. On update, omitting it keeps the "
+        "saved grouping; pass [] to clear it.",
     )
     row_limit: int = Field(10, description="Max series polygons", ge=1, le=10000)
     filters: List[FilterConfig] | None = Field(

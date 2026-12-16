@@ -2452,6 +2452,19 @@ def test_query_context_modified_native_filter_arbitrary_column_blocked(
     assert query_context_modified(qc)
 
 
+def test_query_context_modified_null_native_filters_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """A null filter list matches no filter, so the request is modified."""
+    query = SimpleNamespace(columns=["region"], metrics=[], groupby=[])
+    qc = _native_filter_ctx(mocker, [query])
+    dash = mocker.MagicMock()
+    dash.json_metadata = json.dumps({"native_filter_configuration": None})
+    query_chain = mocker.patch("superset.db.session.query")
+    query_chain.return_value.filter.return_value.one_or_none.return_value = dash
+    assert query_context_modified(qc)
+
+
 def test_query_context_modified_native_filter_simple_metric_on_target_allowed(
     mocker: MockerFixture,
 ) -> None:
