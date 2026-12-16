@@ -16,7 +16,8 @@
 # under the License.
 import io
 from datetime import datetime
-from typing import Any, Optional
+from decimal import Decimal
+from typing import Any, Mapping, Optional
 
 import numpy as np
 import pandas as pd
@@ -48,12 +49,30 @@ NEUTRAL_DOCUMENT_PROPERTIES: dict[str, Any] = {
 FORMULA_PREFIXES = {"=", "+", "-", "@"}
 
 
+def looks_like_formula(text: str) -> bool:
+    """
+    Whether ``text`` would go into a workbook, or be read back, as a formula.
+
+    Leading whitespace is stripped first, then two forms are recognised. One is
+    a first character in ``FORMULA_PREFIXES``. The other is an array formula:
+    XlsxWriter's ``_write_token_as_string`` stores a string that starts with
+    ``{=`` and ends with ``}`` as an array formula cell, and a first-character
+    test cannot see it, since ``{`` also starts plain text such as JSON.
+    """
+    stripped = text.lstrip()
+    return bool(stripped) and (
+        stripped[0] in FORMULA_PREFIXES
+        or (stripped.startswith("{=") and stripped.endswith("}"))
+    )
+
+
 def _quote_formula(value: Any) -> Any:
     """Prefix a string with a quote when it would parse as a formula.
 
-    A string whose first character is ``=`` is stored as a formula cell by the
-    writer, so quoting it is what keeps a formula out of the workbook. Dropping
-    the quote would put one in.
+    A string whose first character is ``=``, or one wrapped in ``{=`` and
+    ``}``, is stored as a formula cell by the writer, so quoting it is what
+    keeps a formula out of the workbook. Dropping the quote would put one in.
+    ``looks_like_formula`` decides which strings those are.
 
     Leading whitespace is stripped before the prefix is read, so ``" =cmd"`` is
     quoted like ``"=cmd"``. That part is for consistency across the export paths
@@ -66,22 +85,12 @@ def _quote_formula(value: Any) -> Any:
     against there is how a downstream viewer or a re-import reads the text, not
     how XlsxWriter stored it.
 
-    ``FORMULA_PREFIXES`` is not the whole of what the writer stores as a
-    formula. ``_write_token_as_string`` reaches ``_write_formula`` from two
-    branches: a string starting ``=``, which this guard covers, and one wrapped
-    in ``{=`` and ``}``, which it does not, since ``{`` is not a prefix here.
-    That second form is stored as an array formula and goes out unquoted. The
-    quote does stop it, ``'{=1+1}`` being stored as a plain string, where the
-    ``strings_to_formulas`` workbook option is no help. Extending the prefix
-    check is the fix, and that is its own change.
-
     The value is quoted as it arrived rather than stripped, so the cell keeps
     whatever spacing came with it.
     """
     if not isinstance(value, str):
         return value
-    stripped = value.lstrip()
-    return f"'{value}" if stripped and stripped[0] in FORMULA_PREFIXES else value
+    return f"'{value}" if looks_like_formula(value) else value
 
 
 def _drop_timezone(value: Any) -> Any:
@@ -149,42 +158,96 @@ def strip_timezones_for_excel(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def quote_formulas(df: pd.DataFrame) -> pd.DataFrame:
+    """Quote strings Excel would interpret as formulas.
+
+    Update data cells in place and return a DataFrame with formula-like text
+    also quoted in its column labels, index labels, and axis names.
     """
-    Make sure to quote any formulas for security reasons.
-    """
-    # Columns are addressed by position rather than by label: a dataframe can
-    # carry duplicate column labels (the verbose_map rename in
-    # QueryContextProcessor.get_data can collapse two columns onto the same
-    # name), and ``df[label]`` then yields a DataFrame instead of a Series.
-    # ``DataFrame.apply`` would hand whole columns to the mapper rather than
-    # individual cells, silently leaving formulas unquoted.
     for idx in range(len(df.columns)):
         series = df.iloc[:, idx]
-        # ``is_string_dtype`` rather than an ``object`` comparison: pandas 3
-        # gives string columns a dedicated ``str`` dtype, which an object-only
-        # check (as the ``select_dtypes(include="object")`` this replaced) would
-        # skip, silently leaving formulas unquoted.
-        if pd.api.types.is_object_dtype(series.dtype) or pd.api.types.is_string_dtype(
+        if isinstance(series.dtype, pd.CategoricalDtype):
+            if any(
+                isinstance(category, str) and looks_like_formula(category)
+                for category in series.cat.categories
+            ):
+                df.isetitem(idx, series.map(_quote_formula))
+        elif pd.api.types.is_object_dtype(series.dtype) or pd.api.types.is_string_dtype(
             series.dtype
         ):
             df.isetitem(idx, series.map(_quote_formula))
 
-    # Column headers and index labels are written to the sheet as well, and
-    # pivot exports promote data values into both (a hostile warehouse string
-    # can become a header or row label), so quote them like the CSV writer
-    # quotes its headers. ``rename`` applies the mapper to every level of a
-    # MultiIndex.
     df = df.rename(columns=_quote_formula, index=_quote_formula)
-
-    # ``rename`` above only touches axis *labels*. The axis *names* (e.g. a
-    # pivoted group-by column promoted to ``df.index.name``, or per-level
-    # names on a MultiIndex) are a separate attribute that pandas still
-    # writes into the sheet as header cells, so quote those too.
     return df.rename_axis(index=_quote_formula, columns=_quote_formula)
 
 
+def _sheet_layout(df: pd.DataFrame, kwargs: Mapping[str, Any]) -> tuple[int, int, int]:
+    """Return ``(first_data_column, first_data_row, last_data_row)`` (0-based)."""
+    startrow = int(kwargs.get("startrow") or 0)
+    startcol = int(kwargs.get("startcol") or 0)
+    index_width = df.index.nlevels if kwargs.get("index", True) else 0
+    header = kwargs.get("header", True)
+    if header is False or header is None:
+        header_rows = 0
+    else:
+        header_rows = getattr(df.columns, "nlevels", 1) or 1
+    first_data_column = startcol + index_width
+    first_data_row = startrow + header_rows
+    last_data_row = first_data_row + max(len(df) - 1, 0)
+    return first_data_column, first_data_row, last_data_row
+
+
+def _apply_writer_formats(
+    writer: Any,
+    worksheet: Any,
+    df: pd.DataFrame,
+    kwargs: Mapping[str, Any],
+    number_format: Optional[str],
+    column_formats: Optional[Mapping[int, tuple[Optional[str], Optional[str]]]],
+    data_bars: Optional[Mapping[int, str]],
+) -> None:
+    """Apply column number formats and data bars on the sheet just written."""
+    first_data_column, first_data_row, last_data_row = _sheet_layout(df, kwargs)
+    styled_columns = set(column_formats or ())
+    if number_format and len(df.columns):
+        plain = [
+            offset for offset in range(len(df.columns)) if offset not in styled_columns
+        ]
+        if plain:
+            number_fmt = writer.book.add_format({"num_format": number_format})
+            for offset in plain:
+                column = first_data_column + offset
+                worksheet.set_column(column, column, None, number_fmt)
+    for offset, (num_fmt, align) in (column_formats or {}).items():
+        props: dict[str, str] = {}
+        chosen = num_fmt or number_format
+        if chosen:
+            props["num_format"] = chosen
+        if align:
+            props["align"] = align
+        if not props:
+            continue
+        column = first_data_column + int(offset)
+        worksheet.set_column(column, column, None, writer.book.add_format(props))
+    if data_bars and len(df):
+        for offset, color in data_bars.items():
+            column = first_data_column + int(offset)
+            bar_color = color if str(color).startswith("#") else f"#{color}"
+            worksheet.conditional_format(
+                first_data_row,
+                column,
+                last_data_row,
+                column,
+                {"type": "data_bar", "bar_color": bar_color},
+            )
+
+
 def df_to_excel(
-    df: pd.DataFrame, number_format: Optional[str] = None, **kwargs: Any
+    df: pd.DataFrame,
+    number_format: Optional[str] = None,
+    *,
+    column_formats: Optional[Mapping[int, tuple[Optional[str], Optional[str]]]] = None,
+    data_bars: Optional[Mapping[int, str]] = None,
+    **kwargs: Any,
 ) -> Any:
     """
     Serialize a DataFrame to an xlsx workbook.
@@ -193,6 +256,11 @@ def df_to_excel(
            columns, e.g. ``"0.0%"``. Applying it as a cell format rather than
            writing formatted text keeps the underlying value numeric, so the
            spreadsheet still sums and charts it.
+    :param column_formats: optional per data-column ``(num_format, alignment)``
+           keyed by the DataFrame column offset. Applied while writing so large
+           exports do not reload the workbook.
+    :param data_bars: optional per data-column data-bar color (``#RRGGBB``),
+           keyed the same way as ``column_formats``.
     """
     output = io.BytesIO()
 
@@ -200,21 +268,23 @@ def df_to_excel(
     df = quote_formulas(strip_timezones_for_excel(df))
 
     # pylint: disable=abstract-class-instantiated
-    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+    # write URL-like text as plain strings, not links (see StreamingXlsxWriter)
+    with pd.ExcelWriter(
+        output,
+        engine="xlsxwriter",
+        engine_kwargs={"options": {"strings_to_urls": False}},
+    ) as writer:
         df.to_excel(writer, **kwargs)
 
-        if number_format and writer.sheets:
-            worksheet = next(iter(writer.sheets.values()))
-            # The sheet may start past column A, and the index occupies the
-            # leading columns when it is written out.
-            first_data_column = kwargs.get("startcol", 0) + (
-                df.index.nlevels if kwargs.get("index", True) else 0
-            )
-            worksheet.set_column(
-                first_data_column,
-                first_data_column + len(df.columns) - 1,
-                None,
-                writer.book.add_format({"num_format": number_format}),
+        if writer.sheets and (number_format or column_formats or data_bars):
+            _apply_writer_formats(
+                writer,
+                next(iter(writer.sheets.values())),
+                df,
+                kwargs,
+                number_format,
+                column_formats,
+                data_bars,
             )
 
         # Reset workbook document properties so the exported file does not
@@ -230,9 +300,34 @@ def _large_number_as_text(value: Any) -> Any:
 
     NumPy integers are boxed to Python integers first: ``abs`` of the NumPy
     minimum would overflow and ``str`` of a rounded float would lose digits.
+    Decimals are rendered from their exact digits for the same reason:
+    ``str`` of the float64 rounding of a Decimal is already corrupted
+    (9007199254740993 becomes "9007199254740992.0").
     """
     if isinstance(value, np.integer):
         value = int(value)
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            # NaN stays a blank cell; infinities become text, matching the
+            # float path below.
+            return format(value, "f") if value.is_infinite() else value
+        # Excel stores 15 significant digits: a Decimal beyond that, or
+        # beyond the 10**15 magnitude bound used for integers, keeps its
+        # exact digits as fixed-point text. The rest become numeric cells.
+        # Count normalized digits so insignificant trailing zeros added
+        # by a column's scale (e.g. DECIMAL(18, 6)) do not tip an exactly
+        # representable value into text.
+        if abs(value) > 10**15 or len(value.normalize().as_tuple().digits) > 15:
+            return format(value, "f")
+        as_float = float(value)
+        # Magnitudes below the float64 normal range underflow to 0.0 or
+        # lose significant digits as subnormals; a numeric cell would
+        # silently change the value, so keep those exact as text too.
+        if value != 0 and (
+            as_float == 0.0 or Decimal(format(as_float, ".15g")) != value
+        ):
+            return format(value, "f")
+        return as_float
     if isinstance(value, (int, float)) and abs(value) > 10**15:
         return str(value)
     return value
@@ -264,9 +359,14 @@ def apply_column_types(
                 # Object columns of integers already hold exact Python (or NumPy)
                 # integers, including values beyond int64 that ``to_numeric``
                 # would round to float64 when the column has nulls: leave them.
+                # Decimal columns (NUMERIC/DECIMAL query results) are exact
+                # for the same reason: ``to_numeric`` would round them to
+                # float64 before ``_large_number_as_text`` can preserve the
+                # digits Excel cannot hold.
                 if not (
                     series.dtype == object
-                    and pd.api.types.infer_dtype(series, skipna=True) == "integer"
+                    and pd.api.types.infer_dtype(series, skipna=True)
+                    in ("integer", "decimal")
                 ):
                     # Nullable integers retain exact values alongside blank
                     # totals. Convert to object before apply, which would
@@ -278,7 +378,9 @@ def apply_column_types(
                 # if the number is too large, convert it to a string
                 # Excel does not support numbers larger than 10^15
                 series = series.apply(_large_number_as_text)
-            except ValueError:
+            except (TypeError, ValueError):
+                # ``to_numeric`` raises TypeError for values it cannot
+                # interpret at all (e.g. lists); fall back to text either way.
                 series = series.astype(str)
         elif isinstance(series.dtype, pd.DatetimeTZDtype):
             # Excel has no timezone type. Keep the wall-clock components so

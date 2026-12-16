@@ -29,6 +29,7 @@ from marshmallow import fields, Schema
 from marshmallow.validate import Range
 from sqlalchemy import column, func, types
 from sqlalchemy.engine.url import URL
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.expression import ColumnClause, ColumnElement, Label
 from urllib3.exceptions import NewConnectionError
 
@@ -338,6 +339,8 @@ class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
         "pypi_packages": ["clickhouse-sqlalchemy"],
         "connection_string": "clickhouse://{username}:{password}@{host}:{port}/{database}",
         "default_port": 8123,
+        "docs_url": "https://clickhouse.com/docs/",
+        "sqlalchemy_docs_url": "https://github.com/xzkostyan/clickhouse-sqlalchemy",
     }
 
     @classmethod
@@ -380,6 +383,14 @@ class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
             # if the results have a single column, use that
             if len(columns) == 1:
                 return df[columns[0]].tolist()
+        except DBAPIError as ex:
+            # an unreachable database is an expected, transient condition
+            logger.warning(
+                "Unable to fetch function names with `%s`: %s",
+                system_functions_sql,
+                str(ex),
+            )
+            return []
         except Exception as ex:  # pylint: disable=broad-except
             logger.error(
                 "Query `%s` fire error %s. ",
@@ -482,6 +493,10 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
         "logo": "clickhouse.svg",
         "logo_dark": "clickhouse-dark.svg",
         "homepage_url": "https://clickhouse.com/",
+        "sqlalchemy_docs_url": (
+            "https://clickhouse.com/docs/integrations/connectors/"
+            "data-visualization/superset-and-clickhouse"
+        ),
         "categories": [
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.OPEN_SOURCE,
@@ -551,7 +566,10 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             'echo "clickhouse-connect>=1.8.0,<2.0" >> ./docker/requirements-local.txt\n'
             "# Restart the containers after adding the driver."
         ),
-        "docs_url": "https://clickhouse.com/docs/integrations/superset",
+        "docs_url": (
+            "https://clickhouse.com/docs/integrations/connectors/"
+            "data-visualization/superset-and-clickhouse"
+        ),
         "notes": (
             "The SQL playground at sql.clickhouse.com uses the database endpoint "
             "sql-clickhouse.clickhouse.com; the example connects to its uk sample "

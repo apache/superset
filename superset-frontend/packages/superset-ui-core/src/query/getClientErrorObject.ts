@@ -301,10 +301,13 @@ export function getClientErrorObject(
 
     // fall back to Response.statusText or generic error of we cannot read the response
     let error = (response as any).statusText || (response as any).message;
+    const status = (responseObject as any)?.status ?? (response as any).status;
     if (!error) {
       // eslint-disable-next-line no-console
-      console.error('non-standard error:', response);
-      error = t('An error occurred');
+      console.error('non-standard error:', { status, response });
+      error = status
+        ? t('An error occurred (status %s)', status)
+        : t('An error occurred');
     }
     resolve({
       ...responseObject,

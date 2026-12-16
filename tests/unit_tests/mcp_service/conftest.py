@@ -23,18 +23,31 @@ RBAC logic is tested directly in test_auth_rbac.py.
 """
 
 import copy
+import os
+import time
 from collections.abc import Iterator
 from contextvars import Token
 from dataclasses import dataclass
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from fastmcp.server.middleware import dereference
 from fastmcp.tools.base import Tool
 from flask_appbuilder.security.sqla.models import User
 
-from superset.mcp_service.auth import _mcp_user_id_var
+from superset.mcp_service.auth import _mcp_guest_var, _mcp_user_id_var
+
+
+@pytest.fixture
+def utc_timezone() -> Iterator[None]:
+    """Keep parsedatetime's local clock aligned with UTC-frozen test instants."""
+    try:
+        with patch.dict(os.environ, {"TZ": "UTC"}):
+            time.tzset()
+            yield
+    finally:
+        time.tzset()
 
 
 @dataclass(frozen=True)
@@ -120,25 +133,27 @@ def regular_user(**attributes: Any) -> Mock:
 
 
 @pytest.fixture(autouse=True)
-def isolate_mcp_user_id_var() -> Iterator[None]:
-    """Reset the ``_mcp_user_id_var`` ContextVar around every MCP test.
+def isolate_mcp_principal_vars() -> Iterator[None]:
+    """Reset the resolved user and guest ContextVars around every MCP test.
 
-    ``_setup_user_context()`` sets the var and relies on ``on_call_tool``'s
-    ``finally`` to clear it. Tests that call ``_setup_user_context()`` (or set
-    the var) directly, without going through the middleware, leave it set in
+    ``_setup_user_context()`` sets both vars and relies on ``on_call_tool``'s
+    ``finally`` to clear them. Tests that call ``_setup_user_context()`` (or set
+    the vars) directly, without going through the middleware, leave them set in
     the thread's base context, and pytest-asyncio copies that context into
-    every later async test's task -- so a resolved user id leaks into
+    every later async test's task -- so a resolved principal leaks into
     unrelated tests. In a serial run a middleware-exercising test file that
     sorts between the leaking file and its victim happened to clear the var;
     under pytest-xdist the files land on different workers and the leak
     surfaces as a flake. Scoping the var to each test removes the ordering
     dependence.
     """
-    token: Token[int | None] = _mcp_user_id_var.set(None)
+    user_token: Token[int | None] = _mcp_user_id_var.set(None)
+    guest_token: Token[bool | None] = _mcp_guest_var.set(None)
     try:
         yield
     finally:
-        _mcp_user_id_var.reset(token)
+        _mcp_guest_var.reset(guest_token)
+        _mcp_user_id_var.reset(user_token)
 
 
 @pytest.fixture(autouse=True)

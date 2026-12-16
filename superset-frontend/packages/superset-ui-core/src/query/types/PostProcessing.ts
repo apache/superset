@@ -85,6 +85,8 @@ interface _PostProcessingBoxplot {
     metrics: string[];
     whisker_type: BoxPlotQueryObjectWhiskerType;
     percentiles?: [number, number];
+    density_points?: number;
+    density_bandwidth?: number;
   };
 }
 export type PostProcessingBoxplot =
@@ -98,6 +100,11 @@ interface _PostProcessingContribution {
     columns?: string[];
     rename_columns?: string[];
     contribution_totals?: Record<string, number>;
+    /**
+     * The rows are one page of a result limited to this many rows; the
+     * shares are of that window, whose totals the backend supplies.
+     */
+    window_row_limit?: number;
   };
 }
 export type PostProcessingContribution =
@@ -241,6 +248,32 @@ interface _PostProcessingRank {
 }
 export type PostProcessingRank = _PostProcessingRank | DefaultPostProcessing;
 
+interface _PostProcessingFirstNPerGroup {
+  operation: 'first_n_per_group';
+  options: {
+    groupby: string[];
+    n: number;
+  };
+}
+export type PostProcessingFirstNPerGroup =
+  | _PostProcessingFirstNPerGroup
+  | DefaultPostProcessing;
+
+interface _PostProcessingTreeRows {
+  operation: 'tree_rows';
+  options: {
+    levels: {
+      id_column: string;
+      columns: string[];
+      time_column?: string;
+    }[];
+    bounds?: [string | null, string | null][];
+  };
+}
+export type PostProcessingTreeRows =
+  | _PostProcessingTreeRows
+  | DefaultPostProcessing;
+
 interface _PostProcessingHistogram {
   operation: 'histogram';
   options?: {
@@ -274,7 +307,9 @@ export type PostProcessingRule =
   | PostProcessingRename
   | PostProcessingFlatten
   | PostProcessingHistogram
-  | PostProcessingRank;
+  | PostProcessingRank
+  | PostProcessingFirstNPerGroup
+  | PostProcessingTreeRows;
 
 export function isPostProcessingAggregation(
   rule?: PostProcessingRule,

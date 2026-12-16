@@ -50,6 +50,7 @@ from superset.mcp_service.chart.schemas import (
     WorldMapChartConfig,
 )
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
+from superset.mcp_service.utils.tool_errors import internal_error_response
 
 logger = logging.getLogger(__name__)
 
@@ -304,8 +305,16 @@ class GeographicChartPlugin(BaseChartPlugin):
             return result
         try:
             self._validate_rows(result, form_data)
-        except (ValueError, TypeError, KeyError) as exc:
+        except ValueError as exc:
+            # Raised by the plugin's own row validators with host-authored text.
             return ChartError(error=str(exc), error_type="InvalidGeographicResult")
+        except (TypeError, KeyError) as exc:
+            return internal_error_response(
+                ChartError,
+                "Geographic query result could not be validated",
+                exc,
+                error_type="InvalidGeographicResult",
+            )
         return result
 
     # ------------------------------------------------------------------
@@ -768,6 +777,24 @@ class DeckScatterChartPlugin(GeographicChartPlugin):
             extras.pop("time_grain_sqla", None)
         qd["orderby"] = [[metric_result_label(metrics[0]), False]] if metrics else []
         return [qd]
+
+    def nested_metric_paths(
+        self, form_data: Mapping[str, Any]
+    ) -> list[tuple[str, ...]]:
+        """Expose the radius value only when the points query uses it as a metric."""
+        if not self.result_metrics(form_data):
+            return []
+        return [
+            ("point_radius_fixed", "value")
+            if isinstance(form_data.get("point_radius_fixed"), Mapping)
+            else ("point_radius_fixed",)
+        ]
+
+    def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
+        """Encode legacy radius replacements explicitly, including numeric names."""
+        if path == ("point_radius_fixed",):
+            return {"type": "metric", "value": metric}
+        return metric
 
     def result_metrics(self, form_data: Mapping[str, Any]) -> list[Any]:
         """Require the radius metric when the radius is metric-backed.

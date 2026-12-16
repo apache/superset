@@ -35,6 +35,7 @@ from superset.tasks.utils import parse_properties
 logger = logging.getLogger(__name__)
 
 ORPHAN_ERROR_MESSAGE = "Task orphaned: worker heartbeat timed out"
+UNCLAIMED_ERROR_MESSAGE = "Task never picked up by a worker within the queue timeout"
 
 
 class ReapOrphanedTasksCommand(BaseCommand):
@@ -57,13 +58,17 @@ class ReapOrphanedTasksCommand(BaseCommand):
         timeout = current_app.config["GTF_ORPHAN_TASK_TIMEOUT"]
 
         uuids = TaskDAO.find_orphaned(timeout)
+        unclaimed: list[UUID] = []
+        if queued_timeout := current_app.config.get("GTF_QUEUED_TASK_TIMEOUT"):
+            unclaimed = TaskDAO.find_unclaimed(queued_timeout)
+            uuids = uuids + unclaimed
         reaped = 0
         for task_uuid in uuids:
             # Isolate each task: a transient DB error on one must neither abort the
             # loop nor escape as a non-CommandException (which would skip the
             # retention prune pass that runs after this command).
             try:
-                if self._reap(task_uuid, stats_logger):
+                if self._reap(task_uuid, stats_logger, task_uuid in unclaimed):
                     reaped += 1
             except Exception:  # noqa: BLE001 pylint: disable=broad-except
                 db.session.rollback()  # pylint: disable=consider-using-transaction
@@ -75,8 +80,15 @@ class ReapOrphanedTasksCommand(BaseCommand):
             )
         return reaped
 
-    def _reap(self, task_uuid: UUID, stats_logger: BaseStatsLogger) -> bool:
-        """Recover one orphaned task; return True if it was transitioned to FAILURE."""
+    def _reap(
+        self, task_uuid: UUID, stats_logger: BaseStatsLogger, unclaimed: bool = False
+    ) -> bool:
+        """Recover one orphaned task; return True if it was transitioned to FAILURE.
+
+        ``unclaimed`` marks a PENDING task no worker ever picked up (see
+        ``TaskDAO.find_unclaimed``); it is failed only while still PENDING with no
+        heartbeat and no Celery id, so a worker claiming it right now wins.
+        """
         # Read the current properties so the FAILURE write preserves existing
         # runtime state (private handles, is_abortable, ...) rather than replacing
         # the whole column with just the error fields.
@@ -90,14 +102,18 @@ class ReapOrphanedTasksCommand(BaseCommand):
                 )
             ),
         )
-        properties["error_message"] = ORPHAN_ERROR_MESSAGE
+        properties["error_message"] = (
+            UNCLAIMED_ERROR_MESSAGE if unclaimed else ORPHAN_ERROR_MESSAGE
+        )
         # exception_type is internal debug detail → private["framework"]. Build on
         # the existing private subtree so the framework orchestration handles and
         # the task-owned cancel handles are preserved.
         private = cast("dict[str, Any]", dict(properties.get("private") or {}))
         framework = {
             **(private.get("framework") or {}),
-            "exception_type": "OrphanedTaskError",
+            "exception_type": (
+                "UnclaimedTaskError" if unclaimed else "OrphanedTaskError"
+            ),
         }
         private["framework"] = framework
         properties["private"] = cast("Any", private)
@@ -111,9 +127,10 @@ class ReapOrphanedTasksCommand(BaseCommand):
         if not TaskDAO.conditional_status_update(
             task_uuid,
             TaskStatus.FAILURE,
-            expected_status=list(ACTIVE_STATES),
+            expected_status=TaskStatus.PENDING if unclaimed else list(ACTIVE_STATES),
             properties=properties,
             set_ended_at=True,
+            require_unclaimed=unclaimed,
         ):
             # The worker revived and committed a terminal status first.
             return False
@@ -133,8 +150,16 @@ class ReapOrphanedTasksCommand(BaseCommand):
         # A reaped prerequisite fails its dependents' all-success gate, and its
         # status shows on their rows, so refresh those too.
         TaskManager.publish_required_by_changed(task_uuid)
-        stats_logger.incr("gtf.task.orphan_reaped")
-        logger.warning("Reaped orphaned task %s (worker heartbeat stale)", task_uuid)
+        if unclaimed:
+            stats_logger.incr("gtf.task.unclaimed_reaped")
+            logger.warning(
+                "Reaped unclaimed task %s (never picked up by a worker)", task_uuid
+            )
+        else:
+            stats_logger.incr("gtf.task.orphan_reaped")
+            logger.warning(
+                "Reaped orphaned task %s (worker heartbeat stale)", task_uuid
+            )
         return True
 
     def _revoke(

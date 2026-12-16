@@ -1161,6 +1161,58 @@ def test_execute_sql_task_with_start_time(
     assert result["status"] == QueryStatusEnum.SUCCESS
 
 
+def test_execute_sql_task_reports_total_execution_time_in_ms(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> None:
+    """
+    ``total_execution_time_ms`` is in milliseconds, like each statement's time.
+
+    ``now_as_float`` already returns epoch milliseconds.
+    """
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    from .conftest import setup_mock_raw_connection
+
+    clock = [1773585045000.0]
+    mocker.patch(
+        "superset.sql.execution.celery_task.now_as_float",
+        side_effect=lambda: clock[0],
+    )
+
+    def run_statement(*args: Any, **kwargs: Any) -> list[tuple[Any, ...]]:
+        """Take 250 ms, as a statement on the database would."""
+        clock[0] += 250
+        return [("SELECT * FROM users", mock_result_set, 250.0, 2)]
+
+    mock_query.database = mock_database
+    mock_query.status = QueryStatusEnum.PENDING
+    mocker.patch(
+        "superset.sql.execution.celery_task._get_query", return_value=mock_query
+    )
+    mocker.patch(
+        "superset.sql.execution.celery_task.execute_sql_with_cursor",
+        side_effect=run_statement,
+    )
+    mocker.patch("superset.sql.execution.celery_task.results_backend", None)
+    mocker.patch("superset.results_backend_use_msgpack", False)
+    mocker.patch("superset.sql.execution.celery_task.db.session")
+    mocker.patch("superset.dataframe.df_to_records", return_value=[])
+    mocker.patch("superset.sql.execution.celery_task.security_manager")
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": MagicMock()})
+    setup_mock_raw_connection(mock_database)
+
+    result = execute_sql_task(123, "SELECT * FROM users", username="admin")
+
+    assert result is not None
+    assert result["status"] == QueryStatusEnum.SUCCESS
+    assert result["statements"][0]["execution_time_ms"] == 250.0
+    assert result["total_execution_time_ms"] == 250.0
+
+
 def test_execute_sql_task_with_cancel_query_id(
     mocker: MockerFixture,
     app_context: None,
