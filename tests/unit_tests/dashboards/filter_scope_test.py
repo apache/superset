@@ -399,6 +399,60 @@ def test_remap_selected_layers_rewrites_the_keys_of_a_mapping() -> None:
     }
 
 
+def test_remap_selected_layers_keeps_layers_of_unknown_charts_on_request() -> None:
+    container = {"scope": {"selectedLayers": ["chart-101-layer-0", "chart-9-layer-0"]}}
+
+    remap_selected_layers(container, {101: 1}, keep_unknown=True)
+
+    assert container["scope"]["selectedLayers"] == [
+        "chart-1-layer-0",
+        "chart-9-layer-0",
+    ]
+
+
+def test_remap_selected_layers_rewrites_any_suffix_on_request() -> None:
+    """By default only the keys that the scope readers understand are rewritten."""
+    layers = ["chart-101-layer-custom", "chart-9-layer-custom", "custom-selector"]
+    default = {"scope": {"selectedLayers": list(layers)}}
+    any_suffix = {"scope": {"selectedLayers": list(layers)}}
+
+    remap_selected_layers(default, {101: 1})
+    remap_selected_layers(any_suffix, {101: 1}, any_suffix=True)
+
+    assert default["scope"]["selectedLayers"] == layers
+    assert any_suffix["scope"]["selectedLayers"] == [
+        "chart-1-layer-custom",
+        "custom-selector",
+    ]
+
+
+@pytest.mark.parametrize("as_mapping", [False, True])
+def test_remap_selected_layers_with_the_options_of_a_dashboard_copy(
+    as_mapping: bool,
+) -> None:
+    layers = {
+        "chart-10-layer-0": True,
+        "chart-20-layer-sub1": False,
+        "chart-30-layer-0": "unmapped",
+        "custom-key": 123,
+    }
+    expected = {
+        "chart-100-layer-0": True,
+        "chart-200-layer-sub1": False,
+        "chart-30-layer-0": "unmapped",
+        "custom-key": 123,
+    }
+    container = {"scope": {"selectedLayers": layers if as_mapping else list(layers)}}
+
+    remap_selected_layers(
+        container, {10: 100, 20: 200}, keep_unknown=True, any_suffix=True
+    )
+
+    assert container["scope"]["selectedLayers"] == (
+        expected if as_mapping else list(expected)
+    )
+
+
 @pytest.mark.parametrize(
     "container",
     [
