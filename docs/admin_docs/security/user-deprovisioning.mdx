@@ -60,7 +60,7 @@ Logs contain user ids only, not emails or names.
 | Unknown users | Emails the adapter does not mention are never touched. |
 | Match ratio | If fewer than `USER_DEPROVISIONING_MIN_MATCH_RATIO` of active users appear in the adapter's answer, the run aborts. This catches truncated or wrong responses. |
 | Per-run cap | If more than `USER_DEPROVISIONING_MAX_PER_RUN` users match, the run aborts instead of deactivating a subset. |
-| Excluded roles | Users with a role in `USER_DEPROVISIONING_EXCLUDED_ROLES` (default `Admin`) are logged for manual review, never deactivated. |
+| Protected accounts | Users with a role in `USER_DEPROVISIONING_EXCLUDED_ROLES` (default `Admin`) or the `AUTH_ROLE_ADMIN` role, and the accounts named in the `*_EXECUTORS` settings or `SUPERSET_CACHE_WARMUP_USER`, are logged for manual review, never deactivated. |
 | Already inactive | Skipped. |
 
 ## Configuration
@@ -102,7 +102,7 @@ To run once by hand:
 celery --app=superset.tasks.celery_app:app call users.deprovision
 ```
 
-The worker log shows the result. To undo a mistaken deactivation, re-enable the user in **Settings > List Users**.
+The worker log shows the result. To undo a mistaken deactivation, re-enable the user in **Settings > List Users**, then turn back on the alerts and reports the run switched off for them in **Alerts & Reports**.
 
 ## Built-in Slack adapter
 

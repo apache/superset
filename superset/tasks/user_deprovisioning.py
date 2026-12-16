@@ -73,6 +73,7 @@ class UserDeprovisioningProvider(Protocol):
 
 class UserRecord(TypedDict):
     id: int
+    username: str
     email: str
     active: bool
     roles: Collection[str]
@@ -81,7 +82,8 @@ class UserRecord(TypedDict):
 @dataclass
 class DeprovisioningPlan:
     deactivate: list[int] = field(default_factory=list)
-    # Deprovisioned but hold an excluded role: reported, never changed.
+    # Deprovisioned but protected (excluded role or service account):
+    # reported, never changed.
     excluded: list[int] = field(default_factory=list)
     abort: str | None = None
 
@@ -93,8 +95,13 @@ def plan(
     max_per_run: int,
     min_match_ratio: float,
     excluded_roles: Collection[str],
+    protected_usernames: Collection[str] = (),
 ) -> DeprovisioningPlan:
-    """Decide which users to deactivate. Pure: no I/O, no Superset imports."""
+    """Decide which users to deactivate. Pure: no I/O, no Superset imports.
+
+    :param protected_usernames: accounts Superset runs work as, matched
+        case-insensitively; reported like excluded roles, never deactivated.
+    """
     result = DeprovisioningPlan()
     active = [u for u in users if u["active"]]
 
@@ -111,10 +118,13 @@ def plan(
     targets = {u["id"] for u in matched if known[u["email"].strip().lower()]}
 
     excluded = {role.lower() for role in excluded_roles}
+    protected = {name.lower() for name in protected_usernames}
     for user in active:
         if user["id"] not in targets:
             continue
-        if any(role.lower() in excluded for role in user["roles"]):
+        if user["username"].lower() in protected or any(
+            role.lower() in excluded for role in user["roles"]
+        ):
             result.excluded.append(user["id"])
         else:
             result.deactivate.append(user["id"])
@@ -135,9 +145,11 @@ def _load_users() -> list[UserRecord]:
     return [
         {
             "id": user.id,
+            "username": user.username or "",
             "email": user.email or "",
             "active": bool(user.active),
-            "roles": [role.name for role in user.roles],
+            # Includes roles granted through groups, as UserDAO.check_can_delete.
+            "roles": [role.name for role in security_manager.get_user_roles(user)],
         }
         for user in db.session.query(user_model).all()
     ]
@@ -170,6 +182,8 @@ def _apply(user_ids: Collection[int]) -> int:
 def deprovision_users() -> dict[str, Any]:
     """Celery entry point. Returns counts; never raises so beat keeps firing."""
     try:
+        from superset.daos.user import UserDAO
+
         config = current_app.config
         provider: UserDeprovisioningProvider | None = config.get(
             "USER_DEPROVISIONING_PROVIDER"
@@ -189,11 +203,21 @@ def deprovision_users() -> dict[str, Any]:
             min_match_ratio=float(
                 config.get("USER_DEPROVISIONING_MIN_MATCH_RATIO", 0.8)
             ),
-            excluded_roles=config.get("USER_DEPROVISIONING_EXCLUDED_ROLES", ["Admin"]),
+            # The accounts UserDAO.check_can_delete refuses to delete.
+            excluded_roles=[
+                *config.get("USER_DEPROVISIONING_EXCLUDED_ROLES", ["Admin"]),
+                config.get("AUTH_ROLE_ADMIN", "Admin"),
+            ],
+            protected_usernames=[name for _, name in UserDAO.service_accounts()],
         )
         # Ids only: emails and names stay out of the logs.
         if decision.abort:
             logger.error("user_deprovisioning: aborted: %s", decision.abort)
+            if dry_run and decision.deactivate:
+                logger.warning(
+                    "user_deprovisioning: dry run, over-limit candidate ids %s",
+                    decision.deactivate,
+                )
             stats_logger_manager.instance.incr(f"{_METRIC_PREFIX}.aborted")
             return {"aborted": 1, "reason": decision.abort}
         if decision.excluded:
@@ -220,4 +244,5 @@ def deprovision_users() -> dict[str, Any]:
         }
     except Exception:  # pylint: disable=broad-except
         logger.exception("user_deprovisioning: task failed")
+        stats_logger_manager.instance.incr(f"{_METRIC_PREFIX}.failed")
         return {"failed": 1}

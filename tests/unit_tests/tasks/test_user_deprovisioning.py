@@ -31,6 +31,7 @@ from superset.tasks.user_deprovisioning import deprovision_users, plan
 def user(uid: int, **kwargs: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "id": uid,
+        "username": f"user{uid}",
         "email": f"u{uid}@example.com",
         "active": True,
         "roles": ["Gamma"],
@@ -97,6 +98,17 @@ def test_cap_aborts_without_partial_changes() -> None:
     assert "limit" in result.abort
 
 
+def test_protected_usernames_are_reported_not_deactivated() -> None:
+    users = [user(1, username="Reports"), user(2)]
+    result = run_plan(
+        users,
+        {"u1@example.com": True, "u2@example.com": True},
+        protected_usernames=["reports"],
+    )
+    assert result.excluded == [1]
+    assert result.deactivate == [2]
+
+
 def test_no_deprovisioned_users_no_targets() -> None:
     assert run_plan([user(1)], {"u1@example.com": False}).deactivate == []
 
@@ -143,6 +155,42 @@ def test_task_applies_when_dry_run_disabled(app: Flask) -> None:
     assert out["deactivated"] == 1
 
 
+def test_task_protects_service_accounts_and_admin_role(app: Flask) -> None:
+    from superset.tasks.types import FixedExecutor
+
+    app.config["USER_DEPROVISIONING_DRY_RUN"] = False
+    app.config["AUTH_ROLE_ADMIN"] = "Superuser"
+    app.config["ALERT_REPORTS_EXECUTORS"] = [FixedExecutor("user1")]
+    users = [user(1), user(2, roles=["Superuser"]), user(3)]
+    load, apply, stats = _patched(users)
+    with app.app_context(), load, apply as applied, stats:
+        out = deprovision_users()
+    applied.assert_called_once_with([3])
+    assert out["excluded"] == 2
+
+
+def test_cap_aborts_task_without_partial_changes(app: Flask) -> None:
+    app.config["USER_DEPROVISIONING_DRY_RUN"] = False
+    app.config["USER_DEPROVISIONING_MAX_PER_RUN"] = 3
+    load, apply, stats = _patched([user(i) for i in range(1, 5)])
+    with app.app_context(), load, apply as applied, stats:
+        out = deprovision_users()
+    assert out["aborted"] == 1
+    assert "limit" in out["reason"]
+    applied.assert_not_called()
+
+
+def test_dry_run_over_cap_logs_candidate_ids(
+    app: Flask, caplog: pytest.LogCaptureFixture
+) -> None:
+    app.config["USER_DEPROVISIONING_MAX_PER_RUN"] = 3
+    load, apply, stats = _patched([user(i) for i in range(1, 5)])
+    with app.app_context(), load, apply, stats:
+        out = deprovision_users()
+    assert out["aborted"] == 1
+    assert "over-limit candidate ids [1, 2, 3, 4]" in caplog.text
+
+
 def test_task_without_provider_is_noop() -> None:
     with Flask(__name__).app_context():
         assert deprovision_users() == {"skipped": 1}
@@ -154,9 +202,10 @@ def test_task_provider_failure_changes_nothing(app: Flask) -> None:
         statuses=MagicMock(side_effect=RuntimeError)
     )
     load, apply, stats = _patched([user(1)])
-    with app.app_context(), load, apply as applied, stats:
+    with app.app_context(), load, apply as applied, stats as stats_manager:
         assert deprovision_users() == {"failed": 1}
     applied.assert_not_called()
+    stats_manager.instance.incr.assert_called_once_with("user_deprovisioning.failed")
 
 
 def test_apply_deactivates_through_fab_without_its_log() -> None:

@@ -164,7 +164,7 @@ class UserDAO(BaseDAO[User]):
         def fold(username: str) -> str:
             return username.lower() if case_insensitive else username
 
-        for setting, username in cls._service_accounts():
+        for setting, username in cls.service_accounts():
             if fold(username) == fold(user.username):
                 raise UserDeletionBlockedError(
                     _(
@@ -224,7 +224,7 @@ class UserDAO(BaseDAO[User]):
             )
 
     @staticmethod
-    def _service_accounts() -> Iterator[tuple[str, str]]:
+    def service_accounts() -> Iterator[tuple[str, str]]:
         """Yield ``(setting, username)`` for each account Superset runs work as."""
         from superset.tasks.types import FixedExecutor
 
