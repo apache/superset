@@ -39,6 +39,8 @@ from typing import Any, Protocol, TypedDict
 
 from flask import current_app
 
+from superset.distributed_lock import DistributedLock
+from superset.exceptions import LockAlreadyHeldException
 from superset.extensions import celery_app, security_manager, stats_logger_manager
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -255,9 +257,16 @@ def deprovision_users() -> dict[str, Any]:
             )
         else:
             # Roles can change while the provider call runs: plan again on
-            # fresh rows and only apply what both plans agree on.
-            fresh = set(plan(_load_users(), status, **options).deactivate)
-            deactivated = _apply([i for i in decision.deactivate if i in fresh])
+            # fresh rows and only apply what both plans agree on. The lock
+            # keeps overlapping runs from each keeping a different "last"
+            # administrator.
+            try:
+                with DistributedLock(namespace=_METRIC_PREFIX, ttl_seconds=600):
+                    fresh = set(plan(_load_users(), status, **options).deactivate)
+                    deactivated = _apply([i for i in decision.deactivate if i in fresh])
+            except LockAlreadyHeldException:
+                logger.warning("user_deprovisioning: another run is applying")
+                return {"skipped": 1}
         stats_logger_manager.instance.gauge(
             f"{_METRIC_PREFIX}.deactivated", deactivated
         )

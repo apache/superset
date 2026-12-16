@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -143,13 +144,14 @@ class FakeProvider:
 
 
 @pytest.fixture
-def app() -> Flask:
+def app() -> Iterator[Flask]:
     flask_app = Flask(__name__)
     flask_app.config.update(
         USER_DEPROVISIONING_PROVIDER=FakeProvider(),
         USER_DEPROVISIONING_MAX_PER_RUN=10,
     )
-    return flask_app
+    with patch.object(module, "DistributedLock"):
+        yield flask_app
 
 
 def _patched(users: list[dict[str, Any]]) -> Any:
@@ -203,6 +205,17 @@ def test_task_skips_users_whose_roles_changed_during_the_run(app: Flask) -> None
     with app.app_context(), load, apply as applied, stats:
         deprovision_users()
     applied.assert_called_once_with([1])
+
+
+def test_task_skips_apply_while_another_run_holds_the_lock(app: Flask) -> None:
+    app.config["USER_DEPROVISIONING_DRY_RUN"] = False
+    load, apply, stats = _patched([user(1)])
+    lock = patch.object(
+        module, "DistributedLock", side_effect=module.LockAlreadyHeldException
+    )
+    with app.app_context(), load, apply as applied, stats, lock:
+        assert deprovision_users() == {"skipped": 1}
+    applied.assert_not_called()
 
 
 def test_cap_aborts_task_without_partial_changes(app: Flask) -> None:
