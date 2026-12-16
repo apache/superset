@@ -32,6 +32,7 @@ from decimal import Decimal
 from numbers import Real
 from typing import Any, Callable, Generator, Iterable, Iterator, Sequence, TypeVar
 
+from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app as app, g
 from flask.globals import _cv_app, _cv_request
 from sqlalchemy import inspect
@@ -42,6 +43,10 @@ from werkzeug.local import LocalProxy
 from superset import db
 from superset.commands.base import BaseCommand
 from superset.errors import SupersetError, SupersetErrorType
+from superset.tasks.query_cancel import (
+    cancel_chart_query,
+    capture_cancel_query_id,
+)
 from superset.utils.csv import escape_value, format_decimal
 from superset.utils.error_sanitization import sanitize_superset_error
 
@@ -513,7 +518,40 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                     result_proxy = connection.execution_options(
                         stream_results=True, no_parameters=True
                     ).exec_driver_sql(mutated_sql)
-                    yield list(result_proxy.keys()), result_proxy
+                    cancel_query_id = self._cancel_handle(merged_database, result_proxy)
+                    try:
+                        yield list(result_proxy.keys()), result_proxy
+                    except SoftTimeLimitExceeded:
+                        # Closing the connection as the stack unwinds does not
+                        # stop the warehouse on every engine, so an export that
+                        # runs out of time can leave its query running for as
+                        # long as the warehouse allows. Cancel it over a fresh
+                        # connection, the way the chart-data task's abort
+                        # handler does.
+                        if cancel_query_id is not None:
+                            cancel_chart_query(
+                                merged_database,
+                                cancel_query_id,
+                                catalog=catalog,
+                                schema=schema,
+                            )
+                        raise
+
+    @staticmethod
+    def _cancel_handle(database: Any, result_proxy: Any) -> str | None:
+        """An engine cancel handle for the running statement, if it has one.
+
+        Best effort: an engine that cannot produce one, or raises trying,
+        leaves the export non-cancellable rather than failing it.
+        """
+        try:
+            return capture_cancel_query_id(database, result_proxy.cursor)
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Could not capture a cancel handle for the export query",
+                exc_info=True,
+            )
+            return None
 
     def _execute_query_and_stream_rows(
         self,

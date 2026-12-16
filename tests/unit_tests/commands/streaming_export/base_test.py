@@ -21,6 +21,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app as app
 from pytest_mock import MockerFixture
 from sqlalchemy.exc import OperationalError
@@ -103,6 +104,8 @@ class _FakeResultProxy:
         self._rows = rows
         self._columns = columns
         self._position = 0
+        # The raw DBAPI cursor the engine cancel handle is read from.
+        self.cursor: Any = MagicMock()
 
     def keys(self) -> list[str]:
         return self._columns
@@ -376,3 +379,56 @@ def test_the_row_stream_leaves_values_as_the_cursor_gave_them() -> None:
         )
 
     assert tuple(streamed[1]) == (Decimal("-12.50"), 1.5)
+
+
+def test_a_timed_out_export_cancels_the_warehouse_query() -> None:
+    """Closing the connection as the stack unwinds does not stop the query on
+    every engine, so an export that runs out of time could leave it running
+    for as long as the warehouse allows."""
+    proxy = _FakeResultProxy([(index,) for index in range(5)], ["n"])
+    database = MagicMock()
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    module = "superset.commands.streaming_export.base"
+    with (
+        patch(f"{module}.db"),
+        patch(f"{module}.capture_cancel_query_id", return_value="handle-1"),
+        patch(f"{module}.cancel_chart_query") as cancel,
+    ):
+        stream = _Command(chunk_size=10)._execute_query_and_stream_rows(  # noqa: SLF001
+            "SELECT n FROM t", database, None, catalog="c", schema="s"
+        )
+        next(stream)
+        with pytest.raises(SoftTimeLimitExceeded):
+            stream.throw(SoftTimeLimitExceeded())
+
+    cancel.assert_called_once()
+    assert cancel.call_args.args[1] == "handle-1"
+    assert cancel.call_args.kwargs == {"catalog": "c", "schema": "s"}
+
+
+def test_an_engine_without_a_cancel_handle_still_times_out_cleanly() -> None:
+    """Engines with no cancel support leave the export non-cancellable rather
+    than failing it differently."""
+    proxy = _FakeResultProxy([(1,)], ["n"])
+    database = MagicMock()
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    module = "superset.commands.streaming_export.base"
+    with (
+        patch(f"{module}.db"),
+        patch(f"{module}.capture_cancel_query_id", side_effect=RuntimeError("nope")),
+        patch(f"{module}.cancel_chart_query") as cancel,
+    ):
+        stream = _Command(chunk_size=10)._execute_query_and_stream_rows(  # noqa: SLF001
+            "SELECT n FROM t", database, None
+        )
+        next(stream)
+        with pytest.raises(SoftTimeLimitExceeded):
+            stream.throw(SoftTimeLimitExceeded())
+
+    cancel.assert_not_called()
