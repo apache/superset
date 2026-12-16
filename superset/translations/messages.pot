@@ -19841,6 +19841,9 @@ msgstr ""
 msgid "You've changed datasets. Any controls with data (columns, metrics) that match this new dataset have been retained."
 msgstr ""
 
+msgid "Your Snowflake trial has expired and your warehouses are suspended. The Snowflake account owner needs to add billing information in the Snowflake web UI to re-enable access."
+msgstr ""
+
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 

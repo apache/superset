@@ -28,7 +28,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from flask import current_app as app, has_request_context
-from flask_babel import gettext as __
+from flask_babel import gettext as __, lazy_gettext as _
 from marshmallow import fields, Schema
 from sqlalchemy import text, types
 from sqlalchemy.engine.reflection import Inspector
@@ -339,7 +339,7 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
             {},
         ),
         TRIAL_EXPIRED_REGEX: (
-            __(
+            _(
                 "Your Snowflake trial has expired and your warehouses are "
                 "suspended. The Snowflake account owner needs to add billing "
                 "information in the Snowflake web UI to re-enable access."
