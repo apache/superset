@@ -149,7 +149,8 @@ export interface CanvasDrag {
   /**
    * Whether a point is still over the canvas: within the root grid, with a
    * row's slack around it, and anywhere below it, since the grid grows
-   * downward. A widget released elsewhere -- over the navbar, a side panel --
+   * downward. Only the part scrolled into view counts: the grid's box runs on
+   * behind the navbar once the page scrolls. A widget released elsewhere -- over the navbar, a side panel --
    * is not dropped; the gesture is abandoned.
    */
   insideCanvas: (clientX: number, clientY: number) => boolean;
@@ -173,6 +174,25 @@ export interface CanvasDrag {
   extents: Record<string, number>;
   setExtent: (parentId: string, rows?: number) => void;
 }
+
+/**
+ * The nearest ancestor that scrolls `element` vertically, or the window.
+ *
+ * The canvas does not necessarily scroll the window: with the chat panel
+ * open the shell is locked and the content scrolls inside it.
+ */
+export const scrollerOf = (element: HTMLElement): HTMLElement | Window => {
+  for (let el = element.parentElement; el; el = el.parentElement) {
+    const { overflowY } = getComputedStyle(el);
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      el.scrollHeight > el.clientHeight
+    ) {
+      return el;
+    }
+  }
+  return window;
+};
 
 const NOT_DRAGGING: CanvasDrag = {
   register: () => () => {},
@@ -288,6 +308,13 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
       if (!root) return true;
       const box = root.bounds.getBoundingClientRect();
       const slack = root.rowUnit + root.gap;
+      const scroller = scrollerOf(root.element);
+      if (!(scroller instanceof Window)) {
+        const view = scroller.getBoundingClientRect();
+        if (clientX < view.left || clientX > view.right || clientY < view.top) {
+          return false;
+        }
+      }
       return (
         clientX >= box.left - slack &&
         clientX <= box.right + slack &&

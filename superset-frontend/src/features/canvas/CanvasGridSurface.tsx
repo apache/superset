@@ -95,7 +95,7 @@ import {
   type GridState,
 } from './dragStates';
 import type { LayoutGesture } from './useCanvasLayout';
-import { useCanvasDrag } from './useCanvasDrag';
+import { scrollerOf, useCanvasDrag } from './useCanvasDrag';
 import { CanvasWidgetChromeContext, CARD_PADDING_UNITS } from './widgetChrome';
 import { useCanvasSelection } from './useCanvasSelection';
 
@@ -188,25 +188,6 @@ const RESIZE_CURSORS: Record<ResizeHandle, string> = {
   s: 'ns-resize',
   e: 'ew-resize',
   w: 'ew-resize',
-};
-
-/**
- * The nearest ancestor that scrolls `element` vertically, or the window.
- *
- * The canvas does not necessarily scroll the window: with the chat panel
- * open the shell is locked and the content scrolls inside it.
- */
-const scrollerOf = (element: HTMLElement): HTMLElement | Window => {
-  for (let el = element.parentElement; el; el = el.parentElement) {
-    const { overflowY } = getComputedStyle(el);
-    if (
-      (overflowY === 'auto' || overflowY === 'scroll') &&
-      el.scrollHeight > el.clientHeight
-    ) {
-      return el;
-    }
-  }
-  return window;
 };
 
 /** What each arrow key asks for, in whole cells. */
@@ -1647,10 +1628,19 @@ export default function CanvasGridSurface({
       const { current } = live;
       if (!current || !current.armed) return;
       const at = originOf(current);
+      // What is under the pointer changes too, so the rest of what a move
+      // works out is worked out again, or the release would disagree with it.
+      const strayed =
+        current.kind === 'move' &&
+        !drag.insideCanvas(current.lastX, current.lastY);
       update({
         ...current,
         ...travelled(current, current.lastX, current.lastY, at.left, at.top),
+        astray: strayed,
       });
+      drag.setLanding(
+        strayed ? undefined : landingFor(current, current.lastX, current.lastY),
+      );
     };
 
     const onUp = (event: PointerEvent) => {

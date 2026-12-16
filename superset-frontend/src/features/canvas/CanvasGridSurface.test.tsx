@@ -409,6 +409,26 @@ test('a widget let go of off the canvas is not dropped', () => {
   expect(onPlace).not.toHaveBeenCalled();
 });
 
+test('the navbar is off the canvas however far the page has scrolled', () => {
+  // Scrolled, the grid's own box reaches up behind the navbar.
+  const onPlace = renderSurface();
+  const scroller = onPlace.container;
+  scroller.style.overflowY = 'auto';
+  Object.defineProperty(scroller, 'scrollHeight', { value: 2000 });
+  Object.defineProperty(scroller, 'clientHeight', { value: 700 });
+  scroller.getBoundingClientRect = () =>
+    ({ left: 0, right: WIDTH, top: 60, bottom: 760 }) as DOMRect;
+  scrollTo(ROW_PITCH * 8);
+  const [, handle] = handles('Move widget');
+
+  pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 300 });
+  pointer(handle, 'pointermove', { clientX: 0, clientY: 30 });
+  expect(screen.queryByTestId('canvas-drop-preview')).not.toBeInTheDocument();
+  pointer(handle, 'pointerup', { clientX: 0, clientY: 30 });
+
+  expect(onPlace).not.toHaveBeenCalled();
+});
+
 test('beside the canvas counts as off it too', () => {
   const onPlace = renderSurface();
   const [handle] = handles('Move widget');
