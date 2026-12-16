@@ -27,7 +27,10 @@ import {
   userEvent,
 } from 'spec/helpers/testing-library';
 import ColumnConfigPopover from 'src/explore/components/controls/ColumnConfigControl/ColumnConfigPopover';
-import { SHARED_COLUMN_CONFIG_PROPS } from 'src/explore/components/controls/ColumnConfigControl/constants';
+import {
+  DEFAULT_CONFIG_FORM_LAYOUT,
+  SHARED_COLUMN_CONFIG_PROPS,
+} from 'src/explore/components/controls/ColumnConfigControl/constants';
 import ControlForm, {
   ControlFormItem,
   ControlFormRow,
@@ -185,6 +188,66 @@ test('reset keeps edits to other fields that are still pending', () => {
 
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange.mock.calls[0][0]).toStrictEqual({ title: 'New title' });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('reset in one tab keeps a pending edit from the other tab', () => {
+  jest.useFakeTimers();
+  try {
+    const onChange = jest.fn();
+    const Controlled = () => {
+      const [config, setConfig] = useState<JsonObject>({
+        d3NumberFormat: '.1f',
+        showCellBars: false,
+      });
+      return (
+        <ColumnConfigPopover
+          column={popoverColumn(config)}
+          configFormLayout={DEFAULT_CONFIG_FORM_LAYOUT}
+          onChange={next => {
+            onChange(next);
+            setConfig(next);
+          }}
+        />
+      );
+    };
+    // the "Number formatting" tab's currency control reads from the store
+    render(<Controlled />, {
+      useRedux: true,
+      initialState: { common: { currencies: ['USD'] } },
+    });
+
+    // change the D3 format in the "Number formatting" tab ...
+    fireEvent.click(screen.getByRole('tab', { name: 'Number formatting' }));
+    const [formatInput] = screen.getAllByRole('combobox');
+    fireEvent.change(formatInput, { target: { value: '.2f' } });
+    // let the select's search debounce add `.2f` as a new option
+    act(() => {
+      jest.advanceTimersByTime(600);
+    });
+    fireEvent.click(
+      document.querySelector('.ant-select-item-option[title=".2f"]')!,
+    );
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    // the format write is still pending
+    expect(onChange).not.toHaveBeenCalled();
+
+    // ... then reset "Show cell bars" in "Column Settings" before the
+    // format's 500ms debounce fires
+    fireEvent.click(screen.getByRole('tab', { name: 'Column Settings' }));
+    fireEvent.click(screen.getByRole('button', { name: RESET_LABEL }));
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(onChange).toHaveBeenCalled();
+    const [finalConfig] = onChange.mock.calls.at(-1)!;
+    expect(finalConfig).toHaveProperty('d3NumberFormat', '.2f');
+    expect(finalConfig).not.toHaveProperty('showCellBars');
   } finally {
     jest.useRealTimers();
   }

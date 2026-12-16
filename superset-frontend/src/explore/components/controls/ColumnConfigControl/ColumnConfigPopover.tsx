@@ -32,7 +32,11 @@ import {
   isTabLayoutItem,
   TabLayoutItem,
 } from './types';
-import ControlForm, { ControlFormItem, ControlFormRow } from './ControlForm';
+import ControlForm, {
+  ControlFormItem,
+  ControlFormRow,
+  useControlFormStore,
+} from './ControlForm';
 
 export type ColumnConfigPopoverProps = {
   column: ColumnConfigInfo;
@@ -53,6 +57,10 @@ export default function ColumnConfigPopover({
   onChange,
   inheritedValues,
 }: ColumnConfigPopoverProps) {
+  // Every tab edits the same column config, so the tabs share one store of
+  // pending edits: a write from one tab then carries the edits still waiting
+  // to flush in another, instead of overwriting them with a stale snapshot.
+  const store = useControlFormStore(column.config, onChange);
   const renderRow = (row: ColumnConfigFormItem[], i: number) => (
     <ControlFormRow key={i}>
       {row.map(meta => {
@@ -89,7 +97,7 @@ export default function ColumnConfigPopover({
         key: i.toString(),
         label: item.tab,
         children: (
-          <ControlForm onChange={onChange} value={column.config}>
+          <ControlForm onChange={onChange} value={column.config} store={store}>
             {item.children.map(
               (row: ColumnConfigFormItem[], rowIndex: number) =>
                 renderRow(row, rowIndex),
@@ -101,7 +109,7 @@ export default function ColumnConfigPopover({
     return <Tabs items={tabItems} />;
   }
   return (
-    <ControlForm onChange={onChange} value={column.config}>
+    <ControlForm onChange={onChange} value={column.config} store={store}>
       {(layout as ColumnConfigFormItem[][]).map(
         (row: ColumnConfigFormItem[], i: number) => renderRow(row, i),
       )}
