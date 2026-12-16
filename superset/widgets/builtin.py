@@ -157,6 +157,51 @@ class Markdown(Widget):
     ui = WidgetUi(default_size=(6, 4))
 
 
+def _readable_semantic_view(view_id: int, widget_type: str) -> Any | None:
+    """The semantic view ``view_id`` when the caller can read it, else ``None``."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.datasource import DatasourceDAO
+    from superset.utils.core import DatasourceType
+
+    try:
+        view = DatasourceDAO.get_datasource(DatasourceType.SEMANTIC_VIEW, view_id)
+        view.raise_for_access()
+    except (SupersetException, SupersetSecurityException):
+        logger.info(
+            "Not enriching %s for semantic view %s, which the caller can't read",
+            widget_type,
+            view_id,
+        )
+        return None
+    return view
+
+
+def _populate_selection_version(
+    _schema: dict[str, Any],
+    node: dict[str, Any],
+    parsed: BaseModel | None,
+    _series: list[str],
+    _upstream: dict[str, Any],
+) -> None:
+    """
+    Offer the chosen semantic view's current selection version as the one
+    choice, and the default, so a form fills in what a versioned view needs;
+    blank for an unversioned view, a dataset, or no source yet.
+    """
+    node["enum"] = []
+    node.pop("default", None)
+    source = getattr(parsed, "data_binding", None) if parsed else None
+    source = source if source is not None else parsed
+    view_id = getattr(source, "semantic_view_id", None) if source else None
+    if not view_id:
+        return
+    view = _readable_semantic_view(view_id, "semanticSelectionVersion")
+    version = view.implementation.selection_identity_version if view else None
+    if isinstance(version, str):
+        node["enum"] = [version]
+        node["default"] = version
+
+
 @widget(
     widget_type="echarts",
     name="ECharts",
@@ -218,7 +263,8 @@ class Echarts(Widget):
         node["properties"] = properties
 
     enrichers: ClassVar[dict[str, EnricherFn]] = {
-        "customize/series": _populate_chart_series
+        "customize/series": _populate_chart_series,
+        "dataBinding/semanticSelectionVersion": _populate_selection_version,
     }
 
 
@@ -233,6 +279,9 @@ class MetricTile(Widget):
     schema_version = BINDING_SCHEMA_VERSION
     migrators = BINDING_MIGRATORS
     ui = WidgetUi(default_size=(6, 3))
+    enrichers: ClassVar[dict[str, EnricherFn]] = {
+        "dataBinding/semanticSelectionVersion": _populate_selection_version,
+    }
 
 
 @widget(
@@ -246,6 +295,9 @@ class AgGridTable(Widget):
     schema_version = BINDING_SCHEMA_VERSION
     migrators = BINDING_MIGRATORS
     ui = WidgetUi(default_size=(12, 8))
+    enrichers: ClassVar[dict[str, EnricherFn]] = {
+        "dataBinding/semanticSelectionVersion": _populate_selection_version,
+    }
 
 
 def _readable_dataset(
@@ -403,24 +455,13 @@ class FilterSelect(Widget):
     @staticmethod
     def _semantic_dimensions(view_id: int) -> list[str]:
         """The filterable dimensions of a semantic view the caller can read."""
-        # pylint: disable=import-outside-toplevel
-        from superset.daos.datasource import DatasourceDAO
-        from superset.utils.core import DatasourceType
-
-        try:
-            view = DatasourceDAO.get_datasource(DatasourceType.SEMANTIC_VIEW, view_id)
-            view.raise_for_access()
-        except (SupersetException, SupersetSecurityException):
-            logger.info(
-                "Not enriching filter.select column enum for semantic view %s",
-                view_id,
-            )
-            return []
-        return list(view.column_names)
+        view = _readable_semantic_view(view_id, "filter.select")
+        return list(view.column_names) if view else []
 
     enrichers: ClassVar[dict[str, EnricherFn]] = {
         "datasetId": _populate_datasets,
         "semanticViewId": _populate_semantic_views,
+        "semanticSelectionVersion": _populate_selection_version,
         "column": _populate_columns,
     }
 

@@ -142,6 +142,13 @@ def _dynamic_no_default(schema: dict[str, Any]) -> None:
     schema["x-dynamic"] = True
 
 
+def _dynamic_selection_version(schema: dict[str, Any]) -> None:
+    """Enriched with the chosen semantic view's current version."""
+    _no_default(schema)
+    schema["x-dynamic"] = True
+    schema["x-dependsOn"] = ["semanticViewId"]
+
+
 ColumnOperator = Literal[
     "=",
     "!=",
@@ -300,9 +307,10 @@ class SourceControls(BaseModel):
         title="Semantic selection version",
         description=(
             "For a semantic view: the selection version list_metrics returned "
-            "with the metrics and dimensions used. Required by versioned views."
+            "with the metrics and dimensions used. Required by versioned views; "
+            "left out, the view's current version is written."
         ),
-        json_schema_extra=_no_default,
+        json_schema_extra=_dynamic_selection_version,
     )
 
     @model_validator(mode="after")
@@ -334,6 +342,22 @@ class DataBinding(SourceControls, MetricControl):
     # ahead of this class's own fields in ``model_fields`` regardless of
     # declaration order, so the rendered field order needs to be pinned
     # explicitly to match what this class served before composing MetricControl.
+    # Enriched like the filters' field, but gated by the enricher itself: the
+    # gate reads the top-level controls, where a binding's source isn't.
+    semantic_selection_version: Annotated[
+        str | None, WithJsonSchema({"type": "string"})
+    ] = Field(
+        default=None,
+        alias="semanticSelectionVersion",
+        title="Semantic selection version",
+        description=(
+            "For a semantic view: the selection version list_metrics returned "
+            "with the metrics and dimensions used. Required by versioned views; "
+            "left out, the view's current version is written."
+        ),
+        json_schema_extra=_dynamic_no_default,
+    )
+
     field_order: ClassVar[list[str]] = [
         "datasetId",
         "semanticViewId",

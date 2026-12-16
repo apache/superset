@@ -469,7 +469,49 @@ def test_filter_select_column_enum_lists_a_semantic_views_dimensions(
 
     assert schema["properties"]["column"]["enum"] == ["country", "order_date"]
     assert get.call_args.args[1] == 4
-    view.raise_for_access.assert_called_once()
+    view.raise_for_access.assert_called()
+
+
+def test_the_selection_version_offers_the_chosen_views_current_one(mocker) -> None:
+    _semantic_layers(mocker, False)
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    mocker.patch("superset.widgets.builtin.DatasetDAO.find_by_id", return_value=None)
+    view = MagicMock()
+    view.column_names = ["country"]
+    view.implementation.selection_identity_version = "v2"
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+
+    for widget_type, values, path in (
+        ("filter.select", {"semanticViewId": 4}, ("semanticSelectionVersion",)),
+        (
+            "metric-tile",
+            {"dataBinding": {"semanticViewId": 4, "metrics": ["revenue"]}},
+            ("$defs", "DataBinding", "properties", "semanticSelectionVersion"),
+        ),
+    ):
+        widget = registry.get(widget_type)
+        assert widget is not None
+        node = widget.get_control_schema(values, None)
+        if path[0] != "$defs":
+            node = node["properties"]
+        for key in path:
+            node = node[key]
+        assert (node["enum"], node["default"]) == (["v2"], "v2"), widget_type
+
+    view.implementation.selection_identity_version = None
+    widget = registry.get("filter.select")
+    assert widget is not None
+    node = widget.get_control_schema({"semanticViewId": 4}, None)["properties"][
+        "semanticSelectionVersion"
+    ]
+    assert (node["enum"], "default" in node) == ([], False)
+
+    node = widget.get_control_schema({"datasetId": 1}, None)["properties"][
+        "semanticSelectionVersion"
+    ]
+    assert (node["enum"], "default" in node) == ([], False)
 
 
 def test_filter_select_column_enum_blank_for_an_unreadable_semantic_view(

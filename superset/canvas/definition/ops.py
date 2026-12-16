@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import logging
 from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -76,6 +77,8 @@ from superset.canvas.definition.validation import (
     normalize_definition,
     pointer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class FieldGroup(str, Enum):
@@ -206,6 +209,61 @@ def unreadable_semantic_views(view_ids: Iterable[int]) -> set[int]:
     return wanted - readable
 
 
+def current_selection_version(view_id: int) -> str | None:
+    """
+    The selection version a versioned semantic view takes now, when the
+    current user can read it; ``None`` for an unversioned, unreadable or
+    missing view, and for every view while semantic layers are disabled.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.semantic_layers.access import is_semantic_layers_enabled
+    from superset.semantic_layers.models import SemanticView
+
+    if not is_semantic_layers_enabled():
+        return None
+    view = db.session.get(SemanticView, view_id)
+    if view is None:
+        return None
+    try:
+        view.raise_for_access()
+        version = view.implementation.selection_identity_version
+    except Exception:  # pylint: disable=broad-except
+        # Unreadable, or its provider is gone or failing: the query will say.
+        logger.info("Not reading the selection version of semantic view %s", view_id)
+        return None
+    return version if isinstance(version, str) else None
+
+
+def with_selection_versions(props: dict[str, Any]) -> dict[str, Any]:
+    """
+    ``props`` with each versioned semantic view it binds without a selection
+    version stamped with the view's current one. A versioned view refuses a
+    query without the version its members were selected under, so a binding
+    written without one, by hand or by an agent, runs as one written with the
+    version ``list_metrics`` returned. A version that is set is kept: it says
+    which members the binding meant, which the host can't know better.
+    """
+    stamped = dict(props)
+    for key in (None, "dataBinding"):
+        source = stamped if key is None else stamped.get(key)
+        if not isinstance(source, dict):
+            continue
+        view_id = source.get("semanticViewId")
+        if not isinstance(view_id, int) or isinstance(view_id, bool):
+            continue
+        if source.get("semanticSelectionVersion") is not None:
+            continue
+        version = current_selection_version(view_id)
+        if version is None:
+            continue
+        if key is None:
+            stamped["semanticSelectionVersion"] = version
+        else:
+            stamped[key] = {**source, "semanticSelectionVersion": version}
+    return stamped
+
+
 def newly_unreadable(
     props: dict[str, Any], previous: dict[str, Any] | None
 ) -> dict[Source, tuple[str, ...]]:
@@ -307,7 +365,7 @@ def entity_props(
                 for source, path in denied.items()
             },
         )
-    return upgraded, widget.schema_version
+    return with_selection_versions(upgraded), widget.schema_version
 
 
 def overlapping(earlier: Iterable[Touch], later: Iterable[Touch]) -> set[str]:
@@ -582,7 +640,7 @@ class _Applier:
             raise ValueError(f"{op.id!r} does not hold a registered widget")
         props = current_props(widget, op.props, op.schema_version)
         self.check_bindings(props, node.get("props"))
-        node["props"] = props
+        node["props"] = with_selection_versions(props)
         node["schemaVersion"] = widget.schema_version
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
 
@@ -601,7 +659,9 @@ class _Applier:
         props = current_props(widget, op.props, op.schema_version)
         self.check_bindings(props, stored.props)
         self.pending[widget_id] = dataclasses.replace(
-            stored, props=props, schema_version=widget.schema_version
+            stored,
+            props=with_selection_versions(props),
+            schema_version=widget.schema_version,
         )
         return AppliedOperation(
             {**logged, "widgetId": widget_id},
@@ -746,6 +806,7 @@ class _Applier:
                 raise ValueError(f"unknown widget {op.widget_type!r}")
             props = current_props(widget, op.props or {}, op.schema_version)
             self.check_bindings(props, None)
+            props = with_selection_versions(props)
             title = props.get("title")
             name = title if isinstance(title, str) and title.strip() else widget.name
             node: dict[str, Any]
