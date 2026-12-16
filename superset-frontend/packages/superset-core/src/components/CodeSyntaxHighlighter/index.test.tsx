@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, fireEvent } from '../../spec';
+import { render, screen, fireEvent } from '../../testing';
 import { CodeSyntaxHighlighter } from './index';
 
 // Simple mock that just returns the content

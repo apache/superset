@@ -105,8 +105,12 @@
     "type": "npx tsc --noEmit"
   },
   "dependencies": {
+    "@ant-design/icons": "^6.3.4",
     "colord": "^2.14.0",
-    "lodash-es": "^4.18.1"
+    "lodash-es": "^4.18.1",
+    "re-resizable": "^6.11.2",
+    "react-draggable": "^4.7.2",
+    "react-syntax-highlighter": "^16.1.2"
   },
   "devDependencies": {
     "@babel/cli": "^7.29.17",
@@ -121,6 +125,7 @@
     "@testing-library/user-event": "*",
     "@types/lodash": "^4.17.27",
     "@types/react": "*",
+    "@types/react-syntax-highlighter": "^15.5.13",
     "typescript": "7.0.2"
   },
   "peerDependencies": {

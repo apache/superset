@@ -16,57 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { CSSProperties, ReactNode } from 'react';
-import type { FormInstance, ModalFuncProps } from 'antd';
-import type { ResizableProps } from 're-resizable';
-import type { DraggableProps } from 'react-draggable';
-import { ButtonStyle } from '../Button/types';
+import type { ReactNode } from 'react';
+import type { FormInstance } from 'antd';
+import type { ModalProps } from '@apache-superset/core/components';
 
-export interface ModalProps {
-  className?: string;
-  children: ReactNode;
-  disablePrimaryButton?: boolean;
-  primaryTooltipMessage?: ReactNode;
-  primaryButtonLoading?: boolean;
-  onHide: () => void;
-  onHandledPrimaryAction?: () => void;
-  primaryButtonName?: string;
-  primaryButtonStyle?: ButtonStyle;
-  show: boolean;
-  name?: string;
-  title: ReactNode;
-  width?: string | number;
-  maxWidth?: string;
-  responsive?: boolean;
-  hideFooter?: boolean;
-  centered?: boolean;
-  footer?: ReactNode;
-  wrapProps?: object;
-  height?: string;
-  closable?: boolean;
-  resizable?: boolean;
-  resizableConfig?: ResizableProps;
-  draggable?: boolean;
-  draggableConfig?: Partial<DraggableProps>;
-  destroyOnHidden?: boolean;
-  maskClosable?: boolean;
-  zIndex?: number;
-  /** @deprecated Use styles.body instead */
-  bodyStyle?: CSSProperties;
-  styles?: { body?: CSSProperties; [key: string]: CSSProperties | undefined };
-  openerRef?: React.RefObject<HTMLElement>;
-}
-
-export interface StyledModalProps {
-  maxWidth?: string;
-  responsive?: boolean;
-  height?: string;
-  hideFooter?: boolean;
-  draggable?: boolean;
-  resizable?: boolean;
-}
-
-export type { ModalFuncProps };
+export type {
+  ModalFuncProps,
+  ModalProps,
+} from '@apache-superset/core/components';
 
 export interface FormModalProps extends Omit<ModalProps, 'children'> {
   children: ReactNode | ((form: FormInstance) => ReactNode);
