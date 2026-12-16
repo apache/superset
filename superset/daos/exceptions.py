@@ -48,6 +48,14 @@ class DAOUpdateFailedError(DAOException):
     message = "Update failed"
 
 
+class DatasetColumnUniqueConstraintError(DAOException):
+    """Dataset column writes violated their natural-key constraint."""
+
+
+class DatasetMetricUniqueConstraintError(DAOException):
+    """Dataset metric writes violated their natural-key constraint."""
+
+
 class DAODeleteFailedError(DAOException):
     """
     DAO Delete failed

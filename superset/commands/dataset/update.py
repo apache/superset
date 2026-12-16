@@ -58,6 +58,10 @@ from superset.connectors.sqla.partition_mapping import (
     validate_transform,
 )
 from superset.daos.dataset import DatasetDAO
+from superset.daos.exceptions import (
+    DatasetColumnUniqueConstraintError,
+    DatasetMetricUniqueConstraintError,
+)
 from superset.datasets.schemas import (
     FolderSchema,
     get_default_time_filter,
@@ -143,12 +147,21 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
     def run(self) -> Model:
         self.validate()
         assert self._model
-        return DatasetDAO.update(
-            self._model,
-            attributes=self._properties,
-            preserve_existing_metrics=self._preserve_existing_metrics,
-            delete_metric_ids=self._delete_metric_ids,
-        )
+        try:
+            return DatasetDAO.update(
+                self._model,
+                attributes=self._properties,
+                preserve_existing_metrics=self._preserve_existing_metrics,
+                delete_metric_ids=self._delete_metric_ids,
+            )
+        except DatasetColumnUniqueConstraintError as ex:
+            raise DatasetInvalidError(
+                exceptions=[DatasetColumnsExistsValidationError()]
+            ) from ex
+        except DatasetMetricUniqueConstraintError as ex:
+            raise DatasetInvalidError(
+                exceptions=[DatasetMetricsExistsValidationError()]
+            ) from ex
 
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
@@ -491,15 +504,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             if not DatasetDAO.validate_columns_exist(self._model_id, columns_ids):
                 exceptions.append(DatasetColumnNotFoundValidationError())
 
-            # validate new column names uniqueness
-            if not self.override_columns:
-                columns_names: list[str] = [
-                    column["column_name"] for column in columns if "id" not in column
-                ]
-                if not DatasetDAO.validate_columns_uniqueness(
-                    self._model_id, columns_names
-                ):
-                    exceptions.append(DatasetColumnsExistsValidationError())
+            # Existing names are rejected by the database unique constraint
+            # during the column sync; this avoids a racy pre-check.
 
     def _validate_metrics(
         self, metrics: list[dict[str, Any]], exceptions: list[ValidationError]
@@ -513,12 +519,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             ]
             if not DatasetDAO.validate_metrics_exist(self._model_id, metrics_ids):
                 exceptions.append(DatasetMetricsNotFoundValidationError())
-            # validate new metric names uniqueness
-            metric_names: list[str] = [
-                metric["metric_name"] for metric in metrics if "id" not in metric
-            ]
-            if not DatasetDAO.validate_metrics_uniqueness(self._model_id, metric_names):
-                exceptions.append(DatasetMetricsExistsValidationError())
+            # Existing names are rejected by the database unique constraint
+            # during the metric sync; this avoids a racy pre-check.
 
     def _validate_expressions(
         self,

@@ -22,7 +22,7 @@ from typing import Any, Dict, List
 
 import dateutil.parser
 from sqlalchemy import or_, select
-from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
 
 from superset.connectors.sqla.models import (
@@ -39,6 +39,10 @@ from superset.connectors.sqla.partition_mapping import (
 )
 from superset.constants import EPOCH_FORMATS
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
+from superset.daos.exceptions import (
+    DatasetColumnUniqueConstraintError,
+    DatasetMetricUniqueConstraintError,
+)
 from superset.dashboards.dataset_references import (
     dashboard_dataset_ids,
     parse_dashboard_metadata,
@@ -463,16 +467,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return len(columns_ids) == len(dataset_query)
 
     @staticmethod
-    def validate_columns_uniqueness(dataset_id: int, columns_names: list[str]) -> bool:
-        dataset_query = (
-            db.session.query(TableColumn.id).filter(
-                TableColumn.table_id == dataset_id,
-                TableColumn.column_name.in_(columns_names),
-            )
-        ).all()
-        return len(dataset_query) == 0
-
-    @staticmethod
     def validate_metrics_exist(dataset_id: int, metrics_ids: list[int]) -> bool:
         dataset_query = (
             db.session.query(SqlMetric.id).filter(
@@ -480,16 +474,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             )
         ).all()
         return len(metrics_ids) == len(dataset_query)
-
-    @staticmethod
-    def validate_metrics_uniqueness(dataset_id: int, metrics_names: list[str]) -> bool:
-        dataset_query = (
-            db.session.query(SqlMetric.id).filter(
-                SqlMetric.table_id == dataset_id,
-                SqlMetric.metric_name.in_(metrics_names),
-            )
-        ).all()
-        return len(dataset_query) == 0
 
     @staticmethod
     def validate_python_date_format(dt_format: str) -> bool:
@@ -654,19 +638,27 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         force_update = False
         surviving_column_names: set[str] | None = None
         if "columns" in attributes:
-            surviving_column_names = cls.update_columns(
-                item,
-                attributes.pop("columns"),
-                override_columns=bool(attributes.get("override_columns")),
-            )
+            try:
+                surviving_column_names = cls.update_columns(
+                    item,
+                    attributes.pop("columns"),
+                    override_columns=bool(attributes.get("override_columns")),
+                )
+                db.session.flush()
+            except IntegrityError as ex:
+                raise DatasetColumnUniqueConstraintError() from ex
             force_update = True
 
         if "metrics" in attributes:
             metrics = attributes.pop("metrics")
-            if preserve_existing_metrics:
-                cls.update_metrics(item, metrics, preserve_existing=True)
-            else:
-                cls.update_metrics(item, metrics)
+            try:
+                if preserve_existing_metrics:
+                    cls.update_metrics(item, metrics, preserve_existing=True)
+                else:
+                    cls.update_metrics(item, metrics)
+                db.session.flush()
+            except IntegrityError as ex:
+                raise DatasetMetricUniqueConstraintError() from ex
             force_update = True
 
         if force_update:
