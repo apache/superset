@@ -27,7 +27,7 @@ from sqlalchemy.orm.session import Session
 from superset.canvas.data import PlacementData
 from superset.commands.canvas.exceptions import DefinitionInvalidError
 from superset.utils import json
-from superset.widgets.sandbox import SANDBOX_TYPE
+from superset.widgets.sandbox import SANDBOX_TYPE, sandbox_warnings
 from tests.unit_tests.canvas.fixtures import ops
 
 pytestmark = pytest.mark.parametrize(
@@ -195,6 +195,40 @@ def test_widget_put_checks_content_and_version_but_allows_metadata(
     assert client.put(url, json={"props": EDIT["props"]}).status_code == 200
 
 
+@pytest.fixture
+def draft_cache(mocker: MockerFixture) -> None:
+    """Keep each editor's draft in an isolated cache."""
+    from cachelib import SimpleCache
+
+    cache = mocker.patch("superset.commands.canvas.draft.cache_manager")
+    cache.explore_form_data_cache = SimpleCache()
+    mocker.patch("superset.commands.canvas.draft.get_user_id", return_value=5)
+
+
+@pytest.mark.usefixtures("draft_cache")
+def test_draft_rename_does_not_grant_placement(
+    canvas: Any, placed: str, author: MagicMock
+) -> None:
+    """Renaming stages the widget in the draft without granting reuse."""
+    from superset.commands.canvas.draft import (
+        ApplyCanvasDraftOperationsCommand,
+        CreateCanvasDraftCommand,
+    )
+
+    author.return_value = False
+    draft = CreateCanvasDraftCommand(canvas.id).run()
+    rename = {"op": "rename", "id": "sales", "name": "Renamed"}
+    draft, _ = ApplyCanvasDraftOperationsCommand(
+        draft.token, draft.revision, ops(rename)
+    ).run()
+    assert draft.widgets[placed].name == "Renamed"
+
+    add = {"op": "add", "id": "copy", "widgetId": placed}
+    with pytest.raises(DefinitionInvalidError, match="SandboxedWidget"):
+        ApplyCanvasDraftOperationsCommand(draft.token, draft.revision, ops(add)).run()
+
+
+@pytest.mark.usefixtures("draft_cache")
 @pytest.mark.parametrize(
     "change", [EDIT, {**ADD, "id": "new"}, {"op": "add", "id": "copy"}]
 )
@@ -202,20 +236,14 @@ def test_draft_commit_rechecks_revoked_grant(
     canvas: Any,
     placed: str,
     author: MagicMock,
-    mocker: MockerFixture,
     change: dict[str, Any],
 ) -> None:
-    from cachelib import SimpleCache
-
     from superset.commands.canvas.draft import (
         ApplyCanvasDraftOperationsCommand,
         CommitCanvasDraftCommand,
         CreateCanvasDraftCommand,
     )
 
-    cache = mocker.patch("superset.commands.canvas.draft.cache_manager")
-    cache.explore_form_data_cache = SimpleCache()
-    mocker.patch("superset.commands.canvas.draft.get_user_id", return_value=5)
     draft = CreateCanvasDraftCommand(canvas.id).run()
     if change["op"] == "add" and "widgetType" not in change:
         change = {**change, "widgetId": placed}
@@ -245,6 +273,22 @@ def test_invalid_binding_name(name: str) -> None:
         SandboxedHtmlControls(
             **PROPS, bindings={name: {"datasetId": 1, "metrics": ["count"]}}
         )
+
+
+def test_binding_warnings_recognize_widget_alias() -> None:
+    """Check the guide's alias and ignore unrelated data calls."""
+    source = """
+        const widget = window.supersetWidget;
+        widget.data('sales');
+        widget.data("orders");
+        window.supersetWidget.data("items");
+        const other = window.supersetWidget.context();
+        other.data('unrelated');
+    """
+    assert sandbox_warnings({"source": source, "bindings": {"orders": {}}}) == [
+        "Unknown binding: items",
+        "Unknown binding: sales",
+    ]
 
 
 def test_named_binding_rejects_unknown_nested_fields() -> None:
@@ -282,7 +326,7 @@ def test_named_data_uses_only_the_placed_widgets_stored_binding(
     apply(canvas, {**EDIT, "props": {**PROPS, "bindings": {"sales": binding}}})
     run = mocker.patch(
         "superset.commands.canvas.placement_data.run_binding",
-        return_value=PlacementData([], None, None),
+        return_value=PlacementData([{"count": 1}], "SELECT COUNT(*) FROM sales", "sql"),
     )
     url = f"{BASE}/placement/sales/data"
     request = {"binding": "sales", "widget_id": placed}
@@ -294,7 +338,12 @@ def test_named_data_uses_only_the_placed_widgets_stored_binding(
     ):
         assert client.post(url, json={**request, **invalid}).status_code == expected
     run.assert_not_called()
-    assert client.post(url, json=request).status_code == 200
+    response = client.post(url, json=request)
+    assert response.status_code == 200
+    dataset = response.json["result"]["datasets"][0]
+    assert dataset["inline_data"] == [{"count": 1}]
+    assert "query" not in dataset
+    assert "language" not in dataset
     run.assert_called_once_with(binding, [])
 
     # A previously published page must stop serving data when disabled.

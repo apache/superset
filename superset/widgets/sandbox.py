@@ -56,7 +56,21 @@ def sandbox_warnings(props: dict[str, Any]) -> list[str]:
     warnings = []
     if re.search(r"https?://|(?:src|href)\s*=\s*['\"]//", source, re.I):
         warnings.append("External resources are blocked. Use inline CSS and scripts.")
-    names = set(re.findall(r"""supersetWidget\.data\(\s*['"]([\w]+)['"]""", source))
+    aliases = {"supersetWidget"}
+    aliases.update(
+        re.findall(
+            r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*window\.supersetWidget\s*(?:;|$)",
+            source,
+            re.MULTILINE,
+        )
+    )
+    names = {
+        name
+        for receiver, name in re.findall(
+            r"""(?<![\w$])([\w$]+)\.data\(\s*['"](\w+)['"]""", source
+        )
+        if receiver in aliases
+    }
     for name in sorted(names - props.get("bindings", {}).keys())[:10]:
         warnings.append(f"Unknown binding: {name[:64]}")
     return warnings
