@@ -289,7 +289,7 @@ def test_translucent_shell_is_not_trusted_to_nominate_the_colour(
         _dashboard_page(
             _chart_row(1, 400, BLUE),
             body_bg=GREY,
-            extra_css=f"{translucent}{{background:rgba(245,245,245,0.5)}}",
+            extra_css=f"{translucent}{{background:rgba(245,245,245,0.99)}}",
         ),
     )
     assert _size(_capture(app, chromium, url, trim=True)) == (1600, 2000)
