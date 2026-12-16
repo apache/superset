@@ -604,3 +604,58 @@ def test_a_full_export_asks_for_the_streaming_tree_query(
 
     _, kwargs = ChartDataRestApi._create_query_context_from_form.call_args  # noqa: SLF001
     assert kwargs["expected_rows"] == current_app.config["CSV_STREAMING_ROW_THRESHOLD"]
+
+
+def _tree_context_with_parents(
+    queued: MagicMock, mocker: MockerFixture, parents_limit: int, ids: list[int]
+) -> None:
+    """A Tree export whose parent query resolved ``ids`` under ``parents_limit``."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    rows = _only_query()
+    rows.row_limit = current_app.config["SQL_MAX_ROW"]
+    rows.filter = []
+    parents = _only_query()
+    parents.row_limit = parents_limit
+    context.queries = [rows, parents]
+    context.cache_values = {"queries": [{"columns": ["a"]}]}
+    mocker.patch(
+        f"{MODULE}.resolve_tree_export_parents",
+        side_effect=lambda ctx: ctx.queries[0].filter.append(
+            {"col": "id", "op": "IN", "val": ids}
+        ),
+    )
+
+
+def test_a_tree_export_is_refused_when_its_parent_list_hit_the_cap(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """The parent query runs under its own cap, so a list that came back full
+    may be missing parents — and their whole subtrees would be absent from a
+    file that says it holds every row."""
+    _tree_context_with_parents(queued, mocker, parents_limit=3, ids=[1, 2, 3])
+
+    response = _post(client, TREE_CONTEXT)
+
+    assert response.status_code == 400
+    assert "more parent rows" in json.loads(response.data)["message"]
+    queued.assert_not_called()
+
+
+def test_a_tree_export_runs_when_its_parent_list_fits(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """Short of the cap the list is known complete, so the export proceeds."""
+    _tree_context_with_parents(queued, mocker, parents_limit=3, ids=[1, 2])
+
+    assert _post(client, TREE_CONTEXT).status_code == 202
+    queued.assert_called_once()
