@@ -90,11 +90,15 @@ def _query_constraints(
         ORDER BY constraint_index
         """
     )
+    # duckdb-engine lists schemas as ``catalog.schema``
+    catalog, schema = table.catalog, table.schema
+    if schema and "." in schema and not catalog:
+        catalog, schema = schema.split(".", 1)
     params = {
         "constraint_type": constraint_type,
         "table_name": table.table,
-        "schema": table.schema,
-        "catalog": table.catalog,
+        "schema": schema,
+        "catalog": catalog,
     }
     with database.get_sqla_engine(catalog=table.catalog, schema=table.schema) as engine:
         with engine.connect() as conn:
