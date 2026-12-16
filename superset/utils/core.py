@@ -1210,13 +1210,31 @@ def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
     extra_form_data = form_data.pop("extra_form_data", {})
     append_filters: list[QueryObjectFilterClause] = extra_form_data.get("filters", None)
 
-    # merge append extras
+    # merge append extras: list keys append onto the form value, while
+    # custom_form_data merges as a dict (concatenating list values)
     for key in [key for key in EXTRA_FORM_DATA_APPEND_KEYS if key not in filter_keys]:
-        extra_value = getattr(extra_form_data, key, {})
-        form_value = getattr(form_data, key, {})
-        form_value.update(extra_value)
-        if form_value:
-            form_data["key"] = extra_value
+        extra_value = extra_form_data.get(key)
+        if not extra_value:
+            continue
+        form_value = form_data.get(key)
+        if key == "custom_form_data":
+            if not isinstance(extra_value, dict):
+                continue
+            merged = dict(form_value) if isinstance(form_value, dict) else {}
+            for sub_key, sub_value in extra_value.items():
+                if (
+                    sub_key in merged
+                    and isinstance(merged[sub_key], list)
+                    and isinstance(sub_value, list)
+                ):
+                    merged[sub_key] = merged[sub_key] + sub_value
+                else:
+                    merged[sub_key] = sub_value
+            if merged:
+                form_data[key] = merged
+        elif isinstance(extra_value, list):
+            existing = form_value if isinstance(form_value, list) else []
+            form_data[key] = existing + extra_value
 
     # map regular extras that apply to form data properties
     for src_key, target_key in EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS.items():
