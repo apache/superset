@@ -120,7 +120,9 @@ def plan(
     active = [u for u in users if u["active"]]
 
     known = {email.strip().lower(): gone for email, gone in status.items()}
-    matched = [u for u in active if u["email"].strip().lower() in known]
+    matched = [
+        u for u in active if u["email"].strip() and u["email"].strip().lower() in known
+    ]
     # A truncated or empty directory response would otherwise look like
     # "nobody matches", which is harmless, or "everybody left", which is not.
     if active and len(matched) < min_match_ratio * len(active):
@@ -166,6 +168,8 @@ def _load_users() -> list[UserRecord]:
     from superset import db
 
     user_model = security_manager.user_model
+    # End any open read transaction, so a later call sees rows committed since.
+    db.session.commit()
     return [
         {
             "id": user.id,

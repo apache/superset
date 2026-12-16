@@ -168,9 +168,12 @@ class GoogleDirectory:
     def statuses(self, emails):
         gone, params = {}, {"customer": "my_customer", "maxResults": 500}
         while True:
-            body = self.session.get(
+            resp = self.session.get(
                 "https://admin.googleapis.com/admin/directory/v1/users", params=params, timeout=30
-            ).json()
+            )
+            # A failed page must abort the run, not look like a short directory.
+            resp.raise_for_status()
+            body = resp.json()
             for u in body.get("users", []):
                 suspended = bool(u.get("suspended") or u.get("archived"))
                 for addr in [u["primaryEmail"], *u.get("aliases", []), *u.get("nonEditableAliases", [])]:
@@ -199,7 +202,9 @@ class Okta:
                 params={"search": f'profile.email eq "{email}"'},
                 headers={"Authorization": f"SSWS {OKTA_TOKEN}"}, timeout=30,
             )
-            r.raise_for_status()
+            # Not raise_for_status(): its message holds the URL, and so the email.
+            if not r.ok:
+                raise RuntimeError(f"Okta returned HTTP {r.status_code}")
             if r.json():
                 out[email] = r.json()[0]["status"] in {"DEPROVISIONED", "SUSPENDED"}
         return out

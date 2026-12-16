@@ -33,11 +33,19 @@ def member(email: str, **kwargs: Any) -> dict[str, Any]:
 def run(pages: list[list[dict[str, Any]]], emails: list[str]) -> Any:
     client = MagicMock()
     client.users_list.return_value = iter([{"members": page} for page in pages])
-    with patch(
-        "superset.tasks.user_deprovisioning_slack.get_slack_client",
-        return_value=client,
+    with (
+        patch(
+            "superset.tasks.user_deprovisioning_slack.get_slack_client",
+            return_value=client,
+        ),
+        patch(
+            "superset.tasks.user_deprovisioning_slack.get_team_id",
+            return_value="T123",
+        ),
     ):
-        return SlackUserDeprovisioningProvider().statuses(emails)
+        result = SlackUserDeprovisioningProvider().statuses(emails)
+    client.users_list.assert_called_once_with(limit=200, team_id="T123")
+    return result
 
 
 def test_deleted_is_deprovisioned_and_active_is_not() -> None:
@@ -122,6 +130,7 @@ def test_api_error_raises() -> None:
             "superset.tasks.user_deprovisioning_slack.get_slack_client",
             return_value=client,
         ),
+        patch("superset.tasks.user_deprovisioning_slack.get_team_id"),
         pytest.raises(RuntimeError),
     ):
         SlackUserDeprovisioningProvider().statuses(["a@example.com"])

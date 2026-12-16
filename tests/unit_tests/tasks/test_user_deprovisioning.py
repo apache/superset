@@ -64,6 +64,29 @@ def test_email_match_is_case_insensitive() -> None:
     assert run_plan(users, {"alice@example.COM": True}).deactivate == [1]
 
 
+def test_users_without_email_are_never_matched() -> None:
+    users = [user(1, email=" "), user(2)]
+    status = {"": True, "u2@example.com": False}
+    assert run_plan(users, status, min_match_ratio=0.5).deactivate == []
+
+
+def test_load_users_reads_roles_granted_through_groups() -> None:
+    row = MagicMock(id=1, username="alice", email="a@example.com", active=True)
+    row.roles = []
+    group_role = MagicMock()
+    group_role.name = "Admin"
+    with (
+        patch.object(module, "security_manager", new=MagicMock()) as sm,
+        patch("superset.db") as db,
+    ):
+        sm.get_user_roles.return_value = [group_role]
+        db.session.query.return_value.all.return_value = [row]
+        users = module._load_users()
+    assert users[0]["roles"] == ["Admin"]
+    sm.get_user_roles.assert_called_once_with(row)
+    db.session.commit.assert_called_once_with()
+
+
 def test_unknown_users_are_untouched() -> None:
     users = [user(i) for i in range(1, 11)]
     status = {f"u{i}@example.com": False for i in range(1, 10)}

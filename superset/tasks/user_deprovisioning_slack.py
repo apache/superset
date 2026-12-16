@@ -26,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Collection
 
 from superset.tasks.user_deprovisioning import DeprovisioningStatus
-from superset.utils.slack import get_slack_client
+from superset.utils.slack import get_slack_client, get_team_id
 
 
 class SlackUserDeprovisioningProvider:
@@ -42,7 +42,8 @@ class SlackUserDeprovisioningProvider:
         active: dict[str, bool] = {}
         guests: set[str] = set()
         total = 0
-        for page in get_slack_client().users_list(limit=200):
+        # Org-scoped tokens need the workspace, as for Alerts & Reports.
+        for page in get_slack_client().users_list(limit=200, team_id=get_team_id()):
             for member in page["members"]:
                 total += 1
                 if member.get("is_bot") or member.get("id") == "USLACKBOT":
