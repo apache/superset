@@ -57,6 +57,7 @@ from superset_core.semantic_layers.types import (
 )
 from superset_core.semantic_layers.view import SemanticView, SemanticViewFeature
 
+from superset.commands.chart.exceptions import TimeRangeParseFailError
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_object import QueryObject, selection_version_error
 from superset.common.utils.time_range_utils import (
@@ -175,7 +176,7 @@ def _parse_time_input(
     """Report a date parser's ``ValueError`` as input the caller can correct."""
     try:
         return parser(*args, **kwargs)
-    except ValueError as ex:
+    except (ValueError, TimeRangeParseFailError) as ex:
         raise SemanticQueryInputError(str(ex)) from ex
 
 

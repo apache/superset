@@ -38,6 +38,7 @@ from sqlalchemy.sql.expression import bindparam
 from sqlalchemy.types import Date, DateTime, String
 
 from superset import db, security_manager
+from superset.commands.chart.exceptions import TimeRangeParseFailError
 from superset.commands.dataset.exceptions import (
     DatasetInvalidError,
     DatasetNotFoundError,
@@ -898,7 +899,7 @@ class ExtraCache:
         # render as a 500.
         try:
             return get_since_until_from_time_range(time_range)
-        except ValueError as ex:
+        except (ValueError, TimeRangeParseFailError) as ex:
             raise SupersetTemplateException(str(ex)) from ex
 
 

@@ -57,6 +57,7 @@ from typing import Any, cast, TYPE_CHECKING, TypeGuard
 
 from fastmcp.exceptions import ToolError
 
+from superset.commands.chart.exceptions import TimeRangeParseFailError
 from superset.constants import (
     EXTRA_FORM_DATA_APPEND_KEYS,
     EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS,
@@ -813,7 +814,7 @@ def intersect_time_ranges(
         model_since, model_until = get_since_until_from_time_range(
             time_range=model_range
         )
-    except ValueError as ex:
+    except (ValueError, TimeRangeParseFailError) as ex:
         raise MCPDashboardScopeError(
             f"the requested time_range could not be combined with the "
             f"dashboard time range {scope_range!r} ({ex}).",
