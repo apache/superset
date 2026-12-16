@@ -4387,3 +4387,70 @@ def test_an_overwrite_resets_an_omitted_transform_but_keeps_the_mapping(
     event_time = next(c for c in dataset.columns if c.column_name == "event_time")
     assert event_time.partition_value_transform is None
     assert event_time.partition_transform_is_monotonic is False
+
+
+def test_import_command_names_failing_database(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A recognized database failure is a 400 naming the database file, instead of
+    a generic 500 DatasetImportError.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    db_config = copy.deepcopy(database_config)
+    db_config["sqlalchemy_uri"] = "postgresql://user@host/db"
+    configs = {
+        "databases/imported_database.yaml": db_config,
+        "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
+    }
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.import_database",
+        side_effect=OperationalError(
+            None,
+            None,
+            Exception('password authentication failed for user "hidden-user"'),
+        ),
+    )
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        ImportDatasetsCommand._import(configs, overwrite=False)
+
+    assert excinfo.value.status == 400
+    assert "databases/imported_database.yaml" in excinfo.value.message
+    assert "credentials" in excinfo.value.message
+    assert "hidden-user" not in excinfo.value.message
+
+
+def test_import_command_unexpected_dataset_failure_has_reference(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    An unexpected dataset failure stays a 500, but names the dataset file and
+    carries a log reference instead of the driver message.
+    """
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    configs = {
+        "databases/imported_database.yaml": copy.deepcopy(database_config),
+        "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
+    }
+    mocker.patch(
+        "superset.commands.dataset.importers.v1.import_dataset",
+        side_effect=RuntimeError("internal-secret"),
+    )
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        ImportDatasetsCommand._import(configs, overwrite=False)
+
+    assert excinfo.value.status == 500
+    assert "datasets/imported_dataset.yaml" in excinfo.value.message
+    assert "Reference:" in excinfo.value.message
+    assert "internal-secret" not in excinfo.value.message
