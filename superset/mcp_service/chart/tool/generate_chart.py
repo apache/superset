@@ -247,6 +247,9 @@ async def generate_chart(  # noqa: C901
         )
         with event_logger.log_context(action="mcp.generate_chart.validation"):
             from superset.mcp_service.chart.validation import ValidationPipeline
+            from superset.mcp_service.chart.validation.dataset_validator import (
+                DatasetValidator,
+            )
 
             validation_result: ValidationResult
             if target is not None:
@@ -256,6 +259,20 @@ async def generate_chart(  # noqa: C901
                 valid, semantic_error, semantic_context = validate_semantic_view_config(
                     request.config, target
                 )
+                if valid:
+                    try:
+                        request = request.model_copy(
+                            update={
+                                "config": DatasetValidator.normalize_column_names(
+                                    request.config,
+                                    target.id,
+                                    dataset_context=semantic_context,
+                                )
+                            }
+                        )
+                    except ValueError as ex:
+                        valid = False
+                        semantic_error = DatasetValidator.normalization_error(ex)
                 validation_result = ValidationResult(
                     is_valid=valid, request=request, error=semantic_error
                 )
@@ -396,10 +413,6 @@ async def generate_chart(  # noqa: C901
                 await ctx.warning(
                     "Dataset not found: dataset_id=%s" % (request.dataset_id,)
                 )
-                from superset.mcp_service.common.error_schemas import (
-                    ChartGenerationError,
-                )
-
                 execution_time = int((time.time() - start_time) * 1000)
                 error = ChartGenerationError(
                     error_type="dataset_not_found",
@@ -464,10 +477,6 @@ async def generate_chart(  # noqa: C901
                 await ctx.warning(
                     "Chart compile check failed: error=%s" % (compile_result.error,)
                 )
-                from superset.mcp_service.common.error_schemas import (
-                    ChartGenerationError,
-                )
-
                 execution_time = int((time.time() - start_time) * 1000)
                 error = compile_result.error_obj or ChartGenerationError(
                     error_type="compile_error",
@@ -699,10 +708,6 @@ async def generate_chart(  # noqa: C901
                     await ctx.warning(
                         "Chart compile check failed: error=%s" % (compile_result.error,)
                     )
-                    from superset.mcp_service.common.error_schemas import (
-                        ChartGenerationError,
-                    )
-
                     execution_time = int((time.time() - start_time) * 1000)
                     error = compile_result.error_obj or ChartGenerationError(
                         error_type="compile_error",
