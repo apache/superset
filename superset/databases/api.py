@@ -89,6 +89,7 @@ from superset.commands.database.uploaders.csv_reader import CSVReader
 from superset.commands.database.uploaders.excel_reader import ExcelReader
 from superset.commands.database.validate import ValidateDatabaseParametersCommand
 from superset.commands.database.validate_sql import ValidateSQLCommand
+from superset.commands.exceptions import CommandException
 from superset.commands.importers.exceptions import (
     IncorrectFormatError,
     NoValidFilesFoundError,
@@ -163,6 +164,7 @@ from superset.utils.core import (
     write_zip_entry,
 )
 from superset.utils.decorators import transaction
+from superset.utils.error_sanitization import sanitize_error_message
 from superset.utils.oauth2 import decode_oauth2_state
 from superset.utils.ssh_tunnel import mask_password_info
 from superset.views.base_api import (
@@ -173,7 +175,11 @@ from superset.views.base_api import (
     requires_json,
     statsd_metrics,
 )
-from superset.views.error_handling import handle_api_exception, json_error_response
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_api_exception,
+    json_error_response,
+)
 from superset.views.filters import BaseFilterRelatedUsers, FilterRelatedUsers
 
 logger = logging.getLogger(__name__)
@@ -1120,7 +1126,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             table_info = get_table_metadata(database, Table(table_name, schema_name))
         except (SQLAlchemyError, ShillelaghError) as ex:
             self.incr_stats("error", self.table_metadata_deprecated.__name__)
-            return self.response_422(error_msg_from_exception(ex))
+            return self.response_422(
+                sanitize_error_message(error_msg_from_exception(ex), 422)
+            )
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
 
@@ -1323,7 +1331,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 table_name,
                 exc_info=True,
             )
-            return self.response_422(error_msg_from_exception(ex))
+            return self.response_422(
+                sanitize_error_message(error_msg_from_exception(ex), 422)
+            )
 
         return self.response(200, **payload)
 
@@ -1417,7 +1427,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 ex,
             )
             self.incr_stats("error", self.table_extra_metadata.__name__)
-            return self.response_422(error_msg_from_exception(ex))
+            return self.response_422(
+                sanitize_error_message(error_msg_from_exception(ex), 422)
+            )
 
         return self.response(200, **payload)
 
@@ -1944,7 +1956,12 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
-        command.run()
+        try:
+            command.run()
+        except CommandException as ex:
+            # Return the same well-formed error body as the global
+            # CommandException handler for expected, client-caused failures.
+            return command_exception_response(ex)
         return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/upload_metadata/", methods=("POST",))

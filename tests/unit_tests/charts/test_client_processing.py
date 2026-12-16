@@ -280,6 +280,51 @@ def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() 
         apply_client_processing(result, form_data)
 
 
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.JSON, ChartDataResultFormat.CSV]
+)
+def test_pivot_table_v2_adhoc_labels_named_like_a_verbose_field(
+    result_format: ChartDataResultFormat,
+) -> None:
+    """
+    An adhoc metric or column labelled like a dataset field is still found.
+
+    The result columns are renamed through ``verbose_map`` whatever produced
+    them, so an adhoc label that is also a field name with a verbose name
+    arrives under that verbose name. The chart renders it, so the pivoted
+    export must too.
+    """
+    datasource = MagicMock()
+    datasource.columns = []
+    datasource.data = {
+        "verbose_map": {"region": "Sales Region", "%Res": "% Resolved"},
+        "column_formats": {},
+    }
+    frame = pd.DataFrame({"region": ["east", "west"], "%Res": [0.25, 0.75]})
+    if result_format == ChartDataResultFormat.JSON:
+        data: Any = frame.to_dict("records")
+    else:
+        data = frame.rename(columns=datasource.data["verbose_map"]).to_csv(index=False)
+    result = {"queries": [{"result_format": result_format, "data": data}]}
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [
+            {"expressionType": "SQL", "sqlExpression": "region", "label": "region"}
+        ],
+        "groupbyColumns": [],
+        "metrics": [
+            {"expressionType": "SQL", "sqlExpression": "AVG(x)", "label": "%Res"}
+        ],
+        "valueFormat": ".2f",
+    }
+
+    processed = apply_client_processing(result, form_data, datasource)
+
+    query = processed["queries"][0]
+    assert query["rowcount"] == 2
+    assert query["colnames"] == [("% Resolved",)]
+
+
 def test_pivot_df_no_cols_no_rows_single_metric():
     """
     Pivot table when no cols/rows and 1 metric are selected.
@@ -4888,6 +4933,29 @@ def test_table_derived_small_number_format_uses_its_own_currency() -> None:
     assert formatted["% My Metric"].tolist() == ["$ 10.0"]
 
 
+def test_table_derived_small_number_format_blank_and_cleared_currency() -> None:
+    """
+    A blank small-number format is unset, and a cleared currency drops ``$``.
+
+    The blank case needs a value the raw fallback and SMART_NUMBER render
+    differently, or an unstripped blank would pass unnoticed. A ``currencyFormat``
+    object, even an empty one, makes ``getSmallNumberFormatter`` build a
+    ``CurrencyFormatter``, which strips ``$``; without one the ``$`` stays.
+    """
+    df = pd.DataFrame({"m": [0.123456], "m__P1D": [0]})
+    column_config = {
+        "Main m": {"d3SmallNumberFormat": "$.2f", "currencyFormat": {}},
+        "# m": {"d3SmallNumberFormat": "$.2f"},
+        "△ m": {"d3SmallNumberFormat": "  "},
+    }
+
+    formatted = table(df, comparison_form_data(column_config=column_config))
+
+    assert formatted["Main m"].tolist() == ["0.12"]
+    assert formatted["# m"].tolist() == ["$0.00"]
+    assert formatted["△ m"].tolist() == ["0.1235"]
+
+
 def test_table_derives_for_a_verbose_renamed_metric() -> None:
     """
     The offset is read off the query's labels, not the verbose ones.
@@ -7705,3 +7773,59 @@ def test_table_reads_an_unusable_comparison_column_as_absent(
     assert formatted["# m"].tolist() == ["0", "0"]
     assert formatted["△ m"].tolist() == ["1", "2"]
     assert formatted["% m"].tolist() == ["100.000%", "100.000%"]
+
+
+def test_pivot_table_v2_maps_overlapping_verbose_names_once() -> None:
+    """A verbose name equal to another column's raw name is not mapped twice."""
+    datasource = MagicMock()
+    datasource.data = {"verbose_map": {"old": "sales", "sales": "Revenue"}}
+    df = pd.DataFrame({"sales": ["a", "b"], "Revenue": [1, 2]})
+    result = pivot_table_v2(
+        df,
+        {
+            "metrics": ["sales"],
+            "groupbyRows": ["old"],
+            "groupbyColumns": [],
+            "aggregateFunction": "Sum",
+        },
+        datasource,
+        apply_number_format=False,
+    )
+    assert result.index.get_level_values(0).tolist() == ["a", "b"]
+    assert result[("Revenue",)].tolist() == [1, 2]
+
+
+def test_pivot_table_v2_keeps_an_adhoc_max_rollup_under_its_verbose_name() -> None:
+    """A MAX metric and a column axis whose labels have verbose names.
+
+    The metric keeps its MAX rollup reducer, and the column dimension is found,
+    once both labels arrive under their verbose names.
+    """
+    datasource = MagicMock()
+    datasource.data = {"verbose_map": {"peak": "Peak Sales", "year": "Year"}}
+    df = pd.DataFrame(
+        {"region": ["east", "east"], "Year": ["2020", "2021"], "Peak Sales": [1, 3]}
+    )
+    result = pivot_table_v2(
+        df,
+        {
+            "metrics": [
+                {
+                    "expressionType": "SIMPLE",
+                    "aggregate": "MAX",
+                    "column": {"column_name": "sales"},
+                    "label": "peak",
+                }
+            ],
+            "groupbyRows": ["region"],
+            "groupbyColumns": [
+                {"expressionType": "SQL", "sqlExpression": "year", "label": "year"}
+            ],
+            "rowTotals": True,
+            "showValuesAs": "percent_row",
+        },
+        datasource,
+        apply_number_format=False,
+    )
+    # Divided by the row's MAX (3); a SUM rollup would divide by 4.
+    assert result.loc[("east",), ("Peak Sales", "2020")] == pytest.approx(1 / 3)

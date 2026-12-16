@@ -43,14 +43,17 @@ from superset.mcp_service.dashboard.constants import (
 )
 from superset.mcp_service.dashboard.layout_placement import (
     collect_available_tab_names,
+    component_width,
+    ComponentPlacementError,
     ensure_layout_structure,
     find_next_row_position,
     find_parent_key,
     find_tab_insert_target,
+    place_layout_component,
     remove_component_and_prune,
 )
 from superset.mcp_service.dashboard.layout_validation import (
-    normalize_chart_id,
+    layout_chart_ids,
     rebuild_parent_chains,
     validate_dashboard_layout,
 )
@@ -71,20 +74,6 @@ from superset.mcp_service.dashboard.tool.governance_utils import (
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
-
-
-def _layout_chart_ids(layout: Dict[str, Any]) -> set[int]:
-    """Return the chart IDs referenced by CHART nodes in ``layout``."""
-    chart_ids: set[int] = set()
-    for component in layout.values():
-        if isinstance(component, dict) and component.get("type") == "CHART":
-            meta = component.get("meta")
-            if (
-                isinstance(meta, dict)
-                and (chart_id := normalize_chart_id(meta.get("chartId"))) is not None
-            ):
-                chart_ids.add(chart_id)
-    return chart_ids
 
 
 # Maps the tool-facing discriminator to the position_json component type.
@@ -153,7 +142,11 @@ def _add_component_to_layout(
     ``parents`` — the caller rebuilds the whole tree's parent chains via
     ``rebuild_parent_chains`` after all operations are applied.
     """
-    parent_id = _resolve_target_container(layout, spec.target_tab)
+    parent_id = (
+        _resolve_target_container(layout, spec.target_tab)
+        if spec.placement is None
+        else None
+    )
 
     layout_type = _LAYOUT_TYPE_BY_COMPONENT_TYPE[spec.component_type]
     component_id = generate_id(layout_type)
@@ -167,6 +160,14 @@ def _add_component_to_layout(
         "parents": [],
     }
 
+    if spec.placement is not None:
+        placement = spec.placement
+        if spec.target_tab is not None and placement.target_tab is None:
+            placement = placement.model_copy(update={"target_tab": spec.target_tab})
+        place_layout_component(layout, component_id, placement)
+        return component_id
+
+    assert parent_id is not None
     if layout_type in _ROW_WRAPPED_LAYOUT_TYPES:
         row_key = find_next_row_position(layout)
         layout[row_key] = {
@@ -234,7 +235,7 @@ def _validate_markdown_width(
     if not parent or parent.get("type") != "ROW":
         return
     sibling_width = sum(
-        (layout[child_id].get("meta") or {}).get("width", 0)
+        component_width(layout, child_id)
         for child_id in parent.get("children", [])
         if child_id != component_id
     )
@@ -330,6 +331,13 @@ def manage_dashboard_markdown(  # noqa: C901
     Component IDs are server-generated and returned in the response.
     ``target_tab`` (add only) selects which tab a component lands in by
     display name or ID; omit it for the first tab, or the grid without tabs.
+    Each add spec may instead supply ``placement`` with ``target_tab``,
+    ``row`` (ROW/COLUMN ID to join, or zero-based tab/grid child index to
+    insert a new ROW for markdown or a band for headers/dividers),
+    ``column`` (child index, or band index when no row is given),
+    or ``beside`` (e.g. a chart component ID). Headers/dividers remain bands;
+    they cannot share a ROW with charts. Markdown beside a band in a TAB/GRID
+    gets a new ROW beside that band. Omit placement to keep default behavior.
 
     Example::
 
@@ -393,7 +401,7 @@ def manage_dashboard_markdown(  # noqa: C901
                     )
 
             existing_components = _manageable_components(current_layout)
-            original_chart_ids = _layout_chart_ids(current_layout)
+            original_chart_ids = layout_chart_ids(current_layout)
 
             if unknown_removals := [
                 cid for cid in request.remove if cid not in existing_components
@@ -440,7 +448,7 @@ def manage_dashboard_markdown(  # noqa: C901
                     _add_component_to_layout(current_layout, spec)
                     for spec in request.add
                 ]
-            except _ComponentOperationError as exc:
+            except (_ComponentOperationError, ComponentPlacementError) as exc:
                 return ManageDashboardMarkdownResponse(
                     dashboard_id=request.dashboard_id, error=str(exc)
                 )
