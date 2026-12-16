@@ -266,8 +266,13 @@ def deprovision_users() -> dict[str, Any]:
             # administrator.
             try:
                 with DistributedLock(namespace=_METRIC_PREFIX, ttl_seconds=600):
-                    fresh = set(plan(_load_users(), status, **options).deactivate)
-                    deactivated = _apply([i for i in decision.deactivate if i in fresh])
+                    fresh = plan(_load_users(), status, **options)
+                    if fresh.abort:
+                        logger.error("user_deprovisioning: aborted: %s", fresh.abort)
+                        stats_logger_manager.instance.incr(f"{_METRIC_PREFIX}.aborted")
+                        return {"aborted": 1, "reason": fresh.abort}
+                    keep = set(fresh.deactivate)
+                    deactivated = _apply([i for i in decision.deactivate if i in keep])
             except LockAlreadyHeldException:
                 logger.warning("user_deprovisioning: another run is applying")
                 return {"skipped": 1}

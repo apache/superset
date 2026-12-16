@@ -230,6 +230,19 @@ def test_task_skips_users_whose_roles_changed_during_the_run(app: Flask) -> None
     applied.assert_called_once_with([1])
 
 
+def test_task_aborts_when_the_fresh_plan_aborts(app: Flask) -> None:
+    app.config["USER_DEPROVISIONING_DRY_RUN"] = False
+    before = [user(1)]
+    # Users created during the provider call are unknown to it.
+    after = [user(1), *(user(i) for i in range(2, 6))]
+    load = patch.object(module, "_load_users", side_effect=[before, after])
+    _, apply, stats = _patched(before)
+    with app.app_context(), load, apply as applied, stats:
+        out = deprovision_users()
+    assert out["aborted"] == 1
+    applied.assert_not_called()
+
+
 def test_task_skips_apply_while_another_run_holds_the_lock(app: Flask) -> None:
     app.config["USER_DEPROVISIONING_DRY_RUN"] = False
     load, apply, stats = _patched([user(1)])
