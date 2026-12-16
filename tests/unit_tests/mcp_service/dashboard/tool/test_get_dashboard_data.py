@@ -1229,3 +1229,70 @@ def test_dashboard_data_column_labels_cover_every_query_layer() -> None:
     request = GetDashboardDataRequest(identifier=1, fetch_row_limit=100, sample_rows=5)
     summary = _summarize_chart_data(result, None, request)
     assert summary.column_labels == {"sum__net": "Net Revenue", "cnt": "Orders"}
+
+
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_dashboard_data_carries_saved_chart_labels_end_to_end(
+    mock_dao: Mock, mcp_server: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    import pandas as pd
+
+    from superset.connectors.sqla.models import SqlaTable
+    from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
+        full_producer_command_result,
+    )
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    command_module = importlib.import_module(
+        "superset.commands.chart.data.get_data_command"
+    )
+    payload = full_producer_command_result(pd.DataFrame({"sum__net": [1, 2]}))
+    chart = SimpleNamespace(
+        id=9,
+        slice_name="Revenue",
+        viz_type="table",
+        datasource_id=1,
+        datasource_type="table",
+        datasource=SqlaTable(),
+        query_context=json.dumps(
+            {"datasource": {"id": 1, "type": "table"}, "queries": []}
+        ),
+        params=None,
+    )
+
+    class _Command:
+        def __init__(self, query_context: Any) -> None: ...
+        def validate(self) -> None: ...
+        def run(self) -> dict[str, Any]:
+            return payload
+
+    monkeypatch.setattr(module, "find_chart_by_identifier", lambda *_a, **_k: chart)
+    monkeypatch.setattr(
+        module,
+        "validate_chart_dataset",
+        lambda *_a, **_k: SimpleNamespace(is_valid=True, warnings=[], error=None),
+    )
+    monkeypatch.setattr(module.guest_scope, "is_guest_read", lambda: False)
+    monkeypatch.setattr(module.guest_scope, "guest_dashboard_id", lambda _c: None)
+    monkeypatch.setattr(
+        "superset.models.dashboard.saved_chart_display_labels",
+        lambda *_a, **_k: {"sum__net": "Net Revenue (USD)"},
+    )
+    monkeypatch.setattr(
+        "superset.charts.schemas.ChartDataQueryContextSchema.load",
+        lambda self, data: SimpleNamespace(form_data={}, queries=[]),
+    )
+    monkeypatch.setattr(
+        "superset.charts.data.form_data.set_query_context_form_data",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(command_module, "ChartDataCommand", _Command)
+    mock_dao.return_value = _dashboard(6, "Finance", [_slice(9, "Revenue")])
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6})
+
+    assert data["charts"][0]["column_labels"] == {"sum__net": "Net Revenue (USD)"}
