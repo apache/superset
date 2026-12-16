@@ -81,7 +81,7 @@ jobs:
       # story files" and snapshotted every story.
       - name: Publish to Chromatic
         if: steps.build-storybook.outcome == 'success'
-        uses: chromaui/action@2bf39c5491a49e013e1be4f110a28999b2057601 # v18.17.0
+        uses: chromaui/action@b0823bc2fecb087fb3afb5166719089cb4862376 # v18.18.0
         with:
           projectToken: ${{ env.CHROMATIC_PROJECT_TOKEN }}
           token: ${{ secrets.GITHUB_TOKEN }}
