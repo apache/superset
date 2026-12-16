@@ -226,7 +226,10 @@ from superset.utils.hashing import md5_non_security
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable, TableColumn
-    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.db_engine_specs.base import (
+        BaseEngineSpec,
+        PartitionValueTransformPreset,
+    )
     from superset.models.core import Database
 
 logger = logging.getLogger(__name__)
@@ -3144,6 +3147,9 @@ def validate_partition_mapping(  # pylint: disable=too-many-arguments
     transform: str | None,
     engine: str,
     partition_expression: str | None = None,
+    mapped_column_is_temporal: bool | None = None,
+    is_monotonic: bool = False,
+    presets: Sequence[PartitionValueTransformPreset] = (),
 ) -> list[MappingValidationIssue]:
     """
     Validate a dataset's partition mapping, in two tiers.
@@ -3162,6 +3168,11 @@ def validate_partition_mapping(  # pylint: disable=too-many-arguments
 
     :param partition_expression: the partition column's calculated-column
         expression, when it has one; see `templated_partition_key_issue`.
+    :param mapped_column_is_temporal: whether the mapped column is flagged
+        temporal; `None` when the caller does not know, which skips
+        `misplaced_temporal_preset_issue`
+    :param is_monotonic: the mapped column's declared order preservation
+    :param presets: the engine's named transforms
     """
     if not partition_column:
         return []
@@ -3231,8 +3242,92 @@ def validate_partition_mapping(  # pylint: disable=too-many-arguments
             )
         )
 
+    if mapped_column_is_temporal is not None and (
+        issue := misplaced_temporal_preset_issue(
+            partition_mapped_column or main_dttm_col,
+            transform,
+            is_monotonic=is_monotonic,
+            mapped_column_is_temporal=mapped_column_is_temporal,
+            presets=presets,
+        )
+    ):
+        issues.append(issue)
+
     issues.extend(validate_transform(transform, engine))
     return issues
+
+
+# Quoted text: a string literal or a quoted identifier. Captured, so
+# `re.split` keeps it.
+_QUOTED_RE = re.compile(r"""('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`)""")
+_WORD_OR_BIND_RE = re.compile(r"::|:\w+|\w+", re.ASCII)
+
+
+def normalize_transform(transform: str) -> str:
+    """
+    A transform with only the differences folded away that cannot change what
+    it means: runs of whitespace, and the case of keywords and function names.
+
+    Quoted text keeps its case -- ``'YYYY-MM-DD'`` and ``'yyyy-MM-dd'`` are
+    different date patterns -- and so do bind parameters: only ``:value`` is
+    substituted, so ``:VALUE`` is a different, inert, expression. The dataset
+    editor's ``normalizeTransform`` folds the same differences to recognise a
+    stored transform as a preset; the two have to agree on what a preset is.
+    """
+    return "".join(
+        part
+        if index % 2
+        else _WORD_OR_BIND_RE.sub(
+            lambda match: match.group(0)
+            if match.group(0).startswith(":")
+            else match.group(0).lower(),
+            re.sub(r"\s+", " ", part),
+        )
+        for index, part in enumerate(_QUOTED_RE.split(transform))
+    ).strip()
+
+
+def misplaced_temporal_preset_issue(
+    mapped_column: str | None,
+    transform: str | None,
+    *,
+    is_monotonic: bool,
+    mapped_column_is_temporal: bool,
+    presets: Sequence[PartitionValueTransformPreset],
+) -> MappingValidationIssue | None:
+    """
+    A date-only preset on a mapped column that is not a date, which blocks.
+
+    The preset reads the filter value as a timestamp and declares the result
+    order-preserving, so range filters are mirrored through it. A filter on a
+    text column compares text, which does not sort like the dates it spells:
+    ``stamp >= '01/15/2026'`` keeps every ISO-formatted row, while its mirror
+    keeps only the partitions from January 15 on, so the rows in between
+    silently drop out of the result.
+
+    Only the preset as the engine ships it, ordering declared: a custom
+    expression is the owner's own claim about their data, and is theirs to
+    make. The dataset editor offers no date-only preset for such a column and
+    blocks the same state, through the same notion of "is this preset".
+    """
+    if mapped_column_is_temporal or not is_monotonic or not transform:
+        return None
+    normalized = normalize_transform(transform)
+    if not any(
+        preset["temporal_only"]
+        and preset["monotonic"]
+        and normalize_transform(preset["expression"]) == normalized
+        for preset in presets
+    ):
+        return None
+    return MappingValidationIssue(
+        field="partition_value_transform",
+        message=_(
+            '%(column)s isn\'t a date. Use "Same value" or a custom expression.',
+            column=mapped_column,
+        ),
+        blocking=True,
+    )
 
 
 def follow_partition_column_renames(

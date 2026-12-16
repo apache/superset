@@ -25,6 +25,7 @@ import {
   mappedColumnIsImplicit,
   mappingIsActive,
   mappingTransformOf,
+  misplacedTemporalPreset,
   nextMappedColumnOverride,
   partitionMappingErrors,
   partitionRowState,
@@ -1033,6 +1034,54 @@ test('Clear on the conversion goes back to the first date preset', () => {
   expect(defaultPreset(PRESETS)?.key).toBe('epoch_seconds_day');
   expect(defaultPreset([PRESETS[2]])?.key).toBe('same_value');
   expect(defaultPreset([])).toBeUndefined();
+});
+
+test('Clear on a source that is not a date never lands on a date preset', () => {
+  expect(defaultPreset(PRESETS, false)?.key).toBe('same_value');
+  expect(defaultPreset([PRESETS[0]], false)).toBeUndefined();
+});
+
+test('a date preset on a column that is not a date blocks the save', () => {
+  const stamp = {
+    column_name: 'stamp',
+    type: 'TEXT',
+    is_dttm: false,
+    partition_value_transform: EPOCH_DAY,
+    partition_transform_is_monotonic: true,
+  };
+  const datasource = {
+    partition_column: 'dt_epoch',
+    partition_mapped_column: 'stamp',
+    partition_value_transform_presets: PRESETS,
+  };
+  const columns = [...COLUMNS, stamp];
+
+  expect(misplacedTemporalPreset(PRESETS, stamp)?.key).toBe(
+    'epoch_seconds_day',
+  );
+  expect(partitionMappingErrors(datasource, columns)).toEqual([
+    {
+      field: 'partition_value_transform',
+      message: 'stamp isn\'t a date. Use "Same value" or a custom expression.',
+    },
+  ]);
+
+  // Fine on a date, and fine as the owner's own custom expression.
+  expect(misplacedTemporalPreset(PRESETS, { ...stamp, is_dttm: true })).toBe(
+    undefined,
+  );
+  expect(
+    misplacedTemporalPreset(PRESETS, {
+      ...stamp,
+      partition_transform_is_monotonic: false,
+    }),
+  ).toBeUndefined();
+  expect(
+    misplacedTemporalPreset(PRESETS, {
+      ...stamp,
+      partition_value_transform: ':value',
+    }),
+  ).toBeUndefined();
 });
 
 test('an expression emptied while it is retyped keeps its ordering flag', () => {

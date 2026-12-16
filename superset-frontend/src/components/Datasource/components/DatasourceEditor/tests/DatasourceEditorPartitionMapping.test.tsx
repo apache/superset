@@ -578,17 +578,41 @@ test('a rate-limited example says it is paused', async () => {
   ).toBeInTheDocument();
 });
 
-test('a date preset on a column that is not a date asks for another conversion', async () => {
-  await renderEditor(configuredProps({ partition_mapped_column: 'state' }));
+test('a date preset on a column that is not a date blocks the save from the start', async () => {
+  // As stored before the editor refused one: the dataset opens unsaveable,
+  // and says why at Convert rather than in the form-level alert too.
+  const props = configuredProps({ partition_mapped_column: 'state' });
+  await renderEditor(props);
 
-  expect(
-    screen.getByText(
-      'state isn\'t a date. Use "Same value" or a custom expression.',
-    ),
-  ).toBeInTheDocument();
+  const message =
+    'state isn\'t a date. Use "Same value" or a custom expression.';
+  expect(within(card()).getByText(message)).toBeInTheDocument();
   expect(
     screen.queryByTestId('partition-filter-example'),
   ).not.toBeInTheDocument();
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([message]);
+  });
+  expect(screen.getAllByText(message)).toHaveLength(1);
+
+  // "Same value" is the way out.
+  await selectOption('Same value', 'Convert the value');
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([]);
+  });
+});
+
+test('moving a date preset onto a column that is not a date blocks the save', async () => {
+  const props = configuredProps();
+  await renderEditor(props);
+
+  await selectOption('state', 'When charts filter on');
+
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([
+      'state isn\'t a date. Use "Same value" or a custom expression.',
+    ]);
+  });
 });
 
 test('the table tags both columns, and their row expand points at the card', async () => {

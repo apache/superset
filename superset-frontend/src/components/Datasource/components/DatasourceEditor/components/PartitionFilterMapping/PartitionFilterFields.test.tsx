@@ -222,6 +222,58 @@ test('"Custom expression…" leads the conversions, and hides while searching', 
   expect(callbacks.onCustomExpression).toHaveBeenCalled();
 });
 
+/** The Convert select's options, in the order its popup lists them. */
+const convertOptions = () =>
+  Array.from(
+    // eslint-disable-next-line testing-library/no-node-access
+    document.querySelectorAll(
+      '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option',
+    ),
+  ).map(option => option.textContent);
+
+test('a source that is not a date is offered no date preset', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  renderCard({ ...DATASOURCE, partition_mapped_column: 'country' }, [
+    ...COLUMNS.filter(column => column.column_name !== 'event_time'),
+    { column_name: 'event_time', type: 'TIMESTAMP', is_dttm: true },
+    {
+      column_name: 'country',
+      type: 'TEXT',
+      partition_value_transform: ':value',
+      partition_transform_is_monotonic: true,
+    },
+  ]);
+
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Convert the value' }),
+  );
+  await waitFor(() =>
+    expect(convertOptions()).toEqual(['Same value']),
+  );
+});
+
+test('a date preset already on a source that is not a date is an error at Convert', () => {
+  renderCard({ ...DATASOURCE, partition_mapped_column: 'country' }, [
+    { column_name: 'event_time', type: 'TIMESTAMP', is_dttm: true },
+    { column_name: 'dt_epoch', type: 'BIGINT' },
+    {
+      column_name: 'country',
+      type: 'TEXT',
+      partition_value_transform: EPOCH_DAY,
+      partition_transform_is_monotonic: true,
+    },
+  ]);
+
+  const convert = screen.getByTestId('partition-filter-convert');
+  // Still named, so the error has something to be about.
+  expect(within(convert).getByText('Epoch seconds · day')).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'country isn\'t a date. Use "Same value" or a custom expression.',
+    ),
+  ).toBeInTheDocument();
+});
+
 test('the example names the engine, the timezone and both bounds', async () => {
   fetchMock.post(PREVIEW_URL, VALID);
   renderCard();

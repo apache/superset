@@ -52,6 +52,8 @@ import {
   mappedColumnIsImplicit,
   mappingIsActive,
   mappingTransformOf,
+  misplacedTemporalPreset,
+  notADateMessage,
   onKeyActivate,
   partitionMappingErrors,
   presetForTransform,
@@ -196,11 +198,8 @@ const PartitionFilterFields = forwardRef<
   const [presetSearch, setPresetSearch] = useState('');
 
   const isTemporalSource = Boolean(mappedRow?.is_dttm);
-  const notADate =
-    Boolean(mappedRow) &&
-    !isTemporalSource &&
-    !isCustom &&
-    Boolean(matchedPreset?.temporal_only);
+  // Blocks the save too (`partitionMappingErrors`), so it is an error here.
+  const notADate = Boolean(misplacedTemporalPreset(presets, mappedRow));
   const expressionIssue = isCustom
     ? valueTransformIssues(mappedRow, expression)[0]
     : undefined;
@@ -275,13 +274,23 @@ const PartitionFilterFields = forwardRef<
   const partitionOptions = columns
     .filter(column => column.column_name !== mappedColumn)
     .map(column => ({ value: column.column_name, label: column.column_name }));
+  // A date-only preset is left out for a source that is not a date: it would
+  // block the save (`misplacedTemporalPreset`). Unless it is the one in use,
+  // which stays so the select can still name it next to the error.
   const presetOptions = [
-    ...presets.map(preset => ({ value: preset.key, label: preset.label })),
+    ...presets
+      .filter(
+        preset =>
+          isTemporalSource ||
+          !preset.temporal_only ||
+          preset.key === matchedPreset?.key,
+      )
+      .map(preset => ({ value: preset.key, label: preset.label })),
     // In the list only while chosen, so the select can show it as its value.
     // Otherwise it is the popup's own first item, above the divider.
     ...(isCustom ? [{ value: CUSTOM, label: t('Custom expression…') }] : []),
   ];
-  const fallbackPreset = defaultPreset(presets);
+  const fallbackPreset = defaultPreset(presets, isTemporalSource);
 
   const pickCustom = () => {
     setCustomPicked(true);
@@ -409,18 +418,11 @@ const PartitionFilterFields = forwardRef<
             {arrow}
             <FormItem
               validateStatus={
-                notADate
-                  ? 'warning'
-                  : !isCustom && conversionError
-                    ? 'error'
-                    : undefined
+                notADate || (!isCustom && conversionError) ? 'error' : undefined
               }
               help={
                 notADate
-                  ? t(
-                      '%(column)s isn\'t a date. Use "Same value" or a custom expression.',
-                      { column: mappedColumn },
-                    )
+                  ? notADateMessage(mappedColumn)
                   : !isCustom
                     ? conversionError
                     : undefined

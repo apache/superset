@@ -108,6 +108,7 @@ import {
   applyMappingMove,
   clearUnmappedTransformsAcrossMove,
   mappingTransformOf,
+  misplacedTemporalPreset,
   nextMappedColumnOverride,
   partitionFilterMappingEnabled,
   partitionMappingErrors,
@@ -1118,6 +1119,10 @@ function DatasourceEditor({
   }));
 
   const [errors, setErrors] = useState<string[]>([]);
+  // The subset of `errors` the partition filter card shows at its own fields.
+  // They still disable Save, but the form-level alert leaves them out rather
+  // than saying the same thing twice.
+  const [fieldErrors, setFieldErrors] = useState<string[]>([]);
   const [isSqla] = useState(
     propsDatasource.datasource_type === 'table' ||
       propsDatasource.type === 'table',
@@ -1238,9 +1243,8 @@ function DatasourceEditor({
       // that is a blocking error with no way out -- the partition-column
       // dropdown is physical-only, so reopening such a dataset and changing
       // nothing but its description left Save permanently disabled.
-      if (partitionFilterMappingEnabled(datasource)) {
-        validationErrors = validationErrors.concat(
-          partitionMappingErrors(datasource, [
+      const partitionErrors = partitionFilterMappingEnabled(datasource)
+        ? partitionMappingErrors(datasource, [
             ...databaseColumns,
             ...calculatedColumns,
           ])
@@ -1249,11 +1253,12 @@ function DatasourceEditor({
             // a dataset already in that state unsaveable even for a
             // description-only edit.
             .filter(issue => issue.blocking !== false)
-            .map(issue => issue.message),
-        );
-      }
+            .map(issue => issue.message)
+        : [];
+      validationErrors = validationErrors.concat(partitionErrors);
 
       setErrors(validationErrors);
+      setFieldErrors(partitionErrors);
       callback(validationErrors);
     },
     [datasource, databaseColumns, calculatedColumns, folders, findDuplicates],
@@ -1300,6 +1305,27 @@ function DatasourceEditor({
   const validateAndChange = useCallback(() => {
     validate(onChangeInternal);
   }, [validate, onChangeInternal]);
+
+  // A dataset can open with a partition filter that cannot be saved: a date
+  // preset on a column that is not a date, stored before anything refused
+  // one. Validation otherwise waits for the first edit, so Save would look
+  // fine until then; ask once on mount instead, so it is disabled from the
+  // start and says why. The card names the way out at the Convert field.
+  useEffect(() => {
+    const columns = [...databaseColumns, ...calculatedColumns];
+    if (
+      partitionFilterMappingEnabled(datasource) &&
+      misplacedTemporalPreset(
+        datasource.partition_value_transform_presets,
+        columns.find(
+          column => column.column_name === resolveMappedColumn(datasource),
+        ),
+      )
+    ) {
+      validateAndChange();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const onDatasourceChange = useCallback((newDatasource: DatasourceObject) => {
     setDatasource(newDatasource);
@@ -2936,14 +2962,15 @@ function DatasourceEditor({
   );
 
   const renderErrors = useCallback(() => {
-    if (errors.length > 0) {
+    const formErrors = errors.filter(err => !fieldErrors.includes(err));
+    if (formErrors.length > 0) {
       return (
         <Alert
           css={themeParam => ({ marginBottom: themeParam.sizeUnit * 4 })}
           type="error"
           message={
             <>
-              {errors.map(err => (
+              {formErrors.map(err => (
                 <div key={err}>{err}</div>
               ))}
             </>
@@ -2952,7 +2979,7 @@ function DatasourceEditor({
       );
     }
     return null;
-  }, [errors]);
+  }, [errors, fieldErrors]);
 
   const renderMetricCollection = useCallback(() => {
     const { metrics } = datasource;

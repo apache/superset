@@ -225,6 +225,73 @@ export function valueTransformIssues(
   return [];
 }
 
+/** Whitespace and case differences that do not change what a transform means. */
+function normalizeTransform(transform: string): string {
+  return transform.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * The preset a stored transform is, if it is one.
+ *
+ * An exact match after normalising whitespace and case, so a saved or
+ * imported "Epoch seconds · day" reopens under its name rather than as SQL.
+ * The ordering flag has to match too: a preset declares it, so the preset's
+ * SQL with the flag off is a custom expression, and showing the preset's name
+ * would claim date ranges are sped up when they are not.
+ */
+export function presetForTransform(
+  presets: PartitionValueTransformPreset[] | undefined,
+  transform: string | null | undefined,
+  isMonotonic: boolean,
+): PartitionValueTransformPreset | undefined {
+  if (!transform) {
+    return undefined;
+  }
+  const normalized = normalizeTransform(transform);
+  return presets?.find(
+    preset =>
+      normalizeTransform(preset.expression) === normalized &&
+      preset.monotonic === isMonotonic,
+  );
+}
+
+/** Why a date preset cannot convert `columnName`, and what can. */
+export function notADateMessage(columnName: string | null): string {
+  return t(
+    '%(column)s isn\'t a date. Use "Same value" or a custom expression.',
+    { column: columnName },
+  );
+}
+
+/**
+ * The date-only preset a column that is not a date carries, if it carries one.
+ *
+ * A date preset reads the value as a timestamp and declares the result keeps
+ * date order, so range filters are mirrored through it. A filter on a text
+ * column compares text, though, which does not sort like the dates it spells:
+ * `stamp >= '01/15/2026'` keeps every ISO-formatted row, while its mirror keeps
+ * only the partitions from January 15 on, and the rows in between silently
+ * drop out. So this blocks the save rather than warning; "Same value" and a
+ * custom expression whose ordering the owner vouches for are the ways out.
+ *
+ * Judged on the column's stored state through `presetForTransform`, the way
+ * the card names the conversion, so the block and the label cannot disagree.
+ */
+export function misplacedTemporalPreset(
+  presets: PartitionValueTransformPreset[] | undefined,
+  column: PartitionMappingColumn | undefined,
+): PartitionValueTransformPreset | undefined {
+  if (!column || column.is_dttm) {
+    return undefined;
+  }
+  const preset = presetForTransform(
+    presets,
+    column.partition_value_transform,
+    Boolean(column.partition_transform_is_monotonic),
+  );
+  return preset?.temporal_only ? preset : undefined;
+}
+
 /**
  * Everything wrong with the mapping that should stop the save.
  *
@@ -312,6 +379,18 @@ export function partitionMappingErrors(
       mappedColumn?.partition_value_transform,
     ),
   );
+
+  if (
+    misplacedTemporalPreset(
+      datasource.partition_value_transform_presets,
+      mappedColumn,
+    )
+  ) {
+    issues.push({
+      field: 'partition_value_transform',
+      message: notADateMessage(mappedColumnName),
+    });
+  }
 
   return issues;
 }
@@ -806,40 +885,17 @@ export function suggestPartitionColumn(
   return (named ?? integer)?.column_name ?? null;
 }
 
-/** Whitespace and case differences that do not change what a transform means. */
-function normalizeTransform(transform: string): string {
-  return transform.replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
 /**
- * The preset a stored transform is, if it is one.
- *
- * An exact match after normalising whitespace and case, so a saved or
- * imported "Epoch seconds · day" reopens under its name rather than as SQL.
- * The ordering flag has to match too: a preset declares it, so the preset's
- * SQL with the flag off is a custom expression, and showing the preset's name
- * would claim date ranges are sped up when they are not.
+ * The preset Clear goes back to: the engine's first date preset, or for a
+ * source that is not a date, the first preset that is not date-only.
  */
-export function presetForTransform(
-  presets: PartitionValueTransformPreset[] | undefined,
-  transform: string | null | undefined,
-  isMonotonic: boolean,
-): PartitionValueTransformPreset | undefined {
-  if (!transform) {
-    return undefined;
-  }
-  const normalized = normalizeTransform(transform);
-  return presets?.find(
-    preset =>
-      normalizeTransform(preset.expression) === normalized &&
-      preset.monotonic === isMonotonic,
-  );
-}
-
-/** The preset Clear goes back to: the engine's first date preset. */
 export function defaultPreset(
   presets: PartitionValueTransformPreset[] | undefined,
+  temporalSource = true,
 ): PartitionValueTransformPreset | undefined {
+  if (!temporalSource) {
+    return presets?.find(preset => !preset.temporal_only);
+  }
   return presets?.find(preset => preset.temporal_only) ?? presets?.[0];
 }
 

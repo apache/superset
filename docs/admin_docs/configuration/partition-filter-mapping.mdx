@@ -141,8 +141,11 @@ declares that it keeps date order, so time ranges are sped up as soon as it is c
 | Date number (yyyyMMdd) | `CAST(date_format(CAST(:value AS TIMESTAMP), 'yyyyMMdd') AS INT)` | `CAST(from_timestamp(CAST(:value AS TIMESTAMP), 'yyyyMMdd') AS INT)` |
 | Same value | `:value` | `:value` |
 
-The date presets apply to a date or timestamp column only; choosing one for another
-column says so under the field. No preset converts timezones, and `unix_timestamp`
+The date presets are offered for a date or timestamp column only. On any other column a
+date preset's ordering is not the column's — text sorts differently from the dates it
+spells, so a range filter's mirror would drop rows the filter keeps — so a date preset
+already on such a column blocks **Save** until you choose *Same value* or a custom
+expression, and the dataset API refuses one. No preset converts timezones, and `unix_timestamp`
 reads the value in the evaluating session's timezone, so check that it is UTC — or
 write a custom expression for your pipeline. An engine spec offers presets by setting
 `partition_value_transform_presets`.

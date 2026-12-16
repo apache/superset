@@ -29,6 +29,7 @@ from flask import Flask
 
 from superset.connectors.sqla.partition_mapping import (
     epoch_mapping_refusal,
+    normalize_transform,
     validate_partition_mapping,
 )
 from superset.db_engine_specs.base import BaseEngineSpec
@@ -123,3 +124,76 @@ def test_no_preset_is_refused_as_an_unbucketed_epoch(
         assert (
             epoch_mapping_refusal(table, "event_time", "dt_epoch", expression) is None
         )
+
+
+@pytest.mark.parametrize("spec,preset", PRESETS)
+def test_a_date_preset_blocks_on_a_mapped_column_that_is_not_a_date(
+    spec: type[BaseEngineSpec], preset: dict[str, object]
+) -> None:
+    """
+    On text, a date preset's order is not the column's: `stamp >= '01/15/2026'`
+    keeps every ISO-formatted row while the mirror keeps only the partitions
+    from January 15 on. "Same value" is the way out, so it stays allowed.
+    """
+    issues = validate_partition_mapping(
+        column_names={"stamp", "dt_epoch"},
+        partition_column="dt_epoch",
+        partition_mapped_column="stamp",
+        main_dttm_col=None,
+        transform=str(preset["expression"]),
+        engine=spec.engine,
+        mapped_column_is_temporal=False,
+        is_monotonic=True,
+        presets=spec.partition_value_transform_presets,
+    )
+
+    if preset["temporal_only"]:
+        assert [(issue.field, issue.blocking) for issue in issues] == [
+            ("partition_value_transform", True)
+        ]
+        assert "stamp isn't a date" in str(issues[0].message)
+    else:
+        assert issues == []
+
+
+def test_a_date_preset_s_sql_without_its_ordering_is_the_owner_s_own() -> None:
+    """Unticked, the same SQL mirrors only equality, which order cannot break."""
+    preset = HiveEngineSpec.partition_value_transform_presets[0]
+
+    assert (
+        validate_partition_mapping(
+            column_names={"stamp", "dt_epoch"},
+            partition_column="dt_epoch",
+            partition_mapped_column="stamp",
+            main_dttm_col=None,
+            transform=preset["expression"],
+            engine=HiveEngineSpec.engine,
+            mapped_column_is_temporal=False,
+            is_monotonic=False,
+            presets=HiveEngineSpec.partition_value_transform_presets,
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    "transform,expected",
+    [
+        # Keyword case and runs of whitespace fold away...
+        (
+            "  CAST(Floor(:value)   AS BigInt) ",
+            "cast(floor(:value) as bigint)",
+        ),
+        # ...but never a bind name: only `:value` is substituted.
+        ("lower(:VALUE)", "lower(:VALUE)"),
+        # Nor quoted text: `MM` and `mm` are different date patterns.
+        ("DATE_FORMAT(:value, 'yyyy-MM-dd')", "date_format(:value, 'yyyy-MM-dd')"),
+        ('"Quoted Col"', '"Quoted Col"'),
+        # A PostgreSQL cast is not a bind parameter.
+        ("(:value)::TIMESTAMP", "(:value)::timestamp"),
+    ],
+)
+def test_normalize_transform_folds_only_what_cannot_change_meaning(
+    transform: str, expected: str
+) -> None:
+    assert normalize_transform(transform) == expected

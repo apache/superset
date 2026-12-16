@@ -685,6 +685,19 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                 partition_expression=self._effective_column_attribute(
                     columns, partition_column, "expression"
                 ),
+                mapped_column_is_temporal=bool(
+                    self._effective_column_attribute(
+                        columns, effective_mapped_column, "is_dttm"
+                    )
+                ),
+                is_monotonic=bool(
+                    self._effective_column_attribute(
+                        columns,
+                        effective_mapped_column,
+                        "partition_transform_is_monotonic",
+                    )
+                ),
+                presets=database.db_engine_spec.partition_value_transform_presets,
             )
             if database.db_engine_spec.supports_partition_filter_mapping
             else validate_transform(transform, database.backend)
