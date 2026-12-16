@@ -194,6 +194,11 @@ Raise both together for exports that legitimately run longer.
   `LIMIT` or produce one. Reading that as "no limit" and removing the cap
   could return far more than you asked for. Write the query without Jinja, or
   export it without the full option.
+- **Tree tables with more parent rows than the server cap** are refused. The
+  export resolves the parent rows a filter matches and constrains the file to
+  their subtrees; a list that came back at the cap cannot be told apart from a
+  complete one, so the file could silently omit whole subtrees. Narrow the
+  chart's filters, or export it without the full option.
 - **Multi-statement SQL Lab scripts** are refused, because running only the
   statement that returns rows would drop whatever the earlier ones set up.
 - **Guest and anonymous sessions** cannot request an uncapped export: there is
