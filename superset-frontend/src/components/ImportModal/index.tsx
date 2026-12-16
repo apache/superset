@@ -202,6 +202,7 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
     setIsHidden(true);
     onHide();
     clearModal();
+    resetImportState();
   };
 
   const onUpload = () => {

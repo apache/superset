@@ -30,7 +30,10 @@ import {
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { EChartsCoreOption, graphic } from 'echarts/core';
-import { aggregationChoices } from '@superset-ui/chart-controls';
+import {
+  aggregationChoices,
+  DEFAULT_NUMBER_FORMAT,
+} from '@superset-ui/chart-controls';
 import { TIMESERIES_CONSTANTS } from '../../constants';
 import { getXAxisFormatter } from '../../utils/formatters';
 import {
@@ -274,7 +277,9 @@ export default function transformProps(
     metric,
     currencyFormats,
     columnFormats,
-    metricEntry?.d3format || yAxisFormat,
+    (yAxisFormat && yAxisFormat !== DEFAULT_NUMBER_FORMAT
+      ? yAxisFormat
+      : metricEntry?.d3format || yAxisFormat) || undefined,
     currencyFormat,
     undefined,
     data,

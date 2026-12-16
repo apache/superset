@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  Superset\n"
 "Report-Msgid-Bugs-To: dkrat7 @github.com\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-10 10:36+0100\n"
 "PO-Revision-Date: 2026-07-29 16:16+0200\n"
 "Last-Translator: lapor-kris <lapor-kris@github.com>\n"
 "Language: sl_SI\n"
@@ -424,6 +424,12 @@ msgstr ""
 
 #, python-format
 msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
+msgstr ""
+
+#, python-format
+msgid ""
 "%(validator)s was unable to check your query.\n"
 "Please recheck your query.\n"
 "Exception: %(ex)s"
@@ -446,6 +452,14 @@ msgstr ""
 
 #, python-format
 msgid "%s (Unavailable)"
+msgstr ""
+
+#, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -569,6 +583,14 @@ msgstr[1] "%s grafikona"
 msgstr[2] "%s grafikoni"
 msgstr[3] "%s grafikonov"
 
+#, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart updated"
@@ -577,6 +599,18 @@ msgstr[0] "%s grafikon posodobljen"
 msgstr[1] "%s grafikona posodobljena"
 msgstr[2] "%s grafikoni posodobljeni"
 msgstr[3] "%s grafikonov posodobljenih"
+
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
 
 #, python-format
 msgid "%s column"
@@ -701,6 +735,22 @@ msgstr[2] "%s ključi"
 msgstr[3] "%s ključev"
 
 #, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, python-format
 msgid "%s metric"
 msgid_plural "%s metrics"
 msgstr[0] "%s mera"
@@ -715,27 +765,6 @@ msgstr[0] "pred %s minuto"
 msgstr[1] "pred %s minutama"
 msgstr[2] "pred %s minutami"
 msgstr[3] "pred %s minutami"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-"%s od izbranih elementov je semantični pogled, ki ga ni mogoče "
-"arhivirati: trajno bo izbrisan in ga ni mogoče obnoviti."
-msgstr[1] ""
-"%s od izbranih elementov sta semantična pogleda, ki ju ni mogoče "
-"arhivirati: trajno bosta izbrisana in ju ni mogoče obnoviti."
-msgstr[2] ""
-"%s od izbranih elementov so semantični pogledi, ki jih ni mogoče "
-"arhivirati: trajno bodo izbrisani in jih ni mogoče obnoviti."
-msgstr[3] ""
-"%s od izbranih elementov je semantičnih pogledov, ki jih ni mogoče "
-"arhivirati: trajno bodo izbrisani in jih ni mogoče obnoviti."
 
 #, python-format
 msgid "%s operator(s)"
@@ -1016,6 +1045,12 @@ msgstr "... in %s drugih"
 msgid "0 Selected"
 msgstr "0 izbranih"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr "frekvenca: 1 koledarski dan"
 
@@ -1115,6 +1150,9 @@ msgstr "1M"
 
 msgid "1T"
 msgstr "1T"
+
+msgid "2 (smoother)"
+msgstr ""
 
 msgid "2 years"
 msgstr "2 years"
@@ -1420,6 +1458,9 @@ msgstr ""
 "spremenite privzete nastavitve. Primer: {\"user_id\":\"int\"}. Preverite "
 "Pythonovo knjižnico Pandas za podprte podatkovne tipe."
 
+msgid "A download reason is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1624,6 +1665,9 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr "Berljiv URL za vašo nadzorno ploščo"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "Sklic na nastavitve za [Čas], ki upošteva granulacijo"
 
@@ -1648,6 +1692,11 @@ msgstr "Pravilo s tem imenom že obstaja."
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1656,6 +1705,11 @@ msgid ""
 msgstr ""
 "Semantični filter poizvedbe je neveljaven. Preverite operator in "
 "vrednosti ter poskusite znova."
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1848,6 +1902,9 @@ msgstr "Dostop"
 msgid "Access token"
 msgstr "Žeton za dostop"
 
+msgid "Accessible"
+msgstr ""
+
 msgid "Account"
 msgstr "Račun"
 
@@ -2017,6 +2074,9 @@ msgstr ""
 "Dodajte stolpce za filtriranje. Pri vnašanju ali lepljenju vrednosti "
 "filtra vejice ločijo vrednosti v več vnosov. Če želite vejico vključiti v"
 " vrednost, jo obdajte z dvojnimi narekovaji: \"San Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 msgid "Add cross-filter"
 msgstr "Dodaj medsebojni filter"
@@ -2291,11 +2351,6 @@ msgstr "Zadevane nadzorne plošče"
 #, fuzzy
 msgid "Affected Datasets"
 msgstr "Prizadete zbirke podatkov"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Affected semantic views"
-msgstr "Prizadeti semantični pogledi"
 
 msgid "After"
 msgstr "Potem"
@@ -2631,12 +2686,10 @@ msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"Znan tudi kot grafikon škatla z brki. prikaže primerjavo porazdelitev "
-"povezanih mer v različnih skupinah. Škatla na sredini predstavlja "
-"povprečje, mediano in notranja 2 kvartila. Brki na vsaki škatli "
-"prikazujejo minimum, maksimum, območje in zunanja dva kvartila."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -2669,6 +2722,16 @@ msgstr "Prišlo je do napake"
 #, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "Opozorilo poimenovano %(name)s že obstaja"
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
 
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
@@ -2920,6 +2983,10 @@ msgstr ""
 #, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "Napaka pri uvažanju %s: %s"
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 msgid ""
@@ -3250,6 +3317,9 @@ msgstr "Uporabi filter"
 msgid "Apply another dashboard filter"
 msgstr "Uporabite drug filter nadzorne plošče"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 msgid "Apply conditional color formatting to metric"
 msgstr "Za mere uporabi pogojno oblikovanje z barvami"
 
@@ -3311,6 +3381,21 @@ msgstr "Arhiviram izbrane grafikone?"
 msgid "Archive selected dashboards?"
 msgstr "Arhiviram izbrane nadzorne plošče?"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Archived"
@@ -3321,10 +3406,13 @@ msgstr "Arhivirano"
 msgid "Archived %s item(s)"
 msgstr "Arhiviranih elementov: %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr "Arhiviranih elementov: %s; trajno izbrisanih semantičnih pogledov: %s"
+#, python-format
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -3346,6 +3434,12 @@ msgstr "Arhivirane elemente je treba pred odpiranjem obnoviti."
 #, fuzzy, python-format
 msgid "Archived: %s"
 msgstr "Arhivirano: %s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3869,8 +3963,17 @@ msgstr ""
 "min./max. vrednosti podatkov.\n"
 "                Funkcija omeji le prikaz, obseg podatkov pa ostane enak."
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
 msgstr "Box Plot"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -4000,11 +4103,20 @@ msgstr "CSS predloga"
 msgid "CSS template not found."
 msgstr "CSS predloga ni najdena."
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr "CSS predloge"
 
 msgid "CSS templates could not be deleted."
 msgstr "CSS predlog ni mogoče izbrisati."
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 msgid "CSV Export"
 msgstr "Izvoz CSV"
@@ -4072,6 +4184,18 @@ msgstr "Predpomnjeno"
 #, python-format
 msgid "Cached %s"
 msgstr "Predpomnjeno %s"
+
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
 
 msgid "Calculate contribution per series or row"
 msgstr "Izračunaj delež za serijo ali vrstico"
@@ -4145,6 +4269,9 @@ msgstr ""
 
 msgid "Cannot access the query"
 msgstr "Dostop do poizvedbe ni mogoč"
+
+msgid "Cannot archive semantic views"
+msgstr ""
 
 #, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
@@ -4249,6 +4376,9 @@ msgstr "Kartodiagram"
 
 msgid "Catalog"
 msgstr "Katalog"
+
+msgid "Catalog name"
+msgstr ""
 
 msgid "Categorical"
 msgstr "Kategorični"
@@ -4778,6 +4908,9 @@ msgstr "Izberite grafikon za prikaz na zemljevidu"
 
 msgid "Choose a chart or dashboard not both"
 msgstr "Izberite grafikon ali nadzorno ploščo, ne obojega"
+
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
 
 msgid "Choose a database..."
 msgstr "Izberite podatkovno bazo..."
@@ -5947,6 +6080,11 @@ msgstr ""
 "plošče pokvarijo."
 
 msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
 msgstr ""
@@ -6275,6 +6413,9 @@ msgstr "Tekoče leto"
 msgid "Currently rendered: %s"
 msgstr "Trenutno izrisano: %s"
 
+msgid "Curve smoothness"
+msgstr ""
+
 msgid "Custom"
 msgstr "Prilagojen"
 
@@ -6483,6 +6624,11 @@ msgstr "Temno sinja"
 
 msgid "Dark mode"
 msgstr "Temni način"
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
 
 msgid "Dashboard"
 msgstr "Nadzorna plošča"
@@ -6799,6 +6945,13 @@ msgstr "Podatkovne baze"
 
 msgid "Dataset"
 msgstr "Podatkovni niz"
+
+#, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
 
 #, python-format
 msgid "Dataset %(table)s already exists"
@@ -7522,17 +7675,6 @@ msgstr ""
 "plošče bodo ostali, vendar morda ne bodo več delovali."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr ""
-"Z brisanjem te semantične plasti se trajno izbrišejo tudi vsi semantični "
-"pogledi, ki jih vsebuje. Tega ni mogoče razveljaviti. Prizadetih pogledov"
-" ni bilo mogoče prikazati."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -7566,6 +7708,9 @@ msgstr "Način dostave"
 
 msgid "Density"
 msgstr "Gostota"
+
+msgid "Density requires numeric values"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7891,6 +8036,9 @@ msgstr "Porazdeli glede na"
 msgid "Distribution"
 msgstr "Porazdelitev"
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr "Ločilnik"
 
@@ -7944,6 +8092,9 @@ msgstr "Izvozi kot sliko"
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
 msgid "Download is on the way"
 msgstr "Prenos se pripravlja"
+
+msgid "Download reason"
+msgstr ""
 
 msgid "Download to CSV"
 msgstr "Izvozi kot CSV"
@@ -8020,6 +8171,11 @@ msgstr "Izriši ločilne črte za pomožne oznake y-osi"
 #, fuzzy
 msgid "Draw split lines for the main value axis ticks."
 msgstr "Nariši razdelilne črte za oznake glavne osi vrednosti."
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 msgid "Drill by"
 msgstr "Vrtanje po"
@@ -8137,13 +8293,18 @@ msgstr ""
 "predpomnjenje. V primeru, da ni definirano, ima globalno nastavitev."
 
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
 msgstr ""
-"Trajanje (v sekundah) predpomnjenja za ta grafikon. Nastavite na -1, da "
-"izključite predpomnjenje. Če ni definirano, je uporabljena vrednost za "
-"podatkovni set."
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 msgid ""
 "Duration (in seconds) of the metadata caching timeout for schemas of this"
@@ -9160,6 +9321,13 @@ msgstr "Izvozi kot PDF"
 
 msgid "Export cancelled"
 msgstr "Izvoz preklican"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 msgid "Export dashboards?"
 msgstr "Izvozim nadzorne plošče?"
@@ -10438,6 +10606,9 @@ msgstr "Pot HTTP"
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
 msgstr ""
 
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
+
 #. do-not-translate
 msgid "Handlebars"
 msgstr "Handlebars"
@@ -10737,6 +10908,9 @@ msgstr "Izpusti prazne lokacije"
 msgid "Ignore time"
 msgstr "Ne upoštevaj časa"
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr "Slika (PNG) vključena v e-pošto"
 
@@ -10758,6 +10932,9 @@ msgstr "Uvozi"
 #, python-format
 msgid "Import %s"
 msgstr "Uvozi %s"
+
+msgid "Import CSS templates"
+msgstr ""
 
 msgid "Import Error"
 msgstr "Napaka pri uvozu"
@@ -10801,6 +10978,20 @@ msgstr "Uvozi teme"
 #, fuzzy
 msgid "Imported"
 msgstr "Uvoženo"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 msgid "In"
 msgstr "Vsebuje (IN)"
@@ -11156,6 +11347,10 @@ msgstr "Neveljavna zemljepisna dolžina/širina"
 msgid "Invalid metric object: %(metric)s"
 msgstr "Neveljaven objekt mere: %(metric)s"
 
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -11372,6 +11567,9 @@ msgstr ""
 "Predloge Jinja v transformaciji vrednosti particije niso podprte. "
 "Transformacija se ovrednoti v drugem kontekstu in ob drugem času kot "
 "poizvedba grafikona, zato se predloga ne bi izrisala na enak način."
+
+msgid "Join"
+msgstr ""
 
 msgid "July"
 msgstr "Julij"
@@ -12220,9 +12418,6 @@ msgstr ""
 "Upravljajte filtre in prilagoditve za nastavitev obsega, opisov in "
 "omejitev. Ustvarite nove elemente za boljše vpoglede v nadzorno ploščo."
 
-msgid "Manage your databases"
-msgstr "Upravljajte podatkovne baze"
-
 msgid "Mandatory"
 msgstr "Obvezno"
 
@@ -13000,6 +13195,13 @@ msgstr "Množitelj"
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 msgid ""
@@ -13057,6 +13259,9 @@ msgid "Name"
 msgstr "Ime"
 
 msgid "Name a group of items at this level."
+msgstr ""
+
+msgid "Name cannot consist of whitespace only."
 msgstr ""
 
 msgid "Name is required"
@@ -13312,12 +13517,6 @@ msgstr "Ni najdenih podatkov"
 msgid "No data in file"
 msgstr "V datoteki ni podatkov"
 
-msgid "No databases available"
-msgstr "Baze podatkov niso na voljo"
-
-msgid "No databases match your search"
-msgstr "Nobena podatkovna baza ne ustreza iskanju"
-
 msgid "No description available."
 msgstr "Opisa ni na razpolago."
 
@@ -13485,6 +13684,10 @@ msgid ""
 msgstr ""
 "Na voljo vam ni nobenega semantičnega sloja. Prosite skrbnika, naj "
 "nastavi semantični sloj ali vam omogoči dostop do njega."
+
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
@@ -13979,6 +14182,11 @@ msgstr ""
 msgid "Only exact match is available for non-string columns."
 msgstr "Za stolpce brez nizov je na voljo samo natančno ujemanje."
 
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 msgid "Only proceed if you trust the destination or its source."
@@ -14202,6 +14410,9 @@ msgstr ""
 "vrednosti, namesto da bi se ena sama barva prelivala sem in tja. Pri "
 "možnosti % stolpca s vsoto stolpca mora določeno središče še vedno ležati"
 " znotraj barvnega obsega; sicer pravilo uporabi svojo posamezno barvo."
+
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
 
 msgid "Options"
 msgstr "Možnosti"
@@ -14498,6 +14709,11 @@ msgid ""
 msgstr ""
 "Obrezovanje particij na %(mapped)s ni potrjeno. Oglejte si predogled "
 "transformacije vrednosti, da preverite."
+
+msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
 
 msgid ""
 "Partitions whose height to parent height proportions are below this value"
@@ -15606,6 +15822,9 @@ msgstr "Odstranite sistemsko privzeto temo"
 msgid "Remove color mapping"
 msgstr "Odstrani preslikavo barv"
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr "Odstrani medsebojne filtre"
 
@@ -16064,6 +16283,9 @@ msgstr "Ponastavite geslo za %(app_name)s"
 
 msgid "Resize"
 msgstr "Spremeni velikost"
+
+msgid "Resize column"
+msgstr ""
 
 #, python-format
 msgid "Resize widget from the %s corner"
@@ -16989,14 +17211,23 @@ msgstr "Išči stolpce ..."
 msgid "Search editors"
 msgstr "Iskanje urednikov"
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr "Iskanje v filtrih"
 
 msgid "Search metrics by key or label"
 msgstr "Išči mere po ključu ali oznaki"
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
 msgstr "Išči oznake"
+
+msgid "Search users"
+msgstr ""
 
 msgid "Search viewers"
 msgstr "Iskanje gledalcev"
@@ -17007,8 +17238,26 @@ msgstr "Iskanje ..."
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr "Išče po vseh besedilnih poljih: ime, opis, podatkovna baza in shema"
 
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
+
 msgid "Second"
 msgstr "Sekunda"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 msgid "Secondary"
 msgstr "Sekundarna"
@@ -17114,6 +17363,9 @@ msgstr "Izberite stolpec"
 
 msgid "Select a dashboard"
 msgstr "Izberite nadzorno ploščo"
+
+msgid "Select a data connection"
+msgstr ""
 
 msgid "Select a database"
 msgstr "Izberite podatkovno bazo"
@@ -17295,6 +17547,9 @@ msgstr "Izberi urednike"
 
 msgid "Select file"
 msgstr "Izberite datoteko"
+
+msgid "Select files"
+msgstr ""
 
 msgid "Select filter"
 msgstr "Izbirni filter"
@@ -17636,11 +17891,17 @@ msgstr[3] ""
 "Semantični vir uporablja %(count)s odvisnih sredstev in ga ni mogoče "
 "izbrisati."
 
+msgid "Semantic view"
+msgstr ""
+
 msgid "Semantic view could not be created."
 msgstr "Semantičnega pogleda ni bilo mogoče ustvariti."
 
 msgid "Semantic view could not be deleted."
 msgstr "Semantičnega pogleda ni bilo mogoče izbrisati."
+
+msgid "Semantic view could not be restored."
+msgstr ""
 
 msgid "Semantic view could not be updated."
 msgstr "Semantičnega pogleda ni bilo mogoče posodobiti."
@@ -17676,6 +17937,9 @@ msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr ""
 "Semantični pogledi ne morejo uveljavljati pravil varnosti na ravni vrstic"
 " za goste."
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18095,6 +18359,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr "Prikaži opis orodja"
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr "Prikaži oznako"
 
@@ -18331,6 +18598,9 @@ msgstr "Potreben je preskok vrstic"
 
 msgid "Skip spaces after delimiter"
 msgstr "Izpusti presledke za ločilnikom"
+
+msgid "Skip to main content"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -19035,6 +19305,11 @@ msgstr "Superset je naletel na napako pri izvajanju ukaza."
 msgid "Superset encountered an unexpected error."
 msgstr "Superset je naletel na nepričakovano napako."
 
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
+
 msgid "Supported databases"
 msgstr "Podprte podatkovne baze"
 
@@ -19533,6 +19808,22 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr "Filter dolžine zahteva številsko vrednost."
 
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "The SQL query mutator removed all executable statements from this query."
@@ -19565,6 +19856,17 @@ msgid ""
 "The Snowflake connection could not be established. Check the account "
 "identifier, connection address, network access, and authentication "
 "settings, then retry the import."
+msgstr ""
+
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
 msgstr ""
 
 msgid "The URL is missing the dataset_id or slice_id parameters."
@@ -19648,6 +19950,15 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 msgid ""
@@ -19996,13 +20307,6 @@ msgid "The draft changed since your revision; reload it."
 msgstr ""
 
 msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
-msgstr ""
-"Trajanje (v sekundah) do razveljavitve predpomnilnika. Nastavite -1, da "
-"onemogočite predpomnjenje."
-
-msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
 "key and its correct passphrase (leave the passphrase empty for an "
 "unencrypted key)."
@@ -20343,6 +20647,22 @@ msgstr ""
 "Število prikazanih vrstic je omejeno na %(rows)d s poizvedbo in spustnim "
 "izbirnikom omejitev."
 
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
+
 msgid "The number of seconds before expiring the cache"
 msgstr "Trajanje (v sekundah) do razveljavitve predpomnilnika"
 
@@ -20515,6 +20835,14 @@ msgstr ""
 "Poizvedbe, povezane s temi rezultati, ni bilo mogoče najti. Ponovno "
 "morate zagnati izvorno poizvedbo."
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 msgid "The query contains one or more malformed template parameters."
 msgstr "Poizvedba vsebuje enega ali več parametrov predlog z napačno obliko."
 
@@ -20550,6 +20878,11 @@ msgstr "Poizvedba ima sintaktično napako."
 msgid "The query returned no data"
 msgstr "Poizvedba ni vrnila podatkov"
 
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
+
 #, python-format
 msgid ""
 "The query was killed after %(sqllab_timeout)s seconds. It might be too "
@@ -20581,11 +20914,6 @@ msgid ""
 msgstr ""
 "Polmer točkovnih elementov v spodaj navedenih enotah. Končna upodobljena "
 "velikost je ta vrednost, pomnožena z lestvico polmera točke."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "Preostalih %s bo premaknjenih v »Nedavno arhivirano«."
 
 msgid "The report has been created"
 msgstr "Poročilo je bilo ustvarjeno"
@@ -21266,6 +21594,9 @@ msgstr ""
 "Pri osveževanju nadzorne plošče je prišlo do težave. Znova bomo poskusili"
 " v %s, kot je načrtovano."
 
+msgid "There was an error connecting to the database"
+msgstr ""
+
 msgid "There was an error creating the group. Please, try again."
 msgstr "Pri ustvarjanju skupine je prišlo do napake. Prosim poskusite znova."
 
@@ -21461,6 +21792,12 @@ msgstr "Pri izvozu izbranih nadzornih plošč je prišlo do težave"
 
 msgid "There was an issue exporting the selected queries"
 msgstr "Pri izvozu izbranih poizvedb je prišlo do težave"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 msgid "There was an issue exporting the selected themes"
 msgstr "Pri izvozu izbranih tem je prišlo do težave"
@@ -22091,6 +22428,9 @@ msgstr ""
 "To polje se uporablja kot unikaten ID za vključitev mere v grafikon. "
 "Uporablja se tudi kot alias v SQL-poizvedbi."
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
@@ -22372,14 +22712,79 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr "Ta sekcija vsebuje validacijske napake"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
-"Ta semantična plast nima odvisnih semantičnih pogledov. Tega ni mogoče "
-"razveljaviti."
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22524,27 +22929,6 @@ msgstr ""
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "To bo prekinilo (ustavilo) nalogo za vse naročnike %s."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] ""
-"S tem boste trajno izbrisali tudi njegov %s semantični pogled. Tega ni "
-"mogoče razveljaviti."
-msgstr[1] ""
-"S tem boste trajno izbrisali tudi njegova %s semantična pogleda. Tega ni "
-"mogoče razveljaviti."
-msgstr[2] ""
-"S tem boste trajno izbrisali tudi njegove %s semantične poglede. Tega ni "
-"mogoče razveljaviti."
-msgstr[3] ""
-"S tem boste trajno izbrisali tudi njegovih %s semantičnih pogledov. Tega "
-"ni mogoče razveljaviti."
 
 msgid ""
 "This will be applied to the whole table. Arrows (↑ and ↓) will be added "
@@ -23034,6 +23418,14 @@ msgstr "Sproži opozorilo v primeru ..."
 
 msgid "Trigger now"
 msgstr "Sproži zdaj"
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
 
 msgid "True"
 msgstr "Da"
@@ -23756,6 +24148,9 @@ msgstr "Uporabi logaritemsko skalo"
 msgid "Use a log scale for the Y-axis"
 msgstr "Uporabi logaritemsko skalo za Y-os"
 
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
 msgid "Use an encrypted connection to the database"
 msgstr "Uporabite šifrirano povezavo s podatkovno bazo"
 
@@ -24203,6 +24598,12 @@ msgstr "Pogled"
 msgid "Views must be a list of objects"
 msgstr "Pogledi morajo biti seznam objektov"
 
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
+
 msgid "Virtual"
 msgstr "Virtualen"
 
@@ -24577,6 +24978,11 @@ msgstr ""
 "Ko je omogočeno, lahko uporabniki prikazujejo rezultate SQL laboratorija "
 "v raziskovalcu."
 
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
 "Če je podana samo primarna metrika, je uporabljena kategorična barvna "
@@ -24850,6 +25256,9 @@ msgstr "Kateri element se poudari na prehodu z miško"
 msgid "Whisker/outlier options"
 msgstr "Možnosti grafikona kvantilov"
 
+msgid "Why are you downloading this data?"
+msgstr ""
+
 msgid "Why do I need to create a database?"
 msgstr "Zakaj moram ustvariti bazo podatkov?"
 
@@ -24995,6 +25404,9 @@ msgstr "Oblika Y-osi"
 
 msgid "Y Axis Label"
 msgstr "Naslov Y-osi"
+
+msgid "Y Axis Log Scale"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25241,6 +25653,9 @@ msgstr ""
 "Zadnjega časovnega filtra ni mogoče izbrisati, ker se uporablja za filtre"
 " časovnega obdobja v nadzorni plošči."
 
+msgid "You cannot delete your own account."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "You do not have access to the data behind this chart (tables: %s)."
@@ -25359,6 +25774,9 @@ msgstr "Nimate dovoljenja za izvoz podatkov"
 
 msgid "You don't have permission to export images"
 msgstr "Nimate dovoljenja za izvoz slik"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 msgid "You don't have permission to modify the value."
 msgstr "Nimate dovoljenja za spreminjanje vrednosti."
@@ -25928,6 +26346,10 @@ msgstr[3] ""
 msgid "cannot be empty"
 msgstr "ne sme biti prazno"
 
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
+
 msgid "canvases"
 msgstr ""
 
@@ -26100,6 +26522,14 @@ msgstr "deckGL"
 msgid "default"
 msgstr "privzeto"
 
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
+
 msgid "descendant"
 msgstr "podrejeni"
 
@@ -26136,6 +26566,9 @@ msgstr ""
 msgid "e.g. 5432"
 msgstr "npr. 5432"
 
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
@@ -26155,6 +26588,9 @@ msgid "e.g. default"
 msgstr "npr. privzeto"
 
 msgid "e.g. embedded_viewer"
+msgstr ""
+
+msgid "e.g. hive or hive/sales"
 msgstr ""
 
 msgid "e.g. hive_metastore"
@@ -26465,6 +26901,10 @@ msgstr "več kot {max} {name}"
 msgid "multi-value type icon"
 msgstr "ikona večvrednostnega tipa"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 msgid "must have a value"
 msgstr "mora imeti vrednost"
 
@@ -26622,6 +27062,9 @@ msgstr "poizvedba"
 msgid "query_context is invalid: %(details)s"
 msgstr ""
 
+msgid "query_context is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "query_context must be a JSON object"
@@ -26699,6 +27142,9 @@ msgstr "sekunde"
 
 msgid "semantic layer"
 msgstr "semantična plast"
+
+msgid "semantic view"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy

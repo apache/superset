@@ -25,6 +25,12 @@ import * as CoreTheme from '@apache-superset/core/theme';
 import { Menu } from './Menu';
 import * as getBootstrapData from 'src/utils/getBootstrapData';
 
+// react-redux 8 exports are not reconfigurable; re-export them as plain
+// properties so individual tests can jest.spyOn them.
+jest.mock('react-redux', () => ({
+  ...jest.requireActual('react-redux'),
+}));
+
 // Capture what `<GenericLink to={...}>` receives so the SPA-route regression
 // tests can assert on the value handed to react-router-dom (which applies its
 // own basename in production via `<Router basename={applicationRoot()}>` in

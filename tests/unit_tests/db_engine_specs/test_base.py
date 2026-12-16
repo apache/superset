@@ -243,7 +243,10 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         # Temporal
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("DATETIME", types.DateTime, None, GenericDataType.TEMPORAL, True),
+        # Time of day only: no date part, so not usable as a time column
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
+        ("TIME WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),
         # Boolean
         ("BOOLEAN", types.Boolean, None, GenericDataType.BOOLEAN, False),
     ],
@@ -2258,12 +2261,12 @@ class _EpochSpec(BaseEngineSpec):
     "pdf,time_grain,expected",
     [
         ("epoch_s", None, "from_unixtime(ts)"),
-        ("epoch_ms", None, "from_unixtime((ts/1000))"),
-        ("epoch_us", None, "from_unixtime(((ts/1000)/1000))"),
+        ("epoch_ms", None, "from_unixtime(((ts)/1000))"),
+        ("epoch_us", None, "from_unixtime(((((ts)/1000))/1000))"),
         (
             "epoch_us",
             "P1D",
-            "DATE_TRUNC('day', from_unixtime(((ts/1000)/1000)))",
+            "DATE_TRUNC('day', from_unixtime(((((ts)/1000))/1000)))",
         ),
         (None, None, "ts"),
     ],
@@ -2281,13 +2284,32 @@ def test_get_timestamp_expr_epoch_formats(
 
 
 @pytest.mark.parametrize(
+    "pdf,expected",
+    [
+        ("epoch_ms", "from_unixtime(((start_ms + offset_ms)/1000))"),
+        ("epoch_us", "from_unixtime(((((start_ms + offset_ms)/1000))/1000))"),
+    ],
+)
+def test_default_epoch_templates_scale_the_whole_expression(
+    pdf: str, expected: str
+) -> None:
+    """
+    The default templates parenthesize ``{col}`` before dividing, so a
+    calculated column such as ``start_ms + offset_ms`` is scaled as a whole
+    rather than only its last term.
+    """
+    template = getattr(_EpochSpec, f"{pdf}_to_dttm")()
+    assert template.format(col="start_ms + offset_ms") == expected
+
+
+@pytest.mark.parametrize(
     "spec,expected",
     [
         # engines relying on the default: their millisecond template is reused
-        (AthenaEngineSpec, "from_unixtime((({col}/1000)/1000))"),
-        (CrateEngineSpec, "({col}/1000)"),
-        (DruidEngineSpec, "MILLIS_TO_TIMESTAMP(({col}/1000))"),
-        (CouchbaseEngineSpec, "MILLIS_TO_STR(({col}/1000))"),
+        (AthenaEngineSpec, "from_unixtime((((({col})/1000))/1000))"),
+        (CrateEngineSpec, "(({col})/1000)"),
+        (DruidEngineSpec, "MILLIS_TO_TIMESTAMP((({col})/1000))"),
+        (CouchbaseEngineSpec, "MILLIS_TO_STR((({col})/1000))"),
         # engines with a native microsecond conversion
         (BigQueryEngineSpec, "TIMESTAMP_MICROS({col})"),
         (SnowflakeEngineSpec, "DATEADD(US, {col}, '1970-01-01')"),
@@ -2877,3 +2899,24 @@ def test_catalog_for_connection_preserves_other_engine_catalogs(
 def test_default_rls_method_is_subquery() -> None:
     """Base engine spec defaults to subquery-based RLS."""
     assert BaseEngineSpec.rls_method == RLSMethod.AS_SUBQUERY
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["", "   ", "-- a comment", "/* a comment */", ";"],
+)
+def test_get_limit_from_sql_no_statements(sql: str) -> None:
+    """
+    SQL with no executable statement (empty editor, whitespace only,
+    comments only, or a bare semicolon) has no limit to extract.
+    Indexing the last parsed statement used to raise ``IndexError``.
+    """
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    assert PostgresEngineSpec.get_limit_from_sql(sql) is None
+
+
+def test_get_limit_from_sql_with_limit() -> None:
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    assert PostgresEngineSpec.get_limit_from_sql("SELECT * FROM foo LIMIT 10") == 10

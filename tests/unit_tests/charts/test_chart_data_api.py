@@ -49,6 +49,7 @@ from superset.jinja_context import ExtraCache
 from superset.models.core import Database
 from superset.superset_typing import AdhocColumn
 from superset.utils import json
+from superset.utils.core import DatasourceType
 from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 if TYPE_CHECKING:
@@ -486,6 +487,10 @@ def test_send_chart_response_excludes_timing_by_default(app: SupersetApp) -> Non
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
             ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
+            ),
         ):
             response = api._send_chart_response(result)
     finally:
@@ -522,6 +527,10 @@ def test_send_chart_response_serialize_timer_excludes_event_log_write(
         patch(
             "superset.charts.data.api.security_manager.is_guest_user",
             return_value=False,
+        ),
+        patch(
+            "superset.charts.data.api.security_manager.can_access",
+            return_value=True,
         ),
         patch("superset.charts.data.api.event_logger", event_logger),
         patch("superset.utils.timing_metrics.emit_timing", side_effect=emit_timing),
@@ -573,6 +582,10 @@ def test_send_chart_response_reports_semantic_cache_status(
             "superset.charts.data.api.security_manager.is_guest_user",
             return_value=False,
         ),
+        patch(
+            "superset.charts.data.api.security_manager.can_access",
+            return_value=True,
+        ),
     ):
         response: Response = ChartDataRestApi()._send_chart_response(result)
 
@@ -592,6 +605,10 @@ def test_send_chart_response_includes_opt_in_timing(app: SupersetApp) -> None:
             patch(
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
+            ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
             ),
         ):
             response = api._send_chart_response(result)
@@ -890,6 +907,10 @@ def test_send_chart_response_pairs_each_timing_with_its_query(
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
             ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
+            ),
         ):
             response = api._send_chart_response(result)
     finally:
@@ -959,6 +980,10 @@ def test_send_chart_response_projects_timing_for_query_preview_error(
             patch(
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
+            ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
             ),
         ):
             response = api._send_chart_response(result)
@@ -1052,6 +1077,10 @@ def test_run_async_projects_opt_in_timing_for_a_cached_result(
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
             ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
+            ),
         ):
             response = api._run_async({"force": False}, command)
     finally:
@@ -1093,6 +1122,10 @@ def test_send_chart_response_projects_timing_after_client_processing(
             patch(
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
+            ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
             ),
         ):
             response = api._send_chart_response(result, form_data={"viz_type": "table"})
@@ -1777,6 +1810,67 @@ def test_get_data_response_executes_multi_query_export(
     mock_stream.assert_not_called()
 
 
+def test_get_data_response_executes_semantic_view_above_streaming_threshold(
+    app: SupersetApp,
+) -> None:
+    """
+    Semantic views execute via a semantic layer provider rather than SQLAlchemy
+    and cannot compile standalone SQL via ``get_query_str()``. Keep CSV exports
+    on the non-streaming path even when ``expected_rows`` exceeds the threshold.
+    """
+    command = _csv_export_command()
+    command.query_context.datasource.type = DatasourceType.SEMANTIC_VIEW
+    api = ChartDataRestApi()
+    sent = MagicMock()
+
+    with (
+        app.test_request_context("/api/v1/chart/data"),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+        patch.object(api, "_has_export_permission", return_value=True),
+        patch.object(api, "_create_streaming_csv_response") as mock_stream,
+        patch.object(api, "_send_chart_response", return_value=sent),
+    ):
+        response = api._get_data_response(command, expected_rows=380273)
+
+    assert response is sent
+    command.execute.assert_called_once()
+    mock_stream.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "datasource_type,expected",
+    [
+        (DatasourceType.TABLE, True),
+        (DatasourceType.SEMANTIC_VIEW, False),
+    ],
+)
+def test_should_use_streaming_excludes_semantic_view(
+    app: SupersetApp,
+    datasource_type: DatasourceType,
+    expected: bool,
+) -> None:
+    query_context = MagicMock()
+    query_context.result_format = ChartDataResultFormat.CSV
+    query_context.datasource.type = datasource_type
+    query_context.form_data = {"row_limit": 100000}
+    result = {
+        "query_context": query_context,
+        "queries": [{"data": [{"rowcount": 150000}]}],
+    }
+
+    api = ChartDataRestApi()
+    with (
+        app.app_context(),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+    ):
+        assert (
+            api._should_use_streaming(
+                result, form_data={"viz_type": "table", "row_limit": 100000}
+            )
+            is expected
+        )
+
+
 @pytest.mark.parametrize(
     "exc,status_code",
     [
@@ -2073,3 +2167,51 @@ def test_get_data_response_reraises_unmarked_dbapi_error(app: SupersetApp) -> No
     with app.test_request_context("/api/v1/chart/data"):
         with pytest.raises(ProgrammingError):
             api._get_data_response(command)
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_data_logs_async_read_back_marker(
+    client: Any, full_api_access: None, marked: bool
+) -> None:
+    """
+    The async read-back sends ``async_read_back=true`` as a query arg. The real
+    POST /api/v1/chart/data route (event-log decorator included) answers it like
+    any other request and records the marker on the ``ChartDataRestApi.data``
+    row, in both the JSON record and the curated payload. An unmarked request
+    logs no marker. The query context the view builds is the same either way,
+    so the marker cannot change the query, its cache key or the response.
+    """
+    from superset.extensions import event_logger
+
+    body = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [],
+        "result_format": "json",
+        "result_type": "full",
+    }
+    url = "/api/v1/chart/data" + ("?async_read_back=true" if marked else "")
+    with (
+        patch("superset.daos.datasource.DatasourceDAO.get_datasource"),
+        patch("superset.charts.data.api.ChartDataCommand") as command,
+        patch.object(
+            ChartDataRestApi,
+            "_get_data_response",
+            return_value=Response("{}", status=200, mimetype="application/json"),
+        ),
+        patch.object(event_logger, "log") as log,
+    ):
+        response = client.post(url, json=body)
+
+    assert response.status_code == 200
+    query_context = command.call_args.args[0]
+    assert query_context.queries == []
+    assert query_context.force is False
+
+    log_kwargs = log.call_args.kwargs
+    assert log.call_args.args[1] == "ChartDataRestApi.data"
+    if marked:
+        assert log_kwargs["records"][0]["async_read_back"] == "true"
+        assert log_kwargs["curated_payload"]["async_read_back"] == "true"
+    else:
+        assert "async_read_back" not in log_kwargs["records"][0]
+        assert "async_read_back" not in log_kwargs["curated_payload"]

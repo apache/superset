@@ -191,6 +191,32 @@ def handle_ssh_tunnel_error(ex: sshtunnel.BaseSSHTunnelForwarderError) -> FlaskR
     )
 
 
+def handle_metadata_db_error(
+    f: Callable[..., FlaskResponse],
+) -> Callable[..., FlaskResponse]:
+    """
+    Answer a Superset metadata-database schema error with a generic 500.
+
+    A missing table or column in the metadata database is a server-side fault the
+    caller cannot fix, so it stays a 500. The driver error embeds the SQL
+    statement and its parameters, so only a generic message is returned. The
+    session is rolled back so later work in the request (for example event
+    logging) does not run inside an aborted transaction.
+    """
+
+    def wraps(self: Any, *args: Any, **kwargs: Any) -> FlaskResponse:
+        try:
+            return f(self, *args, **kwargs)
+        except (exc.ProgrammingError, exc.InternalError):
+            from superset import db
+
+            logger.warning("Metadata database schema error", exc_info=True)
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            return self.response_500(message="Fatal error")
+
+    return functools.update_wrapper(wraps, f)
+
+
 def handle_api_exception(  # noqa: C901
     f: Callable[..., FlaskResponse],
 ) -> Callable[..., FlaskResponse]:

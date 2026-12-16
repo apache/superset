@@ -55,8 +55,8 @@ const FilterControl = ({
   overflow = false,
   clearAllTrigger,
   onClearAllComplete,
-  cascadeClearTrigger,
-  onCascadeClearComplete,
+  cascadeReinitTrigger,
+  onCascadeReinitComplete,
 }: FilterControlProps) => {
   const portalNode = useMemo(() => createHtmlPortalNode(), []);
   const [isFilterActive, setIsFilterActive] = useState(false);
@@ -160,8 +160,8 @@ const FilterControl = ({
           validateStatus={validateStatus}
           clearAllTrigger={clearAllTrigger}
           onClearAllComplete={onClearAllComplete}
-          cascadeClearTrigger={cascadeClearTrigger}
-          onCascadeClearComplete={onCascadeClearComplete}
+          cascadeReinitTrigger={cascadeReinitTrigger}
+          onCascadeReinitComplete={onCascadeReinitComplete}
         />
       </InPortal>
       <FilterControlContainer

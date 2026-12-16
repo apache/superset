@@ -210,6 +210,13 @@ function ExecutionLog({
             <span>
               <Link to={path}>{t('Back to all')}</Link>
             </span>
+            {!isReportEnabled && (
+              <span>
+                <Link to={`/alert/${alertId}/log/history/`}>
+                  {t('Alert History Chart')}
+                </Link>
+              </span>
+            )}
           </StyledHeader>
         }
       />
