@@ -162,9 +162,8 @@ def test_validate_success(mock_db, mock_query):
     mock_query_result.one_or_none.return_value = mock_query
 
     command = StreamingSqlResultExportCommand("test_client_123")
-    command.validate()
-
-    assert command._query == mock_query
+    assert command.validate() is mock_query
+    assert command._query is None
     mock_query.raise_for_results_access.assert_called_once()
 
 
