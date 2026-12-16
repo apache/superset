@@ -18,6 +18,8 @@
  */
 import type { DataMaskStateWithId } from '@superset-ui/core';
 import type { PartitionFilterMapping } from '@superset-ui/chart-controls';
+import { CHART_TYPE } from 'src/dashboard/util/componentTypes';
+import { selectChartCrossFilters } from '../nativeFilters/selectors';
 import { indicatorNarrowsPartition } from './partitionMirroring';
 
 const MAPPING: PartitionFilterMapping = {
@@ -156,4 +158,112 @@ test('a cross-filter is read off the chart that emitted it', () => {
       MAPPING,
     ),
   ).toBe(true);
+});
+
+test('a cross-filter as the dashboard selector builds it is read off its emitter', () => {
+  // The selector's path is a layout path, from ROOT_ID; the data mask is
+  // keyed by the emitting chart, which only `emitterId` names.
+  const dataMask = {
+    7: {
+      id: 7,
+      extraFormData: {
+        filters: [
+          { col: 'end_of_call', op: 'IN' as const, val: ['2026-02-08'] },
+        ],
+      },
+      filterState: { value: ['2026-02-08'], label: '2026-02-08' },
+    },
+  } as unknown as DataMaskStateWithId;
+  const [indicator] = selectChartCrossFilters(
+    dataMask,
+    73,
+    [
+      {
+        id: 'CHART-7',
+        type: CHART_TYPE,
+        children: [],
+        parents: ['ROOT_ID', 'GRID_ID'],
+        meta: { chartId: 7, sliceName: 'Calls', height: 10, width: 10 },
+      },
+    ],
+    { 7: { id: 7, crossFilters: { scope: 'global', chartsInScope: [73] } } },
+    new Set(['end_of_call']),
+    new Set(),
+  );
+
+  expect(indicator.path?.[0]).toBe('ROOT_ID');
+  expect(
+    indicatorNarrowsPartition(indicator, dataMask, CHART_FORM_DATA, MAPPING),
+  ).toBe(true);
+});
+
+test("a time range narrows the partition through any of the chart's time filters", () => {
+  // The dashboard's range replaces every time-range filter's, so the mapped
+  // column need not be the first.
+  const twoTimes = {
+    ...CHART_FORM_DATA,
+    adhoc_filters: [
+      { ...CHART_FORM_DATA.adhoc_filters[0], subject: 'start_of_call' },
+      CHART_FORM_DATA.adhoc_filters[0],
+    ],
+  };
+
+  expect(
+    indicatorNarrowsPartition(
+      { name: 'Call time', path: ['time'] },
+      DATA_MASK,
+      twoTimes,
+      MAPPING,
+    ),
+  ).toBe(true);
+});
+
+test('a dashboard time column moves the range onto the column it names', () => {
+  const dataMask = {
+    time: {
+      id: 'time',
+      extraFormData: {
+        time_range: '2026-01-01 : 2026-01-15',
+        granularity_sqla: 'start_of_call',
+      },
+      filterState: {},
+    },
+  } as unknown as DataMaskStateWithId;
+
+  expect(
+    indicatorNarrowsPartition(
+      { name: 'Call time', path: ['time'] },
+      dataMask,
+      CHART_FORM_DATA,
+      MAPPING,
+    ),
+  ).toBe(false);
+});
+
+test('a grained equality from a time series narrows nothing', () => {
+  const dataMask = {
+    7: {
+      id: 7,
+      extraFormData: {
+        filters: [
+          {
+            col: 'end_of_call',
+            op: '==' as const,
+            val: '2026-02-01',
+            grain: 'P1D',
+          },
+        ],
+      },
+      filterState: {},
+    },
+  } as unknown as DataMaskStateWithId;
+
+  expect(
+    indicatorNarrowsPartition(
+      { name: 'Chart 7', emitterId: 7 },
+      dataMask,
+      CHART_FORM_DATA,
+      MAPPING,
+    ),
+  ).toBe(false);
 });

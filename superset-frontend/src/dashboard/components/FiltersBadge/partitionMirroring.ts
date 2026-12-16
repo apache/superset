@@ -32,31 +32,41 @@ import type {
 } from '../nativeFilters/selectors';
 
 /**
- * The column a dashboard time range applies to on this chart.
+ * The columns a dashboard time range applies to on this chart.
  *
- * A time range filter replaces the chart's own time range, so it lands on the
- * column the chart's time range is on; a chart with none is filtered on its
- * time column, or failing that the dataset's default datetime column.
+ * The rule `merge_extra_form_data` applies server-side: a time range replaces
+ * the range of *every* time-range filter on the chart -- on the column the
+ * dashboard's time column filter names, when there is one -- and a chart with
+ * none is filtered on that column, its own time column, or failing those the
+ * dataset's default datetime column. The one exception: a chart with a legacy
+ * time column keeps its filters' own ranges, and the dashboard's applies to
+ * that column alone.
  */
-function timeRangeColumn(
+function timeRangeColumns(
+  extraFormData: ExtraFormData,
   formData: Partial<QueryFormData> | undefined,
   defaultDatetimeColumn: string | null | undefined,
-): string | undefined {
-  const temporalFilter = formData?.adhoc_filters?.find(
-    filter =>
-      filter.expressionType === 'SIMPLE' &&
-      filter.operator === 'TEMPORAL_RANGE',
-  );
-  const subject =
-    temporalFilter && 'subject' in temporalFilter
-      ? temporalFilter.subject
-      : undefined;
-  return (
-    (typeof subject === 'string' ? subject : undefined) ??
+): (string | undefined)[] {
+  const override = extraFormData.granularity_sqla;
+  const fallback =
+    override ??
     formData?.granularity_sqla ??
     defaultDatetimeColumn ??
-    undefined
-  );
+    undefined;
+  if (formData?.granularity_sqla) {
+    return [fallback];
+  }
+  const subjects = (formData?.adhoc_filters ?? [])
+    .filter(
+      filter =>
+        filter.expressionType === 'SIMPLE' &&
+        filter.operator === 'TEMPORAL_RANGE',
+    )
+    .map(filter => {
+      const subject = 'subject' in filter ? filter.subject : undefined;
+      return override ?? (typeof subject === 'string' ? subject : undefined);
+    });
+  return subjects.length ? subjects : [fallback];
 }
 
 /** The filters a dashboard filter hands this chart, as Explore would read them. */
@@ -70,14 +80,22 @@ function candidateFilters(
       subject: typeof filter.col === 'string' ? filter.col : undefined,
       operator: filter.op,
       comparator: 'val' in filter ? filter.val : undefined,
+      // A grained `==` mirrors nothing (see `isMirroredFilter`), so the grain
+      // a cross-filter from a time series carries has to come along.
+      grain: filter.grain,
     }),
   );
-  if (extraFormData.time_range) {
-    filters.push({
-      subject: timeRangeColumn(formData, defaultDatetimeColumn),
-      operator: 'TEMPORAL_RANGE',
-      comparator: extraFormData.time_range,
-    });
+  const timeRange = extraFormData.time_range;
+  if (timeRange) {
+    filters.push(
+      ...timeRangeColumns(extraFormData, formData, defaultDatetimeColumn).map(
+        subject => ({
+          subject,
+          operator: 'TEMPORAL_RANGE',
+          comparator: timeRange,
+        }),
+      ),
+    );
   }
   return filters;
 }
@@ -100,6 +118,8 @@ export function indicatorNarrowsPartition(
   if (!mapping) {
     return false;
   }
+  // A cross-filter is held under the chart that emitted it; a native filter
+  // under its own id, the first and only entry of its path.
   const id =
     'emitterId' in indicator ? indicator.emitterId : indicator.path?.[0];
   const extraFormData =
