@@ -53,9 +53,10 @@ class UpdateRLSRuleCommand(BaseCommand):
             updated_model = RLSDAO.update(self._model, self._properties)
             db.session.flush()
         except IntegrityError as ex:
-            # The preflight uniqueness check in ``validate`` isn't atomic with
-            # this update, so fall back to the database's unique constraint
-            # and translate it into the same descriptive validation error.
+            # Name uniqueness is enforced by the database's unique constraint.
+            # The violation surfaces at flush, after ``validate`` has run the
+            # datasource access checks, so an unauthorized caller can't use
+            # this error to learn whether a rule name is taken.
             raise ValidationError(
                 {"name": [_("A rule with this name already exists.")]}
             ) from ex
@@ -85,12 +86,6 @@ class UpdateRLSRuleCommand(BaseCommand):
                 raise DatasourceNotFoundValidationError()
             raise_for_datasource_access(tables)
             self._properties["tables"] = tables
-
-        name = self._properties.get("name")
-        if name and not RLSDAO.validate_uniqueness(name, self._model.id):
-            raise ValidationError(
-                {"name": [_("A rule with this name already exists.")]}
-            )
 
         # Only resolve and overwrite the relationships that are actually present
         # in the request body. A partial update (e.g. changing only the name)

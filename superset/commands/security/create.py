@@ -49,9 +49,10 @@ class CreateRLSRuleCommand(BaseCommand):
             new_model = RLSDAO.create(attributes=self._properties)
             db.session.flush()
         except IntegrityError as ex:
-            # The preflight uniqueness check in ``validate`` isn't atomic with
-            # this insert, so fall back to the database's unique constraint
-            # and translate it into the same descriptive validation error.
+            # Name uniqueness is enforced by the database's unique constraint.
+            # The violation surfaces at flush, after ``validate`` has run the
+            # datasource access checks, so an unauthorized caller can't use
+            # this error to learn whether a rule name is taken.
             raise ValidationError(
                 {"name": [_("A rule with this name already exists.")]}
             ) from ex
@@ -70,12 +71,6 @@ class CreateRLSRuleCommand(BaseCommand):
             raise DatasourceNotFoundValidationError()
         raise_for_datasource_access(tables)
         self._properties["tables"] = tables
-
-        name = self._properties.get("name")
-        if name and not RLSDAO.validate_uniqueness(name):
-            raise ValidationError(
-                {"name": [_("A rule with this name already exists.")]}
-            )
 
         if (
             self._properties.get("filter_type")

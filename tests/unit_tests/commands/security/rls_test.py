@@ -133,6 +133,9 @@ def test_create_regular_rls_rule_requires_subjects() -> None:
 
 
 def test_create_rls_rule_rejects_duplicate_name() -> None:
+    """The database's unique constraint violation at flush is translated into
+    the descriptive validation error.
+    """
     tables = _mock_tables(1)
 
     with (
@@ -141,17 +144,40 @@ def test_create_rls_rule_rejects_duplicate_name() -> None:
             "superset.commands.security.utils.security_manager.can_access_datasource",
             return_value=True,
         ),
+        patch("superset.commands.security.create.RLSDAO.create"),
         patch(
-            "superset.commands.security.create.RLSDAO.validate_uniqueness",
-            return_value=False,
-        ) as validate_uniqueness,
+            "superset.commands.security.create.db.session.flush",
+            side_effect=IntegrityError("stmt", {}, Exception("duplicate name")),
+        ),
     ):
         command = CreateRLSRuleCommand({"name": "dup", "tables": [1], "subjects": []})
         with pytest.raises(ValidationError) as exc:
-            command.validate()
+            command.run.__wrapped__(command)
 
-    validate_uniqueness.assert_called_once_with("dup")
-    assert "name" in exc.value.messages
+    assert exc.value.messages == {"name": ["A rule with this name already exists."]}
+
+
+def test_create_rls_rule_access_checked_before_write() -> None:
+    """A caller without datasource access is rejected before the write, so the
+    duplicate-name error can't reveal whether a rule name is taken.
+    """
+    tables = _mock_tables(1)
+
+    with (
+        _patch_query("superset.commands.security.create", tables),
+        patch(
+            "superset.commands.security.utils.security_manager.can_access_datasource",
+            return_value=False,
+        ),
+        patch("superset.commands.security.create.RLSDAO.create") as create,
+        patch("superset.commands.security.create.db.session.flush") as flush,
+    ):
+        command = CreateRLSRuleCommand({"name": "dup", "tables": [1], "subjects": []})
+        with pytest.raises(RLSDatasourceForbiddenError):
+            command.run.__wrapped__(command)
+
+    create.assert_not_called()
+    flush.assert_not_called()
 
 
 def test_create_rls_rule_allows_unique_name() -> None:
@@ -159,10 +185,6 @@ def test_create_rls_rule_allows_unique_name() -> None:
 
     with (
         _patch_query("superset.commands.security.create", tables),
-        patch(
-            "superset.commands.security.create.RLSDAO.validate_uniqueness",
-            return_value=True,
-        ),
         patch(
             "superset.commands.security.utils.security_manager.can_access_datasource",
             return_value=True,
@@ -174,50 +196,13 @@ def test_create_rls_rule_allows_unique_name() -> None:
         command.validate()
 
 
-def test_create_rls_rule_translates_concurrent_duplicate_name() -> None:
-    """A unique-constraint violation surfaced at flush time (e.g. from a
-    concurrent request that slipped past the preflight check) must be
-    translated into the same descriptive validation error, not left as an
-    opaque database error.
-    """
-    command = CreateRLSRuleCommand({"name": "dup", "tables": [1], "subjects": []})
-
-    with (
-        patch.object(command, "validate"),
-        patch("superset.commands.security.create.RLSDAO.create"),
-        patch(
-            "superset.commands.security.create.db.session.flush",
-            side_effect=IntegrityError("stmt", {}, Exception("duplicate name")),
-        ),
-    ):
-        with pytest.raises(ValidationError) as exc:
-            command.run.__wrapped__(command)
-
-    assert "name" in exc.value.messages
-
-
-def test_update_rls_rule_translates_concurrent_duplicate_name() -> None:
-    """Same as the create-command race, but for the update path."""
-    command = UpdateRLSRuleCommand(1, {"name": "dup"})
-    command._model = MagicMock()
-
-    with (
-        patch.object(command, "validate"),
-        patch("superset.commands.security.update.RLSDAO.update"),
-        patch(
-            "superset.commands.security.update.db.session.flush",
-            side_effect=IntegrityError("stmt", {}, Exception("duplicate name")),
-        ),
-    ):
-        with pytest.raises(ValidationError) as exc:
-            command.run.__wrapped__(command)
-
-    assert "name" in exc.value.messages
-
-
 def test_update_rls_rule_rejects_duplicate_name() -> None:
+    """Renaming a rule to a taken name is rejected through the database's
+    unique constraint at flush, with the descriptive validation error.
+    """
     rule = MagicMock()
     rule.id = 1
+    rule.tables = _mock_tables(1)
 
     with (
         patch(
@@ -225,17 +210,48 @@ def test_update_rls_rule_rejects_duplicate_name() -> None:
             return_value=rule,
         ),
         patch(
-            "superset.commands.security.update.RLSDAO.validate_uniqueness",
-            return_value=False,
-        ) as validate_uniqueness,
+            "superset.commands.security.utils.security_manager.can_access_datasource",
+            return_value=True,
+        ),
+        patch("superset.commands.security.update.RLSDAO.update"),
+        patch(
+            "superset.commands.security.update.db.session.flush",
+            side_effect=IntegrityError("stmt", {}, Exception("duplicate name")),
+        ),
     ):
         command = UpdateRLSRuleCommand(1, {"name": "dup"})
         with pytest.raises(ValidationError) as exc:
-            command.validate()
+            command.run.__wrapped__(command)
 
-    # The rule being updated is excluded from the uniqueness check.
-    validate_uniqueness.assert_called_once_with("dup", 1)
-    assert "name" in exc.value.messages
+    assert exc.value.messages == {"name": ["A rule with this name already exists."]}
+
+
+def test_update_rls_rule_access_checked_before_write() -> None:
+    """A caller without access to the rule's tables is rejected before the
+    write, so the duplicate-name error can't reveal whether a name is taken.
+    """
+    rule = MagicMock()
+    rule.id = 1
+    rule.tables = _mock_tables(1)
+
+    with (
+        patch(
+            "superset.commands.security.update.RLSDAO.find_by_id",
+            return_value=rule,
+        ),
+        patch(
+            "superset.commands.security.utils.security_manager.can_access_datasource",
+            return_value=False,
+        ),
+        patch("superset.commands.security.update.RLSDAO.update") as update,
+        patch("superset.commands.security.update.db.session.flush") as flush,
+    ):
+        command = UpdateRLSRuleCommand(1, {"name": "dup"})
+        with pytest.raises(RLSDatasourceForbiddenError):
+            command.run.__wrapped__(command)
+
+    update.assert_not_called()
+    flush.assert_not_called()
 
 
 def test_update_rls_rule_allows_unchanged_name() -> None:
@@ -250,10 +266,6 @@ def test_update_rls_rule_allows_unchanged_name() -> None:
             return_value=rule,
         ),
         patch(
-            "superset.commands.security.update.RLSDAO.validate_uniqueness",
-            return_value=True,
-        ) as validate_uniqueness,
-        patch(
             "superset.commands.security.utils.security_manager.can_access_datasource",
             return_value=True,
         ),
@@ -261,7 +273,7 @@ def test_update_rls_rule_allows_unchanged_name() -> None:
         command = UpdateRLSRuleCommand(1, {"name": "same"})
         command.validate()
 
-    validate_uniqueness.assert_called_once_with("same", 1)
+    assert command._properties == {"name": "same"}
 
 
 def test_update_rls_rule_forbidden_when_no_datasource_access() -> None:
@@ -339,10 +351,6 @@ def test_update_rls_rule_partial_update_preserves_tables_and_subjects() -> None:
         patch(
             "superset.commands.security.update.populate_subject_list",
         ) as populate_subject_list,
-        patch(
-            "superset.commands.security.update.RLSDAO.validate_uniqueness",
-            return_value=True,
-        ),
         patch("superset.commands.security.update.db.session.query") as query,
         patch(
             "superset.commands.security.utils.security_manager.can_access_datasource",
@@ -401,10 +409,6 @@ def test_update_rls_rule_partial_update_enforces_access_on_existing_tables() -> 
         patch(
             "superset.commands.security.update.RLSDAO.find_by_id",
             return_value=rule,
-        ),
-        patch(
-            "superset.commands.security.update.RLSDAO.validate_uniqueness",
-            return_value=True,
         ),
         patch("superset.commands.security.update.db.session.query") as query,
         patch(
