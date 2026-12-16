@@ -164,37 +164,38 @@ class TestBigQueryDbEngineSpec(SupersetTestCase):
         }
 
     @mock.patch("superset.db_engine_specs.bigquery.BigQueryEngineSpec.get_engine")
-    @mock.patch("superset.db_engine_specs.bigquery.pandas_gbq")
-    @mock.patch("superset.db_engine_specs.bigquery.service_account")
-    def test_df_to_sql(self, mock_service_account, mock_pandas_gbq, mock_get_engine):
+    def test_df_to_sql(self, mock_get_engine):
         """
         DB Eng Specs (bigquery): Test DataFrame to SQL contract
         """
-        mock_service_account.Credentials.from_service_account_info = mock.MagicMock(
-            return_value="account_info"
-        )
+        from google.cloud import bigquery
 
-        mock_get_engine.return_value.__enter__.return_value.url.host = "google-host"
-        mock_get_engine.return_value.__enter__.return_value.dialect.credentials_info = (
-            "secrets"
-        )
-
-        df = DataFrame()
+        client = mock.Mock(spec=bigquery.Client)
+        client.project = "billing-project"
+        client.get_table.return_value.schema = [
+            bigquery.SchemaField("value", "INTEGER")
+        ]
+        engine = mock_get_engine.return_value.__enter__.return_value
+        engine.url.host = "google-host"
+        engine.raw_connection.return_value.dbapi_connection._client = client
+        df = DataFrame({"value": [1]})
         database = mock.MagicMock()
         BigQueryEngineSpec.df_to_sql(
             database=database,
             table=Table(table="name", schema="schema"),
             df=df,
-            to_sql_kwargs={"if_exists": "extra_key"},
+            to_sql_kwargs={"if_exists": "append"},
         )
 
-        mock_pandas_gbq.to_gbq.assert_called_with(
+        load = client.load_table_from_dataframe
+        load.assert_called_once_with(
             df,
-            project_id="google-host",
-            destination_table="schema.name",
-            credentials="account_info",
-            if_exists="extra_key",
+            "google-host.schema.name",
+            project="billing-project",
+            job_config=mock.ANY,
         )
+        assert load.call_args.kwargs["job_config"].write_disposition == "WRITE_APPEND"
+        load.return_value.result.assert_called_once_with()
 
     def test_extract_errors(self):
         msg = "403 POST https://bigquery.googleapis.com/bigquery/v2/projects/test-keel-310804/jobs?prettyPrint=false: Access Denied: Project profound-keel-310804: User does not have bigquery.jobs.create permission in project profound-keel-310804"  # noqa: E501

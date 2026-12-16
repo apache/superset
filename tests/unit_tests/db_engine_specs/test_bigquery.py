@@ -516,8 +516,10 @@ def test_get_client_resolves_uri_project_with_application_default_credentials(
     client.assert_called_once_with(credentials=credentials, project=expected_project)
 
 
+@pytest.mark.parametrize("catalog", [None, "other_project"])
 def test_get_time_partition_column_uses_catalog_in_table_reference(
     mocker: MockerFixture,
+    catalog: str | None,
 ) -> None:
     """
     Test that partition metadata lookup preserves the BigQuery project.
@@ -529,15 +531,19 @@ def test_get_time_partition_column_uses_catalog_in_table_reference(
     get_engine = mocker.patch.object(BigQueryEngineSpec, "get_engine")
     get_engine.return_value.__enter__.return_value = engine
     client = mocker.patch.object(BigQueryEngineSpec, "_get_client").return_value
+    engine.url = make_url("bigquery://data-project")
+    client.project = "billing-project"
     client.get_table.return_value.time_partitioning.field = "ds"
 
     result = BigQueryEngineSpec.get_time_partition_column(
         database,
-        Table("my_table", "my_dataset", "other_project"),
+        Table("sales café", "my_dataset", catalog),
     )
 
     assert result == "ds"
-    client.get_table.assert_called_once_with("other_project.my_dataset.my_table")
+    client.get_table.assert_called_once_with(
+        f"{catalog or 'data-project'}.my_dataset.sales café"
+    )
 
 
 def test_get_extra_table_metadata_table_not_found(mocker: MockerFixture) -> None:
@@ -2186,6 +2192,7 @@ def test_df_to_sql_uses_oauth2_token(
     """
     Uploads to a per-user OAuth2 connection run as the user, not as ADC.
     """
+    from google.api_core.exceptions import NotFound
     from google.cloud import bigquery
 
     from superset.db_engine_specs.bigquery import BigQueryEngineSpec
@@ -2201,6 +2208,7 @@ def test_df_to_sql_uses_oauth2_token(
     )
     user_client = mock.MagicMock(spec=bigquery.Client)
     user_client.project = "billing-project"
+    user_client.get_table.side_effect = NotFound("new table")
 
     engine = mock.MagicMock()
     engine.url = make_url("bigquery://my-project?user_supplied_client=true")
@@ -2250,38 +2258,91 @@ def test_new_table_upload_does_not_share_oauth2_credentials(
     user_client.project = "billing-project"
     user_client._credentials = mock.sentinel.user_credentials
     user_client.get_table.side_effect = NotFound("new table")
+    user_client.get_dataset.side_effect = NotFound("missing dataset")
     engine = mock.MagicMock()
     engine.url = make_url("bigquery://data-project?user_supplied_client=true")
     engine.raw_connection.return_value.dbapi_connection._client = user_client
     mocker.patch.object(
         BigQueryEngineSpec, "get_engine"
     ).return_value.__enter__.return_value = engine
-    get_credentials = mocker.patch(
-        "pandas_gbq.auth.get_credentials",
-        return_value=(mock.sentinel.adc, "default-project"),
-    )
-    adc_client = mocker.patch("pandas_gbq.gbq_connector._get_client").return_value
-    adc_client.get_table.return_value.schema = []
-
     table = Table("new_table", "dataset")
     df = pd.DataFrame({"value": [1]})
     BigQueryEngineSpec.df_to_sql(mock.Mock(), table, df.head(0) if empty else df, {})
     assert pandas_gbq.context.credentials is None
     assert pandas_gbq.context.project is None
+    user_client.create_dataset.assert_not_called()
+    created = user_client.create_table.call_args.args[0]
+    assert str(created.reference) == "data-project.dataset.new_table"
+    assert created.schema[0].name == "value"
+    assert user_client.create_table.call_args.kwargs["exists_ok"] is False
     if empty:
-        created = user_client.create_table.call_args.args[0]
-        assert str(created.reference) == "data-project.dataset.new_table"
-        assert created.schema[0].name == "value"
         user_client.load_table_from_dataframe.assert_not_called()
     else:
         user_client.load_table_from_dataframe.assert_called_once()
 
     engine.url = make_url("bigquery://default-project")
     engine.dialect.credentials_info = None
+    adc_client = mock.MagicMock(spec=bigquery.Client)
+    engine.raw_connection.return_value.dbapi_connection._client = adc_client
+    adc_client.project = "default-project"
+    adc_client.get_table.side_effect = NotFound("new table")
     BigQueryEngineSpec.df_to_sql(mock.Mock(), table, df, {})
-    get_credentials.assert_called_once()
-    assert pandas_gbq.context.credentials is mock.sentinel.adc
+    assert pandas_gbq.context.credentials is None
+    assert pandas_gbq.context.project is None
+    adc_client.create_table.assert_called_once()
     adc_client.load_table_from_dataframe.assert_called_once()
+
+
+@pytest.mark.parametrize("empty", [False, True])
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_upload_fail_rejects_existing_empty_table(
+    empty: bool, concurrent: bool
+) -> None:
+    """Even an empty table created between lookup and creation must block fail."""
+    from google.api_core.exceptions import Conflict, NotFound
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock(spec=bigquery.Client)
+    if concurrent:
+        client.get_table.side_effect = NotFound("not yet created")
+        client.create_table.side_effect = Conflict("already exists")
+    else:
+        client.get_table.return_value.num_rows = 0
+    df = pd.DataFrame({"value": [] if empty else [1]})
+    with pytest.raises(ValueError, match="already exists"):
+        BigQueryEngineSpec._upload_with_client(
+            client, "project.dataset.tbl", df, "fail"
+        )
+    client.load_table_from_dataframe.assert_not_called()
+    client.delete_table.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["append", "replace"])
+def test_upload_empty_frame_to_existing_table(mode: str) -> None:
+    """Replacing a populated table loads zero rows, while append leaves it alone."""
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock(spec=bigquery.Client)
+    client.project = "billing-project"
+    client.get_table.return_value.num_rows = 3
+    df = pd.DataFrame({"value": pd.Series(dtype="int64")})
+    destination = "project.dataset.tbl"
+    BigQueryEngineSpec._upload_with_client(client, destination, df, mode)
+    client.create_table.assert_not_called()
+    client.delete_table.assert_not_called()
+    load = client.load_table_from_dataframe
+    if mode == "append":
+        load.assert_not_called()
+    else:
+        load.assert_called_once_with(
+            df, destination, project="billing-project", job_config=mock.ANY
+        )
+        assert load.call_args.kwargs["job_config"].write_disposition == "WRITE_TRUNCATE"
+        load.return_value.result.assert_called_once_with()
 
 
 def test_local_oauth2_client_defaults(mocker: MockerFixture) -> None:
@@ -2466,7 +2527,13 @@ def test_oauth2_client_preserves_query_configuration(mocker: MockerFixture) -> N
         extra=json.dumps(
             {
                 "use_bigquery_oauth2": True,
-                "engine_params": {"billing_project_id": "billing-project"},
+                "engine_params": {
+                    "billing_project_id": "billing-project",
+                    "client_options": {
+                        "api_endpoint": "https://example.invalid",
+                        "quota_project_id": "quota-project",
+                    },
+                },
             }
         ),
     )
@@ -2494,7 +2561,10 @@ def test_oauth2_client_preserves_query_configuration(mocker: MockerFixture) -> N
     tokens.assert_called_with({"id": "client"}, 42, 7, BigQueryEngineSpec)
     assert client.project == "billing-project"
     assert client.location == "EU"
+    assert client._connection.API_BASE_URL == "https://example.invalid"
+    assert client._credentials.quota_project_id == "quota-project"
     config = client.default_query_job_config
+    assert config is not None
     assert config.maximum_bytes_billed == 1234
     assert config.use_query_cache is False
     assert str(config.default_dataset) == "data-project.dataset"
@@ -2521,34 +2591,57 @@ def test_oauth2_client_preserves_iam_errors(mocker: MockerFixture, method: str) 
     assert exc_info.value is error
 
 
-@pytest.mark.parametrize("has_credentials", [True, False])
-def test_df_to_sql_preserves_shared_credentials(
-    mocker: MockerFixture, has_credentials: bool
-) -> None:
-    """Uploads without user impersonation retain the service-account/ADC path."""
+def test_df_to_sql_shared_client_creates_missing_dataset(mocker: MockerFixture) -> None:
+    """Shared connections create the destination dataset with their own client."""
+    from google.api_core.exceptions import NotFound
+    from google.cloud import bigquery
+
     from superset.db_engine_specs.bigquery import BigQueryEngineSpec
 
     mocker.patch("superset.db_engine_specs.bigquery.can_upload", True)
-    to_gbq = mocker.patch("superset.db_engine_specs.bigquery.pandas_gbq.to_gbq")
-    credentials = mocker.patch(
-        "superset.db_engine_specs.bigquery.service_account.Credentials.from_service_account_info",
-        return_value=mock.sentinel.credentials,
-    )
+    client = mock.Mock(spec=bigquery.Client)
+    client.project = "billing-project"
+    client.get_table.side_effect = NotFound("new table")
+    client.get_dataset.side_effect = NotFound("new dataset")
     engine = mock.MagicMock()
-    engine.url = make_url("bigquery://my-project")
-    engine.dialect.credentials_info = (
-        {"project_id": "my-project"} if has_credentials else None
-    )
+    engine.url = make_url("bigquery://my-project?location=EU")
+    engine.raw_connection.return_value.dbapi_connection._client = client
     mocker.patch.object(
         BigQueryEngineSpec, "get_engine"
     ).return_value.__enter__.return_value = engine
-    df = mock.Mock()
-    BigQueryEngineSpec.df_to_sql(mock.Mock(), Table("tbl", "dataset"), df, {})
-    to_gbq.assert_called_once_with(
+    df = pd.DataFrame({"value": [1]})
+    BigQueryEngineSpec.df_to_sql(mock.Mock(), Table("sales café", "dataset"), df, {})
+    client.create_dataset.assert_called_once_with("my-project.dataset", exists_ok=True)
+    client.load_table_from_dataframe.assert_called_once_with(
         df,
-        destination_table="dataset.tbl",
-        project_id="my-project",
-        credentials=mock.sentinel.credentials if has_credentials else None,
-        if_exists="fail",
+        "my-project.dataset.sales café",
+        project="billing-project",
+        job_config=mock.ANY,
     )
-    assert credentials.call_count == int(has_credentials)
+
+
+def test_upload_casts_values_to_existing_column_types() -> None:
+    from datetime import date
+    from decimal import Decimal
+
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock(spec=bigquery.Client)
+    client.project = "billing-project"
+    client.get_table.return_value.schema = [
+        SchemaField("id", "STRING"),
+        SchemaField("amount", "NUMERIC"),
+        SchemaField("day", "DATE"),
+    ]
+    frame = pd.DataFrame({"id": [123], "amount": ["12.34"], "day": ["2026-01-15"]})
+    BigQueryEngineSpec._upload_with_client(
+        client, "project.dataset.tbl", frame, "append"
+    )
+    uploaded = client.load_table_from_dataframe.call_args.args[0]
+    assert uploaded.iloc[0].to_dict() == {
+        "id": "123",
+        "amount": Decimal("12.34"),
+        "day": date(2026, 1, 15),
+    }

@@ -260,6 +260,14 @@ beforeEach(() => {
         name: 'Google BigQuery',
         parameters: {
           properties: {
+            project_id: {
+              description: 'Google Cloud project ID.',
+              type: 'string',
+            },
+            default_schema: {
+              description: 'Default BigQuery dataset.',
+              type: 'string',
+            },
             credentials_info: {
               description: 'Contents of BigQuery JSON credentials.',
               type: 'string',
@@ -715,6 +723,8 @@ test('failed BigQuery connect preserves its error and pasted credentials', async
     await userEvent.click(input);
     await userEvent.paste(credentials);
     fireEvent.blur(input);
+    expect(screen.getByText('Project Id')).not.toHaveAttribute('required');
+    expect(screen.getByText('Display Name')).toHaveAttribute('required');
     const connect = screen.getByRole('button', { name: 'Connect' });
     await waitFor(() => expect(connect).toBeEnabled());
     await userEvent.click(connect);

@@ -751,10 +751,8 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             database, catalog=table.catalog, schema=table.schema
         ) as engine:
             client = cls._get_client(engine, database)
-            table_ref = f"{table.schema}.{table.table}"
-            if table.catalog:
-                table_ref = f"{table.catalog}.{table_ref}"
-            bq_table = client.get_table(table_ref)
+            # A client's billing project can differ from the data project.
+            bq_table = client.get_table(cls._table_reference(table, engine.url.host))
 
             if bq_table.time_partitioning:
                 return bq_table.time_partitioning.field
@@ -822,6 +820,14 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
     def epoch_us_to_dttm(cls) -> str:
         return "TIMESTAMP_MICROS({col})"
 
+    @staticmethod
+    def _table_reference(table: Table, project: str | None) -> str:
+        # Table.__str__ URL-encodes names. The SDK expects raw identifiers.
+        reference = f"{table.schema}.{table.table}"
+        if catalog := table.catalog or project:
+            return f"{catalog}.{reference}"
+        return reference
+
     @classmethod
     def df_to_sql(
         cls,
@@ -854,36 +860,58 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             catalog=table.catalog,
             schema=table.schema,
         ) as engine:
-            if engine.url.query.get("user_supplied_client", "").lower() == "true":
-                # pandas-gbq creates missing tables through a second connector
-                # that caches credentials process-wide, even with bigquery_client.
-                client = cls._get_client(engine, database)
-                destination = str(table.qualify(catalog=engine.url.host))
-                cls._upload_with_client(client, destination, df, if_exists)
-                return
-
-            credentials = None
-            if creds := engine.dialect.credentials_info:
-                credentials = service_account.Credentials.from_service_account_info(
-                    creds
-                )
-            project = engine.url.host
-
-        pandas_gbq.to_gbq(
-            df,
-            destination_table=str(table),
-            project_id=project,
-            credentials=credentials,
-            if_exists=if_exists,
-        )
+            # pandas-gbq creates missing tables through a second connector
+            # that caches credentials process-wide, even with bigquery_client.
+            client = cls._get_connection_client(engine)
+            destination = cls._table_reference(table, engine.url.host or client.project)
+            supplied_client = engine.url.query.get("user_supplied_client", "")
+            cls._upload_with_client(
+                client,
+                destination,
+                df,
+                if_exists,
+                create_dataset=supplied_client.lower() != "true",
+            )
 
     @staticmethod
+    def _ensure_upload_dataset(client: bigquery.Client, destination: str) -> None:
+        from google.api_core.exceptions import NotFound
+
+        dataset = destination.rsplit(".", 1)[0]
+        try:
+            client.get_dataset(dataset)
+        except NotFound:
+            client.create_dataset(dataset, exists_ok=True)
+
+    @staticmethod
+    def _create_upload_table(
+        client: bigquery.Client, destination: str, df: pd.DataFrame, exists_ok: bool
+    ) -> None:
+        from google.api_core.exceptions import Conflict
+        from pandas_gbq.schema.pandas_to_bigquery import dataframe_to_bigquery_fields
+
+        # Match the BigQuery client's schema inference for named indexes.
+        schema = dataframe_to_bigquery_fields(df, index=True)
+        try:
+            client.create_table(
+                bigquery.Table(destination, schema=schema), exists_ok=exists_ok
+            )
+        except Conflict as ex:
+            raise ValueError(f"Table {destination} already exists") from ex
+
+    @classmethod
     def _upload_with_client(
+        cls,
         client: bigquery.Client,
         destination: str,
         df: pd.DataFrame,
         if_exists: str,
+        *,
+        create_dataset: bool = False,
     ) -> None:
+        from google.api_core.exceptions import NotFound
+        from pandas_gbq.load.core import cast_dataframe_for_parquet
+
         dispositions = {
             "fail": bigquery.WriteDisposition.WRITE_EMPTY,
             "append": bigquery.WriteDisposition.WRITE_APPEND,
@@ -892,18 +920,34 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         if if_exists not in dispositions:
             raise ValueError(f"Invalid if_exists value: {if_exists}")
 
-        if df.empty:
-            # Match pandas-gbq: create an absent table without loading an empty file.
-            schema = pandas_gbq.schema.pandas_to_bigquery.dataframe_to_bigquery_fields(
-                df
-            )
-            client.create_table(
-                bigquery.Table(destination, schema=schema), exists_ok=True
-            )
-            return
+        try:
+            existing = client.get_table(destination)
+        except NotFound:
+            # Only shared connections created missing datasets via pandas-gbq.
+            if create_dataset:
+                cls._ensure_upload_dataset(client, destination)
+            # WRITE_EMPTY accepts existing empty tables. Reserve the name
+            # atomically to catch a concurrent creation in fail mode.
+            if if_exists == "fail" or (df.empty and if_exists == "append"):
+                cls._create_upload_table(
+                    client, destination, df, exists_ok=if_exists == "append"
+                )
+                if df.empty:
+                    return
+        else:
+            if if_exists == "fail":
+                raise ValueError(f"Table {destination} already exists")
+            if if_exists == "append":
+                if df.empty:
+                    return
+                # Keep pandas-gbq's conversions for existing STRING, NUMERIC
+                # and DATE columns without using its global credential cache.
+                df = cast_dataframe_for_parquet(
+                    df, pandas_gbq.schema.to_pandas_gbq(existing.schema)
+                )
 
-        # The load job creates missing tables in the data project. Its billing
-        # project is independent of the fully qualified destination.
+        # WRITE_TRUNCATE also replaces existing rows for a header-only upload.
+        # Bill the client's project independently of the data project's table.
         client.load_table_from_dataframe(
             df,
             destination,
@@ -912,6 +956,17 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
                 write_disposition=dispositions[if_exists]
             ),
         ).result()
+
+    @staticmethod
+    def _get_connection_client(engine: Engine) -> bigquery.Client:
+        """Reuse the dialect's client, including its billing project and location."""
+        # The dialect itself reads connection.connection._client. Never fall
+        # back to other credentials if the connection has no client.
+        with closing(engine.raw_connection()) as raw_connection:
+            client = getattr(raw_connection.dbapi_connection, "_client", None)
+        if not isinstance(client, bigquery.Client):
+            raise SupersetDBAPIConnectionError("The BigQuery connection has no client.")
+        return client
 
     @classmethod
     def _get_client(
@@ -930,17 +985,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         project: str | None = engine.url.host or None
 
         if engine.url.query.get("user_supplied_client", "").lower() == "true":
-            # `impersonate_user` handed the dialect a client bound to the user's
-            # OAuth2 token, and the DBAPI keeps it on every connection (the
-            # dialect itself reads `connection.connection._client`). Never fall
-            # back to the service account or ADC for such a connection.
-            with closing(engine.raw_connection()) as raw_connection:
-                client = getattr(raw_connection.dbapi_connection, "_client", None)
-            if not isinstance(client, bigquery.Client):
-                raise SupersetDBAPIConnectionError(
-                    "The BigQuery connection has no user-supplied client."
-                )
-            return client
+            return cls._get_connection_client(engine)
 
         if credentials_info := engine.dialect.credentials_info:
             credentials = service_account.Credentials.from_service_account_info(
@@ -1319,6 +1364,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
                 token,
                 project=dialect.billing_project_id,
                 location=dialect.location,
+                client_options=dialect.client_options,
                 default_query_job_config=dialect.create_job_config(parse_url(url)[6]),
             )
             # SQLAlchemy reuses params across connections. Keep the client local.
