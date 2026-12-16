@@ -77,11 +77,14 @@ def is_iso_python_date_format(fmt: str) -> bool:
     either.
     """
     try:
-        isoparse(_PYTHON_DATE_FORMAT_PROBE.strftime(fmt))
+        # Naive, so ``%z`` and ``%Z`` render empty, as in the earlier rule.
+        isoparse(_PYTHON_DATE_FORMAT_PROBE.replace(tzinfo=None).strftime(fmt))
     except ValueError:
         return False
-    # glibc's shorthands for the ISO date and time.
-    expanded = fmt.replace("%F", "%Y-%m-%d").replace("%T", "%H:%M:%S")
+    # glibc's shorthands for the ISO date and time; ``%Z`` ranks as ``%z``.
+    expanded = (
+        fmt.replace("%F", "%Y-%m-%d").replace("%T", "%H:%M:%S").replace("%Z", "%z")
+    )
     ranks = [
         _ISO_DIRECTIVE_RANK.get(directive, -1)
         for directive in re.findall(r"%(.)", expanded)

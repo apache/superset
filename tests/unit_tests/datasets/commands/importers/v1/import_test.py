@@ -546,7 +546,9 @@ def test_export_import_round_trip_preserves_metric_folder_membership(
     ]
 
 
-def _export_and_load_non_iso_dataset() -> dict[str, Any]:
+def _export_and_load_non_iso_dataset(
+    python_date_format: str = "%d/%m/%Y",
+) -> dict[str, Any]:
     """Export a ``%d/%m/%Y`` dataset, load it with the import schema, delete it."""
     from superset.commands.dataset.export import ExportDatasetsCommand
 
@@ -567,7 +569,7 @@ def _export_and_load_non_iso_dataset() -> dict[str, Any]:
                 column_name="ds",
                 type="VARCHAR(10)",
                 is_dttm=True,
-                python_date_format="%d/%m/%Y",
+                python_date_format=python_date_format,
             ),
         ],
     )
@@ -575,10 +577,10 @@ def _export_and_load_non_iso_dataset() -> dict[str, Any]:
     db.session.flush()
 
     config = yaml.safe_load(ExportDatasetsCommand._file_content(sqla_table))  # pylint: disable=protected-access
-    assert config["columns"][0]["python_date_format"] == "%d/%m/%Y"
+    assert config["columns"][0]["python_date_format"] == python_date_format
 
     loaded = ImportV1DatasetSchema().load(config)
-    assert loaded["columns"][0]["python_date_format"] == "%d/%m/%Y"
+    assert loaded["columns"][0]["python_date_format"] == python_date_format
 
     db.session.delete(sqla_table)
     db.session.flush()
@@ -610,6 +612,27 @@ def test_export_import_round_trip_keeps_non_iso_python_date_format(
     imported_column = next(c for c in imported.columns if c.column_name == "ds")
     assert imported_column.python_date_format == "%d/%m/%Y"
     assert imported_column.is_dttm is True
+
+
+def test_export_import_round_trip_keeps_a_tz_name_date_format(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    ``%Y-%m-%dT%H:%M:%S%Z`` passed the earlier rule, where a naive date renders
+    ``%Z`` empty, so a dataset storing it still re-imports on any engine.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset("%Y-%m-%dT%H:%M:%S%Z")
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%Y-%m-%dT%H:%M:%S%Z"
 
 
 def test_import_rejects_non_iso_python_date_format_on_other_engines(

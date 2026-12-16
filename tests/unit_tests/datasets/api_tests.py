@@ -1110,6 +1110,30 @@ def test_put_dataset_rejects_non_iso_python_date_format_on_other_engines(
     assert response.status_code == 200, response.json
 
 
+def test_put_dataset_keeps_accepting_a_stored_tz_name_date_format(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``%Y-%m-%dT%H:%M:%S%Z`` passed the earlier rule, where a naive date renders
+    ``%Z`` empty, so a dataset storing it still saves on any engine.
+    """
+    from superset.connectors.sqla.models import TableColumn
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+
+    dataset = _date_format_dataset("sqlite://")
+    column_id = dataset.columns[0].id
+
+    response = _put_date_format(client, dataset.id, column_id, "%Y-%m-%dT%H:%M:%S%Z")
+    assert response.status_code == 200, response.json
+    db.session.expire_all()
+    stored = db.session.get(TableColumn, column_id)
+    assert stored.python_date_format == "%Y-%m-%dT%H:%M:%S%Z"
+
+
 def test_put_dataset_rejects_repoint_that_strands_a_non_iso_date_format(
     session: Session,
     client: Any,
