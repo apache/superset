@@ -298,8 +298,7 @@ def test_filter_time_range_column_enum_lists_a_semantic_views_temporal_dimension
         "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
         return_value=[],
     )
-    view = MagicMock(id=4)
-    view.name = "orders"
+    view = _view(4, "orders")
     view.columns = [
         MagicMock(column_name="country", is_dttm=False),
         MagicMock(column_name="order_date", is_dttm=True),
@@ -373,13 +372,22 @@ def _semantic_layers(mocker, enabled: bool) -> None:
         "superset.semantic_layers.access.is_semantic_layers_enabled",
         return_value=enabled,
     )
+    mocker.patch.dict("superset.semantic_layers.registry.registry", {"pg": object()})
+
+
+def _view(view_id: int, name: str, provider: str = "pg") -> MagicMock:
+    """A semantic view as the picker lists it and as the DAO finds it."""
+    view = MagicMock(id=view_id)
+    view.name = name
+    view.provider = provider
+    view.semantic_layer.type = provider
+    return view
 
 
 def test_filter_select_semantic_view_enum_lists_readable_views(mocker) -> None:
     _semantic_layers(mocker, True)
     mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
-    view = MagicMock(id=4)
-    view.name = "orders"
+    view = _view(4, "orders")
     listing = mocker.patch(
         "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
         return_value=[view],
@@ -417,8 +425,7 @@ def test_filter_select_pickers_stay_populated_between_sources(mocker) -> None:
     mocker.patch(
         "superset.widgets.builtin.DatasetDAO.list", return_value=([dataset], -1)
     )
-    view = MagicMock(id=4)
-    view.name = "orders"
+    view = _view(4, "orders")
     mocker.patch(
         "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
         return_value=[view],
@@ -443,14 +450,12 @@ def test_filter_select_semantic_view_enum_keeps_the_chosen_view(mocker) -> None:
     """A view past the listing's page still names itself in the picker."""
     _semantic_layers(mocker, True)
     mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
-    listed = MagicMock(id=9)
-    listed.name = "accounts"
+    listed = _view(9, "accounts")
     mocker.patch(
         "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
         return_value=[listed],
     )
-    chosen = MagicMock(id=4)
-    chosen.name = "orders"
+    chosen = _view(4, "orders")
     mocker.patch(
         "superset.daos.semantic_layer.SemanticViewDAO.find_by_id", return_value=chosen
     )
@@ -472,6 +477,26 @@ def test_filter_select_semantic_view_enum_keeps_the_chosen_view(mocker) -> None:
     )
     schema = widget.get_control_schema({"semanticViewId": 4}, None)
     assert schema["properties"]["semanticViewId"]["enum"] == [9]
+
+
+def test_a_view_whose_provider_is_not_installed_is_not_offered(mocker) -> None:
+    _semantic_layers(mocker, True)
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
+        return_value=[_view(4, "orders"), _view(5, "legacy", provider="gone")],
+    )
+    mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_by_id",
+        return_value=_view(5, "legacy", provider="gone"),
+    )
+    mocker.patch("superset.daos.datasource.DatasourceDAO.get_datasource")
+
+    widget = registry.get("filter.select")
+    assert widget is not None
+    schema = widget.get_control_schema({"semanticViewId": 5}, None)
+
+    assert schema["properties"]["semanticViewId"]["enum"] == [4]
 
 
 def test_filter_select_semantic_view_enum_blank_while_disabled(mocker) -> None:

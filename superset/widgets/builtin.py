@@ -418,14 +418,21 @@ class FilterSelect(Widget):
         # pylint: disable=import-outside-toplevel
         from superset.daos.semantic_layer import SemanticViewDAO
         from superset.semantic_layers.access import is_semantic_layers_enabled
+        from superset.semantic_layers.registry import registry
 
         node["enum"] = []
         node["x-enumNames"] = []
         if parsed is None or not is_semantic_layers_enabled():
             return
-        views = SemanticViewDAO.find_accessible_summaries(
-            search=None, offset=0, limit=FilterSelect.MAX_DATASET_CHOICES
-        )
+        # A view whose provider is not installed here can't be queried, so
+        # it isn't offered.
+        views = [
+            view
+            for view in SemanticViewDAO.find_accessible_summaries(
+                search=None, offset=0, limit=FilterSelect.MAX_DATASET_CHOICES
+            )
+            if view.provider in registry
+        ]
         chosen = getattr(parsed, "semantic_view_id", None)
         if chosen and chosen not in {view.id for view in views}:
             if view := SemanticViewDAO.find_by_id(chosen):
@@ -433,7 +440,7 @@ class FilterSelect(Widget):
                     view.raise_for_access()
                 except SupersetSecurityException:
                     view = None
-            if view is not None:
+            if view is not None and view.semantic_layer.type in registry:
                 views = [*views, view]
         node["enum"] = [view.id for view in views]
         node["x-enumNames"] = [view.name for view in views]

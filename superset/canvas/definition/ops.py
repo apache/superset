@@ -209,6 +209,55 @@ def unreadable_semantic_views(view_ids: Iterable[int]) -> set[int]:
     return wanted - readable
 
 
+def unsupported_semantic_views(view_ids: Iterable[int]) -> dict[int, str]:
+    """
+    Those of ``view_ids`` whose semantic layer provider is not installed
+    here, with the provider's type. Such a view is listed and bound like any
+    other, then every query on it fails, so binding one is refused up front.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.semantic_layers.models import SemanticView
+    from superset.semantic_layers.registry import registry
+
+    wanted = set(view_ids)
+    if not wanted:
+        return {}
+    return {
+        view.id: view.semantic_layer.type
+        for view in db.session.query(SemanticView).filter(SemanticView.id.in_(wanted))
+        if view.semantic_layer is None or view.semantic_layer.type not in registry
+    }
+
+
+def installed_semantic_providers() -> list[str]:
+    """The semantic layer provider types installed here, by name."""
+    # pylint: disable=import-outside-toplevel
+    from superset.semantic_layers.registry import registry
+
+    return sorted(registry)
+
+
+def unsupported_bindings(props: dict[str, Any]) -> dict[tuple[str, ...], str]:
+    """
+    For each semantic view ``props`` binds whose provider is not installed,
+    the path that names it and a message saying which providers are.
+    """
+    bound = bound_sources(props)
+    view_ids = {source.id for source in bound if source.type == SEMANTIC_VIEW}
+    unsupported = unsupported_semantic_views(view_ids)
+    if not unsupported:
+        return {}
+    installed = ", ".join(installed_semantic_providers()) or "none"
+    return {
+        bound[Source(SEMANTIC_VIEW, view_id)]: (
+            f"semantic view {view_id} uses the {provider!r} provider, which is "
+            f"not installed here; installed providers: {installed}"
+        )
+        for view_id, provider in unsupported.items()
+    }
+
+
 def current_selection_version(view_id: int) -> str | None:
     """
     The selection version a versioned semantic view takes now, when the
@@ -363,6 +412,14 @@ def entity_props(
             {
                 pointer("props", *path): [f"unknown {source.noun}, or no access to it"]
                 for source, path in denied.items()
+            },
+        )
+    if unsupported := unsupported_bindings(upgraded):
+        raise WidgetContentError(
+            "props",
+            {
+                pointer("props", *path): [message]
+                for path, message in unsupported.items()
             },
         )
     return with_selection_versions(upgraded), widget.schema_version
@@ -859,6 +916,8 @@ class _Applier:
             raise ValueError(
                 f"unknown {min(denied).label}, or no access to it",
             )
+        if unsupported := unsupported_bindings(props):
+            raise ValueError(min(unsupported.values()))
 
     def widget_of(self, node_id: str) -> tuple[str, StoredWidget]:
         widget_id = self.node(node_id)["widgetId"]

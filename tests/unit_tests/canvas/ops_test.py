@@ -1228,6 +1228,9 @@ def test_a_versioned_semantic_view_binding_takes_the_views_current_version(
     mocker.patch(
         "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
     )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
     version = mocker.patch(
         "superset.canvas.definition.ops.current_selection_version",
         return_value="v2",
@@ -1254,6 +1257,9 @@ def test_a_versioned_semantic_view_binding_takes_the_views_current_version(
 def test_a_selection_version_that_is_set_is_kept(mocker: Any) -> None:
     mocker.patch(
         "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
     )
     version = mocker.patch(
         "superset.canvas.definition.ops.current_selection_version",
@@ -1317,6 +1323,48 @@ def test_the_current_selection_version_is_read_from_a_readable_view(
 
     enabled.return_value = False
     assert current_selection_version(9) is None
+
+
+def test_binding_a_view_whose_provider_is_not_installed_is_refused(
+    mocker: Any,
+) -> None:
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views",
+        return_value={9: "gone"},
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.installed_semantic_providers",
+        return_value=["pg"],
+    )
+    binding = {"dataBinding": {"semanticViewId": 9}}
+
+    with pytest.raises(OperationError, match="'gone'.*not installed.*pg"):
+        _apply_bound(
+            empty_definition(), {"op": "add", "widgetType": "bound", "props": binding}
+        )
+
+
+def test_the_installed_providers_decide_which_views_are_supported(
+    mocker: Any,
+) -> None:
+    from superset.canvas.definition.ops import (
+        installed_semantic_providers,
+        unsupported_semantic_views,
+    )
+
+    mocker.patch.dict("superset.semantic_layers.registry.registry", {"pg": object()})
+    views = [
+        mocker.MagicMock(id=3, semantic_layer=mocker.MagicMock(type="pg")),
+        mocker.MagicMock(id=4, semantic_layer=mocker.MagicMock(type="gone")),
+    ]
+    mocker.patch("superset.db.session.query").return_value.filter.return_value = views
+
+    assert unsupported_semantic_views([3, 4]) == {4: "gone"}
+    assert unsupported_semantic_views([]) == {}
+    assert installed_semantic_providers() == ["pg"]
 
 
 def test_every_semantic_view_is_unreadable_while_semantic_layers_are_off(
