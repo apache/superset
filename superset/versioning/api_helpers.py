@@ -577,13 +577,14 @@ def restore_version_endpoint(
         result = command_cls(
             entity_uuid,
             version_uuid,
-            # Optional, as on PUT: a request without If-Match restores
-            # unconditionally, so existing clients are unaffected.
+            # Optional: a request without If-Match restores unconditionally,
+            # so existing clients are unaffected.
             enforce_if_match=is_conditional_write(),
         ).run()
     except StaleEntityError as ex:
-        # Same contract as a stale conditional PUT: 412, nothing written, and
-        # the live ETag so the client can refetch and decide again.
+        # Same contract as the dataset PUT's stale If-Match: 412, nothing
+        # written, and the live ETag so the client can refetch and decide
+        # again. (The chart and dashboard PUTs don't check If-Match yet.)
         return set_version_etag(
             api.response(
                 412,

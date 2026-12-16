@@ -34,18 +34,6 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
-msgid "The chart was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
-msgstr ""
-
-msgid "The dashboard was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
-msgstr ""
-
-msgid "The dataset was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
-msgstr ""
-
-msgid "This item was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
-msgstr ""
-
 #, python-format
 msgid ""
 "\n"
@@ -15772,6 +15760,9 @@ msgstr ""
 msgid "The chart this report targets was deleted. Restore the chart, or update the report to point at an active chart."
 msgstr ""
 
+msgid "The chart was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
+msgstr ""
+
 msgid "The chat failed to load."
 msgstr ""
 
@@ -15862,6 +15853,9 @@ msgstr ""
 msgid "The dashboard this report targets was deleted. Restore the dashboard, or update the report to point at an active dashboard."
 msgstr ""
 
+msgid "The dashboard was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
+msgstr ""
+
 msgid "The dashboard you are looking for may have been deleted or moved."
 msgstr ""
 
@@ -15947,6 +15941,9 @@ msgid "The dataset has been saved"
 msgstr ""
 
 msgid "The dataset uses a catalog that this connection does not allow. Use the connection's default catalog, or ask an administrator to enable access to the required catalog."
+msgstr ""
+
+msgid "The dataset was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
 msgstr ""
 
 msgid "The dataset was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then reapply your changes."
@@ -17355,6 +17352,9 @@ msgid "This is the default light theme"
 msgstr ""
 
 msgid "This is the only time you will see this key. Store it securely."
+msgstr ""
+
+msgid "This item was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
 msgstr ""
 
 msgid "This json object describes the positioning of the widgets in the dashboard. It is dynamically generated when adjusting the widgets size and positions by using drag & drop in the dashboard view"

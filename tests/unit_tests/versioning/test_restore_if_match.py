@@ -17,10 +17,10 @@
 """Optional ``If-Match`` on the version-restore endpoints.
 
 A restore carrying a stale ``If-Match`` is refused with 412, the same contract
-as a stale conditional PUT; a matching token or no header at all restores as
-before. The route, its authorization wrappers, the command workflow and the
-precondition check are real. The entity lookup, row lock, version resolution
-and revert are boundary doubles.
+as a stale conditional dataset PUT; a matching token or no header at all
+restores as before. The route, its authorization wrappers, the command workflow
+and the precondition check are real. The entity lookup, row lock, version
+resolution and revert are boundary doubles.
 """
 
 from __future__ import annotations
@@ -119,7 +119,7 @@ def test_restore_with_stale_if_match_returns_412(
     assert resource in response.json["message"]
     assert response.headers["ETag"] == f'"{LIVE_VERSION_UUID}"'
     restore_doubles.revert.assert_not_called()
-    # The check must read the validator under its lock, like a conditional PUT.
+    # The check must read the validator under its lock, like the dataset PUT.
     assert restore_doubles.version_info.call_args.kwargs["lock_for_stale_check"]
 
 

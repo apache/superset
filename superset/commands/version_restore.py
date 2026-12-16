@@ -242,7 +242,7 @@ class BaseRestoreVersionCommand(BaseCommand):
 
         Runs after the entity's row lock, so no other writer can move the
         live version between this check and the revert. The validator is the
-        same one the PUT path compares (``concurrency_token_from`` over a
+        same one the dataset PUT compares (``concurrency_token_from`` over a
         locking read of the live transaction id), so an ``ETag`` read from
         any versioning endpoint or PUT response round-trips here.
         """
