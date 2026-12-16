@@ -20,6 +20,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   memo,
   ReactElement,
@@ -167,11 +168,25 @@ const Tabs = (props: TabsProps): ReactElement => {
   const prevDirectPathToChild = usePrevious(directPathToChild);
   const prevTabIds = usePrevious(props.component.children);
 
+  // Read when the tab is first selected, without re-running the effect below
+  const activeTabsRef = useRef(activeTabs);
+  activeTabsRef.current = activeTabs;
+
   useEffect(() => {
     if (prevActiveKey) {
       props.setActiveTab(activeKey, prevActiveKey);
     } else {
-      props.setActiveTab(activeKey);
+      // A deep link can select a tab other than the sibling seeded from the
+      // URL or a permalink. The seeded sibling is replaced so that only one
+      // tab per TABS stays active.
+      const seededSibling = props.component.children.find(
+        tabId => tabId !== activeKey && activeTabsRef.current?.includes(tabId),
+      );
+      if (seededSibling) {
+        props.setActiveTab(activeKey, seededSibling);
+      } else {
+        props.setActiveTab(activeKey);
+      }
     }
   }, [props.setActiveTab, prevActiveKey, activeKey]);
 

@@ -16,7 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { createContext, lazy, FC, useEffect, useMemo, useRef } from 'react';
+import {
+  createContext,
+  lazy,
+  FC,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Global } from '@emotion/react';
 import { useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
@@ -41,6 +49,7 @@ import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
 import { LocalStorageKeys, setItem } from 'src/utils/localStorageHelpers';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
+import useSyncActiveTabsToUrl from 'src/dashboard/hooks/useSyncActiveTabsToUrl';
 import { setDatasetsStatus } from 'src/dashboard/actions/dashboardState';
 import {
   getFilterValue,
@@ -139,6 +148,16 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const readyToRender = Boolean(dashboard && charts);
   const { dashboard_title, id = 0 } = dashboard || {};
 
+  // The dashboard the latest hydration of this page was for. The store keeps
+  // the previous dashboard's state until hydration replaces it, so the URL is
+  // only synced once this page's own load has hydrated, not from retained tabs.
+  const [hydratedLoadId, setHydratedLoadId] = useState<number | undefined>();
+  const loadSequence = useRef(0);
+  useEffect(() => {
+    setHydratedLoadId(undefined);
+  }, [idOrSlug]);
+  useSyncActiveTabsToUrl(readyToRender && Boolean(id) && hydratedLoadId === id);
+
   // Get CSS from dashboardInfo (unified properties location)
   const css =
     useSelector((state: RootState) => state.dashboardInfo.css) ||
@@ -170,6 +189,8 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   useEffect(() => {
     // eslint-disable-next-line consistent-return
     async function getDataMaskApplied() {
+      loadSequence.current += 1;
+      const loadId = loadSequence.current;
       const permalinkKey = getUrlParam(URL_PARAMS.permalinkKey);
       const nativeFilterKeyValue = getUrlParam(URL_PARAMS.nativeFiltersKey);
       const isOldRison = getUrlParam(URL_PARAMS.nativeFilters);
@@ -195,7 +216,9 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
         dataMask = isOldRison;
       }
 
-      if (readyToRender) {
+      // A newer load started while the lookups above were pending
+      const isCurrentLoad = loadId === loadSequence.current;
+      if (readyToRender && isCurrentLoad) {
         if (!isDashboardHydrated.current) {
           isDashboardHydrated.current = true;
         }
@@ -209,6 +232,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             chartStates: chartStates ?? null,
           } as unknown as Parameters<typeof hydrateDashboard>[0]),
         );
+        setHydratedLoadId(id);
 
         // Scroll to anchor element if specified in permalink state
         if (anchor) {
@@ -290,7 +314,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   return (
     <>
       <Global styles={globalStyles} />
-      {readyToRender && hasDashboardInfoInitiated ? (
+      {readyToRender && hasDashboardInfoInitiated && hydratedLoadId === id ? (
         <>
           <SyncDashboardState dashboardPageId={dashboardPageId} />
           <DashboardPageIdContext.Provider value={dashboardPageId}>

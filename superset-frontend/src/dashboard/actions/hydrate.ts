@@ -51,6 +51,9 @@ import {
 import findFirstParentContainerId from 'src/dashboard/util/findFirstParentContainer';
 import getEmptyLayout from 'src/dashboard/util/getEmptyLayout';
 import getLocationHash from 'src/dashboard/util/getLocationHash';
+import resolveRequestedActiveTabs, {
+  existingTabIds,
+} from 'src/dashboard/util/resolveRequestedActiveTabs';
 import newComponentFactory, {
   DashboardEntity,
 } from 'src/dashboard/util/newComponentFactory';
@@ -293,6 +296,27 @@ export const hydrateDashboard =
       directPathToChild.push(directLinkComponentId);
     }
 
+    // An explicit active_tabs URL param holds the latest tab state, so it takes
+    // precedence over the tabs stored in a permalink. Unknown tab IDs are
+    // ignored, falling back to the stored tabs or the first tab.
+    const requestedActiveTabs = resolveRequestedActiveTabs(
+      layout,
+      getUrlParam(URL_PARAMS.activeTabs) as string | null,
+    );
+    // Permalink state can keep IDs of tabs deleted since it was saved
+    const storedActiveTabs = activeTabs?.length
+      ? existingTabIds(layout, activeTabs)
+      : activeTabs;
+    if (
+      (requestedActiveTabs.length > 0 || storedActiveTabs?.length) &&
+      !directLinkComponentId
+    ) {
+      // A click path left over from a previous visit would otherwise outrank
+      // the tabs requested by the URL or stored in a permalink. Deep links (hash, focused chart) still
+      // win, as their path is derived above.
+      directPathToChild = [];
+    }
+
     const rawChartCustomizations =
       (metadata?.chart_customization_config as JsonObject[]) || [];
 
@@ -388,7 +412,12 @@ export const hydrateDashboard =
           lastModifiedTime: dashboard.changed_on,
           isRefreshing: false,
           isFiltersRefreshing: false,
-          activeTabs: activeTabs || dashboardState?.activeTabs || [],
+          activeTabs:
+            (requestedActiveTabs.length > 0
+              ? requestedActiveTabs
+              : storedActiveTabs) ||
+            dashboardState?.activeTabs ||
+            [],
           datasetsStatus:
             dashboardState?.datasetsStatus || ResourceStatus.Loading,
           chartStates: chartStates || dashboardState?.chartStates || {},

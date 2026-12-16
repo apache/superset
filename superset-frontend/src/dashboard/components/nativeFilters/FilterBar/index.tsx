@@ -134,6 +134,18 @@ const publishDataMask = debounce(
       newParams.set(URL_PARAMS.nativeFiltersKey.name, dataMaskKey);
     }
 
+    // Tabs can change while the key request is in flight, so the latest
+    // active_tabs is read from the address bar rather than from the
+    // parameters captured before the request.
+    const latestActiveTabs = new URLSearchParams(window.location.search).get(
+      URL_PARAMS.activeTabs.name,
+    );
+    if (latestActiveTabs) {
+      newParams.set(URL_PARAMS.activeTabs.name, latestActiveTabs);
+    } else {
+      newParams.delete(URL_PARAMS.activeTabs.name);
+    }
+
     // pathname could be updated somewhere else through window.history
     // keep react router history in sync with window history
     // replace params only when current page is /superset/dashboard

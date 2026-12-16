@@ -157,6 +157,9 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
   const directPathToChild = useSelector<RootState, string[]>(
     state => state.dashboardState.directPathToChild,
   );
+  const activeTabs = useSelector<RootState, string[] | undefined>(
+    state => state.dashboardState.activeTabs,
+  );
   const chartIds = useChartIds();
 
   const renderedChartIds = useRenderedChartIds();
@@ -174,11 +177,19 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     });
 
     if (nextTabIndex === -1) {
+      // No deep link or tab click selects a tab, so the tabs restored from the
+      // URL or a permalink decide which top-level tab shows
+      const activeTabIndex = topLevelTabs?.children.findIndex(tabId =>
+        activeTabs?.includes(tabId),
+      );
+      if (activeTabIndex !== undefined && activeTabIndex !== -1) {
+        return activeTabIndex;
+      }
       return prevTabIndexRef.current ?? 0;
     }
     prevTabIndexRef.current = nextTabIndex;
     return nextTabIndex;
-  }, [dashboardLayout, directPathToChild]);
+  }, [dashboardLayout, directPathToChild, activeTabs, topLevelTabs]);
   // when all charts have rendered, enforce fresh shared labels
   const shouldForceFreshSharedLabelsColors =
     dashboardLabelsColorInitiated &&
