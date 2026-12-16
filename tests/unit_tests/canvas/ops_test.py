@@ -31,7 +31,7 @@ from superset.canvas.definition.ops import (
     SETTINGS_ID,
     Touch,
 )
-from superset.canvas.definition.schemas import empty_definition
+from superset.canvas.definition.schemas import empty_definition, ROOT_ID
 from superset.canvas.definition.validation import DefinitionValidationError
 from tests.unit_tests.canvas.fixtures import (
     canvas_widget_types,
@@ -685,6 +685,131 @@ def test_a_container_grows_to_fit_a_child_pushed_down() -> None:
     assert result["nodes"]["below"]["layout"]["row"] == 9
 
 
+def test_a_container_shrinks_when_its_bottom_child_is_removed() -> None:
+    doc = build(
+        add(
+            "group", id="kpis", layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 8}
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="kpis",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="kpis",
+            layout={"col": 1, "row": 5, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-3",
+            id="below",
+            layout={"col": 1, "row": 9, "colSpan": 24, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "remove", "id": "b"})
+
+    # No empty band where b was: the group closes around a. What sat below
+    # the group stays put; only a tidy pulls it up.
+    assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 4
+    assert result["nodes"]["below"]["layout"]["row"] == 9
+
+
+def test_a_container_shrinks_when_a_child_is_moved_out_of_it() -> None:
+    doc = build(
+        add(
+            "group", id="kpis", layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 8}
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="kpis",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="kpis",
+            layout={"col": 1, "row": 5, "colSpan": 12, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "move", "id": "b", "parent": ROOT_ID})
+
+    assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 4
+
+
+def test_a_container_shrinks_when_a_container_inside_it_does() -> None:
+    doc = build(
+        add(
+            "group",
+            id="outer",
+            layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 9},
+        ),
+        add(
+            "group",
+            id="inner",
+            parent="outer",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 8},
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="inner",
+            layout={"col": 1, "row": 1, "colSpan": 6, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="inner",
+            layout={"col": 1, "row": 5, "colSpan": 6, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "remove", "id": "b"})
+
+    # No empty band in the outer group where the inner one gave rows back.
+    assert result["nodes"]["inner"]["layout"]["rowSpan"] == 4
+    assert result["nodes"]["outer"]["layout"]["rowSpan"] == 4
+
+
+def test_a_tabs_container_shrinks_when_a_tab_loses_content() -> None:
+    doc = build(
+        add("tabs", id="t", layout=_layout(1, 1, 24, 10)),
+        add("tab", id="tab", parent="t"),
+        add("chart-1", parent="tab", layout=_layout(1, 1, 12, 4)),
+        add("chart-2", id="b", parent="tab", layout=_layout(1, 5, 12, 4)),
+        add("chart-3", id="below", layout=_layout(1, 11, 24, 2)),
+    )
+
+    result, _ = apply(doc, {"op": "remove", "id": "b"})
+
+    assert result["nodes"]["t"]["layout"]["rowSpan"] == 4
+    assert result["nodes"]["below"]["layout"]["row"] == 11
+
+
+def test_a_container_does_not_shrink_below_its_minimum() -> None:
+    rules = changed_rules("group", min_row_span=6)
+    doc = apply_with(
+        rules,
+        empty_definition(),
+        add("group", id="g", layout=_layout(1, 1, 24, 8)),
+        add("chart-1", parent="g", layout=_layout(1, 1, 6, 2)),
+        add("chart-2", id="b", parent="g", layout=_layout(1, 3, 6, 6)),
+    )
+
+    result, _ = apply_operations(
+        doc,
+        ops({"op": "remove", "id": "b"}),
+        widget_types=rules,
+        resolver=FakeResolver(),
+    )
+
+    assert result["nodes"]["g"]["layout"]["rowSpan"] == 6
+
+
 def test_a_container_keeps_a_height_its_children_fit_in() -> None:
     doc = build(
         add(
@@ -1195,3 +1320,243 @@ def test_a_placed_layout_is_stored_and_logged_as_parsed() -> None:
 
     assert result["nodes"]["a"]["layout"] == {"col": 2, "row": 1, "colSpan": 4}
     assert applied[0].op["layout"] == {"col": 2, "row": 1, "colSpan": 4}
+
+
+def _rows(definition: dict[str, Any]) -> dict[str, tuple[int, int, int]]:
+    """Each node's stored (col, row, rowSpan)."""
+    return {
+        node_id: (
+            node["layout"].get("col"),
+            node["layout"].get("row"),
+            node["layout"].get("rowSpan"),
+        )
+        for node_id, node in definition["nodes"].items()
+    }
+
+
+def test_removing_a_widget_leaves_its_gap_for_a_tidy() -> None:
+    doc = build(*_placed((1, 1, 24, 2), (1, 3, 24, 4), (1, 7, 12, 2)))
+
+    result, _ = apply(doc, {"op": "remove", "id": "n1"})
+    assert _rows(result) == {"n0": (1, 1, 2), "n2": (1, 7, 2)}
+
+    result, _ = apply(result, {"op": "tidy"})
+    assert _rows(result) == {"n0": (1, 1, 2), "n2": (1, 3, 2)}
+
+
+def test_a_grid_nobody_writes_to_keeps_its_gaps() -> None:
+    from superset.canvas.definition.validation import normalize_definition
+
+    gappy = empty_definition()
+    gappy["root"]["children"] = ["a"]
+    gappy["nodes"]["a"] = {
+        "widgetId": "chart-1",
+        "layout": {"col": 1, "row": 9, "colSpan": 12, "rowSpan": 2},
+    }
+
+    result = normalize_definition(gappy, canvas_widget_types(), FakeResolver())
+
+    assert result["nodes"]["a"]["layout"]["row"] == 9
+
+
+def test_a_place_keeps_the_gap_above_it() -> None:
+    doc = apply_operations(
+        {
+            **empty_definition(),
+            "root": {
+                "layout": {"columns": 24},
+                "children": ["g", "loose"],
+            },
+            "nodes": {
+                "g": {
+                    "widgetType": "group",
+                    "schemaVersion": 1,
+                    "props": {},
+                    "layout": {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 10},
+                    "children": ["inner"],
+                },
+                "inner": {
+                    "widgetId": "chart-1",
+                    "layout": {"col": 1, "row": 5, "colSpan": 6, "rowSpan": 2},
+                },
+                "loose": {
+                    "widgetId": "chart-2",
+                    "layout": {"col": 13, "row": 20, "colSpan": 12, "rowSpan": 2},
+                },
+            },
+        },
+        [],
+        widget_types=canvas_widget_types(),
+        resolver=FakeResolver(),
+    )[0]
+
+    result, _ = apply(doc, {"op": "rename", "id": "inner", "name": "Renamed"})
+    assert result["nodes"]["inner"]["layout"]["row"] == 5
+    assert result["nodes"]["loose"]["layout"]["row"] == 20
+
+    result, _ = apply(
+        doc,
+        {
+            "op": "place",
+            "id": "inner",
+            "layout": {"col": 7, "row": 5, "colSpan": 6, "rowSpan": 2},
+        },
+    )
+    # Nothing above it in its group, and it stays at the row it was put on.
+    assert result["nodes"]["inner"]["layout"]["row"] == 5
+    assert result["nodes"]["loose"]["layout"]["row"] == 20
+
+
+def test_a_drop_onto_a_row_takes_its_height_and_logs_what_was_asked() -> None:
+    doc = build(*_placed((1, 1, 12, 6), (1, 7, 8, 2)))
+    asked = _layout(13, 1, 8, 2)
+
+    result, applied = apply(doc, {"op": "place", "id": "n1", "layout": asked})
+
+    assert result["nodes"]["n1"]["layout"] == _layout(13, 1, 8, 6)
+    # Replaying the logged operation drops it into the row again.
+    assert applied[0].op["layout"] == asked
+
+
+def test_a_resize_keeps_the_height_it_asked_for() -> None:
+    doc = build(*_placed((1, 1, 12, 6), (13, 1, 8, 2)))
+
+    result, _ = apply(doc, {"op": "place", "id": "n1", "layout": _layout(13, 1, 8, 3)})
+
+    assert result["nodes"]["n1"]["layout"] == _layout(13, 1, 8, 3)
+
+
+def test_a_dropped_row_height_is_clamped_to_the_widget() -> None:
+    doc = build(
+        add("chart-1", layout=_layout(1, 1, 12, 6)),
+        add("xchart-1", layout=_layout(1, 7, 8, 2)),
+    )
+
+    result = apply_with(
+        changed_rules("xchart", max_row_span=4),
+        doc,
+        {"op": "place", "id": "n1", "layout": _layout(13, 1, 8, 2)},
+    )
+
+    assert result["nodes"]["n1"]["layout"] == _layout(13, 1, 8, 4)
+
+
+def test_a_move_into_another_grid_drops_into_its_row() -> None:
+    doc = build(
+        add("group", id="g", layout=_layout(1, 1, 24, 8)),
+        add("chart-1", parent="g", layout=_layout(1, 1, 6, 5)),
+        add("chart-2", layout=_layout(1, 9, 6, 2)),
+    )
+
+    result, _ = apply(
+        doc,
+        {
+            "op": "move",
+            "id": "n1",
+            "parent": "g",
+            "layout": _layout(7, 1, 6, 2),
+        },
+    )
+
+    assert result["nodes"]["n1"]["layout"] == _layout(7, 1, 6, 5)
+
+
+def test_tidy_evens_out_rows_and_closes_gaps_in_one_step() -> None:
+    rules = changed_rules("xchart", max_row_span=3)
+    doc = apply_with(
+        rules,
+        empty_definition(),
+        add("chart-1", layout=_layout(1, 1, 8, 2)),
+        add("chart-2", layout=_layout(9, 1, 8, 5)),
+        add("xchart-1", layout=_layout(17, 1, 8, 2)),
+        add("chart-3", layout=_layout(1, 12, 24, 2)),
+    )
+
+    result, applied = apply_operations(
+        doc, ops({"op": "tidy"}), widget_types=rules, resolver=FakeResolver()
+    )
+
+    assert _rows(result) == {
+        "n0": (1, 1, 5),
+        "n1": (9, 1, 5),
+        "n2": (17, 1, 3),
+        "n3": (1, 6, 2),
+    }
+    assert [entry.op for entry in applied] == [{"op": "tidy"}]
+    # Layout help, like compaction: nothing is touched, so nothing is strict.
+    assert applied[0].touched == []
+
+
+def test_tidy_leaves_a_stack_beside_a_tall_widget_and_a_second_does_nothing() -> None:
+    doc = build(
+        add("chart-1", layout=_layout(1, 1, 8, 2)),
+        add("chart-2", layout=_layout(9, 1, 8, 5)),
+        add("chart-3", layout=_layout(1, 3, 8, 2)),
+        add("chart-4", layout=_layout(17, 1, 8, 1)),
+    )
+
+    once, _ = apply(doc, {"op": "tidy"})
+    twice, _ = apply(once, {"op": "tidy"})
+
+    # chart-1 has chart-3 under it, so neither moves; chart-4 stands alone.
+    assert _rows(once) == {
+        "n0": (1, 1, 2),
+        "n1": (9, 1, 5),
+        "n2": (1, 3, 2),
+        "n3": (17, 1, 5),
+    }
+    assert _rows(twice) == _rows(once)
+
+
+def test_tidy_keeps_a_child_whose_width_predates_a_raised_minimum() -> None:
+    doc = build(
+        add("chart-1", layout=_layout(1, 1, 6, 2)),
+        add("chart-2", layout=_layout(7, 1, 6, 4)),
+    )
+    rules = changed_rules("chart", min_col_span=8)
+
+    result, _ = apply_operations(
+        doc, ops({"op": "tidy"}), widget_types=rules, resolver=FakeResolver()
+    )
+
+    assert _rows(result) == {"n0": (1, 1, 4), "n1": (7, 1, 4)}
+    assert result["nodes"]["n0"]["layout"]["colSpan"] == 6
+
+
+def test_tidy_reaches_every_grid_or_only_the_one_named() -> None:
+    doc = build(
+        add("group", id="g", layout=_layout(1, 1, 24, 10)),
+        add("chart-1", parent="g", layout=_layout(1, 1, 6, 2)),
+        add("chart-2", parent="g", layout=_layout(7, 1, 6, 4)),
+        add("chart-3", layout=_layout(1, 11, 12, 2)),
+        add("chart-4", layout=_layout(13, 11, 12, 1)),
+    )
+
+    everywhere, _ = apply(doc, {"op": "tidy"})
+    assert everywhere["nodes"]["n0"]["layout"]["rowSpan"] == 4
+    assert everywhere["nodes"]["n3"]["layout"]["rowSpan"] == 2
+
+    group_only, _ = apply(doc, {"op": "tidy", "parent": "g"})
+    assert group_only["nodes"]["n0"]["layout"]["rowSpan"] == 4
+    assert group_only["nodes"]["n3"]["layout"]["rowSpan"] == 1
+
+
+def test_tidy_refuses_what_is_not_a_grid() -> None:
+    doc = build(add("chart-1", id="leaf"))
+
+    with pytest.raises(OperationError, match="not lay its children out on a grid"):
+        apply(doc, {"op": "tidy", "parent": "leaf"})
+    with pytest.raises(OperationError, match="unknown node"):
+        apply(doc, {"op": "tidy", "parent": "gone"})
+
+
+def test_tidy_is_accepted_by_both_write_requests() -> None:
+    from superset.canvas.definition.schemas import (
+        ApplyOperationsRequest,
+        DraftOperationsRequest,
+    )
+
+    ApplyOperationsRequest.model_validate({"base_revision": 0, "ops": [{"op": "tidy"}]})
+    DraftOperationsRequest.model_validate(
+        {"revision": 0, "ops": [{"op": "tidy", "parent": "g"}]}
+    )
