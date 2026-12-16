@@ -25,7 +25,7 @@ import {
   LOG_ACTIONS_CANVAS_ERROR,
 } from 'src/logger/LogUtils';
 import { useCanvasLogger } from './useCanvasLogger';
-import { DroppedOperation, droppedMessage } from './draftRebase';
+import { DroppedOperation, droppedMessage, UNCHECKED } from './draftRebase';
 
 /**
  * Starting a draft on a canvas, or reopening the one the user already has
@@ -41,7 +41,7 @@ export function useStartDraft(
   canvasId: number,
   onStarted: (token: string) => void,
 ) {
-  const { addDangerToast, addInfoToast } = useToasts();
+  const { addDangerToast, addInfoToast, addWarningToast } = useToasts();
   const [starting, setStarting] = useState(false);
   const current = useRef<number | undefined>(canvasId);
 
@@ -66,7 +66,7 @@ export function useStartDraft(
       if (typeof token === 'string') {
         // Opens the draft funnel that `canvas_draft_end` closes. The token
         // itself is never recorded.
-        const { resumed, empty, dropped } = json.result;
+        const { resumed, empty, dropped, unchecked } = json.result;
         log(LOG_ACTIONS_CANVAS_DRAFT_START, { resumed: Boolean(resumed) });
         onStarted(token);
         if (resumed && !empty) {
@@ -76,8 +76,10 @@ export function useStartDraft(
             ),
           );
         }
+        if (unchecked) addWarningToast(UNCHECKED(), { duration: 0 });
         const lost = droppedMessage(dropped as DroppedOperation[] | undefined);
-        if (lost) addDangerToast(lost);
+        // Stays until dismissed: it names changes that are gone.
+        if (lost) addDangerToast(lost, { duration: 0 });
       } else {
         log(LOG_ACTIONS_CANVAS_ERROR, { scope: 'draft_start', has_err: true });
         addDangerToast(t('Editing could not be started.'));
@@ -94,7 +96,7 @@ export function useStartDraft(
     } finally {
       setStarting(false);
     }
-  }, [canvasId, log, onStarted, addDangerToast, addInfoToast]);
+  }, [canvasId, log, onStarted, addDangerToast, addInfoToast, addWarningToast]);
 
   return { start, starting };
 }

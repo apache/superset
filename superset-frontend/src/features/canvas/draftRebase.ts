@@ -26,25 +26,55 @@ export interface DroppedOperation {
   reason?: string;
 }
 
-/** Whether a 409 says the canvas was published since the draft started. */
-export const isCanvasChanged = (error: object): boolean =>
-  (error as { canvasChanged?: unknown }).canvasChanged === true;
+/**
+ * Whether a 409 says the canvas, or a widget the draft changed, was published
+ * since the draft started: either is answered by a rebase, which carries what
+ * still applies and lists the rest.
+ */
+export const isCanvasChanged = (error: object): boolean => {
+  const { canvasChanged, error_type: errorType } = error as {
+    canvasChanged?: unknown;
+    error_type?: unknown;
+  };
+  return canvasChanged === true || errorType === 'WidgetRevisionConflict';
+};
 
 export const REBASED = () =>
   t(
     'The canvas changed since this draft started, so your changes were reapplied to the latest version. Review them, then save.',
   );
 
-/** What to tell the user about the operations a rebase left out, if any. */
+/** The carry could not be checked, so every change is back and unvetted. */
+export const UNCHECKED = () =>
+  t(
+    'The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save.',
+  );
+
+const OP_NAMES: Record<string, () => string> = {
+  add: () => t('a new widget'),
+  remove: () => t('a removal'),
+  edit: () => t('an edit'),
+  place: () => t('a move'),
+  move: () => t('a move'),
+  resize: () => t('a resize'),
+};
+
+/** What to tell the user about the changes a rebase left out, if any. */
 export function droppedMessage(
   dropped: DroppedOperation[] | undefined,
 ): string | undefined {
   if (!dropped?.length) return undefined;
-  const names = [
-    ...new Set(
-      dropped.map(entry => entry.title || entry.nodeId || entry.op || '?'),
-    ),
-  ].join(', ');
+  // One name per change, so the count and the list agree.
+  const names = dropped
+    .map(
+      entry =>
+        entry.title ||
+        (entry.op && OP_NAMES[entry.op]?.()) ||
+        entry.nodeId ||
+        entry.op ||
+        '?',
+    )
+    .join(', ');
   return t(
     '%s change(s) no longer apply to the latest canvas and were left out: %s',
     dropped.length,

@@ -201,6 +201,7 @@ export default function CanvasBody({
   const toolbar = (
     <CanvasToolbar
       canEdit={result.canEdit}
+      openDraft={result.openDraft}
       // Undo, redo and their shortcuts go with a draft that is gone.
       draftToken={draftGone ? undefined : draftToken}
       onEnter={start}

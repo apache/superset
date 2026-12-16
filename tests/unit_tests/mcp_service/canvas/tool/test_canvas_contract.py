@@ -307,9 +307,8 @@ DRAFT_RECOVERY_GUIDANCE = {
     "commit_canvas_draft": (
         "Publish a canvas draft and delete it",
         "only when the person asks to publish",
-        "On ``CanvasRevisionConflict``, call ``create_canvas_draft`` "
-        "to rebase the draft",
-        "``WidgetRevisionConflict``, delete it and start a fresh draft",
+        "On ``CanvasRevisionConflict`` or ``WidgetRevisionConflict``",
+        "call ``create_canvas_draft`` to rebase the draft",
         "``DraftRevisionConflict``, reload the draft",
     ),
 }

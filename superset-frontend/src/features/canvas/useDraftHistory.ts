@@ -26,6 +26,7 @@ import {
   droppedMessage,
   isCanvasChanged,
   REBASED,
+  UNCHECKED,
 } from './draftRebase';
 
 export interface DraftHistory {
@@ -142,9 +143,10 @@ export function useDraftHistory(
       if (currentToken.current !== token) return;
       const result = json?.result ?? {};
       settle(token, result);
-      addWarningToast(REBASED());
+      addWarningToast(result.unchecked ? UNCHECKED() : REBASED());
       const lost = droppedMessage(result.dropped as DroppedOperation[]);
-      if (lost) addDangerToast(lost);
+      // Stays until dismissed: it names changes that are gone.
+      if (lost) addDangerToast(lost, { duration: 0 });
     } catch (response) {
       const { message, error } = await getClientErrorObject(response);
       if (currentToken.current !== token) return;

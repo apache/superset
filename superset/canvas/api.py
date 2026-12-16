@@ -68,6 +68,7 @@ from superset.commands.canvas.draft import (
     CreateCanvasDraftCommand,
     DeleteCanvasDraftCommand,
     draft_payload,
+    has_open_draft,
     load_draft,
     RebaseCanvasDraftCommand,
     RewindCanvasDraftCommand,
@@ -756,6 +757,11 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                             description: >-
                               Whether the current user may apply operations to
                               this canvas
+                          openDraft:
+                            type: boolean
+                            description: >-
+                              Whether the current user has a draft of this
+                              canvas open, which Edit resumes
             401:
               $ref: '#/components/responses/401'
             404:
@@ -763,13 +769,15 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         """
         canvas = _get_canvas(id_or_uuid)
         definition = CanvasDAO.load(canvas)
+        can_edit = _can_edit(canvas)
         return self.response(
             200,
             result={
                 "version": canvas.definition_version,
                 "revision": canvas.revision,
                 "definition": definition,
-                "canEdit": _can_edit(canvas),
+                "canEdit": can_edit,
+                "openDraft": can_edit and has_open_draft(canvas),
                 **resolve_scopes(definition),
                 **render_context(definition),
             },
@@ -892,6 +900,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                 **draft_payload(draft, resolved=False),
                 "resumed": draft.resumed,
                 "dropped": draft.dropped,
+                "unchecked": draft.unchecked,
             },
         )
 
@@ -1141,7 +1150,12 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         draft = RebaseCanvasDraftCommand(_draft_token(), body.revision).run()
         add_extra_log_payload(canvas_id=draft.canvas_id)
         return self.response(
-            200, result={**draft_payload(draft), "dropped": draft.dropped}
+            200,
+            result={
+                **draft_payload(draft),
+                "dropped": draft.dropped,
+                "unchecked": draft.unchecked,
+            },
         )
 
     @expose("/draft/commit", methods=("POST",))

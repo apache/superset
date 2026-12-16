@@ -214,6 +214,26 @@ test('editing stays off until the rebase after a refused publish answers', async
   expect(onBusyChange).toHaveBeenLastCalledWith(false);
 });
 
+test('a publish refused because a widget was saved since hands the draft to a rebase too', async () => {
+  fetchMock.post(commitEndpoint, {
+    status: 409,
+    body: {
+      message: 'Widgets this draft changes were saved since',
+      canvasChanged: false,
+      error_type: 'WidgetRevisionConflict',
+    },
+  });
+  const onCanvasChanged = jest.fn();
+  render(<Harness onClosed={jest.fn()} onCanvasChanged={onCanvasChanged} />, {
+    useRedux: true,
+  });
+
+  click('Publish');
+
+  await waitFor(() => expect(onCanvasChanged).toHaveBeenCalledTimes(1));
+  expect(mockToasts.addDangerToast).not.toHaveBeenCalled();
+});
+
 test('a publish refused for another reason is still reported', async () => {
   fetchMock.post(commitEndpoint, {
     status: 409,

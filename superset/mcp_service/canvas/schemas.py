@@ -321,8 +321,15 @@ class CanvasDraftResponse(_Compact):
     )
     dropped: list[dict[str, Any]] | None = Field(
         default=None,
-        description="Operations left out when the draft was carried onto the "
+        description="Changes left out when the draft was carried onto the "
         "latest canvas, each with its nodeId, title and reason.",
+    )
+    unchecked: bool | None = Field(
+        default=None,
+        description="The draft was carried onto the latest canvas without "
+        "checking its changes against what was published since, because the "
+        "canvas was restored or the draft outlived the change log; the user "
+        "should review it before publishing.",
     )
     error: str | None = None
     error_type: CanvasErrorType | None = None

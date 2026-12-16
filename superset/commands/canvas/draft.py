@@ -72,12 +72,12 @@ from superset.commands.canvas.apply_ops import (
     apply_or_raise,
     ApplyCanvasOperationsCommand,
     placement_issues,
+    saved_widget_rows,
 )
 from superset.commands.canvas.exceptions import (
     CanvasDraftNotFoundError,
     CanvasForbiddenError,
     CanvasNotFoundError,
-    DefinitionConflictError,
     DefinitionInvalidError,
     DraftConflictError,
 )
@@ -217,10 +217,12 @@ class CanvasDraft:
     undone: list[
         tuple[list[dict[str, Any]], dict[str, StoredWidget], dict[str, Any]]
     ] = field(default_factory=list)
-    # Not stored: whether starting a draft returned one already open, and the
-    # operations a rebase left out because they no longer apply.
+    # Not stored: whether starting a draft returned one already open, the
+    # changes a rebase left out because they no longer apply, and whether a
+    # rebase carried the draft without checking what it crosses.
     resumed: bool = False
     dropped: list[dict[str, Any]] = field(default_factory=list)
+    unchecked: bool = False
 
     @property
     def can_undo(self) -> bool:
@@ -318,6 +320,11 @@ def _open_draft(canvas: Canvas) -> CanvasDraft | None:
     except CanvasDraftNotFoundError:
         return None
     return draft if draft.canvas_id == canvas.id else None
+
+
+def has_open_draft(canvas: Canvas) -> bool:
+    """Whether the caller has a draft of ``canvas`` open, for the viewer."""
+    return _open_draft(canvas) is not None
 
 
 @contextmanager
@@ -546,9 +553,6 @@ def _resume(draft: CanvasDraft, canvas: Canvas) -> CanvasDraft:
         except DraftConflictError:
             # Another write holds the draft; commit will rebase later.
             pass
-        except DefinitionConflictError:
-            # Too far behind to carry over; commit says so.
-            pass
     draft.resumed = True
     return draft
 
@@ -709,9 +713,15 @@ class RebaseCanvasDraftCommand:
     This replays the draft's requests on the latest canvas instead, as commit
     would, one request at a time so layout resolves where the draft resolved
     it. An operation that no longer applies -- its widget was removed, say --
-    is left out and listed in ``dropped``; the rest are kept. The result is a
-    new draft revision for the editor to review before committing, so nothing
-    is published that its author has not seen.
+    is left out and listed in ``dropped``; the rest are kept. So is an edit to
+    a widget somebody saved since: the draft reads their widget instead. The
+    result is a new draft revision for the editor to review before committing,
+    so nothing is published that its author has not seen.
+
+    When the operation log no longer reaches back to the draft -- the canvas
+    was restored to an earlier version, or the draft is older than the log --
+    there is nothing to check the draft's changes against, so they are all
+    carried and the draft is marked ``unchecked`` for its editor to review.
     """
 
     def __init__(self, token: str, revision: int) -> None:
@@ -735,8 +745,11 @@ class RebaseCanvasDraftCommand:
         titles = render_context(draft.definition, resolver=draft.resolver())["titles"]
         # A draft with nothing to carry onto the canvas needs no log to do it.
         published = (
-            _published_touches(canvas, draft.base_revision) if any(draft.ops) else []
+            _published_touches(canvas, draft.base_revision)
+            if any(draft.ops) or draft.widgets
+            else []
         )
+        unchecked = published is None
         definition = CanvasDAO.load(canvas)
         # Every id either side uses, so a renamed placement takes neither.
         taken = set(definition.get("nodes") or {}) | set(
@@ -751,7 +764,9 @@ class RebaseCanvasDraftCommand:
         dropped: list[dict[str, Any]] = []
         lost_widgets: set[str] = set()
         for index, group in enumerate(draft.ops):
-            kept, lost = _carried(group, definition, published, renames, taken, own)
+            kept, lost = _carried(
+                group, definition, published or [], renames, taken, own
+            )
             while True:
                 try:
                     definition, _ = apply_or_raise(
@@ -814,6 +829,7 @@ class RebaseCanvasDraftCommand:
             op["widgetId"] for group in ops for op in group if op.get("widgetId")
         }
         unused = lost_widgets - still_used
+        unused |= _stale_widget_edits(draft, definition, titles, dropped, steps)
         draft.widgets = {k: v for k, v in draft.widgets.items() if k not in unused}
         # Undo restores widgets from here, so they leave the history too.
         draft.widget_history = [
@@ -829,6 +845,7 @@ class RebaseCanvasDraftCommand:
         draft.undone = []
         draft.revision += 1
         draft.dropped = dropped
+        draft.unchecked = unchecked
         _save(draft)
         return draft
 
@@ -836,15 +853,54 @@ class RebaseCanvasDraftCommand:
 CHANGED_ELSEWHERE = "changed by someone else since this draft started"
 
 
-def _published_touches(canvas: Canvas, base_revision: int) -> list[Touch]:
+def _stale_widget_edits(
+    draft: CanvasDraft,
+    definition: dict[str, Any],
+    titles: dict[str, Any],
+    dropped: list[dict[str, Any]],
+    steps: list[dict[str, Any]],
+) -> set[str]:
+    """
+    The widgets the draft changed that somebody saved since it took its copy.
+    Publishing the copy would undo their save, so each is listed in
+    ``dropped``, its edits leave ``steps``, and the draft reads their widget
+    in its place. The widget's own revision says so, log or no log.
+    """
+    _, stale = saved_widget_rows(draft.widgets)
+    for widget_id in stale:
+        holders = [
+            node_id
+            for node_id, node in definition["nodes"].items()
+            if node.get("widgetId") == widget_id
+        ]
+        dropped.append(
+            {
+                "op": "edit",
+                "nodeId": holders[0] if holders else None,
+                "title": titles.get(holders[0]) if holders else None,
+                "reason": CHANGED_ELSEWHERE,
+            }
+        )
+        for step in steps:
+            step["changes"] = [
+                change
+                for change in step["changes"]
+                if change.get("nodeId") not in holders
+                or change.get("kind") not in ("edited", "renamed")
+            ]
+    return set(stale)
+
+
+def _published_touches(canvas: Canvas, base_revision: int) -> list[Touch] | None:
     """
     What was published on ``canvas`` since ``base_revision``, read from the
-    operation log. Refused when the log no longer reaches back that far, as a
-    stale write is, rather than carrying the draft over changes it can't see.
+    operation log, or ``None`` when the log no longer reaches back that far:
+    a version was restored, which starts the log over, or the draft outlived
+    the log's retention. Nothing then says what the draft's changes cross.
     """
     oldest = CanvasDAO.oldest_logged_revision(canvas.id)
     if oldest is None or oldest > base_revision + 1:
-        raise DefinitionConflictError(canvas.revision, [], stale=True)
+        return None
     return [
         Touch(node_id, FieldGroup(group))
         for row in CanvasDAO.ops_since(canvas.id, base_revision, until=canvas.revision)

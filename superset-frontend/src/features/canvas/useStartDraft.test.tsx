@@ -166,6 +166,24 @@ test('a fresh or empty draft opens without a notice', async () => {
   expect(texts).toEqual([]);
 });
 
+test('a draft carried over unchecked says so', async () => {
+  const { texts } = await startWithStore({
+    token: 'tok-123',
+    revision: 22,
+    resumed: true,
+    empty: false,
+    dropped: [],
+    unchecked: true,
+  });
+
+  expect(texts).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining('were reopened'),
+      expect.stringContaining('without checking'),
+    ]),
+  );
+});
+
 test('changes a reopened draft could not carry over are named', async () => {
   const { texts } = await startWithStore({
     token: 'tok-123',
@@ -179,7 +197,8 @@ test('changes a reopened draft could not carry over are named', async () => {
   expect(texts).toEqual(
     expect.arrayContaining([
       expect.stringContaining('were reopened'),
-      expect.stringMatching(/left out: b$/),
+      // Named by what it was, never by an internal id.
+      expect.stringMatching(/left out: a move$/),
     ]),
   );
 });

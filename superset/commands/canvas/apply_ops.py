@@ -360,6 +360,30 @@ def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]
     return checked
 
 
+def saved_widget_rows(
+    pending: dict[str, StoredWidget],
+) -> tuple[dict[str, Widget], list[str]]:
+    """
+    The rows of the saved widgets in ``pending``, by UUID, and the ids of
+    those saved since they were loaded: the row is gone, or its revision is
+    not the one the copy was taken at.
+    """
+    saved = {w: s.revision for w, s in pending.items() if s.revision is not None}
+    rows: dict[str, Widget] = {}
+    if saved:
+        by_uuid = {UUID(widget_id): widget_id for widget_id in saved}
+        rows = {
+            by_uuid[UUID(str(row.uuid))]: row
+            for row in db.session.query(Widget).filter(Widget.uuid.in_(by_uuid))  # type: ignore[attr-defined,unused-ignore]
+        }
+    changed = sorted(
+        widget_id
+        for widget_id, revision in saved.items()
+        if widget_id not in rows or rows[widget_id].revision != revision
+    )
+    return rows, changed
+
+
 def save_widgets(
     pending: dict[str, StoredWidget],
     canvas: Canvas,
@@ -379,21 +403,9 @@ def save_widgets(
     Returns the changes to existing widgets as ``set_props`` and ``rename``
     operations on each placement of them in ``definition``, for the log.
     """
-    saved = {w: s.revision for w, s in pending.items() if s.revision is not None}
-    rows: dict[str, Widget] = {}
-    if saved:
-        by_uuid = {UUID(widget_id): widget_id for widget_id in saved}
-        rows = {
-            by_uuid[UUID(str(row.uuid))]: row
-            for row in db.session.query(Widget).filter(Widget.uuid.in_(by_uuid))  # type: ignore[attr-defined,unused-ignore]
-        }
+    rows, changed = saved_widget_rows(pending)
     # A conflict first: a stale copy may also fail its type's check, and the
-    # fix for a conflict is a fresh draft, not a fix to the widget.
-    changed = sorted(
-        widget_id
-        for widget_id, revision in saved.items()
-        if widget_id not in rows or rows[widget_id].revision != revision
-    )
+    # fix for a conflict is a rebase, not a fix to the widget.
     if changed:
         raise DraftConflictError(
             canvas.revision, widgets=changed, current_canvas_revision=canvas.revision

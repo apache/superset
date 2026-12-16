@@ -39,6 +39,8 @@ def _create_canvas_draft_impl(canvas_id: int | str) -> dict[str, Any]:
         result["resumed"] = True
     if draft.dropped:
         result["dropped"] = draft.dropped
+    if draft.unchecked:
+        result["unchecked"] = True
     return result
 
 
@@ -63,6 +65,8 @@ def create_canvas_draft(canvas_id: int | str) -> CanvasDraftResponse:
 
     If the user already has a draft of the canvas open, that draft is returned
     (``resumed``), carried onto the latest canvas if it moved on; ``dropped``
-    lists its operations that no longer apply. Tell the user about both.
+    lists its changes that no longer apply, and ``unchecked`` says the carry
+    could not be checked against what was published since. Tell the user
+    about all three.
     """
     return CanvasDraftResponse.model_validate(_create_canvas_draft_impl(canvas_id))

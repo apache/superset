@@ -1282,11 +1282,15 @@ def test_rebase_leaves_out_what_someone_else_changed_since(store: Store) -> None
     ]
 
 
-def test_rebase_is_refused_once_the_log_no_longer_reaches_the_draft(
+def test_rebase_carries_a_draft_unchecked_once_the_log_no_longer_reaches_it(
     store: Store,
 ) -> None:
+    """
+    A restored version starts the log over, so nothing says what the draft's
+    changes cross. They are all carried, and the draft says it was not checked,
+    rather than stranding every change behind a Save that always fails.
+    """
     from superset.commands.canvas import draft as drafts
-    from superset.commands.canvas.exceptions import DefinitionConflictError
 
     dao: Any = drafts.CanvasDAO
     dao.load.return_value = _two_notes()
@@ -1295,10 +1299,54 @@ def test_rebase_is_refused_once_the_log_no_longer_reaches_the_draft(
     _moved_on_without_b(dao)
     dao.oldest_logged_revision.return_value = 6
 
-    with pytest.raises(DefinitionConflictError):
-        drafts.RebaseCanvasDraftCommand(draft.token, 1).run()
-    # Resuming it still works; the draft is just not carried over.
-    assert drafts.CreateCanvasDraftCommand(7).run().base_revision == 3
+    rebased = drafts.RebaseCanvasDraftCommand(draft.token, 1).run()
+
+    assert (rebased.base_revision, rebased.unchecked, rebased.dropped) == (4, True, [])
+    assert rebased.definition["nodes"]["a"]["layout"]["col"] == 13
+    dao.ops_since.assert_not_called()
+    # Checked carries don't say so.
+    assert drafts.load_draft(draft.token).unchecked is False
+
+
+def test_rebase_leaves_out_an_edit_to_a_widget_someone_saved_since(
+    store: Store, mocker: MockerFixture
+) -> None:
+    """
+    Publishing the draft's copy would undo their save, and commit would refuse
+    it anyway; left out here, the rest of the draft can still be published and
+    the draft reads their widget.
+    """
+    from superset.commands.canvas import draft as drafts
+
+    placed = _two_notes()
+    placed["root"]["children"].append("chart")
+    placed["nodes"]["chart"] = {
+        "widgetId": "chart-1",
+        "layout": {"col": 1, "row": 5, "colSpan": 12, "rowSpan": 2},
+    }
+    dao: Any = drafts.CanvasDAO
+    dao.load.return_value = placed
+    draft = drafts.CreateCanvasDraftCommand(7).run()
+    draft, _ = drafts.ApplyCanvasDraftOperationsCommand(
+        draft.token, 0, ops({"op": "set_props", "id": "chart", "props": {}})
+    ).run()
+    draft, _ = drafts.ApplyCanvasDraftOperationsCommand(
+        draft.token, 1, ops(_place("a", 13))
+    ).run()
+    assert "chart-1" in draft.widgets
+    _published(dao, placed, ("b", "layout"))
+    mocker.patch(f"{DRAFT}.saved_widget_rows", return_value=({}, ["chart-1"]))
+
+    rebased = drafts.RebaseCanvasDraftCommand(draft.token, 2).run()
+
+    assert "chart-1" not in rebased.widgets
+    assert all("chart-1" not in widgets for widgets in rebased.widget_history)
+    assert rebased.definition["nodes"]["a"]["layout"]["col"] == 13
+    assert [
+        (entry["op"], entry["nodeId"], entry["reason"]) for entry in rebased.dropped
+    ] == [("edit", "chart", drafts.CHANGED_ELSEWHERE)]
+    payload = drafts.draft_payload(rebased, resolved=False)
+    assert payload["changes"] == [{"kind": "moved", "nodeId": "a", "by": "user"}]
 
 
 def test_a_rebase_that_leaves_nothing_publishes_nothing(
