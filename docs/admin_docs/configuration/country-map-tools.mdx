@@ -41,8 +41,9 @@ To add a new country to the list, you'd have to edit files in
    the existing modules there are the best reference for the pattern. Then import the module and add it to
    `REGISTRY` in `scripts/maps/countries/__init__.py`; unregistered modules are ignored by the build.
 3. Install the Python geo stack (`pip install geopandas shapely matplotlib requests`), then regenerate the GeoJSON files, `countries.ts` and `docs/data/countries.json`:
-   `cd superset-frontend && npm run update-maps`. Iterate on just your country with a rendered
-   preview via `python3 plugins/plugin-chart-country-map/scripts/build_maps.py --countries <name> --preview --out-dir /tmp/maps-preview`.
+   `cd superset-frontend && npm run update-maps`. If you added a module in step 2, iterate on just that module with a rendered
+   preview via `python3 plugins/plugin-chart-country-map/scripts/build_maps.py --countries <NAME> --preview --out-dir /tmp/maps-preview`,
+   where `<NAME>` is the module's registered `NAME` (e.g. `south africa`); `--countries` only accepts registered module names, so a country added just to `COUNTRIES` needs the full build.
 4. Install superset-frontend dependencies: `cd superset-frontend && npm install`
 5. Verify your countries in Superset plugins storybook: `npm run plugins:storybook`.
 6. Build and install Superset from source code.
