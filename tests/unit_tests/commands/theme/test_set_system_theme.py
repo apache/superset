@@ -18,6 +18,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy import Update
 
 from superset.commands.theme.exceptions import ThemeNotFoundError
 from superset.commands.theme.set_system_theme import (
@@ -176,7 +177,7 @@ class TestSystemThemeConstraints:
         # Get the actual SQL expression that was executed
         sql_expr = mock_session.execute.call_args[0][0]
 
-        assert sql_expr is not None
+        assert isinstance(sql_expr, Update)
 
     @patch("superset.commands.theme.set_system_theme.db.session")
     @patch("superset.commands.theme.set_system_theme.ThemeDAO")
@@ -200,4 +201,4 @@ class TestSystemThemeConstraints:
         # Get the actual SQL expression that was executed
         sql_expr = mock_session.execute.call_args[0][0]
 
-        assert sql_expr is not None
+        assert isinstance(sql_expr, Update)
