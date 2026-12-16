@@ -203,6 +203,109 @@ def test_upgrade_skips_rows_with_deeply_nested_extra(engine) -> None:
         assert check.get(Database, 1).sqlalchemy_uri.startswith("databricks+pyodbc://")
 
 
+def test_upgrade_and_downgrade_apply_catalog_perms_for_rows_with_a_catalog(
+    engine,
+) -> None:
+    """Only rows naming a catalog, in the query or ``connect_args``, are handled."""
+    with_connect_args = json.dumps(
+        {"engine_params": {"connect_args": {"catalog": "from_args"}}}
+    )
+    with Session(engine) as seed:
+        seed.add_all(
+            [
+                Database(
+                    id=1,
+                    sqlalchemy_uri=f"databricks+pyodbc://token:{MASK}@h:443/db",
+                    extra=with_connect_args,
+                ),
+                Database(
+                    id=2,
+                    sqlalchemy_uri=(
+                        f"databricks+pyodbc://token:{MASK}@h:443/db?catalog=from_uri"
+                    ),
+                    extra=EXTRA,
+                ),
+                Database(
+                    id=3,
+                    sqlalchemy_uri=f"databricks+pyodbc://token:{MASK}@h:443/db",
+                    extra=EXTRA,
+                ),
+            ]
+        )
+        seed.commit()
+
+    with patch.object(migration, "_apply_catalog_perms") as apply_perms:
+        with engine.begin() as conn:
+            _run(migration.upgrade, conn)
+        assert apply_perms.call_args.args[1] == {1: "from_args", 2: "from_uri"}
+        assert apply_perms.call_args.kwargs == {"upgrade": True}
+
+        with engine.begin() as conn:
+            _run(migration.downgrade, conn)
+        assert apply_perms.call_args.args[1] == {1: "from_args", 2: "from_uri"}
+        assert apply_perms.call_args.kwargs == {"upgrade": False}
+
+
+def test_schema_only_role_keeps_access_after_upgrade(mocker, session) -> None:
+    """
+    A role holding only a ``[db].[schema]`` grant is moved onto the catalog-aware
+    permission when the connection is converted, and back on downgrade.
+    """
+    from superset.migrations.shared.security_converge import (
+        Permission,
+        PermissionView,
+        ViewMenu,
+    )
+    from superset.models.core import Database as CoreDatabase
+
+    engine = session.get_bind()
+    CoreDatabase.metadata.create_all(engine)
+    mocker.patch.object(migration, "op")
+    mocker.patch.object(migration, "db").Session.return_value = session
+    mocker.patch("superset.migrations.shared.catalogs.op")
+    mocker.patch(
+        "superset.migrations.shared.catalogs.db"
+    ).Session.return_value = session
+    mocker.patch.object(CoreDatabase, "get_all_schema_names", return_value=["public"])
+    mocker.patch.object(CoreDatabase, "get_all_catalog_names", return_value=["main"])
+
+    database = CoreDatabase(
+        database_name="my_db",
+        sqlalchemy_uri=f"databricks+pyodbc://token:{MASK}@host:443/db",
+        extra=json.dumps({"engine_params": {"connect_args": {"catalog": "main"}}}),
+    )
+    session.add(database)
+    session.commit()
+
+    def role_views() -> set[tuple[str, str]]:
+        return {
+            (view_menu, permission)
+            for view_menu, permission in session.query(ViewMenu.name, Permission.name)
+            .join(PermissionView, ViewMenu.id == PermissionView.view_menu_id)
+            .join(Permission, PermissionView.permission_id == Permission.id)
+            .all()
+        }
+
+    schema_perm = ViewMenu(name="[my_db].[public]")
+    session.add(schema_perm)
+    session.flush()
+    permission = Permission(name="schema_access")
+    session.add(permission)
+    session.flush()
+    session.add(
+        PermissionView(permission_id=permission.id, view_menu_id=schema_perm.id)
+    )
+    session.commit()
+
+    migration.upgrade()
+    assert ("[my_db].[main].[public]", "schema_access") in role_views()
+    assert ("[my_db].[public]", "schema_access") not in role_views()
+
+    migration.downgrade()
+    assert ("[my_db].[public]", "schema_access") in role_views()
+    assert ("[my_db].[main].[public]", "schema_access") not in role_views()
+
+
 def test_upgrade_is_idempotent(engine) -> None:
     with Session(engine) as seed:
         seed.add(

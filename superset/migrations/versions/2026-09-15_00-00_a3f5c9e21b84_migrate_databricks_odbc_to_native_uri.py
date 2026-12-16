@@ -52,6 +52,15 @@ copied from a migrated connection, since a copy lives under a different row id.
 The marker is an unknown key to the ``extra`` validator, which tolerates it, and
 is cosmetic until the connection is next saved through the API.
 
+The ODBC engine spec has no notion of catalogs, so ``4081be5b6b74`` skipped these
+connections and their schema permissions are still ``[db].[schema]``. The native
+spec reads the default catalog from the connection, which turns the same schema
+permissions into ``[db].[catalog].[schema]``. For converted rows that name a
+catalog (in the URI query or ``connect_args``) ``upgrade`` therefore runs the
+catalog permission upgrade, so roles holding only a schema grant keep access, and
+``downgrade`` reverses it. Rows that name no catalog are left alone: resolving
+their default catalog needs a live connection to the workspace.
+
 A row whose ``extra`` is not a valid JSON object is logged and skipped in both
 directions rather than aborting the run. ``paginated_update`` commits per
 batch, and each migrated row receives its new URI and marker together, so a
@@ -71,7 +80,9 @@ from typing import Any
 
 from alembic import op
 from sqlalchemy import Column, Integer, Text
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.engine.url import make_url
+from sqlalchemy.exc import ArgumentError
+from sqlalchemy.orm import declarative_base, lazyload
 
 from superset import db
 from superset.migrations.shared.utils import paginated_update
@@ -147,6 +158,56 @@ def _safe_load_extra(database: Database) -> dict[str, Any] | None:
         return None
 
 
+def _explicit_catalog(uri: str, extra: dict[str, Any]) -> str | None:
+    """
+    The catalog named by a connection, from the URI query or ``connect_args``.
+
+    Mirrors where the native engine spec looks, without opening a connection.
+    """
+    try:
+        catalog = make_url(uri).query.get("catalog")
+    except ArgumentError:
+        catalog = None
+    if not catalog:
+        connect_args = (extra.get("engine_params") or {}).get("connect_args") or {}
+        catalog = connect_args.get("catalog")
+    return catalog if isinstance(catalog, str) and catalog else None
+
+
+def _apply_catalog_perms(session: Any, catalogs: dict[int, str], upgrade: bool) -> None:
+    """Run the catalog permission upgrade or downgrade for the given databases."""
+    # Imported lazily: these modules pull in the full application models.
+    from superset.db_engine_specs.base import GenericDBException
+    from superset.migrations.shared.catalogs import (
+        downgrade_database_catalogs,
+        upgrade_database_catalogs,
+    )
+    from superset.models.core import Database as CoreDatabase
+
+    if not catalogs:
+        return
+    # Avoid eager-loading the ``ssh_tunnel`` backref, whose table may have columns
+    # added by later revisions.
+    databases = (
+        session.query(CoreDatabase)
+        .options(lazyload(CoreDatabase.ssh_tunnel))
+        .filter(CoreDatabase.id.in_(list(catalogs)))
+        .all()
+    )
+    for database in databases:
+        try:
+            if upgrade:
+                upgrade_database_catalogs(database, catalogs[database.id], session)
+            else:
+                downgrade_database_catalogs(database, catalogs[database.id], session)
+        except GenericDBException as ex:
+            logger.warning(
+                "Error updating catalog permissions for database %s: %s",
+                database.database_name,
+                ex,
+            )
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     session = db.Session(bind=bind)
@@ -154,6 +215,7 @@ def upgrade() -> None:
     query = session.query(Database).filter(
         Database.sqlalchemy_uri.like(f"{ODBC_SCHEME}://%")
     )
+    catalogs: dict[int, str] = {}
     for database in paginated_update(query):
         updated = _swap_scheme(database.sqlalchemy_uri, ODBC_SCHEME, NATIVE_SCHEME)
         if updated is None:
@@ -164,7 +226,11 @@ def upgrade() -> None:
         extra[MIGRATION_MARKER] = _marker_value(database)
         database.sqlalchemy_uri = updated
         database.extra = json.dumps(extra)
+        if catalog := _explicit_catalog(updated, extra):
+            catalogs[database.id] = catalog
 
+    session.commit()
+    _apply_catalog_perms(session, catalogs, upgrade=True)
     session.commit()
 
 
@@ -175,6 +241,7 @@ def downgrade() -> None:
     query = session.query(Database).filter(
         Database.sqlalchemy_uri.like(f"{NATIVE_SCHEME}://%")
     )
+    catalogs: dict[int, str] = {}
     for database in paginated_update(query):
         extra = _safe_load_extra(database)
         if extra is None or extra.get(MIGRATION_MARKER) != _marker_value(database):
@@ -186,7 +253,11 @@ def downgrade() -> None:
         if reverted is None:
             continue
         database.sqlalchemy_uri = reverted
+        if catalog := _explicit_catalog(reverted, extra):
+            catalogs[database.id] = catalog
         extra.pop(MIGRATION_MARKER, None)
         database.extra = json.dumps(extra) if extra else None
 
+    session.commit()
+    _apply_catalog_perms(session, catalogs, upgrade=False)
     session.commit()
