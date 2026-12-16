@@ -302,13 +302,6 @@ class SwapOp(_Model):
     partner: str
 
 
-class TidyOp(_Model):
-    """Even out row heights and close gaps, on ``parent``'s grid or all."""
-
-    op: Literal["tidy"]
-    parent: str | None = None
-
-
 class SetPropsOp(_Model):
     """
     Replace the props of the widget a placement holds, stored at its current
@@ -360,7 +353,6 @@ Operation = Annotated[
         MoveOp,
         PlaceOp,
         SwapOp,
-        TidyOp,
         SetPropsOp,
         RenameOp,
         SetScopeOp,

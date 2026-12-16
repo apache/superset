@@ -70,15 +70,11 @@ def placements(monkeypatch: pytest.MonkeyPatch) -> Any:
     from superset_core.canvas import placements
 
     from superset.core.api.core_api_injection import inject_canvas_implementations
-    from superset.extensions import security_manager
 
     # Puts back whatever the app injected, once the test ends.
     for name in ("load_placed_widget", "editable_widgets"):
         monkeypatch.setattr(placements, name, getattr(placements, name))
     inject_canvas_implementations()
-    # The role permission the canvas's read routes require; no user is
-    # logged in here, so it is granted outright.
-    monkeypatch.setattr(security_manager, "can_access", lambda *_: True)
     return placements
 
 
@@ -129,25 +125,6 @@ def test_extensions_read_a_placed_widget_with_the_canvas_access_rules(
     ]:
         with pytest.raises(placements.PlacementNotFoundError):
             placements.load_placed_widget(canvas_id, placement_id, token)
-
-
-def test_a_role_without_canvas_read_sees_no_placement(
-    full_api_access: None,
-    canvas: Any,
-    widget_types: FakeResolver,
-    placements: Any,
-    mocker: MockerFixture,
-) -> None:
-    from superset.extensions import security_manager
-
-    can_access = mocker.patch.object(security_manager, "can_access", return_value=False)
-    load = mocker.patch("superset.commands.canvas.placement_data.load_placement")
-
-    with pytest.raises(placements.PlacementNotFoundError):
-        placements.load_placed_widget("100", "chart")
-
-    can_access.assert_called_once_with("can_read", "Canvas")
-    load.assert_not_called()
 
 
 def test_a_placement_reads_from_the_callers_own_draft(

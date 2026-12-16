@@ -109,31 +109,6 @@ def _unsupported_table_preview() -> ChartError:
     )
 
 
-def _normalize_order_by(config: BulletChartConfig, config_dict: dict[str, Any]) -> None:
-    """Follow canonical role outputs while deferring unresolved inherited sorts."""
-    # Sort targets may use ergonomic role names or labels. Canonicalize
-    # physical-name targets and leave explicit display labels untouched.
-    # A merged validation copy omits native dimensions; its native sorts
-    # belong to query-contract validation, not physical-column resolution.
-    metric = config_dict["metric"]
-    for order in config_dict.get("order_by") or []:
-        try:
-            role, index = resolve_bullet_order_target(
-                order["column"], config.order_dimensions, config.metric
-            )
-        except ValueError:
-            if config.dimensions is None and config._inherited_groupby is None:
-                # Partial update dimension sorts need the saved hierarchy;
-                # metric targets can already follow the canonical output.
-                continue
-            raise
-        if role == "dimension" and index is not None:
-            if config.dimensions is not None:
-                order["column"] = config_dict["dimensions"][index]["name"]
-        elif not metric.get("sql_expression") and not metric.get("label"):
-            order["column"] = metric["name"]
-
-
 class BulletChartPlugin(BaseChartPlugin):
     """Plugin matching ``plugin-chart-echarts/src/Bullet``."""
 
@@ -274,14 +249,10 @@ class BulletChartPlugin(BaseChartPlugin):
         config_dict = config.model_dump(exclude_unset=True)
         metric = config_dict["metric"]
         if not metric.get("sql_expression"):
-            metric["name"] = (
-                DatasetValidator.get_canonical_metric_name(
-                    metric["name"], dataset_context
-                )
-                if metric.get("saved_metric")
-                else _canonical_reference(
-                    metric["name"], dataset_context, "metric column"
-                )
+            metric["name"] = _canonical_reference(
+                metric["name"],
+                dataset_context,
+                "saved metric" if metric.get("saved_metric") else "metric column",
             )
         for dimension in config_dict.get("dimensions") or []:
             dimension["name"] = _canonical_reference(
@@ -296,7 +267,24 @@ class BulletChartPlugin(BaseChartPlugin):
                 filter_["column"], dataset_context, "filter column"
             )
 
-        _normalize_order_by(config, config_dict)
+        # Sort targets may use ergonomic role names or labels. Canonicalize
+        # physical-name targets and leave explicit display labels untouched.
+        # A merged validation copy omits native dimensions; its native sorts
+        # belong to query-contract validation, not physical-column resolution.
+        orders = (
+            config_dict.get("order_by") or []
+            if config.dimensions is not None or config._inherited_groupby is not None
+            else []
+        )
+        for order in orders:
+            role, index = resolve_bullet_order_target(
+                order["column"], config.order_dimensions, config.metric
+            )
+            if role == "dimension" and index is not None:
+                if config.dimensions is not None:
+                    order["column"] = config_dict["dimensions"][index]["name"]
+            elif not metric.get("sql_expression") and not metric.get("label"):
+                order["column"] = metric["name"]
 
         normalized = BulletChartConfig.model_validate(config_dict)
         normalized._inherited_groupby = deepcopy(config._inherited_groupby)

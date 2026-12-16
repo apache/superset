@@ -440,7 +440,7 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "chart/validation/pipeline.py",
         "validate_request_with_warnings",
         "ValueError",
-        3,
+        2,
     ): (
         "column canonicalization raises only AmbiguousDatasetReferenceError "
         "with host text"

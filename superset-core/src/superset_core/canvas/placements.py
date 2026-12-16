@@ -19,9 +19,7 @@ The widgets canvases place, read with the canvases' own access rules.
 
 An extension endpoint that serves its widget on a canvas reads the placement
 through ``load_placed_widget``, so that the caller reaches only the
-placements the canvas's own endpoints would show them: the host applies the
-role permission those endpoints require as well as its object-level access,
-whatever the extension's own endpoint is protected with. It then asks
+placements the canvas's own endpoints would show them, and asks
 ``editable_widgets`` which of its widgets the caller may change. Nothing here
 reads a widget the caller can't: reading a saved widget on its own goes
 through ``superset_core.widgets.daos.WidgetDAO``, whose access filter applies.

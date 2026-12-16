@@ -110,12 +110,9 @@ def discover_dataset(
             model.metric_name, model.verbose_name, model.description, model.d3format
         )
     members = members.filter(model.table_id == row.id)
-    search = (discovery.search or "").lower()
-    # SQL lower() follows the database's Unicode rules, unlike Python casefold()
-    # used by saved-metric resolution; discovery keeps filtering/paging in SQL.
-    search = search.strip() if discovery.section == "metrics" else search
-    if search:
+    if discovery.search:
         # Escape LIKE wildcards: search means a literal substring, not a pattern.
+        search = discovery.search.lower()
         members = members.filter(
             or_(
                 func.lower(name).contains(search, autoescape=True),
