@@ -1023,9 +1023,7 @@ def test_refresh_surfaces_generic_db_error_as_typed_4xx(
     Dataset API: a ``SupersetGenericDBErrorException`` raised while refreshing
     column metadata (e.g. the dataset's virtual SQL is invalid, or the
     underlying driver rejects the query) must surface as its own typed status
-    code, not fall through to a generic 500 -- that generic path also emits an
-    unhandled-error-shaped log that pages as a Sentry alert for what is really
-    a 4xx-worthy, often customer-SQL-caused failure. See SUPERSET-PYTHON-1E46.
+    code, not fall through to a generic 500.
     """
     from superset.connectors.sqla.models import SqlaTable
     from superset.exceptions import SupersetGenericDBErrorException

@@ -1274,7 +1274,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             return self.response_422(message=str(ex))
         except SupersetErrorException as ex:
             # Raised by ``fetch_metadata`` for malformed/unparseable virtual
-            # dataset SQL (customer-authored, not a Superset defect) and by
+            # dataset SQL (user-authored, not a Superset defect) and by
             # the underlying DB driver for connection/permission failures.
             # ``RefreshDatasetCommand`` deliberately re-raises these unchanged
             # (see #38012) rather than wrapping them in
