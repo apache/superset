@@ -1693,6 +1693,69 @@ def test_a_range_preview_declines_a_bound_it_cannot_read(
     assert result["reason"] == "validation"
 
 
+@pytest.mark.parametrize(
+    "timezone,start,end",
+    [
+        # The UTC conversion moves year 1 back off the calendar...
+        ("Asia/Tokyo", "0001-01-01", "2026-02-01 00:00:00"),
+        # ...and year 9999 forward off it.
+        ("America/New_York", "2026-01-01 00:00:00", "9999-12-31 23:00:00"),
+    ],
+)
+def test_a_range_preview_at_the_edge_of_the_calendar_is_a_verdict_not_a_500(
+    client: Any,
+    full_api_access: None,
+    dataset: Any,
+    timezone: str,
+    start: str,
+    end: str,
+) -> None:
+    """The bounds the dataset timezone cannot represent are a range it cannot
+    express, which is the owner's input to fix, not a server fault."""
+    from superset.utils import json
+
+    dataset.extra = json.dumps({"timezone": timezone})
+    db.session.flush()
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": [start],
+                "range_end": end,
+                "is_monotonic": True,
+            },
+        )
+
+    assert response.status_code == 200
+    result = response.json["result"]
+    assert result["valid"] is False
+    assert result["reason"] == "validation"
+
+
+def test_a_range_preview_refuses_bounds_in_the_wrong_order(
+    client: Any, full_api_access: None, dataset: Any
+) -> None:
+    """Said as such, rather than as whatever the engine makes of it."""
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": ["2026-01-01 00:00:00"],
+                "range_end": "2025-01-01 00:00:00",
+                "is_monotonic": True,
+            },
+        )
+
+    result = response.json["result"]
+    assert result["valid"] is False
+    assert result["reason"] == "validation"
+    assert result["error"] == "The range has to end after it starts."
+
+
 def test_a_range_preview_still_validates_the_transform_first(
     client: Any, full_api_access: None, dataset: Any
 ) -> None:

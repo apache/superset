@@ -3918,8 +3918,14 @@ def _preview_range(
                 "a transform that preserves ordering."
             ),
         }
-    bounds = [_instant_from_filter_value(start), _instant_from_filter_value(end)]
-    if any(bound is None or bound.tzinfo is not None for bound in bounds):
+    start_bound = _instant_from_filter_value(start)
+    end_bound = _instant_from_filter_value(end)
+    if (
+        start_bound is None
+        or end_bound is None
+        or start_bound.tzinfo is not None
+        or end_bound.tzinfo is not None
+    ):
         return {
             "valid": False,
             "reason": "validation",
@@ -3928,10 +3934,31 @@ def _preview_range(
                 "Range bounds have to be ISO 8601 date-times without a UTC offset."
             ),
         }
+    if start_bound >= end_bound:
+        return {
+            "valid": False,
+            "reason": "validation",
+            "sample_input": sample_input,
+            "error": _("The range has to end after it starts."),
+        }
     requests: list[tuple[FilterOperator, Any]] = []
-    datasource._collect_partition_mirror_range(  # noqa: SLF001
-        mapping, requests, mapped_col.column_name, bounds[0], bounds[1]
-    )
+    try:
+        datasource._collect_partition_mirror_range(  # noqa: SLF001
+            mapping, requests, mapped_col.column_name, start_bound, end_bound
+        )
+    except (OverflowError, ValueError):
+        # The dataset timezone and the rounding outward move each bound, and a
+        # bound at the edge of the calendar -- year 1, year 9999 -- moves off
+        # it. That is a range this dataset cannot express, not a server fault.
+        return {
+            "valid": False,
+            "reason": "validation",
+            "sample_input": sample_input,
+            "error": _(
+                "The range is too close to the start or end of the calendar to "
+                "convert to the dataset timezone."
+            ),
+        }
     return _preview_probe_value(datasource, mapping, mapped_col, requests, sample_input)
 
 
