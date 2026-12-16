@@ -41,6 +41,7 @@ from superset.sql.parse import (
     _EXPRESSION_CONTEXT,
     _find_last_token_node,
     _get_select_trailing_child,
+    _projection_end,
     _public_comment_table,
     _token_gaps,
     BaseSQLStatement,
@@ -50,6 +51,7 @@ from superset.sql.parse import (
     find_unmatched_parenthesis,
     folds_unquoted_object_names,
     has_aggregate,
+    is_atomic_expression,
     is_constant_expression,
     JinjaSQLResult,
     KQLTokenType,
@@ -2771,6 +2773,9 @@ def test_is_mutating_anonymous_block(sql: str, expected: bool) -> None:
         ("SELECT pg_try_advisory_lock_shared(1)", True),
         ("SELECT pg_try_advisory_xact_lock(1)", True),
         ("SELECT pg_try_advisory_xact_lock_shared(1)", True),
+        # pg_notify delivers a notification to every session LISTENing on the
+        # channel, so it changes shared state despite reading like a SELECT.
+        ("SELECT pg_notify('channel', 'payload')", True),
         # Read-side large-object functions are intentionally NOT classified
         # as mutating here. They are still blocked via the function denylist
         # (see DISALLOWED_SQL_FUNCTIONS) but they do not write state.
@@ -9435,6 +9440,84 @@ def test_is_constant_expression(expression: str, engine: str, expected: bool) ->
 
 
 @pytest.mark.parametrize(
+    "expression,engine,expected",
+    [
+        ("ds", "postgresql", True),
+        ("t.ds", "postgresql", True),
+        ('"order date"', "postgresql", True),
+        ("DATE(ds)", "sqlite", True),
+        ("from_unixtime(ds)", "mysql", True),
+        # sqlglot can't parse this on MySQL; the base dialect tells its shape.
+        ("DATE_ADD(ds, 1)", "mysql", True),
+        ("IF(a, b, c)", "mysql", True),
+        ("analytics.to_date(ds)", "postgresql", True),
+        ("db.analytics.to_date(ds)", "postgresql", True),
+        ("analytics.to_date(ds) + 1", "postgresql", False),
+        ("(a).f(x)", "postgresql", False),
+        ("f(ds) // note", "snowflake", False),
+        ("`db`.f(ds)", "mysql", True),
+        ("use_start ? start_ms : toInt64(end_ms)", "clickhouse", False),
+        ("NOT f(ds)", "postgresql", False),
+        ("NOT (ds)", "postgresql", False),
+        ("MOD(epoch_s, 60)", "mysql", True),
+        ("POWER(x, 2)", "mysql", True),
+        ("CONCAT(a, b)", "mysql", True),
+        ("f(a) + (b)", "postgresql", False),
+        ("(a + b)", "postgresql", True),
+        ("a + b", "postgresql", False),
+        ("(a) + (b)", "postgresql", False),
+        ("DATE_ADD(ds, 1) + 1", "mysql", False),
+        ("f(a) || g(b)", "postgresql", False),
+        ("a ^ (b)", "postgresql", False),
+        ("-f(a)", "postgresql", False),
+        ("x::date", "postgresql", False),
+        ("CASE WHEN a THEN b END", "postgresql", False),
+        ("CASE WHEN a THEN f(b) ELSE (c) END", "postgresql", False),
+        ("ds AS x", "postgresql", False),
+        ("ds FROM t", "postgresql", False),
+        ("f(ds) -- note", "postgresql", False),
+        ("f(ds) /* note */", "postgresql", False),
+        ("f(ds) # note", "mysql", False),
+        ("f((", "postgresql", False),
+        (")(", "postgresql", False),
+        (f"f({'a' * 100})", "postgresql", False),
+    ],
+)
+@pytest.mark.usefixtures("_small_parse_cap")
+def test_is_atomic_expression(expression: str, engine: str, expected: bool) -> None:
+    """
+    A bare column, a single function call or an already parenthesized expression
+    is atomic; a top-level operator, ``CASE``, an alias, a comment, an extra
+    clause, an unparseable expression or one past ``SQL_MAX_PARSE_LENGTH`` is
+    not.
+    """
+    assert is_atomic_expression(expression, engine) is expected
+
+
+@pytest.mark.parametrize(
+    "expression,engine,expected",
+    [
+        # An inner ``)`` doesn't close the call.
+        ("f(g(ds))", "postgresql", True),
+        ("f(g(ds)) + 1", "postgresql", False),
+        # No ``)`` matches the opening paren.
+        ("f(", "postgresql", False),
+        # Neither the engine's nor the base tokenizer reads it.
+        ("f('ds", "postgresql", False),
+    ],
+)
+def test_is_call_or_parenthesized(expression: str, engine: str, expected: bool) -> None:
+    """
+    The lexical check finds the ``)`` matching the first ``(`` through nested
+    parentheses, and is False when there is none or the expression can't be
+    tokenized.
+    """
+    from superset.sql.parse import _is_call_or_parenthesized
+
+    assert _is_call_or_parenthesized(expression, engine) is expected
+
+
+@pytest.mark.parametrize(
     "engine,expected",
     [
         ("postgresql", True),
@@ -10498,3 +10581,109 @@ def test_has_mutation_in_bigquery_load_data(operation: str) -> None:
 def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> None:
     """Only SQL control flow with unmodeled bodies is unsafe to inspect for reruns."""
     assert SQLScript(sql, engine).has_opaque_scripting_body() is expected
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT count(*) FROM nation",
+            "SELECT count(*) AS _col0 FROM nation",
+        ),
+        (
+            "SELECT (count(*)), ((1 + 2)) FROM nation",
+            "SELECT (count(*)) AS _col0, ((1 + 2)) AS _col1 FROM nation",
+        ),
+        (
+            "SELECT name, (SELECT DISTINCT max(x) FROM t) FROM nation",
+            "SELECT name, (SELECT DISTINCT max(x) FROM t) AS _col1 FROM nation",
+        ),
+        (
+            "SELECT (SELECT 1) FROM t",
+            "SELECT (SELECT 1) AS _col0 FROM t",
+        ),
+        (
+            "SELECT 1 UNION SELECT 2",
+            "SELECT 1 AS _col0 UNION SELECT 2",
+        ),
+        (
+            "SELECT count(*) FROM t WHERE x > 0 ORDER BY 1 LIMIT 5",
+            "SELECT count(*) AS _col0 FROM t WHERE x > 0 ORDER BY 1 LIMIT 5",
+        ),
+    ],
+)
+def test_alias_unnamed_projections(sql: str, expected: str) -> None:
+    """
+    Unaliased projections of the outermost SELECT get a positional alias,
+    inserted right after the projection's last token in the original text,
+    including the parentheses and subquery keywords that open it.
+    """
+    statement = SQLStatement(sql, "trino")
+    assert statement.alias_unnamed_projections(sql, "_col") == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT count(*) AS cnt, name FROM nation",
+        "SELECT *, count(*) FROM nation",
+        "SELECT count(*) FROM t GROUP BY _COL0",
+        "INSERT INTO t SELECT count(*) FROM nation",
+    ],
+)
+def test_alias_unnamed_projections_unchanged(sql: str) -> None:
+    """
+    Nothing is aliased when every projection has a name, when there's a star,
+    when a positional name is already in use (matched case-insensitively), or
+    when the statement isn't a SELECT.
+    """
+    statement = SQLStatement(sql, "trino")
+    assert statement.alias_unnamed_projections(sql, "_col") == sql
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the tokenizer rejects the text
+        "SELECT count(*) FROM nation WHERE name = 'unterminated",
+        # the projection's first token isn't where the parse put it
+        "SELECT  count(*) FROM nation",
+        # a parenthesis closes before the projection's own tokens end
+        "SELECT )ount(*) FROM nation",
+        # the text ends with a parenthesis still open
+        "SELECT count(*",
+        # the alias lands where the text no longer parses
+        "SELECT count(*) FROM nation WHERE (",
+        # the alias lands but the result is a different statement
+        "SELECT count(*) FROM region",
+    ],
+)
+def test_alias_unnamed_projections_text_mismatch(text: str) -> None:
+    """
+    When the text doesn't line up with the parsed statement, the aliases can't
+    be placed with certainty and the text is returned unchanged.
+    """
+    statement = SQLStatement("SELECT count(*) FROM nation", "trino")
+    assert statement.alias_unnamed_projections(text, "_col") == text
+
+
+def test_alias_unnamed_projections_unknown_engine(mocker: MockerFixture) -> None:
+    """A dialect SQLGlot can't load for tokenizing leaves the SQL unchanged."""
+    sql = "SELECT count(*) FROM nation"
+    statement = SQLStatement(sql, "trino")
+    mocker.patch(
+        "superset.sql.parse.Dialect.get_or_raise", side_effect=ValueError("nope")
+    )
+    assert statement.alias_unnamed_projections(sql, "_col") == sql
+
+
+def test_projection_end_without_positions() -> None:
+    """A projection built outside a parse has no positions to locate it by."""
+    tokens = Dialect.get_or_raise("trino").tokenize("SELECT 1")
+    assert _projection_end(tokens, exp.Literal.number(1)) is None
+
+
+def test_has_aliases_not_a_select() -> None:
+    """A statement without an outermost SELECT can't be checked for aliases."""
+    statement = SQLStatement("SHOW TABLES", "trino")
+    assert statement._has_aliases("SHOW TABLES", {0: "_col0"}) is False
