@@ -314,7 +314,7 @@ test('should support adhoc column creation workflow', async () => {
   expect(screen.getByLabelText('function type icon')).toBeInTheDocument();
 });
 
-test('should verify onChange callback integration (core regression protection)', async () => {
+test('displays a value passed in on rerender', async () => {
   const mockOnChange = jest.fn();
   const mockSetControlValue = jest.fn();
   const props = {
