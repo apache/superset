@@ -101,10 +101,9 @@ try:
         # reports exceptions raised in __del__ as "unraisable", which
         # error-reporting hooks can pick up with a misleading culprit
         # (whatever request happened to be running at GC time).
-        try:
-            _databricks_connection_del(self)
-        except AttributeError:
-            pass
+        if not hasattr(self, "session"):
+            return
+        _databricks_connection_del(self)
 
     _DatabricksConnection.__del__ = _safe_databricks_connection_del
 except ImportError:
