@@ -245,3 +245,20 @@ def test_live_view_with_missing_requested_source_stays_generic(
     response: TestResponse = client.post("/api/v1/chart/data", json=payload)
     assert response.status_code == 404
     assert response.json == {"message": "Not found"}
+
+
+def test_archived_chart_with_missing_table_source_stays_generic(
+    client: FlaskClient,
+    archived_chart: Slice,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A missing non-semantic source is not explained by the chart's view."""
+    mocker.patch.object(
+        security_manager, "can_access_all_datasources", return_value=True
+    )
+    payload: dict[str, Any] = json.loads(archived_chart.query_context)
+    payload["datasource"] = {"id": 999, "type": "table"}
+    response: TestResponse = client.post("/api/v1/chart/data", json=payload)
+    assert response.status_code == 404
+    assert response.json == {"message": "Not found"}

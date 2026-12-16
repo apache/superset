@@ -446,9 +446,13 @@ class ChartDataRestApi(ChartRestApi):
             return self.response(404, message=str(error))
         except DatasourceNotFound:
             form_data: object = json_body.get("form_data")
+            datasource: object = json_body.get("datasource")
             chart: Slice | None = (
                 ChartDAO.find_by_id(form_data["slice_id"])
-                if isinstance(form_data, dict) and form_data.get("slice_id") is not None
+                if isinstance(datasource, dict)
+                and datasource.get("type") == "semantic_view"
+                and isinstance(form_data, dict)
+                and form_data.get("slice_id") is not None
                 else None
             )
             return self._datasource_not_found_response(chart)
