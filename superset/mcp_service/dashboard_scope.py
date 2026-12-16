@@ -1363,6 +1363,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "generate_explore_link",
         "get_annotation_layer_info",
         "get_catalog",
+        "get_chart_performance",
         "get_chart_type_schema",
         "get_compatible_dimensions",
         "get_compatible_metrics",
