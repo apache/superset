@@ -270,7 +270,7 @@ class _Converter:
         # Children are placed by their cumulative dashboard width, so rounding
         # never drifts a row past the grid: each child ends where the next
         # begins, as on the dashboard.
-        used = 0
+        used = 0.0
         tallest = 0
         for child_id in self.children(row_component):
             child = self.component(child_id)
@@ -285,7 +285,7 @@ class _Converter:
             )
             if used + units > width_units:
                 # Over-full rows wrap, as the grid would make them anyway.
-                used, row = 0, row + max(tallest, 1)
+                used, row = 0.0, row + max(tallest, 1)
                 tallest = 0
             col = col_offset + 1 + round(used * columns / width_units)
             end = col_offset + round((used + units) * columns / width_units)
