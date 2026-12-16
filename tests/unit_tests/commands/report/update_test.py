@@ -22,7 +22,9 @@ from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import pytest
+from marshmallow import ValidationError
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import IntegrityError
 
 from superset.commands.report.exceptions import (
     ReportScheduleForbiddenError,
@@ -71,10 +73,6 @@ def _setup_mocks(mocker: MockerFixture, model: Mock) -> None:
     mocker.patch(
         "superset.commands.report.update.ReportScheduleDAO.find_by_id",
         return_value=model,
-    )
-    mocker.patch(
-        "superset.commands.report.update.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
     )
     mocker.patch(
         "superset.commands.report.update.security_manager.raise_for_editorship",
@@ -634,3 +632,27 @@ def test_update_accepts_retry_on_report(mocker: MockerFixture) -> None:
         model_id=1, data={"retry_on_failure": True, "retry_max_attempts": 5}
     )
     cmd.validate()  # should not raise
+
+
+def test_run_translates_concurrent_duplicate_name_to_validation_error(
+    mocker: MockerFixture,
+) -> None:
+    """A duplicate name/type that hits the database unique constraint at flush
+    time becomes the same name validation error as the old pre-check."""
+    model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
+    command = UpdateReportScheduleCommand(model_id=1, data={"name": "dup"})
+    command._model = model
+    mocker.patch.object(command, "validate")
+    mocker.patch("superset.commands.report.update.ReportScheduleDAO.update")
+    mocker.patch(
+        "superset.commands.report.update.db.session.flush",
+        side_effect=IntegrityError("stmt", {}, Exception("duplicate name")),
+    )
+
+    with pytest.raises(ValidationError) as exc:
+        command.run.__wrapped__(command)
+
+    errors = cast(dict[str, list[Any]], exc.value.normalized_messages())
+    assert [str(message) for message in errors["name"]] == [
+        'An alert named "dup" already exists'
+    ]

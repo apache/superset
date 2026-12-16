@@ -15,12 +15,13 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
 from marshmallow import ValidationError
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import IntegrityError
 
 from superset.commands.report.create import CreateReportScheduleCommand
 from superset.commands.report.exceptions import (
@@ -359,10 +360,6 @@ def _stub_validate_deps(mocker: MockerFixture) -> None:
     """Stub out all DAO and base-class calls inside validate() so the test
     can exercise a single validation branch in isolation."""
     mocker.patch.object(CreateReportScheduleCommand, "_populate_recipients")
-    mocker.patch(
-        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
-    )
     mocker.patch.object(CreateReportScheduleCommand, "validate_report_frequency")
     mocker.patch.object(CreateReportScheduleCommand, "validate_chart_dashboard")
     mocker.patch.object(CreateReportScheduleCommand, "_validate_report_extra")
@@ -419,3 +416,30 @@ def test_validate_alert_nonexistent_database(mocker: MockerFixture) -> None:
     assert any(
         isinstance(e, DatabaseNotFoundValidationError) for e in exc.value._exceptions
     )
+
+
+def test_run_translates_concurrent_duplicate_name_to_validation_error(
+    mocker: MockerFixture,
+) -> None:
+    """A duplicate name/type that hits the database unique constraint at flush
+    time becomes the same name validation error as the old pre-check."""
+    command = CreateReportScheduleCommand({})
+    command._properties = {
+        "type": ReportScheduleType.ALERT,
+        "name": "dup",
+        "crontab": "0 9 * * *",
+    }
+    mocker.patch.object(command, "validate")
+    mocker.patch("superset.commands.report.create.ReportScheduleDAO.create")
+    mocker.patch(
+        "superset.commands.report.create.db.session.flush",
+        side_effect=IntegrityError("stmt", {}, Exception("duplicate name")),
+    )
+
+    with pytest.raises(ValidationError) as exc:
+        command.run.__wrapped__(command)
+
+    errors = cast(dict[str, list[Any]], exc.value.normalized_messages())
+    assert [str(message) for message in errors["name"]] == [
+        'An alert named "dup" already exists'
+    ]
