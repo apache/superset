@@ -269,3 +269,29 @@ test('does not label a saved query as visible to all users', () => {
   expect(screen.getByText('User Engagement')).toBeInTheDocument();
   expect(screen.queryByText('All users')).not.toBeInTheDocument();
 });
+
+test('does not label an unpublished dashboard as visible to all users', () => {
+  window.featureFlags = { ENABLE_VIEWERS: true };
+  render(
+    <AllEntitiesTable
+      search=""
+      setShowTagModal={mockSetShowTagModal}
+      objects={{
+        dashboard: [
+          {
+            ...mockObjectsWithTags.dashboard[0],
+            viewers: [],
+            published: false,
+          },
+        ],
+        chart: [],
+        query: [],
+      }}
+      canEditTag
+    />,
+    { useRouter: true },
+  );
+
+  expect(screen.getByText('Sales Dashboard')).toBeInTheDocument();
+  expect(screen.queryByText('All users')).not.toBeInTheDocument();
+});
