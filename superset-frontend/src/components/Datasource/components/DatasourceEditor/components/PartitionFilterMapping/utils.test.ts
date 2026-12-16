@@ -1057,6 +1057,26 @@ test('a stored transform reopens as its preset, ignoring whitespace and case', (
   expect(presetForTransform(PRESETS, null, true)).toBeUndefined();
 });
 
+test.each([
+  // The placeholder is case-sensitive: `:VALUE` is never substituted.
+  'cast(floor(unix_timestamp(:VALUE) / 86400) * 86400 as bigint)',
+  // Quoted text keeps its case: a different date pattern.
+  "date_format(:value, 'YYYY-MM-DD')",
+  "DATE_FORMAT(:value, 'yyyy-mm-dd')",
+])('%s is a custom expression, not a preset', transform => {
+  expect(presetForTransform(PRESETS, transform, true)).toBeUndefined();
+});
+
+test('keyword case and runs of spaces still match a preset; new spaces do not', () => {
+  expect(
+    presetForTransform(PRESETS, "DATE_FORMAT( :value,  'yyyy-MM-dd' )", true),
+  ).toBeUndefined();
+  expect(
+    presetForTransform(PRESETS, "DATE_FORMAT(:value,  'yyyy-MM-dd')", true)
+      ?.key,
+  ).toBe('date_string');
+});
+
 test("a preset's SQL without its ordering flag is a custom expression", () => {
   // Showing the preset's name would claim date ranges are sped up.
   expect(presetForTransform(PRESETS, EPOCH_DAY, false)).toBeUndefined();

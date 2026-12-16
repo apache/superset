@@ -247,19 +247,47 @@ export function valueTransformIssues(
   return [];
 }
 
-/** Whitespace and case differences that do not change what a transform means. */
+/**
+ * Quoted text: a string literal or a quoted identifier, in any of the quote
+ * styles the supported engines use. Captured, so `split` keeps it.
+ */
+const QUOTED_RE = /('(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`)/;
+
+/**
+ * A transform with only the differences folded away that cannot change what
+ * it means: runs of whitespace, and the case of keywords and function names.
+ *
+ * Nothing else. Quoted text keeps its case -- `'YYYY-MM-DD'` and `'yyyy-MM-dd'`
+ * are different date patterns -- and so do bind parameters: the backend only
+ * ever substitutes `:value`, so `:VALUE` is a different expression, and an
+ * inert one, however much it looks like a preset.
+ */
 function normalizeTransform(transform: string): string {
-  return transform.replace(/\s+/g, ' ').trim().toLowerCase();
+  return transform
+    .split(QUOTED_RE)
+    .map((part, index) =>
+      // `split` puts the captured quoted parts at the odd indices.
+      index % 2
+        ? part
+        : part
+            .replace(/\s+/g, ' ')
+            .replace(/::|:\w+|\w+/g, token =>
+              token.startsWith(':') ? token : token.toLowerCase(),
+            ),
+    )
+    .join('')
+    .trim();
 }
 
 /**
  * The preset a stored transform is, if it is one.
  *
- * An exact match after normalising whitespace and case, so a saved or
- * imported "Epoch seconds · day" reopens under its name rather than as SQL.
- * The ordering flag has to match too: a preset declares it, so the preset's
- * SQL with the flag off is a custom expression, and showing the preset's name
- * would claim date ranges are sped up when they are not.
+ * An exact match after `normalizeTransform`, so a saved or imported "Epoch
+ * seconds · day" reopens under its name rather than as SQL, while anything
+ * that only resembles one stays a custom expression. The ordering flag has to
+ * match too: a preset declares it, so the preset's SQL with the flag off is a
+ * custom expression, and showing the preset's name would claim date ranges are
+ * sped up when they are not.
  */
 export function presetForTransform(
   presets: PartitionValueTransformPreset[] | undefined,

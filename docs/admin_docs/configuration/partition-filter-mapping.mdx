@@ -156,8 +156,9 @@ reads the value in the evaluating session's timezone, so check that it is UTC �
 write a custom expression for your pipeline. An engine spec offers presets by setting
 `partition_value_transform_presets`.
 
-A saved or imported expression that matches a preset exactly (ignoring whitespace and
-case), with **Keeps date order** on, reopens under the preset's name. Anything else
+A saved or imported expression that matches a preset exactly — ignoring whitespace and
+the case of SQL keywords and function names, but not quoted text or the `:value`
+placeholder — with **Keeps date order** on, reopens under the preset's name. Anything else
 reopens as **Custom expression…** with its SQL.
 
 ### Custom expressions
