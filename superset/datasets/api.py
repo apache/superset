@@ -192,7 +192,9 @@ def _is_user_sql_error(ex: Exception) -> bool:
     if ex.__cause__ is None and ex.__context__ is None:
         return True
     cause: BaseException | None = ex
-    while cause is not None:
+    seen: set[int] = set()
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
         if isinstance(cause, SupersetParseError):
             return True
         if any(

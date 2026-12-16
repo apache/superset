@@ -1093,3 +1093,21 @@ def test_refresh_dataset_wrapped_connection_failure_is_not_422(
 
     assert response.status_code != 422
     assert response.status_code >= 400
+
+
+def test_refresh_dataset_self_referential_cause_is_not_422(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """An unmapped driver error re-raised ``from`` itself still terminates."""
+    driver_error = OperationalError("SELECT 1", None, Exception("server closed"))
+    driver_error.__cause__ = driver_error
+    mocker.patch(
+        "superset.datasets.api.RefreshDatasetCommand.run",
+        side_effect=_wrapped(driver_error),
+    )
+
+    response = client.put("/api/v1/dataset/1/refresh")
+
+    assert response.status_code != 422
