@@ -29,6 +29,7 @@ from time import monotonic
 from typing import Any, TYPE_CHECKING
 
 from fastmcp import Context
+from pydantic import ValidationError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.commands.dashboard.exceptions import DashboardNotFoundError
@@ -296,6 +297,24 @@ async def get_dashboard_data(
                 extra_form_data=extra or None,
                 limit=request.fetch_row_limit,
             )
+        except ValidationError as exc:
+            # The messages are validators' own text; show them so the caller can
+            # correct its applied_filters entry.
+            charts.append(
+                DashboardChartData(
+                    chart_id=slc.id,
+                    chart_name=slc.slice_name or "",
+                    chart_type=slc.viz_type or "unknown",
+                    filtered=bool(extra),
+                    error="; ".join(
+                        str(err["msg"]).removeprefix("Value error, ")
+                        for err in exc.errors()
+                    ),
+                    error_type="ValidationError",
+                )
+            )
+            continue
+        try:
             # Reuse get_chart_data's core so guest auth + filter handling match.
             result = await execute_chart_data(chart_request, ctx)
         except Exception as exc:  # noqa: BLE001

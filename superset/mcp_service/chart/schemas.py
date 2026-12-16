@@ -7068,7 +7068,9 @@ class GetChartDataRequest(QueryCacheControl):
         filters = value.get("filters")
         if filters is not None and not (
             isinstance(filters, list)
-            and all(isinstance(f, dict) and "col" in f and "op" in f for f in filters)
+            and all(
+                isinstance(f, dict) and f.get("col") and f.get("op") for f in filters
+            )
         ):
             raise ValueError(
                 "extra_form_data.filters must be a list of objects like "
@@ -7081,7 +7083,7 @@ class GetChartDataRequest(QueryCacheControl):
             and all(
                 isinstance(f, dict)
                 and (f.get("expressionType"), f.get("clause"))
-                in {("SIMPLE", "WHERE"), ("SQL", "WHERE"), ("SQL", "HAVING")}
+                in [("SIMPLE", "WHERE"), ("SQL", "WHERE"), ("SQL", "HAVING")]
                 for f in adhoc_filters
             )
         ):
@@ -7212,7 +7214,7 @@ class ChartData(BaseModel):
     # Data insights
     row_count: RowCount = Field(description="Rows returned")
     total_rows: OptionalRowCount = Field(
-        description="Total available rows; null when limit_reached (total unknown)"
+        description="Total rows of the first query; null when that query may be cut"
     )
     row_limit: int | None = Field(
         None, description="Row limit the query ran with (saved or requested)"

@@ -346,6 +346,25 @@ async def test_malformed_filter_is_recorded_not_fatal(mock_dao, mock_exec, mcp_s
     assert by_id[99]["error"] is None
 
 
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_malformed_filter_error_carries_the_validation_guidance(
+    mock_dao, mock_exec, mcp_server
+):
+    """The caller must be able to fix an applied_filters entry it got wrong."""
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    bad = {"filters": [{"col": "country"}]}
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6, "applied_filters": {"56": bad}})
+
+    chart = data["charts"][0]
+    assert "filters must be a list of objects" in chart["error"]
+    assert chart["error_type"] == "ValidationError"
+    mock_exec.assert_not_called()
+
+
 @patch(DAO)
 @pytest.mark.asyncio
 async def test_dashboard_not_found_returns_error(mock_dao, mcp_server):

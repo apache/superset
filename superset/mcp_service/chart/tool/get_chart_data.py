@@ -534,13 +534,15 @@ def _with_query_post_processing(
     response: ChartData | ChartError,
     query_context: Any,
     query_results: list[dict[str, Any]] | None = None,
+    slice_limit: int | None = None,
 ) -> ChartData | ChartError:
     """Carry each executed query's operations to the composed dashboard summary.
 
     Use the context passed to the command, not the saved chart's viz type or
     form data: saved, rebuilt and mixed queries can run different pipelines.
-    It also flags any query whose raw rows reached its row limit. Private
-    metadata survives response preflight without enlarging the wire payload.
+    It also flags any query whose raw rows reached its SQL row limit or whose
+    output was sliced to ``slice_limit``. Private metadata survives response
+    preflight without enlarging the wire payload.
     """
     if not isinstance(response, ChartData):
         return response
@@ -574,6 +576,7 @@ def _with_query_post_processing(
             query_result,
             limits[index] if index < len(limits) else None,
             operations[index] if index < len(operations) else [],
+            slice_limit,
         )
         reached.append(hit)
         if hit:
@@ -597,7 +600,10 @@ def _with_query_post_processing(
 
 
 def _row_coverage(
-    query_result: dict[str, Any], limit: int | None, operations: list[str]
+    query_result: dict[str, Any],
+    limit: int | None,
+    operations: list[str],
+    slice_limit: int | None = None,
 ) -> tuple[int | None, bool]:
     """Resolve (total_rows, limit_reached) for one executed query.
 
@@ -609,8 +615,9 @@ def _row_coverage(
         return rowcount, False
     row_count = len(query_result.get("data") or [])
     if (raw := query_result.get("sql_rowcount")) is not None:
-        # Post-processing such as resample can add rows that the output slice cuts.
-        cut = raw >= limit or row_count > limit
+        # Compare each count with the cap that was applied to it: the SQL LIMIT
+        # to the raw rows, the output slice to the rest.
+        cut = raw >= limit or bool(slice_limit and row_count > slice_limit)
         return (None, True) if cut else (rowcount, False)
     total, truncated = _completeness(row_count, rowcount, limit, operations)
     return total, truncated
@@ -1411,6 +1418,7 @@ async def _get_chart_data(  # noqa: C901
                         ),
                         query_context,
                         result["queries"],
+                        request.limit,
                     )
             elif request.format == "excel":
                 with event_logger.log_context(
@@ -1428,6 +1436,7 @@ async def _get_chart_data(  # noqa: C901
                         ),
                         query_context,
                         result["queries"],
+                        request.limit,
                     )
 
             await ctx.report_progress(4, 4, "Building response")
@@ -1476,7 +1485,7 @@ async def _get_chart_data(  # noqa: C901
             )
             response._display_labels = display_labels
             return _with_query_post_processing(
-                response, query_context, result["queries"]
+                response, query_context, result["queries"], request.limit
             )
 
         except (OAuth2RedirectError, OAuth2Error):
@@ -1716,6 +1725,7 @@ async def _query_from_form_data(  # noqa: C901
                 ),
                 query_context,
                 result["queries"],
+                request.limit,
             )
         if request.format == "excel":
             return _with_query_post_processing(
@@ -1730,6 +1740,7 @@ async def _query_from_form_data(  # noqa: C901
                 ),
                 query_context,
                 result["queries"],
+                request.limit,
             )
 
         await ctx.report_progress(4, 4, "Building response")
@@ -1756,7 +1767,9 @@ async def _query_from_form_data(  # noqa: C901
             performance=performance,
             cache_status=cache_status,
         )
-        return _with_query_post_processing(response, query_context, result["queries"])
+        return _with_query_post_processing(
+            response, query_context, result["queries"], request.limit
+        )
 
     except (OAuth2RedirectError, OAuth2Error):
         # OAuth errors subclass SupersetException; re-raise so the caller's

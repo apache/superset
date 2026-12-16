@@ -1609,6 +1609,8 @@ def test_get_chart_data_request_accepts_unknown_extra_form_data_keys() -> None:
     [
         {"filters": [{"column": "a", "operator": "==", "value": 1}]},
         {"filters": {"col": "a", "op": "==", "val": 1}},
+        {"filters": [{"col": None, "op": "=="}]},
+        {"filters": [{"col": "a", "op": ""}]},
     ],
 )
 def test_get_chart_data_request_rejects_malformed_filters(
@@ -1627,6 +1629,7 @@ def test_get_chart_data_request_rejects_malformed_filters(
         [{"clause": "WHERE", "sqlExpression": "1=1"}],
         ["country = 'US'"],
         {"expressionType": "SQL", "clause": "WHERE", "sqlExpression": "1=1"},
+        [{"expressionType": ["SQL"], "clause": "WHERE", "sqlExpression": "1=1"}],
     ],
 )
 def test_get_chart_data_request_rejects_adhoc_filters_that_would_be_dropped(

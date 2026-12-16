@@ -2089,6 +2089,92 @@ class TestUnsavedChartDataQueryConstruction:
         # Every supported producer scalar is native before Pydantic/JSON output.
         assert response.model_dump(mode="json")["data"] == response.data
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("rows", "sql_rowcount", "request_limit"),
+        [
+            (["boy", "girl"], 2, None),
+            # Post-processing grew past the requested slice.
+            (["boy", "girl", "other"], 1, 2),
+        ],
+    )
+    async def test_form_data_key_reports_a_result_cut_by_its_row_limit(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        rows: list[str],
+        sql_rowcount: int,
+        request_limit: int | None,
+    ) -> None:
+        """The unsaved path must hand its executed queries to the coverage check."""
+        chart_data_module = importlib.import_module(
+            "superset.mcp_service.chart.tool.get_chart_data"
+        )
+        query_context_factory_module = importlib.import_module(
+            "superset.common.query_context_factory"
+        )
+        get_data_command_module = importlib.import_module(
+            "superset.commands.chart.data.get_data_command"
+        )
+
+        class QueryContextFactory:
+            def create(self, **kwargs: Any) -> object:
+                return SimpleNamespace(
+                    queries=[
+                        SimpleNamespace(
+                            row_limit=2,
+                            filter=[],
+                            time_range=None,
+                            post_processing=None,
+                            to_dict=lambda: {"row_limit": 2},
+                        )
+                    ],
+                    form_data={},
+                )
+
+        class ChartDataCommand:
+            def __init__(self, query_context: object) -> None: ...
+
+            def validate(self) -> None: ...
+
+            def run(self) -> dict[str, Any]:
+                result = chart_data_command_result(
+                    [{"gender": row} for row in rows],
+                    columns=["gender"],
+                    coltypes=[GenericDataType.STRING],
+                )
+                result["queries"][0]["sql_rowcount"] = sql_rowcount
+                return result
+
+        monkeypatch.setattr(
+            query_context_factory_module, "QueryContextFactory", QueryContextFactory
+        )
+        monkeypatch.setattr(
+            get_data_command_module, "ChartDataCommand", ChartDataCommand
+        )
+        monkeypatch.setattr(
+            chart_data_module,
+            "event_logger",
+            SimpleNamespace(log_context=lambda **kwargs: nullcontext()),
+        )
+
+        response = await _query_from_form_data(
+            {
+                "datasource_id": 1,
+                "datasource_type": "table",
+                "viz_type": "table",
+                "groupby": ["gender"],
+                "metrics": ["count"],
+                "row_limit": 2,
+            },
+            GetChartDataRequest(form_data_key="cached-key", limit=request_limit),
+            _AsyncContext(),
+        )
+
+        assert isinstance(response, ChartData)
+        assert response.row_limit == 2
+        assert response.limit_reached is True
+        assert response.total_rows is None
+
     def test_csv_response_string_over_source_cell_cap_uses_aggregate_budget(
         self,
     ) -> None:
@@ -3556,6 +3642,7 @@ class TestSavedChartExtraFormDataFilters:
                     time_range=query.get("time_range"),
                     row_limit=query.get("row_limit"),
                     post_processing=query.get("post_processing"),
+                    grouping_sets=query.get("grouping_sets"),
                     to_dict=lambda query=query: dict(query),
                 )
                 for query in data.get("queries", [])
@@ -3744,6 +3831,37 @@ class TestSavedChartExtraFormDataFilters:
 
         assert data["limit_reached"] is True
         assert data["total_rows"] is None
+
+    @pytest.mark.asyncio
+    async def test_rows_added_by_post_processing_without_request_limit_are_complete(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """No output slice runs, so growth past row_limit cuts nothing."""
+        command_result = chart_data_command_result(
+            [{"country": c} for c in ("A", "B", "C", "D", "E")],
+            columns=["country"],
+            coltypes=[GenericDataType.STRING],
+        )
+        command_result["queries"][0]["sql_rowcount"] = 2
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            queries=[
+                {
+                    "columns": ["country"],
+                    "metrics": ["count"],
+                    "filters": [],
+                    "row_limit": 3,
+                    "post_processing": [{"operation": "resample"}],
+                }
+            ],
+        )
+        data = json.loads(result.content[0].text)
+
+        assert data["row_count"] == 5
+        assert data["limit_reached"] is False
+        assert data["total_rows"] == 5
 
     @pytest.mark.asyncio
     async def test_any_truncated_layer_sets_the_flag(
