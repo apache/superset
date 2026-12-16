@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Any, Dict, List
 
 from sqlalchemy import or_, select
-from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -38,6 +38,10 @@ from superset.connectors.sqla.partition_mapping import (
     follow_partition_column_renames,
 )
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
+from superset.daos.exceptions import (
+    DatasetColumnUniqueConstraintError,
+    DatasetMetricUniqueConstraintError,
+)
 from superset.dashboards.dataset_references import (
     dashboard_dataset_ids,
     parse_dashboard_metadata,
@@ -552,16 +556,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return len(columns_ids) == len(dataset_query)
 
     @staticmethod
-    def validate_columns_uniqueness(dataset_id: int, columns_names: list[str]) -> bool:
-        dataset_query = (
-            db.session.query(TableColumn.id).filter(
-                TableColumn.table_id == dataset_id,
-                TableColumn.column_name.in_(columns_names),
-            )
-        ).all()
-        return len(dataset_query) == 0
-
-    @staticmethod
     def validate_metrics_exist(dataset_id: int, metrics_ids: list[int]) -> bool:
         dataset_query = (
             db.session.query(SqlMetric.id).filter(
@@ -747,22 +741,30 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         force_update = False
         surviving_column_names: set[str] | None = None
         if "columns" in attributes:
-            surviving_column_names = cls.update_columns(
-                item,
-                attributes.pop("columns"),
-                override_columns=bool(attributes.get("override_columns")),
-                # The children land before the scalars, so a repoint in this
-                # same update is not on `item` yet.
-                database=attributes.get("database"),
-            )
+            try:
+                surviving_column_names = cls.update_columns(
+                    item,
+                    attributes.pop("columns"),
+                    override_columns=bool(attributes.get("override_columns")),
+                    # The children land before the scalars, so a repoint in this
+                    # same update is not on `item` yet.
+                    database=attributes.get("database"),
+                )
+                db.session.flush()
+            except IntegrityError as ex:
+                raise DatasetColumnUniqueConstraintError() from ex
             force_update = True
 
         if "metrics" in attributes:
             metrics = attributes.pop("metrics")
-            if preserve_existing_metrics:
-                cls.update_metrics(item, metrics, preserve_existing=True)
-            else:
-                cls.update_metrics(item, metrics)
+            try:
+                if preserve_existing_metrics:
+                    cls.update_metrics(item, metrics, preserve_existing=True)
+                else:
+                    cls.update_metrics(item, metrics)
+                db.session.flush()
+            except IntegrityError as ex:
+                raise DatasetMetricUniqueConstraintError() from ex
             force_update = True
 
         if force_update:
