@@ -18,6 +18,7 @@
  */
 import { FunctionComponent, useState, useEffect, useCallback } from 'react';
 import { useSelector } from 'react-redux';
+import { Global } from '@emotion/react';
 import { t } from '@apache-superset/core/translation';
 import {
   SupersetClient,
@@ -509,6 +510,21 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       }}
       draggable
     >
+      {show && (
+        <Global
+          styles={css`
+            /* The partition filter's Undo and Keep toasts stay until they
+               are dismissed, and the toast corner is where this modal's Save
+               and Cancel sit. Lift the toasts clear of the footer while the
+               modal is open; everywhere else they stay where they are. */
+            #toast-presenter {
+              margin-bottom: calc(
+                ${TOP_MARGIN_VH}vh + ${theme.sizeUnit * 16}px
+              );
+            }
+          `}
+        />
+      )}
       {isLoadingDatasource ? (
         <Loading />
       ) : (
