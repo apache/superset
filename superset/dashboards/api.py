@@ -3468,6 +3468,8 @@ class DashboardRestApi(
                         $ref: '#/components/schemas/EmbeddedDashboardResponseSchema'
             401:
               $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
         put:
@@ -3497,9 +3499,19 @@ class DashboardRestApi(
                         $ref: '#/components/schemas/EmbeddedDashboardResponseSchema'
             401:
               $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
         """
+        # The can_set_embedded permission alone is not enough: changing the
+        # embedded configuration of a dashboard requires editorship of that
+        # dashboard, matching delete_embedded. Admins are deemed editors
+        # of every dashboard, so the stock admin-only flow is unchanged.
+        try:
+            security_manager.raise_for_editorship(dashboard)
+        except SupersetSecurityException:
+            return self.response_403()
         try:
             body = self.embedded_config_schema.load(request.json)
 
