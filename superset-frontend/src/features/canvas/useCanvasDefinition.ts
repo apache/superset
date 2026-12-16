@@ -25,10 +25,6 @@ import {
 } from 'react';
 import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import type { ClientErrorObject } from '@superset-ui/core';
-import {
-  subscribeRealtime,
-  subscribeRealtimeOpen,
-} from 'src/middleware/realtime';
 import getBootstrapData from 'src/utils/getBootstrapData';
 import {
   Logger,
@@ -36,14 +32,13 @@ import {
   LOG_ACTIONS_CANVAS_LOAD_DEFINITION,
 } from 'src/logger/LogUtils';
 import { CanvasDefinitionResult } from './types';
+import { subscribeCanvasChanged } from './subscribeCanvasChanged';
 import { useCanvasLogger } from './useCanvasLogger';
 
 /** Draft tokens travel in this header, never in a URL. */
 export const DRAFT_TOKEN_HEADER = 'X-Canvas-Draft';
 /** Reads placement data as a version saved it. */
 export const VERSION_HEADER = 'X-Canvas-Version';
-
-export const REFETCH_DEBOUNCE_MS = 300;
 
 export type CanvasDefinitionState =
   | { status: 'loading' }
@@ -253,34 +248,7 @@ export function useCanvasDefinition(canvasId: number, draftToken?: string) {
 
   useEffect(() => {
     if (draftToken) return undefined;
-    let debounce: ReturnType<typeof setTimeout> | undefined;
-    const scheduleLoad = () => {
-      if (debounce !== undefined) return;
-      debounce = setTimeout(() => {
-        debounce = undefined;
-        load();
-      }, REFETCH_DEBOUNCE_MS);
-    };
-
-    const unsubscribe = subscribeRealtime('entity.changed', payload => {
-      if (!payload || typeof payload !== 'object') return;
-      const { entity_type: entityType, id } = payload as {
-        entity_type?: unknown;
-        id?: unknown;
-      };
-      if (entityType === 'canvas' && String(id) === String(canvasId)) {
-        scheduleLoad();
-      }
-    });
-    const unsubscribeOpen = subscribeRealtimeOpen(reason => {
-      if (reason === 'reconnect') scheduleLoad();
-    });
-
-    return () => {
-      unsubscribe();
-      unsubscribeOpen();
-      if (debounce !== undefined) clearTimeout(debounce);
-    };
+    return subscribeCanvasChanged(canvasId, load);
   }, [canvasId, draftToken, load]);
 
   return { state, reload: load };
