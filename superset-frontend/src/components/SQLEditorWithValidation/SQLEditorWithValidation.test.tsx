@@ -186,6 +186,33 @@ test('handles API errors gracefully', async () => {
   });
 });
 
+test('logs API errors as a warning, not an error', async () => {
+  const mockPost = SupersetClient.post as jest.MockedFunction<
+    typeof SupersetClient.post
+  >;
+  mockPost.mockRejectedValue(new Error('Network error'));
+  const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+  render(<SQLEditorWithValidation {...defaultProps} />);
+
+  const validateButton = screen.getByRole('button', {
+    name: 'Validate your expression',
+  });
+  fireEvent.click(validateButton);
+
+  await waitFor(() => {
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Error validating expression:',
+      expect.any(Error),
+    );
+  });
+  expect(errorSpy).not.toHaveBeenCalled();
+
+  warnSpy.mockRestore();
+  errorSpy.mockRestore();
+});
+
 test('sends correct payload for column expression', async () => {
   const mockPost = SupersetClient.post as jest.MockedFunction<
     typeof SupersetClient.post
