@@ -37,11 +37,6 @@ const getThemeAlgorithms = (jsonData?: string): string[] => {
 };
 
 /**
- * Whether a theme declares an algorithm that contradicts the system slot it is
- * about to fill. Such a theme is still served with the slot's algorithm, so the
- * colors it was authored with will not be the ones users see.
- */
-/**
  * Whether a theme renders dark, by the same reading the theme controller uses:
  * the resolved background, not the declared algorithm alone. A theme can carry
  * dark tokens without naming the algorithm, and it still comes out dark.
@@ -56,6 +51,11 @@ export const isDarkTheme = (jsonData: string | undefined): boolean => {
   }
 };
 
+/**
+ * Whether a theme declares an algorithm that contradicts the system slot it is
+ * about to fill. Such a theme is still served with the slot's algorithm, so the
+ * colors it was authored with will not be the ones users see.
+ */
 export const hasConflictingAlgorithm = (
   jsonData: string | undefined,
   isDarkSlot: boolean,
