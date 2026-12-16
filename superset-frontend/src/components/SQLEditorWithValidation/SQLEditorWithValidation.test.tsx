@@ -171,6 +171,12 @@ test('handles API errors gracefully', async () => {
     typeof SupersetClient.post
   >;
   mockPost.mockRejectedValue(new Error('Network error'));
+  const consoleWarnSpy = jest
+    .spyOn(console, 'warn')
+    .mockImplementation(() => {});
+  const consoleErrorSpy = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => {});
 
   render(<SQLEditorWithValidation {...defaultProps} />);
 
@@ -184,6 +190,15 @@ test('handles API errors gracefully', async () => {
       screen.getByText('Failed to validate expression. Please try again.'),
     ).toBeInTheDocument();
   });
+
+  expect(consoleWarnSpy).toHaveBeenCalledWith(
+    'Error validating expression:',
+    expect.any(Error),
+  );
+  expect(consoleErrorSpy).not.toHaveBeenCalled();
+
+  consoleWarnSpy.mockRestore();
+  consoleErrorSpy.mockRestore();
 });
 
 test('sends correct payload for column expression', async () => {
