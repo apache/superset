@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, fireEvent } from 'spec/helpers/testing-library';
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import TaskPayloadPopover from './TaskPayloadPopover';
 
 test('shows results plus a separate internal section when private is present', async () => {
@@ -71,4 +76,19 @@ test('shows only the results payload when private is empty', async () => {
   // No section labels and no internal dump when there's nothing internal to show.
   expect(screen.queryByText('Internal')).not.toBeInTheDocument();
   expect(screen.queryByText('Results')).not.toBeInTheDocument();
+});
+
+test('Escape hides the popover while the pointer stays on the icon', async () => {
+  render(<TaskPayloadPopover payload={{ cache_key: 'abc' }} />);
+
+  fireEvent.mouseEnter(screen.getByRole('img'));
+  const popover = (await screen.findByText(/cache_key/)).closest(
+    '.ant-popover',
+  );
+  expect(popover).not.toHaveClass('ant-popover-hidden');
+
+  // No mouseLeave: the pointer is still over the trigger.
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+
+  await waitFor(() => expect(popover).toHaveClass('ant-popover-hidden'));
 });
