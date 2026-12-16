@@ -20,7 +20,6 @@
 import pytest
 import rison
 from datetime import datetime
-from sqlalchemy import event
 from freezegun import freeze_time
 from sqlalchemy.sql import func
 
@@ -30,7 +29,7 @@ from superset.models.core import CssTemplate
 from superset.utils.database import get_example_database  # noqa: F401
 from superset.utils import json
 
-from tests.integration_tests.base_tests import SupersetTestCase
+from tests.integration_tests.base_tests import capture_statements, SupersetTestCase
 from tests.integration_tests.constants import ADMIN_USERNAME
 
 CSS_TEMPLATES_FIXTURE_COUNT = 5
@@ -106,10 +105,6 @@ class TestCssTemplateApi(SupersetTestCase):
         CSS Template API: Test get list does not run a statement per row
         """
         self.login(ADMIN_USERNAME)
-        statements = []
-
-        def count_statement(*args):
-            statements.append(args[2])
 
         def get_list(page_size: int):
             query = {"page_size": page_size}
@@ -118,12 +113,8 @@ class TestCssTemplateApi(SupersetTestCase):
         get_list(1)
         counts = {}
         for page_size in (1, CSS_TEMPLATES_FIXTURE_COUNT):
-            statements.clear()
-            event.listen(db.engine, "before_cursor_execute", count_statement)
-            try:
+            with capture_statements() as statements:
                 rv = get_list(page_size)
-            finally:
-                event.remove(db.engine, "before_cursor_execute", count_statement)
             assert rv.status_code == 200
             assert len(json.loads(rv.data.decode("utf-8"))["result"]) == page_size
             counts[page_size] = len(statements)

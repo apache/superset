@@ -24,7 +24,7 @@ import pytest
 import rison
 from freezegun import freeze_time
 from markupsafe import Markup
-from sqlalchemy import and_, event
+from sqlalchemy import and_
 from sqlalchemy.sql import func
 
 from superset import db
@@ -40,7 +40,11 @@ from superset.tags.models import (
     user_favorite_tag_table,
 )
 from superset.utils import json
-from tests.integration_tests.base_tests import subjects_from_users, SupersetTestCase
+from tests.integration_tests.base_tests import (
+    capture_statements,
+    subjects_from_users,
+    SupersetTestCase,
+)
 from tests.integration_tests.constants import (
     ADMIN_USERNAME,
     ALPHA_USERNAME,
@@ -216,10 +220,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         Tag API: Test get list does not run a statement per row
         """
         self.login(ADMIN_USERNAME)
-        statements = []
-
-        def count_statement(*args):
-            statements.append(args[2])
 
         def get_list(page_size: int):
             query = {"page_size": page_size}
@@ -228,12 +228,8 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         get_list(1)
         counts = {}
         for page_size in (1, TAGS_FIXTURE_COUNT):
-            statements.clear()
-            event.listen(db.engine, "before_cursor_execute", count_statement)
-            try:
+            with capture_statements() as statements:
                 rv = get_list(page_size)
-            finally:
-                event.remove(db.engine, "before_cursor_execute", count_statement)
             assert rv.status_code == 200
             assert len(json.loads(rv.data.decode("utf-8"))["result"]) == page_size
             counts[page_size] = len(statements)

@@ -28,7 +28,7 @@ import rison
 from cachelib import SimpleCache
 from flask_babel import lazy_gettext as _
 from parameterized import parameterized
-from sqlalchemy import and_, event
+from sqlalchemy import and_
 from sqlalchemy.sql import func
 
 from superset.charts.schemas import chart_get_list_schema
@@ -56,6 +56,7 @@ from superset.utils.screenshots import (
 from tests.conftest import with_config
 from tests.integration_tests.base_api_tests import ApiEditorsTestCaseMixin
 from tests.integration_tests.base_tests import (
+    capture_statements,
     subjects_from_users,
     SupersetTestCase,
     user_is_editor,
@@ -2113,23 +2114,19 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         ]
         try:
             self.login(ADMIN_USERNAME)
-            row_loads = []
-
-            def record_row_load(conn, cursor, statement, *args):
-                # Match any paramstyle (?, %s, %(pk_1)s) and optional quoting.
+            query = {"page_size": CHARTS_FIXTURE_COUNT}
+            with capture_statements() as statements:
+                rv = self.client.get(f"api/v1/chart/?q={rison.dumps(query)}")
+            # Match any paramstyle (?, %s, %(pk_1)s) and optional quoting.
+            row_loads = [
+                statement
+                for statement in statements
                 if re.search(
                     r"FROM [`\"]?(tables|slices)[`\"]?\s+"
                     r"WHERE [`\"]?(tables|slices)[`\"]?\.[`\"]?id[`\"]? = ",
                     statement,
-                ):
-                    row_loads.append(statement)
-
-            event.listen(db.engine, "before_cursor_execute", record_row_load)
-            try:
-                query = {"page_size": CHARTS_FIXTURE_COUNT}
-                rv = self.client.get(f"api/v1/chart/?q={rison.dumps(query)}")
-            finally:
-                event.remove(db.engine, "before_cursor_execute", record_row_load)
+                )
+            ]
             assert rv.status_code == 200
             assert len(json.loads(rv.data.decode("utf-8"))["result"]) == len(charts)
             assert row_loads == []
