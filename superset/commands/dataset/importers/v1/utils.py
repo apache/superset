@@ -22,7 +22,7 @@ import os
 import re
 import socket
 from http.client import HTTPConnection, HTTPResponse, HTTPSConnection
-from typing import Any
+from typing import Any, NamedTuple
 from urllib import request
 from urllib.parse import urljoin, urlparse
 from urllib.request import HTTPRedirectHandler
@@ -571,7 +571,8 @@ def import_dataset(
     if not names:
         return _import_dataset(config, overwrite, force_data, ignore_permissions)
 
-    rls_filters, missing, similar = _find_rls_filters(names)
+    found = _find_rls_filters(names)
+    rls_filters = found.rls_filters
     existing = _find_existing_dataset(config, ignore_permissions)
     can_write_rls = ignore_permissions or _can_write_rls()
     if (
@@ -583,15 +584,15 @@ def import_dataset(
         # to it. Its links must not decide whether a user who may not see RLS
         # rules gets a refusal, or that user could probe which rules exist.
         existing = None
-    if missing:
+    if found.missing:
         if not can_write_rls:
             # The same response as for a rule that exists and has to be linked,
             # so a user who may not see RLS rules cannot probe their names.
             unlinked = {
                 rls_filter.name for rls_filter, _ in _unlinked(rls_filters, existing)
             }
-            raise _rls_write_required(config["table_name"], missing | unlinked)
-        raise _missing_rls_filters(config["table_name"], missing, similar)
+            raise _rls_write_required(config["table_name"], found.missing | unlinked)
+        raise _missing_rls_filters(config["table_name"], found.missing, found.similar)
 
     # Checked before ``_import_dataset`` as well as after it: a dataset that
     # carries ``data`` can load its table into the target database outside the
@@ -609,25 +610,31 @@ def import_dataset(
     return dataset
 
 
-def _find_rls_filters(
-    names: set[str],
-) -> tuple[list[RowLevelSecurityFilter], set[str], set[str]]:
-    """
-    Look up the RLS rules with the given names.
+class _FoundRLSFilters(NamedTuple):
+    """The result of looking up RLS rules by name."""
 
-    :returns: the rules named exactly, the names no rule has, and the stored
-        names of rules a case-insensitive collation (MySQL) matched although
-        their case differs
-    """
+    #: The rules named exactly.
+    rls_filters: list[RowLevelSecurityFilter]
+    #: The names no rule has.
+    missing: set[str]
+    #: The stored names of rules a case-insensitive collation (MySQL) matched
+    #: although their case differs.
+    similar: set[str]
+
+
+def _find_rls_filters(names: set[str]) -> _FoundRLSFilters:
+    """Look up the RLS rules with the given names."""
     found = (
         db.session.query(RowLevelSecurityFilter)
         .filter(RowLevelSecurityFilter.name.in_(names))
         .all()
     )
     rls_filters = [rls_filter for rls_filter in found if rls_filter.name in names]
-    missing = names - {rls_filter.name for rls_filter in rls_filters}
-    similar = {rls_filter.name for rls_filter in found} - names
-    return rls_filters, missing, similar
+    return _FoundRLSFilters(
+        rls_filters=rls_filters,
+        missing=names - {rls_filter.name for rls_filter in rls_filters},
+        similar={rls_filter.name for rls_filter in found} - names,
+    )
 
 
 def _can_write_rls() -> bool:
@@ -717,8 +724,10 @@ def _rls_filters_to_link(
     ``dataset`` is ``None`` for a dataset the import will create, or one the
     user may not see links of (see ``import_dataset``).
 
-    The permission check comes first, so a user who may not change RLS rules
-    learns nothing about a rule's subjects or group from the refusals below.
+    The permission check comes first, then the access check for each rule, so
+    a user who may not change RLS rules, or cannot access the dataset or the
+    rule's tables, learns nothing about a rule's subjects or group from the
+    refusals below.
 
     :raises ForbiddenError: if the user may not change RLS rules
     :raises ImportRefusedError: if a rule cannot protect the dataset as named
@@ -732,6 +741,13 @@ def _rls_filters_to_link(
         )
 
     for rls_filter, linked in pending:
+        if not ignore_permissions:
+            # The same check as adding a table to the rule through the RLS API,
+            # made before the refusals below so a user who cannot access the
+            # dataset or the rule's tables learns nothing about the rule or the
+            # dataset's other rules. An existing dataset matched without
+            # ``overwrite`` is returned without any access check of its own.
+            raise_for_datasource_access([*([dataset] if dataset else []), *linked])
         if (
             getattr(rls_filter.filter_type, "value", rls_filter.filter_type)
             == RowLevelSecurityFilterType.REGULAR.value
@@ -757,11 +773,6 @@ def _rls_filters_to_link(
                     f"adding {rls_filter.name!r} would widen them. Name them in "
                     "the bundle as well, or link the rule by hand."
                 )
-        if not ignore_permissions:
-            # The same check as adding a table to the rule through the RLS API.
-            # An existing dataset matched without ``overwrite`` is returned
-            # without any access check of its own.
-            raise_for_datasource_access([*([dataset] if dataset else []), *linked])
     return [rls_filter for rls_filter, _ in pending]
 
 

@@ -23,7 +23,7 @@ from __future__ import annotations
 import copy
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import MagicMock
 
 import pytest
@@ -325,7 +325,8 @@ def refusal_without_rls_write(
     mocker: MockerFixture,
     existing: SqlaTable,
     names: list[str],
-    match: str = "uuid",
+    match: Literal["uuid", "identity"] = "uuid",
+    overwrite: bool = False,
 ) -> tuple[type[Exception], int, str]:
     """
     What a user without RLS write gets for importing ``existing``.
@@ -334,11 +335,11 @@ def refusal_without_rls_write(
     by database, schema and table name, as a Dataset writer can.
     """
     deny_rls_write(mocker)
-    config = dataset_config(database, rls_filters=names)
+    config = dataset_config(database, table_name=existing.table_name, rls_filters=names)
     if match == "uuid":
         config["uuid"] = str(existing.uuid)
     with pytest.raises((ForbiddenError, ImportRefusedError)) as excinfo:
-        import_dataset(config)
+        import_dataset(config, overwrite=overwrite)
     return type(excinfo.value), excinfo.value.status, excinfo.value.message
 
 
@@ -408,22 +409,41 @@ def test_without_rls_write_rule_properties_are_not_revealed(
     )
 
 
-@pytest.mark.parametrize("match", ["uuid", "identity"])
+@pytest.mark.parametrize(
+    "match, overwrite, deleted",
+    [
+        pytest.param("uuid", False, False, id="uuid"),
+        pytest.param("identity", False, False, id="identity"),
+        pytest.param("uuid", True, False, id="uuid-overwrite"),
+        pytest.param("identity", True, False, id="identity-overwrite"),
+        # A soft-deleted dataset is matched only by UUID, and restored either way.
+        pytest.param("uuid", False, True, id="soft-deleted"),
+    ],
+)
 def test_without_rls_write_links_of_an_inaccessible_match_are_not_revealed(
-    database: Database, mocker: MockerFixture, match: str
+    database: Database,
+    mocker: MockerFixture,
+    match: Literal["uuid", "identity"],
+    overwrite: bool,
+    deleted: bool,
 ) -> None:
     existing = add_dataset(database, "orders")
     tenant = add_rule("TENANT_RLS", existing)
+    deleted_at = existing.deleted_at = datetime.now() if deleted else None
+    db.session.flush()
     deny_datasource(mocker, "orders")
     names = ["TENANT_RLS", "REGION_RLS"]
 
-    missing = refusal_without_rls_write(database, mocker, existing, names, match)
+    def refusal(names: list[str]) -> tuple[type[Exception], int, str]:
+        return refusal_without_rls_write(
+            database, mocker, existing, names, match, overwrite
+        )
+
+    missing = refusal(names)
     add_rule("REGION_RLS")
-    to_link = refusal_without_rls_write(database, mocker, existing, names, match)
-    linked_only = refusal_without_rls_write(
-        database, mocker, existing, ["TENANT_RLS"], match
-    )
-    other = refusal_without_rls_write(database, mocker, existing, ["REGION_RLS"], match)
+    to_link = refusal(names)
+    linked_only = refusal(["TENANT_RLS"])
+    other = refusal(["REGION_RLS"])
 
     # Without access, the rule already linked to the match reads like any other.
     assert missing == to_link
@@ -432,6 +452,45 @@ def test_without_rls_write_links_of_an_inaccessible_match_are_not_revealed(
     assert linked_only[:2] == other[:2] == (ForbiddenError, 403)
     assert linked_only[2] == other[2].replace("REGION_RLS", "TENANT_RLS")
     assert linked_names(tenant) == ["orders"]
+    # Refused before the import, so a soft-deleted match is not restored.
+    assert existing.deleted_at == deleted_at
+
+
+def test_rls_writer_keeps_an_inaccessible_match_already_linked(
+    database: Database, mocker: MockerFixture
+) -> None:
+    existing = add_dataset(database, "orders")
+    rule = add_rule("TENANT_RLS", existing)
+    deny_datasource(mocker, "orders")
+    config = dataset_config(
+        database, uuid=str(existing.uuid), rls_filters=["TENANT_RLS"]
+    )
+
+    # The link exists, so no access check runs, as for any already-linked rule.
+    assert import_dataset(config) is existing
+    assert linked_names(rule) == ["orders"]
+
+
+@pytest.mark.parametrize(
+    "subjects",
+    [pytest.param([], id="subjectless"), pytest.param(None, id="grouped")],
+)
+def test_rls_writer_without_access_is_refused_before_rule_properties(
+    database: Database, mocker: MockerFixture, subjects: list[Subject] | None
+) -> None:
+    existing = add_dataset(database, "orders")
+    add_rule("REGION_A", existing, group_key="region")
+    region_b = add_rule("REGION_B", subjects=subjects, group_key="region")
+    deny_datasource(mocker, "orders")
+    config = dataset_config(database, uuid=str(existing.uuid), rls_filters=["REGION_B"])
+
+    # With access, this would be a 400 for the missing subjects or for the group
+    # the dataset already has, naming REGION_A.
+    with pytest.raises(RLSDatasourceForbiddenError) as excinfo:
+        import_dataset(config)
+
+    assert "REGION_A" not in excinfo.value.message
+    assert region_b.tables == []
 
 
 def test_already_linked_to_an_accessible_match_by_identity_needs_no_rls_write(
@@ -490,6 +549,21 @@ def test_trusted_imports_skip_the_access_checks(
     )
 
     assert linked_names(rule) == ["customers", "orders"]
+
+
+def test_trusted_import_of_a_missing_rule_gets_the_writer_refusal(
+    database: Database, mocker: MockerFixture
+) -> None:
+    deny_rls_write(mocker)
+
+    with pytest.raises(ImportRefusedError) as excinfo:
+        import_dataset(
+            dataset_config(database, rls_filters=["MISSING_RLS"]),
+            ignore_permissions=True,
+        )
+
+    assert excinfo.value.status == 400
+    assert "do not exist on this instance: MISSING_RLS" in excinfo.value.message
 
 
 def test_regular_rule_without_subjects_is_refused(database: Database) -> None:
