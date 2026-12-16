@@ -21,7 +21,6 @@ import {
   type ReactNode,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { t } from '@apache-superset/core/translation';
@@ -39,7 +38,6 @@ import {
   Select,
   Tooltip,
   Typography,
-  type RefSelectProps,
 } from '@superset-ui/core/components';
 import FieldLabelWithTooltip from '../FieldLabelWithTooltip';
 import { parseExtra } from '../../datasetCertification';
@@ -82,7 +80,8 @@ function FieldLabel({ label, tooltip }: { label: string; tooltip: ReactNode }) {
   return (
     <FieldLabelWithTooltip>
       <span>{label}</span>
-      <InfoTooltip tooltip={tooltip} />
+      {/* On focus too: the Convert tooltip carries the preset's SQL. */}
+      <InfoTooltip tooltip={tooltip} trigger={['hover', 'focus']} />
     </FieldLabelWithTooltip>
   );
 }
@@ -156,7 +155,6 @@ const PartitionFilterFields = forwardRef<
   ref,
 ) {
   const theme = useTheme();
-  const convertSelect = useRef<RefSelectProps>(null);
   const presets = useMemo(
     () => datasource.partition_value_transform_presets ?? [],
     [datasource.partition_value_transform_presets],
@@ -204,8 +202,6 @@ const PartitionFilterFields = forwardRef<
     onTransformChange(next || null),
   );
   const transform = isCustom ? expression : (storedTransform ?? '');
-
-  const [presetSearch, setPresetSearch] = useState('');
 
   const isTemporalSource = Boolean(mappedRow?.is_dttm);
   // Blocks the save too (`partitionMappingErrors`), so it is an error here.
@@ -258,6 +254,8 @@ const PartitionFilterFields = forwardRef<
         vertical
         gap={theme.sizeUnit}
         ref={ref}
+        // Focusable, so a tag that jumps here can move focus too.
+        tabIndex={-1}
         data-test="partition-filter-fields"
       >
         <PartitionFilterLabel />
@@ -287,31 +285,37 @@ const PartitionFilterFields = forwardRef<
   const partitionOptions = columns
     .filter(column => column.column_name !== mappedColumn)
     .map(column => ({ value: column.column_name, label: column.column_name }));
+  // Two groups, so "Custom expression…" stays first, above a divider, rather
+  // than being sorted in among the presets -- and is still an option, which
+  // the arrow keys and Enter reach like any other.
+  //
   // A date-only preset is left out for a source that is not a date: it would
   // block the save (`misplacedTemporalPreset`). Unless it is the one in use,
   // which stays so the select can still name it next to the error.
   const presetOptions = [
-    ...presets
-      .filter(
-        preset =>
-          isTemporalSource ||
-          !preset.temporal_only ||
-          preset.key === matchedPreset?.key,
-      )
-      .map(preset => ({ value: preset.key, label: preset.label })),
-    // In the list only while chosen, so the select can show it as its value.
-    // Otherwise it is the popup's own first item, above the divider.
-    ...(isCustom ? [{ value: CUSTOM, label: t('Custom expression…') }] : []),
+    {
+      label: <span aria-hidden />,
+      options: [{ value: CUSTOM, label: t('Custom expression…') }],
+    },
+    {
+      label: (
+        <Divider
+          css={css`
+            margin: 0;
+          `}
+        />
+      ),
+      options: presets
+        .filter(
+          preset =>
+            isTemporalSource ||
+            !preset.temporal_only ||
+            preset.key === matchedPreset?.key,
+        )
+        .map(preset => ({ value: preset.key, label: preset.label })),
+    },
   ];
   const fallbackPreset = defaultPreset(presets, isTemporalSource);
-
-  const pickCustom = () => {
-    setCustomPicked(true);
-    onCustomExpression();
-    // Not an option of the select's own, so choosing it does not close the
-    // popup; leaving the select does, once this click has finished.
-    setTimeout(() => convertSelect.current?.blur());
-  };
 
   const timezone = parseExtra(datasource.extra ?? undefined)?.timezone;
   const datasetTimezone = typeof timezone === 'string' ? timezone : undefined;
@@ -336,6 +340,7 @@ const PartitionFilterFields = forwardRef<
       <PartitionFilterLabel />
       <div
         ref={ref}
+        tabIndex={-1}
         data-test="partition-filter"
         css={css`
           border: 1px solid ${theme.colorBorderSecondary};
@@ -442,7 +447,6 @@ const PartitionFilterFields = forwardRef<
               }
             >
               <Select
-                ref={convertSelect}
                 ariaLabel={t('Convert the value')}
                 options={presetOptions}
                 value={isCustom ? CUSTOM : matchedPreset?.key}
@@ -450,7 +454,10 @@ const PartitionFilterFields = forwardRef<
                 disabled={!mappedColumn}
                 onChange={value => {
                   const preset = presets.find(item => item.key === value);
-                  if (preset) {
+                  if (value === CUSTOM) {
+                    setCustomPicked(true);
+                    onCustomExpression();
+                  } else if (preset) {
                     setCustomPicked(false);
                     onPresetChange(preset);
                   } else if (value === undefined && fallbackPreset) {
@@ -458,51 +465,23 @@ const PartitionFilterFields = forwardRef<
                     onPresetChange(fallbackPreset);
                   }
                 }}
-                onSearch={setPresetSearch}
-                onOpenChange={open => {
-                  if (!open) {
-                    setPresetSearch('');
-                  }
-                }}
+                // In the order the engine lists them; the two groups keep
+                // "Custom expression…" first.
+                sortComparator={() => 0}
                 popupRender={menu => (
-                  <>
-                    {!isCustom && !presetSearch && (
-                      <>
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          // Keeps focus in the select, as its options do.
-                          onMouseDown={event => event.preventDefault()}
-                          onClick={pickCustom}
-                          data-test="partition-filter-custom-option"
-                          css={css`
-                            display: block;
-                            width: 100%;
-                            text-align: left;
-                            font: inherit;
-                            color: inherit;
-                            background: none;
-                            border: none;
-                            padding: ${theme.sizeUnit * 1.25}px
-                              ${theme.sizeUnit * 3}px;
-                            border-radius: ${theme.borderRadiusSM}px;
-                            cursor: pointer;
-                            &:hover {
-                              background-color: ${theme.colorFillTertiary};
-                            }
-                          `}
-                        >
-                          {t('Custom expression…')}
-                        </button>
-                        <Divider
-                          css={css`
-                            margin: ${theme.sizeUnit}px 0;
-                          `}
-                        />
-                      </>
-                    )}
+                  <div
+                    css={css`
+                      /* The custom group's empty title; the divider is the
+                         presets group's. A search that hides the custom
+                         group leaves the divider first, with nothing to
+                         divide, so it goes too. */
+                      .ant-select-item-group:first-child {
+                        display: none;
+                      }
+                    `}
+                  >
                     {menu}
-                  </>
+                  </div>
                 )}
                 allowClear={
                   Boolean(fallbackPreset) &&
@@ -538,21 +517,26 @@ const PartitionFilterFields = forwardRef<
                 data-test="partition-filter-partition-column"
               />
             </FormItem>
-            <Tooltip title={t('Remove partition filter')}>
+            <Tooltip
+              title={t('Remove partition filter')}
+              trigger={['hover', 'focus']}
+            >
               <Icons.DeleteOutlined
                 aria-label={t('Remove partition filter')}
                 tabIndex={0}
                 onClick={onRemove}
                 onKeyDown={onKeyActivate(onRemove)}
                 iconSize="l"
-                iconColor="inherit"
                 data-test="partition-filter-remove"
                 css={css`
                   display: inline-flex;
                   align-items: center;
+                  justify-content: center;
                   height: ${theme.controlHeightLG}px;
+                  padding: 0 ${theme.sizeUnit}px;
                   color: ${theme.colorTextTertiary};
-                  &:hover {
+                  &:hover,
+                  &:focus-visible {
                     color: ${theme.colorError};
                   }
                 `}
@@ -612,64 +596,84 @@ const PartitionFilterFields = forwardRef<
             </Flex>
           )}
 
-          {example && (
-            <Flex
-              wrap
-              align="center"
-              gap={theme.sizeUnit * 2}
-              data-test="partition-filter-example"
-              aria-busy={loading}
-              css={css`
-                background-color: ${theme.colorBgLayout};
-                border-radius: ${theme.borderRadius}px;
-                padding: ${theme.sizeUnit * 2}px ${theme.sizeUnit * 3}px;
-                opacity: ${loading ? 0.5 : 1};
-                transition: opacity ${theme.motionDurationMid};
-              `}
-            >
-              <Typography.Text type="secondary">{t('Example')}</Typography.Text>
-              {isTemporalSource && (
-                <Tooltip
-                  title={
-                    datasetTimezone
-                      ? t(
-                          'Values are read in the dataset timezone (%(tz)s) and converted to UTC first.',
-                          { tz: datasetTimezone },
-                        )
-                      : t(
-                          'Values are read as UTC. If the data is stored in another timezone, set the dataset timezone.',
-                        )
-                  }
-                >
-                  <Label
-                    icon={<Icons.ClockCircleOutlined iconSize="s" />}
-                    tabIndex={0}
-                  >
-                    {datasetTimezone ?? t('UTC')}
-                  </Label>
-                </Tooltip>
-              )}
-              <Typography.Text code>{example.sample_input}</Typography.Text>
-              <Icons.ArrowRightOutlined
-                aria-hidden
-                iconColor={theme.colorTextTertiary}
-              />
-              <Typography.Text code>
-                {example.emitted_predicate}
-              </Typography.Text>
-              <Typography.Text
-                type="success"
+          {/* Always there, so a screen reader hears the verdict arrive. */}
+          <output
+            css={css`
+              display: contents;
+            `}
+          >
+            {example && (
+              <Flex
+                wrap
+                align="center"
+                gap={theme.sizeUnit * 2}
+                data-test="partition-filter-example"
+                aria-busy={loading}
                 css={css`
-                  margin-left: auto;
+                  background-color: ${theme.colorBgLayout};
+                  border-radius: ${theme.borderRadius}px;
+                  padding: ${theme.sizeUnit * 2}px ${theme.sizeUnit * 3}px;
+                  opacity: ${loading ? 0.5 : 1};
+                  transition: opacity ${theme.motionDurationMid};
                 `}
               >
-                <Icons.CheckOutlined iconSize="s" aria-hidden />{' '}
-                {t('Works on %(engine)s', {
-                  engine: datasource.engine_name || t('this database'),
-                })}
-              </Typography.Text>
-            </Flex>
-          )}
+                <Typography.Text
+                  css={css`
+                    color: ${theme.colorTextSecondary};
+                  `}
+                >
+                  {t('Example')}
+                </Typography.Text>
+                {isTemporalSource && (
+                  <Tooltip
+                    title={
+                      datasetTimezone
+                        ? t(
+                            'Values are read in the dataset timezone (%(tz)s) and converted to UTC first.',
+                            { tz: datasetTimezone },
+                          )
+                        : t(
+                            'Values are read as UTC. If the data is stored in another timezone, set the dataset timezone.',
+                          )
+                    }
+                  >
+                    <Label
+                      icon={<Icons.ClockCircleOutlined iconSize="s" />}
+                      tabIndex={0}
+                    >
+                      {datasetTimezone ?? t('UTC')}
+                    </Label>
+                  </Tooltip>
+                )}
+                <Typography.Text code>{example.sample_input}</Typography.Text>
+                <Icons.ArrowRightOutlined
+                  aria-hidden
+                  iconColor={theme.colorTextTertiary}
+                />
+                <Typography.Text code>
+                  {example.emitted_predicate}
+                </Typography.Text>
+                {/* No success token reads at 4.5:1 on this background, so
+                  the text takes the secondary text colour and the check
+                  carries the green, at a shade graphics can use (3:1). */}
+                <Typography.Text
+                  css={css`
+                    margin-left: auto;
+                    color: ${theme.colorTextSecondary};
+                  `}
+                >
+                  <Icons.CheckOutlined
+                    iconSize="s"
+                    iconColor={theme.colorSuccessTextActive}
+                    aria-hidden
+                  />{' '}
+                  {t('Works on %(engine)s', {
+                    engine: datasource.engine_name || t('this database'),
+                  })}
+                </Typography.Text>
+              </Flex>
+            )}
+          </output>
           {rateLimited && (
             <Typography.Text type="secondary" aria-live="polite">
               {t('Example paused. It updates again in a moment.')}

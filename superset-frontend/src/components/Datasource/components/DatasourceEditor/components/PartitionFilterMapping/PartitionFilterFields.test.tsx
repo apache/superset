@@ -198,30 +198,6 @@ test('the arrows between the selects are decorative', () => {
   expect(arrows).toHaveLength(0);
 });
 
-test('"Custom expression…" leads the conversions, and hides while searching', async () => {
-  fetchMock.post(PREVIEW_URL, VALID);
-  const callbacks = renderCard();
-
-  const convert = screen.getByRole('combobox', { name: 'Convert the value' });
-  await userEvent.click(convert);
-  expect(
-    await screen.findByTestId('partition-filter-custom-option'),
-  ).toBeInTheDocument();
-
-  await userEvent.type(convert, 'same');
-  await waitFor(() => {
-    expect(
-      screen.queryByTestId('partition-filter-custom-option'),
-    ).not.toBeInTheDocument();
-  });
-
-  await userEvent.clear(convert);
-  await userEvent.click(
-    await screen.findByTestId('partition-filter-custom-option'),
-  );
-  expect(callbacks.onCustomExpression).toHaveBeenCalled();
-});
-
 /** The Convert select's options, in the order its popup lists them. */
 const convertOptions = () =>
   Array.from(
@@ -230,6 +206,37 @@ const convertOptions = () =>
       '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option',
     ),
   ).map(option => option.textContent);
+
+test('"Custom expression…" is a real option, first, that the keyboard reaches', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  const callbacks = renderCard();
+
+  const convert = screen.getByRole('combobox', { name: 'Convert the value' });
+  await userEvent.click(convert);
+  await waitFor(() =>
+    expect(convertOptions()).toEqual([
+      'Custom expression…',
+      'Epoch seconds · day',
+      'Same value',
+    ]),
+  );
+  // From the preset in use, one step up is Custom, and Enter chooses it --
+  // sent with the key codes rc-select reads.
+  fireEvent.keyDown(convert, { key: 'ArrowUp', keyCode: 38, which: 38 });
+  await waitFor(() =>
+    expect(
+      // eslint-disable-next-line testing-library/no-node-access
+      document.querySelector('.ant-select-item-option-active')?.textContent,
+    ).toBe('Custom expression…'),
+  );
+  fireEvent.keyDown(convert, { key: 'Enter', keyCode: 13, which: 13 });
+
+  expect(callbacks.onCustomExpression).toHaveBeenCalled();
+  expect(callbacks.onPresetChange).not.toHaveBeenCalled();
+  expect(
+    await screen.findByRole('textbox', { name: 'Expression' }),
+  ).toBeInTheDocument();
+});
 
 test('a source that is not a date is offered no date preset', async () => {
   fetchMock.post(PREVIEW_URL, VALID);
@@ -248,7 +255,7 @@ test('a source that is not a date is offered no date preset', async () => {
     screen.getByRole('combobox', { name: 'Convert the value' }),
   );
   await waitFor(() =>
-    expect(convertOptions()).toEqual(['Same value']),
+    expect(convertOptions()).toEqual(['Custom expression…', 'Same value']),
   );
 });
 
@@ -293,6 +300,17 @@ test('setting up with no partition column to suggest leaves the row open to pick
     within(screen.getByTestId('partition-filter-source')).getByText(
       'event_time',
     ),
+  ).toBeInTheDocument();
+});
+
+test('the delete icon shows its tooltip on keyboard focus too', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  renderCard();
+
+  screen.getByRole('button', { name: 'Remove partition filter' }).focus();
+
+  expect(
+    await screen.findByRole('tooltip', { name: 'Remove partition filter' }),
   ).toBeInTheDocument();
 });
 

@@ -487,12 +487,7 @@ test("choosing Custom keeps the preset's SQL and unticks Keeps date order", asyn
   const props = configuredProps();
   await renderEditor(props);
 
-  await userEvent.click(
-    within(card()).getByRole('combobox', { name: 'Convert the value' }),
-  );
-  await userEvent.click(
-    await screen.findByTestId('partition-filter-custom-option'),
-  );
+  await selectOption('Custom expression…', 'Convert the value');
 
   await waitFor(() => {
     expect(conversions(lastSavedColumns(props))).toEqual({

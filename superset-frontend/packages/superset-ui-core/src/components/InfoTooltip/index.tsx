@@ -40,6 +40,8 @@ export interface InfoTooltipProps {
   iconStyle?: CSSObject | SerializedStyles;
   type?: 'info' | 'warning' | 'notice' | 'error' | 'question';
   iconSize?: 'xs' | 's' | 'm' | 'l' | 'xl' | 'xxl';
+  /** What opens the tooltip; hover only unless a caller asks for more. */
+  trigger?: TooltipProps['trigger'];
 }
 
 export const InfoTooltip = ({
@@ -51,6 +53,7 @@ export const InfoTooltip = ({
   className = 'text-muted',
   placement = 'right',
   iconStyle,
+  trigger,
 }: InfoTooltipProps) => {
   const theme = useTheme();
 
@@ -120,6 +123,7 @@ export const InfoTooltip = ({
       id={`${kebabCase(label) || Math.floor(Math.random() * 10000)}-tooltip`}
       title={tooltip}
       placement={placement}
+      trigger={trigger}
     >
       {iconEl}
     </Tooltip>

@@ -1473,7 +1473,6 @@ function DatasourceEditor({
     actionToasts.current.forEach(id => dismissToast(id));
     actionToasts.current = [];
   }, [dismissToast]);
-
   // The partition filter card, which the table's tags and row-expand links
   // scroll up to and outline for a moment.
   const partitionCardRef = useRef<HTMLDivElement>(null);
@@ -1486,6 +1485,9 @@ function DatasourceEditor({
       behavior: 'smooth',
       block: 'center',
     });
+    // Focus follows, so a keyboard user who activated a tag carries on in the
+    // card rather than at the tag it scrolled away from.
+    partitionCardRef.current?.focus?.({ preventScroll: true });
     setPartitionCardHighlighted(true);
     clearTimeout(highlightTimer.current);
     highlightTimer.current = setTimeout(
