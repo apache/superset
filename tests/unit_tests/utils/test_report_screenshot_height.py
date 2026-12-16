@@ -592,6 +592,10 @@ def test_report_opt_in_reaches_the_driver() -> None:
     assert getattr(driver, "_trim_to_content", None) is True
 
 
+def test_driver_does_not_trim_by_default() -> None:
+    assert WebDriverPlaywright("chrome")._trim_to_content is False
+
+
 def test_other_captures_never_opt_in() -> None:
     screenshots = [
         DashboardScreenshot(URL, "d"),
