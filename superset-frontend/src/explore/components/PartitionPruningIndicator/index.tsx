@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, type SyntheticEvent } from 'react';
+import {
+  useMemo,
+  useState,
+  type KeyboardEvent,
+  type SyntheticEvent,
+} from 'react';
+import { omit } from 'lodash-es';
 import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { css, useTheme } from '@apache-superset/core/theme';
@@ -29,6 +35,7 @@ import { Button, Icons, Modal, Tooltip } from '@superset-ui/core/components';
 import type { PartitionFilterMapping } from '@superset-ui/chart-controls';
 import { ExpressionTypes } from 'src/explore/components/controls/FilterControl/types';
 import ViewQueryModal from 'src/explore/components/controls/ViewQueryModal';
+import { getFormDataFromControls } from 'src/explore/controlUtils';
 import { getChartKey } from 'src/explore/exploreUtils';
 import type { ExplorePageState } from 'src/explore/types';
 import { NULL_STRING } from 'src/utils/common';
@@ -74,24 +81,49 @@ function mirrorsAnything(
   return Boolean(mapping?.active) && mapping?.evaluable !== false;
 }
 
+type IndicatorState = ExplorePageState & { dataMask?: DataMaskStateWithId };
+
 /**
  * View query for the chart being explored, opened from the glyph.
  *
  * Mounted only while open, so the glyph itself reads no store and renders
- * anywhere; the form data is the chart's last run, as the ⋯ menu's View query
- * uses, falling back to the controls before the first run.
+ * anywhere.
+ *
+ * The SQL is for the controls as they are now, not the chart's last run as
+ * the ⋯ menu's View query shows. The glyph sits on a filter as it reads now,
+ * so after an edit to that filter that has not been run yet, the last run's
+ * SQL would show the old values -- and the old partition keys -- under a
+ * claim about the new ones. The controls go over the last run the way
+ * Explore's own re-render merges them, so the context only the last run
+ * carries -- a dashboard's extra filters -- is kept.
  */
 function PartitionViewQuery({ onHide }: { onHide: () => void }) {
-  const { formData, ownState, chartId } = useSelector(
-    (state: ExplorePageState & { dataMask?: DataMaskStateWithId }) => {
-      const key = getChartKey(state.explore);
-      return {
-        chartId: key,
-        formData: (state.charts?.[key]?.latestQueryFormData ??
-          state.explore.form_data) as QueryFormData,
-        ownState: state.dataMask?.[key]?.ownState,
-      };
-    },
+  const chartId = useSelector((state: IndicatorState) =>
+    getChartKey(state.explore),
+  );
+  const lastRun = useSelector(
+    (state: IndicatorState) =>
+      state.charts?.[chartId]?.latestQueryFormData ?? state.explore.form_data,
+  );
+  const controls = useSelector(
+    (state: IndicatorState) => state.explore.controls,
+  );
+  const hiddenFormData = useSelector(
+    (state: IndicatorState) => state.explore.hiddenFormData,
+  );
+  const ownState = useSelector(
+    (state: IndicatorState) => state.dataMask?.[chartId]?.ownState,
+  );
+  const formData = useMemo(
+    () =>
+      ({
+        ...lastRun,
+        ...omit(
+          getFormDataFromControls(controls ?? {}),
+          Object.keys(hiddenFormData ?? {}),
+        ),
+      }) as QueryFormData,
+    [controls, hiddenFormData, lastRun],
   );
   return (
     <Modal
@@ -116,6 +148,16 @@ function PartitionViewQuery({ onHide }: { onHide: () => void }) {
 
 /** Keeps an event inside the glyph from reaching the chip it sits in. */
 const stop = (event: SyntheticEvent) => event.stopPropagation();
+
+/**
+ * `stop` for key presses, except Escape: the modal closes on it through a
+ * listener outside React's tree, which a stopped event never reaches.
+ */
+const stopKey = (event: KeyboardEvent) => {
+  if (event.key !== 'Escape') {
+    event.stopPropagation();
+  }
+};
 
 /**
  * The ⚡ on a filter that also narrows the partition column.
@@ -147,7 +189,7 @@ export default function PartitionPruningIndicator({
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <span
       onClick={stop}
-      onKeyDown={stop}
+      onKeyDown={stopKey}
       onMouseDown={stop}
       onPointerDown={stop}
       css={css`

@@ -421,7 +421,8 @@ Known gaps, all of which are out of scope rather than bugs:
   a chart's applied-filters popover shows the ⚡ next to each filter that narrows its
   dataset's partition column.
 - **The Explore ⚡ is advisory.** It sits at the end of a filter chip or the Time range
-  control, and clicking it opens **View query**. It is computed from the dataset's
+  control, and clicking it opens **View query** for the controls as they are, including
+  an edit not yet run with **Update chart**. It is computed from the dataset's
   mapping, which knows nothing about any one chart's SQL. A virtual dataset whose SQL
   consumes a filter through `get_filters(..., remove_filter=True)` gets neither that
   filter nor its mirror — the query path skips both — yet the ⚡ still shows.
