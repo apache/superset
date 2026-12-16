@@ -42,6 +42,14 @@ class CreateFormDataCommand(BaseCommand):
         return session.get("_id")
 
     def run(self) -> str:
+        """
+        Store the form data and return its key.
+
+        Access-denied is raised, not returned as a missing key: callers
+        that degrade gracefully on cache failures (for example the
+        Explore redirect helper) must not silently swallow a permission
+        failure, and the REST caller maps it to a 403.
+        """
         self.validate()
         try:
             datasource_id = self._cmd_params.datasource_id
