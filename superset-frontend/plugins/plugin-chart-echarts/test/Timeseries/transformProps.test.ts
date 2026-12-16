@@ -5696,15 +5696,19 @@ test.each([
 });
 
 test.each([
-  [false, { minInterval: 60000, maxInterval: undefined }],
-  [true, { minInterval: 0, maxInterval: 60000 }],
+  [TimeGranularity.MINUTE, false, 60000],
+  [TimeGranularity.MINUTE, true, 60000],
+  [TimeGranularity.QUARTER, false, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER, true, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER_YEAR, false, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER_YEAR, true, 3600 * 1000 * 24 * 31 * 3],
 ])(
-  'derives the x-axis interval from a minute time grain (forceMaxInterval: %s)',
-  (forceMaxInterval, expected) => {
+  'derives the x-axis interval from time grain %s (forceMaxInterval: %s)',
+  (timeGrainSqla, forceMaxInterval, interval) => {
     const queriesData: ChartDataResponseResult[] = [
       createTestQueryData(
         createTestData([{ 'Series A': 1 }, { 'Series A': 2 }], {
-          intervalMs: 60000,
+          intervalMs: interval,
         }),
         {
           colnames: ['Series A', '__timestamp'],
@@ -5717,8 +5721,9 @@ test.each([
       formData: {
         ...baseFormDataHorizontalBar,
         orientation: OrientationType.Vertical,
-        timeGrainSqla: TimeGranularity.MINUTE,
+        timeGrainSqla,
         forceMaxInterval,
+        xAxisLabelRotation: 45,
       },
       queriesData,
     });
@@ -5730,8 +5735,8 @@ test.each([
       maxInterval?: number;
     };
     expect(xAxis.type).toBe('time');
-    expect(xAxis.minInterval).toBe(expected.minInterval);
-    expect(xAxis.maxInterval).toBe(expected.maxInterval);
+    expect(xAxis.minInterval).toBe(forceMaxInterval ? 0 : interval);
+    expect(xAxis.maxInterval).toBe(forceMaxInterval ? interval : undefined);
   },
 );
 
@@ -6128,6 +6133,59 @@ test('picks the same series to keep a shared verbose name whatever the metric or
   expect(forward.sharedNameOwner).toEqual(['sum__revenue', 'PS4']);
   expect(reversed).toEqual(forward);
 });
+
+test.each([
+  ['a legend state', { legendState: { 'Sales, PS4': true } }, {}],
+  [
+    'a value sort with swapped values',
+    {},
+    { sortSeriesType: 'sum', sortSeriesAscending: true },
+  ],
+])(
+  'picks the same series to keep a shared verbose name across metric orders with %s',
+  (_label, extraProps, extraFormData) => {
+    const getNames = (metrics: string[], values: number[]) => {
+      const keys = metrics.map(metric => `${metric}, PS4`);
+      const { echartOptions, labelMap } = transformProps({
+        ...createTestChartProps({
+          formData: { metrics, groupby: ['platform'], ...extraFormData },
+          queriesData: [
+            createTestQueryData(
+              [
+                {
+                  __timestamp: BASE_TIMESTAMP,
+                  ...Object.fromEntries(keys.map((key, i) => [key, values[i]])),
+                },
+              ],
+              {
+                label_map: Object.fromEntries(
+                  metrics.map((metric, i) => [keys[i], [metric, 'PS4']]),
+                ),
+              },
+            ),
+          ],
+          datasource: {
+            verboseMap: { sum__sales: 'Sales', sum__revenue: 'Sales' },
+          },
+        }),
+        ...extraProps,
+      });
+      const names = (echartOptions.series as VerboseNameTestSeries[])
+        .map(s => s.name)
+        .sort();
+      return { names, sharedNameOwner: labelMap['Sales, PS4'] };
+    };
+
+    // the first metric listed is also the smaller one, so a value sort looks
+    // it up first in both orders
+    const forward = getNames(['sum__sales', 'sum__revenue'], [50, 70]);
+    const reversed = getNames(['sum__revenue', 'sum__sales'], [50, 70]);
+
+    expect(forward.names).toEqual(['Sales, PS4', 'sum__sales, PS4']);
+    expect(forward.sharedNameOwner).toEqual(['sum__revenue', 'PS4']);
+    expect(reversed).toEqual(forward);
+  },
+);
 
 test('a label map key renamed away in the data does not claim a shared verbose name', () => {
   // the datasource gives `sum__revenue, PS4` a verbose name of its own, so its

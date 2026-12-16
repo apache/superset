@@ -554,7 +554,7 @@ def test_set_dash_metadata_repairs_dangling_chart_tiles(session: Session) -> Non
     deleted / never existed) is swapped for a markdown placeholder on save,
     while live AND soft-deleted members keep their CHART node and uuid.
 
-    sc-115325. Keys the dangling check on ``chartId ∉ uuid_map`` (resolved with
+    Keys the dangling check on ``chartId ∉ uuid_map`` (resolved with
     the visibility filter bypassed), so a soft-deleted member is preserved and
     only a genuinely-absent reference is repaired. Reverting the repair leaves
     the dangling node a CHART with ``meta.uuid = None``, failing the MARKDOWN
@@ -664,7 +664,7 @@ def test_reconcile_position_json_repairs_only_absent_charts(session: Session) ->
     a node whose chart no longer exists, leaves live and soft-deleted charts'
     CHART nodes untouched, and does not disturb non-chart layout nodes.
 
-    sc-115325 — the second write path, which has no ``uuid_map`` to reuse and
+    The second write path, which has no ``uuid_map`` to reuse and
     resolves membership itself with the soft-delete filter bypassed.
     """
     Dashboard.metadata.create_all(session.get_bind())
@@ -719,7 +719,7 @@ def test_reconcile_position_json_ignores_non_dict_layout() -> None:
     """A ``position_json`` that is valid JSON but not an object (``"[]"``,
     ``"null"``, a scalar) reaches ``reconcile_position_json`` as a non-dict —
     the PUT schema only validates parseability. It must be left untouched and
-    return 0, not raise (sc-115325 python-review regression guard: the old
+    return 0, not raise (regression guard: the old
     ``json.dumps(json.loads(...))`` round-trip accepted any JSON value)."""
     non_dict_layouts: list[Any] = [[], None, 5, "just a string"]
     payload: Any
@@ -733,8 +733,8 @@ def test_reconcile_position_json_handles_edge_and_malformed_nodes(
 ) -> None:
     """``chartId == 0`` is a real-but-absent reference (no Slice has id 0) and
     is repaired to a placeholder; malformed nodes — a non-dict ``meta`` or a
-    non-int ``chartId`` — are ignored, not crashed (sc-115325 python-review:
-    ``position_json`` is only validated as parseable JSON)."""
+    non-int ``chartId`` — are ignored, not crashed
+    (``position_json`` is only validated as parseable JSON)."""
     Dashboard.metadata.create_all(session.get_bind())
 
     dataset: SqlaTable = SqlaTable(
@@ -2330,3 +2330,35 @@ def test_set_dash_metadata_does_not_double_remap_overlapping_ids(
 
     saved_legacy_custom = saved_metadata["chart_customization_config"][0]
     assert saved_legacy_custom["chartId"] == 2
+
+
+def _dashboard_with_null_native_filters(session: Session) -> Dashboard:
+    """A saved dashboard whose metadata holds an explicit null filter list."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard = Dashboard(
+        dashboard_title="null native filters",
+        slices=[],
+        json_metadata=json.dumps({"native_filter_configuration": None}),
+    )
+    session.add(dashboard)
+    session.flush()
+    return dashboard
+
+
+def test_get_native_filter_configuration_accepts_null(session: Session) -> None:
+    """A null filter list reads as a dashboard without native filters."""
+    dashboard = _dashboard_with_null_native_filters(session)
+
+    with patch.object(DashboardDAO, "get_by_id_or_slug", return_value=dashboard):
+        assert DashboardDAO.get_native_filter_configuration(str(dashboard.id)) == {}
+
+
+def test_update_native_filters_config_accepts_null(session: Session) -> None:
+    """The first filter can be added to a dashboard whose filter list is null."""
+    dashboard = _dashboard_with_null_native_filters(session)
+    new_filter = {"id": "NATIVE_FILTER-1", "name": "Region", "targets": []}
+
+    DashboardDAO.update_native_filters_config(dashboard, {"modified": [new_filter]})
+
+    stored = json.loads(dashboard.json_metadata)["native_filter_configuration"]
+    assert [conf["id"] for conf in stored] == ["NATIVE_FILTER-1"]
