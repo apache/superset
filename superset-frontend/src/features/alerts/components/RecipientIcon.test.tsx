@@ -42,6 +42,13 @@ test('should render the Slack icon when type is SlackV2', () => {
   expect(slackIcon).toBeInTheDocument();
 });
 
+test('should render the upload icon when type is SFTP', () => {
+  const { container } = render(
+    <RecipientIcon type={NotificationMethodOption.Sftp} />,
+  );
+  expect(container.querySelector('[data-icon="upload"]')).toBeInTheDocument();
+});
+
 test('should not render any icon when type is not recognized', () => {
   render(<RecipientIcon type="unknown" />);
   const icons = screen.queryByLabelText(/.*/);

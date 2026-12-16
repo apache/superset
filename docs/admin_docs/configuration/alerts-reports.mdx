@@ -265,6 +265,73 @@ Set to `None` to disable the timeout (not recommended).
 
 Superset automatically retries webhook deliveries on `429 Too Many Requests` and `5xx` server errors using exponential backoff. Retries are bounded to roughly 120 seconds of cumulative wall-clock time (a soft bound: the final request can begin just under the limit and run past it, and since the request timeout limits each wait for the server rather than the whole request, a slow target can hold that request open longer), after which the delivery is abandoned.
 
+### SFTP integration
+
+Scheduled reports can be uploaded to an SFTP server as CSV, Excel, PDF or PNG files. Dashboards support PDF and PNG only. Alerts and the Text format are not supported.
+
+#### Configuring SFTP servers
+
+Add each server to `superset_config.py`, then restart the web server and the Celery workers:
+
+```python
+import os
+
+ALERT_REPORTS_SFTP_SERVERS = [
+    {
+        "key": "finance",
+        "label": "Finance drop",
+        "host": "sftp.example.com",
+        "port": 22,
+        "username": "superset",
+        "private_key": os.environ["FINANCE_SFTP_PRIVATE_KEY"],
+        "host_key": "ssh-ed25519 AAAA...",
+        "base_path": "/incoming/superset",
+    },
+]
+```
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `key` | Yes | Stored in the report to identify the server, so keep it stable. Letters, digits, `_` and `-`. |
+| `label` | Yes | The name report authors pick in the editor. |
+| `host`, `username` | Yes | Where to connect, and as which user. |
+| `port` | No | Defaults to 22. |
+| `password` | One of the two | Password login. |
+| `private_key` | One of the two | Contents of the private key, not a path to it. Add `private_key_passphrase` if it has one. |
+| `host_key` | Yes | The server's public key. Nothing is sent to a server that presents another key. |
+| `base_path` | Yes | Absolute path that every upload goes under. |
+
+To get `host_key`, run `ssh-keyscan -t ed25519 sftp.example.com` and copy the line without the host name. Check it with the server's administrator before using it.
+
+Report authors only see each server's key and label. The connection details and credentials stay in the configuration.
+
+Anyone who can create reports can send to any server in the list, so use a dedicated account that can only write to the drop folder.
+
+`ALERT_REPORTS_SFTP_TIMEOUT` (60 seconds by default) limits connecting to the server and each wait on it.
+
+#### Scheduling a report to SFTP
+
+Select **SFTP** as the notification method and choose a server. **Folder** is optional, sits below the server's `base_path`, and is created if it doesn't exist. A report can use one SFTP server, and can also have other notification methods such as email.
+
+Through the API, use recipient type `SFTP` with the server's key as `target`:
+
+```json
+{
+  "type": "SFTP",
+  "recipient_config_json": { "target": "finance", "path": "daily/sales" }
+}
+```
+
+#### File names
+
+Files are named after the report and its scheduled time in the report's timezone, for example `Daily_sales_20260105T080000+0300.csv`. Characters that aren't safe in a file name become `_`. Data from more than one query is uploaded as a ZIP archive, and a report with several screenshots adds `_1`, `_2` and so on.
+
+Each file is uploaded under a temporary `.superset-*.part` name and renamed once it is complete, so a job that picks up files should ignore names starting with a dot.
+
+#### Failed uploads
+
+A server that can't be reached is tried up to three times, with no new attempt after two minutes. The upload never uses more than half of the report's remaining time, so other recipients still get the report. A wrong host key, a refused login or a refused upload fails straight away. The error is in the report's execution log, and the report's editors are notified by email.
+
 ### Kubernetes-specific
 
 - You must have a `celery beat` pod running. For Kubernetes deployments, use the [Apache Superset Kubernetes Operator documentation](https://apache.github.io/superset-kubernetes-operator/) for deployment configuration.

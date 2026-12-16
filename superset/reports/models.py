@@ -71,6 +71,7 @@ class ReportRecipientType(StrEnum):
     SLACKV2 = "SlackV2"
     WEBHOOK = "Webhook"
     TEAMS = "Teams"
+    SFTP = "SFTP"
 
 
 class ReportState(StrEnum):

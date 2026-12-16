@@ -49,3 +49,15 @@ export function supportsTeamsRecipients(
 ): boolean {
   return !isReport && (!attachmentsEnabled || reportFormat === 'NONE');
 }
+
+export function supportsSftpRecipients(
+  isReport: boolean,
+  isChart: boolean,
+  reportFormat: string,
+): boolean {
+  return (
+    isReport &&
+    (['PNG', 'PDF'].includes(reportFormat) ||
+      (isChart && ['CSV', 'XLSX'].includes(reportFormat)))
+  );
+}

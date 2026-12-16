@@ -524,6 +524,27 @@ def test_retry_recipient_notifications_redact_provider_errors(
     assert "diagnostic" not in send.call_args.args[0].text
 
 
+@pytest.mark.parametrize("final", [True, False])
+def test_failure_notices_skip_sftp_recipients(
+    mocker: MockerFixture, final: bool
+) -> None:
+    state = _make_state_instance(mocker, BaseReportState)
+    state._report_schedule.retry_notify_owners = False
+    state._report_schedule.retry_notify_recipients = True
+    email = ReportRecipients(type=ReportRecipientType.EMAIL)
+    sftp = ReportRecipients(type=ReportRecipientType.SFTP)
+    state._report_schedule.recipients = [email, sftp]
+    mocker.patch.object(state, "_validate_recipients_policy")
+    mocker.patch.object(state, "_get_log_data", return_value={})
+    mocker.patch.object(state, "_get_url", return_value="https://example.com")
+    send = mocker.patch.object(state, "_send")
+    if final:
+        state.send_final_failure_report("failed")
+    else:
+        state.send_retry_notification(1, 3, "failed")
+    assert send.call_args.args[1] == [email]
+
+
 def test_fenced_worker_cannot_start_delivery(mocker: MockerFixture) -> None:
     """A worker which loses ownership cannot send even a valid artifact."""
     from dataclasses import replace
@@ -4633,6 +4654,7 @@ def test_get_notification_content_csv_format(mock_ff, mocker: MockerFixture) -> 
     content = state._get_notification_content()
     assert content.csv == b"col1,col2\n1,2"
     assert content.xlsx is None
+    assert content.scheduled_dttm == state._scheduled_dttm
 
 
 @patch("superset.commands.report.execute.feature_flag_manager")

@@ -3179,6 +3179,28 @@ EMAIL_REPORTS_CTA = "Explore in Superset"
 # }
 ALERT_REPORTS_TEAMS: dict[str, Any] = {}
 
+# SFTP servers that scheduled reports can be uploaded to. Report authors pick a
+# server by its label and can type a folder below its base_path; they never see
+# the other fields. Reports store the key, so keep it stable.
+# Set either password, or private_key with an optional private_key_passphrase.
+# host_key is required: it is a line of `ssh-keyscan <host>` without the host
+# name, and nothing is sent to a server that presents another key.
+# ALERT_REPORTS_SFTP_SERVERS = [
+#     {
+#         "key": "finance",
+#         "label": "Finance drop",
+#         "host": "sftp.example.com",
+#         "port": 22,
+#         "username": "superset",
+#         "private_key": os.environ["FINANCE_SFTP_PRIVATE_KEY"],
+#         "host_key": "ssh-ed25519 AAAA...",
+#         "base_path": "/incoming/superset",
+#     },
+# ]
+ALERT_REPORTS_SFTP_SERVERS: list[dict[str, Any]] = []
+# Timeout (in seconds) for connecting to an SFTP server and for each wait on it
+ALERT_REPORTS_SFTP_TIMEOUT = 60
+
 # Slack API token for the superset reports, either string or callable
 SLACK_API_TOKEN: Callable[[], str] | str | None = None
 SLACK_PROXY = None

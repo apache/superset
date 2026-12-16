@@ -634,3 +634,32 @@ def test_update_accepts_retry_on_report(mocker: MockerFixture) -> None:
         model_id=1, data={"retry_on_failure": True, "retry_max_attempts": 5}
     )
     cmd.validate()  # should not raise
+
+
+@pytest.mark.parametrize(
+    "payload,field",
+    [
+        ({"name": "Renamed"}, None),
+        ({"active": False}, None),
+        ({"report_format": "PNG"}, "recipients"),
+        ({"chart": None}, "report_format"),
+    ],
+)
+def test_update_checks_sftp_recipients(
+    mocker: MockerFixture, payload: dict[str, Any], field: str | None
+) -> None:
+    model = _make_model(mocker, model_type=ReportScheduleType.REPORT, database_id=None)
+    model.active = True
+    model.report_format = "CSV"
+    model.recipients = [
+        mocker.Mock(type="SFTP", recipient_config_json='{"target": "removed"}')
+    ]
+    _setup_mocks(mocker, model)
+
+    command = UpdateReportScheduleCommand(model_id=1, data=payload)
+    if field is None:
+        command.validate()
+        return
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        command.validate()
+    assert list(exc_info.value.normalized_messages()) == [field]

@@ -58,6 +58,12 @@ export default function RecipientIcon({ type }: { type: string }) {
       );
       recipientIconConfig.label = NotificationMethodOption.Teams;
       break;
+    case NotificationMethodOption.Sftp:
+      recipientIconConfig.icon = (
+        <Icons.UploadOutlined css={notificationStyledIcon} iconSize="l" />
+      );
+      recipientIconConfig.label = NotificationMethodOption.Sftp;
+      break;
     case NotificationMethodOption.Webhook:
       recipientIconConfig.icon = (
         <Icons.ApiOutlined css={notificationStyledIcon} iconSize="l" />
