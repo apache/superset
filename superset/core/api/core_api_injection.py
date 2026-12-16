@@ -448,11 +448,13 @@ def inject_widget_implementations() -> None:
     import superset.widgets.builtin  # noqa: F401  pylint: disable=unused-import
 
 
-def inject_canvas_implementations() -> None:
+def inject_canvas_implementations() -> None:  # noqa: C901
     """
     Replace the abstract lookups in ``superset_core.canvas.placements`` with
     the host's: a placement's saved widget, read with the canvas's access
-    rules, and which saved widgets the current user may change. The resolver
+    rules (the role's ``can_read`` on Canvas and the object-level access to
+    the canvas, draft or version), and which saved widgets the current user
+    may change. The resolver
     canvases use reads widgets without an access filter, as a canvas grants
     read access to what it places, so it stays the host's own.
     """
@@ -461,6 +463,19 @@ def inject_canvas_implementations() -> None:
     import superset_core.canvas.placements as core_placements_module
     from superset_core.canvas import StoredWidget
     from superset_core.canvas.placements import PlacementNotFoundError
+
+    def canvases_readable() -> bool:
+        """
+        The route-level gate the canvas's own read routes apply, the
+        ``can_read`` on Canvas that ``@protect()`` enforces, which an
+        extension's own route permission says nothing about. The object-level
+        gate is ``load_placement``'s.
+        """
+        from superset.extensions import feature_flag_manager, security_manager
+
+        return feature_flag_manager.is_feature_enabled(
+            "CANVAS"
+        ) and security_manager.can_access("can_read", "Canvas")
 
     def load_placed_widget(
         canvas_id: str,
@@ -471,9 +486,8 @@ def inject_canvas_implementations() -> None:
     ) -> tuple[str, StoredWidget]:
         from superset.commands.canvas.placement_data import load_placement
         from superset.commands.exceptions import ForbiddenError, ObjectNotFoundError
-        from superset.extensions import feature_flag_manager
 
-        if not feature_flag_manager.is_feature_enabled("CANVAS"):
+        if not canvases_readable():
             raise PlacementNotFoundError(placement_id)
         # A draft wins over a version, so only the one that is read is parsed.
         try:
@@ -496,9 +510,8 @@ def inject_canvas_implementations() -> None:
         from superset.canvas.definition.registry import get_widget_resolver
         from superset.commands.canvas.draft import load_draft
         from superset.commands.exceptions import ForbiddenError, ObjectNotFoundError
-        from superset.extensions import feature_flag_manager
 
-        if not feature_flag_manager.is_feature_enabled("CANVAS"):
+        if not canvases_readable():
             return set()
         if not draft_token:
             return get_widget_resolver().editable(widget_ids)
