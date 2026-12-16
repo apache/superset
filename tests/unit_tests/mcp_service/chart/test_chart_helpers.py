@@ -2187,7 +2187,9 @@ def test_histogram_query_matches_frontend_contract(
     }
     query = build_query_dicts_from_form_data(form_data, 1, "table")[0]
     assert query["columns"] == [*groupby, "value"]
-    assert bool(query["metrics"]) is having
+    # Without HAVING, metrics stay unset so the query does not GROUP BY.
+    assert ("metrics" in query) is having
+    assert bool(query.get("metrics")) is having
     assert query["post_processing"] == [
         {
             "operation": "histogram",

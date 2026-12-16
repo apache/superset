@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy import text
 
 from superset.common.form_data_query_context import (
     adhoc_filters_to_query_filters,
@@ -595,7 +596,8 @@ def test_raw_mode_ignores_stale_metrics_and_groupby() -> None:
         "queries"
     ][0]
     assert query["columns"] == ["name", "sales"]
-    assert query["metrics"] == []
+    # No metrics key at all: an empty list would still GROUP BY the columns.
+    assert "metrics" not in query
     # No order_by_cols and no metrics → no metric-based ordering.
     assert query["orderby"] == []
 
@@ -607,7 +609,7 @@ def test_raw_mode_inferred_from_all_columns_without_query_mode() -> None:
         "queries"
     ][0]
     assert query["columns"] == ["a", "b"]
-    assert query["metrics"] == []
+    assert "metrics" not in query
 
 
 def test_orderby_table_sort_metric_defaults_ascending() -> None:
@@ -1287,3 +1289,126 @@ def test_waterfall_sort_by_adhoc_axis_matches_by_label() -> None:
     )[0]
     assert query["orderby"][0] == ["derived", True]
     assert [entry[0] for entry in query["orderby"][1:]] == ["region"]
+
+
+RAW_TABLE_FORM_DATA = {
+    "query_mode": "raw",
+    "all_columns": ["name"],
+    "row_limit": 100,
+}
+
+
+@pytest.mark.parametrize(
+    "viz_type,form_data",
+    [
+        ("table", RAW_TABLE_FORM_DATA),
+        ("ag-grid-table", RAW_TABLE_FORM_DATA),
+        ("histogram_v2", {"column": "name", "bins": 5, "row_limit": 100}),
+    ],
+)
+def test_unaggregated_queries_omit_metrics(
+    viz_type: str, form_data: dict[str, Any]
+) -> None:
+    # The frontend buildQuery leaves ``metrics`` undefined for raw tables and
+    # histograms. An empty list is not equivalent: any non-None ``metrics``
+    # makes ``get_sqla_query`` add a GROUP BY over the selected columns.
+    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type)[
+        "queries"
+    ][0]
+    assert "metrics" not in query
+    assert query["columns"] == ["name"]
+
+
+def test_histogram_with_having_filter_keeps_count_metric() -> None:
+    # A HAVING filter needs an aggregate, so the frontend adds COUNT(*).
+    form_data = {
+        "column": "name",
+        "adhoc_filters": [
+            {
+                "expressionType": "SQL",
+                "clause": "HAVING",
+                "sqlExpression": "COUNT(*) > 1",
+            }
+        ],
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "histogram_v2")[
+        "queries"
+    ][0]
+    assert query["metrics"] == [
+        {"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "COUNT(*)"}
+    ]
+
+
+@pytest.fixture
+def duplicate_rows_database(mocker: MockerFixture, session: Any) -> Any:
+    from contextlib import contextmanager
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    connection = engine.raw_connection()
+    connection.execute("CREATE TABLE t (name TEXT)")
+    connection.executemany(
+        "INSERT INTO t VALUES (?)", [("Alice",), ("Alice",), ("Bob",)]
+    )
+    connection.commit()
+
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+
+    @contextmanager
+    def get_sqla_engine(*args: Any, **kwargs: Any) -> Any:
+        yield engine
+
+    mocker.patch.object(database, "get_sqla_engine", new=get_sqla_engine)
+    return database
+
+
+@pytest.mark.parametrize(
+    "viz_type,form_data",
+    [
+        ("table", RAW_TABLE_FORM_DATA),
+        ("ag-grid-table", RAW_TABLE_FORM_DATA),
+        ("histogram_v2", {"column": "name", "bins": 5, "row_limit": 100}),
+    ],
+)
+def test_server_built_unaggregated_query_keeps_duplicate_rows(
+    duplicate_rows_database: Any, viz_type: str, form_data: dict[str, Any]
+) -> None:
+    # Raw tables must show every row and histograms must bin every value, so
+    # the SQL compiled from a server-built query context must not GROUP BY.
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=duplicate_rows_database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="name", type="TEXT")],
+    )
+    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type)[
+        "queries"
+    ][0]
+    query_obj = QueryObject(
+        datasource=table,
+        columns=query["columns"],
+        metrics=query.get("metrics"),
+        orderby=query["orderby"],
+        row_limit=query["row_limit"],
+        is_timeseries=False,
+    )
+
+    sql = table.get_query_str_extended(query_obj.to_dict()).sql
+    assert "GROUP BY" not in sql.upper()
+    with duplicate_rows_database.get_sqla_engine() as engine:
+        with engine.connect() as connection:
+            rows = connection.execute(text(sql)).fetchall()
+    assert sorted(row[0] for row in rows) == ["Alice", "Alice", "Bob"]
