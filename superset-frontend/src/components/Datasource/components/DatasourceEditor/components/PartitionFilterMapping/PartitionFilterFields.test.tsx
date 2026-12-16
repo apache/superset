@@ -314,6 +314,23 @@ test('the delete icon shows its tooltip on keyboard focus too', async () => {
   ).toBeInTheDocument();
 });
 
+test('a reason the server gave for refusing the save shows at its field', () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  render(
+    <PartitionFilterFields
+      datasource={DATASOURCE}
+      columns={COLUMNS}
+      allColumns={COLUMNS}
+      serverIssues={[
+        { field: 'partition_column', message: 'dt_epoch is gone.' },
+      ]}
+      {...handlers()}
+    />,
+  );
+
+  expect(screen.getByText('dt_epoch is gone.')).toBeInTheDocument();
+});
+
 test('the example names the engine, the timezone and both bounds', async () => {
   fetchMock.post(PREVIEW_URL, VALID);
   renderCard();

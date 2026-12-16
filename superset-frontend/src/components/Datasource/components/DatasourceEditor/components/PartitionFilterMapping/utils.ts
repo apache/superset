@@ -445,6 +445,34 @@ export function partitionMappingErrors(
   return issues;
 }
 
+/** The dataset fields a partition filter rejection can name. */
+const PARTITION_FIELDS: PartitionMappingIssue['field'][] = [
+  'partition_column',
+  'partition_mapped_column',
+  'partition_value_transform',
+];
+
+/**
+ * The partition filter fields a refused save named, from the body of the 422.
+ *
+ * The dataset API reports a refused field as `{"message": {field: [reason]}}`,
+ * so the editor can show the reason at the field it is about rather than in a
+ * dialog over the Save confirmation. Anything else -- another field, a
+ * message that is not per field -- is not this, and stays with the caller.
+ */
+export function partitionIssuesFromResponse(
+  message: unknown,
+): PartitionMappingIssue[] {
+  if (!message || typeof message !== 'object') {
+    return [];
+  }
+  return PARTITION_FIELDS.flatMap(field => {
+    const reasons = (message as Record<string, unknown>)[field];
+    const reason = Array.isArray(reasons) ? reasons[0] : reasons;
+    return typeof reason === 'string' ? [{ field, message: reason }] : [];
+  });
+}
+
 /** The part a column plays in the partition filter. */
 export function partitionRowState(
   datasource: PartitionMappingDatasource,
@@ -955,6 +983,33 @@ export function defaultPreset(
     return presets?.find(preset => !preset.temporal_only);
   }
   return presets?.find(preset => preset.temporal_only) ?? presets?.[0];
+}
+
+/**
+ * A preset's label in the reader's language.
+ *
+ * The engine spec names its presets in English and the backend cannot
+ * translate them, so the ones the bundled engines ship are translated here by
+ * their stable key. A preset this does not know -- a third-party engine's --
+ * keeps the label its engine gave it.
+ */
+export function presetLabel(preset: PartitionValueTransformPreset): string {
+  switch (preset.key) {
+    case 'epoch_seconds_day':
+      return t('Epoch seconds · day');
+    case 'epoch_seconds_hour':
+      return t('Epoch seconds · hour');
+    case 'epoch_milliseconds_day':
+      return t('Epoch milliseconds · day');
+    case 'date_string':
+      return t('Date string (yyyy-MM-dd)');
+    case 'date_number':
+      return t('Date number (yyyyMMdd)');
+    case 'same_value':
+      return t('Same value');
+    default:
+      return preset.label;
+  }
 }
 
 /**

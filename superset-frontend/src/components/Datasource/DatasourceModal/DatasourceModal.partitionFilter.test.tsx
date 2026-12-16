@@ -187,3 +187,26 @@ test('Remove, a new default datetime column, then Undo saves the conversion on t
     ]);
   expect(held).toEqual([['ingest_time', EPOCH_DAY, true]]);
 });
+
+test('a partition field the server refuses is shown at the field, not in a dialog', async () => {
+  fetchMock.put(SAVE_ENDPOINT, {
+    status: 422,
+    body: {
+      message: {
+        partition_value_transform: ['The value transform calls NOW.'],
+      },
+    },
+  });
+  await renderModal();
+
+  await save();
+
+  const card = await screen.findByTestId('partition-filter');
+  expect(
+    await within(card).findByText('The value transform calls NOW.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('Error saving dataset')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Confirm' }),
+  ).not.toBeInTheDocument();
+});

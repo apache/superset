@@ -45,6 +45,8 @@ import { mapSubjectValuesToIds } from 'src/features/subjects/SubjectPicker';
 import { announceIfDeferred } from 'src/core/deferredWrites';
 import type { DatasourceModalProps } from '../types';
 import { setDatasetCertification } from '../components/DatasourceEditor/datasetCertification';
+import { partitionIssuesFromResponse } from '../components/DatasourceEditor/components/PartitionFilterMapping/utils';
+import type { PartitionMappingIssue } from '../components/DatasourceEditor/components/PartitionFilterMapping/types';
 
 const DatasourceEditor = AsyncEsmComponent(
   () => import('../components/DatasourceEditor'),
@@ -128,6 +130,9 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [modal, contextHolder] = Modal.useModal();
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  const [partitionServerIssues, setPartitionServerIssues] = useState<
+    PartitionMappingIssue[]
+  >([]);
   const [isLoadingDatasource, setIsLoadingDatasource] = useState(false);
 
   // Callers that read the dataset themselves (the dataset list) hand down the
@@ -313,6 +318,20 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         return;
       }
       const error = await getClientErrorObject(response);
+      // A partition filter field the server refused is shown at that field,
+      // in the editor, rather than in a dialog over the confirmation: the
+      // reason is about something the owner has to change there. Only when
+      // nothing else was refused, or the dialog would hide the rest.
+      const fieldMessages: unknown = error.message;
+      const partitionIssues = partitionIssuesFromResponse(fieldMessages);
+      if (
+        partitionIssues.length > 0 &&
+        Object.keys(fieldMessages as object).length === partitionIssues.length
+      ) {
+        setPartitionServerIssues(partitionIssues);
+        setConfirmModalOpen(false);
+        return;
+      }
       let errorResponse: SupersetError | undefined;
       let errorText: string | undefined;
       // sip-40 error response
@@ -337,6 +356,9 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   };
 
   const onDatasourceChange = (data: DatasetObject, err: Array<any>) => {
+    // The server's verdict was about the payload it refused; any edit since
+    // is a different one.
+    setPartitionServerIssues(prev => (prev.length ? [] : prev));
     setCurrentDatasource({
       ...data,
       metrics: data?.metrics.map((metric: DatasetObject['metrics'][0]) => ({
@@ -497,6 +519,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
           onChange={onDatasourceChange}
           setIsEditing={setIsEditing}
           currencies={currencies}
+          partitionServerIssues={partitionServerIssues}
         />
       )}
       {contextHolder}

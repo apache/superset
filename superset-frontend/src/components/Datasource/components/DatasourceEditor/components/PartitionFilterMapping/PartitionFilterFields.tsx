@@ -55,6 +55,7 @@ import {
   onKeyActivate,
   partitionMappingErrors,
   presetForTransform,
+  presetLabel,
   previewOperatorFor,
   sampleValuesFor,
   sourceColumnOf,
@@ -63,6 +64,7 @@ import {
 import type {
   PartitionMappingColumn,
   PartitionMappingDatasource,
+  PartitionMappingIssue,
   PartitionValueTransformPreset,
 } from './types';
 
@@ -112,6 +114,11 @@ interface PartitionFilterFieldsProps {
   allColumns: PartitionMappingColumn[];
   /** Outline the card briefly, after a tag or link jumped here. */
   highlighted?: boolean;
+  /**
+   * What the server refused in the last save, shown at the field it names
+   * until the next edit.
+   */
+  serverIssues?: PartitionMappingIssue[];
   onSetUp: () => void;
   /** `null` goes back to following the default datetime column. */
   onSourceChange: (columnName: string | null) => void;
@@ -143,6 +150,7 @@ const PartitionFilterFields = forwardRef<
     columns,
     allColumns,
     highlighted = false,
+    serverIssues,
     onSetUp,
     onSourceChange,
     onPresetChange,
@@ -213,8 +221,11 @@ const PartitionFilterFields = forwardRef<
     () => partitionMappingErrors(datasource, allColumns),
     [datasource, allColumns],
   );
+  const serverIssueFor = (field: PartitionMappingIssue['field']) =>
+    serverIssues?.find(issue => issue.field === field)?.message;
   const issueFor = (field: 'partition_column' | 'partition_mapped_column') =>
-    columnIssues.find(issue => issue.field === field)?.message;
+    columnIssues.find(issue => issue.field === field)?.message ??
+    serverIssueFor(field);
 
   const rangeMode = isTemporalSource && isMonotonic;
   const { preview, loading, requestError, rateLimited, retry } =
@@ -245,7 +256,10 @@ const PartitionFilterFields = forwardRef<
     preview && !preview.valid && preview.reason !== 'unsaved'
       ? preview.error
       : undefined;
-  const conversionError = expressionIssue?.message ?? previewError;
+  const conversionError =
+    expressionIssue?.message ??
+    serverIssueFor('partition_value_transform') ??
+    previewError;
   const example = !conversionError && !notADate && preview?.valid && preview;
 
   if (!partitionColumn && !drafting) {
@@ -312,7 +326,7 @@ const PartitionFilterFields = forwardRef<
             !preset.temporal_only ||
             preset.key === matchedPreset?.key,
         )
-        .map(preset => ({ value: preset.key, label: preset.label })),
+        .map(preset => ({ value: preset.key, label: presetLabel(preset) })),
     },
   ];
   const fallbackPreset = defaultPreset(presets, isTemporalSource);

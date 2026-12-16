@@ -682,6 +682,19 @@ test('Keep after an edit keeps the edit, on the old column', async () => {
   });
 });
 
+test('Jinja is reported once, at the expression', async () => {
+  const props = configuredProps({}, '{{ ds }} + :value');
+  await renderEditor(props);
+  await userEvent.click(screen.getByTestId('partition-filter-keeps-order'));
+
+  const message =
+    "Jinja isn't supported here. Use :value for the filter value.";
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([message]);
+  });
+  expect(screen.getAllByText(message)).toHaveLength(1);
+});
+
 test('the table tags both columns, and their row expand points at the card', async () => {
   await renderEditor(configuredProps());
 

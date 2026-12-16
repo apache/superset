@@ -121,7 +121,10 @@ import {
   sourceColumnOf,
   suggestPartitionColumn,
 } from './components/PartitionFilterMapping/utils';
-import type { PartitionValueTransformPreset } from './components/PartitionFilterMapping/types';
+import type {
+  PartitionMappingIssue,
+  PartitionValueTransformPreset,
+} from './components/PartitionFilterMapping/types';
 import {
   DEFAULT_COLUMNS_FOLDER_UUID,
   DEFAULT_FOLDERS_COUNT,
@@ -298,6 +301,11 @@ interface DatasourceEditorOwnProps {
   addDangerToast: (msg: string) => void;
   setIsEditing?: (isEditing: boolean) => void;
   currencies?: string[];
+  /**
+   * What the server refused in the last save about the partition filter,
+   * shown at the field it names. The modal clears it on the next edit.
+   */
+  partitionServerIssues?: PartitionMappingIssue[];
 }
 
 interface QueryResultColumn {
@@ -1093,6 +1101,7 @@ function DatasourceEditor({
   addInfoToast,
   addDangerToast,
   setIsEditing = () => {},
+  partitionServerIssues,
   database,
   runQuery,
   resetQuery,
@@ -1464,7 +1473,6 @@ function DatasourceEditor({
     () => () => actionToasts.current.forEach(id => dismissToast(id)),
     [dismissToast],
   );
-
   // An Undo or Keep describes the filter as it was when its toast appeared.
   // Once the filter is set up, removed or re-pointed again that is no longer
   // the filter on screen, and acting on it would overwrite the newer edit, so
@@ -1473,6 +1481,7 @@ function DatasourceEditor({
     actionToasts.current.forEach(id => dismissToast(id));
     actionToasts.current = [];
   }, [dismissToast]);
+
   // The partition filter card, which the table's tags and row-expand links
   // scroll up to and outline for a moment.
   const partitionCardRef = useRef<HTMLDivElement>(null);
@@ -1495,6 +1504,17 @@ function DatasourceEditor({
       1200,
     );
   }, []);
+
+  // A save the server refused over the partition filter: bring the card into
+  // view, on its tab, so the field carrying the reason is what the owner sees.
+  useEffect(() => {
+    if (!partitionServerIssues?.length) {
+      return undefined;
+    }
+    setActiveTabKey(TABS_KEYS.COLUMNS);
+    const timer = setTimeout(handleEditPartitionFilter);
+    return () => clearTimeout(timer);
+  }, [partitionServerIssues, handleEditPartitionFilter]);
 
   // Moves the filter's conversion onto `nextColumnName` in both column lists:
   // the default datetime column, and so the mapped column, can be a
@@ -2463,6 +2483,7 @@ function DatasourceEditor({
                   columns={databaseColumns}
                   allColumns={allColumns}
                   highlighted={partitionCardHighlighted}
+                  serverIssues={partitionServerIssues}
                   onSetUp={handleSetUpPartitionFilter}
                   onSourceChange={handlePartitionSourceChange}
                   onPresetChange={handlePresetChange}
@@ -2481,6 +2502,7 @@ function DatasourceEditor({
       databaseColumns,
       calculatedColumns,
       partitionCardHighlighted,
+      partitionServerIssues,
       handleSetUpPartitionFilter,
       handlePartitionSourceChange,
       handlePresetChange,

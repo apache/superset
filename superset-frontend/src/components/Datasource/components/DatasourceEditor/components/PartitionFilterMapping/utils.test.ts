@@ -27,10 +27,12 @@ import {
   mappingTransformOf,
   misplacedTemporalPreset,
   nextMappedColumnOverride,
+  partitionIssuesFromResponse,
   partitionMappingErrors,
   partitionRowState,
   presetForPartitionColumn,
   presetForTransform,
+  presetLabel,
   previewOperatorFor,
   removePartitionFilter,
   restoredPartitionFilter,
@@ -1147,6 +1149,28 @@ test('a date preset on a column that is not a date blocks the save', () => {
       partition_value_transform: ':value',
     }),
   ).toBeUndefined();
+});
+
+test('preset labels the bundled engines ship are translated by key', () => {
+  expect(presetLabel(PRESETS[0])).toBe('Epoch seconds · day');
+  expect(
+    presetLabel({ ...PRESETS[0], key: 'vendor_preset', label: 'Vendor label' }),
+  ).toBe('Vendor label');
+});
+
+test('a refused save maps the partition fields it names back to them', () => {
+  expect(
+    partitionIssuesFromResponse({
+      partition_value_transform: ['Calls NOW'],
+      partition_column: 'Gone',
+      description: ['unrelated'],
+    }),
+  ).toEqual([
+    { field: 'partition_column', message: 'Gone' },
+    { field: 'partition_value_transform', message: 'Calls NOW' },
+  ]);
+  expect(partitionIssuesFromResponse('Fatal error')).toEqual([]);
+  expect(partitionIssuesFromResponse(undefined)).toEqual([]);
 });
 
 test('an expression emptied while it is retyped keeps its ordering flag', () => {
