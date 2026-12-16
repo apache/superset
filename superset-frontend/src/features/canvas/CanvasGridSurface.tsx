@@ -87,7 +87,7 @@ import {
   samePlacement,
 } from './gridGeometry';
 import { insertIndex, previewGrid, resolveGrid, withRoom } from './resolveGrid';
-import { useFlip } from './motion';
+import { autoScrollStep, useFlip } from './motion';
 import {
   type Aim,
   changesAnything,
@@ -158,10 +158,21 @@ interface Gesture {
   corner: ResizeHandle;
   /** The grid's height when it was grabbed; see `Grid`'s `heldHeight`. */
   heldHeight: number;
+  /**
+   * Whether the pointer has carried a move off the canvas. Nothing is
+   * previewed there, and a release there abandons the gesture rather than
+   * dropping the widget wherever the nearest cell happens to be.
+   */
+  astray: boolean;
 }
 
 /** Pixels of travel before a press on a widget body becomes a drag. */
 const DRAG_THRESHOLD = 4;
+
+/** How near the edge of the scrolling view a drag has to come to scroll it. */
+const AUTO_SCROLL_MARGIN = 48;
+/** The most a drag scrolls the view by per frame, at the very edge. */
+const AUTO_SCROLL_MAX = 24;
 
 /** How large a carried widget draws, to read as lifted off the page. */
 const LIFT_SCALE = 1.02;
@@ -177,6 +188,25 @@ const RESIZE_CURSORS: Record<ResizeHandle, string> = {
   s: 'ns-resize',
   e: 'ew-resize',
   w: 'ew-resize',
+};
+
+/**
+ * The nearest ancestor that scrolls `element` vertically, or the window.
+ *
+ * The canvas does not necessarily scroll the window: with the chat panel
+ * open the shell is locked and the content scrolls inside it.
+ */
+const scrollerOf = (element: HTMLElement): HTMLElement | Window => {
+  for (let el = element.parentElement; el; el = el.parentElement) {
+    const { overflowY } = getComputedStyle(el);
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      el.scrollHeight > el.clientHeight
+    ) {
+      return el;
+    }
+  }
+  return window;
 };
 
 /** What each arrow key asks for, in whole cells. */
@@ -1284,16 +1314,22 @@ export default function CanvasGridSurface({
   // under it, it would flicker between the hand and whatever is passing by.
   const armedKind = gesture?.armed ? gesture.kind : undefined;
   const armedCorner = gesture?.corner;
+  const astray = Boolean(gesture?.armed && gesture.astray);
   useEffect(() => {
     if (!armedKind) return undefined;
     const root = document.documentElement;
     const previous = root.style.cursor;
-    root.style.cursor =
-      armedKind === 'move' ? 'grabbing' : RESIZE_CURSORS[armedCorner ?? 'se'];
+    if (astray) {
+      // Off the canvas: letting go here drops nothing.
+      root.style.cursor = 'not-allowed';
+    } else {
+      root.style.cursor =
+        armedKind === 'move' ? 'grabbing' : RESIZE_CURSORS[armedCorner ?? 'se'];
+    }
     return () => {
       root.style.cursor = previous;
     };
-  }, [armedKind, armedCorner]);
+  }, [armedKind, armedCorner, astray]);
 
   /*
    * The widgets themselves, rendered once per set of children. A gesture
@@ -1518,6 +1554,7 @@ export default function CanvasGridSurface({
         capture: event.currentTarget,
         corner,
         heldHeight: grid.current?.offsetHeight ?? 0,
+        astray: false,
       });
     };
 
@@ -1577,16 +1614,24 @@ export default function CanvasGridSurface({
           current.capture.setPointerCapture(current.pointerId);
         }
       }
+      // Only a move can stray: a resize is anchored to the widget's far
+      // corner and stays on the canvas however far the hand goes.
+      const strayed =
+        current.kind === 'move' &&
+        !drag.insideCanvas(event.clientX, event.clientY);
       update({
         ...current,
         ...moved,
         lastX: event.clientX,
         lastY: event.clientY,
         armed,
+        astray: strayed,
       });
       // Over another grid? Then that grid shows the drop, and this one
       // reflows as though the widget had already left.
-      drag.setLanding(landingFor(current, event.clientX, event.clientY));
+      drag.setLanding(
+        strayed ? undefined : landingFor(current, event.clientX, event.clientY),
+      );
     };
 
     /**
@@ -1612,15 +1657,22 @@ export default function CanvasGridSurface({
       const { current } = live;
       if (!current || current.pointerId !== event.pointerId) return;
       update(undefined);
+      // Let go off the canvas: nothing to drop on, so nothing is written.
+      // Judged from the release's own position, as the landing is below.
+      const strayed =
+        current.armed &&
+        current.kind === 'move' &&
+        !drag.insideCanvas(event.clientX, event.clientY);
       // Where it landed, from the release event's own position: the pointer
       // can travel between the last move and the release, and the drop
       // belongs where the user let go.
-      const landed = current.armed
-        ? landingFor(current, event.clientX, event.clientY)
-        : undefined;
+      const landed =
+        current.armed && !strayed
+          ? landingFor(current, event.clientX, event.clientY)
+          : undefined;
       drag.setLanding(undefined);
       drag.release();
-      if (!current.armed) return;
+      if (!current.armed || strayed) return;
       if (landed) {
         // It left its container, which the server takes as a different
         // operation: the layout alone cannot say where a widget now lives.
@@ -1660,12 +1712,35 @@ export default function CanvasGridSurface({
 
     // Only the pointer that owns the gesture may cancel it, so a second
     // pointer going away elsewhere doesn't discard this one.
-    const onCancel = (event: PointerEvent) => {
+    const abandon = () => {
       const { current } = live;
-      if (!current || current.pointerId !== event.pointerId) return;
+      if (!current) return;
       update(undefined);
       drag.setLanding(undefined);
       drag.release();
+    };
+
+    const onCancel = (event: PointerEvent) => {
+      const { current } = live;
+      if (!current || current.pointerId !== event.pointerId) return;
+      abandon();
+    };
+
+    /**
+     * Escape abandons the gesture: the widget goes back where it was and the
+     * release that follows writes nothing, since by then nothing is live. The
+     * pointer is let go of as well, so the handle does not keep swallowing
+     * the pointer's events until the button comes up.
+     */
+    const onKeyDown = (event: KeyboardEvent) => {
+      const { current } = live;
+      if (!current || event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (current.capture.hasPointerCapture?.(current.pointerId)) {
+        current.capture.releasePointerCapture(current.pointerId);
+      }
+      abandon();
     };
 
     // Capture phase, so these run before anything in the document: a widget
@@ -1674,15 +1749,57 @@ export default function CanvasGridSurface({
     window.addEventListener('pointermove', onPointerMove, true);
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onCancel, true);
+    window.addEventListener('keydown', onKeyDown, true);
     // Capture phase for `scroll` as well, which does not bubble: a listener
     // here still sees a scroll on any element on its way down.
     window.addEventListener('scroll', onScroll, true);
+
+    /*
+     * Holding a widget near the top or bottom of the view scrolls it, faster
+     * the nearer the edge, so a widget can be carried further than the
+     * screen shows without letting go. The scroll itself is folded into the
+     * gesture by `onScroll`, as any scroll is.
+     *
+     * Only once the pointer has been clear of the edges: a widget grabbed in
+     * the lower part of a short window would otherwise scroll away under the
+     * hand before it could be dropped between its neighbours there. Carried
+     * off the canvas, it scrolls nothing: there is nowhere there to drop it.
+     */
+    const scroller = grid.current ? scrollerOf(grid.current) : window;
+    let frame = 0;
+    let clearOfEdges = false;
+    const tick = () => {
+      frame = requestAnimationFrame(tick);
+      const { current } = live;
+      if (!current || !current.armed || current.astray) return;
+      const box =
+        scroller instanceof Window
+          ? { top: 0, bottom: window.innerHeight }
+          : scroller.getBoundingClientRect();
+      const step = autoScrollStep(
+        current.lastY,
+        box.top,
+        box.bottom,
+        AUTO_SCROLL_MARGIN,
+        AUTO_SCROLL_MAX,
+      );
+      if (step === 0) {
+        clearOfEdges = true;
+      } else if (clearOfEdges) {
+        scroller.scrollBy(0, step);
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      frame = requestAnimationFrame(tick);
+    }
 
     return () => {
       window.removeEventListener('pointermove', onPointerMove, true);
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('scroll', onScroll, true);
+      if (frame) cancelAnimationFrame(frame);
     };
   }, [gestureLive, commit, targetOf, aimAt, update, drag, landingFor, onMove]);
 
@@ -1831,16 +1948,19 @@ export default function CanvasGridSurface({
       nudge(nodeId, kind, corner, step);
     };
 
-  const preview = gesture?.armed
-    ? targetOf(
-        gesture.nodeId,
-        gesture.kind,
-        gesture.origin,
-        gesture.dx,
-        gesture.dy,
-        gesture.corner,
-      )
-    : undefined;
+  // Nothing is previewed off the canvas: the neighbours go back to their
+  // places, which is also what a release there leaves.
+  const preview =
+    gesture?.armed && !gesture.astray
+      ? targetOf(
+          gesture.nodeId,
+          gesture.kind,
+          gesture.origin,
+          gesture.dx,
+          gesture.dy,
+          gesture.corner,
+        )
+      : undefined;
   // A drag that has wandered into another grid. The one it came from shows
   // the widget gone; the one under the pointer shows it arriving.
   const { landing } = drag;

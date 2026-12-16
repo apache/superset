@@ -373,6 +373,76 @@ test('a cancelled gesture is not persisted', () => {
   expect(onPlace).not.toHaveBeenCalled();
 });
 
+test('Escape abandons a drag, and the release after it writes nothing', () => {
+  const onPlace = renderSurface();
+  const [handle] = handles('Move widget');
+  const before = rowOf(onPlace.container, 'trend');
+
+  pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
+  pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 4 });
+  expect(screen.getByTestId('canvas-drop-preview')).toBeInTheDocument();
+
+  fireEvent.keyDown(window, { key: 'Escape' });
+
+  expect(screen.queryByTestId('canvas-drop-preview')).not.toBeInTheDocument();
+  expect(rowOf(onPlace.container, 'trend')).toBe(before);
+
+  pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH * 4 });
+
+  expect(onPlace).not.toHaveBeenCalled();
+});
+
+test('a widget let go of off the canvas is not dropped', () => {
+  // Above the grid is the page header and the navbar; nothing there to drop
+  // on. Snapping to row 1 instead pushed everything down.
+  const onPlace = renderSurface();
+  const [, handle] = handles('Move widget');
+
+  pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
+  pointer(handle, 'pointermove', { clientX: 0, clientY: -ROW_PITCH * 2 });
+  // No drop is previewed off the canvas, and the neighbours stay put.
+  expect(screen.queryByTestId('canvas-drop-preview')).not.toBeInTheDocument();
+  expect(document.documentElement.style.cursor).toBe('not-allowed');
+
+  pointer(handle, 'pointerup', { clientX: 0, clientY: -ROW_PITCH * 2 });
+
+  expect(onPlace).not.toHaveBeenCalled();
+});
+
+test('beside the canvas counts as off it too', () => {
+  const onPlace = renderSurface();
+  const [handle] = handles('Move widget');
+
+  pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
+  pointer(handle, 'pointermove', {
+    clientX: WIDTH + ROW_PITCH * 2,
+    clientY: 0,
+  });
+  pointer(handle, 'pointerup', { clientX: WIDTH + ROW_PITCH * 2, clientY: 0 });
+
+  expect(onPlace).not.toHaveBeenCalled();
+});
+
+test('below the canvas is still on it, since the grid grows that way', () => {
+  const onPlace = renderSurface();
+  const [handle] = handles('Move widget');
+
+  drag(handle, 0, ROW_PITCH * 40);
+
+  expect(onPlace).toHaveBeenCalled();
+});
+
+test('a drag carried just past the top edge still drops on the first row', () => {
+  // A hand overshooting the top by less than a row is aiming at row 1, not
+  // leaving. Only well clear of the canvas does a release abandon the drag.
+  const onPlace = renderSurface();
+  const [, handle] = handles('Move widget');
+
+  drag(handle, 0, -ROW_PITCH / 2);
+
+  expect(onPlace).toHaveBeenCalled();
+});
+
 test('a drag shows where the widget would land', () => {
   renderSurface();
   const [handle] = handles('Move widget');
@@ -1780,8 +1850,12 @@ test('the grid cannot shrink while a gesture is running', () => {
   expect(floor()).toBe('');
 
   const [, handle] = handles('Move widget');
-  pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
-  pointer(handle, 'pointermove', { clientX: 0, clientY: -ROW_PITCH * 2 });
+  pointer(handle, 'pointerdown', {
+    button: 0,
+    clientX: 0,
+    clientY: ROW_PITCH * 4,
+  });
+  pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 2 });
 
   expect(floor()).toBe('720px');
   // And the browser stops correcting the scroll position behind our back:
@@ -1789,7 +1863,7 @@ test('the grid cannot shrink while a gesture is running', () => {
   // scrollTop, which moves the grid that travel is measured against.
   expect(getComputedStyle(surface).overflowAnchor).toBe('none');
 
-  pointer(handle, 'pointerup', { clientX: 0, clientY: -ROW_PITCH * 2 });
+  pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH * 2 });
 
   // Released: the grid is free to settle at whatever the new layout needs,
   // and anchoring goes back to normal.

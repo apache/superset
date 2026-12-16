@@ -146,6 +146,13 @@ export interface CanvasDrag {
     clientY: number,
     inside?: string,
   ) => GridHit | undefined;
+  /**
+   * Whether a point is still over the canvas: within the root grid, with a
+   * row's slack around it, and anywhere below it, since the grid grows
+   * downward. A widget released elsewhere -- over the navbar, a side panel --
+   * is not dropped; the gesture is abandoned.
+   */
+  insideCanvas: (clientX: number, clientY: number) => boolean;
   /** Where the live drag would land, when that is another grid. */
   landing?: Landing;
   setLanding: (landing?: Landing) => void;
@@ -174,6 +181,7 @@ const NOT_DRAGGING: CanvasDrag = {
   release: () => {},
   dragging: false,
   gridAt: () => undefined,
+  insideCanvas: () => true,
   setLanding: () => {},
   extents: {},
   setExtent: () => {},
@@ -271,6 +279,24 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
 
   const arm = useCallback(() => setDragging(true), []);
 
+  // Against the live box rather than a pinned one: the pointer is in viewport
+  // coordinates and the canvas scrolls under it. With no root registered
+  // there is nothing to be outside of.
+  const insideCanvas = useCallback(
+    (clientX: number, clientY: number) => {
+      const root = rootGrid();
+      if (!root) return true;
+      const box = root.bounds.getBoundingClientRect();
+      const slack = root.rowUnit + root.gap;
+      return (
+        clientX >= box.left - slack &&
+        clientX <= box.right + slack &&
+        clientY >= box.top - slack
+      );
+    },
+    [rootGrid],
+  );
+
   const release = useCallback(() => {
     pinned.current = undefined;
     setDragging(false);
@@ -355,6 +381,7 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
       release,
       dragging,
       gridAt,
+      insideCanvas,
       landing,
       setLanding,
       extents,
@@ -367,6 +394,7 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
       release,
       dragging,
       gridAt,
+      insideCanvas,
       landing,
       extents,
       setExtent,

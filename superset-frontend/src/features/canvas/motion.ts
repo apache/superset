@@ -176,3 +176,28 @@ export function useFlip(
         : undefined;
   });
 }
+
+/**
+ * Pixels to scroll this frame for a pointer at `position` inside a scroller
+ * that runs from `start` to `end`: nothing until the pointer is within
+ * `margin` of an edge, then faster the nearer it gets, up to `max`. Negative
+ * scrolls towards `start`.
+ */
+export function autoScrollStep(
+  position: number,
+  start: number,
+  end: number,
+  margin: number,
+  max: number,
+): number {
+  if (margin <= 0) return 0;
+  const fromStart = position - start;
+  const fromEnd = end - position;
+  if (fromStart < margin) {
+    return -Math.ceil(((margin - Math.max(fromStart, 0)) / margin) * max);
+  }
+  if (fromEnd < margin) {
+    return Math.ceil(((margin - Math.max(fromEnd, 0)) / margin) * max);
+  }
+  return 0;
+}
