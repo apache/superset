@@ -288,12 +288,13 @@ const REMOVALS_QUERY = `
   query($owner: String!, $repo: String!, $number: Int!) {
     repository(owner: $owner, name: $repo) {
       pullRequest(number: $number) {
+        author { login }
         baseRefName
         headRefName
         headRepository { nameWithOwner }
         labels(first: 100) { nodes { name } }
         timelineItems(last: 100, itemTypes: [UNLABELED_EVENT]) {
-          nodes { ... on UnlabeledEvent { createdAt label { name } actor { __typename } } }
+          nodes { ... on UnlabeledEvent { createdAt label { name } actor { __typename login } } }
         }
       }
     }
@@ -303,15 +304,16 @@ const REMOVALS_QUERY = `
  * The hold labels in `rules` that a person removed from PR `number` and that
  * nothing since brings back, so a full pass leaves them off. A label comes
  * back only if the PR's own change to a file under its paths differs between
- * the head at the removal and `sha`: merging or rebasing onto the base branch
- * does not count. A label stays eligible (the labeler re-adds it as before)
- * when it is on the PR, was never removed, was last removed by a bot (the
- * labeler itself), or when any lookup fails: a hold is the safe default.
+ * the head a reviewer saw at the removal and `sha`: merging or rebasing onto
+ * the base branch does not count. A label stays eligible (the labeler re-adds
+ * it as before) when it is on the PR, was never removed, was last removed by
+ * a bot (the labeler itself) or by the PR's author, or when any lookup fails:
+ * a hold is the safe default.
  *
- * The PR head at the removal is the head commit of the latest Wiki Labeler
- * Trigger run created by then, since GitHub sets that and the time, unlike a
- * commit's dates. A missing run only moves it earlier, which can only make
- * the change look different.
+ * The head a reviewer saw is the newest head a labeling pass had evaluated
+ * before the removal (see `reviewedHead`), not just the newest one pushed:
+ * a commit pushed while its pass sat in the queue was never labeled, so
+ * nobody reviewed it against the hold.
  */
 async function removedHolds({ github, context, core }, { number, sha, rules }) {
   const keepOff = [];
@@ -322,26 +324,32 @@ async function removedHolds({ github, context, core }, { number, sha, rules }) {
     const { repository } = await github.graphql(REMOVALS_QUERY, { owner, repo, number });
     const pr = repository.pullRequest;
     const onPr = new Set(pr.labels.nodes.map(label => label.name));
+    const author = pr.author?.login;
     const removedAt = new Map();
     for (const event of pr.timelineItems.nodes) {
       const label = event?.label?.name;
       if (!label || !holds.includes(label) || onPr.has(label)) continue;
-      // Timeline order: a later removal replaces an earlier one.
-      removedAt.set(label, event.actor?.__typename === 'User' ? event.createdAt : null);
+      // Timeline order: a later removal replaces an earlier one. Only someone
+      // other than the author signing off keeps a hold off.
+      const actor = event.actor;
+      const reviewer = actor?.__typename === 'User' && !!actor.login && actor.login !== author;
+      removedAt.set(label, reviewer ? event.createdAt : null);
     }
 
-    // Lookups shared between labels: the head at each removal time, and the
-    // PR's own diff at each head.
+    // Lookups shared between labels: the reviewed head at each removal time,
+    // the labeling statuses of each head, and the PR's own diff at each head.
     const heads = new Map();
+    const statuses = new Map();
     const diffs = new Map();
     const cached = (cache, key, load) => {
       if (!cache.has(key)) cache.set(key, load());
       return cache.get(key);
     };
+    const statusesOf = ref => cached(statuses, ref, () => labelingStatuses({ github, context }, ref));
     for (const [label, when] of removedAt) {
       if (!when) continue;
       try {
-        const before = await cached(heads, when, () => headAt({ github, context }, { pr, when }));
+        const before = await cached(heads, when, () => reviewedHead({ github, context }, { pr, number, when, statusesOf }));
         let same = before === sha;
         if (!same) {
           const diffAt = head => cached(diffs, head, () => ownDiff({ github, context }, { base: pr.baseRefName, head }));
@@ -362,8 +370,15 @@ async function removedHolds({ github, context, core }, { number, sha, rules }) {
   return keepOff;
 }
 
-/** The PR's head commit at `when`. Throws when unsure. */
-async function headAt({ github, context }, { pr, when }) {
+/**
+ * The newest PR head that a labeling pass had evaluated by `when`: the head
+ * of a Wiki Labeler Trigger run created by then (GitHub sets that and the
+ * time, unlike a commit's dates) whose `check-hold-label` statuses include
+ * a "Wiki labels applied to #<number>," one created by then. Throws when no
+ * head qualifies. A missing run or status only moves it earlier, which can
+ * only make the change look different.
+ */
+async function reviewedHead({ github, context }, { pr, number, when, statusesOf }) {
   const { data } = await github.rest.actions.listWorkflowRuns({
     ...context.repo,
     workflow_id: 'wiki-labeler-trigger.yml',
@@ -372,9 +387,23 @@ async function headAt({ github, context }, { pr, when }) {
     created: `<=${when}`,
     per_page: 100,
   });
-  const run = data.workflow_runs.find(each => each.head_repository?.full_name === pr.headRepository?.nameWithOwner);
-  if (!run) throw new Error(`no trigger run found up to ${when}`);
-  return run.head_sha;
+  const marker = `Wiki labels applied to #${number},`;
+  const seen = new Set();
+  for (const run of data.workflow_runs) {
+    if (run.head_repository?.full_name !== pr.headRepository?.nameWithOwner) continue;
+    if (seen.has(run.head_sha)) continue;
+    seen.add(run.head_sha);
+    const evaluated = (await statusesOf(run.head_sha)).some(status =>
+      status.description?.startsWith(marker) && Date.parse(status.created_at) <= Date.parse(when));
+    if (evaluated) return run.head_sha;
+  }
+  throw new Error(`no head labeled for #${number} by ${when}`);
+}
+
+/** A commit's `check-hold-label` statuses, newest first (the latest 100). */
+async function labelingStatuses({ github, context }, ref) {
+  const { data } = await github.rest.repos.listCommitStatusesForRef({ ...context.repo, ref, per_page: 100 });
+  return data.filter(status => status.context === 'check-hold-label');
 }
 
 /**
@@ -397,14 +426,22 @@ async function ownDiff({ github, context }, { base, head }) {
 
 /**
  * What a file's change is, apart from where it sits: the added and removed
- * lines without line numbers or context, so new commits on the base branch
- * around it don't make it look different. Without a patch (binary or very
- * large files), the resulting blob; null if neither is known.
+ * lines, plus the function context git puts after each hunk header's second
+ * `@@`, without line numbers or context lines, so new commits on the base
+ * branch elsewhere in the file don't make it look different, but a line
+ * moved to another function does. Without a patch (binary or very large
+ * files), the resulting blob; null if neither is known.
  */
 function changeOf({ status, previous_filename: previous = null, patch, sha }) {
   let body;
   if (patch !== undefined) {
-    body = patch.split('\n').filter(line => line.startsWith('+') || line.startsWith('-')).join('\n');
+    body = patch
+      .split('\n')
+      .flatMap(line => {
+        if (line.startsWith('@@')) return [`@@ ${line.replace(/^@@ [^@]* @@ ?/, '')}`];
+        return line.startsWith('+') || line.startsWith('-') ? [line] : [];
+      })
+      .join('\n');
   } else if (sha) {
     body = `blob ${sha}`;
   } else {

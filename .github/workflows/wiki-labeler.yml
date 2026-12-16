@@ -19,10 +19,12 @@ name: "Wiki Labeler"
 #   workflow already labeled, which only recomputes the hold status. Running
 #   the labelers there would put back a `hold:audit-*` label a reviewer just
 #   removed.
-# A full pass also leaves off a hold label a person removed, unless the PR's
-# own change to a file under that label's paths differs from what it was at
-# the removal (see `removedHolds` in wiki-labels.js). A pass that ran late, a
-# commit elsewhere, or a merge of master doesn't bring the hold back.
+# A full pass also leaves off a hold label that someone other than the PR's
+# author removed, unless the PR's own change to a file under that label's
+# paths differs from what it was at the last commit labeled before the
+# removal (see `removedHolds` in wiki-labels.js). A pass that ran late, a
+# commit elsewhere, or a merge of master doesn't bring the hold back; the
+# author removing a hold themselves lasts only until the next full pass.
 # "Already labeled" means the commit's latest `check-hold-label` status
 # starts with "Wiki labels applied to #<this PR>,", which only the hold step
 # writes, and only after the wiki path labels were applied to that PR on that
@@ -216,7 +218,8 @@ jobs:
 
     # https://github.com/apache/superset/wiki/Audit-Hold-Paths
     # Fails if the page cannot be read: these labels gate merges. Leaves out
-    # the hold labels a person removed whose paths have not changed since.
+    # the hold labels a reviewer (not the author) removed whose paths have not
+    # changed since.
     - name: Read the path rules from the wiki
       id: paths
       if: steps.pr.outputs.mode == 'full'

@@ -155,6 +155,7 @@ test('globMatches reads globs like actions/labeler, dot files included', () => {
 // A github-script stand-in for removedHolds: a PR whose hold label was
 // removed at REMOVED_AT, while its head was OLD_HEAD; it is now at NEW_HEAD.
 const REMOVED_AT = '2026-12-14T20:08:27Z';
+const LABELED_AT = '2026-12-14T19:00:00Z';
 const OLD_HEAD = 'aaa';
 const NEW_HEAD = 'bbb';
 const RULES = new Map([
@@ -168,25 +169,42 @@ const CONFIG_CHANGE = {
   patch: '@@ -10,3 +10,3 @@ x\n context\n-OLD = 1\n+OLD = 2\n context',
 };
 const WEBSOCKET_CHANGE = { filename: 'superset-websocket/README.md', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' };
+const applied = (number, created_at = LABELED_AT) => ({
+  context: 'check-hold-label',
+  description: `Wiki labels applied to #${number}, no hold label`,
+  created_at,
+});
 
 // `before` and `after` are the PR's own diffs at OLD_HEAD and NEW_HEAD.
-function fakeGitHub({ labels = [], removals = [], before = [CONFIG_CHANGE], after = [CONFIG_CHANGE], fail = null } = {}) {
-  const calls = { compare: [] };
+// `runs` are the heads of the trigger runs up to the removal, newest first;
+// `statuses` are each head's commit statuses (by default, OLD_HEAD was
+// labeled for this PR before the removal).
+function fakeGitHub({
+  labels = [],
+  removals = [],
+  before = [CONFIG_CHANGE],
+  after = [CONFIG_CHANGE],
+  runs = [OLD_HEAD],
+  statuses = { [OLD_HEAD]: [applied(47531)] },
+  fail = null,
+} = {}) {
+  const calls = { compare: [], statuses: [] };
   const github = {
     graphql: async () => {
       if (fail === 'graphql') throw new Error('graphql down');
       return {
         repository: {
           pullRequest: {
+            author: { login: 'author' },
             baseRefName: 'master',
             headRefName: 'feature',
             headRepository: { nameWithOwner: 'someone/superset' },
             labels: { nodes: labels.map(name => ({ name })) },
             timelineItems: {
-              nodes: removals.map(([name, actor = 'User', createdAt = REMOVED_AT]) => ({
+              nodes: removals.map(([name, actor = 'User', createdAt = REMOVED_AT, login = 'reviewer']) => ({
                 createdAt,
                 label: { name },
-                actor: { __typename: actor },
+                actor: { __typename: actor, login },
               })),
             },
           },
@@ -202,13 +220,19 @@ function fakeGitHub({ labels = [], removals = [], before = [CONFIG_CHANGE], afte
             data: {
               workflow_runs: [
                 { head_sha: 'other', head_repository: { full_name: 'stranger/superset' } },
-                { head_sha: OLD_HEAD, head_repository: { full_name: 'someone/superset' } },
+                ...runs.map(head_sha => ({ head_sha, head_repository: { full_name: 'someone/superset' } })),
               ],
             },
           };
         },
       },
       repos: {
+        listCommitStatusesForRef: async ({ ref }) => {
+          calls.statuses.push(ref);
+          if (fail === 'statuses') throw new Error('statuses down');
+          assert.notEqual(ref, 'other');
+          return { data: statuses[ref] ?? [] };
+        },
         compareCommitsWithBasehead: async ({ basehead }) => {
           calls.compare.push(basehead);
           if (fail === 'compare') throw new Error('compare down');
@@ -268,7 +292,7 @@ test('removedHolds: only a master merge touched protected files: not re-added', 
   // the PR's edit shift its hunk and context, which do not count either.
   const { github } = fakeGitHub({
     removals: [['hold:audit-config']],
-    after: [{ ...CONFIG_CHANGE, patch: '@@ -42,3 +42,3 @@ y\n other context\n-OLD = 1\n+OLD = 2\n more context' }],
+    after: [{ ...CONFIG_CHANGE, patch: '@@ -42,3 +42,3 @@ x\n other context\n-OLD = 1\n+OLD = 2\n more context' }],
   });
   assert.deepEqual(await removedHoldsFor(github), ['hold:audit-config']);
 });
@@ -310,15 +334,62 @@ test('removedHolds: the latest removal decides', async () => {
 });
 
 test('removedHolds: no push since the removal leaves the hold off without a compare', async () => {
-  const { github, calls } = fakeGitHub({ removals: [['hold:audit-config']] });
-  github.rest.actions.listWorkflowRuns = async () => ({
-    data: { workflow_runs: [{ head_sha: NEW_HEAD, head_repository: { full_name: 'someone/superset' } }] },
+  const { github, calls } = fakeGitHub({
+    removals: [['hold:audit-config']],
+    runs: [NEW_HEAD],
+    statuses: { [NEW_HEAD]: [applied(47531)] },
   });
   assert.deepEqual(await removedHoldsFor(github), ['hold:audit-config']);
   assert.deepEqual(calls.compare, []);
 });
 
-for (const fail of ['graphql', 'runs', 'compare']) {
+test('removedHolds: the baseline is the newest head labeled before the removal, not the newest pushed', async () => {
+  // NEW_HEAD was pushed before the removal, but its labeling pass was still
+  // queued, so the reviewer saw OLD_HEAD. NEW_HEAD changes config.py, so the
+  // hold comes back.
+  const changed = fakeGitHub({
+    removals: [['hold:audit-config']],
+    runs: [NEW_HEAD, OLD_HEAD],
+    after: [{ ...CONFIG_CHANGE, patch: `${CONFIG_CHANGE.patch}\n+NEW = 3` }],
+  });
+  assert.deepEqual(await removedHoldsFor(changed.github), []);
+  assert.deepEqual(changed.calls.statuses, [NEW_HEAD, OLD_HEAD]);
+  assert.deepEqual(changed.calls.compare, [`master...${OLD_HEAD}`, `master...${NEW_HEAD}`]);
+  // The #47531 case: the queued commit missed the hold's paths, so it stays off.
+  const elsewhere = fakeGitHub({
+    removals: [['hold:audit-config']],
+    runs: [NEW_HEAD, OLD_HEAD],
+    after: [CONFIG_CHANGE, WEBSOCKET_CHANGE],
+  });
+  assert.deepEqual(await removedHoldsFor(elsewhere.github), ['hold:audit-config']);
+});
+
+test('removedHolds: only a marker for this PR, set by the removal, counts as labeled', async () => {
+  for (const marker of [applied(47531, '2026-12-14T21:00:00Z'), applied(4753), { ...applied(47531), context: 'other' }]) {
+    const { github } = fakeGitHub({ removals: [['hold:audit-config']], statuses: { [OLD_HEAD]: [marker] } });
+    assert.deepEqual(await removedHoldsFor(github), []);
+  }
+  const pending = { context: 'check-hold-label', description: 'Waiting for the wiki labeler', created_at: LABELED_AT };
+  const { github } = fakeGitHub({ removals: [['hold:audit-config']], statuses: { [OLD_HEAD]: [pending] } });
+  assert.deepEqual(await removedHoldsFor(github), []);
+});
+
+test('removedHolds: a hold the PR author removed comes back', async () => {
+  const { github, calls } = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'author']] });
+  assert.deepEqual(await removedHoldsFor(github), []);
+  assert.deepEqual(calls.compare, []);
+});
+
+test('removedHolds: a line moved to another function brings it back', async () => {
+  const { github } = fakeGitHub({
+    removals: [['hold:audit-config']],
+    before: [{ ...CONFIG_CHANGE, patch: '@@ -10,3 +10,4 @@ def guarded():\n context\n+    return True\n context' }],
+    after: [{ ...CONFIG_CHANGE, patch: '@@ -30,3 +30,4 @@ def public_endpoint():\n context\n+    return True\n context' }],
+  });
+  assert.deepEqual(await removedHoldsFor(github), []);
+});
+
+for (const fail of ['graphql', 'runs', 'statuses', 'compare']) {
   test(`removedHolds: re-adds the hold when the ${fail} call fails`, async () => {
     const { github } = fakeGitHub({ removals: [['hold:audit-config']], fail });
     assert.deepEqual(await removedHoldsFor(github), []);
