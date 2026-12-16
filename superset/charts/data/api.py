@@ -673,6 +673,12 @@ class ChartDataRestApi(ChartRestApi):
             # the email claim a secondary query was dropped.
             rows = query_context.queries[0]
             kept = len(rows.filter)
+            # Read before the resolution collapses the two queries into one.
+            parents_limit = (
+                query_context.queries[1].row_limit
+                if len(query_context.queries) > 1
+                else None
+            )
             resolve_tree_export_parents(query_context)
         except QueryObjectValidationError as error:
             return None, self.response_400(message=error.message)
@@ -683,9 +689,40 @@ class ChartDataRestApi(ChartRestApi):
         # it over explicitly.
         raw = query_context.cache_values["queries"][0]
         raw_filters = raw.get("filters") or []
-        if added := [flt for flt in rows.filter[kept:] if flt not in raw_filters]:
+        added = [flt for flt in rows.filter[kept:] if flt not in raw_filters]
+        if self._parents_were_truncated(added, parents_limit):
+            # The parent query ran under its own cap, so an ``IN`` list that
+            # came back full may be missing parents -- and their whole
+            # subtrees would be absent from a file that says it holds every
+            # row. There is no reading of a truncated list that is safe here.
+            return None, self.response_400(
+                message=_(
+                    "A full export is not available for this chart: it has "
+                    "more parent rows than the server cap, so the export "
+                    "cannot tell which subtrees it would leave out. Narrow "
+                    "the chart's filters, or export it without the full "
+                    "option."
+                )
+            )
+        if added:
             raw["filters"] = raw_filters + added
         return query_context, None
+
+    @staticmethod
+    def _parents_were_truncated(
+        added: list[dict[str, Any]], parents_limit: int | None
+    ) -> bool:
+        """Whether the resolved parent-ID list ran into the parent query's cap.
+
+        A list exactly as long as that cap cannot be told apart from one the
+        cap cut short.
+        """
+        if not parents_limit:
+            return False
+        return any(
+            isinstance(flt.get("val"), list) and len(flt["val"]) >= parents_limit
+            for flt in added
+        )
 
     @staticmethod
     def _full_export_target(
