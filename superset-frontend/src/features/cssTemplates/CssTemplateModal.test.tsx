@@ -18,8 +18,13 @@
  */
 
 import { useState } from 'react';
-import { render, screen, waitFor } from 'spec/helpers/testing-library';
-import userEvent from '@testing-library/user-event';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  userEvent,
+} from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
 import CssTemplateModal from './CssTemplateModal';
 import { TemplateObject } from './types';
@@ -76,6 +81,25 @@ test('associates the Name label with its input', async () => {
   );
 
   expect(await screen.findByLabelText('Name*')).toBeInTheDocument();
+});
+
+test('requires a CSS template name with non-whitespace content', async () => {
+  render(
+    <CssTemplateModal show onHide={() => {}} cssTemplate={mockTemplate} />,
+    { useRedux: true, useTheme: true },
+  );
+
+  const name = await screen.findByDisplayValue(mockTemplate.template_name);
+  const save = screen.getByRole('button', { name: 'Save' });
+  expect(save).toBeEnabled();
+
+  for (const value of ['   ', '\u00A0\uFEFF', '']) {
+    fireEvent.change(name, { target: { value } });
+    expect(save).toBeDisabled();
+  }
+
+  fireEvent.change(name, { target: { value: '  Updated template  ' } });
+  expect(save).toBeEnabled();
 });
 
 test('renders the editor after closed (Add) -> open (Edit) transition', async () => {

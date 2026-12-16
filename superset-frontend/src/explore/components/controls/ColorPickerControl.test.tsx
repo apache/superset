@@ -123,7 +123,7 @@ test('calls onChange with string key "Green" when resolveThemeTokens is true', a
   });
 
   const presets = document.querySelectorAll('.ant-color-picker-presets-color');
-  const greenPreset = presets[0];
+  const [greenPreset] = presets;
 
   expect(greenPreset).toBeInTheDocument();
   await userEvent.click(greenPreset);
@@ -265,7 +265,7 @@ test('calls onChange with RGB object when resolveThemeTokens is false', async ()
   });
 
   const presets = document.querySelectorAll('.ant-color-picker-presets-color');
-  const greenPreset = presets[0];
+  const [greenPreset] = presets;
 
   expect(greenPreset).toBeInTheDocument();
   await userEvent.click(greenPreset);
@@ -402,45 +402,43 @@ test('a disabled trigger does not open on Enter or Space', () => {
   ).not.toBeInTheDocument();
 });
 
-describe('toDisplayHex', () => {
-  test('never resolves theme tokens or SPECIAL_COLORS when resolveThemeTokens is false', () => {
-    // A raw string that happens to match a numeric antd theme key (e.g.
-    // `fontSize`) must not be looked up -- doing so returns a number, and
-    // calling `.toLowerCase()` on it throws during render.
-    const themeWithNumericToken = { fontSize: 14 } as unknown as Record<
-      string,
-      string
-    >;
-    expect(toDisplayHex('fontSize', themeWithNumericToken, false)).toBe(
-      'fontsize',
-    );
+test('never resolves theme tokens or SPECIAL_COLORS when resolveThemeTokens is false', () => {
+  // A raw string that happens to match a numeric antd theme key (e.g.
+  // `fontSize`) must not be looked up -- doing so returns a number, and
+  // calling `.toLowerCase()` on it throws during render.
+  const themeWithNumericToken = { fontSize: 14 } as unknown as Record<
+    string,
+    string
+  >;
+  expect(toDisplayHex('fontSize', themeWithNumericToken, false)).toBe(
+    'fontsize',
+  );
 
-    // A literal CSS color name that happens to collide with a
-    // SPECIAL_COLORS preset name (e.g. "Red") must render as itself, not
-    // as the muted preset color, when this caller never opted into
-    // SPECIAL_COLORS/theme-token resolution.
-    expect(toDisplayHex('Red', {}, false)).toBe('red');
-  });
+  // A literal CSS color name that happens to collide with a
+  // SPECIAL_COLORS preset name (e.g. "Red") must render as itself, not
+  // as the muted preset color, when this caller never opted into
+  // SPECIAL_COLORS/theme-token resolution.
+  expect(toDisplayHex('Red', {}, false)).toBe('red');
+});
 
-  test('resolves SPECIAL_COLORS and theme tokens only when resolveThemeTokens is true', () => {
-    expect(toDisplayHex('Red', {}, true)).toBe('#96000033');
-    expect(
-      toDisplayHex('colorSuccess', { colorSuccess: '#52C41A' }, true),
-    ).toBe('#52c41a');
-  });
+test('resolves SPECIAL_COLORS and theme tokens only when resolveThemeTokens is true', () => {
+  expect(toDisplayHex('Red', {}, true)).toBe('#96000033');
+  expect(toDisplayHex('colorSuccess', { colorSuccess: '#52C41A' }, true)).toBe(
+    '#52c41a',
+  );
+});
 
-  test('prefers the live theme token over the fixed SPECIAL_COLORS stand-in for Green/Red', () => {
-    // BigNumberPeriodOverPeriod's increase/decrease pickers render 'Green'
-    // through `theme.colorSuccess` at chart-render time (see
-    // getComparisonColorTokens), so the picker's own preview must show that
-    // same color, not SPECIAL_COLORS' fixed, muted stand-in.
-    expect(toDisplayHex('Green', { colorSuccess: '#52C41A' }, true)).toBe(
-      '#52c41a',
-    );
-    // With no matching theme token available, SPECIAL_COLORS is still the
-    // fallback.
-    expect(toDisplayHex('Green', {}, true)).toBe('#00960033');
-  });
+test('prefers the live theme token over the fixed SPECIAL_COLORS stand-in for Green/Red', () => {
+  // BigNumberPeriodOverPeriod's increase/decrease pickers render 'Green'
+  // through `theme.colorSuccess` at chart-render time (see
+  // getComparisonColorTokens), so the picker's own preview must show that
+  // same color, not SPECIAL_COLORS' fixed, muted stand-in.
+  expect(toDisplayHex('Green', { colorSuccess: '#52C41A' }, true)).toBe(
+    '#52c41a',
+  );
+  // With no matching theme token available, SPECIAL_COLORS is still the
+  // fallback.
+  expect(toDisplayHex('Green', {}, true)).toBe('#00960033');
 });
 
 const pickPreset = async (index: number) => {

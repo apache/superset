@@ -20,11 +20,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from flask.testing import FlaskClient
+from pytest_mock import MockerFixture
 from sqlalchemy.exc import DataError, OperationalError
 from sqlalchemy.orm.session import Session
 from werkzeug.test import TestResponse
 
-from superset import db
+from superset import db, security_manager
 from superset.commands.dataset.exceptions import DatasetUpdateFailedError
 from superset.utils import json
 from superset.versioning.api_helpers import EntityVersionInfo
@@ -319,6 +320,65 @@ def _create_dataset(name: str) -> Any:
     return dataset
 
 
+@pytest.mark.parametrize("sql", [None, "SELECT 1"])
+def test_post_dataset_with_archived_duplicate_returns_actionable_422(
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    sql: str | None,
+) -> None:
+    """An archived duplicate must be named with guidance for recovering from it."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+    from superset.models.helpers import skip_visibility_filter
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="archive_db", sqlalchemy_uri="sqlite://")
+    session.add(database)
+    session.commit()
+    payload = {
+        "database": database.id,
+        "schema": "main",
+        "table_name": "Vehicle Sales",
+        "sql": sql,
+    }
+
+    with (
+        patch(
+            "superset.daos.dataset.DatasetDAO.validate_table_exists", return_value=True
+        ),
+        patch.object(SqlaTable, "fetch_metadata"),
+    ):
+        created = client.post("/api/v1/dataset/", json=payload)
+        assert created.status_code == 201
+        assert created.json is not None
+
+        duplicate = client.post("/api/v1/dataset/", json=payload)
+        assert duplicate.status_code == 422
+        assert duplicate.json is not None
+        assert duplicate.json["message"] == {
+            "table": ["Dataset main.Vehicle Sales already exists"]
+        }
+
+        dataset = session.get(SqlaTable, created.json["id"])
+        assert dataset is not None
+        dataset.soft_delete()
+        session.commit()
+        assert session.query(SqlaTable).count() == 0
+
+        response = client.post("/api/v1/dataset/", json=payload)
+
+    assert response.status_code == 422
+    assert response.json is not None
+    assert response.json["message"] == (
+        'Dataset "Vehicle Sales" already exists in Recently Archived. '
+        "Restore it to use the existing dataset, or delete it permanently "
+        "before creating a new dataset with the same name."
+    )
+    with skip_visibility_filter(session, SqlaTable):
+        assert session.query(SqlaTable).one().is_deleted
+
+
 def test_post_dataset_with_invalid_sql_returns_actionable_422(
     session: Session,
     client: Any,
@@ -565,7 +625,7 @@ def test_put_dataset_rejects_stale_if_match(
 
     assert response.status_code == 412
     # Pins the endpoint wiring: a conditional write must ask for the
-    # locking validator read (sc-120050) -- without this, dropping the
+    # locking validator read -- without this, dropping the
     # lock_for_stale_check kwarg at the call site survives every test.
     assert version_info.call_args.kwargs["lock_for_stale_check"] is True
     assert response.headers["ETag"] == '"new"'
@@ -578,7 +638,7 @@ def test_put_dataset_maps_lock_contention_to_retryable_409(
     client: FlaskClient,
     full_api_access: None,
 ) -> None:
-    """sc-120050: a deadlock at the locked validator read is a 409, not 412.
+    """A deadlock at the locked validator read is a 409, not 412.
 
     A lock race lost at the locking read proves concurrent contention, not
     that this request's If-Match token is stale -- 412's refetch-the-token
@@ -734,7 +794,7 @@ def test_put_dataset_keeps_422_when_sql_text_merely_mentions_a_lock(
 ) -> None:
     """Response boundary: a contaminated non-lock failure stays a 422.
 
-    sc-120050 review (Richard Fogaça): an unrelated ``DataError`` whose
+    An unrelated ``DataError`` whose
     SQL or bound parameters happen to contain "deadlock" used to be
     classified as contention and answered 409 "Retry the same request"
     — advice that can never succeed, because nothing is contending. The
@@ -868,3 +928,86 @@ def test_get_dataset_exposes_certification_metadata(
         assert item["certified_by"] == "Data Platform"
         assert item["certification_details"] == "Reviewed quarterly"
         assert item["warning_markdown"] == "This is a **warning**"
+
+
+def _grant_rls_read_only(mocker: MockerFixture) -> None:
+    """
+    Mock a role holding ``can_read`` on the RLS permission view registered by
+    the RLS REST API, and nothing else on RLS.
+    """
+    from superset.row_level_security.api import RLSRestApi
+
+    def can_access(permission_name: str, view_name: str) -> bool:
+        if view_name.replace(" ", "") == "RowLevelSecurity":
+            return (permission_name, view_name) == (
+                "can_read",
+                RLSRestApi.class_permission_name,
+            )
+        return True
+
+    mocker.patch.object(security_manager, "can_access", side_effect=can_access)
+
+
+def _create_dataset_with_rls_rule() -> int:
+    from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(table_name="test_rls_table", database=database)
+    rule = RowLevelSecurityFilter(
+        name="region",
+        filter_type="Regular",
+        clause="region = 'east'",
+        tables=[dataset],
+    )
+    db.session.add_all([database, dataset, rule])
+    db.session.flush()
+    return dataset.id
+
+
+def test_get_dataset_shows_rls_details_to_rls_readers(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Dataset API: a user who can read RLS rules gets their full details,
+    including the clause, on the dataset detail payload.
+    """
+    _grant_rls_read_only(mocker)
+    dataset_id = _create_dataset_with_rls_rule()
+
+    response = client.get(f"/api/v1/dataset/{dataset_id}")
+
+    assert response.status_code == 200
+    rls_filters = response.json["result"]["rls_filters"]
+    assert [f["clause"] for f in rls_filters] == ["region = 'east'"]
+
+
+def test_get_dataset_is_not_stored_by_browsers(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Dataset API: the show payload carries data that changes without a new
+    dataset version, such as the linked RLS rules, while its ETag only tracks
+    the version. Browsers must not store it, or a conditional request answered
+    304 hands back a stale payload, e.g. RLS rules that were already unlinked.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(table_name="test_no_store_table", database=database)
+    db.session.add(dataset)
+    db.session.flush()
+
+    response = client.get(f"/api/v1/dataset/{dataset.id}")
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"

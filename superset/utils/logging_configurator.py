@@ -61,6 +61,9 @@ class DefaultLoggingConfigurator(  # pylint: disable=too-few-public-methods
                 interval=app_config["INTERVAL"],
                 backupCount=app_config["BACKUP_COUNT"],
             )
+            # basicConfig() only formats the stderr handler it creates, so the
+            # file handler needs LOG_FORMAT set explicitly.
+            handler.setFormatter(logging.Formatter(app_config["LOG_FORMAT"]))
             logging.getLogger().addHandler(handler)
 
         logger.debug("logging was configured successfully")

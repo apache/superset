@@ -16,31 +16,35 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { SupersetClient, ClientConfig } from '@superset-ui/core';
+import {
+  SupersetClient,
+  ClientConfig,
+  FetchRetryOptions,
+  JsonObject,
+} from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
 import parseCookie from 'src/utils/parseCookie';
 import getBootstrapData from 'src/utils/getBootstrapData';
 
 const bootstrapData = getBootstrapData();
 
-function getDefaultConfiguration(): ClientConfig {
-  const csrfNode = document.querySelector<HTMLInputElement>('#csrf_token');
-  const csrfToken = csrfNode?.value;
+const numberOr = (value: unknown, fallback: number): number =>
+  typeof value === 'number' ? value : fallback;
 
-  // when using flask-jwt-extended csrf is set in cookies
-  const jwtAccessCsrfCookieName =
-    bootstrapData.common.conf.JWT_ACCESS_CSRF_COOKIE_NAME;
-  const cookieCSRFToken = parseCookie()[jwtAccessCsrfCookieName] || '';
-
-  // Configure retry behavior from backend settings
-  const retryConfig = bootstrapData.common.conf;
-
+export function getFetchRetryOptions(
+  retryConfig: JsonObject,
+): FetchRetryOptions {
   // Create exponential backoff delay function with jitter
   const createRetryDelayFunction = () => {
-    const baseDelay = retryConfig.SUPERSET_CLIENT_RETRY_DELAY || 1000;
-    const multiplier =
-      retryConfig.SUPERSET_CLIENT_RETRY_BACKOFF_MULTIPLIER || 2;
-    const maxDelay = retryConfig.SUPERSET_CLIENT_RETRY_MAX_DELAY || 10000;
+    const baseDelay = numberOr(retryConfig.SUPERSET_CLIENT_RETRY_DELAY, 1000);
+    const multiplier = numberOr(
+      retryConfig.SUPERSET_CLIENT_RETRY_BACKOFF_MULTIPLIER,
+      2,
+    );
+    const maxDelay = numberOr(
+      retryConfig.SUPERSET_CLIENT_RETRY_MAX_DELAY,
+      10000,
+    );
 
     return (attempt: number) => {
       // Calculate exponential backoff: baseDelay * Math.pow(multiplier, attempt)
@@ -57,11 +61,24 @@ function getDefaultConfiguration(): ClientConfig {
     };
   };
 
-  const fetchRetryOptions = {
-    retries: retryConfig.SUPERSET_CLIENT_RETRY_ATTEMPTS || 3,
+  return {
+    retries: numberOr(retryConfig.SUPERSET_CLIENT_RETRY_ATTEMPTS, 3),
     retryDelay: createRetryDelayFunction(),
     retryOn: retryConfig.SUPERSET_CLIENT_RETRY_STATUS_CODES || [502, 503, 504],
   };
+}
+
+function getDefaultConfiguration(): ClientConfig {
+  const csrfNode = document.querySelector<HTMLInputElement>('#csrf_token');
+  const csrfToken = csrfNode?.value;
+
+  // when using flask-jwt-extended csrf is set in cookies
+  const jwtAccessCsrfCookieName =
+    bootstrapData.common.conf.JWT_ACCESS_CSRF_COOKIE_NAME;
+  const cookieCSRFToken = parseCookie()[jwtAccessCsrfCookieName] || '';
+
+  // Configure retry behavior from backend settings
+  const fetchRetryOptions = getFetchRetryOptions(bootstrapData.common.conf);
 
   return {
     protocol: ['http:', 'https:'].includes(window?.location?.protocol)

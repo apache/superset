@@ -18,6 +18,8 @@
 
 from typing import Any
 
+import pytest
+
 from superset.utils import json
 
 
@@ -715,6 +717,47 @@ def test_update_id_refs_fixes_display_control_dataset_references():
     assert customizations[1]["targets"] == []
 
 
+def test_update_id_refs_remaps_display_control_scope() -> None:
+    """
+    A display control's ``scope.excluded`` and ``chartsInScope`` hold chart IDs
+    and must be remapped to the destination environment's IDs, the same way a
+    native filter's are.
+
+    The destination reuses source ID 103 for an unrelated chart, so an ID left
+    as it was would exclude the wrong chart instead of none.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {
+            f"CHART{i}": {
+                "id": f"CHART{i}",
+                "meta": {"chartId": 100 + i, "uuid": f"uuid{i}"},
+                "type": "CHART",
+            }
+            for i in (1, 2, 3)
+        },
+        "metadata": {
+            "chart_customization_config": [
+                {
+                    "id": "CHART_CUSTOMIZATION-1",
+                    "type": "CHART_CUSTOMIZATION",
+                    # 999 is not in the bundle and cannot be resolved
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": [103, 999]},
+                    "chartsInScope": [101, 102, 999],
+                    "targets": [],
+                },
+            ],
+        },
+    }
+
+    fixed = update_id_refs(config, {"uuid1": 103, "uuid2": 104, "uuid3": 105}, {})
+
+    display_control = fixed["metadata"]["chart_customization_config"][0]
+    assert display_control["scope"] == {"rootPath": ["ROOT_ID"], "excluded": [105]}
+    assert display_control["chartsInScope"] == [103, 104]
+
+
 def test_update_id_refs_removes_stale_dataset_id_when_uuid_unresolvable():
     """
     When a target has both datasetId and datasetUuid but the UUID is absent
@@ -989,3 +1032,105 @@ def test_update_id_refs_cross_filter_charts_in_scope() -> None:
     # Check global_chart_configuration chartsInScope is updated
     assert metadata["global_chart_configuration"]["chartsInScope"] == [1, 2, 3]
     assert metadata["global_chart_configuration"]["scope"]["excluded"] == [3]
+
+
+def test_update_id_refs_native_filter_missing_dataset_uuid(caplog: Any) -> None:
+    """
+    When a native filter target's datasetUuid is absent from dataset_info,
+    update_id_refs removes datasetUuid and any stale datasetId and logs a
+    warning instead of raising KeyError.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {},
+        "metadata": {
+            "native_filter_configuration": [
+                {
+                    "id": "NATIVE_FILTER-1",
+                    "targets": [{"datasetId": 99, "datasetUuid": "uuid-missing"}],
+                },
+                {
+                    "id": "NATIVE_FILTER-2",
+                    "targets": [{"datasetUuid": "uuid-missing-only"}],
+                },
+                {
+                    "id": "NATIVE_FILTER-3",
+                    "targets": [{"datasetUuid": "ds-uuid-1"}],
+                },
+            ],
+        },
+    }
+    dataset_info: dict[str, dict[str, Any]] = {
+        "ds-uuid-1": {"datasource_id": 42},
+    }
+
+    with caplog.at_level("WARNING"):
+        fixed = update_id_refs(config, {}, dataset_info)
+
+    filters = fixed["metadata"]["native_filter_configuration"]
+    assert filters[0]["targets"][0] == {}
+    assert filters[1]["targets"][0] == {}
+    assert filters[2]["targets"][0] == {"datasetId": 42}
+    assert "unknown dataset UUID uuid-missing" in caplog.text
+    assert "unknown dataset UUID uuid-missing-only" in caplog.text
+
+
+def test_update_id_refs_handles_null_native_filter_lists() -> None:
+    """
+    When native_filter_configuration or a filter's targets is explicitly null,
+    update_id_refs skips them without raising TypeError.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    fixed_null_list = update_id_refs(
+        {"position": {}, "metadata": {"native_filter_configuration": None}},
+        {},
+        {},
+    )
+    assert fixed_null_list["metadata"]["native_filter_configuration"] is None
+
+    fixed_null_targets = update_id_refs(
+        {
+            "position": {},
+            "metadata": {
+                "native_filter_configuration": [
+                    {"id": "NATIVE_FILTER-1", "targets": None}
+                ]
+            },
+        },
+        {},
+        {},
+    )
+    assert (
+        fixed_null_targets["metadata"]["native_filter_configuration"][0]["targets"]
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "native_filters",
+    [
+        pytest.param(None, id="null-filter-list"),
+        pytest.param([{"id": "NATIVE_FILTER-1", "targets": None}], id="null-targets"),
+    ],
+)
+def test_find_native_filter_datasets_accepts_null_native_filters(
+    native_filters: list[dict[str, Any]] | None,
+) -> None:
+    """
+    A bundle can carry a null filter list or null filter targets, and the
+    datasets of its display controls must still be found.
+    """
+    from superset.commands.dashboard.importers.v1.utils import (
+        find_native_filter_datasets,
+    )
+
+    metadata: dict[str, Any] = {
+        "native_filter_configuration": native_filters,
+        "chart_customization_config": [
+            {"targets": [{"datasetUuid": "uuid-display-1"}]},
+        ],
+    }
+
+    assert find_native_filter_datasets(metadata) == {"uuid-display-1"}

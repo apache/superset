@@ -9,10 +9,16 @@ on:
     types: [synchronize, opened, reopened, ready_for_review]
   workflow_dispatch:
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The surviving run's change detector diffs from the last run that wasn't
+# cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   TAG: apache/superset:GHA-${{ github.run_id }}
@@ -23,15 +29,19 @@ permissions:
 jobs:
   frontend-build:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    # 30 for the image build plus the checks folded in from lint-frontend.
+    timeout-minutes: 45
     # The change detector reads the PR's file list, which needs
     # `pull-requests: read`. Public repos serve that endpoint without it;
     # private forks return 403.
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
-      should-run: ${{ steps.check.outputs.frontend }}
+      # Set once the image artifact is uploaded, so the jobs that load it can
+      # still run when a later check in this job fails.
+      image-uploaded: ${{ steps.uploaded.outputs.image }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,6 +55,8 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
 
       - name: Build Docker Image
         if: steps.check.outputs.frontend
@@ -57,15 +69,15 @@ jobs:
           echo "git show -s --format=raw HEAD"
           git show -s --format=raw HEAD
           docker buildx build \
-            -t $TAG \
-            --cache-from=type=registry,ref=apache/superset-cache:3.11-slim-trixie \
+            -t "$TAG" \
+            --cache-from=type=registry,ref=apache/superset-cache:3.12-slim-trixie \
             --target superset-node-ci \
             .
 
       - name: Save Docker Image as Artifact
         if: steps.check.outputs.frontend
         run: |
-          docker save $TAG | zstd -3 --threads=0 > docker-image.tar.zst
+          docker save "$TAG" | zstd -3 --threads=0 > docker-image.tar.zst
 
       - name: Upload Docker Image Artifact
         if: steps.check.outputs.frontend
@@ -74,15 +86,84 @@ jobs:
           name: docker-image
           path: docker-image.tar.zst
 
+      - name: Mark image uploaded
+        id: uploaded
+        if: steps.check.outputs.frontend
+        run: echo "image=true" >> "$GITHUB_OUTPUT"
+
+      # These checks used to be a separate lint-frontend job, which spent a
+      # runner slot and a queue wait to download and load the image this job
+      # just built. They run here after the upload, so the image is still
+      # local; the jobs that need the image gate on `image-uploaded`, not on
+      # this job's result, so a failure here doesn't hide test results.
+      # The required `pre-commit (current)` check runs oxlint, the custom
+      # rules and stylelint on changed .js/.ts files only, so an oxlint bump
+      # or an oxlint.json edit would go unlinted there (#43587). The
+      # whole-tree run below covers those: on PRs it runs only when the lint
+      # config, the custom rules or the dependencies change, and it always
+      # runs on pushes so the branch's baseline stays checked.
+      - name: Check for lint config or dependency changes
+        id: lint-config
+        if: steps.uploaded.outputs.image == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # If the diff can't be computed, lint rather than skip.
+          if ! files="$(git diff --name-only "${BASE_SHA}...HEAD")"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pattern='^superset-frontend/(oxlint\.json|\.oxlintrc[^/]*|\.eslintrc[^/]*|eslint\.config\.[^/]*|oxlint\.custom-lint-rules\.mts|package(-lock)?\.json|custom-lint-rules/.*)$'
+          if printf '%s\n' "$files" | grep -qE "$pattern"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Lint (whole tree)
+        if: steps.lint-config.outputs.changed == 'true'
+        run: |
+          docker run --rm "$TAG" bash -c "npm run lint"
+
+      - name: Validate dependency tree
+        if: ${{ !cancelled() && steps.uploaded.outputs.image == 'true' }}
+        run: |
+          docker run --rm "$TAG" bash -c \
+          "npm ls --all --package-lock-only --depth=0 --json > /dev/null"
+
+      - name: Test custom lint rules
+        if: ${{ !cancelled() && steps.uploaded.outputs.image == 'true' }}
+        run: |
+          docker run --rm "$TAG" bash -c \
+          "node --import tsx --test custom-lint-rules/**/*.test.ts"
+
+      - name: Build plugins and typecheck
+        if: ${{ !cancelled() && steps.uploaded.outputs.image == 'true' }}
+        run: |
+          docker run --rm "$TAG" bash -c \
+          "npm run plugins:build -- --skip-lib && npm run type"
+
   sharded-frontend-tests:
     needs: frontend-build
-    if: needs.frontend-build.outputs.should-run == 'true'
+    # `!cancelled()` so a failed check in frontend-build (after the image is
+    # uploaded) still runs the tests. A failed image build leaves
+    # `image-uploaded` empty, which skips them.
+    if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' }}
     strategy:
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # 6 shards at the config's default worker count (80% of 4 vCPUs, so
+        # 3). 4 shards with 4 workers each ran out of memory on the 16 GB
+        # runners: workers grow as they take more test files, and the
+        # container was OOM-killed partway through.
+        shard: [1, 2, 3, 4, 5, 6]
       fail-fast: false
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Download Docker Image Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -91,7 +172,7 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       - name: npm run test with coverage
         run: |
@@ -99,9 +180,9 @@ jobs:
           docker run \
           -v ${{ github.workspace }}/superset-frontend/coverage:/app/superset-frontend/coverage \
           -e CI=true \
-          --rm $TAG \
+          --rm "$TAG" \
           bash -c \
-          "npm run test -- --coverage --shard=${{ matrix.shard }}/8 --coverageReporters=json"
+          "npm run test -- --coverage --shard=${{ matrix.shard }}/6 --coverageReporters=json"
 
       - name: Upload Coverage Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -109,26 +190,14 @@ jobs:
           name: coverage-artifacts-${{ matrix.shard }}
           path: superset-frontend/coverage
 
-  frontend-tests-required:
-    needs: [sharded-frontend-tests]
-    if: always()
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Check sharded-frontend-tests result
-        env:
-          RESULT: ${{ needs.sharded-frontend-tests.result }}
-        run: |
-          if [ "$RESULT" != "success" ] && [ "$RESULT" != "skipped" ]; then
-            echo "sharded-frontend-tests did not pass (result: $RESULT)"
-            exit 1
-          fi
-          echo "sharded-frontend-tests result: $RESULT"
-
+  # One Codecov upload for all shards, so Codecov sees a single `javascript`
+  # report per commit. Per-shard uploads let it post the core-packages
+  # statuses (see .codecov.yml) before every shard had reported.
   report-coverage:
-    needs: [sharded-frontend-tests]
-    if: needs.frontend-build.outputs.should-run == 'true'
+    needs: [frontend-build, sharded-frontend-tests]
+    # Only when every shard passed: a partial upload (5 of 6 shards) would
+    # let the core-packages statuses go red on incomplete coverage.
+    if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' && needs.sharded-frontend-tests.result == 'success' }}
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
@@ -137,11 +206,13 @@ jobs:
       contents: read
       id-token: write
     steps:
+      # Codecov maps the coverage paths onto the repository's file list, and
+      # compares against the parent commit, hence the checkout and depth.
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 2
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Download Coverage Artifacts
@@ -159,40 +230,31 @@ jobs:
           directory: coverage
           slug: apache/superset
 
-  lint-frontend:
-    needs: frontend-build
-    if: needs.frontend-build.outputs.should-run == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
+  frontend-tests-required:
+    needs: [sharded-frontend-tests]
+    # Required status checks only gate pull requests, so a push run has no
+    # use for this anchor; skipping it on push saves a runner slot and a
+    # queue wait. A job skipped by its `if:` takes no runner.
+    if: always() && github.event_name != 'push'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - name: Download Docker Image Artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: docker-image
-
-      - name: Load Docker Image
+      - name: Check sharded-frontend-tests result
+        env:
+          RESULT: ${{ needs.sharded-frontend-tests.result }}
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          if [ "$RESULT" != "success" ] && [ "$RESULT" != "skipped" ]; then
+            echo "sharded-frontend-tests did not pass (result: $RESULT)"
+            exit 1
+          fi
+          echo "sharded-frontend-tests result: $RESULT"
 
-      - name: Validate dependency tree
-        run: |
-          docker run --rm $TAG bash -c \
-          "npm ls --all --package-lock-only --depth=0 --json > /dev/null"
-
-      # The last weird node command is to run tests for custom Superset lint rules
-      - name: Lint
-        run: |
-          docker run --rm $TAG bash -c \
-          "npm run lint && node --import tsx --test custom-lint-rules/**/*.test.ts"
-
-      - name: Build plugins and typecheck
-        run: |
-          docker run --rm $TAG bash -c \
-          "npm run plugins:build -- --skip-lib && npm run type"
-
+  # Chromatic publishes from its own weekly workflow (chromatic.yml), not
+  # from here.
   test-storybook:
     needs: frontend-build
-    if: needs.frontend-build.outputs.should-run == 'true'
+    if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     steps:
@@ -203,82 +265,12 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       - name: Build Storybook and Run Tests
         run: |
-          docker run --rm -e CI=true $TAG bash -c \
-          "npx playwright install --with-deps chromium && npm run test-storybook"
-
-  # Chromatic used to live in its own workflow and build a second copy of the
-  # CI image (about 50 s on a warm layer cache, 7 minutes after a lockfile
-  # change). It now reuses the image frontend-build uploads, like the other
-  # jobs here. Every step is skipped when the project token is absent
-  # (forks), which is what the old workflow did too.
-  chromatic:
-    needs: frontend-build
-    # Pushes publish only from master; release-branch pushes would otherwise
-    # auto-accept their changes as that branch's baseline unreviewed.
-    if: >-
-      needs.frontend-build.outputs.should-run == 'true' &&
-      (github.event_name != 'push' || github.ref == 'refs/heads/master')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      pull-requests: write
-    env:
-      CHROMATIC_PROJECT_TOKEN: ${{ secrets.CHROMATIC_PROJECT_TOKEN }}
-    steps:
-      # Chromatic's onlyChanged (TurboSnap) needs git history to find the
-      # baseline commit, hence the deeper checkout.
-      - name: Checkout Code
-        if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 500
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-      - name: Download Docker Image Artifact
-        if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: docker-image
-      - name: Load Docker Image
-        if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
-        run: |
-          zstd -d < docker-image.tar.zst | docker load
-      - name: Build Storybook
-        if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
-        run: |
-          mkdir -p ${{ github.workspace }}/superset-frontend/storybook-static
-          docker run \
-          -v ${{ github.workspace }}/superset-frontend/storybook-static:/app/superset-frontend/storybook-static \
-          --rm $TAG \
-          bash -c "npm run build-storybook -- --webpack-stats-json"
-      - name: Publish to Chromatic
-        if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
-        uses: chromaui/action@6efa19d4a40404313897de5a6d516e0333a2a787 # v18.14.5
-        with:
-          projectToken: ${{ env.CHROMATIC_PROJECT_TOKEN }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-          workingDir: superset-frontend
-          storybookBuildDir: storybook-static
-          onlyChanged: true
-          exitZeroOnChanges: true
-          autoAcceptChanges: ${{ github.ref == 'refs/heads/master' }}
-          zip: true
-
-  actions-timeline:
-    needs: [report-coverage, lint-frontend, test-storybook, chromatic]
-    if: always()
-    runs-on: ubuntu-slim
-    permissions:
-      actions: read
-    steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
-        with:
-          expand-composite-actions: true
+          docker run --rm -e CI=true "$TAG" bash -c \
+          "npx playwright install --with-deps --only-shell chromium && npm run test-storybook"
 
   # Compares a PR's own bundle size against the last nightly-recorded
   # baseline (see frontend-bundle-size-nightly.yml, which owns actually
@@ -288,7 +280,7 @@ jobs:
   # production build for no benefit nightly refresh doesn't already cover.
   bundle-size:
     needs: frontend-build
-    if: needs.frontend-build.outputs.should-run == 'true' && github.event_name == 'pull_request'
+    if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' && github.event_name == 'pull_request' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -308,7 +300,7 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       # webpack's persistent filesystem cache (superset-frontend/webpack.config.js)
       # turns a warm production build into ~20s instead of several minutes,
@@ -316,8 +308,13 @@ jobs:
       # jobs -- without restoring it explicitly, every single PR would pay
       # the full cold-build cost. Keyed on the same files webpack's own
       # `buildDependencies` invalidates on, so a stale cache is never used.
+      # Restore only: this job is PR-only, and a cache saved from a PR is
+      # scoped to that PR, so every PR was storing its own ~340 MB copy and
+      # pushing shared caches out of the repository's cache quota. The
+      # nightly build (frontend-bundle-size-nightly.yml) saves this key on
+      # master, where every PR can read it.
       - name: Restore webpack build cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: superset-frontend/.temp_cache
           key: >-
@@ -345,7 +342,7 @@ jobs:
           docker run \
           -v ${{ github.workspace }}/superset-frontend/bundle-stats:/app/superset-frontend/bundle-stats \
           -v ${{ github.workspace }}/superset-frontend/.temp_cache:/app/superset-frontend/.temp_cache \
-          --rm $TAG \
+          --rm "$TAG" \
           bash -c \
           "BUNDLE_SIZE_STATS=true npm run build -- --json=bundle-stats/stats.json"
 

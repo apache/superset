@@ -44,6 +44,7 @@ const SAVE_PAYLOAD = { new: 'data' };
 const SAVE_DATASOURCE_ENDPOINT = 'glob:*/api/v1/dataset/7?override_columns=*';
 const GET_DATASOURCE_ENDPOINT = 'glob:*/api/v1/dataset/7';
 const GET_DATABASE_ENDPOINT = 'glob:*/api/v1/database/?q=*';
+const SOURCE_COLUMNS_ENDPOINT = 'glob:*/datasource/external_metadata_by_name/*';
 
 const mockedProps = {
   datasource: mockDatasource['7__table'],
@@ -234,6 +235,32 @@ test('shows existing dataset certification in Settings', async () => {
   );
   expect(screen.getByPlaceholderText('Certification details')).toHaveValue(
     'Source of truth',
+  );
+});
+
+test('disables save while a column sync preview is open', async () => {
+  fetchMock.get(SOURCE_COLUMNS_ENDPOINT, [
+    { column_name: 'brand_new', type: 'VARCHAR', is_dttm: false },
+  ]);
+  await waitForSaveEnabled();
+  await userEvent.click(screen.getByTestId('collection-tab-Columns'));
+  await userEvent.click(
+    screen.getByRole('button', { name: /sync columns from source/i }),
+  );
+  await screen.findByText(/review the changes from the source/i);
+
+  const saveButton = screen.getByTestId('datasource-modal-save');
+  expect(saveButton).toBeDisabled();
+  await userEvent.hover(saveButton.parentElement as HTMLElement);
+  expect(
+    await screen.findByText(
+      'Apply or Discard the changes from "Sync columns from source" first.',
+    ),
+  ).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  await waitFor(() =>
+    expect(screen.getByTestId('datasource-modal-save')).toBeEnabled(),
   );
 });
 
