@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Tests for the chart tools' semantic-view target resolution (sc-120959)."""
+"""Tests for the chart tools' semantic-view target resolution."""
 
 from typing import Any
 from unittest.mock import Mock, patch, PropertyMock
@@ -61,6 +61,7 @@ def _mock_view(view_id: int = 7, name: str = "Jaffle Shop") -> Mock:
     view.columns = [time_col, region]
     revenue: Mock = Mock()
     revenue.metric_name = "revenue"
+    revenue.verbose_name = None
     revenue.expression = "revenue"
     revenue.description = "Sum of order revenue"
     view.metrics = [revenue]
@@ -139,6 +140,7 @@ def test_build_context_from_explorable_maps_columns_and_metrics() -> None:
     assert context.available_metrics == [
         {
             "name": "revenue",
+            "verbose_name": None,
             "expression": "revenue",
             "description": "Sum of order revenue",
         }
