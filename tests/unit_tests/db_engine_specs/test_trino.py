@@ -2901,7 +2901,7 @@ def test_expired_token_is_refreshed_and_query_retried(
     database = _oauth2_database_for_trino(mocker, oauth2_config)
     stored_token = mocker.MagicMock(access_token="stale-token")  # noqa: S106
     db = mocker.patch("superset.utils.oauth2.db")
-    db.session.query().filter_by().one_or_none.return_value = stored_token
+    db.session.query().filter_by().order_by().limit().first.return_value = stored_token
 
     def _refresh(*args: Any, **kwargs: Any) -> str:
         stored_token.access_token = "new-token"  # noqa: S105
