@@ -2214,8 +2214,9 @@ USER_DEPROVISIONING_MAX_PER_RUN: int = 10
 # provider's answer.
 USER_DEPROVISIONING_MIN_MATCH_RATIO: float = 0.8
 # Users holding any of these roles are only reported, never deactivated. The
-# AUTH_ROLE_ADMIN role and the accounts named in the *_EXECUTORS settings or
-# SUPERSET_CACHE_WARMUP_USER are always protected the same way.
+# accounts named in the *_EXECUTORS settings or SUPERSET_CACHE_WARMUP_USER and
+# the last active user with the AUTH_ROLE_ADMIN role are always protected the
+# same way.
 USER_DEPROVISIONING_EXCLUDED_ROLES: list[str] = ["Admin"]
 
 

@@ -82,7 +82,8 @@ class UserRecord(TypedDict):
 @dataclass
 class DeprovisioningPlan:
     deactivate: list[int] = field(default_factory=list)
-    # Deprovisioned but protected (excluded role or service account):
+    # Deprovisioned but protected (excluded role, service account or the last
+    # active administrator):
     # reported, never changed.
     excluded: list[int] = field(default_factory=list)
     abort: str | None = None
@@ -97,6 +98,7 @@ def plan(
     excluded_roles: Collection[str],
     protected_usernames: Collection[str] = (),
     case_insensitive_usernames: bool = True,
+    admin_role: str = "Admin",
 ) -> DeprovisioningPlan:
     """Decide which users to deactivate. Pure: no I/O, no Superset imports.
 
@@ -104,6 +106,9 @@ def plan(
         excluded roles, never deactivated.
     :param case_insensitive_usernames: match ``protected_usernames`` ignoring
         case, as Flask-AppBuilder does unless ``AUTH_USERNAME_CI`` is off.
+    :param admin_role: the ``AUTH_ROLE_ADMIN`` role. Administrators can be
+        deactivated, but never the last active one: nobody could re-enable
+        users from the UI after that.
     """
 
     def fold(username: str) -> str:
@@ -135,6 +140,16 @@ def plan(
             result.excluded.append(user["id"])
         else:
             result.deactivate.append(user["id"])
+
+    admins = {
+        u["id"]
+        for u in active
+        if any(role.lower() == admin_role.lower() for role in u["roles"])
+    }
+    if admins and admins <= set(result.deactivate):
+        kept = min(admins)
+        result.deactivate.remove(kept)
+        result.excluded.append(kept)
 
     if len(result.deactivate) > max_per_run:
         result.abort = (
@@ -203,21 +218,20 @@ def deprovision_users() -> dict[str, Any]:
         emails = {u["email"].strip().lower() for u in users if u["active"]}
         status = provider.statuses(emails)
         dry_run: bool = bool(config.get("USER_DEPROVISIONING_DRY_RUN", True))
-        decision = plan(
-            users,
-            status,
-            max_per_run=int(config.get("USER_DEPROVISIONING_MAX_PER_RUN", 10)),
-            min_match_ratio=float(
+        options: dict[str, Any] = {
+            "max_per_run": int(config.get("USER_DEPROVISIONING_MAX_PER_RUN", 10)),
+            "min_match_ratio": float(
                 config.get("USER_DEPROVISIONING_MIN_MATCH_RATIO", 0.8)
             ),
+            "excluded_roles": config.get(
+                "USER_DEPROVISIONING_EXCLUDED_ROLES", ["Admin"]
+            ),
             # The accounts UserDAO.check_can_delete refuses to delete.
-            excluded_roles=[
-                *config.get("USER_DEPROVISIONING_EXCLUDED_ROLES", ["Admin"]),
-                config.get("AUTH_ROLE_ADMIN", "Admin"),
-            ],
-            protected_usernames=[name for _, name in UserDAO.service_accounts()],
-            case_insensitive_usernames=config.get("AUTH_USERNAME_CI", True),
-        )
+            "protected_usernames": [name for _, name in UserDAO.service_accounts()],
+            "case_insensitive_usernames": config.get("AUTH_USERNAME_CI", True),
+            "admin_role": config.get("AUTH_ROLE_ADMIN", "Admin"),
+        }
+        decision = plan(users, status, **options)
         # Ids only: emails and names stay out of the logs.
         if decision.abort:
             logger.error("user_deprovisioning: aborted: %s", decision.abort)
@@ -240,7 +254,10 @@ def deprovision_users() -> dict[str, Any]:
                 decision.deactivate,
             )
         else:
-            deactivated = _apply(decision.deactivate)
+            # Roles can change while the provider call runs: plan again on
+            # fresh rows and only apply what both plans agree on.
+            fresh = set(plan(_load_users(), status, **options).deactivate)
+            deactivated = _apply([i for i in decision.deactivate if i in fresh])
         stats_logger_manager.instance.gauge(
             f"{_METRIC_PREFIX}.deactivated", deactivated
         )

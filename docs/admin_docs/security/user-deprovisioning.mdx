@@ -60,7 +60,7 @@ Logs contain user ids only, not emails or names.
 | Unknown users | Emails the adapter does not mention are never touched. |
 | Match ratio | If fewer than `USER_DEPROVISIONING_MIN_MATCH_RATIO` of active users appear in the adapter's answer, the run aborts. This catches truncated or wrong responses. |
 | Per-run cap | If more than `USER_DEPROVISIONING_MAX_PER_RUN` users match, the run aborts instead of deactivating a subset. |
-| Protected accounts | Users with a role in `USER_DEPROVISIONING_EXCLUDED_ROLES` (default `Admin`) or the `AUTH_ROLE_ADMIN` role, and the accounts named in the `*_EXECUTORS` settings or `SUPERSET_CACHE_WARMUP_USER`, are logged for manual review, never deactivated. |
+| Protected accounts | Users with a role in `USER_DEPROVISIONING_EXCLUDED_ROLES` (default `Admin`), the accounts named in the `*_EXECUTORS` settings or `SUPERSET_CACHE_WARMUP_USER`, and the last active user with the `AUTH_ROLE_ADMIN` role are logged for manual review, never deactivated. A user whose role changes while the run waits for the provider is checked again before deactivation. |
 | Already inactive | Skipped. |
 
 ## Configuration

@@ -121,6 +121,18 @@ def test_protected_usernames_case_sensitive_when_ci_off() -> None:
     assert result.deactivate == [1]
 
 
+def test_admins_can_be_deactivated_but_not_the_last_one() -> None:
+    admins = [user(i, roles=["Superuser"]) for i in (1, 2, 3)]
+    status = {"u1@example.com": True, "u2@example.com": True, "u3@example.com": False}
+    result = run_plan(admins, status, excluded_roles=[], admin_role="superuser")
+    assert result.deactivate == [1, 2]
+
+    status["u3@example.com"] = True
+    result = run_plan(admins, status, excluded_roles=[], admin_role="superuser")
+    assert result.deactivate == [2, 3]
+    assert result.excluded == [1]
+
+
 def test_no_deprovisioned_users_no_targets() -> None:
     assert run_plan([user(1)], {"u1@example.com": False}).deactivate == []
 
@@ -167,10 +179,11 @@ def test_task_applies_when_dry_run_disabled(app: Flask) -> None:
     assert out["deactivated"] == 1
 
 
-def test_task_protects_service_accounts_and_admin_role(app: Flask) -> None:
+def test_task_protects_service_accounts_and_last_admin(app: Flask) -> None:
     from superset.tasks.types import FixedExecutor
 
     app.config["USER_DEPROVISIONING_DRY_RUN"] = False
+    app.config["USER_DEPROVISIONING_EXCLUDED_ROLES"] = []
     app.config["AUTH_ROLE_ADMIN"] = "Superuser"
     app.config["ALERT_REPORTS_EXECUTORS"] = [FixedExecutor("user1")]
     users = [user(1), user(2, roles=["Superuser"]), user(3)]
@@ -179,6 +192,17 @@ def test_task_protects_service_accounts_and_admin_role(app: Flask) -> None:
         out = deprovision_users()
     applied.assert_called_once_with([3])
     assert out["excluded"] == 2
+
+
+def test_task_skips_users_whose_roles_changed_during_the_run(app: Flask) -> None:
+    app.config["USER_DEPROVISIONING_DRY_RUN"] = False
+    before = [user(1), user(2)]
+    after = [user(1), user(2, roles=["Admin"])]
+    load = patch.object(module, "_load_users", side_effect=[before, after])
+    _, apply, stats = _patched(before)
+    with app.app_context(), load, apply as applied, stats:
+        deprovision_users()
+    applied.assert_called_once_with([1])
 
 
 def test_cap_aborts_task_without_partial_changes(app: Flask) -> None:
