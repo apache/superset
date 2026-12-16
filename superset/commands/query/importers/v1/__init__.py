@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session  # noqa: F401
 
 from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.importers.v1 import ImportModelsCommand
+from superset.commands.importers.v1.errors import import_error_context
 from superset.commands.query.exceptions import SavedQueryImportError
 from superset.commands.query.importers.v1.utils import import_saved_query
 from superset.connectors.sqla.models import SqlaTable  # noqa: F401
@@ -57,10 +58,15 @@ class ImportSavedQueriesCommand(ImportModelsCommand):
 
         # import related databases
         database_ids: dict[str, int] = {}
+        database_configs: dict[str, dict[str, Any]] = {}
         for file_name, config in configs.items():
             if file_name.startswith("databases/") and config["uuid"] in database_uuids:
-                database = import_database(config, overwrite=False)
+                # Keep engine metadata after import_database consumes the config.
+                database_config = config.copy()
+                with import_error_context(file_name, database_config):
+                    database = import_database(config, overwrite=False)
                 database_ids[str(database.uuid)] = database.id
+                database_configs[str(database.uuid)] = database_config
 
         # import saved queries with the correct parent ref
         for file_name, config in configs.items():
@@ -69,4 +75,7 @@ class ImportSavedQueriesCommand(ImportModelsCommand):
                 and config["database_uuid"] in database_ids
             ):
                 config["db_id"] = database_ids[config["database_uuid"]]
-                import_saved_query(config, overwrite=overwrite)
+                with import_error_context(
+                    file_name, database_configs[config["database_uuid"]]
+                ):
+                    import_saved_query(config, overwrite=overwrite)
