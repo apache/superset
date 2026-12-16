@@ -31,10 +31,13 @@ Superset's ZIP-based import/export also covers **dashboards**, **charts**, and *
 ```
 
 :::note
-Exports never contain a database connection's secrets. The database password, the SSH tunnel
-password and private key, and the sensitive fields in the connection's encrypted extra
-(for example a service account key or an OAuth2 client secret) are all
-replaced by a mask; those encrypted extra fields are exported in `masked_encrypted_extra`.
+Exports mask a database connection's recognized secret fields. The database password, the SSH
+tunnel password and private key, and the encrypted extra fields that the connection's database
+engine marks as sensitive (for example a service account key or an OAuth2 client secret) are all
+replaced by a mask; those encrypted extra fields are exported in `masked_encrypted_extra`. Other
+encrypted extra values are exported as stored, in `masked_encrypted_extra` next to the masked
+fields, or in `encrypted_extra` when the engine marks none of them as sensitive. Keep secrets in
+the fields the engine recognizes.
 
 When you import a new database connection, Superset asks for these secrets. In the import dialog
 it shows a password field for the database password, for the SSH tunnel credentials and for each
@@ -47,8 +50,11 @@ error naming the field.
 
 When the import overwrites an existing connection, Superset reuses the secrets already stored
 for it and asks only for those it does not have, or for all of them if the import changes the
-connection's identity (such as its host or user). Without overwrite, or without permission to
-edit databases, the existing connection is left unchanged.
+connection's identity (such as its host or user). Importing databases requires permission to
+edit them, and a database import that matches an existing connection is refused until you
+confirm the overwrite. When an existing connection comes in as part of a dashboard,
+chart, dataset, saved query or assets import, and that import doesn't overwrite or you can't
+edit databases, Superset leaves the connection unchanged and asks for none of its secrets.
 :::
 
 ## Moving a Dataset to Another Database During Import

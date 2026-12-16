@@ -31,10 +31,13 @@ Superset's ZIP-based import/export also covers **dashboards**, **charts**, and *
 ```
 
 :::note
-Exports never contain a database connection's secrets. The database password, the SSH tunnel
-password and private key, and the sensitive fields in the connection's encrypted extra
-(for example a service account key or an OAuth2 client secret) are all
-replaced by a mask; those encrypted extra fields are exported in `masked_encrypted_extra`.
+Exports mask a database connection's recognized secret fields. The database password, the SSH
+tunnel password and private key, and the encrypted extra fields that the connection's database
+engine marks as sensitive (for example a service account key or an OAuth2 client secret) are all
+replaced by a mask; those encrypted extra fields are exported in `masked_encrypted_extra`. Other
+encrypted extra values are exported as stored, in `masked_encrypted_extra` next to the masked
+fields, or in `encrypted_extra` when the engine marks none of them as sensitive. Keep secrets in
+the fields the engine recognizes.
 
 When you import a new database connection, Superset asks for these secrets. In the import dialog
 it shows a password field for the database password, for the SSH tunnel credentials and for each
