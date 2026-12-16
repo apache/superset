@@ -260,7 +260,7 @@ commands.registerCommand(
 
 ### Menus
 
-Extensions can contribute new menu items or context menus to the host application, providing users with additional actions and options. Each menu item specifies the view and command to execute, the target area, and the location (`primary`, `secondary`, or `context`). Menu contribution areas are uniquely identified (e.g., `sqllab.editor` for the SQL Lab editor).
+Extensions can contribute new menu items or context menus to the host application, providing users with additional actions and options. Each menu item specifies the view and command to execute, the target area, and the location (`primary`, `secondary`, or `context`). Menu contribution areas are uniquely identified (e.g., `sqllab.editor` for the SQL Lab editor). An item's optional `when` names a single context key, and only a location whose menu repeats per target, such as the [canvas widget menu](#canvas-widget-menu), reads it; every other location shows the item regardless.
 
 ```typescript
 import { menus } from '@apache-superset/core';

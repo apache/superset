@@ -130,39 +130,43 @@ export function useMenuContexts(
   widgetTypes: Readonly<Record<string, string | undefined>>,
 ) {
   const [contexts, setContexts] = useState<MenuContexts>({});
-  const setters = useRef(new Map<string, (keys: readonly string[]) => void>());
-  useEffect(
-    () =>
-      setContexts(previous => {
-        const kept = Object.entries(previous).filter(
-          ([nodeId, { widgetType }]) => widgetTypes[nodeId] === widgetType,
-        );
-        return kept.length === Object.keys(previous).length
-          ? previous
-          : Object.fromEntries(kept);
-      }),
-    [widgetTypes],
+  const setters = useRef(
+    new Map<
+      string,
+      { widgetType: string; setter: (keys: readonly string[]) => void }
+    >(),
   );
+  useEffect(() => {
+    setters.current.forEach(({ widgetType }, nodeId) => {
+      if (widgetTypes[nodeId] !== widgetType) setters.current.delete(nodeId);
+    });
+    setContexts(previous => {
+      const kept = Object.entries(previous).filter(
+        ([nodeId, { widgetType }]) => widgetTypes[nodeId] === widgetType,
+      );
+      return kept.length === Object.keys(previous).length
+        ? previous
+        : Object.fromEntries(kept);
+    });
+  }, [widgetTypes]);
   const setterOf = useCallback((nodeId: string, widgetType: string) => {
-    const id = JSON.stringify([nodeId, widgetType]);
-    let setter = setters.current.get(id);
-    if (setter === undefined) {
-      setter = (keys: readonly string[]) =>
-        setContexts(previous => {
-          const current = previous[nodeId];
-          if (
-            current?.widgetType === widgetType &&
-            sameKeys(current.keys, keys)
-          ) {
-            return previous;
-          }
-          return {
-            ...previous,
-            [nodeId]: { widgetType, keys: Object.freeze([...keys]) },
-          };
-        });
-      setters.current.set(id, setter);
-    }
+    const held = setters.current.get(nodeId);
+    if (held?.widgetType === widgetType) return held.setter;
+    const setter = (keys: readonly string[]) =>
+      setContexts(previous => {
+        const current = previous[nodeId];
+        if (
+          current?.widgetType === widgetType &&
+          sameKeys(current.keys, keys)
+        ) {
+          return previous;
+        }
+        return {
+          ...previous,
+          [nodeId]: { widgetType, keys: Object.freeze([...keys]) },
+        };
+      });
+    setters.current.set(nodeId, { widgetType, setter });
     return setter;
   }, []);
   const keysOf = useCallback(
