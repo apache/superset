@@ -3444,6 +3444,10 @@ class DashboardRestApi(
         ---
         post:
           summary: Set a dashboard's embedded configuration
+          description: >-
+            Sets a dashboard's embedded configuration. Requires the
+            can_set_embedded permission and editorship of the dashboard;
+            dashboard view access alone is not sufficient.
           parameters:
           - in: path
             schema:
@@ -3474,7 +3478,9 @@ class DashboardRestApi(
               $ref: '#/components/responses/500'
         put:
           description: >-
-            Sets a dashboard's embedded configuration.
+            Sets a dashboard's embedded configuration. Requires the
+            can_set_embedded permission and editorship of the dashboard;
+            dashboard view access alone is not sufficient.
           parameters:
           - in: path
             schema:

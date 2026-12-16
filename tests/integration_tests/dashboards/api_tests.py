@@ -6249,7 +6249,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             self.login(ALPHA_USERNAME)
             resp = self.post_assert_metric(
                 uri,
-                {"allowed_domains": ["attacker.example"]},
+                {"allowed_domains": ["other.example.com"]},
                 "set_embedded",
             )
             assert resp.status_code == 403
@@ -6280,6 +6280,11 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             assert result["allowed_domains"] == ["embedded.example"]
         finally:
             alpha_role.permissions.remove(pvm)
+            dashboard = (
+                db.session.query(Dashboard).filter_by(id=dashboard.id).one_or_none()
+            )
+            if dashboard is not None:
+                db.session.delete(dashboard)
             db.session.commit()
 
     @pytest.mark.usefixtures("create_created_by_gamma_dashboards")
