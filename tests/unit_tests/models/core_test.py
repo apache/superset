@@ -3159,6 +3159,27 @@ def test_function_names_warns_when_database_unreachable(
     assert not logger.error.called
 
 
+def test_function_names_warns_when_marked_as_database_engine_error(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A driver error not wrapped in DBAPIError (e.g. trino's HttpError) still
+    warns, not errors, if the engine's `handle_error` listener marked it as an
+    unreachable database.
+    """
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    spec = mocker.MagicMock()
+    error = Exception("error 404: page not found")
+    mark_database_engine_error(mocker.MagicMock(sqlalchemy_exception=error))
+    spec.get_function_names.side_effect = error
+    database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
+    logger = mocker.patch("superset.models.core.logger")
+
+    assert database.function_names == []
+    assert logger.warning.called
+    assert not logger.error.called
+
+
 def _login_rejecting_database(mocker: MockerFixture, engine: Any) -> Database:
     """A database with a user token that its engine rejects at login."""
     database = Database(database_name="login_db", sqlalchemy_uri="snowflake://")
