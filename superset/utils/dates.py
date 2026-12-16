@@ -63,7 +63,7 @@ def normalize_time_bound(
 
 
 def round_date_bound(value: datetime, *, is_end: bool) -> datetime:
-    """Round a DATE-column bound outward to a whole day.
+    """Round a calendar-date bound outward to a whole day.
 
     A DATE value carries no time of day, so a bound such as
     ``2024-06-15T12:00:00`` cannot be compared as an instant against it.
@@ -71,11 +71,30 @@ def round_date_bound(value: datetime, *, is_end: bool) -> datetime:
     ``column < end`` comparison. Rounding the start bound down and the end
     bound up instead keeps every day the range touches, and midnight bounds
     are already whole days, so they pass through unchanged.
+
+    Callers pass naive wall-clock bounds (offset-aware bounds are resolved
+    to their calendar date first); an aware value rounds on its own
+    calendar date and keeps its tzinfo. An end bound on the last
+    representable day cannot round up past ``9999-12-31``, so it is
+    returned unchanged rather than overflowing.
     """
     midnight = value.replace(hour=0, minute=0, second=0, microsecond=0)
     if is_end and value != midnight:
-        return midnight + timedelta(days=1)
+        try:
+            return midnight + timedelta(days=1)
+        except OverflowError:
+            return value
     return midnight
+
+
+def round_date_bounds_outward(
+    start: datetime | None, end: datetime | None
+) -> tuple[datetime | None, datetime | None]:
+    """Round a start/end pair outward to whole days, keeping ``None`` bounds."""
+    return (
+        round_date_bound(start, is_end=False) if start is not None else None,
+        round_date_bound(end, is_end=True) if end is not None else None,
+    )
 
 
 def _total_seconds(delta: timedelta) -> float:

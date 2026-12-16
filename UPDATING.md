@@ -31,14 +31,23 @@ assists people when migrating to a new version.
   through `CUSTOM_TEMPLATE_PROCESSORS`) that call `process_template(sql=...)` by
   keyword should pass the template text positionally instead, and overrides
   should add the `/` to match (type checkers flag an override without it).
-- Time filters on `DATE` columns round their bounds outward to whole days:
+- Time filters on calendar-date columns — `DATE` columns and string columns
+  stored in a date-only format — round their bounds outward to whole days:
   a start bound with a time of day moves down to that day's midnight and an
   end bound with a time of day moves up to the next midnight, so every day
-  the range touches is included. Previously both bounds were truncated to
-  midnight when rendered, which dropped the end bound's day (for example a
-  range ending at `2024-06-15T12:00:00` excluded 15 June). This applies to
-  every engine, including the Jinja `get_time_filter` macro, whose rendered
-  bounds remain date-typed literals. Midnight bounds are unchanged, so
+  the range touches is included. Previously most engines truncated both
+  bounds to midnight when rendered, which dropped the end bound's day (for
+  example a range ending at `2024-06-15T12:00:00` excluded 15 June), while
+  SQLite and D1 kept the time of day, which dropped the start bound's day.
+  This applies to every engine, including partition-filter mirroring and
+  the Jinja `get_time_filter` macro, whose rendered bounds remain
+  date-typed literals; compare `from_expr` with `>=` and `to_expr` with
+  `<`, as `to_expr` is exclusive. Bounds rendered through a custom Jinja
+  `strftime` format are not rounded. Because each period keeps every day
+  it touches, adjacent time-comparison periods whose bounds carry a time
+  of day can share the boundary day. Oracle `DATE` columns store a time of
+  day, but Superset renders their literals as whole days, so they round
+  outward like other `DATE` columns. Midnight bounds are unchanged, so
   date-picker and "today"-anchored ranges behave exactly as before.
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are

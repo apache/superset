@@ -53,7 +53,7 @@ For example, to add a time range to a virtual dataset, use the `get_time_filter`
 {% set tf = get_time_filter("dttm_col") %}
 SELECT *
 FROM tbl
-WHERE dttm_col > {{ tf.from_expr }} AND dttm_col <= {{ tf.to_expr }}
+WHERE dttm_col >= {{ tf.from_expr }} AND dttm_col < {{ tf.to_expr }}
 ```
 
 Note that the Jinja parameters are called within _double_ brackets in the query and with
@@ -526,15 +526,19 @@ The macro takes the following parameters:
   the format of the `from_expr` and `to_expr` properties of the returned `TimeFilter` object.
 - `strftime`: format using the `strftime` method of `datetime` for custom time formatting.
   ([see docs for valid format codes](https://docs.python.org/3/library/datetime.html#strftime-and-strptime-format-codes)).
-  When defined `target_type` will be ignored.
+  When defined `target_type` will be ignored, and calendar-date bounds are not rounded outward
+  to whole days; the bounds render exactly as given.
 - `remove_filter`: When set to true, mark the filter as processed, removing it from the outer query. Useful when a
   filter should only apply to the inner query.
 
 The return type has the following properties:
 
-- `from_expr`: the start of the time filter (if any)
-- `to_expr`: the end of the time filter (if any)
+- `from_expr`: the start of the time filter (if any), inclusive — compare with `>=`
+- `to_expr`: the end of the time filter (if any), exclusive — compare with `<`
 - `time_range`: The applied time range
+
+For a calendar-date column (`DATE`, or a string column stored in a date-only format), bounds
+with a time of day round outward to whole days, so every day the range touches is included.
 
 Here's a concrete example using the `logs` table from the Superset metastore:
 
