@@ -1761,3 +1761,53 @@ class TestGenerateExploreLinkValidation:
             assert error["error_type"] == "permission_denied"
             assert "Dataset not found" in error["message"]
             mock_create_permalink.assert_not_called()
+
+
+@pytest.mark.parametrize("alias", ["Gross Margin", "GROSS_MARGIN"])
+async def test_dataset_explore_duplicate_metric_aliases_fail_before_cache(
+    alias: str,
+) -> None:
+    """Dataset links reject aliases that normalize to the same output metric."""
+    from superset.connectors.sqla.models import SqlMetric
+
+    dataset = _mock_dataset()
+    dataset.table_name = "events"
+    dataset.schema = None
+    dataset.database.database_name = "test"
+    dataset.metrics = [
+        SqlMetric(
+            metric_name="gross_margin",
+            verbose_name="Gross Margin",
+            expression="SUM(amount)",
+        )
+    ]
+    request = {
+        "dataset_id": 1,
+        "config": {
+            "chart_type": "xy",
+            "x": {"name": "date"},
+            "y": [
+                {"name": "gross_margin", "saved_metric": True},
+                {"name": alias, "saved_metric": True},
+            ],
+        },
+    }
+    with (
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset),
+        patch("superset.mcp_service.auth.has_dataset_access", return_value=True),
+        patch(_PERMALINK_PATCH) as permalink,
+        patch(_FORM_DATA_PATCH) as cache,
+    ):
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "generate_explore_link", {"request": request}
+            )
+    content = result.structured_content
+    assert not content["success"]
+    assert content["url"] == ""
+    assert content["form_data"] == {}
+    assert content["error"]["error_code"] == "VALIDATION_ERROR"
+    assert "Duplicate column/metric labels:" in content["error"]["details"]
+    assert "input_value" not in content["error"]["details"]
+    permalink.assert_not_called()
+    cache.assert_not_called()
