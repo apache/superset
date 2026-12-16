@@ -61,7 +61,7 @@ SKIP_REASON = "Performance validation is manual. Set SUPERSET_PERF_VALIDATION=1 
 LIST_ENDPOINT_MAX_MS = 1000  # SC-002
 SAVE_OVERHEAD_P95_MAX_MS = 50  # SC-004
 
-# Activity-view thresholds (sc-107283 §Success Criteria).
+# Activity-view thresholds.
 ACTIVITY_ENDPOINT_P95_MAX_MS = 1500  # SC-AV-001
 
 
@@ -340,13 +340,12 @@ class PerfValidationTests(SupersetTestCase):
         assert stats["p95"] < ACTIVITY_ENDPOINT_P95_MAX_MS, (
             f"AV-SC-001 failed: activity endpoint p95 {stats['p95']:.1f}ms "
             f">= {ACTIVITY_ENDPOINT_P95_MAX_MS}ms — profile the query "
-            f"plan and consider the T046 index migration (see "
-            f"specs/sc-107283/data-model.md §Possible additive indexes)"
+            f"plan and consider an index migration"
         )
 
     def test_av_sc003_save_path_p95_unaffected_by_activity_view(self) -> None:
         """AV-SC-003: the activity-view feature is read-only. Save path
-        p95 must remain within sc-103156's SC-004 budget (50ms version-
+        p95 must remain within the save-path budget (50ms version-
         capture overhead) even with the activity tables in place.
 
         We re-measure the same overhead SC-004 measures, with the
@@ -418,6 +417,6 @@ class PerfValidationTests(SupersetTestCase):
         assert total["p95"] < SAVE_OVERHEAD_P95_MAX_MS, (
             f"AV-SC-003 failed: full save p95 "
             f"{total['p95']:.2f}ms >= {SAVE_OVERHEAD_P95_MAX_MS}ms — "
-            f"the activity-view branch has regressed sc-103156's SC-004 "
+            f"the activity-view branch has regressed the save-path "
             f"budget; check for a new save-path read coupling."
         )

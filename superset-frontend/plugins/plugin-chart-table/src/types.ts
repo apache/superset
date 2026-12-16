@@ -92,6 +92,7 @@ export interface TableChartTransformedProps<D extends DataRecord = DataRecord> {
     query: QueryObject;
   };
   timeGrain?: TimeGranularity;
+  timeGrainColumns?: string[];
   height: number;
   width: number;
   rowCount?: number;

@@ -94,6 +94,11 @@ from superset.mcp_service.utils.oauth2_utils import (
     build_oauth2_redirect_message,
     OAUTH2_CONFIG_ERROR_MESSAGE,
 )
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    MCPValidationError,
+    report_tool_error,
+)
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.superset_typing import Column, Metric
 from superset.utils.core import DatasourceType
@@ -254,6 +259,20 @@ class PreviewFormatStrategy:
         """Generate preview in the specific format."""
         raise NotImplementedError
 
+    def _query_error(
+        self, summary: str, exc: BaseException, error_type: str
+    ) -> ChartError:
+        """Report a failed preview query with the chart-data API's rule."""
+        return internal_error_response(
+            ChartError,
+            summary,
+            exc,
+            query=True,
+            semantic=getattr(self.chart, "datasource_type", None)
+            == DatasourceType.SEMANTIC_VIEW.value,
+            error_type=error_type,
+        )
+
     def _authorize_guest_query(self, query_context: Any) -> None:
         """For a guest, attach the dashboard context so raise_for_access
         authorizes the preview query."""
@@ -342,7 +361,6 @@ class ASCIIPreviewStrategy(PreviewFormatStrategy):
             logger.info("Chart datasource_id: %s", self.chart.datasource_id)
             logger.info("Chart datasource_type: %s", self.chart.datasource_type)
 
-            # Check if datasource_id is None
             if self.chart.datasource_id is None:
                 return ChartError(
                     error="Chart has no datasource_id - cannot generate preview",
@@ -415,10 +433,8 @@ class ASCIIPreviewStrategy(PreviewFormatStrategy):
             AttributeError,
             TypeError,
         ) as e:
-            logger.error("ASCII preview generation failed: %s", e)
-            return ChartError(
-                error=f"Failed to generate ASCII preview: {str(e)}",
-                error_type="ASCIIError",
+            return self._query_error(
+                "Failed to generate ASCII preview", e, "ASCIIError"
             )
 
 
@@ -438,7 +454,6 @@ class TablePreviewStrategy(PreviewFormatStrategy):
                 utils_json.loads(self.chart.params) if self.chart.params else {}
             )
 
-            # Check if datasource_id is None
             if self.chart.datasource_id is None:
                 return ChartError(
                     error="Chart has no datasource_id - cannot generate table preview",
@@ -491,10 +506,8 @@ class TablePreviewStrategy(PreviewFormatStrategy):
             AttributeError,
             TypeError,
         ) as e:
-            logger.error("Table preview generation failed: %s", e)
-            return ChartError(
-                error=f"Failed to generate table preview: {str(e)}",
-                error_type="TableError",
+            return self._query_error(
+                "Failed to generate table preview", e, "TableError"
             )
 
 
@@ -644,12 +657,8 @@ class VegaLitePreviewStrategy(PreviewFormatStrategy):
             AttributeError,
             TypeError,
         ) as e:
-            logger.exception(
-                "Error generating Vega-Lite preview for chart %s", self.chart.id
-            )
-            return ChartError(
-                error=f"Failed to generate Vega-Lite preview: {str(e)}",
-                error_type="VegaLiteGenerationError",
+            return self._query_error(
+                "Failed to generate Vega-Lite preview", e, "VegaLiteGenerationError"
             )
 
     def _create_vega_lite_spec(self, data: List[Any]) -> Dict[str, Any]:
@@ -664,7 +673,7 @@ class VegaLitePreviewStrategy(PreviewFormatStrategy):
             data, {**form_data, "viz_type": viz_type}
         )
         if isinstance(plugin_preview, ChartError):
-            raise ValueError(plugin_preview.error)
+            raise MCPValidationError(plugin_preview.error)
         if plugin_preview is not None:
             return plugin_preview.specification
 
@@ -726,7 +735,6 @@ class VegaLitePreviewStrategy(PreviewFormatStrategy):
             "table": ["table"],
         }
 
-        # Find matching chart type
         for chart_type, viz_types in chart_type_mapping.items():
             if viz_type in viz_types:
                 method_name = f"_{chart_type}_chart_spec"
@@ -771,7 +779,6 @@ class VegaLitePreviewStrategy(PreviewFormatStrategy):
 
         except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.warning("Error in field type analysis: %s", e)
-            # Return nominal types for all fields as fallback
             return dict.fromkeys(fields, "nominal")
 
         return field_types
@@ -1359,7 +1366,6 @@ async def _get_chart_preview_internal(  # noqa: C901
     try:
         await ctx.report_progress(1, 3, "Looking up chart")
 
-        # Find the chart
         with event_logger.log_context(action="mcp.get_chart_preview.chart_lookup"):
             chart: Any = None
 
@@ -1469,7 +1475,6 @@ async def _get_chart_preview_internal(  # noqa: C901
 
                             form_data = utils_json.loads(form_data_json)
 
-                            # Create a transient chart object from form data
                             class TransientChart:
                                 def __init__(self, form_data: Dict[str, Any]):
                                     self.id = 0
@@ -1606,9 +1611,13 @@ async def _get_chart_preview_internal(  # noqa: C901
                         )
                 except (CommandException, ValueError, KeyError) as e:
                     request = request.model_copy(update={"form_data_key": None})
-                    await ctx.warning(
-                        "Failed to retrieve cached form_data: %s. "
-                        "Using saved chart configuration." % (str(e),)
+                    await report_tool_error(
+                        ctx,
+                        "Failed to retrieve cached form_data; using saved chart "
+                        "configuration",
+                        e,
+                        level="warning",
+                        identifier=request.identifier,
                     )
 
         import time
@@ -1653,7 +1662,6 @@ async def _get_chart_preview_internal(  # noqa: C901
 
         await ctx.report_progress(3, 3, "Building response")
 
-        # Create performance and accessibility metadata
         with event_logger.log_context(action="mcp.get_chart_preview.metadata"):
             execution_time = int((time.time() - start_time) * 1000)
             performance = PerformanceMetadata(
@@ -1694,12 +1702,12 @@ async def _get_chart_preview_internal(  # noqa: C901
     except SQLAlchemyError as e:
         # Catch DetachedInstanceError and other SQLAlchemy errors that can
         # surface when the ORM session expires or commits mid-request.
-        await ctx.error(
-            "Chart preview failed due to database session error: "
-            "identifier=%s, error_type=%s, error=%s"
-            % (request.identifier, type(e).__name__, str(e))
+        await report_tool_error(
+            ctx,
+            "Database session error while generating chart preview",
+            e,
+            identifier=request.identifier,
         )
-        logger.exception("SQLAlchemy error in get_chart_preview: %s", e)
         return ChartError(
             error="Database session error while generating chart preview. "
             "Please retry the request.",
@@ -1713,19 +1721,19 @@ async def _get_chart_preview_internal(  # noqa: C901
         AttributeError,
         TypeError,
     ) as e:
-        await ctx.error(
-            "Chart preview generation failed: identifier=%s, format=%s, error=%s, "
-            "error_type=%s"
-            % (
-                request.identifier,
-                request.format,
-                str(e),
-                type(e).__name__,
-            )
+        await report_tool_error(
+            ctx,
+            "Failed to get chart preview",
+            e,
+            identifier=request.identifier,
+            format=request.format,
         )
-        logger.error("Error in get_chart_preview: %s", e)
-        return ChartError(
-            error=f"Failed to get chart preview: {str(e)}", error_type="InternalError"
+        return internal_error_response(
+            ChartError,
+            "Failed to get chart preview",
+            e,
+            log=False,
+            error_type="InternalError",
         )
 
 
@@ -1825,17 +1833,18 @@ async def get_chart_preview(
         TypeError,
         AttributeError,
     ) as e:
-        await ctx.error(
-            "Chart preview generation failed: identifier=%s, error=%s, error_type=%s"
-            % (
-                request.identifier,
-                str(e),
-                type(e).__name__,
-            )
+        await report_tool_error(
+            ctx,
+            "Failed to generate chart preview",
+            e,
+            identifier=request.identifier,
         )
         return _finalize_response(
-            ChartError(
-                error=f"Failed to generate chart preview: {str(e)}",
+            internal_error_response(
+                ChartError,
+                "Failed to generate chart preview",
+                e,
+                log=False,
                 error_type="InternalError",
             )
         )

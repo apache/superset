@@ -350,7 +350,7 @@ test('can add new columns', async () => {
 
   // newColumn (Column name) is the first textbox in the tab
   await waitFor(() => {
-    const newColumn = screen.getAllByRole('textbox')[0];
+    const [newColumn] = screen.getAllByRole('textbox');
     expect(newColumn).toHaveValue('<new column>');
   });
 });
@@ -386,6 +386,32 @@ test('the Default URL field has an accessible name', async () => {
   expect(
     panel.getByRole('textbox', { name: 'Default URL' }),
   ).toBeInTheDocument();
+});
+
+test('the Editors field follows Description in the Basic settings', async () => {
+  await asyncRender(createProps());
+  await userEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  const panel = within(
+    await screen.findByRole('tabpanel', { name: 'Settings' }),
+  );
+
+  const description = panel.getByText('Description');
+  const editors = panel.getByText('Editors');
+  const defaultUrl = panel.getByText('Default URL');
+  const predicate = panel.getByText('Autocomplete query predicate');
+
+  expect(
+    description.compareDocumentPosition(editors) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    editors.compareDocumentPosition(defaultUrl) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    editors.compareDocumentPosition(predicate) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 test('renders isSqla fields', async () => {
@@ -1100,19 +1126,31 @@ const renderWithOneColumn = async () => {
   return limitedProps;
 };
 
-const syncColumnsFromSource = async (
+const fetchSourceColumns = async (
   testProps: Awaited<ReturnType<typeof renderWithOneColumn>>,
+  extraColumns: { column_name: string; type: string; is_dttm: boolean }[] = [],
 ) => {
   const [{ column_name, type, is_dttm }] = testProps.datasource.columns;
   fetchMock.removeRoute(DATASOURCE_ENDPOINT);
-  fetchMock.get(DATASOURCE_ENDPOINT, [{ column_name, type, is_dttm }], {
-    name: DATASOURCE_ENDPOINT,
-  });
+  fetchMock.get(
+    DATASOURCE_ENDPOINT,
+    [{ column_name, type, is_dttm }, ...extraColumns],
+    { name: DATASOURCE_ENDPOINT },
+  );
   testProps.onChange.mockClear();
   await userEvent.click(screen.getByText(/sync columns from source/i));
   await waitFor(() =>
     expect(fetchMock.callHistory.called(DATASOURCE_ENDPOINT)).toBe(true),
   );
+};
+
+const syncColumnsFromSource = async (
+  testProps: Awaited<ReturnType<typeof renderWithOneColumn>>,
+  extraColumns?: Parameters<typeof fetchSourceColumns>[1],
+) => {
+  await fetchSourceColumns(testProps, extraColumns);
+  // A sync that changes the columns is previewed before it is applied.
+  await userEvent.click(await screen.findByRole('button', { name: 'Apply' }));
   await waitFor(() => expect(testProps.onChange).toHaveBeenCalled());
   return testProps.onChange.mock.lastCall![0].columns;
 };
@@ -1132,10 +1170,27 @@ test('syncing columns keeps column edits made in the session', async () => {
     ),
   );
 
-  const columns = await syncColumnsFromSource(testProps);
+  const columns = await syncColumnsFromSource(testProps, [
+    { column_name: 'fresh', type: 'BIGINT', is_dttm: false },
+  ]);
 
-  expect(columns).toHaveLength(1);
+  expect(columns).toHaveLength(2);
   expect(columns[0]).toMatchObject({ id: 1, verbose_name: 'edited_label' });
+});
+
+test('syncing an unchanged source applies nothing', async () => {
+  const testProps = await renderWithOneColumn();
+
+  await fetchSourceColumns(testProps);
+
+  // The button is disabled for as long as the sync is running.
+  await waitFor(() =>
+    expect(
+      screen.getByText(/sync columns from source/i).closest('button'),
+    ).toBeEnabled(),
+  );
+  expect(testProps.onChange).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('sync-preview')).not.toBeInTheDocument();
 });
 
 test('syncing restores a column deleted in the session as its saved row', async () => {

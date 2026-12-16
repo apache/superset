@@ -13,10 +13,16 @@ permissions:
   pull-requests: read
   actions: read
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The surviving run's change detector diffs from the last run that wasn't
+# cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-superset-extensions-cli-package:
@@ -24,9 +30,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       matrix:
-        # Full version spread on push (master/release) + nightly; current only
-        # on PRs to cut runner cost (cross-version breaks are caught at merge).
-        python-version: ${{ github.event_name == 'pull_request' && fromJSON('["current"]') || fromJSON('["current", "next"]') }}
+        # "current" only. The "next" Python runs nightly in
+        # python-nightly-canary.yml rather than on every push.
+        python-version: ["current"]
     defaults:
       run:
         working-directory: superset-extensions-cli
@@ -42,6 +48,8 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
 
       - name: Setup Python
         if: steps.check.outputs.superset-extensions-cli
@@ -70,16 +78,3 @@ jobs:
         with:
           name: superset-extensions-cli-coverage-html
           path: htmlcov/
-
-  actions-timeline:
-    # The timeline lists every job in the run through the GitHub API, which
-    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
-    # and manual runs keep it; pull requests skip it, and its runner slot.
-    needs: test-superset-extensions-cli-package
-    if: always() && github.event_name != 'pull_request'
-    runs-on: ubuntu-slim
-    # It waits out an exhausted rate limit rather than failing, which once
-    # held a runner for 50 minutes; cap it.
-    timeout-minutes: 5
-    steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0

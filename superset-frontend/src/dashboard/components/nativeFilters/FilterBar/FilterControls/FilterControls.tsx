@@ -75,7 +75,7 @@ import { crossFiltersSelector } from '../CrossFilters/selectors';
 import { CrossFilterIndicator } from '../../selectors';
 import CrossFilter from '../CrossFilters/CrossFilter';
 import { useFilterOutlined } from '../useFilterOutlined';
-import { useChartsVerboseMaps } from '../utils';
+import { isRequiredFirst, useChartsVerboseMaps } from '../utils';
 import { isHiddenSemanticCustomization } from '../../utils';
 import FilterControl from './FilterControl';
 import FilterDivider from './FilterDivider';
@@ -99,9 +99,10 @@ type FilterControlsProps = {
   chartCustomizationValues: (ChartCustomization | ChartCustomizationDivider)[];
   clearAllTriggers?: Record<string, boolean>;
   onClearAllComplete?: (filterId: string) => void;
-  cascadeClearTriggers?: Record<string, boolean>;
-  onCascadeClearComplete?: (filterId: string) => void;
+  cascadeReinitTriggers?: Record<string, number>;
+  onCascadeReinitComplete?: (filterId: string) => void;
   hideHeader?: boolean;
+  orientation?: FilterBarOrientation;
 };
 
 const SectionHeader = styled.button`
@@ -157,15 +158,17 @@ const FilterControls: FC<FilterControlsProps> = ({
   chartCustomizationValues,
   clearAllTriggers,
   onClearAllComplete,
-  cascadeClearTriggers,
-  onCascadeClearComplete,
+  cascadeReinitTriggers,
+  onCascadeReinitComplete,
   hideHeader = false,
+  orientation,
 }) => {
   const theme = useTheme();
   const dispatch = useDispatch();
-  const filterBarOrientation = useSelector<RootState, FilterBarOrientation>(
+  const savedOrientation = useSelector<RootState, FilterBarOrientation>(
     ({ dashboardInfo }) => dashboardInfo.filterBarOrientation,
   );
+  const filterBarOrientation = orientation ?? savedOrientation;
 
   const { outlinedFilterId, lastUpdated } = useFilterOutlined();
 
@@ -194,8 +197,8 @@ const FilterControls: FC<FilterControlsProps> = ({
     onFilterSelectionChange,
     clearAllTriggers,
     onClearAllComplete,
-    cascadeClearTriggers,
-    onCascadeClearComplete,
+    cascadeReinitTriggers,
+    onCascadeReinitComplete,
   );
   const portalNodes = useMemo(
     () =>
@@ -222,7 +225,7 @@ const FilterControls: FC<FilterControlsProps> = ({
     useSelectCustomizationsInScope(filteredChartCustomizationValues);
 
   const hasRequiredFirst = useMemo(
-    () => filtersWithValues.some(filter => filter.requiredFirst),
+    () => filtersWithValues.some(isRequiredFirst),
     [filtersWithValues],
   );
 

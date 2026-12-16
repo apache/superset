@@ -131,6 +131,61 @@ def test_validate_db_uri(mocker: MockerFixture) -> None:
         BaseEngineSpec.validate_database_uri(URL.create("sqlite"))
 
 
+@pytest.mark.parametrize("functions", [["url"], ("url",)])
+def test_get_disallowed_sql_functions_accepts_sequences(
+    mocker: MockerFixture, functions: list[str] | tuple[str, ...]
+) -> None:
+    """Configured sequences are accepted for inherited engine entries."""
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    mocker.patch(
+        "flask.current_app.config",
+        {"DISALLOWED_SQL_FUNCTIONS": {"clickhouse": functions}},
+    )
+    assert ClickHouseConnectEngineSpec.get_disallowed_sql_functions() == {"url"}
+
+
+def test_get_disallowed_sql_functions_inherits_through_hierarchy(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A dialect engine spec resolves the functions configured for the engine
+    strings it inherits, not only those keyed under its own ``engine`` string.
+    """
+    from superset.db_engine_specs.clickhouse import (
+        ClickHouseConnectEngineSpec,
+        ClickHouseEngineSpec,
+    )
+    from superset.db_engine_specs.mariadb import MariaDBEngineSpec
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    mocker.patch(
+        "flask.current_app.config",
+        {
+            "DISALLOWED_SQL_FUNCTIONS": {
+                "mysql": {"load_file", "version"},
+                "clickhouse": {"url"},
+            }
+        },
+    )
+
+    # ``mariadb`` subclasses ``mysql`` but carries its own ``engine`` string, so
+    # a direct keyed lookup would miss ``mysql``'s configured functions.
+    assert MariaDBEngineSpec.engine == "mariadb"
+    assert MariaDBEngineSpec.get_disallowed_sql_functions() == {"load_file", "version"}
+
+    # ``clickhousedb`` (the modern connect driver) subclasses ``clickhouse``.
+    assert ClickHouseConnectEngineSpec.engine == "clickhousedb"
+    assert ClickHouseConnectEngineSpec.get_disallowed_sql_functions() == {"url"}
+
+    # A parent engine that owns its entry still resolves exactly that set.
+    assert MySQLEngineSpec.get_disallowed_sql_functions() == {"load_file", "version"}
+    assert ClickHouseEngineSpec.get_disallowed_sql_functions() == {"url"}
+
+    # An engine with no configured entry anywhere in its hierarchy resolves empty.
+    assert BaseEngineSpec.get_disallowed_sql_functions() == set()
+
+
 @pytest.mark.parametrize(
     "original,expected",
     [
@@ -188,7 +243,10 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         # Temporal
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("DATETIME", types.DateTime, None, GenericDataType.TEMPORAL, True),
+        # Time of day only: no date part, so not usable as a time column
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
+        ("TIME WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),
         # Boolean
         ("BOOLEAN", types.Boolean, None, GenericDataType.BOOLEAN, False),
     ],
@@ -2203,12 +2261,12 @@ class _EpochSpec(BaseEngineSpec):
     "pdf,time_grain,expected",
     [
         ("epoch_s", None, "from_unixtime(ts)"),
-        ("epoch_ms", None, "from_unixtime((ts/1000))"),
-        ("epoch_us", None, "from_unixtime(((ts/1000)/1000))"),
+        ("epoch_ms", None, "from_unixtime(((ts)/1000))"),
+        ("epoch_us", None, "from_unixtime(((((ts)/1000))/1000))"),
         (
             "epoch_us",
             "P1D",
-            "DATE_TRUNC('day', from_unixtime(((ts/1000)/1000)))",
+            "DATE_TRUNC('day', from_unixtime(((((ts)/1000))/1000)))",
         ),
         (None, None, "ts"),
     ],
@@ -2226,13 +2284,32 @@ def test_get_timestamp_expr_epoch_formats(
 
 
 @pytest.mark.parametrize(
+    "pdf,expected",
+    [
+        ("epoch_ms", "from_unixtime(((start_ms + offset_ms)/1000))"),
+        ("epoch_us", "from_unixtime(((((start_ms + offset_ms)/1000))/1000))"),
+    ],
+)
+def test_default_epoch_templates_scale_the_whole_expression(
+    pdf: str, expected: str
+) -> None:
+    """
+    The default templates parenthesize ``{col}`` before dividing, so a
+    calculated column such as ``start_ms + offset_ms`` is scaled as a whole
+    rather than only its last term.
+    """
+    template = getattr(_EpochSpec, f"{pdf}_to_dttm")()
+    assert template.format(col="start_ms + offset_ms") == expected
+
+
+@pytest.mark.parametrize(
     "spec,expected",
     [
         # engines relying on the default: their millisecond template is reused
-        (AthenaEngineSpec, "from_unixtime((({col}/1000)/1000))"),
-        (CrateEngineSpec, "({col}/1000)"),
-        (DruidEngineSpec, "MILLIS_TO_TIMESTAMP(({col}/1000))"),
-        (CouchbaseEngineSpec, "MILLIS_TO_STR(({col}/1000))"),
+        (AthenaEngineSpec, "from_unixtime((((({col})/1000))/1000))"),
+        (CrateEngineSpec, "(({col})/1000)"),
+        (DruidEngineSpec, "MILLIS_TO_TIMESTAMP((({col})/1000))"),
+        (CouchbaseEngineSpec, "MILLIS_TO_STR((({col})/1000))"),
         # engines with a native microsecond conversion
         (BigQueryEngineSpec, "TIMESTAMP_MICROS({col})"),
         (SnowflakeEngineSpec, "DATEADD(US, {col}, '1970-01-01')"),
@@ -2940,3 +3017,24 @@ def test_get_datatype_from_arrow_field_reads_vendor_metadata() -> None:
     assert (
         BaseEngineSpec.get_datatype_from_arrow_field(pa.field("x", pa.int64())) is None
     )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["", "   ", "-- a comment", "/* a comment */", ";"],
+)
+def test_get_limit_from_sql_no_statements(sql: str) -> None:
+    """
+    SQL with no executable statement (empty editor, whitespace only,
+    comments only, or a bare semicolon) has no limit to extract.
+    Indexing the last parsed statement used to raise ``IndexError``.
+    """
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    assert PostgresEngineSpec.get_limit_from_sql(sql) is None
+
+
+def test_get_limit_from_sql_with_limit() -> None:
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    assert PostgresEngineSpec.get_limit_from_sql("SELECT * FROM foo LIMIT 10") == 10

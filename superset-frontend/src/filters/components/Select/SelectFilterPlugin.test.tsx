@@ -187,7 +187,7 @@ test('Add multiple values with first render', async () => {
     },
   });
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   await userEvent.click(screen.getByTitle('girl'));
   expect(
@@ -259,7 +259,7 @@ test('Select single values with inverse', async () => {
   getWrapper({ multiSelect: false, inverseSelection: true });
 
   // Get the main filter select (second combobox)
-  const filterSelect = screen.getAllByRole('combobox')[1];
+  const [, filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   expect(await screen.findByTitle('girl')).toBeInTheDocument();
@@ -284,7 +284,7 @@ test('Select single values with inverse', async () => {
 
 test('Select single null (empty) value', async () => {
   getWrapper();
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   expect(await screen.findByRole('combobox')).toBeInTheDocument();
   await userEvent.click(screen.getByTitle(NULL_STRING));
@@ -308,7 +308,7 @@ test('Select single null (empty) value', async () => {
 
 test('receives the correct filter when search all options', async () => {
   getWrapper({ searchAllOptions: true, multiSelect: false });
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   expect(await screen.findByRole('combobox')).toBeInTheDocument();
   await userEvent.click(screen.getByTitle('girl'));
@@ -329,7 +329,7 @@ test('receives the correct filter when search all options', async () => {
 
 test('number of fired queries when searching', async () => {
   getWrapper({ searchAllOptions: true });
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   expect(await screen.findByRole('combobox')).toBeInTheDocument();
   await userEvent.type(screen.getByRole('combobox'), 'a');
@@ -375,13 +375,60 @@ test('Select big int value', async () => {
       },
     },
   );
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   expect(await screen.findByRole('combobox')).toBeInTheDocument();
   await userEvent.type(screen.getByRole('combobox'), '1');
   expect(
     await screen.findByRole('option', { name: String(bigValue) }),
   ).toBeInTheDocument();
+});
+
+test('Selecting a big int value updates the data mask without throwing', async () => {
+  const bigValue = 284093548321816582n;
+  const setBigIntDataMask = jest.fn();
+  render(
+    // @ts-expect-error
+    <SelectFilterPlugin
+      // @ts-expect-error
+      {...transformProps({
+        ...selectMultipleProps,
+        formData: { ...selectMultipleProps.formData, groupby: 'bval' },
+      })}
+      coltypeMap={{ bval: 1 }}
+      data={[{ bval: bigValue }]}
+      setDataMask={setBigIntDataMask}
+      showOverflow={false}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        nativeFilters: {
+          filters: { 'test-filter': { name: 'Test Filter' } },
+        },
+        dataMask: {
+          'test-filter': {
+            extraFormData: {},
+            filterState: { value: [], label: '', excludeFilterValues: true },
+          },
+        },
+      },
+    },
+  );
+  await userEvent.click(screen.getAllByRole('combobox')[0]);
+  await userEvent.click(
+    await screen.findByRole('option', { name: String(bigValue) }),
+  );
+
+  await waitFor(() =>
+    expect(setBigIntDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({
+          value: expect.arrayContaining([bigValue]),
+        }),
+      }),
+    ),
+  );
 });
 
 test('Is/Is Not select is visible when inverseSelection is true', () => {
@@ -491,7 +538,7 @@ test('preserves backend order when sortMetric is specified', async () => {
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   // When sortMetric is specified, options should appear in the original data order
@@ -565,7 +612,7 @@ test('applies alphabetical sorting when sortMetric is not specified', async () =
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   // When sortMetric is not specified, options should be sorted alphabetically
@@ -639,7 +686,7 @@ test('applies descending alphabetical sorting when sortAscending is false and no
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   // When sortAscending is false and no sortMetric, options should be sorted
@@ -713,7 +760,7 @@ test('preserves backend order even when sortAscending is false and sortMetric is
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   // When sortMetric is specified, original order should be preserved regardless
@@ -787,7 +834,7 @@ test('sorts numeric filter values numerically, not lexicographically, when no so
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   // Options should appear in ascending numeric order (2, 10, 100), not
@@ -866,7 +913,7 @@ test('sorts BIGINT filter values numerically when values decode to native bigint
     },
   );
 
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
 
   const options = screen.getAllByRole('option');
@@ -989,7 +1036,7 @@ const renderValueFilter = (
 
 test('keeps "Select all" pinned to the full column while searching (creatable false)', async () => {
   const setDataMaskMock = renderValueFilter({ creatable: false });
-  const filterSelect = screen.getAllByRole('combobox')[0];
+  const [filterSelect] = screen.getAllByRole('combobox');
   await userEvent.click(filterSelect);
   // Baseline: full-column count before searching.
   expect(await screen.findByText('Select all (5)')).toBeInTheDocument();
@@ -1958,7 +2005,12 @@ test('cascade clear cancels a pending LIKE debounce so stale text is not re-appl
   jest.useFakeTimers({ advanceTimers: true });
   const setDataMaskMock = jest.fn();
   const likeProps = buildSelectFilterProps({
-    formData: { operatorType: SelectFilterOperatorType.Contains },
+    // No configured default, so the cascade clear settles on an empty value
+    // instead of re-seeding one.
+    formData: {
+      operatorType: SelectFilterOperatorType.Contains,
+      defaultValue: null,
+    },
     filterState: { value: ['Jen'] },
     setDataMask: setDataMaskMock,
   });
@@ -1997,7 +2049,14 @@ test('cascade clear cancels a pending LIKE debounce so stale text is not re-appl
 
   // A parent filter change cascades a clear into this dependent filter while
   // the LIKE debounce is still pending.
-  rerender(<SelectFilterPlugin {...likeProps} cascadeClearTrigger />);
+  rerender(
+    <SelectFilterPlugin
+      {...likeProps}
+      filterState={{ value: undefined }}
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
+    />,
+  );
 
   await waitFor(() => {
     expect(input).toHaveValue('');
@@ -2054,7 +2113,7 @@ test('cascade clear re-seeds a defaultToFirstItem filter from the re-scoped opti
   // The parent changed: the cascade stages an undefined value and clears this
   // filter. The options on hand still belong to the old parent selection.
   const clearedProps = { ...props, filterState: { value: undefined } };
-  rerender(<SelectFilterPlugin {...clearedProps} cascadeClearTrigger />);
+  rerender(<SelectFilterPlugin {...clearedProps} cascadeReinitTrigger={1} />);
   await act(async () => {});
 
   // The filter bar consumes the trigger and starts loading the re-scoped
@@ -2121,7 +2180,7 @@ test('cascade clear settles a defaultToFirstItem filter on null when the re-scop
   setDataMaskMock.mockClear();
 
   const clearedProps = { ...props, filterState: { value: undefined } };
-  rerender(<SelectFilterPlugin {...clearedProps} cascadeClearTrigger />);
+  rerender(<SelectFilterPlugin {...clearedProps} cascadeReinitTrigger={1} />);
   await act(async () => {});
 
   rerender(
@@ -2154,11 +2213,272 @@ test('cascade clear settles a defaultToFirstItem filter on null when the re-scop
   });
 });
 
+const cascadeDefaultProps = (setDataMaskMock: jest.Mock) =>
+  buildSelectFilterProps({
+    formData: { multiSelect: false, defaultValue: ['girl'] },
+    filterState: { value: ['boy'] },
+    setDataMask: setDataMaskMock,
+  });
+
+const cascadeDefaultReduxState = {
+  useRedux: true,
+  initialState: {
+    nativeFilters: {
+      filters: { 'test-filter': { name: 'Test Filter' } },
+    },
+    dataMask: {
+      'test-filter': {
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'IN', val: ['boy'] }],
+        },
+        filterState: { value: ['boy'] },
+      },
+    },
+  },
+};
+
+// A parent change re-initializes this filter. The filter bar stages an
+// undefined value and holds the latch; FilterValue only hands the latch to the
+// plugin once the options it holds are the ones the parent's new value scopes,
+// so the latch and those options arrive together.
+const reinitialize = (
+  props: ReturnType<typeof cascadeDefaultProps>,
+  data: Record<string, string>[],
+) => (
+  <SelectFilterPlugin
+    {...props}
+    filterState={{ value: undefined }}
+    formData={{ ...props.formData, groupby: ['gender'] }}
+    data={data}
+    cascadeReinitTrigger={1}
+  />
+);
+
+test('re-initialization restores a configured default that the re-scoped options still offer', async () => {
+  const setDataMaskMock = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+  setDataMaskMock.mockClear();
+
+  rerender(reinitialize(props, [{ gender: 'girl' }, { gender: 'other' }]));
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['girl'] }),
+      }),
+    );
+  });
+});
+
+test('re-initialization settles on null when the re-scoped options no longer offer the configured default', async () => {
+  const setDataMaskMock = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+  setDataMaskMock.mockClear();
+
+  // The new parent selection excludes the default, so the filter settles on an
+  // explicit empty value rather than re-applying a value it cannot offer.
+  rerender(reinitialize(props, [{ gender: 'other' }]));
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: null }),
+      }),
+    );
+  });
+
+  // And it stays empty once the latch is dropped: the init effect must not
+  // re-apply the default the re-initialization just turned down.
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: null }}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      data={[{ gender: 'other' }]}
+    />,
+  );
+  await act(async () => {});
+  expect(setDataMaskMock).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['girl'] }),
+    }),
+  );
+});
+
+test('re-initialization leaves a value settled while the options were loading alone', async () => {
+  // The user can still use the control while its options refetch. A pick (or a
+  // clear-all) made in that window is the answer, not the default.
+  const setDataMaskMock = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+  setDataMaskMock.mockClear();
+
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: ['other'] }}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      data={[{ gender: 'girl' }, { gender: 'other' }]}
+      cascadeReinitTrigger={1}
+    />,
+  );
+  await act(async () => {});
+
+  expect(setDataMaskMock).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['girl'] }),
+    }),
+  );
+});
+
+const clearTheSelect = async () => {
+  const clear = document.querySelector('.ant-select-clear') as HTMLElement;
+  expect(clear).not.toBeNull();
+  await act(async () => {
+    await userEvent.click(clear);
+  });
+};
+
+test('re-initialization honours a clear the user made while the options were loading', async () => {
+  // Clearing is an answer, like picking. The value it leaves behind looks like
+  // the empty one the cascade staged, so the two are told apart by the filter
+  // having been asked to clear rather than by what it now holds.
+  const setDataMaskMock = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+
+  // The round starts: the cascade empties the control, and its options are
+  // still loading.
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: null }}
+      cascadeReinitPending={1}
+    />,
+  );
+
+  // In that window the user picks a value and then clears it again, which is
+  // the only way to reach a cleared control the cascade did not empty itself.
+  const [combobox] = screen.getAllByRole('combobox');
+  await act(async () => {
+    await userEvent.click(combobox);
+  });
+  await act(async () => {
+    await userEvent.click(await screen.findByTitle('boy'));
+  });
+  await clearTheSelect();
+  setDataMaskMock.mockClear();
+
+  // The re-scoped options arrive and do offer the default.
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: null }}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      data={[{ gender: 'girl' }, { gender: 'other' }]}
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
+    />,
+  );
+  await act(async () => {});
+
+  expect(setDataMaskMock).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['girl'] }),
+    }),
+  );
+});
+
+test('re-initialization overrides a clear the user made before the round started', async () => {
+  // A clear from an earlier scope says nothing about this one, so the default
+  // still comes back.
+  const setDataMaskMock = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+
+  await clearTheSelect();
+  setDataMaskMock.mockClear();
+
+  // Only now does the parent change, and its options arrive offering the
+  // default.
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: null }}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      data={[{ gender: 'girl' }, { gender: 'other' }]}
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['girl'] }),
+      }),
+    );
+  });
+});
+
+test('re-initialization reports back so the filter bar can drop the latch', async () => {
+  const setDataMaskMock = jest.fn();
+  const onCascadeReinitComplete = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: undefined }}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      data={[{ gender: 'girl' }]}
+      cascadeReinitTrigger={1}
+      onCascadeReinitComplete={onCascadeReinitComplete}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(onCascadeReinitComplete).toHaveBeenCalledWith('test-filter');
+  });
+});
+
 test('cascade clear publishes an empty server search after a settled search', async () => {
   jest.useFakeTimers({ advanceTimers: true });
   const setDataMaskMock = jest.fn();
   const props = buildSelectFilterProps({
-    formData: { searchAllOptions: true, multiSelect: true },
+    // No configured default, so the cascade clear settles on an empty value
+    // instead of re-seeding one.
+    formData: {
+      searchAllOptions: true,
+      multiSelect: true,
+      defaultValue: null,
+    },
     filterState: { value: ['boy'] },
     setDataMask: setDataMaskMock,
   });
@@ -2174,7 +2494,7 @@ test('cascade clear publishes an empty server search after a settled search', as
       },
     },
   });
-  const combobox = screen.getAllByRole('combobox')[0];
+  const [combobox] = screen.getAllByRole('combobox');
   await userEvent.click(combobox);
   await userEvent.type(combobox, 'ab');
   act(() => {
@@ -2187,7 +2507,14 @@ test('cascade clear publishes an empty server search after a settled search', as
 
   // A parent filter change cascades a clear into this dependent filter: the
   // stale server-side search term must not keep scoping the refetched options.
-  rerender(<SelectFilterPlugin {...props} cascadeClearTrigger />);
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: undefined }}
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
+    />,
+  );
   await act(async () => {});
   act(() => {
     jest.advanceTimersByTime(1000);
@@ -2218,12 +2545,19 @@ test('cascade clear cancels a pending search-all debounce', async () => {
       },
     },
   });
-  const combobox = screen.getAllByRole('combobox')[0];
+  const [combobox] = screen.getAllByRole('combobox');
   await userEvent.click(combobox);
   // Typed but not yet settled: the server search is still pending.
   await userEvent.type(combobox, 'ab');
 
-  rerender(<SelectFilterPlugin {...props} cascadeClearTrigger />);
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: undefined }}
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
+    />,
+  );
   await act(async () => {});
   act(() => {
     jest.advanceTimersByTime(1000);
@@ -2656,7 +2990,7 @@ test('Clear All publishes an empty server search after a settled search', async 
     <SelectFilterPlugin {...props} />,
     likeReduxState,
   );
-  const combobox = screen.getAllByRole('combobox')[0];
+  const [combobox] = screen.getAllByRole('combobox');
   await userEvent.click(combobox);
   await userEvent.type(combobox, 'ab');
   act(() => {
@@ -2814,6 +3148,35 @@ const renderMultiValueSelect = (
     },
   });
 };
+
+test('an orientation-only remount still publishes the clauses of the saved value', () => {
+  const setDataMaskMock = jest.fn();
+  const renderWithOrientation = (orientation?: FilterBarOrientation) =>
+    render(
+      <SelectFilterPlugin
+        {...buildSelectFilterProps({
+          filterState: { value: ['boy'] },
+          filterBarOrientation: orientation,
+          setDataMask: setDataMaskMock,
+        })}
+      />,
+      { useRedux: true },
+    );
+
+  renderWithOrientation(FilterBarOrientation.Vertical).unmount();
+  setDataMaskMock.mockClear();
+
+  // The config modal mounts the plugin without an orientation, which reads
+  // as an orientation change for this filter id.
+  renderWithOrientation(undefined);
+
+  expect(setDataMaskMock).toHaveBeenCalledWith(
+    expect.objectContaining({
+      extraFormData: { filters: [{ col: 'gender', op: 'IN', val: ['boy'] }] },
+      filterState: expect.objectContaining({ value: ['boy'] }),
+    }),
+  );
+});
 
 test('horizontal filter bar collapses multiple selected values to an overflow indicator', () => {
   renderMultiValueSelect(FilterBarOrientation.Horizontal);
@@ -3075,4 +3438,115 @@ test('recovers and selects first value when data transitions from empty to popul
       filterState: expect.objectContaining({ value: ['boy'] }),
     }),
   );
+});
+
+test('a second parent change drops what the user typed since the first one', async () => {
+  // The latch counts rounds rather than flagging one, because a parent can
+  // change again while this filter is still resolving the last change. A flag
+  // already set would hand this effect nothing to act on, and the edit made in
+  // between would be re-applied under the parent's newest value.
+  jest.useFakeTimers({ advanceTimers: true });
+  const setDataMaskMock = jest.fn();
+  const likeProps = buildSelectFilterProps({
+    formData: {
+      operatorType: SelectFilterOperatorType.Contains,
+      defaultValue: null,
+    },
+    filterState: { value: ['Jen'] },
+    setDataMask: setDataMaskMock,
+  });
+  const reduxState = {
+    useRedux: true,
+    initialState: {
+      nativeFilters: { filters: { 'test-filter': { name: 'Test Filter' } } },
+      dataMask: {
+        'test-filter': {
+          extraFormData: {
+            filters: [{ col: 'gender', op: 'ILIKE', val: '%Jen%' }],
+          },
+          filterState: { value: ['Jen'] },
+        },
+      },
+    },
+  };
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...likeProps} />,
+    reduxState,
+  );
+  const staged = {
+    ...likeProps,
+    filterState: { value: null },
+  };
+
+  // The first parent change: the latch arrives and the box is emptied.
+  rerender(<SelectFilterPlugin {...staged} cascadeReinitPending={1} />);
+  const input = screen.getByPlaceholderText('Type to search (contains)...');
+  await waitFor(() => {
+    expect(input).toHaveValue('');
+  });
+
+  // The user types while the re-scoped options are still loading.
+  fireEvent.change(input, { target: { value: 'Mar' } });
+  expect(input).toHaveValue('Mar');
+  setDataMaskMock.mockClear();
+
+  // The parent changes again before this filter resolved the first round.
+  rerender(<SelectFilterPlugin {...staged} cascadeReinitPending={2} />);
+  await waitFor(() => {
+    expect(input).toHaveValue('');
+  });
+
+  // The debounce from the discarded edit must not fire now.
+  act(() => {
+    jest.advanceTimersByTime(1000);
+  });
+  expect(setDataMaskMock).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['Mar'] }),
+    }),
+  );
+});
+
+test('a re-initialization drops a search restored with the dashboard, not just one typed since', async () => {
+  // The search lives in the filter's data mask, which outlives any mount of
+  // this plugin. After a reload nothing here watched it being typed, so a
+  // cascade that keyed on that would leave it scoping the options with
+  // nothing on screen to show for it.
+  const setDataMaskMock = jest.fn();
+  const props = buildSelectFilterProps({
+    formData: { searchAllOptions: true, multiSelect: true },
+    filterState: { value: ['New York'] },
+    setDataMask: setDataMaskMock,
+  });
+
+  render(
+    <SelectFilterPlugin
+      {...props}
+      appliedOwnState={{ search: 'york' }}
+      filterState={{ value: null }}
+      cascadeReinitPending={1}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        nativeFilters: { filters: { 'test-filter': { name: 'Test Filter' } } },
+        dataMask: {
+          'test-filter': {
+            extraFormData: {},
+            filterState: { value: null },
+            ownState: { search: 'york' },
+          },
+        },
+      },
+    },
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownState: expect.objectContaining({ search: '' }),
+      }),
+    );
+  });
 });

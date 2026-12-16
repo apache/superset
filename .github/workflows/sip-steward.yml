@@ -34,7 +34,7 @@ jobs:
   sip-steward:
     name: SIP steward
     if: github.repository == 'apache/superset'
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-slim
     timeout-minutes: 30
     permissions:
       contents: read # check out the script
