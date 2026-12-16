@@ -812,15 +812,17 @@ def test_reenable_with_an_empty_dashboard_layout(
 
 
 @pytest.mark.parametrize("position_json", ["[]", '"a string"', "3"])
-def test_reenable_reports_a_non_object_layout_instead_of_raising(
+def test_reenable_checks_filters_on_a_non_object_layout(
     mocker: MockerFixture,
     position_json: str,
 ) -> None:
-    """A layout of the wrong shape is refused, not crashed on.
+    """A layout of the wrong shape is neither crashed on nor grounds for refusal.
 
     Reading tab ids off a list or a scalar used to raise straight out of this
-    path, which the toggle turned into a 500. It is reported as a validation
-    error instead.
+    path, which the toggle turned into a 500. The layout cannot settle which
+    tabs exist, and the toggle submits no new layout to correct, so the tab
+    ids are left unchecked rather than stranding the report. The stored
+    filters are still validated, so this stale one is still caught.
     """
     model = _stale_extra_model(mocker, active=False)
     model.dashboard.position_json = position_json
@@ -830,24 +832,27 @@ def test_reenable_reports_a_non_object_layout_instead_of_raising(
 
     with pytest.raises(ReportScheduleInvalidError) as exc_info:
         cmd.validate()
-    assert "position_json" in _get_validation_messages(exc_info)["extra"]
+    assert "NATIVE_FILTER-deleted" in _get_validation_messages(exc_info)["extra"]
 
 
 @pytest.mark.parametrize("json_metadata", ["[]", '"a string"'])
-def test_reenable_reports_non_object_metadata_instead_of_raising(
+def test_reenable_accepted_on_non_object_metadata(
     mocker: MockerFixture,
     json_metadata: str,
 ) -> None:
-    """Dashboard metadata of the wrong shape is refused, not crashed on."""
+    """Metadata of the wrong shape says nothing about which filters exist.
+
+    Delivery reads it the same way and keeps sending, and the toggle submits
+    no new metadata to correct, so refusing here would switch the report off
+    for good. A submitted ``extra`` is still refused over the same metadata.
+    """
     model = _stale_extra_model(mocker, active=False)
     model.dashboard.json_metadata = json_metadata
     _setup_mocks(mocker, model)
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
 
-    with pytest.raises(ReportScheduleInvalidError) as exc_info:
-        cmd.validate()
-    assert "dashboard metadata" in _get_validation_messages(exc_info)["extra"]
+    cmd.validate()
 
 
 def test_reenable_with_null_metadata_reports_the_missing_filter(
@@ -987,3 +992,25 @@ def test_submitted_extra_still_wins_over_the_stored_one(
     )
 
     cmd.validate()  # should not raise
+
+
+def test_reenable_of_a_filter_only_report_on_a_list_layout(
+    mocker: MockerFixture,
+) -> None:
+    """A layout of the wrong shape must not strand a report that only pins filters.
+
+    Delivery reads such a layout as "cannot tell" and keeps sending, so a
+    report on a dashboard whose ``position_json`` is ``[]`` goes on delivering
+    for as long as it is on. Refusing the toggle over the same layout would
+    let it be switched off and never switched back on.
+    """
+    model = _stale_extra_model(mocker, active=False)
+    model.dashboard.position_json = "[]"
+    model.extra["dashboard"]["nativeFilters"][0]["nativeFilterId"] = (
+        "NATIVE_FILTER-live"
+    )
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    cmd.validate()

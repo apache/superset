@@ -81,23 +81,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _load_json_object(raw: str | None) -> dict[str, Any] | None:
-    """
-    Parse a dashboard JSON column that should hold an object.
-
-    :param raw: The stored JSON text (``position_json`` or ``json_metadata``)
-    :returns: The parsed object (``{}`` when empty or ``null``), or ``None``
-        when the text is not valid JSON or holds a non-object such as a list
-    """
-    try:
-        data = json.loads(raw or "{}")
-    except json.JSONDecodeError:
-        return None
-    if data is None:
-        return {}
-    return data if isinstance(data, dict) else None
-
-
 def resolve_save_time_executor(
     *,
     run_as_type: str | None,
@@ -435,8 +418,10 @@ class BaseReportScheduleCommand(BaseCommand):
         # re-enabled and then delivers the unfiltered dashboard. Scoped to the
         # off→on transition so an unrelated edit can still save, leaving the user
         # able to repair a report that refers to something deleted.
+        revalidating_stored = False
         if extra is None and model is not None and self._is_reactivating(model):
             extra = self._stored_extra_to_revalidate(model)
+            revalidating_stored = True
 
         if extra is None or dashboard is None:
             return
@@ -454,13 +439,24 @@ class BaseReportScheduleCommand(BaseCommand):
             )
             return
 
-        position_data = _load_json_object(dashboard.position_json)
+        position_data = json.loads_object(dashboard.position_json)
         if position_data is None:
-            exceptions.append(
-                ValidationError(
-                    _("The dashboard layout (position_json) is not a JSON object"),
-                    "extra",
+            if not revalidating_stored:
+                exceptions.append(
+                    ValidationError(
+                        _("The dashboard layout (position_json) is not a JSON object"),
+                        "extra",
+                    )
                 )
+                return
+            # The toggle submits no new ``extra``, so a layout of the wrong
+            # shape is not something the user can correct from it, and delivery
+            # reads such a layout as "cannot tell" and keeps sending. Refusing
+            # would let a report be switched off and never switched back on, so
+            # the tab ids this layout cannot settle are left unchecked while
+            # the stored filters below are still validated.
+            self._validate_native_filters(
+                dashboard, dashboard_state, exceptions, revalidating_stored
             )
             return
         active_tabs = dashboard_state.get("activeTabs") or []
@@ -487,13 +483,16 @@ class BaseReportScheduleCommand(BaseCommand):
                 )
             )
 
-        self._validate_native_filters(dashboard, dashboard_state, exceptions)
+        self._validate_native_filters(
+            dashboard, dashboard_state, exceptions, revalidating_stored
+        )
 
     def _validate_native_filters(  # noqa: C901
         self,
         dashboard: Any,
         dashboard_state: Any,
         exceptions: list[ValidationError],
+        revalidating_stored: bool = False,
     ) -> None:
         native_filters = dashboard_state.get("nativeFilters")
         if not native_filters:
@@ -561,22 +560,26 @@ class BaseReportScheduleCommand(BaseCommand):
                 )
                 continue
             if valid_filter_ids is None:
-                json_metadata = _load_json_object(dashboard.json_metadata)
+                json_metadata = json.loads_object(dashboard.json_metadata)
                 filter_config = (
                     json_metadata.get("native_filter_configuration") or []
                     if json_metadata is not None
                     else None
                 )
                 if not isinstance(filter_config, list):
-                    exceptions.append(
-                        ValidationError(
-                            _(
-                                "extra.nativeFilters could not be validated: "
-                                "dashboard metadata is not a valid JSON object"
-                            ),
-                            "extra",
+                    # Unreadable metadata says nothing about which filters
+                    # exist, so on the re-enable path it cannot be grounds for
+                    # stranding the report -- see the layout check above.
+                    if not revalidating_stored:
+                        exceptions.append(
+                            ValidationError(
+                                _(
+                                    "extra.nativeFilters could not be validated: "
+                                    "dashboard metadata is not a valid JSON object"
+                                ),
+                                "extra",
+                            )
                         )
-                    )
                     break
                 valid_filter_ids = {
                     f["id"]

@@ -290,27 +290,35 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
         # builds the dashboard URL, so it must stay raw rison here.
         return rison.dumps(params), warnings
 
-    def _live_native_filter_ids(self) -> set[Any] | None:
+    def _live_native_filter_ids(self) -> set[str] | None:
         """
         Ids of the native filters configured on the live dashboard.
 
         ``None`` means the dashboard's filter configuration could not be read
         (no dashboard, malformed metadata), which callers treat as "cannot
-        tell" rather than "nothing exists".
+        tell" rather than "nothing exists". Absent and ``null`` metadata read
+        as an empty configuration instead, matching how save-time validation
+        reads the same column: such a dashboard has no filters, so a stored
+        filter id genuinely does not exist on it.
+
+        Only string ids are collected. A configuration entry whose ``id`` is a
+        list or dict can never equal a stored id, and gathering it into a set
+        would raise ``TypeError`` before any comparison happened.
         """
         dashboard = getattr(self, "dashboard", None)
         if dashboard is None:
             return None
-        try:
-            metadata = json.loads(dashboard.json_metadata or "{}")
-        except (TypeError, ValueError):
-            return None
-        if not isinstance(metadata, dict):
+        metadata = json.loads_object(dashboard.json_metadata)
+        if metadata is None:
             return None
         configuration = metadata.get("native_filter_configuration") or []
         if not isinstance(configuration, list):
             return None
-        return {f.get("id") for f in configuration if isinstance(f, dict)}
+        return {
+            f["id"]
+            for f in configuration
+            if isinstance(f, dict) and isinstance(f.get("id"), str)
+        }
 
     def _live_tab_ids(self) -> set[str] | None:
         """
@@ -322,11 +330,8 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
         dashboard = getattr(self, "dashboard", None)
         if dashboard is None:
             return None
-        try:
-            position = json.loads(dashboard.position_json or "{}")
-        except (TypeError, ValueError):
-            return None
-        if not isinstance(position, dict):
+        position = json.loads_object(dashboard.position_json)
+        if position is None:
             return None
         return set(position.keys())
 

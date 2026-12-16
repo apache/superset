@@ -910,13 +910,30 @@ def test_get_native_filters_params_does_not_warn_about_a_live_filter():
 
 
 def test_get_native_filters_params_tolerates_unreadable_dashboard_metadata():
-    for metadata in ("{not json", "[]", "null", {"native_filter_configuration": 3}):
+    """Metadata of the wrong shape says nothing about which filters exist.
+
+    ``null`` is excluded deliberately: it reads as an empty configuration
+    rather than an unreadable one, so it is covered by
+    :func:`test_get_native_filters_params_warns_on_null_metadata` instead.
+    """
+    for metadata in ("{not json", "[]", {"native_filter_configuration": 3}):
         report_schedule = _stale_filter_report(metadata)
 
         result, warnings = report_schedule.get_native_filters_params()
 
         assert "NATIVE_FILTER-2" in result
         assert warnings == []
+
+
+def test_get_native_filters_params_warns_on_null_metadata():
+    """A dashboard with ``null`` metadata has no filters, so the stored one is gone."""
+    report_schedule = _stale_filter_report("null")
+
+    result, warnings = report_schedule.get_native_filters_params()
+
+    assert "NATIVE_FILTER-2" in result
+    assert len(warnings) == 1
+    assert "NATIVE_FILTER-2" in warnings[0]
 
 
 def _reference_report(
@@ -1084,8 +1101,13 @@ def test_missing_dashboard_references_passes_live_tabs() -> None:
 
 
 def test_missing_dashboard_references_tolerates_unreadable_dashboard_state() -> None:
-    """An unreadable dashboard yields no references rather than failing a run."""
-    for metadata in ("{not json", "[]", "null", {"native_filter_configuration": 3}):
+    """An unreadable dashboard yields no references rather than failing a run.
+
+    ``null`` is excluded from both loops deliberately: it reads as an absent
+    object rather than an unreadable one, and is covered by the two
+    ``..._reads_null_...`` tests below.
+    """
+    for metadata in ("{not json", "[]", {"native_filter_configuration": 3}):
         report_schedule = _reference_report(
             dashboard_metadata=metadata,
             native_filter_ids=["NATIVE_FILTER-2"],
@@ -1093,7 +1115,7 @@ def test_missing_dashboard_references_tolerates_unreadable_dashboard_state() -> 
 
         assert report_schedule.missing_dashboard_references() == []
 
-    for position in ("{not json", "[]", "null"):
+    for position in ("{not json", "[]"):
         report_schedule = _reference_report(
             position_json=position,
             anchor="TAB-deleted",
@@ -1117,3 +1139,49 @@ def test_missing_dashboard_references_without_a_dashboard() -> None:
     report_schedule.extra = {"dashboard": {"anchor": "TAB-deleted"}}
 
     assert report_schedule.missing_dashboard_references() == []
+
+
+def test_missing_dashboard_references_reads_null_metadata_as_no_filters() -> None:
+    """``null`` metadata has no filters, so a stored filter id is missing."""
+    report_schedule = _reference_report(
+        dashboard_metadata="null",
+        native_filter_ids=["NATIVE_FILTER-gone"],
+    )
+
+    assert report_schedule.missing_dashboard_references() == [
+        "native filter NATIVE_FILTER-gone"
+    ]
+
+
+def test_missing_dashboard_references_reads_null_layout_as_no_tabs() -> None:
+    """``null`` layout has no tabs, so a stored anchor id is missing."""
+    report_schedule = _reference_report(
+        position_json="null",
+        anchor="TAB-deleted",
+    )
+
+    assert report_schedule.missing_dashboard_references() == [
+        "dashboard tab TAB-deleted"
+    ]
+
+
+def test_missing_dashboard_references_survives_an_unhashable_filter_id() -> None:
+    """A filter whose ``id`` is a list or dict cannot match a stored id.
+
+    Collecting such a value into a set raises ``TypeError`` before any
+    comparison happens, which would fail the run outright.
+    """
+    report_schedule = _reference_report(
+        dashboard_metadata={
+            "native_filter_configuration": [
+                {"id": ["NATIVE_FILTER-gone"]},
+                {"id": {"a": 1}},
+                {"id": "NATIVE_FILTER-live"},
+            ]
+        },
+        native_filter_ids=["NATIVE_FILTER-gone", "NATIVE_FILTER-live"],
+    )
+
+    assert report_schedule.missing_dashboard_references() == [
+        "native filter NATIVE_FILTER-gone"
+    ]

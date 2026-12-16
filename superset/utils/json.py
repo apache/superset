@@ -260,6 +260,30 @@ def loads(
     )
 
 
+def loads_object(raw: Union[str, None]) -> Union[dict[str, Any], None]:
+    """
+    Parse JSON text that should hold an object.
+
+    Empty text and a literal ``null`` both read as an absent object rather
+    than an unreadable one, so a caller validating what a stored object
+    references treats them as "nothing is configured" instead of "cannot tell".
+
+    :param raw: The stored JSON text (e.g. ``position_json``/``json_metadata``)
+    :returns: The parsed object (``{}`` when empty or ``null``), or ``None``
+        when the value is not readable as JSON or holds a non-object such as
+        a list
+    """
+    try:
+        data = loads(raw or "{}")
+    except (JSONDecodeError, TypeError):
+        # A column holding something other than text is unreadable in the same
+        # sense as malformed JSON, so it reads as "cannot tell", not as empty.
+        return None
+    if data is None:
+        return {}
+    return data if isinstance(data, dict) else None
+
+
 def redact_sensitive(
     payload: dict[str, Any],
     sensitive_fields: set[str],
