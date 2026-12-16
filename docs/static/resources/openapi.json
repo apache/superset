@@ -1677,6 +1677,14 @@
             "nullable": true,
             "type": "array"
           },
+          "dimension_grains": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "description": "Explicit semantic dimension grains; null selects native.",
+            "type": "object"
+          },
           "having": {
             "description": "HAVING clause to be added to aggregate queries using AND operator.",
             "type": "string"
@@ -1732,8 +1740,9 @@
             "example": "country"
           },
           "grain": {
-            "description": "Optional time grain for temporal filters",
+            "description": "Optional time grain for temporal filters. Omit it to use the dimension's default; null compares the native value.",
             "example": "PT1M",
+            "nullable": true,
             "type": "string"
           },
           "isExtra": {
@@ -3527,6 +3536,8 @@
           },
           "datasource_uuid": {
             "format": "uuid",
+            "nullable": true,
+            "readOnly": true,
             "type": "string"
           },
           "description": {
@@ -12977,6 +12988,9 @@
             "nullable": true,
             "type": "integer"
           },
+          "configuration": {
+            "type": "object"
+          },
           "description": {
             "nullable": true,
             "type": "string"
@@ -18336,6 +18350,31 @@
           }
         ],
         "summary": "Commit a canvas draft",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
+    "/api/v1/canvas/draft/notes": {
+      "get": {
+        "description": "For each widget the draft named by the `X-Canvas-Draft` header would save, the plain-text notes its widget type gives the editor before saving, such as what it asks of viewers. Read-only; they never block a commit.",
+        "responses": {
+          "200": {
+            "description": "The widgets that give notes, with their notes"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get a canvas draft's save notes",
         "tags": [
           "Canvases"
         ]
@@ -29729,6 +29768,14 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "dimension_grains": {
+                    "additionalProperties": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "description": "Selected dimension names mapped to ISO durations; null explicitly requests native values.",
+                    "type": "object"
+                  },
                   "selected_dimensions": {
                     "items": {
                       "type": "string"
@@ -29767,6 +29814,13 @@
                             "type": "string"
                           },
                           "type": "array"
+                        },
+                        "dimension_support": {
+                          "additionalProperties": {
+                            "type": "object"
+                          },
+                          "description": "Per-dimension supported grains and omission defaults.",
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -29789,6 +29843,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "description": "Saved semantic configuration needs field re-selection; includes error_type and recovery identifiers."
           }
         },
         "security": [
@@ -38330,6 +38387,43 @@
       "get": {
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "items": {
+                        "properties": {
+                          "description": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "logo_url": {
+                            "description": "Path of the provider's logo on this server, relative to the application root (clients prefix it as they do other API paths), or null when the provider declares none.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "short_name": {
+                            "description": "Short display name the provider declares, for compact UI such as a provider picker.",
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
             "description": "A list of semantic layer types"
           },
           "401": {

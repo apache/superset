@@ -1102,7 +1102,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         db.session.commit()
 
     def test_update_chart_refuses_externally_managed(self) -> None:
-        """sc-120011: PUT on an externally managed chart is refused with 403.
+        """PUT on an externally managed chart is refused with 403.
 
         Refused server-side even for an admin who could otherwise edit it:
         the update would be overwritten on the next external sync, and the
@@ -1900,7 +1900,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         """
         Chart API: Test get charts with a negative page returns 400, not 500
 
-        Regression test for SUPERSET-PYTHON-1CKR: a negative ``page`` in the
+        Regression test: a negative ``page`` in the
         rison query arg used to flow straight into the SQL ``OFFSET`` clause
         (``page * page_size``), which Postgres rejects with
         ``InvalidRowCountInResultOffsetClause``, surfacing as an unhandled

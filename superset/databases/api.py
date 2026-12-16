@@ -39,7 +39,12 @@ from flask_appbuilder.api.schemas import get_list_schema
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
 from shillelagh.exceptions import Error as ShillelaghError
-from sqlalchemy.exc import DBAPIError, NoSuchTableError, SQLAlchemyError
+from sqlalchemy.exc import (
+    DBAPIError,
+    NoSuchTableError,
+    OperationalError,
+    SQLAlchemyError,
+)
 
 from superset import event_logger
 from superset.commands.database.create import CreateDatabaseCommand
@@ -84,6 +89,7 @@ from superset.commands.database.uploaders.csv_reader import CSVReader
 from superset.commands.database.uploaders.excel_reader import ExcelReader
 from superset.commands.database.validate import ValidateDatabaseParametersCommand
 from superset.commands.database.validate_sql import ValidateSQLCommand
+from superset.commands.exceptions import CommandException
 from superset.commands.importers.exceptions import (
     IncorrectFormatError,
     NoValidFilesFoundError,
@@ -132,7 +138,7 @@ from superset.databases.schemas import (
     ValidateSQLRequest,
     ValidateSQLResponse,
 )
-from superset.databases.utils import get_table_metadata
+from superset.databases.utils import get_table_metadata, is_connection_failure
 from superset.db_engine_specs import get_available_engine_specs
 from superset.db_engine_specs.databricks import DatabricksNativeEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -158,6 +164,7 @@ from superset.utils.core import (
     write_zip_entry,
 )
 from superset.utils.decorators import transaction
+from superset.utils.error_sanitization import sanitize_error_message
 from superset.utils.oauth2 import decode_oauth2_state
 from superset.utils.ssh_tunnel import mask_password_info
 from superset.views.base_api import (
@@ -168,7 +175,11 @@ from superset.views.base_api import (
     requires_json,
     statsd_metrics,
 )
-from superset.views.error_handling import handle_api_exception, json_error_response
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_api_exception,
+    json_error_response,
+)
 from superset.views.filters import BaseFilterRelatedUsers, FilterRelatedUsers
 
 logger = logging.getLogger(__name__)
@@ -1115,7 +1126,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             table_info = get_table_metadata(database, Table(table_name, schema_name))
         except (SQLAlchemyError, ShillelaghError) as ex:
             self.incr_stats("error", self.table_metadata_deprecated.__name__)
-            return self.response_422(error_msg_from_exception(ex))
+            return self.response_422(
+                sanitize_error_message(error_msg_from_exception(ex), 422)
+            )
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
 
@@ -1282,6 +1295,23 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 database, table, partition
             )
         except (SQLAlchemyError, ShillelaghError) as ex:
+            # ``OperationalError`` also wraps query-level failures, so only a
+            # genuine connection failure gets the curated message; anything
+            # else falls through to the reflection-failure response below.
+            if isinstance(ex, OperationalError) and is_connection_failure(ex):
+                logger.warning(
+                    "Unable to fetch table metadata due to a database "
+                    "connection error: %s",
+                    ex,
+                    exc_info=True,
+                )
+                return self.response(
+                    422,
+                    message=(
+                        "Unable to connect to the database. "
+                        "Please check your database connection."
+                    ),
+                )
             # Reflection (get_pk_constraint/get_foreign_keys/get_indexes/
             # get_table_comment) issues catalog queries tailored to the
             # declared dialect. A customer database that only partially
@@ -1301,7 +1331,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 table_name,
                 exc_info=True,
             )
-            return self.response_422(error_msg_from_exception(ex))
+            return self.response_422(
+                sanitize_error_message(error_msg_from_exception(ex), 422)
+            )
 
         return self.response(200, **payload)
 
@@ -1395,7 +1427,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 ex,
             )
             self.incr_stats("error", self.table_extra_metadata.__name__)
-            return self.response_422(error_msg_from_exception(ex))
+            return self.response_422(
+                sanitize_error_message(error_msg_from_exception(ex), 422)
+            )
 
         return self.response(200, **payload)
 
@@ -1922,7 +1956,12 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
-        command.run()
+        try:
+            command.run()
+        except CommandException as ex:
+            # Return the same well-formed error body as the global
+            # CommandException handler for expected, client-caused failures.
+            return command_exception_response(ex)
         return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/upload_metadata/", methods=("POST",))

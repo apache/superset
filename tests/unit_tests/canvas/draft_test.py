@@ -1032,3 +1032,69 @@ def test_a_request_carries_a_bounded_number_of_operations() -> None:
         DraftOperationsRequest.model_validate(
             {"revision": 0, "ops": [op] * (MAX_OPS_PER_REQUEST + 1)}
         )
+
+
+def test_save_notes_come_from_the_types_of_the_widgets_a_draft_saves(
+    widget_types: FakeResolver,
+) -> None:
+    from superset_core.canvas import StoredWidget
+    from superset_core.widgets import Widget
+
+    from superset.commands.canvas import draft as drafts
+    from superset.widgets.registry import registry
+    from tests.unit_tests.canvas.fixtures import _widget, ChartProps
+
+    def notes(cls: type[Widget], props: dict[str, Any], *, widget_id: str) -> list[str]:
+        if props["metric"] == "broken":
+            raise RuntimeError("boom")
+        if props["metric"] == "silent":
+            return None  # type: ignore[return-value]
+        return [
+            f"  Loads {props['metric']} in {widget_id}  ",
+            "",
+            "x" * 500,
+            *["more"] * 10,
+        ]
+
+    registry["noted"] = _widget(
+        "noted", controls=ChartProps, save_notes=classmethod(notes)
+    )
+    definition = empty_definition()
+    definition["nodes"] = {
+        name: {"widgetId": f"{name}-1"}
+        for name in ("app", "plain", "broken", "silent", "gone")
+    }
+    draft = drafts.CanvasDraft(
+        token="t",  # noqa: S106
+        owner_id=1,
+        canvas=MagicMock(id=7),
+        base_revision=1,
+        revision=1,
+        definition=definition,
+        widgets={
+            "app-1": StoredWidget("noted", 1, "App", {"metric": "cdn.example.org"}),
+            "plain-1": StoredWidget("chart", 1, "Plain", {"metric": "avg"}),
+            "broken-1": StoredWidget("noted", 1, "Broken", {"metric": "broken"}),
+            # A type that answers with something other than a list loses only
+            # its own notes.
+            "silent-1": StoredWidget("noted", 1, "Silent", {"metric": "silent"}),
+            "gone-1": StoredWidget("missing", 1, "Gone", {}),
+            # New and not placed any more, so the commit won't save it.
+            "dropped-1": StoredWidget("noted", 1, "Dropped", {"metric": "a"}),
+            # Saved before and edited here, then removed from this canvas:
+            # the commit still saves it for the canvases that place it.
+            "elsewhere-1": StoredWidget(
+                "noted", 1, "Elsewhere", {"metric": "b.example.org"}, revision=3
+            ),
+        },
+    )
+
+    [entry, elsewhere] = drafts.save_notes(draft)
+
+    assert entry["widgetId"] == "app-1"
+    assert entry["name"] == "App"
+    assert entry["notes"][0] == "Loads cdn.example.org in app-1"
+    assert len(entry["notes"][1]) == drafts.MAX_SAVE_NOTE_LENGTH
+    assert len(entry["notes"]) == drafts.MAX_SAVE_NOTES
+    assert elsewhere["widgetId"] == "elsewhere-1"
+    assert elsewhere["notes"][0] == "Loads b.example.org in elsewhere-1"
