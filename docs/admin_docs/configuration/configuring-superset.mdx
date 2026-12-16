@@ -575,7 +575,7 @@ well in your environment. Here’s an async setup known to work well in producti
       --timeout 120 \
       -b  0.0.0.0:6666 \
       --limit-request-line 0 \
-      --limit-request-field_size 0 \
+      --limit-request-field_size 65536 \
       --statsd-host localhost:8125 \
       "superset.app:create_app()"
 ```
