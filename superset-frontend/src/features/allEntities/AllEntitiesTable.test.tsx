@@ -249,3 +249,23 @@ test('shows an empty Viewers cell for an object without viewers', () => {
     screen.getByText(mockObjectsWithTags.dashboard[0].name),
   ).toBeInTheDocument();
 });
+
+test('does not label a saved query as visible to all users', () => {
+  window.featureFlags = { ENABLE_VIEWERS: true };
+  render(
+    <AllEntitiesTable
+      search=""
+      setShowTagModal={mockSetShowTagModal}
+      objects={{
+        dashboard: [],
+        chart: [],
+        query: [{ ...mockObjectsWithTags.query[0], viewers: [] }],
+      }}
+      canEditTag
+    />,
+    { useRouter: true },
+  );
+
+  expect(screen.getByText('User Engagement')).toBeInTheDocument();
+  expect(screen.queryByText('All users')).not.toBeInTheDocument();
+});

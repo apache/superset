@@ -524,9 +524,11 @@ function DashboardList(props: DashboardListProps) {
             {
               Cell: ({
                 row: {
-                  original: { viewers = [] },
+                  original: { viewers = [], published },
                 },
-              }: any) => <ViewersCell viewers={viewers} />,
+              }: any) => (
+                <ViewersCell viewers={viewers} published={published} />
+              ),
               Header: t('Viewers'),
               accessor: 'viewers',
               disableSortBy: true,

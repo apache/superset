@@ -39,3 +39,8 @@ test('renders the subject pile instead of the label when viewers exist', () => {
   expect(screen.getByText('AS')).toBeInTheDocument();
   expect(screen.queryByText('All users')).not.toBeInTheDocument();
 });
+
+test('shows nothing for an unpublished row without viewers', () => {
+  render(<ViewersCell viewers={[]} published={false} />);
+  expect(screen.queryByText('All users')).not.toBeInTheDocument();
+});

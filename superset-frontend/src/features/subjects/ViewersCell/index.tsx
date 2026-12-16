@@ -21,8 +21,17 @@ import { Label, Tooltip } from '@superset-ui/core/components';
 import type Subject from 'src/types/Subject';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
 
-export function ViewersCell({ viewers = [] }: { viewers?: Subject[] }) {
+export function ViewersCell({
+  viewers = [],
+  published = true,
+}: {
+  viewers?: Subject[];
+  published?: boolean;
+}) {
   if (viewers.length > 0) return <SubjectPile subjects={viewers} />;
+  // Only published dashboards fall back to everyone with datasource access;
+  // a draft without viewers stays limited to its editors.
+  if (!published) return null;
   return (
     <Tooltip
       title={t(

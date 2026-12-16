@@ -143,11 +143,18 @@ export default function AllEntitiesTable({
                 {
                   Cell: ({
                     row: {
-                      original: { viewers = [] },
+                      original: { viewers = [], type },
                     },
                   }: {
-                    row: { original: { viewers?: Subject[] } };
-                  }) => <ViewersCell viewers={viewers} />,
+                    row: { original: { viewers?: Subject[]; type: string } };
+                  }) =>
+                    // The tag API always sends no viewers for saved queries,
+                    // so "All users" would be wrong for them.
+                    type === 'query' ? (
+                      <SubjectPile subjects={viewers} />
+                    ) : (
+                      <ViewersCell viewers={viewers} />
+                    ),
                   Header: t('Viewers'),
                   accessor: 'viewers',
                   disableSortBy: true,
