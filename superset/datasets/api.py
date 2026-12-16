@@ -1347,13 +1347,14 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 message="Datetime formats detected successfully",
                 formats=formats,
             )
-        except Exception as ex:
+        except Exception:  # pylint: disable=broad-except
             logger.exception(
-                "Error detecting datetime formats for dataset %s: %s",
+                "Error detecting datetime formats for dataset %s",
                 pk,
-                str(ex),
             )
-            return self.response_500(message=str(ex))
+            return self.response_500(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/<id_or_uuid>/related_objects", methods=("GET",))
     @protect()
