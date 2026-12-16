@@ -6116,9 +6116,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     columns_by_name,
                 )
 
-                if value is None or (isinstance(value, float) and math.isnan(value)):
-                    # A NULL group in the prequery result: ``= NULL`` (or
-                    # ``= NaN``) never matches, so compare with IS NULL.
+                if pd.isna(value):
+                    # A NULL group in the prequery result (None, NaN, NaT
+                    # or pd.NA depending on the column type): ``= NULL``
+                    # never matches, so compare with IS NULL.
                     group.append(groupby_exprs[dimension].is_(None))
                 else:
                     group.append(groupby_exprs[dimension] == value)
@@ -9073,15 +9074,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     # Null-safe equality: a NULL group can rank in the top
                     # series, and plain ``=`` never matches NULL, which
                     # dropped that series (or folded it into "Others").
-                    on_clause.append(
-                        or_(
-                            gby_obj == sa.column(col_name),
-                            and_(
-                                gby_obj.is_(None),
-                                sa.column(col_name).is_(None),
-                            ),
-                        )
-                    )
+                    # is_not_distinct_from renders each dialect's native
+                    # form, keeping the ON clause a plain equality for
+                    # engines that require one in an outer join.
+                    on_clause.append(gby_obj.is_not_distinct_from(sa.column(col_name)))
 
                 # Use LEFT JOIN when grouping others, INNER JOIN otherwise
                 if group_others_when_limit_reached:
@@ -9098,8 +9094,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         # A row matched a top series iff the ranking
                         # subquery's marker column survived the LEFT JOIN.
                         # Checking the series column itself cannot tell a
-                        # matched NULL group from an unmatched row.
-                        return subq_alias.c[SERIES_LIMIT_MATCH_COLUMN].is_not(None)
+                        # matched NULL group from an unmatched row, and
+                        # ``IS NOT NULL`` is not a safe marker test either:
+                        # engines that fill unmatched join columns with
+                        # type defaults instead of NULL (ClickHouse with
+                        # join_use_nulls=0) would keep every series.
+                        return subq_alias.c[SERIES_LIMIT_MATCH_COLUMN] == 1
 
                     qry, select_exprs, groupby_all_columns, orderby_exprs = (
                         _reconstruct_others_query(_create_join_condition)

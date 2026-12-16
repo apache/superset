@@ -3976,7 +3976,9 @@ def test_calculated_column_series_limit_join_on_is_parenthesized(
     )
     sql = _compile(database, sqla_query)
 
-    assert f"({CALC_EXPR}) = is_ca_or_ny__" in sql, (
+    # The join uses null-safe equality (IS NOT DISTINCT FROM, rendered as
+    # IS on SQLite); the calculated expression must stay parenthesized.
+    assert f"({CALC_EXPR}) IS is_ca_or_ny__" in sql, (
         f"Series-limit JOIN ON should compare the parenthesized expression. SQL: {sql}"
     )
     # The bare (mis-parsing) form must be absent.
@@ -4143,6 +4145,38 @@ def test_top_groups_predicate_matches_null_group(database: Database) -> None:
             )
         assert "category IS NULL" in sql, sql
         assert "category = 'A'" in sql, sql
+
+
+def test_top_groups_predicate_matches_null_temporal_group(
+    database: Database,
+) -> None:
+    """
+    A NULL in a temporal column comes back from the prequery as ``pd.NaT``,
+    which is neither None nor a float NaN. It must still become ``IS NULL``
+    in the top groups predicate rather than a ``= ?`` comparison that never
+    matches.
+    """
+    import pandas as pd
+
+    from superset.connectors.sqla.models import TableColumn
+
+    table = _series_limit_null_table(database)
+    category_col = next(
+        column for column in table.columns if column.column_name == "category"
+    )
+    assert isinstance(category_col, TableColumn)
+    gby_obj = table.convert_tbl_column_to_sqla_col(tbl_column=category_col)
+
+    df = pd.DataFrame({"category": pd.to_datetime([None, "2024-01-01"])})
+    predicate = table._get_top_groups(
+        df,
+        ["category"],
+        {"category": gby_obj},
+        {"category": category_col},
+    )
+    with database.get_sqla_engine() as engine:
+        sql = str(predicate.compile(dialect=engine.dialect))
+    assert "category IS NULL" in sql, sql
 
 
 def test_calculated_column_top_groups_predicate_is_parenthesized(
