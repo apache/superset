@@ -421,7 +421,7 @@ const GridItem = styled.div<{
         scale: ${LIFT_SCALE};
         will-change: transform;
         z-index: 2;
-        opacity: 0.9;
+        opacity: 0.85;
         cursor: grabbing;
         /*
          * A widget draws no background of its own, so at less than full
