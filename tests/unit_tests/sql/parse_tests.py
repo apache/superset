@@ -6621,7 +6621,7 @@ def test_splice_format_without_comments() -> None:
     assert applied
     assert statement.format() == (
         "SELECT * FROM secret -- a comment\n"
-        "WHERE secret.tenant_id = 42 AND (x = 1) /* block */"
+        "WHERE secret.tenant_id = 42 AND (x = 1) /* block */\n"
     )
     assert statement.format(comments=False) == (
         "SELECT * FROM secret WHERE secret.tenant_id = 42 AND (x = 1)"
@@ -6666,15 +6666,15 @@ def test_splice_format_follows_later_tree_changes() -> None:
     [
         (
             "SELECT * FROM secret -- note",
-            "SELECT * FROM secret WHERE secret.tenant_id = 42 -- note",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 -- note\n",
         ),
         (
             "SELECT * FROM secret /* note */",
-            "SELECT * FROM secret WHERE secret.tenant_id = 42 /* note */",
+            "SELECT * FROM secret WHERE secret.tenant_id = 42 /* note */\n",
         ),
         (
             "SELECT * FROM a JOIN secret -- note",
-            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 -- note",
+            "SELECT * FROM a JOIN secret ON secret.tenant_id = 42 -- note\n",
         ),
         (
             "SELECT * FROM secret;",
@@ -11653,7 +11653,7 @@ def test_splice_tokenizer_disagreement_uses_subquery(sql: str) -> None:
         (
             "SELECT '--' AS a, '/*' AS b FROM t /* note */",
             "base",
-            "SELECT '--' AS a, '/*' AS b FROM t WHERE t.org = 1 /* note */",
+            "SELECT '--' AS a, '/*' AS b FROM t WHERE t.org = 1 /* note */\n",
         ),
         (
             "SELECT * FROM `t` WHERE x = 'y'",
@@ -11668,6 +11668,58 @@ def test_splice_plain_quoting_still_splices(
     """
     Quoted text and comments that read the same under other literal and
     comment rules don't stop splicing.
+    """
+    statement, applied = _splice(sql, {Table("t", "public"): ["org = 1"]}, engine)
+    assert applied
+    assert statement.format() == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM t -- note\n; SELECT * FROM t",
+        "SELECT * FROM t # note\n; SELECT * FROM t",
+        "SELECT * FROM t /* note */; SELECT * FROM t -- last",
+    ],
+)
+def test_splice_trailing_comment_keeps_statements_apart(sql: str) -> None:
+    """
+    A statement that ends in a comment keeps a newline after it through the
+    splice method, so ``SQLScript.format()`` doesn't put the separator before
+    the next statement inside the comment.
+    """
+    engine = "mysql" if "#" in sql else "base"
+    script = SQLScript(sql, engine)
+    assert len(script.statements) == 2
+    for statement in script.statements:
+        assert statement.apply_rls(
+            None,
+            "public",
+            {Table("t", "public"): ["org = 1"]},
+            RLSMethod.AS_PREDICATE_SPLICE,
+        )
+    reparsed = SQLScript(script.format(), engine)
+    assert len(reparsed.statements) == 2
+    for statement in reparsed.statements:
+        assert isinstance(statement._parsed, exp.Select)
+        where = statement._parsed.args.get("where")
+        assert where is not None
+        assert "org = 1" in where.sql()
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        ("SELECT * FROM t # note", "mysql", "SELECT * FROM t WHERE t.org = 1 # note\n"),
+        ("SELECT '--' AS a FROM t", "base", "SELECT '--' AS a FROM t WHERE t.org = 1"),
+    ],
+)
+def test_splice_format_ends_trailing_comment(
+    sql: str, engine: str, expected: str
+) -> None:
+    """
+    A spliced statement that ends in a comment is formatted with a newline
+    after it; a comment marker inside a string literal doesn't count.
     """
     statement, applied = _splice(sql, {Table("t", "public"): ["org = 1"]}, engine)
     assert applied

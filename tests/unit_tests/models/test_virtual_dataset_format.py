@@ -32,12 +32,14 @@ Two issues are covered:
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from flask import Flask
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.sql.elements import TextClause
+from sqlglot import exp
 
 from superset.connectors.sqla.models import SqlaTable
 from superset.exceptions import QueryObjectValidationError
@@ -558,3 +560,41 @@ def test_get_from_clause_fail_closed_counts_global_guest_rls_in_subqueries(
         and call.kwargs["exclude_dataset_id"] is None
         for call in mock_get_predicates.call_args_list
     )
+
+
+def test_spliced_trailing_line_comment_stays_inside_virtual_dataset(
+    virtual_datasource: MagicMock,
+    app: Flask,
+) -> None:
+    """
+    A virtual dataset's SQL that ends in a ``--`` comment keeps the newline
+    ending it through the splice method, so the wrapping query's closing
+    parenthesis and alias stay outside the comment.
+    """
+    import sqlalchemy as sa
+
+    def splice(
+        database: Any,
+        catalog: str | None,
+        schema: str,
+        statement: SQLStatement,
+        **kwargs: Any,
+    ) -> bool:
+        return statement.apply_rls(
+            catalog,
+            schema,
+            {Table("pens", "public"): ["user_id = 1"]},
+            RLSMethod.AS_PREDICATE_SPLICE,
+        )
+
+    _set_virtual_sql(virtual_datasource, "SELECT pen_id FROM public.pens -- note")
+    with patch("superset.models.helpers.apply_rls", side_effect=splice):
+        from_clause, _ = virtual_datasource.get_from_clause(template_processor=None)
+
+    outer = str(sa.select(sa.literal_column("pen_id")).select_from(from_clause))
+    reparsed = SQLStatement(outer, engine="redshift")
+    assert reparsed.tables == {Table("pens", "public")}
+    subquery = reparsed._parsed.find(exp.Subquery)
+    assert subquery is not None
+    assert subquery.alias == "virtual_table"
+    assert "user_id = 1" in subquery.sql()

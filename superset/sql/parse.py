@@ -412,6 +412,28 @@ def strip_comments(sql: str, engine: str = "base") -> str | None:
     return stripped
 
 
+def end_trailing_comment(sql: str, engine: str = "base") -> str:
+    """
+    ``sql`` with a newline after it when it ends in a comment.
+
+    A ``--`` comment runs to the end of its line, so text a caller adds after
+    the statement (a closing parenthesis and alias, a statement separator)
+    would otherwise land inside it. Read off the engine's own lexer, so a
+    comment marker inside a string literal is data. When the text does not
+    tokenize, the newline is added anyway: it never changes what the
+    statement means.
+    """
+    if sql.endswith("\n"):
+        return sql
+    dialect = SQLGLOT_DIALECTS.get(engine)
+    try:
+        tokens = Dialect.get_or_raise(dialect).tokenize(sql)
+    except Exception:  # pylint: disable=broad-except
+        return sql + "\n"
+    last_end = tokens[-1].end if tokens else -1
+    return sql + "\n" if sql[last_end + 1 :].strip() else sql
+
+
 def is_constant_expression(expression: str, engine: str = "base") -> bool:
     """
     Return True if the SQL expression is a bare constant: a string or numeric
@@ -2896,12 +2918,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         When a string-rewriting operation (e.g. splice-mode RLS) has cached a
         verbatim result in ``_raw_sql``, and the parsed tree hasn't changed
         since, return it as-is — the whole point of those operations is to
-        avoid the dialect generator round-trip. Without comments, the cached
-        text is returned with its comments stripped.
+        avoid the dialect generator round-trip — with a newline after it when
+        it ends in a comment, so text added after it stays outside the
+        comment. Without comments, the cached text is returned with its
+        comments stripped.
         """
         if (raw_sql := self._verbatim_sql()) is not None:
             if comments:
-                return raw_sql
+                return end_trailing_comment(raw_sql, self.engine)
             if (stripped := strip_comments(raw_sql, self.engine)) is not None:
                 return stripped
         return _normalized_generator(

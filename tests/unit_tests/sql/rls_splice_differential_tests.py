@@ -309,11 +309,12 @@ def test_splice_filters_rows(connection: sqlite3.Connection, sql: str) -> None:
 def test_splice_before_trailing_comment(sql: str) -> None:
     """
     A comment after the statement's ``;`` keeps the statement spliced, with
-    the predicate before the ``;`` and the comment kept as written.
+    the predicate before the ``;`` and the comment kept as written, ended by a
+    newline.
     """
     spliced = _filter(sql, TENANT_RULES, RLSMethod.AS_PREDICATE_SPLICE)
     statement, _, comment = sql.partition(";")
-    assert spliced.endswith(f";{comment}")
+    assert spliced.endswith(f";{comment}\n")
     assert spliced.startswith(statement.split(" WHERE ")[0])
     assert "WHERE a.tenant = 1" in spliced
 
