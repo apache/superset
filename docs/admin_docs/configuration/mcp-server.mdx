@@ -303,7 +303,7 @@ key through the dashboard's authorized permalink load path.
 
 Live browser updates require `WEBSOCKET_ENABLE = True`, a configured
 `DISTRIBUTED_COORDINATION_CONFIG` backend, a running `superset-websocket`
-server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 bytes.
+server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 characters.
 `WEBSOCKET_URL` must also point at a `ws://`/`wss://` endpoint the browser can
 reach. Its default, `ws://127.0.0.1:8080/`, resolves to the browser's own
 loopback, so a remote deployment that leaves it unchanged has every
@@ -312,7 +312,8 @@ The browser user also needs
 `can_read` on `Realtime`. With the default configuration the realtime half
 is inert, but the tool still creates and returns a permalink URL.
 The MCP process and websocket transport must use the same
-`REALTIME_CHANNEL_PREFIX`. This publisher does not require the Global Task
+`REALTIME_CHANNEL_PREFIX` (see
+[Channel prefix](/admin-docs/configuration/async-chart-queries#channel-prefix)). This publisher does not require the Global Task
 Framework feature flag.
 
 The response's `live_update_pushed` field reports publication success, not
@@ -449,6 +450,14 @@ support ([#44169](https://github.com/apache/superset/pull/44169)). MCP delegates
 writes to the existing chart commands and does not bypass that prerequisite or
 chart edit permissions. Link generation alone does not establish that a chart
 was saved or that a provider query executed successfully.
+
+## Chart cache performance
+
+`get_chart_performance` (`read` on `Chart`, read-only, runs no chart query)
+returns the effective data cache timeout of a chart and where it is set
+(`chart`, `dataset` for the dataset's own timeout or its database's,
+`DATA_CACHE_CONFIG` or `CACHE_DEFAULT_TIMEOUT`) and the `DATA_CACHE_CONFIG`
+cache type. It reads the same fallback chain as the chart data query path.
 
 ## Canvas authoring and recovery
 
@@ -3104,9 +3113,31 @@ left and right axis titles, respectively—not Query A/B titles. Series axis
 assignments are independent. Omitted titles retain their saved values; explicit
 titles, empty strings and null clears replace stale native aliases.
 
-Use exact metric names from the source dataset. Preserve untouched adhoc metrics'
-expressions, aggregates, labels and label provenance. Omit unchanged optional
-controls to retain comparisons (including YoY and percentage comparison), custom
+For `new` with `saved_metric: true` (also supported in chart configs), use a
+technical metric name or an unambiguous display name (`verbose_name`) from the
+source dataset or semantic view. Names are stripped of surrounding whitespace
+before resolution. Exact technical spelling wins, even over another metric's
+display name. Otherwise, matching ignores case across both technical and display
+names; multiple matches return an error listing canonical candidates. The stored
+metric remains the canonical technical name, not an adhoc expression. `old` still
+requires the exact effective name/label from the chart. Saved-metric display names
+also work in Mixed Query B limit metrics, Table and XY saved-metric sorts, and
+Bullet metric ordering. On datasets, a bare XY sort can use an unambiguous display
+name. On semantic views, set `saved_metric: true` on the sort reference.
+Selecting the same metric by both its technical and display name produces a
+duplicate output; validation rejects it before saving. The shared normalization-error
+response uses `VALIDATION_ERROR` for schema revalidation failures and
+`CHART_NORMALIZATION_ERROR` for other normalization failures.
+
+`list_metrics` searches technical names, display names and descriptions, returning
+both the canonical `name` and `verbose_name`. Progressive `get_dataset_info`
+metric search includes display names and returns `metric_name` alongside
+`verbose_name`. Both metric searches trim surrounding whitespace; a blank search
+is treated as absent. Discovery can list multiple matches; it does not select one.
+
+Preserve the expressions, aggregates, labels and label provenance of untouched
+adhoc metrics. Omit unchanged optional controls to retain comparisons (including
+YoY and percentage comparison), custom
 time ranges, filters and formatting. A supplied grouping or predicate replaces
 its whole role family, including legacy aliases; an explicit empty list clears
 that role. For Mixed charts, native `adhoc_filters_b` replaces all Query B filters,

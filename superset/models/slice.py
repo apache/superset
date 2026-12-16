@@ -598,7 +598,7 @@ class Slice(  # pylint: disable=too-many-public-methods
     def icons(self) -> str:
         # Escape the data-controlled datasource name and edit URL before they
         # are interpolated into HTML attributes.
-        url = escape(self.datasource_edit_url)
+        url = escape(self.datasource_edit_url or "")
         datasource = escape(self.datasource_name_text() or "")
         return f"""
         <a
