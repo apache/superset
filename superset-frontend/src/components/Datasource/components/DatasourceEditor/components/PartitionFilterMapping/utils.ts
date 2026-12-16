@@ -59,6 +59,30 @@ export function partitionFilterMappingEnabled(
 }
 
 /**
+ * The column charts filter on, whether or not a partition column is chosen
+ * yet: the override, or else the default datetime column.
+ *
+ * `resolveMappedColumn` is this once there is a partition column. The card
+ * needs it before then too, while a filter being set up waits for its
+ * partition column, so the source and conversion it shows are the ones the
+ * filter will have.
+ */
+export function sourceColumnOf(
+  datasource: PartitionMappingDatasource,
+): string | null {
+  return datasource.partition_mapped_column || datasource.main_dttm_col || null;
+}
+
+/** Whether the source is the default datetime column rather than an override. */
+export function followsDefaultColumn(
+  datasource: PartitionMappingDatasource,
+): boolean {
+  return Boolean(
+    !datasource.partition_mapped_column && datasource.main_dttm_col,
+  );
+}
+
+/**
  * The column whose filters are mirrored.
  *
  * `partition_mapped_column` is an explicit override; `null` means "follow the
@@ -71,17 +95,15 @@ export function resolveMappedColumn(
   if (!datasource.partition_column) {
     return null;
   }
-  return datasource.partition_mapped_column || datasource.main_dttm_col || null;
+  return sourceColumnOf(datasource);
 }
 
 /** Whether the mapped column came from `main_dttm_col` rather than an override. */
 export function mappedColumnIsImplicit(
   datasource: PartitionMappingDatasource,
 ): boolean {
-  return Boolean(
-    datasource.partition_column &&
-    !datasource.partition_mapped_column &&
-    datasource.main_dttm_col,
+  return (
+    Boolean(datasource.partition_column) && followsDefaultColumn(datasource)
   );
 }
 
@@ -725,9 +747,11 @@ export function clearUnmappedTransformsAcrossMove<
 }
 
 /**
- * The filter's conversion, read off whichever column holds it.
+ * The filter's conversion, read off the column that holds it.
  *
- * The mapped column normally does. When it cannot -- no default datetime
+ * The source column does -- and only it, while there is one: a conversion
+ * parked anywhere else is cleared on save, so showing it would describe a
+ * filter that is not going to exist. With no source -- no default datetime
  * column to follow -- the conversion stays parked on the column it was on, so
  * picking a source column again carries it there rather than losing it.
  */
@@ -735,11 +759,12 @@ export function mappingTransformOf(
   datasource: PartitionMappingDatasource,
   columns: PartitionMappingColumn[],
 ): { transform: string | null; isMonotonic: boolean } {
-  const mappedColumn = resolveMappedColumn(datasource);
-  const holder =
-    columns.find(
-      column => column.column_name === mappedColumn && holdsMapping(column),
-    ) ?? columns.find(holdsMapping);
+  const source = sourceColumnOf(datasource);
+  const holder = source
+    ? columns.find(
+        column => column.column_name === source && holdsMapping(column),
+      )
+    : columns.find(holdsMapping);
   return {
     transform: holder?.partition_value_transform ?? null,
     isMonotonic: Boolean(holder?.partition_transform_is_monotonic),
@@ -799,34 +824,39 @@ export function snapshotPartitionFilter(
   return {
     partition_column: datasource.partition_column ?? null,
     partition_mapped_column: datasource.partition_mapped_column ?? null,
-    transforms: Object.fromEntries(
-      columns.filter(holdsMapping).map(column => [
-        column.column_name,
-        {
-          partition_value_transform: column.partition_value_transform ?? null,
-          partition_transform_is_monotonic: Boolean(
-            column.partition_transform_is_monotonic,
-          ),
-        },
-      ]),
-    ),
+    mapped_column: resolveMappedColumn(datasource),
+    conversion: mappingTransformOf(datasource, columns),
   };
 }
 
 /**
- * Columns holding exactly the conversions `snapshot` recorded.
+ * The dataset fields Undo writes back, read against the editor as it is now.
  *
- * Only the filter's own fields are restored, so an unrelated edit made after
- * the removal -- a description, a flag -- survives the Undo.
+ * Other edits can land between Remove and Undo, the default datetime column
+ * among them, so the snapshot's columns are not necessarily the ones it
+ * resolves to anymore. A filter that followed the default column follows it
+ * still -- onto whichever column is the default now, as it would have had it
+ * never been removed. With no default left to follow it is pinned to the
+ * column it was on, rather than coming back with nowhere to put its
+ * conversion. Only the filter's own fields are touched, so an unrelated edit
+ * made after the removal survives the Undo.
+ *
+ * The conversion then goes onto `resolveMappedColumn` of the result -- the
+ * column actually mapped -- since one parked anywhere else is cleared on save.
  */
-export function restorePartitionFilter<T extends PartitionMappingColumn>(
+export function restoredPartitionFilter(
   snapshot: PartitionFilterSnapshot,
-  columns: T[],
-): T[] {
-  return clearMappingTransforms(columns).map(column => {
-    const saved = snapshot.transforms[column.column_name];
-    return saved ? { ...column, ...saved } : column;
-  });
+  datasource: PartitionMappingDatasource,
+): Pick<
+  PartitionMappingDatasource,
+  'partition_column' | 'partition_mapped_column'
+> {
+  return {
+    partition_column: snapshot.partition_column,
+    partition_mapped_column:
+      snapshot.partition_mapped_column ??
+      (datasource.main_dttm_col ? null : snapshot.mapped_column),
+  };
 }
 
 /**

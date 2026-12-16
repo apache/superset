@@ -124,14 +124,10 @@ export type PartitionRowState = 'mapped' | 'unmapped' | 'partition' | 'none';
 export interface PartitionFilterSnapshot {
   partition_column: string | null;
   partition_mapped_column: string | null;
-  /** Keyed by column name; only the columns that held part of the filter. */
-  transforms: Record<
-    string,
-    {
-      partition_value_transform: string | null;
-      partition_transform_is_monotonic: boolean;
-    }
-  >;
+  /** The column charts filtered on when the snapshot was taken. */
+  mapped_column: string | null;
+  /** The filter's conversion, which Undo puts on the column mapped then. */
+  conversion: { transform: string | null; isMonotonic: boolean };
 }
 
 /**

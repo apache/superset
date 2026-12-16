@@ -274,6 +274,28 @@ test('a date preset already on a source that is not a date is an error at Conver
   ).toBeInTheDocument();
 });
 
+test('setting up with no partition column to suggest leaves the row open to pick one', async () => {
+  const callbacks = renderCard({ ...DATASOURCE, partition_column: null });
+
+  await userEvent.click(
+    screen.getByRole('button', { name: /Set up partition filter/ }),
+  );
+
+  expect(callbacks.onSetUp).toHaveBeenCalled();
+  expect(screen.getByTestId('partition-filter')).toBeInTheDocument();
+  expect(screen.getByText('Pick the partition column.')).toBeInTheDocument();
+  const partition = screen.getByRole('combobox', {
+    name: 'Also filter partition column',
+  });
+  expect(partition).toBeEnabled();
+  // The source it will follow is already there.
+  expect(
+    within(screen.getByTestId('partition-filter-source')).getByText(
+      'event_time',
+    ),
+  ).toBeInTheDocument();
+});
+
 test('the example names the engine, the timezone and both bounds', async () => {
   fetchMock.post(PREVIEW_URL, VALID);
   renderCard();

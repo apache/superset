@@ -107,6 +107,7 @@ import FieldLabelWithTooltip from './components/FieldLabelWithTooltip';
 import {
   applyMappingMove,
   clearUnmappedTransformsAcrossMove,
+  followsDefaultColumn,
   mappingTransformOf,
   misplacedTemporalPreset,
   nextMappedColumnOverride,
@@ -115,8 +116,9 @@ import {
   presetForPartitionColumn,
   removePartitionFilter,
   resolveMappedColumn,
-  restorePartitionFilter,
+  restoredPartitionFilter,
   snapshotPartitionFilter,
+  sourceColumnOf,
   suggestPartitionColumn,
 } from './components/PartitionFilterMapping/utils';
 import type { PartitionValueTransformPreset } from './components/PartitionFilterMapping/types';
@@ -1422,6 +1424,39 @@ function DatasourceEditor({
     [],
   );
 
+  // The live column state, which is what a sync has to merge against.
+  // `datasource.columns` is the mount-time snapshot and never moves: no
+  // `setDatasource` call writes `columns`, and the props-sync effect only
+  // re-seeds the two column states. Merging a sync against it restored
+  // whatever the dataset held when the modal opened -- a transform and
+  // monotonicity flag just cleared, a `filterable`/`groupby` flag just toggled,
+  // a description edited this session -- because `updateColumns` passes an
+  // unchanged column through verbatim.
+  const currentColumns = useMemo(
+    () => [...databaseColumns, ...calculatedColumns],
+    [databaseColumns, calculatedColumns],
+  );
+
+  // What `syncMetadata` reads once its request comes back. A `useCallback`
+  // captures its closure when the sync *starts*, so the state it merges
+  // against is whatever existed then, and adding to the dependency list cannot
+  // reach an invocation already in flight. Clicking "Remove mapping" while a
+  // sync was pending therefore had the response merge against the pre-click
+  // snapshot: an unchanged column passes through `updateColumns` verbatim, so
+  // the transform and monotonicity flag came back and the mapping the owner
+  // had just removed was live again -- and `clearUnmappedTransformsAcrossMove`
+  // could not undo it, because both of its sides were snapshots too.
+  //
+  // The partition filter's Undo and Keep read it for the same reason: a toast
+  // outlives the render that raised it, and acts on the editor as it is when
+  // clicked.
+  const currentColumnsRef = useRef(currentColumns);
+  const datasourceRef = useRef(datasource);
+  useEffect(() => {
+    currentColumnsRef.current = currentColumns;
+    datasourceRef.current = datasource;
+  }, [currentColumns, datasource]);
+
   // Undo and Keep act on this editor's state, so their toasts go when it does:
   // after Save or Cancel they could only do nothing.
   const actionToasts = useRef<string[]>([]);
@@ -1429,6 +1464,15 @@ function DatasourceEditor({
     () => () => actionToasts.current.forEach(id => dismissToast(id)),
     [dismissToast],
   );
+
+  // An Undo or Keep describes the filter as it was when its toast appeared.
+  // Once the filter is set up, removed or re-pointed again that is no longer
+  // the filter on screen, and acting on it would overwrite the newer edit, so
+  // the older toasts go.
+  const retireActionToasts = useCallback(() => {
+    actionToasts.current.forEach(id => dismissToast(id));
+    actionToasts.current = [];
+  }, [dismissToast]);
 
   // The partition filter card, which the table's tags and row-expand links
   // scroll up to and outline for a moment.
@@ -1493,12 +1537,21 @@ function DatasourceEditor({
     // datetime column, guess the partition column from its name or type, and
     // pick the preset its type suggests. The example previews the guess at
     // once, so a wrong one shows inline rather than as a warning.
+    //
+    // With no guess the card holds the row open, its partition column empty
+    // and asking for one, and the filter is only added -- and its conversion
+    // guessed -- once one is picked. So there is nothing to announce yet.
     const source = datasource.main_dttm_col ?? null;
     const partitionColumn = suggestPartitionColumn(databaseColumns, source);
-    const preset = presetForPartitionColumn(
-      datasource.partition_value_transform_presets,
-      databaseColumns.find(column => column.column_name === partitionColumn),
-    );
+    const preset = partitionColumn
+      ? presetForPartitionColumn(
+          datasource.partition_value_transform_presets,
+          databaseColumns.find(
+            column => column.column_name === partitionColumn,
+          ),
+        )
+      : undefined;
+    retireActionToasts();
     setDatasource(prev => ({
       ...prev,
       partition_column: partitionColumn,
@@ -1508,13 +1561,16 @@ function DatasourceEditor({
       transform: preset?.expression ?? null,
       isMonotonic: Boolean(preset?.monotonic),
     });
-    addSuccessToast(t('Partition filter added.'));
+    if (partitionColumn) {
+      addSuccessToast(t('Partition filter added.'));
+    }
   }, [
     addSuccessToast,
     databaseColumns,
     datasource.main_dttm_col,
     datasource.partition_value_transform_presets,
     moveConversionTo,
+    retireActionToasts,
   ]);
 
   const handlePartitionSourceChange = useCallback(
@@ -1524,6 +1580,7 @@ function DatasourceEditor({
       // "(default)" suffix, same conversion.
       const following = !columnName || columnName === datasource.main_dttm_col;
       const conversion = currentConversion();
+      retireActionToasts();
       setDatasource(prev => ({
         ...prev,
         partition_mapped_column: following ? null : columnName,
@@ -1533,12 +1590,21 @@ function DatasourceEditor({
         conversion,
       );
     },
-    [currentConversion, datasource.main_dttm_col, moveConversionTo],
+    [
+      currentConversion,
+      datasource.main_dttm_col,
+      moveConversionTo,
+      retireActionToasts,
+    ],
   );
 
+  // The conversion edits below land on the source column rather than on
+  // `resolveMappedColumn`, which is the same column once a partition column
+  // is chosen -- and while a filter being set up waits for one, still the
+  // column the card shows them on.
   const handlePresetChange = useCallback(
     (preset: PartitionValueTransformPreset) => {
-      moveConversionTo(resolveMappedColumn(datasource), {
+      moveConversionTo(sourceColumnOf(datasource), {
         transform: preset.expression,
         // Every preset declares whether it keeps date order, so choosing one
         // sets the flag rather than leaving the owner a checkbox to find.
@@ -1552,7 +1618,7 @@ function DatasourceEditor({
     // The preset's SQL stays, to edit. "Keeps date order" starts unticked --
     // the safe answer for an expression nobody has vouched for -- and from
     // here only the checkbox changes it.
-    moveConversionTo(resolveMappedColumn(datasource), {
+    moveConversionTo(sourceColumnOf(datasource), {
       transform: currentConversion().transform,
       isMonotonic: false,
     });
@@ -1560,7 +1626,7 @@ function DatasourceEditor({
 
   const handleTransformChange = useCallback(
     (transform: string | null) => {
-      moveConversionTo(resolveMappedColumn(datasource), {
+      moveConversionTo(sourceColumnOf(datasource), {
         transform,
         isMonotonic: currentConversion().isMonotonic,
       });
@@ -1570,7 +1636,7 @@ function DatasourceEditor({
 
   const handleMonotonicChange = useCallback(
     (isMonotonic: boolean) => {
-      moveConversionTo(resolveMappedColumn(datasource), {
+      moveConversionTo(sourceColumnOf(datasource), {
         transform: currentConversion().transform,
         isMonotonic,
       });
@@ -1580,12 +1646,12 @@ function DatasourceEditor({
 
   const handleRemovePartitionFilter = useCallback(() => {
     // Remove means removed: no partition column, no override, no conversion
-    // anywhere -- and nothing falls back to the default datetime column. Undo
-    // puts back exactly what was there, touching nothing edited since.
+    // anywhere -- and nothing falls back to the default datetime column.
     const snapshot = snapshotPartitionFilter(datasource, [
       ...databaseColumns,
       ...calculatedColumns,
     ]);
+    retireActionToasts();
     setDatasource(prev => ({
       ...prev,
       partition_column: null,
@@ -1593,22 +1659,37 @@ function DatasourceEditor({
     }));
     setDatabaseColumns(prev => removePartitionFilter(prev));
     setCalculatedColumns(prev => removePartitionFilter(prev));
+    // A filter still waiting for its partition column was never added, so
+    // there is nothing to announce or undo.
+    if (!snapshot.partition_column) {
+      return;
+    }
     const removed = addSuccessToast(t('Partition filter removed.'), {
       action: {
         label: t('Undo'),
         onClick: () => {
-          setDatasource(prev => ({
-            ...prev,
-            partition_column: snapshot.partition_column,
-            partition_mapped_column: snapshot.partition_mapped_column,
-          }));
-          setDatabaseColumns(prev => restorePartitionFilter(snapshot, prev));
-          setCalculatedColumns(prev => restorePartitionFilter(snapshot, prev));
+          // Read against the editor as it is now: the default datetime
+          // column may have changed since, and the conversion has to land on
+          // the column the restored filter actually maps, or the save drops it.
+          const live = datasourceRef.current;
+          const restored = restoredPartitionFilter(snapshot, live);
+          setDatasource(prev => ({ ...prev, ...restored }));
+          moveConversionTo(
+            resolveMappedColumn({ ...live, ...restored }),
+            snapshot.conversion,
+          );
         },
       },
     });
     if (removed?.payload) actionToasts.current.push(removed.payload.id);
-  }, [addSuccessToast, calculatedColumns, databaseColumns, datasource]);
+  }, [
+    addSuccessToast,
+    calculatedColumns,
+    databaseColumns,
+    datasource,
+    moveConversionTo,
+    retireActionToasts,
+  ]);
 
   const handlePartitionColumnChange = useCallback(
     (columnName: string | null) => {
@@ -1616,6 +1697,23 @@ function DatasourceEditor({
         // Clearing the partition column is the same act as the delete icon.
         handleRemovePartitionFilter();
         return;
+      }
+      // The first partition column of a filter set up without a suggestion
+      // completes the setup: the conversion its type suggests, as setup
+      // pre-fills when it has a column to go on, unless the owner already
+      // chose one -- and now there is a filter to announce.
+      if (!datasource.partition_column) {
+        if (!currentConversion().transform) {
+          const preset = presetForPartitionColumn(
+            datasource.partition_value_transform_presets,
+            databaseColumns.find(column => column.column_name === columnName),
+          );
+          moveConversionTo(sourceColumnOf(datasource), {
+            transform: preset?.expression ?? null,
+            isMonotonic: Boolean(preset?.monotonic),
+          });
+        }
+        addSuccessToast(t('Partition filter added.'));
       }
       // A different partition column keeps the conversion where it is; only
       // an override naming the column just chosen has to go, since a column
@@ -1633,16 +1731,27 @@ function DatasourceEditor({
       // Explore is a per-column decision the owner makes, not a side effect of
       // the mapping.
     },
-    [handleRemovePartitionFilter],
+    [
+      addSuccessToast,
+      currentConversion,
+      databaseColumns,
+      datasource,
+      handleRemovePartitionFilter,
+      moveConversionTo,
+    ],
   );
 
   const handleMainDttmColChange = useCallback(
     (value?: string) => {
       const previous = datasource.main_dttm_col;
+      const conversion = currentConversion();
+      // A filter still waiting for its partition column follows the default
+      // too, so its conversion moves with it -- quietly, as it is not a
+      // filter yet.
       const isFollowing =
         partitionFilterMappingEnabled(datasource) &&
-        Boolean(datasource.partition_column) &&
-        !datasource.partition_mapped_column;
+        followsDefaultColumn(datasource) &&
+        Boolean(datasource.partition_column || conversion.transform);
       setDatasource(prev => ({ ...prev, main_dttm_col: value }));
       // Gated on the flag and the engine for the reason
       // `clear_unmapped_partition_transforms` is gated server-side: with
@@ -1654,11 +1763,11 @@ function DatasourceEditor({
       // A filter that follows the default datetime column moves with it, and
       // its conversion with it. Never silently: the toast says so, and
       // "Keep" pins the old column, conversion and all.
-      const conversion = currentConversion();
       moveConversionTo(value, conversion);
-      if (!previous) {
+      if (!previous || !datasource.partition_column) {
         return;
       }
+      retireActionToasts();
       const changed = addInfoToast(
         t(
           'Default datetime column changed, so the partition filter now uses %(column)s.',
@@ -1668,18 +1777,31 @@ function DatasourceEditor({
           action: {
             label: t('Keep %(column)s', { column: previous }),
             onClick: () => {
+              // The conversion as it is now: it may have been edited since
+              // the toast appeared, and Keep is about the column, not a
+              // request to undo that edit.
+              const live = mappingTransformOf(
+                datasourceRef.current,
+                currentColumnsRef.current,
+              );
               setDatasource(prev => ({
                 ...prev,
                 partition_mapped_column: previous,
               }));
-              moveConversionTo(previous, conversion);
+              moveConversionTo(previous, live);
             },
           },
         },
       );
       if (changed?.payload) actionToasts.current.push(changed.payload.id);
     },
-    [addInfoToast, currentConversion, datasource, moveConversionTo],
+    [
+      addInfoToast,
+      currentConversion,
+      datasource,
+      moveConversionTo,
+      retireActionToasts,
+    ],
   );
 
   // Effect to trigger validation after user-initiated column changes
@@ -1770,35 +1892,6 @@ function DatasourceEditor({
     addSuccessToast,
     addDangerToast,
   ]);
-
-  // The live column state, which is what a sync has to merge against.
-  // `datasource.columns` is the mount-time snapshot and never moves: no
-  // `setDatasource` call writes `columns`, and the props-sync effect only
-  // re-seeds the two column states. Merging a sync against it restored
-  // whatever the dataset held when the modal opened -- a transform and
-  // monotonicity flag just cleared, a `filterable`/`groupby` flag just toggled,
-  // a description edited this session -- because `updateColumns` passes an
-  // unchanged column through verbatim.
-  const currentColumns = useMemo(
-    () => [...databaseColumns, ...calculatedColumns],
-    [databaseColumns, calculatedColumns],
-  );
-
-  // What `syncMetadata` reads once its request comes back. A `useCallback`
-  // captures its closure when the sync *starts*, so the state it merges
-  // against is whatever existed then, and adding to the dependency list cannot
-  // reach an invocation already in flight. Clicking "Remove mapping" while a
-  // sync was pending therefore had the response merge against the pre-click
-  // snapshot: an unchanged column passes through `updateColumns` verbatim, so
-  // the transform and monotonicity flag came back and the mapping the owner
-  // had just removed was live again -- and `clearUnmappedTransformsAcrossMove`
-  // could not undo it, because both of its sides were snapshots too.
-  const currentColumnsRef = useRef(currentColumns);
-  const datasourceRef = useRef(datasource);
-  useEffect(() => {
-    currentColumnsRef.current = currentColumns;
-    datasourceRef.current = datasource;
-  }, [currentColumns, datasource]);
 
   const syncMetadata = useCallback(async () => {
     // Abort previous syncMetadata if still pending

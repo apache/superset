@@ -190,6 +190,19 @@ const renderEditor = async (props: DatasourceEditorProps) => {
 
 const card = () => screen.getByTestId('partition-filter');
 
+/** `selectOption`, for a test that has already opened another select. */
+const selectInLatest = async (option: string, selectName: string) => {
+  await userEvent.click(screen.getByRole('combobox', { name: selectName }));
+  const latest = () => {
+    // eslint-disable-next-line testing-library/no-node-access
+    const lists = document.querySelectorAll('.ant-select-dropdown-list');
+    return lists[lists.length - 1] as HTMLElement;
+  };
+  await userEvent.click(
+    await waitFor(() => within(latest()).getByText(option)),
+  );
+};
+
 beforeEach(() => {
   fetchMock.get(DATASOURCE_ENDPOINT, [], { name: DATASOURCE_ENDPOINT });
   setupDatasourceEditorMocks();
@@ -612,6 +625,65 @@ test('moving a date preset onto a column that is not a date blocks the save', as
     expect(lastValidationErrors(props)).toEqual([
       'state isn\'t a date. Use "Same value" or a custom expression.',
     ]);
+  });
+});
+
+test('setting up with no partition column to suggest adds nothing until one is picked', async () => {
+  // No name that reads as a partition and no integer column to guess from.
+  const props = configuredProps({ partition_column: null }, null);
+  props.datasource.columns = props.datasource.columns.filter(
+    column => !/INT|NUM|DEC|FLOAT|DOUBLE/i.test(column.type ?? ''),
+  );
+  const { toast } = await renderEditor(props);
+
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
+
+  expect(toast('Partition filter added.')).toBeUndefined();
+  expect(
+    within(card()).getByText('Pick the partition column.'),
+  ).toBeInTheDocument();
+  expect(within(card()).getByText('(default)')).toBeInTheDocument();
+
+  // A text key: the conversion its type suggests, and now it is added.
+  await selectOption('state', 'Also filter partition column');
+
+  await waitFor(() => {
+    expect(lastSaved(props)).toMatchObject({
+      partition_column: 'state',
+      partition_mapped_column: null,
+    });
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({
+    ds: ["date_format(CAST(:value AS TIMESTAMP), 'yyyy-MM-dd')", true],
+  });
+  expect(toast('Partition filter added.')).toBeDefined();
+  expect(
+    within(card()).queryByText('Pick the partition column.'),
+  ).not.toBeInTheDocument();
+});
+
+test('Keep after an edit keeps the edit, on the old column', async () => {
+  const props = configuredProps();
+  const { toast } = await renderEditor(props);
+
+  await selectOption('ingest_time', 'Default datetime column');
+  const changed = toast(
+    'Default datetime column changed, so the partition filter now uses ingest_time.',
+  );
+  await selectInLatest('Same value', 'Convert the value');
+  await waitFor(() => {
+    expect(conversions(lastSavedColumns(props))).toEqual({
+      ingest_time: [':value', true],
+    });
+  });
+
+  act(() => changed!.action!.onClick());
+
+  await waitFor(() => {
+    expect(lastSaved(props).partition_mapped_column).toBe('ds');
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({
+    ds: [':value', true],
   });
 });
 

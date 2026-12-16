@@ -33,7 +33,7 @@ import {
   presetForTransform,
   previewOperatorFor,
   removePartitionFilter,
-  restorePartitionFilter,
+  restoredPartitionFilter,
   sampleValuesFor,
   resolveMappedColumn,
   snapshotPartitionFilter,
@@ -886,7 +886,8 @@ test('a list without the target column ends up holding nothing', () => {
   ]);
 });
 
-test('the conversion is read off the mapped column, or wherever it is parked', () => {
+test('with no source column, the conversion is read wherever it is parked', () => {
+  // No default datetime column to follow: picking a source carries it there.
   const columns = [
     { column_name: 'event_time' },
     {
@@ -895,12 +896,13 @@ test('the conversion is read off the mapped column, or wherever it is parked', (
       partition_transform_is_monotonic: true,
     },
   ];
+  const noSource = { ...MAPPED_TO_EVENT_TIME, main_dttm_col: null };
 
-  expect(mappingTransformOf(MAPPED_TO_EVENT_TIME, columns)).toEqual({
+  expect(mappingTransformOf(noSource, columns)).toEqual({
     transform: EPOCH_DAY,
     isMonotonic: true,
   });
-  expect(mappingTransformOf(MAPPED_TO_EVENT_TIME, [columns[0]])).toEqual({
+  expect(mappingTransformOf(noSource, [columns[0]])).toEqual({
     transform: null,
     isMonotonic: false,
   });
@@ -930,7 +932,7 @@ test('removing the partition filter leaves no conversion anywhere', () => {
   ]);
 });
 
-test('Undo restores exactly the snapshot and nothing edited since', () => {
+test('the snapshot Undo restores records the filter and its conversion', () => {
   const datasource = {
     ...MAPPED_TO_EVENT_TIME,
     partition_mapped_column: 'start_time',
@@ -943,32 +945,75 @@ test('Undo restores exactly the snapshot and nothing edited since', () => {
       partition_transform_is_monotonic: false,
     },
   ];
-  const snapshot = snapshotPartitionFilter(datasource, columns);
 
-  expect(snapshot).toEqual({
+  expect(snapshotPartitionFilter(datasource, columns)).toEqual({
     partition_column: 'dt_epoch',
     partition_mapped_column: 'start_time',
-    transforms: {
-      start_time: {
-        partition_value_transform: EPOCH_DAY,
-        partition_transform_is_monotonic: false,
-      },
-    },
+    mapped_column: 'start_time',
+    conversion: { transform: EPOCH_DAY, isMonotonic: false },
   });
+});
 
-  // Removed, then an unrelated edit to another column.
-  const edited = removePartitionFilter(columns).map(column =>
-    column.column_name === 'event_time'
-      ? { ...column, description: 'new' }
-      : column,
+test('Undo puts a pinned filter back on the column it was pinned to', () => {
+  const snapshot = snapshotPartitionFilter(
+    { ...MAPPED_TO_EVENT_TIME, partition_mapped_column: 'start_time' },
+    [],
   );
-  const restored = restorePartitionFilter(snapshot, edited);
 
-  expect(restored[0]).toMatchObject({ description: 'new' });
-  expect(restored[1]).toMatchObject({
-    partition_value_transform: EPOCH_DAY,
-    partition_transform_is_monotonic: false,
+  expect(
+    restoredPartitionFilter(snapshot, { main_dttm_col: 'other_time' }),
+  ).toEqual({
+    partition_column: 'dt_epoch',
+    partition_mapped_column: 'start_time',
   });
+});
+
+test('Undo of a following filter follows the default column as it is now', () => {
+  // Removed while following event_time, then the default moved on: the
+  // restored filter follows the new default, where the conversion goes too.
+  const snapshot = snapshotPartitionFilter(MAPPED_TO_EVENT_TIME, [
+    {
+      column_name: 'event_time',
+      partition_value_transform: EPOCH_DAY,
+      partition_transform_is_monotonic: true,
+    },
+  ]);
+  const live = { main_dttm_col: 'start_time' };
+  const restored = restoredPartitionFilter(snapshot, live);
+
+  expect(restored).toEqual({
+    partition_column: 'dt_epoch',
+    partition_mapped_column: null,
+  });
+  expect(resolveMappedColumn({ ...live, ...restored })).toBe('start_time');
+  expect(snapshot.conversion).toEqual({
+    transform: EPOCH_DAY,
+    isMonotonic: true,
+  });
+});
+
+test('Undo of a following filter with no default left pins the old column', () => {
+  const snapshot = snapshotPartitionFilter(MAPPED_TO_EVENT_TIME, []);
+
+  expect(restoredPartitionFilter(snapshot, { main_dttm_col: null })).toEqual({
+    partition_column: 'dt_epoch',
+    partition_mapped_column: 'event_time',
+  });
+});
+
+test("a conversion parked off the source column is not shown as the filter's", () => {
+  // The save clears it, so reading it would describe a filter that will not
+  // exist.
+  expect(
+    mappingTransformOf(MAPPED_TO_EVENT_TIME, [
+      { column_name: 'event_time' },
+      {
+        column_name: 'start_time',
+        partition_value_transform: EPOCH_DAY,
+        partition_transform_is_monotonic: true,
+      },
+    ]),
+  ).toEqual({ transform: null, isMonotonic: false });
 });
 
 test.each([

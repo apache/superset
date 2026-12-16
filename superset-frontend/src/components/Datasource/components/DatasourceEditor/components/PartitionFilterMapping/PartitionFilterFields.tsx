@@ -48,8 +48,8 @@ import { useDebouncedCommit } from './useDebouncedCommit';
 import { usePartitionMappingPreview } from './usePartitionMappingPreview';
 import {
   defaultPreset,
+  followsDefaultColumn,
   isNumericType,
-  mappedColumnIsImplicit,
   mappingIsActive,
   mappingTransformOf,
   misplacedTemporalPreset,
@@ -58,8 +58,8 @@ import {
   partitionMappingErrors,
   presetForTransform,
   previewOperatorFor,
-  resolveMappedColumn,
   sampleValuesFor,
+  sourceColumnOf,
   valueTransformIssues,
 } from './utils';
 import type {
@@ -162,8 +162,18 @@ const PartitionFilterFields = forwardRef<
     [datasource.partition_value_transform_presets],
   );
   const partitionColumn = datasource.partition_column ?? null;
-  const mappedColumn = resolveMappedColumn(datasource);
-  const following = mappedColumnIsImplicit(datasource);
+  // Set up without a partition column to suggest, the row stays open for the
+  // owner to pick one. The filter only exists once they have.
+  const [drafting, setDrafting] = useState(false);
+  useEffect(() => {
+    if (partitionColumn) {
+      setDrafting(false);
+    }
+  }, [partitionColumn]);
+  // The row renders only with a partition column or while drafting, and in
+  // both cases this is the mapped column, as `resolveMappedColumn` reads it.
+  const mappedColumn = sourceColumnOf(datasource);
+  const following = followsDefaultColumn(datasource);
   const mappedRow = allColumns.find(
     column => column.column_name === mappedColumn,
   );
@@ -242,7 +252,7 @@ const PartitionFilterFields = forwardRef<
   const conversionError = expressionIssue?.message ?? previewError;
   const example = !conversionError && !notADate && preview?.valid && preview;
 
-  if (!partitionColumn) {
+  if (!partitionColumn && !drafting) {
     return (
       <Flex
         vertical
@@ -255,7 +265,10 @@ const PartitionFilterFields = forwardRef<
           <Button
             buttonStyle="link"
             icon={<Icons.PlusOutlined />}
-            onClick={onSetUp}
+            onClick={() => {
+              setDrafting(true);
+              onSetUp();
+            }}
             data-test="partition-filter-set-up"
             css={css`
               padding: 0;
@@ -433,6 +446,8 @@ const PartitionFilterFields = forwardRef<
                 ariaLabel={t('Convert the value')}
                 options={presetOptions}
                 value={isCustom ? CUSTOM : matchedPreset?.key}
+                // Nowhere for a conversion to go until there is a source.
+                disabled={!mappedColumn}
                 onChange={value => {
                   const preset = presets.find(item => item.key === value);
                   if (preset) {
@@ -500,14 +515,21 @@ const PartitionFilterFields = forwardRef<
             {arrow}
             <FormItem
               validateStatus={
-                issueFor('partition_column') ? 'error' : undefined
+                issueFor('partition_column')
+                  ? 'error'
+                  : !partitionColumn
+                    ? 'warning'
+                    : undefined
               }
-              help={issueFor('partition_column')}
+              help={
+                issueFor('partition_column') ??
+                (!partitionColumn ? t('Pick the partition column.') : undefined)
+              }
             >
               <Select
                 ariaLabel={t('Also filter partition column')}
                 options={partitionOptions}
-                value={partitionColumn}
+                value={partitionColumn ?? undefined}
                 onChange={value =>
                   onPartitionColumnChange((value as string) ?? null)
                 }
@@ -672,7 +694,7 @@ const PartitionFilterFields = forwardRef<
               <PartitionDataValidation
                 datasetId={datasource.id}
                 mappedColumn={mappedColumn ?? ''}
-                partitionColumn={partitionColumn}
+                partitionColumn={partitionColumn ?? ''}
                 valueTransform={transform}
                 isMonotonic={isMonotonic}
                 sampleValues={sampleValuesFor(mappedRow)}
