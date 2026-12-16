@@ -187,8 +187,9 @@ def validate_data_uri(data_uri: str) -> None:
     Validate that the data URI is permitted for dataset import.
 
     Local ``file://`` URIs are allowed only when the path is confined to the
-    bundled examples folder.  All other URIs must match a pattern in
-    ``DATASET_IMPORT_ALLOWED_DATA_URLS`` *and* resolve to a publicly-routable host.
+    bundled examples folder.  All remote URIs must use the ``http`` or ``https``
+    scheme, match a pattern in ``DATASET_IMPORT_ALLOWED_DATA_URLS`` *and* resolve
+    to a publicly-routable host.
 
     :param data_uri: the URI to validate
     :raises DatasetForbiddenDataURI: if the URI is not permitted
@@ -214,6 +215,15 @@ def validate_data_uri(data_uri: str) -> None:
         if not real_path.startswith(examples_folder + os.sep):
             raise DatasetForbiddenDataURI()
         return
+
+    # Remote data is fetched through urllib's http/https openers, which are the
+    # only schemes wired with the connected-peer check in ``load_data``. Keep
+    # the accepted schemes aligned with that handling by constraining remote
+    # fetches to ``http`` and ``https``; any other scheme (ftp, ftps, data,
+    # gopher, ...) would otherwise fall through to a stock urllib handler that
+    # the peer check does not cover.
+    if parsed.scheme not in ("http", "https"):
+        raise DatasetForbiddenDataURI()
 
     allowed_urls = app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"]
     for allowed_url in allowed_urls:
@@ -627,11 +637,24 @@ def import_dataset(  # noqa: C901
                 config.get("schema", existing.schema),
                 config.get("catalog", existing.catalog),
             )
-            if DatasetDAO.has_active_logical_duplicate(existing, incoming_identity):
+            changing_database = config["database_id"] != existing.database_id
+            if changing_database:
+                target_database = (
+                    db.session.query(Database).filter_by(id=config["database_id"]).one()
+                )
+                has_duplicate = not DatasetDAO.validate_update_uniqueness(
+                    target_database, incoming_identity, dataset_id=existing.id
+                )
+            else:
+                has_duplicate = DatasetDAO.has_active_logical_duplicate(
+                    existing, incoming_identity
+                )
+            if has_duplicate:
+                duplicate_kind = "dataset" if changing_database else "active dataset"
                 raise ImportFailedError(
                     f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
-                    "cannot be restored via re-import because another active "
-                    "dataset already references the same physical table "
+                    "cannot be restored via re-import because another "
+                    f"{duplicate_kind} already references the same physical table "
                     f"({incoming_identity.table!r}). Rename one of them and "
                     "retry."
                 )
@@ -696,8 +719,11 @@ def import_dataset(  # noqa: C901
                 config.get("schema", existing.schema),
                 config.get("catalog", existing.catalog),
             )
+            target_database = (
+                db.session.query(Database).filter_by(id=config["database_id"]).one()
+            )
             if not DatasetDAO.validate_update_uniqueness(
-                existing.database, overwrite_identity, dataset_id=existing.id
+                target_database, overwrite_identity, dataset_id=existing.id
             ):
                 raise ImportFailedError(
                     f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
@@ -838,7 +864,9 @@ def import_dataset(  # noqa: C901
 
     # import recursively to include columns and metrics
     try:
-        dataset = SqlaTable.import_from_dict(config, recursive=True, sync=sync)
+        dataset = SqlaTable.import_from_dict(
+            config, recursive=True, sync=sync, allow_reparenting=True
+        )
     except ChildMultipleResultsFound as ex:
         # An ambiguous *child* (metric/column) lookup. Unlike the dataset-level
         # case handled below, this is raised after the dataset's own fields were
@@ -856,12 +884,9 @@ def import_dataset(  # noqa: C901
             "instance, or remove the UUID from the uploaded file, and retry."
         ) from ex
     except MultipleResultsFound as ex:
-        # Finding multiple results when importing a dataset only happens because initially  # noqa: E501
-        # datasets were imported without schemas (eg, `examples.NULL.users`), and later
-        # they were fixed to have the default schema (eg, `examples.public.users`). If a
-        # user created `examples.public.users` during that time the second import will
-        # fail because the UUID match will try to update `examples.NULL.users` to
-        # `examples.public.users`, resulting in a conflict.
+        # Legacy imports can match both a NULL-schema row and a row with an
+        # explicit schema. A database move can also match an unrelated target
+        # row because import_from_dict omits null identity keys from its lookup.
         #
         # In the soft-deleted-restore case we cannot silently return
         # the unmodified row: ``existing.deleted_at`` was already
@@ -876,6 +901,15 @@ def import_dataset(  # noqa: C901
             assert existing is not None
             existing.deleted_at = original_deleted_at
             db.session.flush()
+        if existing is not None and existing.database_id != config["database_id"]:
+            raise ImportFailedError(
+                f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
+                "cannot be moved because the target lookup is ambiguous. "
+                "Specify an explicit schema and catalog in the uploaded dataset "
+                "or resolve conflicting target datasets before retrying."
+            ) from ex
+        if is_soft_deleted_match:
+            assert existing is not None
             raise ImportFailedError(
                 f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
                 "matches more than one existing row, so the restore-and-"

@@ -78,3 +78,51 @@ test('should apply', async () => {
   await userEvent.click(applyBtn);
   expect(mockedProps.onApply).toHaveBeenCalled();
 });
+
+// The Apply button only sits inside a <span> when a tooltip is attached to it;
+// otherwise it is a direct child of the buttons container.
+const applyButtonParent = () =>
+  screen.getByText('Apply filters').closest('button')?.parentElement;
+
+test('a disabled "Apply" button names the required filters that are empty', async () => {
+  const mockedProps = createProps();
+  render(
+    <ActionButtons
+      {...mockedProps}
+      isApplyDisabled
+      missingRequiredFilterNames={['Channel', 'Region']}
+    />,
+    { useRedux: true },
+  );
+  // The button itself takes no pointer events while disabled, so the tooltip
+  // is reached through the wrapper around it.
+  const wrapper = applyButtonParent() as HTMLElement;
+  expect(wrapper.tagName).toBe('SPAN');
+  await userEvent.hover(wrapper);
+  expect(
+    await screen.findByText(
+      'These filters need a value before the changes can be applied: Channel, Region',
+    ),
+  ).toBeInTheDocument();
+});
+
+test('an enabled "Apply" button carries no tooltip', () => {
+  const mockedProps = createProps();
+  render(<ActionButtons {...mockedProps} />, { useRedux: true });
+  expect(applyButtonParent()?.tagName).toBe('DIV');
+});
+
+test('an enabled "Apply" button carries no tooltip even when a required filter is empty', () => {
+  const mockedProps = createProps();
+  // A pending chart customization keeps Apply live; saying the changes cannot
+  // be applied would then be wrong.
+  render(
+    <ActionButtons
+      {...mockedProps}
+      isApplyDisabled={false}
+      missingRequiredFilterNames={['Channel']}
+    />,
+    { useRedux: true },
+  );
+  expect(applyButtonParent()?.tagName).toBe('DIV');
+});

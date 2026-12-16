@@ -17,6 +17,8 @@
  * under the License.
  */
 import {
+  DatasourceKey,
+  DatasourceType,
   ensureIsArray,
   getColumnLabel,
   getMetricLabel,
@@ -31,6 +33,26 @@ export function extractExtraMetrics(
   const { timeseries_limit_metric, x_axis_sort, metrics, groupby } = formData;
   const extra_metrics: QueryFormMetric[] = [];
   const [limitMetric] = ensureIsArray(timeseries_limit_metric);
+  // Never add a sort-only metric to a semantic-view query: a semantic-layer
+  // provider may combine metrics with a full outer join, so an extra metric
+  // can change which rows come back. The outer ordering by the limit metric
+  // (see `normalizeOrderBy`) still reaches the provider, which refuses it if
+  // it cannot sort by an unselected metric. A limit metric the chart already
+  // queries as its dot size adds nothing, so it stays a sort target.
+  if (
+    typeof formData.datasource === 'string' &&
+    new DatasourceKey(formData.datasource).type ===
+      DatasourceType.SemanticView &&
+    !(
+      limitMetric &&
+      ensureIsArray(formData.size).some(
+        (size: QueryFormMetric) =>
+          getMetricLabel(size) === getMetricLabel(limitMetric),
+      )
+    )
+  ) {
+    return extra_metrics;
+  }
   // The "Sort By" limit metric is only queried when the axis is sorted by it
   // and it is not already a value metric. This applies with dimensions too:
   // the pivot then yields one `<limit metric>, <dimension values>` column

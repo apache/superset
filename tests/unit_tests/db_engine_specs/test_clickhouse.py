@@ -303,8 +303,6 @@ def test_adjust_engine_params_fully_qualified(
 
 def test_get_column_description_retry_sql_preserves_comments_and_zero_rows() -> None:
     """
-    Regression test for SC-114843.
-
     clickhouse-connect's cursor only backfills cursor.description for a
     zero-row result when the operation string starts with SELECT/WITH after
     stripping whitespace. SQL_QUERY_MUTATOR-inserted leading comments (e.g.
@@ -1356,3 +1354,42 @@ def test_connect_get_table_names_excludes_views() -> None:
     assert ClickHouseConnectEngineSpec.get_view_names(
         database, inspector, "default"
     ) == {"v1"}
+
+
+def test_clickhouse_connect_resolves_clickhouse_disallowed_defaults() -> None:
+    """
+    The denylist lookups key by ``db_engine_spec.engine``, which is
+    ``"clickhousedb"`` for clickhouse-connect, so the ClickHouse defaults must be
+    mirrored onto it.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+    from superset.db_engine_specs.clickhouse import (
+        ClickHouseConnectEngineSpec,
+        ClickHouseEngineSpec,
+    )
+
+    connect = DISALLOWED_SQL_FUNCTIONS[ClickHouseConnectEngineSpec.engine]
+    native = DISALLOWED_SQL_FUNCTIONS[ClickHouseEngineSpec.engine]
+    assert connect == native
+    assert connect is not native
+    assert "remote" in connect
+
+
+def test_get_function_names_unreachable_database_logs_warning() -> None:
+    """
+    An unreachable database yields no function names and a warning, not an error.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.db_engine_specs.clickhouse import ClickHouseEngineSpec
+
+    database = Mock()
+    database.get_df.side_effect = OperationalError(
+        "SELECT name FROM system.functions", {}, Exception("HTTP status 503")
+    )
+
+    with patch("superset.db_engine_specs.clickhouse.logger") as logger:
+        assert ClickHouseEngineSpec.get_function_names(database) == []
+
+    assert logger.warning.called
+    assert not logger.error.called

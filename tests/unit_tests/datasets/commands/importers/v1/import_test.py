@@ -61,6 +61,181 @@ from tests.integration_tests.fixtures.importexport import (
 from tests.unit_tests.conftest import with_feature_flags
 
 
+@pytest.mark.parametrize("managed", [False, True])
+@pytest.mark.parametrize(
+    "overwrite,deleted", [(True, False), (False, False), (False, True)]
+)
+def test_import_dataset_changed_database(
+    mocker: MockerFixture,
+    session: Session,
+    managed: bool,
+    overwrite: bool,
+    deleted: bool,
+) -> None:
+    """A database change preserves the dataset and its chart references."""
+    from flask_appbuilder.security.sqla.models import ViewMenu
+
+    from superset.models.slice import Slice
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    SqlaTable.metadata.create_all(session.get_bind())
+    source = Database(database_name="source", sqlalchemy_uri="sqlite://")
+    target = Database(database_name="target", sqlalchemy_uri="sqlite://")
+    session.add_all([source, target])
+    session.flush()
+    config = {
+        "uuid": uuid.uuid4(),
+        "table_name": "moving_dataset",
+        "schema": "main",
+        "catalog": "primary",
+        "sql": "SELECT 1 AS id",
+        "database_id": source.id,
+        "is_managed_externally": managed,
+        "columns": [
+            {"column_name": "id", "type": "INTEGER", "uuid": str(uuid.uuid4())}
+        ],
+        "metrics": [
+            {
+                "metric_name": "count",
+                "expression": "COUNT(*)",
+                "uuid": str(uuid.uuid4()),
+            }
+        ],
+    }
+    original = import_dataset(copy.deepcopy(config))
+    chart = Slice(
+        slice_name="attached chart", datasource_id=original.id, datasource_type="table"
+    )
+    session.add(chart)
+    if deleted:
+        original.deleted_at = datetime(2026, 1, 1)
+    session.flush()
+    original_id = original.id
+    column_identity = (original.columns[0].id, original.columns[0].uuid)
+    metric_identity = (original.metrics[0].id, original.metrics[0].uuid)
+    original_perm = original.perm
+    assert original.database is source
+    config["database_id"] = target.id
+
+    imported = import_dataset(copy.deepcopy(config), overwrite=overwrite)
+    assert imported.database is (target if overwrite or deleted else source)
+    session.flush()
+    session.expire_all()
+
+    assert imported.id == original_id
+    assert imported.uuid == config["uuid"]
+    assert imported.database_id == (target.id if overwrite or deleted else source.id)
+    assert imported.database.id == imported.database_id
+    assert imported.is_managed_externally == managed
+    assert imported.deleted_at is None
+    assert chart.datasource_id == original_id
+    assert imported.perm == imported.get_perm()
+    assert chart.perm == imported.perm
+    assert (imported.columns[0].id, imported.columns[0].uuid) == column_identity
+    assert (imported.metrics[0].id, imported.metrics[0].uuid) == metric_identity
+    assert imported.schema_perm == imported.get_schema_perm()
+    assert imported.catalog_perm == security_manager.get_catalog_perm(
+        imported.database.database_name, imported.catalog
+    )
+    assert chart.schema_perm == imported.schema_perm
+    assert chart.catalog_perm == imported.catalog_perm
+    assert session.query(ViewMenu).filter_by(name=imported.perm).count() == 1
+    if overwrite or deleted:
+        assert session.query(ViewMenu).filter_by(name=original_perm).count() == 0
+    assert session.query(SqlaTable).filter_by(uuid=config["uuid"]).count() == 1
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("collision_deleted", [False, True])
+@pytest.mark.parametrize("collision_on_target", [False, True])
+def test_import_dataset_changed_database_collision(
+    mocker: MockerFixture,
+    session: Session,
+    deleted: bool,
+    collision_deleted: bool,
+    collision_on_target: bool,
+) -> None:
+    """Check the destination database before moving or restoring a dataset."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    SqlaTable.metadata.create_all(session.get_bind())
+    source = Database(database_name="source", sqlalchemy_uri="sqlite://")
+    target = Database(database_name="target", sqlalchemy_uri="sqlite://")
+    session.add_all([source, target])
+    session.flush()
+    original = SqlaTable(table_name="moving_dataset", schema="main", database=source)
+    collision = SqlaTable(
+        table_name="target_name",
+        schema="main",
+        database=target if collision_on_target else source,
+    )
+    session.add_all([original, collision])
+    if deleted:
+        original.deleted_at = datetime(2026, 1, 1)
+    if collision_deleted:
+        collision.deleted_at = datetime(2026, 1, 1)
+    session.flush()
+    config = {
+        "uuid": original.uuid,
+        "table_name": "target_name",
+        "schema": original.schema,
+        "database_id": target.id,
+    }
+
+    if collision_on_target:
+        with pytest.raises(ImportFailedError, match="another.*dataset"):
+            import_dataset(config, overwrite=True)
+        assert original.database_id == source.id
+        assert (original.deleted_at is not None) == deleted
+    else:
+        imported = import_dataset(config, overwrite=True)
+        assert imported.id == original.id
+        assert imported.database_id == target.id
+        assert imported.table_name == "target_name"
+        assert imported.deleted_at is None
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("null_key", ["schema", "catalog"])
+def test_import_dataset_changed_database_ambiguous_null_identity(
+    mocker: MockerFixture, session: Session, deleted: bool, null_key: str
+) -> None:
+    """An ambiguous lookup must not report success without moving the dataset."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    SqlaTable.metadata.create_all(session.get_bind())
+    source = Database(database_name="source", sqlalchemy_uri="sqlite://")
+    target = Database(database_name="target", sqlalchemy_uri="sqlite://")
+    original = SqlaTable(
+        table_name="moving_dataset", schema="main", catalog="primary", database=source
+    )
+    other = SqlaTable(
+        table_name="moving_dataset", schema="main", catalog="primary", database=target
+    )
+    setattr(other, null_key, "other")
+    if deleted:
+        original.deleted_at = datetime(2026, 1, 1)
+    session.add_all([source, target, original, other])
+    session.flush()
+    config = {
+        "uuid": str(original.uuid),
+        "table_name": original.table_name,
+        "schema": "main",
+        "catalog": "primary",
+        "database_id": target.id,
+        null_key: None,
+    }
+
+    with pytest.raises(ImportFailedError, match="cannot be moved.*ambiguous"):
+        import_dataset(config, overwrite=True)
+
+    assert original.database_id == source.id
+    assert (original.deleted_at is not None) == deleted
+    assert original.schema == "main"
+    assert original.catalog == "primary"
+
+
 def test_import_dataset(mocker: MockerFixture, session: Session) -> None:
     """
     Test importing a dataset.
@@ -889,10 +1064,6 @@ def test_import_dataset_database_repoint_runs_binding_check(
 
     mocker.patch.object(security_manager, "can_access", return_value=True)
     mocker.patch.object(security_manager, "is_editor", return_value=True)
-    # The access check runs before import_from_dict; stub the mutation so the
-    # test isolates whether the binding check ran (a real DB-identity change
-    # drives import_from_dict down an insert path that is orthogonal here).
-    mocker.patch.object(SqlaTable, "import_from_dict", return_value=existing)
     binding_checks: list[dict[str, Any]] = []
 
     def record(**kwargs: Any) -> None:
@@ -914,13 +1085,15 @@ def test_import_dataset_database_repoint_runs_binding_check(
             "columns": [],
         }
     )
-    import_dataset(config, overwrite=True)
+    imported = import_dataset(config, overwrite=True)
 
     assert len(binding_checks) == 1
     # Authorized against the REQUESTED connection, not the stored one.
     assert binding_checks[0]["database"] is db_b
     assert binding_checks[0]["table"].table == "orders"
     assert binding_checks[0].get("allow_editorship") is False
+    assert imported.id == existing.id
+    assert imported.database_id == db_b.id
 
 
 def test_import_dataset_template_params_only_change_runs_binding_check(
@@ -1366,6 +1539,71 @@ def test_import_dataset_schema_rejects_duplicate_column_uuids() -> None:
 
     assert "columns" in excinfo.value.messages
     assert duplicate in str(excinfo.value.messages["columns"])
+
+
+@pytest.mark.parametrize(
+    "extra", [{"default_time_filter": "Last dya"}, '{"default_time_filter": "foo"}']
+)
+def test_import_dataset_schema_rejects_an_invalid_default_time_filter(
+    extra: Any,
+) -> None:
+    """An import with a default time filter the parser rejects fails."""
+    config = {**_dataset_config_with_children(metrics=[], columns=[]), "extra": extra}
+
+    with pytest.raises(ValidationError) as excinfo:
+        ImportV1DatasetSchema().load(config)
+
+    assert "extra" in excinfo.value.messages
+
+
+def test_import_dataset_schema_accepts_a_valid_default_time_filter() -> None:
+    """A valid default time filter is imported unchanged."""
+    config = {
+        **_dataset_config_with_children(metrics=[], columns=[]),
+        "extra": {"default_time_filter": "Last week"},
+    }
+
+    assert ImportV1DatasetSchema().load(config)["extra"] == {
+        "default_time_filter": "Last week"
+    }
+
+
+@pytest.mark.parametrize("offset", ["3.5", 3.5])
+def test_import_dataset_schema_accepts_fractional_offset(offset: str | float) -> None:
+    """A fractional Hours offset is loaded as a float, not rejected or rounded."""
+    config = {
+        **_dataset_config_with_children(metrics=[], columns=[]),
+        "offset": offset,
+    }
+
+    assert ImportV1DatasetSchema().load(config)["offset"] == 3.5
+
+
+def test_import_dataset_keeps_fractional_offset(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """Importing a dataset with a fractional Hours offset stores it unchanged."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config = {
+        "table_name": "my_table",
+        "offset": 3.5,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_id": database.id,
+    }
+
+    sqla_table = import_dataset(config)
+
+    assert sqla_table.offset == 3.5
 
 
 def test_import_dataset_schema_allows_distinct_and_missing_child_uuids() -> None:
@@ -2891,6 +3129,21 @@ def test_validate_data_uri_file_scheme_examples_allowed() -> None:
     validate_data_uri(uri_in_examples)
 
 
+def test_dataset_forbidden_data_uri_is_a_client_error_not_500() -> None:
+    """``DatasetForbiddenDataURI`` is raised when the forbidden-data-URI
+    security control correctly rejects a payload during dataset import.
+    That rejection must surface to the REST client as a 400 (bad/forbidden
+    input), not escape as an unhandled 500 — it inherits from
+    ``ImportRefusedError`` (not the base ``ImportFailedError``, whose
+    default ``status`` is 500) precisely so the REST layer's generic
+    ``CommandException``-to-response handling picks the right status."""
+    from superset.commands.exceptions import ImportRefusedError
+
+    exc = DatasetForbiddenDataURI()
+    assert isinstance(exc, ImportRefusedError)
+    assert exc.status == 400
+
+
 def test_validate_data_uri_file_scheme_outside_examples_blocked() -> None:
     """file:// URIs outside the examples folder are blocked."""
     current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = []
@@ -2958,6 +3211,94 @@ def test_validate_data_uri_no_hostname_raises() -> None:
     # "not hostname or not is_safe_host(hostname)" guard.
     with pytest.raises(DatasetForbiddenDataURI):
         validate_data_uri("data:text/csv,col1,col2")
+
+
+@pytest.mark.parametrize(
+    "data_uri",
+    [
+        "ftp://files.example.com/data.csv",
+        "ftps://files.example.com/data.csv",
+        "gopher://files.example.com/data.csv",
+    ],
+)
+def test_validate_data_uri_rejects_non_http_schemes(data_uri: str) -> None:
+    """Remote fetches are constrained to http and https; other schemes are
+    rejected even when the host would pass the allowlist and host checks, so
+    the fetch always goes through the http/https openers."""
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        with pytest.raises(DatasetForbiddenDataURI):
+            validate_data_uri(data_uri)
+
+
+@pytest.mark.parametrize(
+    "data_uri",
+    [
+        "http://files.example.com/data.csv",
+        "https://files.example.com/data.csv",
+    ],
+)
+def test_validate_data_uri_allows_http_and_https_schemes(data_uri: str) -> None:
+    """http and https URLs that pass the allowlist and host checks remain
+    permitted after the scheme constraint is applied."""
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        # Should not raise.
+        validate_data_uri(data_uri)
+
+
+def test_redirect_handler_rejects_non_http_scheme_target() -> None:
+    """A redirect pointing at a non-http(s) scheme is rejected by re-running
+    validate_data_uri() on the new URL before it is followed."""
+    from superset.commands.dataset.importers.v1.utils import (
+        _ValidatingRedirectHandler,
+    )
+
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+
+    handler = _ValidatingRedirectHandler()
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        req = request.Request("http://files.example.com/data.csv")
+        with pytest.raises(DatasetForbiddenDataURI):
+            handler.redirect_request(
+                req,
+                io.BytesIO(b""),
+                302,
+                "Found",
+                {},
+                "ftp://files.example.com/data.csv",
+            )
+
+
+def test_import_dataset_schema_rejects_non_http_data_url() -> None:
+    """The import schema's ``data`` URL field accepts http/https only; ftp and
+    ftps URLs (admitted by the marshmallow default) are rejected."""
+    schema = ImportV1DatasetSchema()
+    for scheme in ("ftp", "ftps"):
+        with pytest.raises(ValidationError):
+            schema.load(
+                {"data": f"{scheme}://files.example.com/data.csv"},
+                partial=True,
+            )
+    # http/https stay valid.
+    for scheme in ("http", "https"):
+        loaded = schema.load(
+            {"data": f"{scheme}://files.example.com/data.csv"},
+            partial=True,
+        )
+        assert loaded["data"] == f"{scheme}://files.example.com/data.csv"
 
 
 def test_redirect_handler_blocks_disallowed_redirect_target() -> None:

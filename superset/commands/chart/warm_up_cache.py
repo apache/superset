@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Mapping
 from typing import Any, cast, Optional, Union
 
 from superset.commands.base import BaseCommand
@@ -34,8 +33,8 @@ from superset.semantic_layers.access import (
     SemanticLayersDisabledError,
 )
 from superset.utils import json
-from superset.utils.core import error_msg_from_exception, QueryObjectFilterClause
-from superset.views.utils import get_dashboard_extra_filters
+from superset.utils.core import error_msg_from_exception
+from superset.views.utils import get_dashboard_extra_filters_and_overrides
 
 
 class ChartWarmUpCacheCommand(BaseCommand):
@@ -49,49 +48,43 @@ class ChartWarmUpCacheCommand(BaseCommand):
         self._dashboard_id = dashboard_id
         self._extra_filters = extra_filters
 
-    def _get_dashboard_filters(self, chart_id: int) -> list[dict[str, Any]]:
-        """Retrieve dashboard filters from extra_filters or dashboard metadata."""
+    def _get_dashboard_filters(
+        self, chart_id: int
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """
+        Retrieve dashboard filters and the dashboard's native overrides.
+
+        Explicit ``extra_filters`` leave the chart's saved time settings unchanged.
+        """
         if not self._dashboard_id:
-            return []
+            return [], {}
 
         if self._extra_filters:
-            return json.loads(self._extra_filters)
+            extra_filters = json.loads(self._extra_filters)
+            if not isinstance(extra_filters, list):
+                raise ChartInvalidError(
+                    "extra_filters must be a JSON list of filter clauses"
+                )
+            return extra_filters, {}
 
-        return get_dashboard_extra_filters(chart_id, self._dashboard_id)
+        return get_dashboard_extra_filters_and_overrides(chart_id, self._dashboard_id)
 
     def _warm_up_non_legacy_cache(self, chart: Slice) -> tuple[Any, Any]:
         """Warm up cache for non-legacy visualizations."""
-        query_context = chart.get_query_context()
+        dashboard_filters, dashboard_overrides = self._get_dashboard_filters(chart.id)
+        # Apply the dashboard's filter clauses and its Time Range, Time Grain and
+        # Time Column defaults before the factory derives each query's bounds
+        # and time column, as the dashboard sends them.
+        query_context = chart.get_query_context(
+            dashboard_overrides=dashboard_overrides,
+            dashboard_filters=dashboard_filters,
+        )
 
         if not query_context:
             raise ChartInvalidError(
                 "Chart's query context does not exist. Open the chart in "
                 "Explore once (or re-save it) to generate it."
             )
-
-        # Apply dashboard filters if dashboard_id is provided
-        if dashboard_filters := self._get_dashboard_filters(chart.id):
-            # These filters enter after QueryObjectFactory has stripped private
-            # discovery flags from the saved chart query.
-            if any(
-                isinstance(predicate, Mapping) and "is_literal" in predicate
-                for predicate in dashboard_filters
-            ):
-                dashboard_filters = [
-                    {
-                        key: value
-                        for key, value in predicate.items()
-                        if key != "is_literal"
-                    }
-                    if isinstance(predicate, Mapping) and "is_literal" in predicate
-                    else predicate
-                    for predicate in dashboard_filters
-                ]
-            for query in query_context.queries:
-                query.filter = (
-                    cast(list[QueryObjectFilterClause], dashboard_filters)
-                    + query.filter
-                )
 
         query_context.force = True
         command = ChartDataCommand(query_context)

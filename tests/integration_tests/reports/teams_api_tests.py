@@ -43,6 +43,7 @@ class TestTeamsDestinationsApi(SupersetTestCase):
             role,
             password=password,
         )
+        assert user
         try:
             self.login(user.username, password=password)
             with patch(
@@ -76,6 +77,7 @@ class TestTeamsDestinationsApi(SupersetTestCase):
             role,
             password=password,
         )
+        assert user
         try:
             self.login(user.username, password=password)
             with patch("superset.reports.api.list_teams_destinations") as discover:

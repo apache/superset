@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120014: the conditional-write lock refreshes the entity it locks.
+"""The conditional-write lock refreshes the entity it locks.
 
 Two-transaction behavioral proof for the ``lock_entity_for_update`` fix
 (mechanism documented on the helper itself). The staleness is

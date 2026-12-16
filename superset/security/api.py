@@ -40,6 +40,7 @@ from marshmallow import (
 )
 from sqlalchemy import asc, desc
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset.commands.dashboard.embedded.exceptions import (
     EmbeddedDashboardAccessDeniedError,
@@ -69,6 +70,7 @@ from superset.security.guest_token import (
     GuestTokenResourceType,
 )
 from superset.utils.core import get_user_id
+from superset.utils.filters import BaseAllTextFilter
 from superset.views.base_api import (
     BaseSupersetApi,
     BaseSupersetModelRestApi,
@@ -466,6 +468,22 @@ class RoleRestAPI(BaseSupersetApi):
             return self.response_500(message="An unexpected error occurred")
 
 
+class UserRegistrationAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
+    """
+    Global search for pending registrations, on the same columns as the user
+    search. Never ``registration_hash``: see ``UserRegistrationsRestAPI``.
+    """
+
+    arg_name = "user_registration_all_text"
+
+    def get_columns(self) -> list[ColumnElement[Any]]:
+        return [
+            RegisterUser.username,
+            RegisterUser.first_name + " " + RegisterUser.last_name,
+            RegisterUser.email,
+        ]
+
+
 class UserRegistrationsRestAPI(BaseSupersetModelRestApi):
     """
     APIs for listing user registrations (Admin only)
@@ -508,6 +526,7 @@ class UserRegistrationsRestAPI(BaseSupersetModelRestApi):
         "last_name",
         "registration_date",
     ]
+    search_filters = {"username": [UserRegistrationAllTextFilter]}
 
 
 class PasswordRecoveryRequestSchema(Schema):
@@ -578,14 +597,17 @@ def _is_admin_recovery_request() -> bool:
 
 
 class PasswordRecoveryRestApi(BaseSupersetApi):
-    """Self-service password recovery for ``AUTH_DB`` accounts.
+    """Password recovery for ``AUTH_DB`` accounts.
 
-    Both endpoints are anonymous on purpose (no ``@protect``): they are used by
-    people who cannot sign in. They are CSRF-protected like any other Superset
-    API and rate limited per client address through FAB's limiter. They are
-    deliberately not wrapped in ``event_logger.log_this``, which would copy the
-    request body (the token and the new password) into the logs table; the
-    commands write curated audit events instead.
+    The self-service endpoints are anonymous on purpose (no ``@protect``):
+    they are used by people who cannot sign in, and they are rate limited per
+    client address through FAB's limiter. The admin endpoint is the opposite:
+    it is ``@protect``-ed behind the ``admin_request_password_recovery``
+    permission and exempt from that limit, since its caller is a signed-in
+    admin. All of them are CSRF-protected like any other Superset API. They
+    are deliberately not wrapped in ``event_logger.log_this``, which would
+    copy the request body (the token and the new password) into the logs
+    table; the commands write curated audit events instead.
     """
 
     resource_name = "security"
@@ -786,6 +808,17 @@ class PasswordRecoveryRestApi(BaseSupersetApi):
               description: Password recovery is disabled, or no such user
             429:
               description: Too many requests
+            500:
+              description: >-
+                The reset link could not be sent (for example, the mail
+                server is unreachable, or no base URL is configured)
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
         """
         if not password_recovery.is_enabled():
             return self.response_404()
