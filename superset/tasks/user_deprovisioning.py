@@ -273,6 +273,14 @@ def deprovision_users() -> dict[str, Any]:
                         logger.error("user_deprovisioning: aborted: %s", fresh.abort)
                         stats_logger_manager.instance.incr(f"{_METRIC_PREFIX}.aborted")
                         return {"aborted": 1, "reason": fresh.abort}
+                    late = [i for i in fresh.excluded if i not in decision.excluded]
+                    if late:
+                        logger.warning(
+                            "user_deprovisioning: excluded during the run, "
+                            "need manual review: %s",
+                            late,
+                        )
+                        decision.excluded.extend(late)
                     keep = set(fresh.deactivate)
                     deactivated = _apply([i for i in decision.deactivate if i in keep])
             except LockAlreadyHeldException:

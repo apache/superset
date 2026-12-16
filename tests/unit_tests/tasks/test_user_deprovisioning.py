@@ -229,8 +229,10 @@ def test_task_skips_users_whose_roles_changed_during_the_run(app: Flask) -> None
     load = patch.object(module, "_load_users", side_effect=[before, after])
     _, apply, stats = _patched(before)
     with app.app_context(), load, apply as applied, stats:
-        deprovision_users()
+        out = deprovision_users()
     applied.assert_called_once_with([1])
+    # Excluded only by the fresh plan, so it is reported for review too.
+    assert out["excluded"] == 1
 
 
 def test_task_aborts_when_the_fresh_plan_aborts(app: Flask) -> None:
