@@ -7062,7 +7062,7 @@ class GetChartDataRequest(QueryCacheControl):
     def validate_extra_form_data(
         cls, value: dict[str, Any] | None
     ) -> dict[str, Any] | None:
-        """Reject a malformed filters list, which would otherwise be dropped."""
+        """Reject malformed filter lists, which would otherwise be dropped."""
         if not value:
             return value
         filters = value.get("filters")
@@ -7073,6 +7073,22 @@ class GetChartDataRequest(QueryCacheControl):
             raise ValueError(
                 "extra_form_data.filters must be a list of objects like "
                 '{"col": "country", "op": "IN", "val": ["US"]}.'
+            )
+        adhoc_filters = value.get("adhoc_filters")
+        # Mirrors split_adhoc_filters_into_base_filters, which drops other items.
+        if adhoc_filters is not None and not (
+            isinstance(adhoc_filters, list)
+            and all(
+                isinstance(f, dict)
+                and (f.get("expressionType"), f.get("clause"))
+                in {("SIMPLE", "WHERE"), ("SQL", "WHERE"), ("SQL", "HAVING")}
+                for f in adhoc_filters
+            )
+        ):
+            raise ValueError(
+                "extra_form_data.adhoc_filters must be a list of objects with "
+                'expressionType "SIMPLE" and clause "WHERE", or expressionType '
+                '"SQL" and clause "WHERE" or "HAVING".'
             )
         return value
 
@@ -7169,6 +7185,7 @@ class ChartData(BaseModel):
     # Internal handoff to the dashboard tool; not part of the public chart payload.
     _query_row_limits: list[int | None] = PrivateAttr(default_factory=list)
     _query_post_processing: list[list[str]] = PrivateAttr(default_factory=list)
+    _query_time_offsets: list[list[Any]] = PrivateAttr(default_factory=list)
     _display_labels: dict[str, str] = PrivateAttr(default_factory=dict)
 
     # Enhanced data description
@@ -7203,8 +7220,10 @@ class ChartData(BaseModel):
     limit_reached: bool = Field(
         False,
         description=(
-            "True when row_count equals row_limit: the result may be cut and more "
-            "rows may exist. Re-read with a higher limit before ranking or narrowing."
+            "True when any query may be cut by its row limit: its raw SQL row count "
+            "reached the limit, or its output after post-processing exceeded it. "
+            "More rows may exist, so re-read with a higher limit before ranking or "
+            "narrowing."
         ),
     )
 

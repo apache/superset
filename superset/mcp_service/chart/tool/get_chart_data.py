@@ -562,6 +562,10 @@ def _with_query_post_processing(
         getattr(query, "row_limit", None)
         for query in getattr(query_context, "queries", None) or []
     ]
+    response._query_time_offsets = [
+        list(getattr(query, "time_offsets", None) or [])
+        for query in getattr(query_context, "queries", None) or []
+    ]
     limits = response._query_row_limits
     operations = response._query_post_processing
     reached: list[bool] = []
@@ -603,16 +607,27 @@ def _row_coverage(
     rowcount = query_result.get("rowcount")
     if not limit:
         return rowcount, False
-    if (raw := query_result.get("sql_rowcount")) is not None:
-        return (None, True) if raw >= limit else (rowcount, False)
     row_count = len(query_result.get("data") or [])
+    if (raw := query_result.get("sql_rowcount")) is not None:
+        # Post-processing such as resample can add rows that the output slice cuts.
+        cut = raw >= limit or row_count > limit
+        return (None, True) if cut else (rowcount, False)
     total, truncated = _completeness(row_count, rowcount, limit, operations)
     return total, truncated
 
 
-def _ignored_extra_form_data_keys(extra_form_data: dict[str, Any] | None) -> list[str]:
+def _ignored_extra_form_data_keys(
+    extra_form_data: dict[str, Any] | None,
+    query_time_offsets: list[list[Any]],
+) -> list[str]:
     """Keys the MCP query path accepts but does not apply."""
-    return sorted(set(extra_form_data or {}) - _APPLIED_EXTRA_FORM_DATA_KEYS)
+    ignored = set(extra_form_data or {}) - _APPLIED_EXTRA_FORM_DATA_KEYS
+    # A Table query rebuilt from form data inherits time_compare as an offset.
+    if (extra_form_data or {}).get("time_compare") in [
+        offset for offsets in query_time_offsets for offset in offsets
+    ]:
+        ignored.discard("time_compare")
+    return sorted(ignored)
 
 
 def _build_query_results(
@@ -2234,7 +2249,9 @@ async def execute_chart_data(
     try:
         response = await _get_chart_data(request, ctx)
         if isinstance(response, ChartData) and (
-            ignored := _ignored_extra_form_data_keys(request.extra_form_data)
+            ignored := _ignored_extra_form_data_keys(
+                request.extra_form_data, response._query_time_offsets
+            )
         ):
             response.ignored_extra_form_data_keys = ignored
             response.insights.append(

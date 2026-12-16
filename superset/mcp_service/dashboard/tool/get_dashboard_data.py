@@ -183,7 +183,7 @@ def _summarize_chart_data(
         truncated=truncated,
         queries=queries,
         headline=result.headline,
-        filtered=bool(extra),
+        filtered=bool(set(extra or {}) - set(result.ignored_extra_form_data_keys)),
         ignored_extra_form_data_keys=result.ignored_extra_form_data_keys,
     )
 

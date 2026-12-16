@@ -1570,7 +1570,19 @@ def test_number_format_examples_are_currency_neutral() -> None:
     [
         {"time_range": "2025-01-01 : 2026-01-01"},
         {"filters": [{"col": "country", "op": "IN", "val": ["US"]}]},
-        {"filters": None, "adhoc_filters": [{"expressionType": "SIMPLE"}]},
+        {
+            "filters": None,
+            "adhoc_filters": [
+                {
+                    "expressionType": "SIMPLE",
+                    "clause": "WHERE",
+                    "subject": "country",
+                    "operator": "==",
+                    "comparator": "US",
+                },
+                {"expressionType": "SQL", "clause": "HAVING", "sqlExpression": "1=1"},
+            ],
+        },
         {"granularity_sqla": "ship_date", "time_grain_sqla": "P1M"},
     ],
 )
@@ -1604,3 +1616,24 @@ def test_get_chart_data_request_rejects_malformed_filters(
 ) -> None:
     with pytest.raises(ValueError, match="filters must be a list"):
         GetChartDataRequest(identifier=1, extra_form_data=extra_form_data)
+
+
+@pytest.mark.parametrize(
+    "adhoc_filters",
+    [
+        [{"expressionType": "SIMPLE", "subject": "country", "operator": "=="}],
+        [{"expressionType": "SIMPLE", "clause": "HAVING", "subject": "country"}],
+        [{"expressionType": "SQL", "sqlExpression": "1=1"}],
+        [{"clause": "WHERE", "sqlExpression": "1=1"}],
+        ["country = 'US'"],
+        {"expressionType": "SQL", "clause": "WHERE", "sqlExpression": "1=1"},
+    ],
+)
+def test_get_chart_data_request_rejects_adhoc_filters_that_would_be_dropped(
+    adhoc_filters: Any,
+) -> None:
+    """The query split keeps only SIMPLE WHERE and SQL WHERE/HAVING items."""
+    with pytest.raises(ValueError, match="adhoc_filters must be a list"):
+        GetChartDataRequest(
+            identifier=1, extra_form_data={"adhoc_filters": adhoc_filters}
+        )

@@ -3715,6 +3715,37 @@ class TestSavedChartExtraFormDataFilters:
         assert data["total_rows"] is None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("export_format", ["json", "csv", "excel"])
+    async def test_rows_added_by_post_processing_and_cut_are_reported(
+        self, mcp_server: Any, mock_auth: Any, export_format: str
+    ) -> None:
+        """Gap filling can push output past the limit the result is sliced to."""
+        command_result = chart_data_command_result(
+            [{"country": c} for c in ("A", "B", "C", "D", "E")],
+            columns=["country"],
+            coltypes=[GenericDataType.STRING],
+        )
+        command_result["queries"][0]["sql_rowcount"] = 2
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            request_overrides={"limit": 3, "format": export_format},
+            queries=[
+                {
+                    "columns": ["country"],
+                    "metrics": ["count"],
+                    "filters": [],
+                    "post_processing": [{"operation": "resample"}],
+                }
+            ],
+        )
+        data = json.loads(result.content[0].text)
+
+        assert data["limit_reached"] is True
+        assert data["total_rows"] is None
+
+    @pytest.mark.asyncio
     async def test_any_truncated_layer_sets_the_flag(
         self, mcp_server: Any, mock_auth: Any
     ) -> None:
@@ -7242,3 +7273,92 @@ def test_gauge_exports_and_docs_describe_nonfinite_as_blank(engine: str) -> None
     assert "non-finite floats to null before export" in guide
     assert "indistinguishable from SQL NULL" in guide
     assert "matching CSV and distinguishing them from blank NULL cells" not in guide
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("comparison_type", "ignored"),
+    [("values", []), (None, ["time_compare"])],
+)
+async def test_time_compare_applied_by_a_rebuilt_table_query_is_not_ignored(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    comparison_type: str | None,
+    ignored: list[str],
+) -> None:
+    """A table rebuilt from form_data inherits time_compare as a time offset."""
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    chart = SimpleNamespace(
+        id=12,
+        slice_name="Orders",
+        viz_type="table",
+        datasource_id=1,
+        datasource_type="table",
+        query_context=None,
+        params=json.dumps(
+            {
+                "viz_type": "table",
+                "query_mode": "aggregate",
+                "groupby": ["country"],
+                "metrics": ["count"],
+                "comparison_type": comparison_type,
+            }
+        ),
+    )
+
+    class QueryContextFactory:
+        def create(self, **kwargs: Any) -> object:
+            return SimpleNamespace(
+                queries=[
+                    SimpleNamespace(
+                        row_limit=query.get("row_limit"),
+                        post_processing=query.get("post_processing"),
+                        time_offsets=query.get("time_offsets"),
+                        filter=query.get("filters", []),
+                        time_range=query.get("time_range"),
+                        to_dict=lambda query=query: dict(query),
+                    )
+                    for query in kwargs["queries"]
+                ],
+                form_data=kwargs["form_data"],
+            )
+
+    class Command:
+        def __init__(self, _context: Any) -> None: ...
+        def validate(self) -> None: ...
+        def run(self) -> dict[str, Any]:
+            return chart_data_command_result(
+                [{"country": "US", "count": 1}],
+                columns=["country", "count"],
+                coltypes=[GenericDataType.STRING, GenericDataType.NUMERIC],
+            )
+
+    monkeypatch.setattr(
+        "superset.common.query_context_factory.QueryContextFactory",
+        QueryContextFactory,
+    )
+    monkeypatch.setattr(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand", Command
+    )
+    monkeypatch.setattr(module, "find_chart_by_identifier", lambda *a, **k: chart)
+    monkeypatch.setattr(
+        module,
+        "validate_chart_dataset",
+        lambda *a, **k: SimpleNamespace(is_valid=True, warnings=[], error=None),
+    )
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_chart_data",
+            {
+                "request": {
+                    "identifier": 12,
+                    "extra_form_data": {"time_compare": "1 year ago"},
+                }
+            },
+        )
+    data = json.loads(result.content[0].text)
+
+    assert "error_type" not in data
+    assert data["ignored_extra_form_data_keys"] == ignored
