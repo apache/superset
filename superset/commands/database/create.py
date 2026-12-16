@@ -21,7 +21,9 @@ from typing import Any, Optional
 from flask import current_app as app
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
+from sqlalchemy.exc import IntegrityError
 
+from superset import db
 from superset.commands.base import BaseCommand
 from superset.commands.database.exceptions import (
     DatabaseConnectionFailedError,
@@ -117,10 +119,11 @@ class CreateDatabaseCommand(BaseCommand):
             )
             # So we can show the original message
             raise
-        except (
-            DatabaseInvalidError,
-            Exception,
-        ) as ex:
+        except DatabaseInvalidError:
+            # Validation errors (e.g. a duplicate name caught by the unique
+            # constraint) keep their 422 response instead of becoming a 500.
+            raise
+        except Exception as ex:
             event_logger.log_with_context(
                 action=f"db_creation_failed.{ex.__class__.__name__}",
                 engine=engine,
@@ -139,9 +142,6 @@ class CreateDatabaseCommand(BaseCommand):
         database_name: Optional[str] = self._properties.get("database_name")
         if not database_name:
             exceptions.append(DatabaseRequiredFieldValidationError("database_name"))
-        else:
-            if not DatabaseDAO.validate_uniqueness(database_name):
-                exceptions.append(DatabaseExistsValidationError())
 
         if exceptions:
             exception = DatabaseInvalidError()
@@ -164,5 +164,16 @@ class CreateDatabaseCommand(BaseCommand):
 
         database = DatabaseDAO.create(attributes=self._properties)
         database.set_sqlalchemy_uri(database.sqlalchemy_uri)
+
+        try:
+            # Surface the INSERT here rather than at the transaction decorator's
+            # commit, so a duplicate name can be reported as a validation error.
+            db.session.flush()
+        except IntegrityError as ex:
+            # The unique constraint on ``Database.database_name`` is the
+            # authoritative check; a pre-flight query is not atomic with the insert.
+            raise DatabaseInvalidError(
+                exceptions=[DatabaseExistsValidationError()]
+            ) from ex
 
         return database

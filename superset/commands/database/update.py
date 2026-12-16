@@ -22,6 +22,7 @@ from functools import partial
 from typing import Any
 
 from flask_appbuilder.models.sqla import Model
+from sqlalchemy.exc import IntegrityError
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand
@@ -103,6 +104,16 @@ class UpdateDatabaseCommand(BaseCommand):
         # build new DB
         database = DatabaseDAO.update(self._model, self._properties)
         database.set_sqlalchemy_uri(database.sqlalchemy_uri)
+        try:
+            # Surface the UPDATE here rather than at the transaction decorator's
+            # commit, so a duplicate name can be reported as a validation error.
+            db.session.flush()
+        except IntegrityError as ex:
+            # The unique constraint on ``Database.database_name`` is the
+            # authoritative check; a pre-flight query is not atomic with the update.
+            raise DatabaseInvalidError(
+                exceptions=[DatabaseExistsValidationError()]
+            ) from ex
 
         new_catalog = database.get_default_catalog()
 
@@ -280,13 +291,6 @@ class UpdateDatabaseCommand(BaseCommand):
             )
 
     def validate(self) -> None:
-        if database_name := self._properties.get("database_name"):
-            if not DatabaseDAO.validate_update_uniqueness(
-                self._model_id,
-                database_name,
-            ):
-                raise DatabaseInvalidError(exceptions=[DatabaseExistsValidationError()])
-
         if self._model:
             self._check_no_unsafe_secret_rebind()
 
