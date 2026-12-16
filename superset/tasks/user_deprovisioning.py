@@ -168,9 +168,7 @@ def _load_users() -> list[UserRecord]:
     from superset import db
 
     user_model = security_manager.user_model
-    # End any open read transaction, so a later call sees rows committed since.
-    db.session.commit()
-    return [
+    records: list[UserRecord] = [
         {
             "id": user.id,
             "username": user.username or "",
@@ -181,6 +179,10 @@ def _load_users() -> list[UserRecord]:
         }
         for user in db.session.query(user_model).all()
     ]
+    # End the read transaction: the provider call can be slow, and a later
+    # call must see rows committed since.
+    db.session.commit()
+    return records
 
 
 def _apply(user_ids: Collection[int]) -> int:

@@ -2203,7 +2203,8 @@ CELERY_BEAT_SCHEDULER_EXPIRES = timedelta(weeks=1)
 # Deprovisioning" admin documentation for the ``beat_schedule`` entry.
 # An instance of ``superset.tasks.user_deprovisioning.UserDeprovisioningProvider``,
 # i.e. an object with ``statuses(emails) -> {email: True if deprovisioned}``.
-# Superset ships none; emails the adapter omits are untouched.
+# Superset ships a Slack adapter in superset.tasks.user_deprovisioning_slack;
+# emails the adapter omits are untouched.
 USER_DEPROVISIONING_PROVIDER: UserDeprovisioningProvider | None = None
 # Log what would change without changing it. Run this way first.
 USER_DEPROVISIONING_DRY_RUN: bool = True

@@ -84,7 +84,10 @@ def test_load_users_reads_roles_granted_through_groups() -> None:
         users = module._load_users()
     assert users[0]["roles"] == ["Admin"]
     sm.get_user_roles.assert_called_once_with(row)
-    db.session.commit.assert_called_once_with()
+    # Ends the read transaction after the query, not before it.
+    calls = [name for name, *_ in db.session.mock_calls]
+    assert calls[-1] == "commit"
+    assert calls.count("commit") == 1
 
 
 def test_unknown_users_are_untouched() -> None:

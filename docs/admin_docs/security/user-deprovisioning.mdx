@@ -102,7 +102,7 @@ To run once by hand:
 celery --app=superset.tasks.celery_app:app call users.deprovision
 ```
 
-The worker log shows the result. To undo a mistaken deactivation, re-enable the user in **Settings > List Users**, then turn back on the alerts and reports the run switched off for them in **Alerts & Reports**.
+The worker log shows the result. To undo a mistaken deactivation, first stop the adapter from reporting the user as deprovisioned, or give them a role in `USER_DEPROVISIONING_EXCLUDED_ROLES`; otherwise the next run deactivates them again. Then re-enable the user in **Settings > List Users** and turn back on the alerts and reports the run switched off for them in **Alerts & Reports**.
 
 ## Built-in Slack adapter
 
@@ -197,12 +197,16 @@ class Okta:
     def statuses(self, emails):
         out = {}
         for email in emails:
-            r = requests.get(
-                "https://example.okta.com/api/v1/users",
-                params={"search": f'profile.email eq "{email}"'},
-                headers={"Authorization": f"SSWS {OKTA_TOKEN}"}, timeout=30,
-            )
-            # Not raise_for_status(): its message holds the URL, and so the email.
+            # requests errors and raise_for_status() put the URL, and so the
+            # email, in their message: report the type or status code only.
+            try:
+                r = requests.get(
+                    "https://example.okta.com/api/v1/users",
+                    params={"search": f'profile.email eq "{email}"'},
+                    headers={"Authorization": f"SSWS {OKTA_TOKEN}"}, timeout=30,
+                )
+            except requests.RequestException as ex:
+                raise RuntimeError(f"Okta request failed: {type(ex).__name__}") from None
             if not r.ok:
                 raise RuntimeError(f"Okta returned HTTP {r.status_code}")
             if r.json():
