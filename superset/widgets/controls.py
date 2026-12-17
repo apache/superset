@@ -392,6 +392,18 @@ class DataBinding(SourceControls, MetricControl):
         ),
     )
 
+    @model_validator(mode="after")
+    def _no_sql_filters_on_semantic_view(self, info: ValidationInfo) -> DataBinding:
+        if info.context and info.context.get(PARTIAL_VALUES):
+            return self
+        if self.semantic_view_id is not None and any(
+            isinstance(item, SqlFilter) for item in self.filters
+        ):
+            raise ValueError(
+                "A semantic view takes column filters only, not SQL filters"
+            )
+        return self
+
     @field_validator("filters", mode="wrap")
     @classmethod
     def _filters_without_union_tags(
