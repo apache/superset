@@ -138,9 +138,8 @@ msgstr " 详细信息"
 msgid " near '%(highlight)s'"
 msgstr "在 '%(highlight)s' 附近"
 
-#, fuzzy
 msgid " to add calculated columns"
-msgstr "添加计算列"
+msgstr "以添加计算列"
 
 msgid " to add metrics"
 msgstr "以添加指标"
@@ -150,9 +149,8 @@ msgstr "以添加指标"
 msgid " to check for details."
 msgstr "查看详情。"
 
-#, fuzzy
 msgid " to edit or add columns and metrics."
-msgstr "编辑或增加列与指标"
+msgstr "以编辑或添加列和指标。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk,
@@ -177,7 +175,7 @@ msgstr "\"%s\"现在是系统的深色主题"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid "\"%s\" is now the system default theme"
 msgstr "\"%s\" 现在是系统默认主题"
 
@@ -265,7 +263,7 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid "%(label)s file"
 msgstr "%(label)s 文件"
 
@@ -305,7 +303,7 @@ msgstr "%(name)s.%(extension)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid "%(name)s.pdf"
 msgstr "%(name)s.pdf"
 
@@ -335,7 +333,7 @@ msgstr "数据库中不存在 %(object)s 。"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy, python-format
+#, python-format
 msgid "%(prefix)s %(title)s"
 msgstr "%(prefix)s %(title)s"
 
@@ -437,7 +435,7 @@ msgstr "%s 异常"
 msgid "%s MCP scopes"
 msgstr "%s 个 MCP 作用域"
 
-#, fuzzy, python-format
+#, python-format
 msgid "%s PASSWORD"
 msgstr "%s 密码"
 
@@ -479,7 +477,7 @@ msgstr "%s 已选（虚拟）"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, sr,
 # sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "%s Semantic View"
 msgstr "%s 语义视图"
 
@@ -701,7 +699,7 @@ msgstr[0] "%s 秒"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, sr,
 # sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "%s semantic view(s) added"
 msgstr "已添加 %s 个语义视图"
 
@@ -848,13 +846,12 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy, python-format
+#, python-format
 msgid "+ %s more"
 msgstr "+ 还有 %s 个"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid ", then paste the JSON below. See our"
 msgstr "，然后粘贴下面的 JSON。请参阅我们的"
 
@@ -916,7 +913,6 @@ msgstr "1天之前"
 msgid "1 hour"
 msgstr "1小时"
 
-#, fuzzy
 msgid "1 hourly frequency"
 msgstr "每小时一次的频率"
 
@@ -935,7 +931,6 @@ msgstr "1个月结束频率"
 msgid "1 month start frequency"
 msgstr "每月月初的频率"
 
-#, fuzzy
 msgid "1 week"
 msgstr "1周"
 
@@ -954,11 +949,9 @@ msgstr "1年"
 msgid "1 year ago"
 msgstr "1年之前"
 
-#, fuzzy
 msgid "1 year end frequency"
 msgstr "每年年末的频率"
 
-#, fuzzy
 msgid "1 year start frequency"
 msgstr "每年年初的频率"
 
@@ -987,7 +980,6 @@ msgstr "12小时"
 msgid "15 minute"
 msgstr "15分钟"
 
-#, fuzzy
 msgid "156 weeks"
 msgstr "156周"
 
@@ -997,13 +989,11 @@ msgstr "156周之前"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "1AS"
 msgstr "1AS"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "1D"
 msgstr "1D"
 
@@ -1016,21 +1006,18 @@ msgstr "1小时"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "1M"
 msgstr "1M"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "1T"
 msgstr "1T"
 
 msgid "2 (smoother)"
 msgstr ""
 
-#, fuzzy
 msgid "2 years"
 msgstr "2年"
 
@@ -1043,14 +1030,12 @@ msgstr "2/98百分位"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "22"
 msgstr "22"
 
 msgid "24 hours"
 msgstr "24小时"
 
-#, fuzzy
 msgid "28 days"
 msgstr "28天"
 
@@ -1063,7 +1048,6 @@ msgstr "2D"
 msgid "3 letter code of the country"
 msgstr "国家3字码"
 
-#, fuzzy
 msgid "3 years"
 msgstr "3年"
 
@@ -1073,9 +1057,8 @@ msgstr "3年前"
 msgid "30 days"
 msgstr "30天"
 
-#, fuzzy
 msgid "30 days ago"
-msgstr "30天之前"
+msgstr "30天前"
 
 msgid "30 minute"
 msgstr "30分钟"
@@ -1092,7 +1075,6 @@ msgstr "30秒钟"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "3D"
 msgstr "3D"
 
@@ -1111,28 +1093,24 @@ msgstr "5分钟"
 msgid "5 second"
 msgstr "5秒"
 
-#, fuzzy
 msgid "5 seconds"
 msgstr "5秒"
 
 msgid "5/95 percentiles"
 msgstr "5/95百分位"
 
-#, fuzzy
 msgid "52 weeks"
 msgstr "52周"
 
 msgid "52 weeks ago"
 msgstr "52周之前"
 
-#, fuzzy
 msgid "52 weeks starting Monday (freq=52W-MON)"
-msgstr "以周一开始的52周"
+msgstr "从周一开始的52周 (freq=52W-MON)"
 
 msgid "6 hour"
 msgstr "6小时"
 
-#, fuzzy
 msgid "6 hours"
 msgstr "6小时"
 
@@ -1142,14 +1120,12 @@ msgstr "60天"
 msgid "7 calendar day frequency"
 msgstr "7个日历日的频率"
 
-#, fuzzy
 msgid "7 days"
 msgstr "7天"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "7D"
 msgstr "7D"
 
@@ -1171,20 +1147,17 @@ msgstr "小于等于（<=）"
 msgid "<enter SQL expression here>"
 msgstr "输入SQL表达式"
 
-#, fuzzy
 msgid "<new column>"
-msgstr "新列"
+msgstr "<新列>"
 
-#, fuzzy
 msgid "<new metric>"
-msgstr "新指标"
+msgstr "<新指标>"
 
 msgid "<new spatial>"
 msgstr "<new spatial>"
 
-#, fuzzy
 msgid "<no type>"
-msgstr "无类型"
+msgstr "<无类型>"
 
 msgid "== (Is equal)"
 msgstr "等于（==）"
@@ -1266,7 +1239,6 @@ msgid ""
 "try again."
 msgstr "恢复看板过程中，该看板或此版本内的一张图表已被永久删除，因此本次未执行任何变更。请重试。"
 
-#, fuzzy
 msgid "A comma separated list of columns that should be parsed as dates"
 msgstr "应作为日期解析的列的逗号分隔列表。"
 
@@ -1300,7 +1272,6 @@ msgstr "已存在同名的数据库。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "A date is required when using custom date shift"
 msgstr "使用自定义日期偏移时需要提供日期"
 
@@ -1366,7 +1337,6 @@ msgstr "有权处理该图表的用户列表。可按名称或用户名搜索。
 msgid "A list of subjects who can view the chart. Searchable by name."
 msgstr "可以查看该图表的用户列表。可按名称搜索。"
 
-#, fuzzy
 msgid "A list of tags that have been applied to this chart."
 msgstr "已应用于此图表的标签列表。"
 
@@ -1396,9 +1366,8 @@ msgstr "应用于点半径的乘数。使用此选项可统一缩放所有点。
 msgid "A new chart and dashboard will be created."
 msgstr "将创建一个新图表和看板。"
 
-#, fuzzy
 msgid "A new chart will be created."
-msgstr "将会创建一个新图表"
+msgstr "将会创建一个新图表。"
 
 msgid "A new dashboard will be created."
 msgstr "将创建一个新看板。"
@@ -1626,7 +1595,6 @@ msgstr "API 密钥名称是必填项"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, sr,
 # sr_Latn]
-#, fuzzy
 msgid "API key revoked successfully"
 msgstr "API 密钥已成功撤销"
 
@@ -1673,7 +1641,6 @@ msgstr "接受"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # fr, it, ja, lv, mi, nl, ru, sk, sl, tr, uk]
-#, fuzzy
 msgid "Access"
 msgstr "访问"
 
@@ -1692,7 +1659,6 @@ msgstr "操作"
 msgid "Action Log"
 msgstr "操作日志"
 
-#, fuzzy
 msgid "Action Logs"
 msgstr "操作日志"
 
@@ -1764,7 +1730,6 @@ msgstr "在工具提示中添加查询A和查询B标识符，以帮助区分序�
 msgid "Add Role"
 msgstr "添加角色"
 
-#, fuzzy
 msgid "Add Rule"
 msgstr "新增规则"
 
@@ -1780,7 +1745,6 @@ msgstr "添加用户"
 msgid "Add a Plugin"
 msgstr "新增插件"
 
-#, fuzzy
 msgid "Add a dataset"
 msgstr "新增数据集"
 
@@ -1799,7 +1763,6 @@ msgstr "新增其他自定义参数"
 msgid "Add alert"
 msgstr "新增告警"
 
-#, fuzzy
 msgid "Add an annotation layer"
 msgstr "新增注释层"
 
@@ -1875,9 +1838,8 @@ msgstr "添加显示控件"
 msgid "Add divider"
 msgstr "添加分隔线"
 
-#, fuzzy
 msgid "Add extra connection information."
-msgstr "增加额外的连接信息"
+msgstr "添加额外的连接信息。"
 
 msgid "Add filter"
 msgstr "添加筛选"
@@ -1964,7 +1926,6 @@ msgstr "添加子分组"
 msgid "Add tag to entities"
 msgstr "给对象添加标签"
 
-#, fuzzy
 msgid "Add the name of the chart"
 msgstr "给图表添加名称"
 
@@ -2051,7 +2012,6 @@ msgstr "附加"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid ""
 "Adds color to the chart symbols based on the positive or negative change "
 "from the comparison value."
@@ -2075,25 +2035,21 @@ msgstr "高级选项"
 msgid "Advanced Analytics"
 msgstr "高级分析"
 
-#, fuzzy
 msgid "Advanced Data type"
 msgstr "高级数据类型"
 
 msgid "Advanced analytics"
 msgstr "高级分析"
 
-#, fuzzy
 msgid "Advanced analytics Query A"
 msgstr "高级分析查询A"
 
-#, fuzzy
 msgid "Advanced analytics Query B"
 msgstr "高级分析查询B"
 
 msgid "Advanced analytics post processing"
 msgstr "高级分析后处理"
 
-#, fuzzy
 msgid "Advanced data type"
 msgstr "高级数据类型"
 
@@ -2331,7 +2287,6 @@ msgstr "允许DDL和DML"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Allow changing catalogs"
 msgstr "允许更改目录"
 
@@ -2360,7 +2315,6 @@ msgid ""
 "their changes won't persist for the next time they open the chart."
 msgstr "允许最终用户通过拖放列标题来重新排列它们。请注意，他们所做的更改不会在下次打开图表时保留。"
 
-#, fuzzy
 msgid "Allow file uploads to database"
 msgstr "允许上传文件到数据库"
 
@@ -2381,9 +2335,8 @@ msgstr "允许浏览此数据库"
 msgid "Allow this database to be queried in SQL Lab"
 msgstr "允许在SQL工具箱中查询此数据库"
 
-#, fuzzy
 msgid "Allow users to select multiple values"
-msgstr "允许选择多个值"
+msgstr "允许用户选择多个值"
 
 msgid "Allowed Domains (comma separated)"
 msgstr "允许的域名（逗号分隔）"
@@ -2424,7 +2377,6 @@ msgid ""
 "explicitly filter the dataset."
 msgstr "区域%s存在歧义；请选择匹配的国家/区域格式，或对数据集进行显式筛选。"
 
-#, fuzzy
 msgid "An Error Occurred"
 msgstr "发生了一个错误"
 
@@ -2798,7 +2750,7 @@ msgstr "动画"
 msgid "Annotation"
 msgstr "注释"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Annotation Layer %s"
 msgstr "注释层 %s"
 
@@ -2879,7 +2831,6 @@ msgstr "注释不存在。"
 msgid "Annotation parameters are invalid."
 msgstr "注释参数无效。"
 
-#, fuzzy
 msgid "Annotation source"
 msgstr "注释来源"
 
@@ -2906,7 +2857,6 @@ msgstr "该数据集正在执行另一次保存操作，请重新发起当前请
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Ant Design Theme Editor"
 msgstr "Ant Design 主题编辑器"
 
@@ -2951,21 +2901,21 @@ msgstr "已应用指标'%s'"
 msgid "Applied a metric"
 msgstr "已应用一项指标"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Applied cross-filters (%d)"
-msgstr "应用的交叉筛选器 (%d)"
+msgstr "已应用的交叉筛选器 (%d)"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Applied filters (%d)"
-msgstr "应用的筛选器 (%d)"
+msgstr "已应用的筛选器 (%d)"
 
 #, python-format
 msgid "Applied filters (%s)"
 msgstr "应用的筛选器 (%s)"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Applied filters: %s"
-msgstr "应用的筛选器 (%s)"
+msgstr "已应用的筛选器：%s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -2978,7 +2928,6 @@ msgstr "仅当选择“单元格条”格式时适用：若启用“显示单元
 msgid "Apply"
 msgstr "应用"
 
-#, fuzzy
 msgid "Apply Filter"
 msgstr "应用筛选器"
 
@@ -2988,7 +2937,6 @@ msgstr "应用另一个看板筛选器"
 msgid "Apply conditional color formatting to columns"
 msgstr ""
 
-#, fuzzy
 msgid "Apply conditional color formatting to metric"
 msgstr "将条件颜色格式应用于指标"
 
@@ -3008,7 +2956,6 @@ msgstr "将自定义CSS应用于看板。使用类名或元素选择器来定位
 msgid "Apply date filter to children"
 msgstr ""
 
-#, fuzzy
 msgid "Apply filters"
 msgstr "应用筛选器"
 
@@ -3021,7 +2968,6 @@ msgstr ""
 msgid "April"
 msgstr "四月"
 
-#, fuzzy
 msgid "Arc"
 msgstr "圆弧"
 
@@ -3102,7 +3048,7 @@ msgstr "您确定要取消吗？"
 msgid "Are you sure you want to delete"
 msgstr "确定要删除吗"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Are you sure you want to delete %s?"
 msgstr "确定要删除 %s 吗？"
 
@@ -3176,7 +3122,7 @@ msgstr "确实要保存并应用更改吗？"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Are you sure you want to set \"%s\" as the system dark theme? This will "
 "apply to all users who haven't set a personal preference."
@@ -3184,7 +3130,7 @@ msgstr "您确定要将\"%s\"设置为系统深色主题吗？这将应用于所
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Are you sure you want to set \"%s\" as the system default theme? This "
 "will apply to all users who haven't set a personal preference."
@@ -3202,12 +3148,11 @@ msgstr "面积图"
 msgid "Area chart opacity"
 msgstr "面积图不透明度"
 
-#, fuzzy
 msgid ""
 "Area charts are similar to line charts in that they represent variables "
 "with the same scale, but area charts stack the metrics on top of each "
 "other."
-msgstr "时间序列面积图与折线图相似，因为它们表示具有相同比例的变量，但面积图将度量叠加在一起。超级集中的面积图可以是流式、堆栈式或展开式"
+msgstr "面积图与折线图类似，都用相同的刻度表示变量，但面积图会将各个指标堆叠在一起。"
 
 msgid "Arrow"
 msgstr "箭头"
@@ -3248,17 +3193,14 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ru, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Authorization Request URI"
 msgstr "授权请求URI"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Authorization needed"
 msgstr "需要授权"
 
-#, fuzzy
 msgid "Auto"
 msgstr "自动"
 
@@ -3295,13 +3237,11 @@ msgstr "自动补全查询谓词"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Automatically adjust column width based on available space"
 msgstr "根据可用空间自动调整列宽"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Automatically adjust column width based on content"
 msgstr "根据内容自动调整列宽"
 
@@ -3323,11 +3263,9 @@ msgstr "自动调整所有列宽"
 msgid "Available sorting modes:"
 msgstr "可用的排序模式："
 
-#, fuzzy
 msgid "Average"
 msgstr "平均值"
 
-#, fuzzy
 msgid "Average value"
 msgstr "平均值"
 
@@ -3343,7 +3281,6 @@ msgstr "轴界限"
 msgid "Axis Format"
 msgstr "轴格式"
 
-#, fuzzy
 msgid "Axis Title"
 msgstr "轴标题"
 
@@ -3359,7 +3296,6 @@ msgstr "坐标轴刻度"
 msgid "Axis title margin"
 msgstr "轴标题边距"
 
-#, fuzzy
 msgid "Axis title position"
 msgstr "轴标题的位置"
 
@@ -3393,9 +3329,8 @@ msgstr "背景颜色"
 msgid "Backward values"
 msgstr "向后数值"
 
-#, fuzzy
 msgid "Bad formula."
-msgstr "错误的公式"
+msgstr "公式错误。"
 
 msgid "Bar"
 msgstr "柱"
@@ -3403,9 +3338,8 @@ msgstr "柱"
 msgid "Bar Chart"
 msgstr "柱状图"
 
-#, fuzzy
 msgid "Bar Charts are used to show metrics as a series of bars."
-msgstr "柱状图用于将指标以一系列柱状显示。"
+msgstr "柱状图用于以一系列柱形显示指标。"
 
 msgid "Bar orientation"
 msgstr "条形方向"
@@ -3525,16 +3459,14 @@ msgstr "底端"
 msgid "Bottom Margin"
 msgstr "底部边距"
 
-#, fuzzy
 msgid "Bottom left"
-msgstr "底左"
+msgstr "左下"
 
 msgid "Bottom margin, in pixels, allowing for more room for axis labels"
 msgstr "底部边距，以像素为单位，为轴标签留出更多空间"
 
-#, fuzzy
 msgid "Bottom right"
-msgstr "底右"
+msgstr "右下"
 
 msgid "Bottom to Top"
 msgstr "自下而上"
@@ -3566,20 +3498,18 @@ msgid ""
 "only expand the axis range. It won't narrow the data's extent."
 msgstr "Y轴的边界。当空时，边界是根据数据的最小/最大值动态定义的。请注意，此功能只会扩展轴范围。它不会缩小数据范围。"
 
-#, fuzzy
 msgid ""
 "Bounds for the axis. When left empty, the bounds are dynamically defined "
 "based on the min/max of the data. Note that this feature will only expand"
 " the axis range. It won't narrow the data's extent."
-msgstr "Y轴的边界。当空时，边界是根据数据的最小/最大值动态定义的。请注意，此功能只会扩展轴范围。它不会缩小数据范围。"
+msgstr "轴的边界。留空时，边界将根据数据的最小值/最大值动态确定。请注意，此功能只会扩展轴的范围，不会缩小数据的范围。"
 
-#, fuzzy
 msgid ""
 "Bounds for the primary Y-axis. When left empty, the bounds are "
 "dynamically defined based on the min/max of the data. Note that this "
 "feature will only expand the axis range. It won't narrow the data's "
 "extent."
-msgstr "Y轴的边界。当空时，边界是根据数据的最小/最大值动态定义的。请注意，此功能只会扩展轴范围。它不会缩小数据范围。"
+msgstr "主 Y 轴的边界。留空时，边界将根据数据的最小值/最大值动态确定。请注意，此功能只会扩展轴的范围，不会缩小数据的范围。"
 
 msgid ""
 "Bounds for the secondary Y-axis. Only works when Independent Y-axis\n"
@@ -3631,9 +3561,8 @@ msgstr "气泡图"
 msgid "Bubble Color"
 msgstr "气泡颜色"
 
-#, fuzzy
 msgid "Bubble Opacity"
-msgstr "气泡透明度"
+msgstr "气泡不透明度"
 
 msgid "Bubble Size"
 msgstr "气泡大小"
@@ -3641,7 +3570,6 @@ msgstr "气泡大小"
 msgid "Bubble size"
 msgstr "气泡尺寸"
 
-#, fuzzy
 msgid "Bubble size number format"
 msgstr "气泡尺寸数字格式"
 
@@ -3657,9 +3585,8 @@ msgstr "批量选择"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "Bulk tag"
-msgstr "批量标签"
+msgstr "批量添加标签"
 
 msgid "Bullet Chart"
 msgstr "子弹图"
@@ -3707,7 +3634,6 @@ msgstr "CRON表达式"
 msgid "CSS"
 msgstr "CSS"
 
-#, fuzzy
 msgid "CSS Styles"
 msgstr "CSS 样式"
 
@@ -3740,9 +3666,8 @@ msgstr ""
 msgid "CSS templates"
 msgstr "CSS 模板"
 
-#, fuzzy
 msgid "CSS templates could not be deleted."
-msgstr "CSS模板不能被删除"
+msgstr "无法删除 CSS 模板。"
 
 msgid "CSS templates could not be imported."
 msgstr ""
@@ -3803,7 +3728,6 @@ msgstr "缓存时间"
 msgid "Cache timeout must be a number"
 msgstr "缓存超时必须是数字"
 
-#, fuzzy
 msgid "Cached"
 msgstr "已缓存"
 
@@ -3835,7 +3759,6 @@ msgstr "从第一步开始计算"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
-#, fuzzy
 msgid "Calculate from previous step"
 msgstr "从上一步计算"
 
@@ -3881,7 +3804,6 @@ msgstr "当窗口关闭时取消查询"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Cancellation not available due to missing abort handler"
 msgstr "由于缺少中止处理程序，无法取消"
 
@@ -3947,7 +3869,7 @@ msgstr "无法删除设置为系统默认或深色主题的主题。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
+#, python-format
 msgid "Cannot find the table (%s) metadata."
 msgstr "找不到表 (%s) 的元数据。"
 
@@ -3962,13 +3884,11 @@ msgstr "无法加载筛选器"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Cannot modify system themes."
 msgstr "无法修改系统主题。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Cannot nest folders in default folders"
 msgstr "无法在默认文件夹中嵌套文件夹"
 
@@ -4009,7 +3929,6 @@ msgstr ""
 msgid "Categorical"
 msgstr "分类"
 
-#, fuzzy
 msgid "Categorical Color"
 msgstr "分类颜色"
 
@@ -4025,19 +3944,15 @@ msgstr "要在x轴上分组的类别。"
 msgid "Category"
 msgstr "分类"
 
-#, fuzzy
 msgid "Category Name"
 msgstr "分类名称"
 
-#, fuzzy
 msgid "Category and Percentage"
-msgstr "分类和比例"
+msgstr "分类和百分比"
 
-#, fuzzy
 msgid "Category and Value"
 msgstr "分类和值"
 
-#, fuzzy
 msgid "Category name"
 msgstr "分类名称"
 
@@ -4067,7 +3982,6 @@ msgstr "单元格内容"
 msgid "Cell layout & styling"
 msgstr "单元格布局与样式"
 
-#, fuzzy
 msgid "Cell limit"
 msgstr "单元格限制"
 
@@ -4180,7 +4094,6 @@ msgstr "修改已保存"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Changes the sort value of the items in the legend only"
 msgstr "仅更改图例中项目的排序值"
 
@@ -4242,9 +4155,8 @@ msgstr "禁止更改此主题"
 msgid "Changing this widget is forbidden."
 msgstr ""
 
-#, fuzzy
 msgid "Character to interpret as decimal point"
-msgstr "将字符解释为小数点的字符。"
+msgstr "用作小数点的字符"
 
 msgid "Chart"
 msgstr "图表"
@@ -4293,13 +4205,13 @@ msgstr "图表标题"
 msgid "Chart Type"
 msgstr "图表类型"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Chart [%s] has been overwritten"
-msgstr "图表 [%s] 已经覆盖"
+msgstr "图表 [%s] 已被覆盖"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Chart [%s] has been saved"
-msgstr "图表 [%s] 已经保存"
+msgstr "图表 [%s] 已保存"
 
 #, python-format
 msgid "Chart [%s] was added to dashboard [%s]"
@@ -4342,18 +4254,15 @@ msgstr "图表不存在"
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fi, fr, it, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn,
 # th, tr, uk]
-#, fuzzy
 msgid "Chart editors"
 msgstr "图表编辑者"
 
 msgid "Chart has no query context saved. Please save the chart again."
 msgstr "图表未保存任何查询上下文。请重新保存图表。"
 
-#, fuzzy
 msgid "Chart height"
 msgstr "图表高度"
 
-#, fuzzy
 msgid "Chart imported"
 msgstr "图表已导入"
 
@@ -4391,7 +4300,6 @@ msgstr "图表已重命名为'%s'"
 msgid "Chart size"
 msgstr "图表大小"
 
-#, fuzzy
 msgid "Chart title"
 msgstr "图表标题"
 
@@ -4408,7 +4316,6 @@ msgstr "图表已更新：%s"
 msgid "Chart was saved but could not be added to the selected tab."
 msgstr "图表已保存，但无法添加到所选标签页。"
 
-#, fuzzy
 msgid "Chart width"
 msgstr "图表宽度"
 
@@ -4544,9 +4451,8 @@ msgstr "选择显示多少个X轴标签"
 msgid "Choose how many children to load at a time for each parent."
 msgstr ""
 
-#, fuzzy
 msgid "Choose index column"
-msgstr "索引字段"
+msgstr "选择索引列"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -4565,9 +4471,8 @@ msgstr "请选择 %(min)s 到 %(max)s 之间的数值"
 msgid "Choose one of the available databases from the panel on the left."
 msgstr "从左侧的面板中选择一个可用的数据库"
 
-#, fuzzy
 msgid "Choose one of the available databases on the left panel."
-msgstr "从左侧的面板中选择一个可用的数据库"
+msgstr "从左侧面板中选择一个可用的数据库。"
 
 msgid "Choose sheet name"
 msgstr "选择工作表名称"
@@ -4595,14 +4500,12 @@ msgstr ""
 msgid "Choose the fields shown when an item is expanded."
 msgstr ""
 
-#, fuzzy
 msgid "Choose the format for legend values"
 msgstr "选择图例值的格式"
 
 msgid "Choose the initial row order for this level."
 msgstr ""
 
-#, fuzzy
 msgid "Choose the position of the legend"
 msgstr "选择图例的位置"
 
@@ -4673,7 +4576,6 @@ msgstr "清除所有"
 msgid "Clear all data"
 msgstr "清除所有数据"
 
-#, fuzzy
 msgid "Clear all filters"
 msgstr "清除所有筛选器"
 
@@ -4682,11 +4584,9 @@ msgstr "清除默认深色主题"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Clear default light theme"
 msgstr "清除默认浅色主题"
 
-#, fuzzy
 msgid "Clear form"
 msgstr "清除表单"
 
@@ -4746,11 +4646,10 @@ msgstr "点击取消排序"
 msgid "Click to edit"
 msgstr "点击编辑"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Click to edit %s."
 msgstr "点击编辑 %s。"
 
-#, fuzzy
 msgid "Click to edit chart."
 msgstr "点击编辑图表。"
 
@@ -4789,7 +4688,6 @@ msgstr "关闭所有其他选项卡"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
-#, fuzzy
 msgid "Close color breakpoint editor"
 msgstr "关闭颜色断点编辑器"
 
@@ -4830,7 +4728,6 @@ msgstr "折叠"
 msgid "Collapse %s"
 msgstr "折叠%s"
 
-#, fuzzy
 msgid "Collapse All"
 msgstr "全部折叠"
 
@@ -4843,11 +4740,9 @@ msgstr "折叠JSON"
 msgid "Collapse all"
 msgstr "全部折叠"
 
-#, fuzzy
 msgid "Collapse data panel"
 msgstr "折叠数据面板"
 
-#, fuzzy
 msgid "Collapse row"
 msgstr "折叠行"
 
@@ -4857,7 +4752,6 @@ msgstr "默认折叠行"
 msgid "Collapse settings"
 msgstr "折叠设置"
 
-#, fuzzy
 msgid "Collapse tab content"
 msgstr "折叠选项卡内容"
 
@@ -4951,7 +4845,6 @@ msgstr "颜色指标"
 msgid "Color of the source location"
 msgstr "源位置的颜色"
 
-#, fuzzy
 msgid "Color of the target location"
 msgstr "目标位置的颜色"
 
@@ -5002,7 +4895,6 @@ msgid ""
 "results."
 msgstr "列\"%(column)s\"不是数字或不在查询结果中"
 
-#, fuzzy
 msgid "Column Configuration"
 msgstr "列配置"
 
@@ -5020,7 +4912,6 @@ msgstr "包含纬度数据的列"
 msgid "Column containing longitude data"
 msgstr "包含经度数据的列"
 
-#, fuzzy
 msgid "Column data types"
 msgstr "列数据类型"
 
