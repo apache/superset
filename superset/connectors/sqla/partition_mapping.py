@@ -1209,9 +1209,8 @@ def epoch_mapping_refusal(
 def _unbucketed_epoch_message() -> str:
     return str(
         _(
-            "This expression returns a raw epoch, not the partition bucket. Use "
-            "the expression that fills the partition key, with its hour or day "
-            "rounding and timezone."
+            "Use the expression that fills the partition key, with its rounding and "
+            "timezone."
         )
     )
 
@@ -1756,20 +1755,10 @@ def stored_expression_error(  # noqa: C901
     # engine runs. Checked here as well as in `validate_transform` because this
     # is the door a row written by an earlier release still comes through.
     if contains_executable_comment(transform):
-        return str(
-            _(
-                "The expression can't contain a MySQL executable comment: the "
-                "database runs it as SQL."
-            )
-        )
+        return str(_("MySQL executable comments aren't allowed here."))
 
     if contains_unicode_escaped_identifier(transform):
-        return str(
-            _(
-                'The expression can\'t name anything through a U&"..." escape '
-                "sequence: the database decodes it."
-            )
-        )
+        return str(_('U&"..." escapes aren\'t allowed here.'))
 
     # Same door, same reason: the name the denylist below would match is not
     # the name the engine resolves. See `UNICODE_ESCAPED_IDENTIFIER_RE`.
@@ -1783,9 +1772,7 @@ def stored_expression_error(  # noqa: C901
     # or by an importer that ran with the feature flag off -- still passes
     # through.
     if not statement.is_bare_select_expression():
-        return str(
-            _("Use a single SQL expression, without FROM, WHERE or other clauses.")
-        )
+        return str(_("Use a single SQL expression, without FROM or WHERE."))
 
     # Unconditionally, not under `ALLOW_ADHOC_SUBQUERY`. A transform is a scalar
     # function of `:value`, so a sub-query in one has no legitimate use, and it
@@ -1794,7 +1781,7 @@ def stored_expression_error(  # noqa: C901
     # denylist and the row-level-security rewrite: with no FROM clause and no
     # sub-query there is no table reference for either to govern.
     if statement.has_subquery():
-        return str(_("The expression can't contain a sub-query."))
+        return str(_("Sub-queries aren't allowed here."))
 
     # The read-only gate, which nothing above implies. The shape gates ask what
     # the transform *selects*; this asks what evaluating it *does*, and a bare
@@ -1825,23 +1812,13 @@ def stored_expression_error(  # noqa: C901
     # SQL -- and closing them means authorizing the preview against the
     # database, not parsing harder.
     if statement.is_mutating():
-        return str(
-            _(
-                "The expression can't change data: it runs against the database to "
-                "check it."
-            )
-        )
+        return str(_("The expression can't change data."))
 
     # Not reached by the walk above, which is why it is its own gate: a
     # sequence pseudo-column is a *column* to the parser and a write to the
     # engine. See `SEQUENCE_PSEUDO_COLUMNS`.
     if references_sequence(statement):
-        return str(
-            _(
-                "The expression can't read a sequence: NEXTVAL advances it every "
-                "time it runs."
-            )
-        )
+        return str(_("Sequences aren't allowed here."))
 
     # The shape gates above read the transform with `:value` replaced by the
     # `NULL` keyword, which leaves no trace of where the placeholder was -- so
@@ -1856,18 +1833,13 @@ def stored_expression_error(  # noqa: C901
     if contains_value_placeholder(transform) and not placeholder_is_executable(
         transform, database.backend
     ):
-        return str(
-            _(
-                "Put :value where the database evaluates it, not inside a string or "
-                "a comment."
-            )
-        )
+        return str(_("Put :value outside strings and comments."))
 
     denied = _denylisted_functions(database)
     if denied and (found := statement.get_disallowed_functions(denied)):
         return str(
             _(
-                "The expression can't call %(functions)s.",
+                "%(functions)s isn't allowed here.",
                 functions=", ".join(sorted(found)),
             )
         )
@@ -3176,7 +3148,7 @@ def validate_partition_mapping(  # pylint: disable=too-many-arguments
             MappingValidationIssue(
                 field="partition_column",
                 message=_(
-                    "Partition column %(name)s is not a column on this dataset.",
+                    "%(name)s isn't a column in this dataset.",
                     name=partition_column,
                 ),
                 blocking=True,
@@ -3188,7 +3160,7 @@ def validate_partition_mapping(  # pylint: disable=too-many-arguments
             MappingValidationIssue(
                 field="partition_mapped_column",
                 message=_(
-                    "Mapped column %(name)s is not a column on this dataset.",
+                    "%(name)s isn't a column in this dataset.",
                     name=partition_mapped_column,
                 ),
                 blocking=True,
@@ -3391,8 +3363,7 @@ def templated_partition_key_issue(
     return MappingValidationIssue(
         field="partition_column",
         message=_(
-            "The partition column can't be a calculated column that uses Jinja: "
-            "%(name)s is templated.",
+            "%(name)s uses Jinja, so it can't be the partition column.",
             name=partition_column,
         ),
         blocking=True,
@@ -3506,6 +3477,23 @@ def drop_unmapped_value_transforms(
     return cleared
 
 
+def _as_written(functions: set[str], transform: str) -> list[str]:
+    """
+    ``functions`` the way the owner wrote them: ``now()`` rather than the
+    ``CURRENT_TIMESTAMP, NOW`` the parser reports for one call.
+
+    A name the parser added -- its normal form of another call -- does not
+    appear in the text and is left out, unless none of them does.
+    """
+    written = []
+    for name in sorted(functions):
+        if re.search(rf"\b{re.escape(name)}\s*\(", transform, re.IGNORECASE):
+            written.append(f"{name.lower()}()")
+        elif re.search(rf"\b{re.escape(name)}\b", transform, re.IGNORECASE):
+            written.append(name.lower())
+    return written or [name.lower() for name in sorted(functions)]
+
+
 def engine_display_name(engine: str) -> str:
     """
     The engine as the dataset editor names it: ``PostgreSQL`` for ``postgresql``.
@@ -3528,9 +3516,7 @@ def validate_transform(
         return [
             MappingValidationIssue(
                 field=field,
-                message=_(
-                    "Jinja isn't supported here. Use :value for the filter value."
-                ),
+                message=_("Jinja isn't supported here."),
                 blocking=True,
             )
         ]
@@ -3544,10 +3530,7 @@ def validate_transform(
         return [
             MappingValidationIssue(
                 field=field,
-                message=_(
-                    "The expression can't contain a MySQL executable comment (/*! ... "
-                    "*/ or /*M! ... */): the database runs it as SQL."
-                ),
+                message=_("MySQL executable comments aren't allowed here."),
                 blocking=True,
             )
         ]
@@ -3575,7 +3558,7 @@ def validate_transform(
         return [
             MappingValidationIssue(
                 field=field,
-                message=_("Add an expression. Use :value where the filter value goes."),
+                message=_("Add an expression that uses :value."),
                 blocking=False,
             )
         ]
@@ -3587,13 +3570,13 @@ def validate_transform(
                 field=field,
                 message=(
                     _(
-                        "%(engine)s can't run this expression: %(detail)s",
+                        "%(engine)s can't run this: %(detail)s",
                         engine=engine_display_name(engine),
                         detail=detail,
                     )
                     if detail
                     else _(
-                        "%(engine)s can't run this expression.",
+                        "%(engine)s can't run this.",
                         engine=engine_display_name(engine),
                     )
                 ),
@@ -3610,10 +3593,7 @@ def validate_transform(
         return [
             MappingValidationIssue(
                 field=field,
-                message=_(
-                    "Use a single SQL expression, without FROM, WHERE or other clauses "
-                    "or a sub-query."
-                ),
+                message=_("Use a single SQL expression, without FROM or WHERE."),
                 blocking=True,
             )
         ]
@@ -3647,13 +3627,20 @@ def validate_transform(
         ]
 
     if functions := find_non_deterministic_functions(transform, engine):
+        named = _as_written(functions, cast(str, transform))
         return [
             MappingValidationIssue(
                 field=field,
-                message=_(
-                    "Can't use %(functions)s: it changes between runs. Use :value "
-                    "instead.",
-                    functions=", ".join(sorted(functions)),
+                message=(
+                    _(
+                        "%(functions)s changes between runs. Use :value instead.",
+                        functions=named[0],
+                    )
+                    if len(named) == 1
+                    else _(
+                        "%(functions)s change between runs. Use :value instead.",
+                        functions=", ".join(named),
+                    )
                 ),
                 blocking=True,
             )
@@ -3703,8 +3690,7 @@ def _preview_declined_before_validation(
             "valid": False,
             "reason": "engine",
             "error": _(
-                "%(engine)s doesn't support partition filters, so charts won't also "
-                "filter the partition column.",
+                "%(engine)s doesn't support partition filters.",
                 engine=db_engine_spec.engine_name,
             ),
         }
@@ -3715,8 +3701,7 @@ def _preview_declined_before_validation(
             "valid": False,
             "reason": "validation",
             "error": _(
-                "%(name)s has an advanced data type, so filters on it can't also "
-                "filter the partition column.",
+                "%(name)s has an advanced data type, so it can't filter partitions.",
                 name=mapped_column.column_name,
             ),
         }
@@ -3762,7 +3747,7 @@ def preview_partition_mapping(  # noqa: C901  # pylint: disable=too-many-return-
         return {
             "valid": False,
             "reason": "unconfigured",
-            "error": _("No partition column is set."),
+            "error": _("Pick the partition column."),
         }
 
     columns_by_name = {str(column.column_name): column for column in datasource.columns}
@@ -3770,7 +3755,7 @@ def preview_partition_mapping(  # noqa: C901  # pylint: disable=too-many-return-
         return {
             "valid": False,
             "reason": "validation",
-            "error": _("%(name)s is not a column on this dataset.", name=mapped_column),
+            "error": _("%(name)s isn't a column in this dataset.", name=mapped_column),
         }
 
     if declined := _preview_declined_before_validation(
@@ -3859,8 +3844,7 @@ def preview_partition_mapping(  # noqa: C901  # pylint: disable=too-many-return-
             "reason": "operator",
             "sample_input": sample_input,
             "error": _(
-                "A %(operator)s filter becomes a pair of bounds, which an example "
-                "of one value can't show.",
+                "A %(operator)s filter can't be shown with one example value.",
                 operator=operator.value,
             ),
         }
@@ -3874,9 +3858,7 @@ def preview_partition_mapping(  # noqa: C901  # pylint: disable=too-many-return-
             "reason": "operator",
             "sample_input": sample_input,
             "error": _(
-                "A %(operator)s filter on this text column isn't sped up: the "
-                "database may treat values that differ in case or trailing spaces "
-                "as equal, so the partition filter could drop rows.",
+                "%(operator)s filters on this text column aren't sped up.",
                 operator=operator.value,
             ),
         }
@@ -3887,8 +3869,8 @@ def preview_partition_mapping(  # noqa: C901  # pylint: disable=too-many-return-
             "reason": "operator",
             "sample_input": sample_input,
             "error": _(
-                "A %(operator)s filter is only sped up when the conversion keeps "
-                "date order.",
+                "%(operator)s filters are only sped up when the conversion keeps date "
+                "order.",
                 operator=operator.value,
             ),
         }
@@ -3989,7 +3971,7 @@ def _preview_range(
             "reason": "operator",
             "sample_input": sample_input,
             "error": _(
-                "A time range is only sped up when the conversion keeps date order."
+                "Time ranges are only sped up when the conversion keeps date order."
             ),
         }
     start_bound = _instant_from_filter_value(start)
@@ -4094,9 +4076,7 @@ def _preview_probe_value(  # noqa: C901
                 "reason": "offset",
                 "sample_input": sample_input,
                 "error": _(
-                    "A filter value with a UTC offset isn't sped up: the expression "
-                    "runs in the database's time zone, so it could pick the wrong "
-                    "partition. Write the value without an offset.",
+                    "Values with a UTC offset aren't sped up.",
                 ),
             }
         if value.reason == "escaping":
@@ -4110,8 +4090,7 @@ def _preview_probe_value(  # noqa: C901
                 "reason": "escaping",
                 "sample_input": sample_input,
                 "error": _(
-                    "A filter value with a quote or a backslash isn't sped up on this "
-                    "database: the driver and the database write it differently.",
+                    "Values with a quote or backslash aren't sped up on this database.",
                 ),
             }
         # The transform is fine and the engine evaluates it, the filter just
@@ -4122,9 +4101,8 @@ def _preview_probe_value(  # noqa: C901
             "reason": "resolution",
             "sample_input": sample_input,
             "error": _(
-                "This database compares only part of a %(operator)s value on "
-                "%(column)s, so the filter can't be sped up. Use a column the "
-                "database compares in full.",
+                "%(operator)s filters on %(column)s aren't sped up: the database "
+                "compares only part of the value.",
                 operator=operator.value,
                 column=mapped_col.column_name,
             ),
@@ -4156,7 +4134,7 @@ def _preview_probe_value(  # noqa: C901
             "reason": "engine",
             "sample_input": sample_input,
             "error": _(
-                "%(engine)s can't run this expression.",
+                "%(engine)s can't run this.",
                 engine=engine_display_name(datasource.database.backend),
             ),
         }
@@ -4202,10 +4180,7 @@ def _preview_probe_value(  # noqa: C901
             "valid": False,
             "reason": "null_result",
             "sample_input": sample_input,
-            "error": _(
-                "This expression returns NULL for the example value, so no "
-                "partition filter is generated."
-            ),
+            "error": _("This returns NULL for the example value."),
         }
     if not predicates:
         return {
@@ -4214,7 +4189,7 @@ def _preview_probe_value(  # noqa: C901
             "sample_input": sample_input,
             "error": (
                 _(
-                    "%(engine)s can't run this expression: %(reason)s",
+                    "%(engine)s can't run this: %(reason)s",
                     engine=engine_display_name(datasource.database.backend),
                     # The database's own first line: what follows is its
                     # echo of the probe query and hints, not about the
@@ -4223,7 +4198,7 @@ def _preview_probe_value(  # noqa: C901
                 )
                 if errors
                 else _(
-                    "%(engine)s can't run this expression.",
+                    "%(engine)s can't run this.",
                     engine=engine_display_name(datasource.database.backend),
                 )
             ),
@@ -4485,9 +4460,8 @@ def _declined_for_reading_by_type(
     def read_differently(typed_answer: Any, text_answer: Any) -> str:
         return str(
             _(
-                "The expression gives a different partition value for a timestamp "
-                "(%(typed)s) than for the same time as text (%(text)s), so filters "
-                "aren't sped up. Make it read :value the same way in both forms.",
+                "This reads :value differently as a timestamp (%(typed)s) and as text "
+                "(%(text)s).",
                 typed=typed_answer,
                 text=text_answer,
             )
@@ -4500,10 +4474,8 @@ def _declined_for_reading_by_type(
             if not _is_bucket_of(values[index], typed_answer):
                 reason = str(
                     _(
-                        "The expression can't read %(value)s as text, which a typed "
-                        "filter sends, and its answer for the timestamp (%(typed)s) "
-                        "isn't within a year of it, so filters aren't sped up. Make "
-                        "it read :value both as a timestamp and as text.",
+                        "This can't read %(value)s as text, and %(typed)s isn't "
+                        "within a year of it.",
                         value=_as_filter_text(values[index]),
                         typed=typed_answer,
                     )
@@ -4767,11 +4739,7 @@ def _predicates_from_probe(
             )
             if escaping_errors is not None:
                 escaping_errors.append(
-                    _(
-                        "The expression returns a value the driver and the database "
-                        "write differently, so the partition filter would match no "
-                        "rows. Return a value without quotes or backslashes."
-                    )
+                    _("This returns a value the database can't write back exactly.")
                 )
             continue
         if any(isinstance(value, date) for value in chunk):
@@ -5063,9 +5031,7 @@ def probed_value_type_error(
         # the pruning.
         return str(
             _(
-                "%(column)s is an array column, which can't be compared with the "
-                "single value the expression returns. Pick a partition column that "
-                "holds single values.",
+                "%(column)s is an array column, so it can't be the partition column.",
                 column=partition_column.column_name,
             )
         )
@@ -5107,9 +5073,7 @@ def probed_value_type_error(
         ):
             return str(
                 _(
-                    "This expression returns %(returned)s, which this database can't "
-                    "write as a %(type)s value for %(column)s without changing it, so "
-                    "filters aren't sped up.",
+                    "This returns %(returned)s, which %(column)s can't hold exactly.",
                     returned=repr(value),
                     column=partition_column.column_name,
                     type=partition_column.type,
@@ -5118,8 +5082,7 @@ def probed_value_type_error(
         if not held:
             return str(
                 _(
-                    "This expression returns %(returned)s, but %(column)s is %(kind)s. "
-                    "Return a %(type)s value, with a CAST if needed.",
+                    "This returns %(returned)s, but %(column)s is %(type)s.",
                     returned=repr(value),
                     column=partition_column.column_name,
                     kind=generic_type.name.lower(),

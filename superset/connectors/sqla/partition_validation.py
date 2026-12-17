@@ -116,17 +116,14 @@ def validate_partition_data(
             failed_keys.append(key)
     if result["mismatch_count"]:
         result["status"] = "mismatch"
-        result["message"] = _("The transform does not match the stored partition keys.")
+        result["message"] = _("The conversion doesn't match the stored partition keys.")
     elif not failed_keys and result["partitions_checked"] == len(keys):
         result["status"] = "matched"
-        result["message"] = _(
-            "The transform matched the sampled rows, not the entire dataset."
-        )
+        result["message"] = _("Matched the sampled rows, not the whole dataset.")
     else:
         result["inconclusive_keys"] = [str(key) for key in failed_keys]
         result["message"] = _(
-            "No checkable rows, or the query or transform failed, for partition "
-            "keys: %(keys)s.",
+            "No rows to check for partition keys %(keys)s.",
             keys=", ".join(result["inconclusive_keys"]),
         )
     return result
@@ -152,7 +149,7 @@ def _declined_before_sampling(
         or _native_generic_type(target) != GenericDataType.NUMERIC
     ):
         return "inconclusive", _(
-            "Data validation requires physical columns and a numeric partition key."
+            "Checking needs physical columns and a numeric partition key."
         )
     issues = validate_partition_mapping(
         column_names=set(columns),
@@ -163,9 +160,7 @@ def _declined_before_sampling(
         engine=datasource.database.backend,
     )
     if issues or not value_transform:
-        return "inconclusive", _(
-            "Correct the mapping expression before validating data."
-        )
+        return "inconclusive", _("Fix the expression before checking.")
     if error := stored_expression_error(
         datasource.database, datasource.catalog, datasource.schema, value_transform
     ):

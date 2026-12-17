@@ -249,7 +249,7 @@ def test_preview_names_the_comparison_when_text_equality_cannot_mirror(
     assert result["valid"] is False
     assert result["reason"] == "operator"
     assert "keeps date order" not in result["error"]
-    assert "case or trailing spaces" in result["error"]
+    assert "text column" in result["error"]
 
 
 def test_preview_mirrors_in_element_wise(
@@ -386,7 +386,7 @@ def test_preview_refuses_a_transform_whose_result_the_key_cannot_hold(
     assert result["valid"] is False
     assert result["reason"] == "type"
     assert "dt_epoch" in result["error"]
-    assert "CAST" in result["error"]
+    assert "is BIGINT" in result["error"]
     assert result["sample_input"] == "event_time = '2026-01-15 00:00:00'"
 
 
@@ -420,7 +420,7 @@ def test_preview_refuses_a_number_against_a_text_partition_key(
     assert result["valid"] is False
     assert result["reason"] == "type"
     assert "region_key" in result["error"]
-    assert "string" in result["error"]
+    assert "is VARCHAR" in result["error"]
 
 
 def test_preview_mirrors_text_against_a_text_partition_key(
@@ -1297,7 +1297,7 @@ def test_preview_explains_a_transform_whose_answer_cannot_be_written(
     result = response.json["result"]
     assert result["valid"] is False
     assert result["reason"] == "transform_escaping"
-    assert "backslash" in result["error"]
+    assert "can't write back exactly" in result["error"]
     assert "emitted_predicate" not in result
     # The transform did reach the engine; this is a verdict on its answer.
     probe.assert_called_once()

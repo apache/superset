@@ -386,6 +386,6 @@ def test_a_raw_instant_transform_is_refused_before_any_sample(app: Flask) -> Non
             partition_values=["3600"],
         )
     assert result["status"] == "refused"
-    assert "not the partition bucket" in str(result["message"])
+    assert "fills the partition key" in str(result["message"])
     factory.assert_not_called()
     query.assert_not_called()

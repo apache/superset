@@ -1611,7 +1611,7 @@ def test_a_subquery_transform_is_refused_even_with_adhoc_subquery_enabled(
             del app.config["DEFAULT_FEATURE_FLAGS"]["ALLOW_ADHOC_SUBQUERY"]
 
     assert reason is not None
-    assert "sub-query" in reason
+    assert "Sub-queries" in reason
 
 
 @pytest.mark.parametrize(
@@ -4649,7 +4649,7 @@ def test_a_transform_reading_a_sequence_is_refused(
     # Either gate is a pass: on PostgreSQL `is_mutating` already walks
     # function names and answers first with "can't change data". What matters
     # is that no spelling reaches the probe.
-    assert "can't read a sequence" in reason or "can't change data" in reason
+    assert "Sequences aren't allowed" in reason or "can't change data" in reason
 
 
 def test_a_column_merely_named_like_a_sequence_is_not_refused(app: Flask) -> None:
