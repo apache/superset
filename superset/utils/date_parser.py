@@ -126,9 +126,10 @@ def _numeric_shift_out_of_range(match: re.Match[str], source_time: datetime) -> 
         # away from arbitrarily long user-provided digit runs.
         return True
     value = int(digits)
-    if direction and direction.lower() == "ago":
-        value = -value
-    elif not direction and sign == "-":
+    # parsedatetime honors a leading "-" even when "later"/"from now"
+    # follows ("-1 day from now" shifts backwards), and "ago" always
+    # shifts backwards regardless of the sign, so either one negates.
+    if sign == "-" or (direction and direction.lower() == "ago"):
         value = -value
     if unit in _MONTHS_PER_UNIT:
         total_months = (

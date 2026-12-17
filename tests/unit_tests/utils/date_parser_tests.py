@@ -1411,6 +1411,10 @@ def test_inherited_comparison_preserves_naive_duration(duration: timedelta) -> N
         # range-checked rather than relying on the flag.
         ("10000 years from now", datetime(2026, 12, 13)),
         ("10000 years later", datetime(2026, 12, 13)),
+        # A leading "-" is honored even with "later"/"from now", so these
+        # shift backwards past the start of the supported range.
+        ("-1 day later", datetime(1, 1, 1)),
+        ("-10000 years from now", datetime(2026, 12, 13)),
     ],
 )
 def test_get_past_or_future_overflow_raises(phrase: str, source: datetime) -> None:
@@ -1440,6 +1444,18 @@ def test_get_past_or_future_in_range_boundaries_still_work() -> None:
     assert get_past_or_future(
         "10000000000 seconds later", datetime(2026, 12, 15)
     ) == datetime(2343, 11, 4, 17, 46, 40)
+    # parsedatetime honors a leading "-" even when "later"/"from now"
+    # follows, so these shift backwards and stay in range at the top end
+    # instead of overflowing forwards.
+    assert get_past_or_future("-1 day from now", datetime(9999, 12, 31)) == datetime(
+        9999, 12, 30
+    )
+    assert get_past_or_future("-1 day later", datetime(9999, 12, 31)) == datetime(
+        9999, 12, 30
+    )
+    assert get_past_or_future("-1 year later", datetime(9999, 1, 1)) == datetime(
+        9998, 1, 1
+    )
 
 
 def test_get_since_until_overflow_range_raises() -> None:
