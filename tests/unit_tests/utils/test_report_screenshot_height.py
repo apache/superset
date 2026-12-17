@@ -205,21 +205,13 @@ def _capture(
             SCREENSHOT_TILED_HEIGHT_THRESHOLD=5000,
             SCREENSHOT_TILED_VIEWPORT_HEIGHT=2000,
         )
-    options: dict[str, Any] = {}
-    if trim:
-        options["trim_to_content"] = True
-    try:
-        screenshot = DashboardScreenshot(
-            url,
-            "digest",
-            window_size=WINDOW,
-            require_complete_capture=tiled and context is None,
-            **options,
-        )
-    except TypeError as ex:
-        raise AssertionError(
-            f"DashboardScreenshot has no trim_to_content opt-in ({ex})"
-        ) from ex
+    screenshot = DashboardScreenshot(
+        url,
+        "digest",
+        window_size=WINDOW,
+        require_complete_capture=tiled and context is None,
+        trim_to_content=trim,
+    )
     with (
         patch.dict(app.config, config),
         patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True),
@@ -594,16 +586,14 @@ def test_only_a_missing_executable_skips_the_browser_tests() -> None:
 
 
 def test_report_opt_in_reaches_the_driver() -> None:
-    try:
-        options: dict[str, Any] = {"trim_to_content": True}
-        screenshot = DashboardScreenshot(URL, "digest", **options)
-    except TypeError as ex:
-        raise AssertionError(
-            f"DashboardScreenshot has no trim_to_content opt-in ({ex})"
-        ) from ex
+    screenshot = DashboardScreenshot(URL, "digest", trim_to_content=True)
     driver = screenshot.driver()
     assert isinstance(driver, WebDriverPlaywright)
     assert getattr(driver, "_trim_to_content", None) is True
+
+
+def test_driver_does_not_trim_by_default() -> None:
+    assert WebDriverPlaywright("chrome")._trim_to_content is False
 
 
 def test_other_captures_never_opt_in() -> None:
@@ -659,13 +649,7 @@ def test_driver_trims_the_finished_capture_only_when_asked(
     mock_user = MagicMock()
     mock_user.username = "test_user"
 
-    options: dict[str, Any] = {"trim_to_content": True} if opt_in else {}
-    try:
-        driver = WebDriverPlaywright("chrome", **options)
-    except TypeError as ex:
-        raise AssertionError(
-            f"WebDriverPlaywright has no trim_to_content opt-in ({ex})"
-        ) from ex
+    driver = WebDriverPlaywright("chrome", trim_to_content=opt_in)
 
     with (
         patch.object(WebDriverPlaywright, "auth", return_value=mock_context),
