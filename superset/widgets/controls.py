@@ -399,6 +399,29 @@ class AgGridTableControls(BaseModel):
     )
 
 
+class ChartControls(BaseModel):
+    """
+    Controls for the ``chart`` widget (a saved Explore chart).
+
+    Props are stored as written and the renderer reads a numeric ``chartId``,
+    so only that exact key and type are accepted: no ``chart_id`` alias and no
+    numeric strings.
+    """
+
+    chart_id: int = Field(
+        alias="chartId",
+        ge=1,
+        strict=True,
+        title="Chart",
+        description=(
+            "Numeric id of the saved chart to show. The chart's own query and "
+            "visualization settings are used; filters on the canvas that "
+            "target its dataset narrow it as dashboard filters would."
+        ),
+        json_schema_extra={"x-dynamic": True},
+    )
+
+
 class MarkdownControls(BaseModel):
     """Controls for the ``markdown`` widget (rich text)."""
 
@@ -800,21 +823,27 @@ def parse_time_range(value: str) -> str:
 
 class FilterTimeRangeControls(BaseModel):
     """Controls for the ``filter.time_range`` widget, a time range filter on
-    one temporal column. ``datasetId`` and ``column`` are enriched as for
-    ``filter.select``, with only the dataset's temporal columns offered."""
+    one temporal column, or on every saved chart's own time column when no
+    dataset and column are set, as a dashboard's time range filter works.
+    ``datasetId`` and ``column`` are enriched as for ``filter.select``, with
+    only the dataset's temporal columns offered."""
 
     model_config = ConfigDict(populate_by_name=True)
 
-    dataset_id: int = Field(
+    dataset_id: int | None = Field(
+        default=None,
         alias="datasetId",
         title="Dataset ID",
-        description="Numeric id of the dataset this filter targets.",
+        description=(
+            "Numeric id of the dataset this filter targets. Leave it and "
+            "`column` out for a range that reaches every saved chart's own "
+            "time column instead."
+        ),
         json_schema_extra={"x-dynamic": True},
     )
     # Defaulted for the same reason as `FilterSelectControls.column`.
     column: str = Field(
         default="",
-        min_length=1,
         title="Column",
         description="The temporal column this filter constrains.",
         json_schema_extra={"x-dynamic": True, "x-dependsOn": ["datasetId"]},
@@ -838,8 +867,9 @@ class FilterTimeRangeControls(BaseModel):
 
 
 class FilterBarControls(BaseModel):
-    """Controls for the ``filter.bar`` widget — a plain arranging container
-    for ``filter.*`` children; it holds no data of its own."""
+    """Controls for the ``filter.bar`` widget — an arranging container for
+    ``filter.*`` children, with markdown for section titles; it holds no data
+    of its own."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -847,6 +877,18 @@ class FilterBarControls(BaseModel):
         default="horizontal",
         title="Orientation",
         description="Whether filters lay out side by side or stacked.",
+    )
+    apply_mode: Literal["immediate", "manual"] = Field(
+        default="immediate",
+        alias="applyMode",
+        title="Apply",
+        description=(
+            "`immediate` applies each filter as it changes. `manual` shows "
+            "Apply and Clear all buttons and applies the bar's filters "
+            "together when Apply is pressed, as a dashboard's filter bar does; "
+            "default values still apply when the canvas opens. Leave a row of "
+            "the bar free for the buttons."
+        ),
     )
 
 

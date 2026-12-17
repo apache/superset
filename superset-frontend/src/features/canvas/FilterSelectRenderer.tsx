@@ -26,6 +26,7 @@ import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { useCanvasLogger } from './useCanvasLogger';
 import FilterField, { filterLabel } from './FilterField';
+import { useFilterPublisher } from './filterBar';
 
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.map(String) : [];
@@ -99,11 +100,14 @@ function FilterSelect({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [optionsKey, refreshKey]);
 
+  const publishValue = useFilterPublisher(nodeId, setFilterValue, () =>
+    setSelected([]),
+  );
   const publish = (values: string[]) => {
     const value: SelectFilterValue | null = values.length
       ? { datasetId, column, values }
       : null;
-    setFilterValue(value);
+    publishValue(value);
   };
 
   // The keyed component owns one binding's selection. Always publish its
