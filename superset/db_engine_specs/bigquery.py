@@ -704,14 +704,14 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         database: Database,
         table: Table,
     ) -> Select | None:
-        # Compose schema from catalog and schema
-        schema_parts = []
+        dataset = table.schema or cls.get_schema_from_engine_params(
+            database.url_object, {}
+        )
+        if not dataset:
+            return None
+        schema = f"{dataset}.INFORMATION_SCHEMA"
         if table.catalog:
-            schema_parts.append(table.catalog)
-        if table.schema:
-            schema_parts.append(table.schema)
-        schema_parts.append("INFORMATION_SCHEMA")
-        schema = ".".join(schema_parts)
+            schema = f"{table.catalog}.{schema}"
         # Define a virtual table reference to INFORMATION_SCHEMA.PARTITIONS
         partitions_table = sql_table(
             "PARTITIONS",
@@ -740,7 +740,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         # Run the query and handle result
         with database.get_raw_connection(
             catalog=table.catalog,
-            schema=table.schema,
+            schema=dataset,
         ) as conn:
             cursor = conn.cursor()
             cursor.execute(str(compiled_query))
@@ -757,9 +757,14 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         with cls.get_engine(
             database, catalog=table.catalog, schema=table.schema
         ) as engine:
+            dataset = table.schema or cls.get_schema_from_engine_params(engine.url, {})
+            if not dataset:
+                return None
             client = cls._get_client(engine, database)
             # A client's billing project can differ from the data project.
-            bq_table = client.get_table(cls._table_reference(table, engine.url.host))
+            bq_table = client.get_table(
+                cls._table_reference(table, engine.url.host, dataset)
+            )
 
             if bq_table.time_partitioning:
                 return bq_table.time_partitioning.field
@@ -828,9 +833,9 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         return "TIMESTAMP_MICROS({col})"
 
     @staticmethod
-    def _table_reference(table: Table, project: str | None) -> str:
+    def _table_reference(table: Table, project: str | None, dataset: str) -> str:
         # Table.__str__ URL-encodes names. The SDK expects raw identifiers.
-        reference = f"{table.schema}.{table.table}"
+        reference = f"{dataset}.{table.table}"
         if catalog := table.catalog or project:
             return f"{catalog}.{reference}"
         return reference
@@ -867,13 +872,15 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         # Normalize once so table creation and every load mode use the same columns.
         if to_sql_kwargs.get("index"):
             label = to_sql_kwargs.get("index_label") or None
-            if label and df.index.nlevels != 1:
+            index_levels = df.index.nlevels
+            if label and index_levels != 1:
                 raise SupersetException(
                     __("A single index label requires a single-level index.")
                 )
             df = df.reset_index(names=label, allow_duplicates=True)
             names = [str(column).casefold() for column in df.columns]
-            if not names[0].strip() or len(set(names)) != len(names):
+            blank_index = any(not name.strip() for name in names[:index_levels])
+            if blank_index or len(set(names)) != len(names):
                 raise SupersetException(
                     __("Choose a non-empty index label distinct from the data columns.")
                 )
@@ -889,7 +896,9 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             # pandas-gbq creates missing tables through a second connector
             # that caches credentials process-wide, even with bigquery_client.
             client = cls._get_connection_client(engine)
-            destination = cls._table_reference(table, engine.url.host or client.project)
+            destination = cls._table_reference(
+                table, engine.url.host or client.project, table.schema
+            )
             try:
                 cls._upload_with_client(client, destination, df, if_exists)
             except (ArrowInvalid, ArrowTypeError) as ex:
@@ -1146,7 +1155,8 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             default_catalog = uri.host
             default_schema = uri.database or None  # coerce empty string to None
 
-        uri = uri.set(
+        # URL.set ignores None, leaving a triple-slash project as the dataset.
+        uri = uri._replace(
             host=catalog or default_catalog,
             database=schema or default_schema,
         )

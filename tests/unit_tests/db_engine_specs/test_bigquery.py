@@ -517,9 +517,11 @@ def test_get_client_resolves_uri_project_with_application_default_credentials(
 
 
 @pytest.mark.parametrize("catalog", [None, "other_project"])
+@pytest.mark.parametrize("schema", [None, "my_dataset"])
 def test_get_time_partition_column_uses_catalog_in_table_reference(
     mocker: MockerFixture,
     catalog: str | None,
+    schema: str | None,
 ) -> None:
     """
     Test that partition metadata lookup preserves the BigQuery project.
@@ -531,18 +533,55 @@ def test_get_time_partition_column_uses_catalog_in_table_reference(
     get_engine = mocker.patch.object(BigQueryEngineSpec, "get_engine")
     get_engine.return_value.__enter__.return_value = engine
     client = mocker.patch.object(BigQueryEngineSpec, "_get_client").return_value
-    engine.url = make_url("bigquery://data-project")
+    engine.url = make_url("bigquery://data-project/default_dataset")
     client.project = "billing-project"
     client.get_table.return_value.time_partitioning.field = "ds"
 
     result = BigQueryEngineSpec.get_time_partition_column(
         database,
-        Table("sales café", "my_dataset", catalog),
+        Table("sales café", schema, catalog),
     )
 
     assert result == "ds"
     client.get_table.assert_called_once_with(
-        f"{catalog or 'data-project'}.my_dataset.sales café"
+        f"{catalog or 'data-project'}.{schema or 'default_dataset'}.sales café"
+    )
+
+
+@pytest.mark.parametrize(
+    "uri", ["bigquery://project", "bigquery:///project", "bigquery://"]
+)
+def test_partition_lookup_without_dataset(mocker: MockerFixture, uri: str) -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    engine = mocker.patch.object(
+        BigQueryEngineSpec, "get_engine"
+    ).return_value.__enter__.return_value
+    engine.url = BigQueryEngineSpec.adjust_engine_params(make_url(uri), {})[0]
+    get_client = mocker.patch.object(BigQueryEngineSpec, "_get_client")
+
+    database = mock.Mock(url_object=make_url(uri))
+    table = Table("sales")
+    assert BigQueryEngineSpec.get_time_partition_column(database, table) is None
+    assert BigQueryEngineSpec.get_max_partition_id(database, table) is None
+    get_client.assert_not_called()
+    database.get_raw_connection.assert_not_called()
+
+
+def test_max_partition_uses_default_dataset() -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    database = mock.MagicMock()
+    database.url_object = make_url("bigquery://data-project/default_dataset")
+    database.get_dialect.return_value = BigQueryDialect()
+    connection = database.get_raw_connection.return_value.__enter__.return_value
+    cursor = connection.cursor.return_value
+    cursor.fetchone.return_value = ("20251231",)
+    table = Table("sales", catalog="other_project")
+    assert BigQueryEngineSpec.get_max_partition_id(database, table) == "20251231"
+    assert (
+        "other_project.default_dataset.INFORMATION_SCHEMA"
+        in cursor.execute.call_args.args[0]
     )
 
 
@@ -2754,11 +2793,17 @@ def test_upload_dataset_metadata_permissions() -> None:
         ("row_id", {"index": True}, {"row_id": [42], "value": [1]}),
         (None, {"index": True}, {"index": [0], "value": [1]}),
         ("row_id", {"index": True, "index_label": "key"}, {"key": [42], "value": [1]}),
+        (
+            ("row_id", "part"),
+            {"index": True},
+            {"row_id": [42], "part": [7], "value": [1]},
+        ),
+        (("row_id", " "), {"index": False}, {"value": [1]}),
     ],
 )
 def test_upload_dataframe_index(
     mocker: MockerFixture,
-    index_name: str | None,
+    index_name: str | tuple[str, str] | None,
     options: dict[str, Any],
     expected: dict[str, list[int]],
 ) -> None:
@@ -2788,7 +2833,9 @@ def test_upload_dataframe_index(
     engine.url = make_url("bigquery://project?user_supplied_client=true")
     engine.raw_connection.return_value.dbapi_connection._client = client
     df = pd.DataFrame({"value": [1]})
-    if index_name:
+    if isinstance(index_name, tuple):
+        df.index = pd.MultiIndex.from_tuples([(42, 7)], names=index_name)
+    elif index_name:
         df.index = pd.Index([42], name=index_name)
     original = df.copy()
     BigQueryEngineSpec.df_to_sql(mock.Mock(), Table("tbl", "dataset"), df, options)
@@ -2797,6 +2844,23 @@ def test_upload_dataframe_index(
         expected
     )
     pd.testing.assert_frame_equal(df, original)
+
+
+@pytest.mark.parametrize("label", ["VALUE", "  ", ""])
+def test_upload_rejects_invalid_multiindex_level(
+    mocker: MockerFixture, label: str
+) -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.exceptions import SupersetException
+
+    get_engine = mocker.patch.object(BigQueryEngineSpec, "get_engine")
+    index = pd.MultiIndex.from_tuples([(1, 2)], names=["row_id", label])
+    df = pd.DataFrame({"value": [1]}, index=index)
+    with pytest.raises(SupersetException, match="index label"):
+        BigQueryEngineSpec.df_to_sql(
+            mock.Mock(), Table("tbl", "dataset"), df, {"index": True}
+        )
+    get_engine.assert_not_called()
 
 
 @pytest.mark.parametrize("label", ["VALUE", "  "])
