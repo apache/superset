@@ -68,6 +68,7 @@ def test_ocient_epoch_to_dttm() -> None:
         (TimeGrain.DAY, "ROUND(ts, 'DAY')"),
         (TimeGrain.WEEK, "ROUND(ts, 'WEEK')"),
         (TimeGrain.MONTH, "ROUND(ts, 'MONTH')"),
+        (TimeGrain.QUARTER, "ROUND(ts, 'QUARTER')"),
         (TimeGrain.QUARTER_YEAR, "ROUND(ts, 'QUARTER')"),
         (TimeGrain.YEAR, "ROUND(ts, 'YEAR')"),
     ],

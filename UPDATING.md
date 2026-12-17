@@ -24,6 +24,27 @@ assists people when migrating to a new version.
 
 ## Next
 
+- MCP `get_dashboard_layout` chart positions include `component_id` for moves.
+  Optional chart-position and component-placement fields with no value are
+  omitted rather than serialized as null. Opt-in component text and
+  `move_dashboard_component` receipts contain at most 200 characters, with
+  `text_truncated=true` for longer content; stored markdown/header text is
+  unchanged. Clients should treat omitted optional fields as absent and not
+  use these previews as full source for updates. With `include_components=true`,
+  component placements are paginated within the selected scope (default and
+  maximum `components_limit=100`). Follow `components_next_offset` with
+  `components_offset` until null; `components_total` counts the scoped placements.
+  Chart positions are not paginated by these controls.
+- A `time_shift` that cannot be parsed (for example `"not a shift"`) now raises
+  a validation error instead of being silently ignored. API callers that were
+  sending an unparseable shift and receiving unshifted data will now get an
+  error; fix the shift phrase (for example `"1 month ago"`) or omit it. An
+  empty `time_shift` remains a no-op. Month, quarter and year shifts are also
+  applied as calendar arithmetic per row rather than as a fixed day count
+  measured against the current date, so shifted timestamps around month and
+  leap boundaries may differ from before (2024-01-31 shifted by `"1 month"`
+  is 2024-02-29, not 2024-03-02).
+
 - Time comparison with the "Percentage change" calculation type divides by the
   absolute value of the earlier period, as Big Number with Time Comparison and
   the Table charts already do. Timeseries charts whose earlier period is negative
@@ -40,9 +61,9 @@ assists people when migrating to a new version.
   Public role copied from Gamma through `PUBLIC_ROLE_LIKE = "Gamma"`, so they
   see no change. Custom roles, and a Public role assembled by hand with
   `PUBLIC_ROLE_LIKE` unset, that lack the permission receive chart data
-  without the SQL, and "View query" in Explore comes back empty for them
-  ("Run in SQL Lab" reports that no SQL query was found). To keep the
-  previous behavior for such a role, grant it `can view query on Dashboard`.
+  without the SQL, and the "View query" and "Run in SQL Lab" menu items are
+  hidden for them. To keep the previous behavior for such a role, grant it
+  `can view query on Dashboard`.
 - The built-in Public role (`PUBLIC_ROLE_LIKE = "Public"`) does not carry
   `can view query on Dashboard`, so anonymous viewers no longer receive the
   generated SQL. Granting the permission to that role by hand does not last:
@@ -126,6 +147,13 @@ assists people when migrating to a new version.
   dashboard filters on fields absent from the view. A dashboard time range on
   such a time column still refuses the chart, because the time-range indicator
   cannot show it as incompatible.
+- [46860](https://github.com/apache/superset/pull/46860): Semantic-view charts
+  that sort by a metric the query does not select are now refused before any
+  provider call, with `Cannot sort by metric <name> because it is not among the
+  chart's metrics. Add it to the chart's metrics or change the sort.`, instead
+  of reaching the provider. Saved charts that sort by a metric not on the chart
+  fail with this error after upgrade; edit the chart to change the sort or add
+  the metric. A Box Plot's "Series limit by" metric is not affected.
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
   Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
@@ -152,6 +180,21 @@ assists people when migrating to a new version.
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
+
+- The database connection modal reads `DB_CONNECTION_ALERTS` in `superset_text.yml` differently.
+  `DEFAULT` now renders as one line on the connection step, whose link opens the addresses from
+  `REGIONAL_IPS` with a copy button. New optional keys `lead`, `link`, `popover_title` and
+  `popover_description` set that copy; `message` and `description` still work as the popover's
+  title and text, and as the line itself when no addresses are configured. `REGIONAL_IPS` values
+  are split into separate addresses on ` / `, commas or new lines (CIDR ranges stay whole).
+  Values may also be YAML lists. Pattern matching is unchanged: every key, `default` included, is a hostname pattern, the last match wins, and `default` applies when nothing matches.
+  `REGIONAL_IPS` is displayed only when `DEFAULT` is configured.
+  Without addresses, the notice displays only the first available value from `lead`, `description`, or `message`, in that order.
+  When `ADD_DATABASE` is configured, the built-in "Any databases that allow connections via SQL Alchemy URIs can be added." sentence is omitted.
+  `ADD_DATABASE.message` is no longer an alert title: it is shown inline before the contact link.
+  The built-in "Additional fields may be required" and Google Sheets notices were removed.
+  Reworded text (help, notices and the Snowflake `Account identifier` label) stays untranslated
+  until the catalogs catch up; other field labels and the step indicator keep their existing text.
 
 - [47041](https://github.com/apache/superset/pull/47041): Columns of type `TIME` (time of
   day with no date part, including `TIME WITH TIME ZONE`) are no longer classified as
@@ -402,6 +445,17 @@ assists people when migrating to a new version.
   raising, or an extension uninstalled while its permissions remain. Such a
   run keeps the permissions admin-only rather than handing them back to the
   stock roles.
+
+- `SemanticProviderConformance` adds three checks that run on the fixtures a
+  provider already supplies, so a provider that passes today can fail them:
+  `get_row_count` must return one integer `rowcount` column equal to the
+  expected result's rows (refusing with `UNSUPPORTED_QUERY` skips); the
+  `grain` case's member must decode one distinct bucket column that keeps
+  additive totals at every grain its query context declares; and a declared
+  `selection_identity_version` must refuse other versions. Fixtures that read
+  `request.node.callspec` must tolerate the new unparametrized grain test. Three further
+  checks run only when their new fixtures are supplied. See the
+  [provider testing guide](docs/developer_docs/semantic-layer-provider-testing.md).
 
 - Provider tests inheriting `SemanticProviderConformance` must supply four
   additional `semantic_query_cases`: `or_not_in`, `or_not_equals`, `or_not_like`,
@@ -764,6 +818,13 @@ assists people when migrating to a new version.
   `'WW'` aligned weeks to the weekday of January 1. Existing Week-grain charts
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
+
+- The `Week starting Sunday` and `Week starting Monday` time grains for Amazon
+  DynamoDB and MongoDB now keep the first day of a week in that week. SQLite's
+  `'weekday N'` modifier leaves a date that is already weekday `N` unchanged, so
+  `'weekday N', '-7 days'` put every Sunday (or Monday) in the week before.
+  Existing charts using these grains will regroup, and cached results may show
+  the old buckets until they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
@@ -2181,7 +2242,9 @@ still freed, but the query runs to completion.
 
 - Calculated (expression) dataset columns are now wrapped in parentheses when
   compiled to SQL (`(<expression>)`), in `SELECT`, `GROUP BY`, `ORDER BY`,
-  `COUNT(DISTINCT ...)`, and the series-limit (top-N) prequery/JOIN paths. This
+  `COUNT(DISTINCT ...)`, the series-limit (top-N) prequery/JOIN paths, and
+  the time-grain path used when a calculated column is the temporal
+  (time/x-axis) dimension, including time-range and time-grain filters. This
   fixes a correctness bug where a bare boolean operator (e.g. `OR`) inside a
   calculated column used as a series dimension leaked into the surrounding
   operator precedence (`state = 'CA' OR state = 'NY' = 1` mis-parsing as
@@ -2189,8 +2252,10 @@ still freed, but the query runs to completion.
   but the generated SQL text for calculated-column queries differs; deployments
   that key on the exact compiled SQL (custom result-cache keys, logging, or SQL
   diffing) may observe the added parentheses. Physical columns are unaffected,
-  as are calculated columns used as a temporal (time/x-axis) dimension, which
-  resolve through a separate time-grain path (`get_timestamp_expression`).
+  and on the time-grain path a calculated column that is already a single
+  operand (a bare column, one function call such as `DATE_ADD(ds, 1)`, or an
+  already parenthesized expression, with no comment marker such as `--` or
+  `#` in its text) is embedded as before, without extra parentheses.
 
 - **[BREAKING] `SemanticLayer` and `SemanticView` are now classified in the
   Flask-AppBuilder role sets**, so `sync_role_definitions` (run on

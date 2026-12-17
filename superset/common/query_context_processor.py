@@ -87,7 +87,11 @@ from superset.tasks.query_cancel import (
     chart_query_run,
 )
 from superset.utils import csv, excel, json
-from superset.utils.cache import generate_cache_key, set_and_log_cache
+from superset.utils.cache import (
+    default_data_cache_timeout,
+    generate_cache_key,
+    set_and_log_cache,
+)
 from superset.utils.cache_keys import embedded_guest_cache_key
 from superset.utils.core import (
     ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
@@ -108,6 +112,7 @@ from superset.utils.core import (
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.utils.timing_metrics import (
+    chart_tags,
     elapsed_ms,
     emit_incr,
     emit_timing,
@@ -721,17 +726,26 @@ class QueryContextProcessor:
         """Acquire a dataframe and return timing as a typed sidecar."""
         metrics_start_ns = now_ns()
         phases: dict[str, int] = {}
+        tags = self._metric_tags()
         try:
-            result = self._get_df_payload_result(query_obj, force_cached, phases)
+            result = self._get_df_payload_result(query_obj, force_cached, phases, tags)
         finally:
-            self._emit_acquisition_metrics(phases, metrics_start_ns)
+            self._emit_acquisition_metrics(phases, metrics_start_ns, tags)
         return result
+
+    def _metric_tags(self) -> dict[str, str] | None:
+        """Chart tags for the existing cache/query metrics (opt-in, see chart_tags)."""
+        if not current_app.config.get("STATS_LOGGER_CACHE_DETAIL"):
+            return None
+        slice_ = getattr(self._query_context, "slice_", None)
+        return chart_tags(getattr(slice_, "id", None))
 
     def _get_df_payload_result(
         self,
         query_obj: QueryObject,
         force_cached: bool | None,
         phases: dict[str, int],
+        tags: dict[str, str] | None = None,
     ) -> QueryAcquisitionResult:
         """
         Acquire a dataframe, recording phase starts and durations in ``phases``
@@ -775,6 +789,7 @@ class QueryContextProcessor:
             force_cached=force_cached,
             bypassed=cache_bypassed,
             start_ns=cache_resolution_start_ns,
+            tags=tags,
         )
 
         # Entries without any filter reporting predate applied/rejected metadata.
@@ -795,6 +810,7 @@ class QueryContextProcessor:
             bypassed=cache_bypassed,
             hit=cache.is_loaded,
             cache_resolution_ns=cache_resolution_ns,
+            tags=tags,
         )
 
         data_acquisition_ns: int | None = None
@@ -983,6 +999,7 @@ class QueryContextProcessor:
         force_cached: bool | None,
         bypassed: bool,
         start_ns: int,
+        tags: dict[str, str] | None = None,
     ) -> QueryCacheManager:
         """
         Read the results cache, counting the outcome when a forced-cache read
@@ -1000,12 +1017,16 @@ class QueryContextProcessor:
                 bypassed=bypassed,
                 hit=False,
                 cache_resolution_ns=max(0, time.perf_counter_ns() - start_ns),
+                tags=tags,
             )
             raise
 
     @staticmethod
     def _emit_cache_outcome(
-        bypassed: bool, hit: bool, cache_resolution_ns: int
+        bypassed: bool,
+        hit: bool,
+        cache_resolution_ns: int,
+        tags: dict[str, str] | None = None,
     ) -> None:
         """
         Count the results cache outcome and time real cache reads.
@@ -1014,16 +1035,21 @@ class QueryContextProcessor:
         near-zero lookup time is kept out of the cache read distribution.
         """
         if bypassed:
-            emit_incr("chart_data.cache.bypass")
+            emit_incr("chart_data.cache.bypass", tags)
             return
         emit_timing(
             "chart_data.cache.get",
             cache_resolution_ns / NANOSECONDS_PER_MILLISECOND,
+            tags,
         )
-        emit_incr("chart_data.cache.hit" if hit else "chart_data.cache.miss")
+        emit_incr("chart_data.cache.hit" if hit else "chart_data.cache.miss", tags)
 
     @staticmethod
-    def _emit_acquisition_metrics(phases: dict[str, int], started_ns: int) -> None:
+    def _emit_acquisition_metrics(
+        phases: dict[str, int],
+        started_ns: int,
+        tags: dict[str, str] | None = None,
+    ) -> None:
         """
         Emit the per-query acquisition phases as StatsD timers.
 
@@ -1048,8 +1074,8 @@ class QueryContextProcessor:
             ("payload_assembly", "chart_data.query.payload_assembly"),
         ):
             if (value := phase_ms(name)) is not None:
-                emit_timing(key, value)
-        emit_timing("chart_data.query.total", elapsed_ms(started_ns))
+                emit_timing(key, value, tags)
+        emit_timing("chart_data.query.total", elapsed_ms(started_ns), tags)
 
     def _is_download(self) -> bool:
         """Whether the result is downloaded rather than rendered."""
@@ -1725,16 +1751,8 @@ class QueryContextProcessor:
         if (cache_timeout := self._query_context.get_cache_timeout()) is not None:
             return cache_timeout
 
-        # Step 4: DATA_CACHE_CONFIG fallback.
-        if (
-            data_cache_timeout := current_app.config["DATA_CACHE_CONFIG"].get(
-                "CACHE_DEFAULT_TIMEOUT"
-            )
-        ) is not None:
-            return data_cache_timeout
-
-        # Step 5: Global fallback.
-        return current_app.config["CACHE_DEFAULT_TIMEOUT"]
+        # Steps 4 and 5: DATA_CACHE_CONFIG, then the global fallback.
+        return default_data_cache_timeout(current_app.config)[0]
 
     def _apply_async_min_cache_ttl(self, timeout: int) -> int:
         """Floor an async execution's result-cache TTL (no-op otherwise).

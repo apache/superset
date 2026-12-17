@@ -647,7 +647,7 @@ class TestCore(SupersetTestCase):
 
     @pytest.mark.usefixtures("load_energy_table_with_slice")
     def test_overwrite_refuses_externally_managed_slice(self):
-        """sc-120011: the legacy Explore overwrite is gated server-side.
+        """The legacy Explore overwrite is gated server-side.
 
         /superset/explore/ with action=overwrite assigns request values
         (params, query_context, ...) directly to the loaded chart and
