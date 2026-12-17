@@ -73,9 +73,9 @@ const metricLabels = (binding: unknown): string[] => {
 };
 
 /**
- * The metric as a compact number, with the exact figure in a tooltip. A saved
- * format keeps its currency, sign and percent scaling in both; only its
- * compaction is left out of the tooltip. Asking for decimal places shows the
+ * The metric as a compact number, with the exact figure in a tooltip. A widget
+ * or saved format keeps its currency, sign and percent scaling in both; only
+ * its compaction is left out of the tooltip. Asking for decimal places shows the
  * full figure instead.
  */
 export function formatMetric(
@@ -101,7 +101,7 @@ export function formatMetric(
   const full = valueFormatter(
     field,
     ',',
-    explicit ?? exactFormat(inherited?.d3format),
+    exactFormat(explicit ?? inherited?.d3format),
     suppressInherited,
     display.currencyFormat ?? undefined,
   )(value);

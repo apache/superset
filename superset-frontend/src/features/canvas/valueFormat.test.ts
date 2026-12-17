@@ -212,6 +212,15 @@ test.each([10032628.85, 1200000, -1200000, 0])(
   },
 );
 
+test('a compact widget number format also leaves the exact figure for the tooltip', () => {
+  expect(
+    formatMetric(1200000, 0, undefined, false, { numberFormat: '$.2s' }),
+  ).toEqual({ short: '$1.2M', full: '$1,200,000' });
+  expect(
+    formatMetric(1200000, 0, undefined, false, { numberFormat: ',.2f' }),
+  ).toEqual({ short: '1,200,000.00', full: '1,200,000.00' });
+});
+
 test('explicit AUTO and null stay neutral and legacy affixes suppress inherited formats', () => {
   const field: FieldMetadata = { role: 'metric', currency: { symbol: 'EUR' } };
   expect(
