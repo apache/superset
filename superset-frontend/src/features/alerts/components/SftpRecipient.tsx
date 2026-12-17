@@ -16,12 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
-import { SupersetClient } from '@superset-ui/core';
 import { Input, Select } from '@superset-ui/core/components';
 import { StyledInputContainer } from '../AlertReportModal';
+import { useConfiguredDestinations } from '../hooks/useConfiguredDestinations';
 import { SftpServer } from '../types';
 
 interface SftpRecipientProps {
@@ -39,42 +38,11 @@ export default function SftpRecipient({
   available,
   onChange,
 }: SftpRecipientProps) {
-  const [servers, setServers] = useState<SftpServer[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    SupersetClient.get({ endpoint: '/api/v1/report/sftp_servers/' })
-      .then(({ json }) => {
-        if (!cancelled) setServers(json.result);
-      })
-      .catch(() => {
-        if (!cancelled) setLoadFailed(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const isKnownServer = servers.some(({ key }) => key === server);
-  const isRemovedServer =
-    Boolean(server) && !loading && !loadFailed && !isKnownServer;
-  const options = servers.map(({ key, label }) => ({
-    value: key,
-    label,
-    disabled: false,
-  }));
-  if (server && !isKnownServer) {
-    options.push({
-      value: server,
-      label: isRemovedServer ? t('%s (Unavailable)', server) : server,
-      disabled: isRemovedServer,
-    });
-  }
+  const { options, loading, loadFailed, unavailable } =
+    useConfiguredDestinations<SftpServer>(
+      '/api/v1/report/sftp_servers/',
+      server,
+    );
 
   return (
     <>
@@ -86,7 +54,7 @@ export default function SftpRecipient({
           )}
         />
       )}
-      {available && isRemovedServer && (
+      {available && unavailable && (
         <Alert
           type="warning"
           message={t(
