@@ -74,7 +74,8 @@ QUERY_OBJECT_DEFAULTS: dict[str, Any] = {
     "series_limit": 0,
     "group_others_when_limit_reached": False,
     "order_desc": True,
-    # ``No filter`` and an absent range both mean "no time bounds".
+    # ``No filter`` and an absent range both mean "no time bounds", unless the
+    # query has a TEMPORAL_RANGE filter (see ``normalize_query``).
     "time_range": "No filter",
 }
 
@@ -122,7 +123,15 @@ def _drop_matching(values: dict[str, Any], defaults: dict[str, Any]) -> None:
 def normalize_query(query: dict[str, Any]) -> dict[str, Any]:
     """Drop values that the backend treats the same as an absent key."""
     normalized = json.loads(json.dumps(query))
-    _drop_matching(normalized, QUERY_OBJECT_DEFAULTS)
+    defaults = dict(QUERY_OBJECT_DEFAULTS)
+    if any(
+        isinstance(flt, dict) and flt.get("op") == "TEMPORAL_RANGE"
+        for flt in normalized.get("filters") or []
+    ):
+        # The server copies ``time_range`` into TEMPORAL_RANGE filters, so
+        # ``No filter`` and an absent range differ here.
+        defaults.pop("time_range")
+    _drop_matching(normalized, defaults)
     for operation in normalized.get("post_processing") or []:
         options = (operation or {}).get("options") or {}
         for key in [key for key, value in options.items() if value is None]:
@@ -144,7 +153,9 @@ def _load_cases() -> list[Any]:
             case_id = f"{viz_type}/{case['name']}"
             marks = []
             if reason := KNOWN_DIVERGENCES.get(case_id):
-                marks.append(pytest.mark.xfail(reason=reason, strict=True))
+                marks.append(
+                    pytest.mark.xfail(reason=reason, strict=True, raises=AssertionError)
+                )
             params.append(
                 pytest.param(
                     viz_type,

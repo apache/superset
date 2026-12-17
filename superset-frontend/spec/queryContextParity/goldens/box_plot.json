@@ -75,6 +75,93 @@
           ]
         }
       ]
+    },
+    {
+      "name": "semantic_view_time_grain",
+      "form_data": {
+        "datasource": "7__semantic_view",
+        "viz_type": "box_plot",
+        "columns": [
+          "ds"
+        ],
+        "groupby": [
+          "country"
+        ],
+        "metrics": [
+          {
+            "expressionType": "SIMPLE",
+            "column": {
+              "column_name": "num"
+            },
+            "aggregate": "SUM",
+            "label": "SUM(num)"
+          }
+        ],
+        "whiskerOptions": "Tukey",
+        "time_grain_sqla": "P1M",
+        "temporal_columns_lookup": {
+          "ds": true
+        },
+        "adhoc_filters": [],
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "time_grain_sqla": "P1M",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1M",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            },
+            "country"
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "annotation_layers": [],
+          "series_columns": [
+            "country"
+          ],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "post_processing": [
+            {
+              "operation": "boxplot",
+              "options": {
+                "whisker_type": "tukey",
+                "groupby": [
+                  "country"
+                ],
+                "metrics": [
+                  "SUM(num)"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

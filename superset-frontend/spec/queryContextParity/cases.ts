@@ -282,6 +282,18 @@ export const PARITY_CASES: Record<string, ParityVizEntry> = {
           x_axis_sort_asc: false,
         },
       },
+      {
+        // Without groupby, so the `sort` post-processing actually runs.
+        name: 'categorical_x_axis_sorted',
+        formData: {
+          ...TIMESERIES_BASE,
+          x_axis: 'country',
+          time_grain_sqla: undefined,
+          groupby: [],
+          x_axis_sort: 'count',
+          x_axis_sort_asc: false,
+        },
+      },
     ]),
   },
   echarts_timeseries_scatter: {
@@ -484,6 +496,21 @@ export const PARITY_CASES: Record<string, ParityVizEntry> = {
           groupby: ['country'],
           metrics: [SUM_NUM],
           whiskerOptions: 'Tukey',
+          adhoc_filters: [],
+          time_range: 'No filter',
+        },
+      },
+      {
+        // A semantic view marks the grained column as a dimension reference.
+        name: 'semantic_view_time_grain',
+        formData: {
+          datasource: '7__semantic_view',
+          columns: ['ds'],
+          groupby: ['country'],
+          metrics: [SUM_NUM],
+          whiskerOptions: 'Tukey',
+          time_grain_sqla: 'P1M',
+          temporal_columns_lookup: { ds: true },
           adhoc_filters: [],
           time_range: 'No filter',
         },

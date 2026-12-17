@@ -162,6 +162,90 @@
           ]
         }
       ]
+    },
+    {
+      "name": "categorical_x_axis_sorted",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "echarts_timeseries_bar",
+        "x_axis": "country",
+        "metrics": [
+          "count"
+        ],
+        "groupby": [],
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "time_range": "No filter",
+        "x_axis_sort": "count",
+        "x_axis_sort_asc": false
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "country",
+              "label": "country",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            }
+          ],
+          "metrics": [
+            "count"
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_columns": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "time_offsets": [],
+          "time_compare_full_range": false,
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "country"
+                ],
+                "columns": [],
+                "aggregates": {
+                  "count": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "sort",
+              "options": {
+                "by": "count",
+                "ascending": false
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
