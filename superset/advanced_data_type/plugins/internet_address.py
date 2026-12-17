@@ -94,7 +94,10 @@ def cidr_translate_filter_func(  # noqa: C901
         elif operator == FilterOperator.NOT_IN:
             cond = ~(col.in_(single_values))
             for dictionary in dict_items:
-                cond = cond & (col > dictionary["end"]) & (col < dictionary["start"])
+                # Outside the range is a disjunction, mirroring NOT_EQUALS
+                # below: AND-ing the two bounds is unsatisfiable for
+                # start <= end and would match no rows at all.
+                cond = cond & ((col > dictionary["end"]) | (col < dictionary["start"]))
         return_expression = cond
     if len(values) == 1:
         value = values[0]
