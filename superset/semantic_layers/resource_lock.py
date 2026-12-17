@@ -52,7 +52,11 @@ def initialize_generation(
                     SemanticLayer.uuid == layer.uuid,
                     SemanticLayer.credential_generation.is_(None),
                 )
-                .values(credential_generation=uuid4())
+                .values(
+                    credential_generation=uuid4(),
+                    changed_on=SemanticLayer.changed_on,
+                    changed_by_fk=SemanticLayer.changed_by_fk,
+                )
             ).rowcount
             == 1
         )
@@ -85,7 +89,13 @@ def lock_resource(
     """Lock a resource before its secrets, including when no secret exists yet."""
     if connection.dialect.name == "sqlite":
         connection.execute(
-            update(table).where(table.c.uuid == identifier).values(uuid=table.c.uuid)
+            update(table)
+            .where(table.c.uuid == identifier)
+            .values(
+                uuid=table.c.uuid,
+                changed_on=table.c.changed_on,
+                changed_by_fk=table.c.changed_by_fk,
+            )
         )
     else:
         connection.execute(

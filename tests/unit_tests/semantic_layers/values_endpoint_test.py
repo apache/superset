@@ -25,7 +25,7 @@ header contract.
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pyarrow as pa
 import pytest
@@ -386,7 +386,7 @@ def test_default_provider_value_cache_key_preserves_scope(
     mocker: MockerFixture,
     provider_type: str,
 ) -> None:
-    """Default providers retain RLS scope and add user scope for semantic views."""
+    """Shared providers retain RLS scope without unconditional per-user partitioning."""
     import hashlib
 
     from superset_core.semantic_layers.layer import SemanticLayer as ProviderLayer
@@ -394,7 +394,7 @@ def test_default_provider_value_cache_key_preserves_scope(
     from superset.datasource.api import _column_values_cache_key
     from superset.utils import json
 
-    mocker.patch("superset.datasource.api.get_user_id", return_value=42)
+    mocker.patch("superset.utils.core.get_user_id", return_value=42)
     datasource: Any = semantic_view_datasource
     if provider_type == "sql":
         datasource = MagicMock(uid="semantic_view_uid_123", changed_on=None)
@@ -422,7 +422,6 @@ def test_default_provider_value_cache_key_preserves_scope(
     }
     if isinstance(datasource, SemanticView):
         legacy["metadata_version"] = datasource.metadata_generation
-        legacy["semantic_layer_user"] = 42
     expected: str = (
         "col_values:"
         + hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
@@ -441,7 +440,12 @@ def test_column_values_cache_isolates_personal_grants(
     from superset.datasource.api import get_cached_column_values
     from superset.exceptions import OAuth2RedirectError
 
-    user = mocker.patch("superset.datasource.api.get_user_id", return_value=42)
+    user = mocker.patch("superset.utils.core.get_user_id", return_value=42)
+    mocker.patch.object(
+        SemanticView,
+        "metadata_generation",
+        property(lambda view: f"personal-grant-{user.return_value}"),
+    )
     mocker.patch(
         "superset.datasource.api.security_manager.get_rls_cache_key", return_value=[]
     )
@@ -951,18 +955,33 @@ def test_metadata_endpoints_preserve_oauth(
     assert response.json["errors"][0]["extra"] == error.error.extra
 
 
+@pytest.mark.parametrize("personal", [False, True])
+@pytest.mark.parametrize("cache_by_user", [False, True])
 def test_compatibility_cache_is_user_scoped(
     client: Any,
     full_api_access: None,
     semantic_view_datasource: SemanticView,
     mocker: MockerFixture,
+    personal: bool,
+    cache_by_user: bool,
 ) -> None:
-    """Even empty selections cannot return another user's cached member lists."""
+    """Personal grants always isolate; shared layers honor the per-user flag."""
     cached: dict[str, Any] = {}
     cache = mocker.patch("superset.datasource.api.cache_manager").data_cache
     cache.get.side_effect = cached.get
     cache.set.side_effect = lambda key, value, **kwargs: cached.update({key: value})
-    identity = mocker.patch("superset.datasource.api.get_user_id", return_value=1)
+    identity = mocker.patch("superset.utils.core.get_user_id", return_value=1)
+    mocker.patch(
+        "superset.datasource.api.user_cache_partition",
+        side_effect=lambda: str(identity.return_value) if cache_by_user else None,
+    )
+    if personal:
+        mocker.patch.object(
+            SemanticView,
+            "metadata_generation",
+            property(lambda view: f"personal-grant-{identity.return_value}"),
+        )
+    isolated = personal or cache_by_user
     provider = semantic_view_datasource.implementation
     provider.get_compatible_metrics.return_value = [
         Metric(id="alice_metric", name="alice_metric", type=pa.int64(), definition="")
@@ -981,12 +1000,54 @@ def test_compatibility_cache_is_user_scoped(
     provider.get_compatible_dimensions.return_value = [
         Dimension(id="bob_dimension", name="bob_dimension", type=pa.utf8())
     ]
-    assert client.post(path, json={}).json["result"]["compatible_metrics"] == [
-        "bob_metric"
-    ]
-    assert len(cached) == 2
-    assert provider.get_compatible_metrics.call_count == 2
-    assert client.post(path, json={}).json["result"]["compatible_metrics"] == [
-        "bob_metric"
-    ]
-    assert provider.get_compatible_metrics.call_count == 2
+    expected = ["bob_metric" if isolated else "alice_metric"]
+    assert client.post(path, json={}).json["result"]["compatible_metrics"] == expected
+    assert len(cached) == (2 if isolated else 1)
+    assert provider.get_compatible_metrics.call_count == (2 if isolated else 1)
+    assert client.post(path, json={}).json["result"]["compatible_metrics"] == expected
+    assert provider.get_compatible_metrics.call_count == (2 if isolated else 1)
+
+
+@pytest.mark.parametrize("endpoint", ["column/category/values/", "compatible"])
+def test_metadata_endpoints_hide_unexpected_provider_errors(
+    client: FlaskClient,
+    full_api_access: None,
+    semantic_view_datasource: SemanticView,
+    mocker: MockerFixture,
+    endpoint: str,
+) -> None:
+    """A reader must not receive saved configuration from provider validation errors."""
+    mocker.patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=PropertyMock,
+        side_effect=ValueError("stored-configuration-secret"),
+    )
+    cache = mocker.patch("superset.datasource.api.cache_manager").data_cache
+    cache.get.return_value = None
+    path = f"/api/v1/datasource/semantic_view/1/{endpoint}"
+    response = (
+        client.post(path, json={}) if endpoint == "compatible" else client.get(path)
+    )
+    assert response.status_code == 500
+    assert response.json == {"error": "Fatal error"}
+    assert "stored-configuration-secret" not in response.text
+
+
+@pytest.mark.parametrize("cache_by_user", [False, True])
+def test_shared_values_cache_honors_user_flag(
+    semantic_view_datasource: SemanticView,
+    mocker: MockerFixture,
+    cache_by_user: bool,
+) -> None:
+    """Shared-credential values are reusable across users only when configured."""
+    from superset.datasource.api import _column_values_cache_key
+
+    partition = mocker.patch(
+        "superset.datasource.api.user_cache_partition",
+        return_value="user-1" if cache_by_user else None,
+    )
+    first = _column_values_cache_key(semantic_view_datasource, {})
+    partition.return_value = "user-2" if cache_by_user else None
+    second = _column_values_cache_key(semantic_view_datasource, {})
+    assert (first != second) is cache_by_user

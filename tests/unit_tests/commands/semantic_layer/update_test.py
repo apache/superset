@@ -1399,13 +1399,25 @@ def test_reselect_view_preserves_id_and_saves_validated_configuration(
     model.semantic_layer.clear_metadata_cache.assert_called_once_with()
 
 
-def test_reselect_invalid_view_never_writes(mocker: MockerFixture) -> None:
+@pytest.mark.parametrize("missing", [False, True])
+def test_reselect_invalid_view_never_writes(
+    app: Any, mocker: MockerFixture, missing: bool
+) -> None:
     from superset.commands.semantic_layer.exceptions import SemanticViewInvalidError
 
     model: MagicMock = MagicMock(name="saved", configuration="{}")
     model.semantic_layer.implementation.prepare_view_configuration.side_effect = (
         ValueError("private-detail")
     )
+    if missing:
+        from superset.semantic_layers.registry import ContextualSemanticLayer
+
+        implementation = MagicMock()
+        implementation.prepare_view_configuration.return_value = {"dimensions": []}
+        implementation.get_semantic_view.return_value = None
+        model.semantic_layer.implementation = ContextualSemanticLayer(
+            "host", implementation
+        )
     dao: MagicMock = mocker.patch(
         "superset.commands.semantic_layer.update.SemanticViewDAO"
     )
@@ -1414,7 +1426,7 @@ def test_reselect_invalid_view_never_writes(mocker: MockerFixture) -> None:
         "superset.commands.semantic_layer.update.current_user_can_modify_object",
         return_value=True,
     )
-    with pytest.raises(SemanticViewInvalidError):
+    with app.test_request_context(), pytest.raises(SemanticViewInvalidError):
         UpdateSemanticViewCommand(9, {"configuration": {"dimensions": []}}).run()
     dao.update.assert_not_called()
     model.semantic_layer.clear_metadata_cache.assert_not_called()

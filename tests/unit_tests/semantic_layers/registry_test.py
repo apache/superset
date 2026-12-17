@@ -65,7 +65,8 @@ def test_semantic_layer_context_restores_extension_and_user(app: Flask) -> None:
         unregister_semantic_layer(semantic_layer_id)
 
 
-def test_contextual_layer_wraps_returned_view(app: Flask) -> None:
+@pytest.mark.parametrize("missing", [False, True])
+def test_contextual_layer_wraps_returned_view(app: Flask, missing: bool) -> None:
     """Calls on views returned by an extension retain extension context."""
     manifest = create_manifest("acme", "semantic")
     semantic_layer_id = "extensions.acme.semantic.test"
@@ -75,13 +76,16 @@ def test_contextual_layer_wraps_returned_view(app: Flask) -> None:
     view = MagicMock()
     view.uid.side_effect = lambda: get_context().extension.id
     layer = MagicMock()
-    layer.get_semantic_view.return_value = view
+    layer.get_semantic_view.return_value = None if missing else view
 
     try:
         contextual_layer = contextualize_semantic_layer(semantic_layer_id, layer)
         with app.app_context():
             contextual_view = contextual_layer.get_semantic_view("orders", {})
-            assert contextual_view.uid() == "acme.semantic"
+            if missing:
+                assert contextual_view is None
+            else:
+                assert contextual_view.uid() == "acme.semantic"
     finally:
         unregister_semantic_layer(semantic_layer_id)
 

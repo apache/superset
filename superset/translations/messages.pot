@@ -17429,7 +17429,7 @@ msgstr ""
 msgid "This dashboard will be restored to the following version:"
 msgstr ""
 
-msgid "This data source uses OAuth2 for authentication. Please click the link above to grant Apache Superset permission to access the data. Your personal access token will be stored encrypted and used only for queries run by you."
+msgid "This database uses OAuth2 for authentication. Please click the link above to grant Apache Superset permission to access the data. Your personal access token will be stored encrypted and used only for queries run by you."
 msgstr ""
 
 msgid "This database does not allow creating tables from queries (CTAS). Please contact your administrator for more assistance."

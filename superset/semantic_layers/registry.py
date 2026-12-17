@@ -260,7 +260,7 @@ class ContextualSemanticLayer:
         self,
         name: str,
         additional_configuration: dict[str, Any],
-    ) -> ContextualSemanticView:
+    ) -> ContextualSemanticView | None:
         with semantic_layer_context(
             self._semantic_layer_id, self._layer_uuid, self._view_uuid
         ):
@@ -268,6 +268,8 @@ class ContextualSemanticLayer:
                 name,
                 additional_configuration,
             )
+        if view is None:
+            return None
         return ContextualSemanticView(
             self._semantic_layer_id, view, self._layer_uuid, self._view_uuid
         )

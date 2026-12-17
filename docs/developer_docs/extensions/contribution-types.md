@@ -788,7 +788,9 @@ draft (`POST /api/v1/semantic_layer/drafts`). Update its configuration with
 `PUT /drafts/<uuid>`, then start authorization with
 `POST /drafts/<uuid>/actions/oauth2`. Schema enrichment accepts `draft_uuid`.
 Save also supplies `draft_uuid`: new connections reuse the draft UUID; edits
-promote staged credentials in the save transaction. Cancel deletes the draft.
+promote staged credentials in the save transaction. With an unchanged
+configuration, promotion replaces only staged secret keys and preserves the
+user's other saved keys. Cancel deletes the draft.
 Failed saves leave the saved connection untouched. Drafts expire after 24 hours.
 Changing a saved configuration rotates its credential generation, invalidating
 old grants and callbacks. Stale editing dialogs must reopen before saving.
@@ -800,6 +802,8 @@ The completion page signals only `tab_id` over `BroadcastChannel` and the storag
 event fallback. The initiating tab then refreshes discovery or retries its query.
 Personal results retain a host identity partition even if a provider declares a
 global containment cache; cache tokens include the credential generation.
+Personal result, filter-value and compatibility caches always isolate users.
+Layers using shared credentials follow `CACHE_QUERY_BY_USER` for those caches.
 
 Providers with a nonstandard authorization flow may implement
 `get_configuration_actions` and `execute_configuration_action`. They remain

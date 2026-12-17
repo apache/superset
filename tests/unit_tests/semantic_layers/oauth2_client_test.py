@@ -156,7 +156,11 @@ def test_old_writer_generation_is_initialized_before_credentials(
     flow.session.execute(
         update(SemanticLayer)
         .where(SemanticLayer.uuid == identifier)
-        .values(credential_generation=None)
+        .values(
+            credential_generation=None,
+            changed_on=datetime(2020, 1, 1),
+            changed_by_fk=43,
+        )
     )
     flow.session.commit()
     token = semantic_secret_resource.set(str(identifier))
@@ -166,7 +170,10 @@ def test_old_writer_generation_is_initialized_before_credentials(
     finally:
         semantic_secret_resource.reset(token)
     flow.session.expire_all()
-    assert flow.session.get(SemanticLayer, identifier).credential_generation is not None
+    saved = flow.session.get(SemanticLayer, identifier)
+    assert saved.credential_generation is not None
+    assert saved.changed_on == datetime(2020, 1, 1)
+    assert saved.changed_by_fk == 43
 
 
 def test_concurrent_cleanup_workers_delete_disjoint_batches(
@@ -880,6 +887,8 @@ def test_read_preserves_legacy_generation_until_draft_creation(
         }
     )
     assert draft.base_generation is not None
+    flow.session.refresh(layer)
+    assert (layer.changed_on, layer.changed_by_fk) == audit_before
     if existing:
         assert draft.base_generation == baseline
 
@@ -891,6 +900,18 @@ def test_generation_initialization_rejects_deleted_layer(flow: SimpleNamespace) 
     layer = SemanticLayer(uuid=uuid4(), credential_generation=None)
     with pytest.raises(ValueError, match="unavailable"):
         initialize_generation(layer, flow.session)
+
+
+def test_generation_initialization_preserves_initialized_layer(
+    flow: SimpleNamespace,
+) -> None:
+    """Repeated initialization leaves an existing configuration baseline intact."""
+    from superset.semantic_layers.resource_lock import initialize_generation
+
+    generation = uuid4()
+    layer = SemanticLayer(uuid=uuid4(), credential_generation=generation)
+    assert initialize_generation(layer, flow.session) == (generation, False)
+    assert not flow.session.dirty
 
 
 @pytest.mark.parametrize("browser_baseline", [False, True])
@@ -1255,7 +1276,7 @@ def test_edit_promotion_preserves_or_replaces_saved_grants(
     flow.session.add(layer)
     flow.draft.target_uuid = identifier
     flow.draft.base_generation = generation
-    for user in [42, 43]:
+    for user, key in [(42, "token"), (42, "other-key"), (43, "token")]:
         scope = SecretScope("test-org.test-ext", user, str(identifier), str(generation))
         flow.session.add(
             ExtensionSecret(
@@ -1263,7 +1284,7 @@ def test_edit_promotion_preserves_or_replaces_saved_grants(
                 user_fk=user,
                 resource=scope.resource,
                 generation=scope.generation,
-                key="token",
+                key=key,
                 value=encode_secret("saved", scope, flow.session),
             )
         )
@@ -1274,8 +1295,10 @@ def test_edit_promotion_preserves_or_replaces_saved_grants(
     layer.configuration = json.dumps(flow.config)
     flow.session.commit()
     entries = flow.session.scalars(select(ExtensionSecret)).all()
-    assert len(entries) == (1 if changed else 2)
-    own = next(entry for entry in entries if entry.user_fk == 42)
+    assert len(entries) == (1 if changed else 3)
+    own = next(
+        entry for entry in entries if entry.user_fk == 42 and entry.key == "token"
+    )
     assert own.resource == str(identifier)
     assert (
         decode_secret(
@@ -1286,6 +1309,18 @@ def test_edit_promotion_preserves_or_replaces_saved_grants(
         == "staged"
     )
     assert (layer.credential_generation != generation) is changed
+    if not changed:
+        untouched = next(entry for entry in entries if entry.key == "other-key")
+        assert (
+            decode_secret(
+                untouched,
+                SecretScope(
+                    untouched.extension_id, 42, untouched.resource, untouched.generation
+                ),
+                flow.session,
+            )
+            == "saved"
+        )
 
 
 @pytest.mark.parametrize("action", ["cancel", "expire", "rollback", "stale"])

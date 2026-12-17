@@ -1775,9 +1775,10 @@ your existing `CELERY_CONFIG.beat_schedule`:
 Import `crontab` from `celery.schedules`. Private cleanup processes bounded
 batches per run; schedule it frequently enough to keep up with draft creation.
 
-Semantic-view result and filter caches are partitioned by Superset user,
-including layers using shared credentials. Deployment starts with cold caches;
-different dashboard viewers and cache warm-up users no longer share entries.
+Semantic-view caches using personal OAuth credentials are always isolated by
+Superset user. Shared-credential layers follow `CACHE_QUERY_BY_USER` for result,
+filter-value and compatibility caches, allowing viewers to share entries when
+the flag is disabled.
 Personal OAuth reconnects also rotate a per-user authorization cache identity,
 so switching provider accounts cannot reuse the previous account's entries.
 Routine token refresh preserves that identity.
@@ -1791,6 +1792,11 @@ during rolling deployments and application rollbacks. The new host initializes
 a missing generation under a resource lock before storing credentials. New
 personal OAuth functionality requires the new application code. Keep the
 additive database migration in place when rolling application code back.
+
+Development databases stamped by earlier versions of this unmerged branch are
+not supported upgrade sources. In particular, an earlier stamp of merge revision
+`b7f1c8d42a63` may skip the offset-column widening added to its ancestry. Testers
+must recreate their disposable metadata database from the final migration graph.
 
 Downgrading past this migration permanently drops these private tables. Back up
 the metastore before downgrading. Users must reconnect after upgrading again.

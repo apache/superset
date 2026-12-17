@@ -317,7 +317,7 @@ def _enrich_configuration_schema(
 
         try:
             credentials = discovery_credentials(
-                cls, parsed_config.model_dump(mode="python")
+                cls, parsed_config.model_dump(mode="python", by_alias=True)
             )
         except SemanticLayerAuthenticationRequiredError as ex:
             authentication_action = ex.action_id
@@ -1695,7 +1695,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 actions = [
                     asdict(action)
                     for action in configuration_actions(
-                        cls, parsed_config.model_dump(mode="python")
+                        cls, parsed_config.model_dump(mode="python", by_alias=True)
                     )
                 ]
             else:
@@ -1884,7 +1884,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 actions = [
                     asdict(action)
                     for action in configuration_actions(
-                        cls, parsed_config.model_dump(mode="python")
+                        cls, parsed_config.model_dump(mode="python", by_alias=True)
                     )
                 ]
             else:
@@ -1994,7 +1994,13 @@ class SemanticLayerRestApi(BaseSupersetApi):
                     completion_url,
                 )
             except ValueError as ex:
-                return self.response_400(message=str(ex))
+                log_provider_failure(
+                    "Unable to start the connection",
+                    ex,
+                    layer_uuid=layer.uuid,
+                    view_id=None,
+                )
+                return self.response_400(message=t("Unable to start the connection"))
         return self.response(200, result={**asdict(result), "tab_id": tab_id})
 
     @staticmethod

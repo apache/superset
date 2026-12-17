@@ -150,7 +150,11 @@ def _scope(session: Session, *, lock: bool = False) -> SecretScope:
                     SemanticLayer.uuid == UUID(resource),
                     SemanticLayer.credential_generation.is_(None),
                 )
-                .values(credential_generation=uuid4())
+                .values(
+                    credential_generation=uuid4(),
+                    changed_on=SemanticLayer.changed_on,
+                    changed_by_fk=SemanticLayer.changed_by_fk,
+                )
             )
             session.commit()  # pylint: disable=consider-using-transaction
             if lock:

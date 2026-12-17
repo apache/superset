@@ -248,12 +248,8 @@ def test_action_provider_rejects_operation(
         else client.post(path, json={})
     )
     assert response.status_code == 400
-    expected = (
-        "Unable to start the connection"
-        if endpoint.startswith("oauth2")
-        else "private-detail"
-    )
-    assert response.json["message"] == expected
+    assert response.json["message"] == "Unable to start the connection"
+    assert "private-detail" not in response.text
 
 
 @SEMANTIC_LAYERS_APP
@@ -4510,6 +4506,12 @@ def test_post_semantic_view_provider_validation(
     )
     layer.implementation.get_semantic_view.return_value = lookup_result
     layer.implementation.get_semantic_view.side_effect = lookup_error
+    from superset.semantic_layers.registry import ContextualSemanticLayer
+
+    implementation = layer.implementation
+    layer.implementation = ContextualSemanticLayer(
+        "host", implementation, str(uuid_lib.uuid4())
+    )
     mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO.find_by_uuid",
         return_value=layer,
@@ -4545,11 +4547,11 @@ def test_post_semantic_view_provider_validation(
     assert "secret" not in caplog.text
     dao.create.assert_not_called()
     if unique:
-        layer.implementation.get_semantic_view.assert_called_once_with(
+        implementation.get_semantic_view.assert_called_once_with(
             "orders", {"db": "prod"}
         )
     else:
-        layer.implementation.get_semantic_view.assert_not_called()
+        implementation.get_semantic_view.assert_not_called()
 
 
 @SEMANTIC_LAYERS_APP
@@ -4805,3 +4807,111 @@ def test_bulk_create_preserves_oauth_and_committed_views(
         [{"uuid": str(created.uuid), "name": "orders"}] if partial else []
     )
     assert command.run.call_count == (2 if partial else 1)
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("endpoint", ["schema", "actions"])
+def test_personal_oauth_configuration_preserves_aliases(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    endpoint: str,
+) -> None:
+    """Discovery and action status can revalidate alias-only provider models."""
+    from superset_core.semantic_layers.oauth2 import OAuth2Config
+
+    class AliasedConfiguration(BaseModel):
+        """Provider configuration accepting public aliases only."""
+
+        host: str = Field(alias="providerHost")
+        client_secret: SecretStr = Field(alias="clientSecret")
+
+    configuration = {"providerHost": "https://api.example", "clientSecret": "private"}
+    layer = MagicMock(
+        type="personal", uuid=uuid_lib.uuid4(), configuration=configuration
+    )
+    provider = MagicMock(configuration_class=AliasedConfiguration)
+    provider.get_oauth2_config.return_value = OAuth2Config(
+        authorization_url="https://issuer.example/authorize",
+        token_url="https://issuer.example/token",  # noqa: S106
+        client_id="client",
+        resource_origins=("https://api.example",),
+    )
+    provider.get_configuration_schema.return_value = {"type": "object"}
+    mocker.patch.dict("superset.semantic_layers.api.registry", {"personal": provider})
+    mocker.patch("superset.semantic_layers.api.get_user_id", return_value=42)
+    mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
+    )
+    from tests.unit_tests.extensions.storage.conftest import create_manifest
+
+    mocker.patch.dict(
+        "superset.semantic_layers.registry._extension_manifests",
+        {"personal": create_manifest()},
+    )
+    mocker.patch(
+        "superset.extensions.storage.secrets.SecretsState.get", return_value=None
+    )
+    response = (
+        client.post(
+            "/api/v1/semantic_layer/schema/configuration",
+            json={
+                "type": "personal",
+                "configuration": configuration,
+            },
+        )
+        if endpoint == "schema"
+        else client.get(f"/api/v1/semantic_layer/{layer.uuid}/actions")
+    )
+    assert response.status_code == 200
+    actions = response.json["actions" if endpoint == "schema" else "result"]
+    assert actions[0]["status"] == "required"
+    assert all(
+        isinstance(call.args[0], AliasedConfiguration)
+        for call in provider.get_oauth2_config.call_args_list
+    )
+
+
+def test_configuration_discovery_invalid_credentials_keep_form_usable(
+    mocker: MockerFixture,
+) -> None:
+    """Invalid grants use unresolved credentials without leaking values."""
+    from superset_core.semantic_layers.config import SemanticCredentialReadiness
+
+    from superset.semantic_layers.api import _enrich_configuration_schema
+
+    class Configuration(BaseModel):
+        """A parsed provider configuration."""
+
+    provider = MagicMock()
+    provider.get_configuration_schema.return_value = {"type": "object"}
+    mocker.patch(
+        "superset.semantic_layers.oauth2_client.discovery_credentials",
+        side_effect=ValueError("private-grant"),
+    )
+    result = _enrich_configuration_schema(
+        provider,
+        Configuration(),
+        SemanticCredentialReadiness.RESOLVED,
+    )
+    assert result == ({"type": "object"}, None, None)
+    assert provider.get_configuration_schema.call_args.kwargs["credentials"] is None
+    assert provider.get_configuration_schema.call_args.kwargs["readiness"] == (
+        SemanticCredentialReadiness.UNRESOLVED
+    )
+
+
+def test_configuration_schema_preserves_oauth_redirect(mocker: MockerFixture) -> None:
+    """An explicit OAuth redirect must reach the API's structured error handler."""
+    from superset_core.semantic_layers.config import SemanticCredentialReadiness
+
+    from superset.semantic_layers.api import _enrich_configuration_schema
+
+    error = OAuth2RedirectError("/connect", "flow", "/complete")
+    provider = MagicMock()
+    provider.get_configuration_schema.side_effect = error
+    with pytest.raises(OAuth2RedirectError) as raised:
+        _enrich_configuration_schema(
+            provider, None, SemanticCredentialReadiness.UNRESOLVED
+        )
+    assert raised.value is error

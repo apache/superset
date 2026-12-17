@@ -299,7 +299,7 @@ function OAuth2RedirectPrompt({
   const body = (
     <p>
       {t(
-        'This data source uses OAuth2 for authentication. Please click the link above to grant Apache Superset permission to access the data. Your personal access token will be stored encrypted and used only for queries run by you.',
+        'This database uses OAuth2 for authentication. Please click the link above to grant Apache Superset permission to access the data. Your personal access token will be stored encrypted and used only for queries run by you.',
       )}
     </p>
   );

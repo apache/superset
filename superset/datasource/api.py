@@ -17,6 +17,7 @@
 import logging
 import math
 import time
+from functools import partial
 from typing import Any, cast
 
 from flask import current_app as app, g, make_response, request, Response
@@ -79,7 +80,6 @@ from superset.utils.core import (
     apply_max_row_limit,
     DatasourceType,
     FilterOperator,
-    get_user_id,
     parse_boolean_string,
     SqlExpressionType,
 )
@@ -136,7 +136,6 @@ def _column_values_cache_key(
     material: dict[str, Any] = dict(query)
     if isinstance(datasource, SemanticView):
         material["metadata_version"] = datasource.metadata_generation
-        material["semantic_layer_user"] = get_user_id()
         discriminator: tuple[str, str] | None = datasource.result_cache_discriminator
         if discriminator is not None:
             material["semantic_result_version"] = discriminator
@@ -292,7 +291,7 @@ class DatasourceRestApi(BaseSupersetApi):
         methods=("GET",),
     )
     @protect()
-    @handle_api_exception
+    @partial(handle_api_exception, expose_unexpected=False)
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: (
@@ -736,7 +735,7 @@ class DatasourceRestApi(BaseSupersetApi):
         methods=("POST",),
     )
     @protect()
-    @handle_api_exception
+    @partial(handle_api_exception, expose_unexpected=False)
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.compatible",
@@ -967,7 +966,8 @@ class DatasourceRestApi(BaseSupersetApi):
             "grains": dimension_grains,
         }
         if isinstance(datasource, SemanticView):
-            material["semantic_layer_user"] = get_user_id()
+            if (partition := user_cache_partition()) is not None:
+                material["semantic_user"] = partition
         cache_key = "compatible:v4:" + hash_from_dict(material)
 
         timeout: int = datasource.cache_timeout or app.config.get(

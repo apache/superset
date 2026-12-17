@@ -68,7 +68,7 @@ def test_connection_credentials_metadata_keys_unchanged(
     execution_view: SemanticView,
     mocker: MockerFixture,
 ) -> None:
-    """Metadata keys stay stable while chart results gain user partitioning."""
+    """Shared-credential cache keys preserve the configurable user partition."""
     cache: MagicMock = mocker.patch("superset.datasource.api.cache_manager").data_cache
     cache.get.return_value = ["cached"]
     keys: list[str] = []
@@ -101,7 +101,7 @@ def test_connection_credentials_metadata_keys_unchanged(
     keys.append(chart_key)
     assert keys == [
         "col_values:eb5d43a7322c2a03556fc53bc62d54fbbe0b3d26d561d18a0e385c7457abd822",
-        # Compatibility v4 isolates evidence; identity inputs remain unchanged.
+        # Compatibility v4 includes changed_on and grain intent.
         "compatible:v4:5e562de2a9c1d5d7f8549ddc7dfbebe4228a801d2b6b0e6c76530e9275b768b9",
         # Includes the grain-selection marker; credentials remain excluded.
         "170b3fdb3bc39bc10fc15de3c12ce8c02a28455b4c597fd140d46e1f780d182d",

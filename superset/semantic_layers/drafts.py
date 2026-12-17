@@ -25,7 +25,16 @@ from typing import Any, TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from flask_appbuilder import Model
-from sqlalchemy import Column, DateTime, delete, ForeignKey, Integer, select, String
+from sqlalchemy import (
+    Column,
+    DateTime,
+    delete,
+    ForeignKey,
+    Integer,
+    select,
+    String,
+    update,
+)
 from sqlalchemy.orm import Mapped, Session
 from sqlalchemy_utils import UUIDType
 from sqlalchemy_utils.types.json import JSONType
@@ -157,8 +166,21 @@ def _draft_target(
     ):
         raise ValueError("Connection changed while this dialog was open; reopen it")
     if target.credential_generation is None:
+        from sqlalchemy.orm.attributes import set_committed_value
+
         lock_resource(db.session.connection(), SemanticLayer.__table__, target_id)
-        target.credential_generation = uuid4()
+        generation = uuid4()
+        db.session.execute(
+            update(SemanticLayer)
+            .where(SemanticLayer.uuid == target_id)
+            .values(
+                credential_generation=generation,
+                changed_on=SemanticLayer.changed_on,
+                changed_by_fk=SemanticLayer.changed_by_fk,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        set_committed_value(target, "credential_generation", generation)
     return target
 
 
@@ -293,14 +315,17 @@ def promote_draft(
             )
             .with_for_update()
         ).all()
-        if entries and not changed:
-            db.session.execute(
-                delete(ExtensionSecret).where(
-                    ExtensionSecret.resource == str(layer.uuid),
-                    ExtensionSecret.user_fk == draft.user_fk,
-                )
-            )
         for entry in entries:
+            if not changed:
+                db.session.execute(
+                    delete(ExtensionSecret).where(
+                        ExtensionSecret.extension_id == entry.extension_id,
+                        ExtensionSecret.resource == str(layer.uuid),
+                        ExtensionSecret.user_fk == entry.user_fk,
+                        ExtensionSecret.generation == str(generation),
+                        ExtensionSecret.key == entry.key,
+                    )
+                )
             old = SecretScope(
                 entry.extension_id, entry.user_fk, entry.resource, entry.generation
             )
