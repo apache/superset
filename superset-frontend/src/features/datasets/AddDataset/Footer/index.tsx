@@ -75,6 +75,13 @@ interface RegistrationResult {
   message: string;
 }
 
+interface BulkRequest {
+  database: DatasetObject['db']['id'];
+  catalog?: string | null;
+  supportsSchemas?: boolean;
+  tables: TableReference[];
+}
+
 const INPUT_FIELDS = ['db', 'schema', 'table_name'];
 const LOG_ACTIONS = [
   LOG_ACTIONS_DATASET_CREATION_EMPTY_CANCELLATION,
@@ -102,6 +109,9 @@ function Footer({
     null,
   );
   const [oauthError, setOauthError] = useState<SupersetError | null>(null);
+  // The batch that hit the OAuth2 prompt, so the retry doesn't pick up
+  // tables checked or unchecked while the prompt was showing.
+  const oauthRequestRef = useRef<BulkRequest | null>(null);
   const selectedTables =
     datasetObject?.selected_tables ??
     (datasetObject?.table_names ?? []).map(table_name => ({
@@ -189,12 +199,21 @@ function Footer({
     onSave(false);
   };
 
-  const onBulkSave = async () => {
-    if (bulkLoading || !datasetObject?.db || selectedTables.length > 100)
-      return;
+  const onBulkSave = async (retryRequest?: BulkRequest) => {
+    const request: BulkRequest | null =
+      retryRequest ??
+      (datasetObject?.db
+        ? {
+            database: datasetObject.db.id,
+            catalog: datasetObject.catalog,
+            supportsSchemas: datasetObject.db.supports_schemas,
+            tables: selectedTables,
+          }
+        : null);
+    if (bulkLoading || !request || request.tables.length > 100) return;
     const requestSource = {
-      dbId: datasetObject.db.id,
-      catalog: datasetObject.catalog,
+      dbId: request.database,
+      catalog: request.catalog,
     };
     setOauthError(null);
     setBulkLoading(true);
@@ -206,13 +225,11 @@ function Footer({
         const { json } = await SupersetClient.post({
           endpoint: '/api/v1/dataset/bulk',
           jsonPayload: {
-            database: datasetObject.db.id,
-            catalog: datasetObject.catalog,
-            tables: selectedTables.map(({ schema, table_name }) => ({
+            database: request.database,
+            catalog: request.catalog,
+            tables: request.tables.map(({ schema, table_name }) => ({
               schema:
-                datasetObject.db?.supports_schemas === false
-                  ? schema || null
-                  : schema,
+                request.supportsSchemas === false ? schema || null : schema,
               table_name,
             })),
           },
@@ -227,7 +244,7 @@ function Footer({
         if (firstError?.error_type === ErrorTypeEnum.OAUTH2_REDIRECT) {
           oauthRedirectError = firstError;
         } else {
-          results = selectedTables.map(({ schema, table_name }) => ({
+          results = request.tables.map(({ schema, table_name }) => ({
             schema,
             table_name,
             status: 'failed' as const,
@@ -245,6 +262,7 @@ function Footer({
         return;
       }
       if (oauthRedirectError) {
+        oauthRequestRef.current = request;
         setOauthError(oauthRedirectError);
         return;
       }
@@ -297,7 +315,7 @@ function Footer({
           error={oauthError}
           errorMitigationFunction={() => {
             setOauthError(null);
-            onBulkSave();
+            onBulkSave(oauthRequestRef.current ?? undefined);
           }}
           source="crud"
         />
@@ -327,7 +345,7 @@ function Footer({
                   ? t('All selected tables already have datasets.')
                   : undefined
             }
-            onClick={onBulkSave}
+            onClick={() => onBulkSave()}
           >
             {t('Create datasets')}
           </Button>

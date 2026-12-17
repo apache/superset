@@ -687,3 +687,88 @@ test('surfaces OAuth2RedirectError instead of masking it as a generic bulk failu
   registry.remove(ErrorTypeEnum.OAUTH2_REDIRECT);
   fetchMock.removeRoutes().clearHistory();
 });
+
+test('retries the batch Create was clicked on after OAuth2, even if the selection changed', async () => {
+  const registry = getErrorMessageComponentRegistry();
+  registry.registerValue(ErrorTypeEnum.OAUTH2_REDIRECT, OAuth2RedirectMessage);
+  let bulkCalls = 0;
+  fetchMock.post('glob:*/api/v1/dataset/bulk', () => {
+    bulkCalls += 1;
+    if (bulkCalls === 1) {
+      return {
+        status: 403,
+        body: {
+          errors: [
+            {
+              error_type: ErrorTypeEnum.OAUTH2_REDIRECT,
+              message: 'You need to authorize access to the database.',
+              level: 'error',
+              extra: {
+                url: 'https://accounts.example.com/auth',
+                tab_id: 'tab-retry',
+                redirect_uri: 'http://localhost/oauth2',
+              },
+            },
+          ],
+        },
+      };
+    }
+    return { results: [] };
+  });
+  const initialState = {
+    charts: {},
+    dashboardInfo: {},
+    explore: {},
+    sqlLab: { queries: {}, queryEditors: [], tabHistory: [] },
+  };
+  const initialDataset = {
+    ...mockPropsWithDataset.datasetObject,
+    table_name: null,
+    selected_tables: [
+      { schema: 'public', table_name: 'customers' },
+      { schema: 'public', table_name: 'orders' },
+    ],
+  };
+  const { rerender } = render(
+    <Footer {...mockPropsWithDataset} datasetObject={initialDataset} />,
+    { useRedux: true, initialState },
+  );
+
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Create datasets' }),
+  );
+  expect(await screen.findByText('Authorization needed')).toBeVisible();
+
+  rerender(
+    <Footer
+      {...mockPropsWithDataset}
+      datasetObject={{
+        ...initialDataset,
+        selected_tables: [
+          { schema: 'public', table_name: 'products' },
+          { schema: 'public', table_name: 'invoices' },
+        ],
+      }}
+    />,
+  );
+
+  window.dispatchEvent(
+    new StorageEvent('storage', {
+      key: 'oauth2_auth_complete',
+      newValue: JSON.stringify({ tabId: 'tab-retry' }),
+    }),
+  );
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/dataset/bulk'),
+    ).toHaveLength(2),
+  );
+  const retry = fetchMock.callHistory.lastCall('glob:*/api/v1/dataset/bulk');
+  expect(JSON.parse(String(retry?.options.body)).tables).toEqual([
+    { schema: 'public', table_name: 'customers' },
+    { schema: 'public', table_name: 'orders' },
+  ]);
+  registry.remove(ErrorTypeEnum.OAUTH2_REDIRECT);
+  fetchMock.removeRoutes().clearHistory();
+});
