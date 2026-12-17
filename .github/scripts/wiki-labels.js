@@ -300,22 +300,63 @@ const REMOVALS_QUERY = `
     }
   }`;
 
+// The labeler's own login: it removes a hold label when a PR stops touching
+// that label's paths, which needs nobody's sign-off.
+const LABELER_LOGIN = 'github-actions';
+
+/**
+ * Whether `actor` (a timeline event's actor) may take `label` off a PR by
+ * `author`: a person listed under the label's reviewers on the wiki who is
+ * not the PR's author. A label with no reviewers listed can't be cleared.
+ */
+function mayClear(reviewers, label, actor, author) {
+  if (actor?.__typename !== 'User' || !actor.login) return false;
+  const login = actor.login.toLowerCase();
+  if (login === author?.toLowerCase()) return false;
+  return (reviewers.get(label) ?? []).includes(login);
+}
+
+/** Whether `actor` is the labeler itself, which may always remove a label. */
+function isLabeler(actor) {
+  const login = actor?.login?.toLowerCase() ?? '';
+  return actor?.__typename === 'Bot'
+    && (login === LABELER_LOGIN || login === `${LABELER_LOGIN}${BOT_SUFFIX}`);
+}
+
+/**
+ * The latest removal of each of `holds` that is not on `pr` now: label ->
+ * { actor, createdAt }. Timeline order, so a later removal replaces an
+ * earlier one.
+ */
+function latestRemovals(pr, holds) {
+  const onPr = new Set(pr.labels.nodes.map(label => label.name));
+  const removals = new Map();
+  for (const event of pr.timelineItems.nodes) {
+    const label = event?.label?.name;
+    if (!label || !holds.includes(label) || onPr.has(label)) continue;
+    removals.set(label, { actor: event.actor, createdAt: event.createdAt });
+  }
+  return removals;
+}
+
 /**
  * The hold labels in `rules` that a person removed from PR `number` and that
  * nothing since brings back, so a full pass leaves them off. A label comes
  * back only if the PR's own change to a file under its paths differs between
  * the head a reviewer saw at the removal and `sha`: merging or rebasing onto
- * the base branch does not count. A label stays eligible (the labeler re-adds
- * it as before) when it is on the PR, was never removed, was last removed by
- * a bot (the labeler itself) or by the PR's author, or when any lookup fails:
- * a hold is the safe default.
+ * the base branch does not count. Only a removal by someone `mayClear`
+ * accepts (on the label's wiki reviewer list, and not the PR's author) keeps
+ * a label off. A label stays eligible (the labeler re-adds it as before) when
+ * it is on the PR, was never removed, was last removed by a bot (the labeler
+ * itself), by the PR's author or by anyone not on its reviewer list, or when
+ * any lookup fails: a hold is the safe default.
  *
  * The head a reviewer saw is the newest head a labeling pass had evaluated
  * before the removal (see `reviewedHead`), not just the newest one pushed:
  * a commit pushed while its pass sat in the queue was never labeled, so
  * nobody reviewed it against the hold.
  */
-async function removedHolds({ github, context, core }, { number, sha, rules }) {
+async function removedHolds({ github, context, core }, { number, sha, rules, reviewers = new Map() }) {
   const keepOff = [];
   try {
     const holds = [...rules.keys()].filter(label => label.toLowerCase().includes('hold'));
@@ -323,17 +364,11 @@ async function removedHolds({ github, context, core }, { number, sha, rules }) {
     const { owner, repo } = context.repo;
     const { repository } = await github.graphql(REMOVALS_QUERY, { owner, repo, number });
     const pr = repository.pullRequest;
-    const onPr = new Set(pr.labels.nodes.map(label => label.name));
     const author = pr.author?.login;
     const removedAt = new Map();
-    for (const event of pr.timelineItems.nodes) {
-      const label = event?.label?.name;
-      if (!label || !holds.includes(label) || onPr.has(label)) continue;
-      // Timeline order: a later removal replaces an earlier one. Only someone
-      // other than the author signing off keeps a hold off.
-      const actor = event.actor;
-      const reviewer = actor?.__typename === 'User' && !!actor.login && actor.login !== author;
-      removedAt.set(label, reviewer ? event.createdAt : null);
+    // Only a listed reviewer other than the author signing off keeps a hold off.
+    for (const [label, { actor, createdAt }] of latestRemovals(pr, holds)) {
+      removedAt.set(label, mayClear(reviewers, label, actor, author) ? createdAt : null);
     }
 
     // Lookups shared between labels: the reviewed head at each removal time,
@@ -464,6 +499,48 @@ function ownChangeDiffers(before, after, globs) {
   return false;
 }
 
+// GitHub's PR files API lists at most this many files.
+const PR_FILE_LIMIT = 3000;
+
+/**
+ * The `hold:audit-*` labels from the wiki that are off PR `number` because
+ * someone who may not clear them took them off: [{ label, by, reason }].
+ * A label counts when its latest removal was not made by a listed reviewer
+ * other than the PR's author (`mayClear`) nor by the labeler itself, and the
+ * PR still changes a file under its paths (renamed-from paths included), so
+ * the hold still applies. Throws if the wiki page or the PR can't be read;
+ * the caller fails the check then.
+ */
+async function unclearedHolds({ github, context, core }, { number }) {
+  const { rules, reviewers } = await readPage('holds', { context, core });
+  const holds = [...rules.keys()].filter(label => label.toLowerCase().includes('hold'));
+  if (!holds.length) return [];
+  const { owner, repo } = context.repo;
+  const { repository } = await github.graphql(REMOVALS_QUERY, { owner, repo, number });
+  const pr = repository.pullRequest;
+  const author = pr.author?.login;
+  const suspect = [...latestRemovals(pr, holds)]
+    .filter(([label, { actor }]) => !isLabeler(actor) && !mayClear(reviewers, label, actor, author));
+  if (!suspect.length) return [];
+
+  const files = await github.paginate(github.rest.pulls.listFiles, {
+    ...context.repo,
+    pull_number: number,
+    per_page: 100,
+  });
+  const paths = files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+  // Past the API's limit the list is incomplete, so every hold applies.
+  const touches = globs => files.length >= PR_FILE_LIMIT
+    || paths.some(file => globs.some(glob => globMatches(glob, file)));
+  return suspect
+    .filter(([label]) => touches(rules.get(label)))
+    .map(([label, { actor }]) => {
+      const by = actor?.login ?? 'unknown';
+      const isAuthor = !!author && by.toLowerCase() === author.toLowerCase();
+      return { label, by, reason: isAuthor ? 'the PR author' : 'not a listed reviewer' };
+    });
+}
+
 /** Path rules in the shape actions/labeler reads as its configuration. */
 function labelerConfig(rules) {
   const config = {};
@@ -534,7 +611,8 @@ async function labelRosterAuthor({ github, context, core }) {
  * skipping an optional page removes nothing.
  *
  * With `pull` ({ number, sha }), leaves out the hold labels `removedHolds`
- * finds a person took off that PR, so the labeler does not put them back.
+ * finds a listed reviewer took off that PR, so the labeler does not put them
+ * back.
  */
 async function writePathConfig({ github, context, core }, { required = ['holds'], optional = [], pull = null } = {}) {
   const rules = new Map();
@@ -549,7 +627,7 @@ async function writePathConfig({ github, context, core }, { required = ['holds']
     page.reviewers.forEach((people, label) => reviewers.set(label, people));
   }
   if (pull) {
-    for (const label of await removedHolds({ github, context, core }, { ...pull, rules })) {
+    for (const label of await removedHolds({ github, context, core }, { ...pull, rules, reviewers })) {
       rules.delete(label);
     }
   }
@@ -682,11 +760,13 @@ module.exports = {
   labelerConfig,
   lintPages,
   mayAssign,
+  mayClear,
   parse,
   requestReviews,
   reviewersFor,
   withPayload,
   removedHolds,
   rosterLabels,
+  unclearedHolds,
   writePathConfig,
 };

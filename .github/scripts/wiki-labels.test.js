@@ -247,10 +247,16 @@ function fakeGitHub({
 }
 
 const quietCore = { info() {}, warning() {} };
-const removedHoldsFor = github =>
+// `reviewer` is on the wiki's reviewer list for both holds; so is `author`,
+// which must not let the PR's author clear a hold on their own PR.
+const REVIEWERS = new Map([
+  ['hold:audit-config', ['reviewer', 'author']],
+  ['hold:audit-gha', ['reviewer']],
+]);
+const removedHoldsFor = (github, reviewers = REVIEWERS) =>
   wiki.removedHolds(
     { github, context: { repo: { owner: 'apache', repo: 'superset' } }, core: quietCore },
-    { number: 47531, sha: NEW_HEAD, rules: RULES },
+    { number: 47531, sha: NEW_HEAD, rules: RULES, reviewers },
   );
 
 test('removedHolds: a removed hold stays off when later commits miss its paths', async () => {
@@ -396,6 +402,28 @@ for (const fail of ['graphql', 'runs', 'statuses', 'compare']) {
   });
 }
 
+test('removedHolds: a hold removed by someone not on its reviewer list comes back', async () => {
+  const { github, calls } = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'stranger']] });
+  assert.deepEqual(await removedHoldsFor(github), []);
+  assert.deepEqual(calls.compare, []);
+  // Handles on the wiki are lowercase; the login's case does not matter.
+  const mixedCase = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'Reviewer']] }).github;
+  assert.deepEqual(await removedHoldsFor(mixedCase), ['hold:audit-config']);
+  // A section with no reviewers listed can't be cleared.
+  const unlisted = fakeGitHub({ removals: [['hold:audit-config']] }).github;
+  assert.deepEqual(await removedHoldsFor(unlisted, new Map()), []);
+});
+
+test('mayClear: a listed reviewer who is not the author, and only a person', () => {
+  const user = login => ({ __typename: 'User', login });
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-config', user('Reviewer'), 'author'), true);
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-config', user('author'), 'Author'), false);
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-gha', user('stranger'), 'author'), false);
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-other', user('reviewer'), 'author'), false);
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-config', { __typename: 'Bot', login: 'reviewer' }, 'author'), false);
+  assert.equal(wiki.mayClear(REVIEWERS, 'hold:audit-config', null, 'author'), false);
+});
+
 test('removedHolds: re-adds the hold when no trigger run or too many files are found', async () => {
   const noRun = fakeGitHub({ removals: [['hold:audit-config']] }).github;
   noRun.rest.actions.listWorkflowRuns = async () => ({ data: { workflow_runs: [] } });
@@ -404,3 +432,116 @@ test('removedHolds: re-adds the hold when no trigger run or too many files are f
   const tooMany = fakeGitHub({ removals: [['hold:audit-config']], after: [CONFIG_CHANGE, ...many] }).github;
   assert.deepEqual(await removedHoldsFor(tooMany), []);
 });
+
+// unclearedHolds reads the Audit-Hold-Paths page with fetch, the PR's label
+// removals with GraphQL, and its files with the REST API.
+const HOLD_PAGE = `---
+## hold:audit-config
+- \`superset/config.py\`
+Reviewers:
+- @Reviewer
+- @author
+
+## hold:audit-gha
+- \`.github/**\`
+Reviewers:
+- @reviewer
+`;
+
+function fakeUncleared({ labels = [], removals = [], files = ['superset/config.py'], page = HOLD_PAGE, fail = null } = {}) {
+  const calls = { files: 0 };
+  const github = {
+    graphql: async () => {
+      if (fail === 'graphql') throw new Error('graphql down');
+      return {
+        repository: {
+          pullRequest: {
+            author: { login: 'Author' },
+            labels: { nodes: labels.map(name => ({ name })) },
+            timelineItems: {
+              nodes: removals.map(([name, login, actor = 'User']) => ({
+                createdAt: REMOVED_AT,
+                label: { name },
+                actor: login === null ? null : { __typename: actor, login },
+              })),
+            },
+          },
+        },
+      };
+    },
+    paginate: async (method, params) => {
+      assert.equal(method, github.rest.pulls.listFiles);
+      assert.equal(params.pull_number, 47531);
+      calls.files += 1;
+      if (fail === 'files') throw new Error('files down');
+      return files.map(file => (typeof file === 'string' ? { filename: file } : file));
+    },
+    rest: { pulls: { listFiles: () => {} } },
+  };
+  const fetchPage = async () => (fail === 'wiki' ? { ok: false, status: 500 } : { ok: true, text: async () => page });
+  const run = async () => {
+    const saved = global.fetch;
+    global.fetch = fetchPage;
+    try {
+      return await wiki.unclearedHolds(
+        { github, context: { repo: { owner: 'apache', repo: 'superset' } }, core: quietCore },
+        { number: 47531 },
+      );
+    } finally {
+      global.fetch = saved;
+    }
+  };
+  return { run, calls };
+}
+
+test('unclearedHolds: a hold cleared by a listed reviewer, or by the labeler, passes', async () => {
+  for (const removal of [['hold:audit-config', 'reviewer'], ['hold:audit-config', 'github-actions', 'Bot']]) {
+    const { run, calls } = fakeUncleared({ removals: [removal] });
+    assert.deepEqual(await run(), []);
+    assert.equal(calls.files, 0);
+  }
+});
+
+test('unclearedHolds: a hold the author or an unlisted person removed is reported', async () => {
+  const byAuthor = fakeUncleared({ removals: [['hold:audit-config', 'author']] });
+  assert.deepEqual(await byAuthor.run(), [{ label: 'hold:audit-config', by: 'author', reason: 'the PR author' }]);
+  const byStranger = fakeUncleared({ removals: [['hold:audit-config', 'stranger']] });
+  assert.deepEqual(await byStranger.run(), [{ label: 'hold:audit-config', by: 'stranger', reason: 'not a listed reviewer' }]);
+  // Another bot, or a deleted account, is not the labeler.
+  const byBot = fakeUncleared({ removals: [['hold:audit-config', 'some-app', 'Bot']] });
+  assert.equal((await byBot.run()).length, 1);
+  const byGhost = fakeUncleared({ removals: [['hold:audit-config', null]] });
+  assert.deepEqual(await byGhost.run(), [{ label: 'hold:audit-config', by: 'unknown', reason: 'not a listed reviewer' }]);
+});
+
+test('unclearedHolds: the latest removal decides, and a label back on the PR is not reported', async () => {
+  const relisted = fakeUncleared({ removals: [['hold:audit-config', 'stranger'], ['hold:audit-config', 'reviewer']] });
+  assert.deepEqual(await relisted.run(), []);
+  const reversed = fakeUncleared({ removals: [['hold:audit-config', 'reviewer'], ['hold:audit-config', 'stranger']] });
+  assert.equal((await reversed.run()).length, 1);
+  const back = fakeUncleared({ labels: ['hold:audit-config'], removals: [['hold:audit-config', 'stranger']] });
+  assert.deepEqual(await back.run(), []);
+});
+
+test('unclearedHolds: only holds whose paths the PR still changes count', async () => {
+  const elsewhere = fakeUncleared({ removals: [['hold:audit-config', 'stranger']], files: ['docs/x.md'] });
+  assert.deepEqual(await elsewhere.run(), []);
+  const renamed = fakeUncleared({
+    removals: [['hold:audit-config', 'stranger']],
+    files: [{ filename: 'superset/settings.py', previous_filename: 'superset/config.py' }],
+  });
+  assert.equal((await renamed.run()).length, 1);
+  const gha = fakeUncleared({ removals: [['hold:audit-gha', 'stranger'], ['other', 'stranger']], files: ['.github/x.yml'] });
+  assert.deepEqual((await gha.run()).map(({ label }) => label), ['hold:audit-gha']);
+  // Past the API's file limit, every hold applies.
+  const many = Array.from({ length: 3000 }, (_, index) => `docs/${index}.md`);
+  const tooMany = fakeUncleared({ removals: [['hold:audit-config', 'stranger']], files: many });
+  assert.equal((await tooMany.run()).length, 1);
+});
+
+for (const fail of ['wiki', 'graphql', 'files']) {
+  test(`unclearedHolds: throws when the ${fail} read fails`, async () => {
+    const { run } = fakeUncleared({ removals: [['hold:audit-config', 'stranger']], fail });
+    await assert.rejects(run());
+  });
+}
