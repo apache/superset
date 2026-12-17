@@ -1613,6 +1613,118 @@ async def test_saved_get_data_rejects_invalid_result_before_consumers(
     assert data["error_type"] == "InvalidQueryResult"
 
 
+_PIVOT_ROLLUP_LEVELS: list[list[str]] = [["region", "city"], ["region"], []]
+
+
+class _GroupingSetsRecorder:
+    seen: list[list[list[str]]] = []
+
+    def __init__(self, query_context: Any) -> None:
+        type(self).seen = [query.grouping_sets for query in query_context.queries]
+
+    def validate(self) -> None: ...
+
+    def run(self) -> dict[str, Any]:
+        return chart_data_command_result(
+            [{"region": "east", "city": "a", "members": 3}],
+            columns=["region", "city", "members"],
+            coltypes=[
+                GenericDataType.STRING,
+                GenericDataType.STRING,
+                GenericDataType.NUMERIC,
+            ],
+        )
+
+
+@pytest.mark.asyncio
+async def test_saved_pivot_get_data_queries_detail_rows_only(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastmcp import Client
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    command_module = importlib.import_module(
+        "superset.commands.chart.data.get_data_command"
+    )
+    chart = SimpleNamespace(
+        id=9,
+        slice_name="Members per location",
+        viz_type="pivot_table_v2",
+        datasource_id=1,
+        datasource_type="table",
+        query_context=json.dumps(
+            {"datasource": {"id": 1, "type": "table"}, "queries": [{}]}
+        ),
+        params=None,
+    )
+    loaded = SimpleNamespace(
+        form_data={"viz_type": "pivot_table_v2"},
+        queries=[SimpleNamespace(grouping_sets=list(_PIVOT_ROLLUP_LEVELS))],
+    )
+    monkeypatch.setattr(
+        module, "find_chart_by_identifier", lambda *_args, **_kwargs: chart
+    )
+    monkeypatch.setattr(
+        module,
+        "validate_chart_dataset",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            is_valid=True, warnings=[], error=None
+        ),
+    )
+    monkeypatch.setattr(module.guest_scope, "is_guest_read", lambda: False)
+    monkeypatch.setattr(
+        "superset.charts.schemas.ChartDataQueryContextSchema.load",
+        lambda self, data: loaded,
+    )
+    monkeypatch.setattr(module, "set_query_context_form_data", lambda *_args: None)
+    monkeypatch.setattr(command_module, "ChartDataCommand", _GroupingSetsRecorder)
+    _GroupingSetsRecorder.seen = []
+
+    async with Client(mcp_server) as client:
+        response = await client.call_tool(
+            "get_chart_data", {"request": {"identifier": 9}}
+        )
+
+    data = json.loads(response.content[0].text)
+    assert _GroupingSetsRecorder.seen == [[]]
+    assert data["data"] == [{"region": "east", "city": "a", "members": 3}]
+
+
+@pytest.mark.asyncio
+async def test_unsaved_pivot_get_data_queries_detail_rows_only(
+    app: Any,
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastmcp import Client
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    _patch_unsaved_get_data(
+        monkeypatch,
+        _GroupingSetsRecorder,
+        {**_UNSAVED_TABLE_FORM_DATA, "viz_type": "pivot_table_v2"},
+    )
+    monkeypatch.setattr(
+        module,
+        "build_query_context_from_form_data",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            queries=[SimpleNamespace(grouping_sets=list(_PIVOT_ROLLUP_LEVELS))],
+            form_data={},
+        ),
+    )
+    _GroupingSetsRecorder.seen = []
+
+    async with Client(mcp_server) as client:
+        await client.call_tool(
+            "get_chart_data", {"request": {"form_data_key": "pivot-rollup"}}
+        )
+
+    assert _GroupingSetsRecorder.seen == [[]]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "value,expected",
@@ -6273,7 +6385,8 @@ class TestQueryContextAccuracyWarning:
         monkeypatch.setattr(
             "superset.charts.schemas.ChartDataQueryContextSchema.load",
             lambda self, payload: SimpleNamespace(
-                queries=payload.get("queries", []), form_data=payload.get("form_data")
+                queries=[SimpleNamespace(**query) for query in payload["queries"]],
+                form_data=payload.get("form_data"),
             ),
         )
         monkeypatch.setattr(module, "set_query_context_form_data", lambda *_a: None)
