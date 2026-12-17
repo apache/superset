@@ -70,10 +70,12 @@ MAX_STEM_BYTES = 200
 UNSAFE_CHARACTERS = re.compile(r'[\x00-\x1f\x7f-\x9f<>:"/\\|?*\s]+')
 
 
-def _get_file_stem(name: str) -> str:
+def _get_file_stem(name: str, schedule_id: int) -> str:
     stem = UNSAFE_CHARACTERS.sub("_", unicodedata.normalize("NFC", name))
     stem = stem.strip("._-").encode()[:MAX_STEM_BYTES].decode(errors="ignore")
-    return stem or "report"
+    if stem and stem == name.replace(" ", "_"):
+        return stem
+    return f"{stem or 'report'}_{schedule_id}"
 
 
 def _get_private_key(server: SftpServer) -> PKey | None:
@@ -101,19 +103,18 @@ def _ensure_folder(sftp: SFTPClient, base_path: str, folder: str) -> str:
 
 
 def _replace(sftp: SFTPClient, source: str, target: str) -> None:
-    try:
-        sftp.posix_rename(source, target)
-        return
-    except OSError as ex:
-        if isinstance(ex, TimeoutError) or ex.errno is not None:
-            raise
-    try:
-        sftp.rename(source, target)
-    except TimeoutError:
-        raise
-    except OSError:
-        sftp.remove(target)
-        sftp.rename(source, target)
+    for rename in (sftp.posix_rename, sftp.rename):
+        try:
+            rename(source, target)
+            return
+        except OSError as ex:
+            if isinstance(ex, TimeoutError) or ex.errno is not None:
+                raise
+    previous = f"{source}.old"
+    sftp.rename(target, previous)
+    sftp.rename(source, target)
+    with suppress(OSError, *CONNECTION_ERRORS):
+        sftp.remove(previous)
 
 
 def _remove_files(sftp: SFTPClient, paths: list[str]) -> None:
@@ -171,7 +172,7 @@ class SftpNotification(BaseNotification):
         timestamp = scheduled.astimezone(pytz_timezone(schedule.timezone)).strftime(
             "%Y%m%dT%H%M%S%z"
         )
-        name = f"{_get_file_stem(schedule.name)}_{timestamp}"
+        name = f"{_get_file_stem(schedule.name, schedule.id)}_{timestamp}"
 
         if content := self._content.csv:
             return {f"{name}.{_get_csv_attachment_extension(content)}": content}
@@ -298,11 +299,14 @@ class SftpNotification(BaseNotification):
             posixpath.join(path, f"{temporary_prefix}-{index}.part"): name
             for index, name in enumerate(files)
         }
+        renamed: list[str] = []
         try:
             for temporary, name in temporaries.items():
                 sftp.putfo(BytesIO(files[name]), temporary)
             for temporary, name in temporaries.items():
-                _replace(sftp, temporary, posixpath.join(path, name))
+                target = posixpath.join(path, name)
+                _replace(sftp, temporary, target)
+                renamed.append(target)
         except BaseException:
-            _remove_files(sftp, list(temporaries))
+            _remove_files(sftp, [*temporaries, *renamed])
             raise

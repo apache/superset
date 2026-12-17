@@ -305,7 +305,7 @@ To get `host_key`, run `ssh-keyscan -t ed25519 sftp.example.com` and copy the li
 
 Report authors only see each server's key and label. The connection details and credentials stay in the configuration.
 
-Anyone who can create reports can send to any server in the list, so use a dedicated account that can only write to the drop folder.
+Anyone who can create reports can send to any server in the list, so use a dedicated account that can only write to the drop folder. Uploads follow symbolic links on the server, so the account's permissions are what limits where files can go, not `base_path`.
 
 `ALERT_REPORTS_SFTP_TIMEOUT` (60 seconds by default) limits connecting to the server and each wait on it.
 
@@ -324,7 +324,7 @@ Through the API, use recipient type `SFTP` with the server's key as `target`:
 
 #### File names
 
-Files are named after the report and its scheduled time in the report's timezone, for example `Daily_sales_20260105T080000+0300.csv`. Characters that aren't safe in a file name become `_`. Data from more than one query is uploaded as a ZIP archive, and a report with several screenshots adds `_1`, `_2` and so on.
+Files are named after the report and its scheduled time in the report's timezone, for example `Daily_sales_20260105T080000+0300.csv`. Spaces become `_`. If the name has other characters that aren't safe in a file name, or is too long, it's cleaned up and the report's ID is added, for example `Sales_EU_42_20260105T080000+0300.csv` for `Sales/EU`. Data from more than one query is uploaded as a ZIP archive, and a report with several screenshots adds `_1`, `_2` and so on.
 
 Each file is uploaded under a temporary `.superset-*.part` name and renamed once it is complete, so a job that picks up files should ignore names starting with a dot.
 

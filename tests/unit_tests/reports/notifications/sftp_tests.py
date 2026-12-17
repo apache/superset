@@ -132,14 +132,16 @@ class _Files(paramiko.SFTPServerInterface):
         return self._run(self._path(path).unlink)
 
     def rename(self, oldpath: str, newpath: str) -> int:
-        if self.server.rename_denied or self._path(newpath).exists():
+        if self.server.rename_status is not None:
+            return self.server.rename_status
+        if self._path(newpath).exists():
             return SFTP_FAILURE
         return self._run(lambda: self._path(oldpath).rename(self._path(newpath)))
 
     def posix_rename(self, oldpath: str, newpath: str) -> int:
         if not self.server.posix_rename:
             return SFTP_OP_UNSUPPORTED
-        if self.server.rename_denied:
+        if self.server.rename_status is not None or self._path(newpath).is_dir():
             return SFTP_PERMISSION_DENIED
         status = self._run(lambda: self._path(oldpath).replace(self._path(newpath)))
         self.server.pause("rename")
@@ -174,7 +176,7 @@ class SftpTestServer:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.posix_rename = True
-        self.rename_denied = False
+        self.rename_status: int | None = None
         self.remove_denied = False
         self.max_files = 100
         self.pauses: dict[str, float] = {}
@@ -260,6 +262,7 @@ def _notification(
     config: str = '{"target": "finance"}',
     name: str = "Daily sales",
     schedule_timezone: str = "Asia/Riyadh",
+    schedule_id: int = 7,
     **content: Any,
 ) -> Any:
     from superset.reports.models import (
@@ -274,7 +277,9 @@ def _notification(
         ReportRecipients(
             type=ReportRecipientType.SFTP,
             recipient_config_json=config,
-            report_schedule=ReportSchedule(name=name, timezone=schedule_timezone),
+            report_schedule=ReportSchedule(
+                id=schedule_id, name=name, timezone=schedule_timezone
+            ),
         ),
         NotificationContent(
             name="Subject",
@@ -339,12 +344,13 @@ def test_send_large_file(server: SftpTestServer) -> None:
     "name,expected",
     [
         ("تقرير المبيعات اليومي", "تقرير_المبيعات_اليومي"),
-        ("../../etc/passwd", "etc_passwd"),
-        ('a/b\\c:d*e?f"g<h>i|j\nk', "a_b_c_d_e_f_g_h_i_j_k"),
-        ("-rf .hidden.", "rf_.hidden"),
-        ("...", "report"),
-        ("ص" * 150, "ص" * 100),
-        ("a" + "ص" * 149, "a" + "ص" * 99),
+        ("Sales (EU) v1.2", "Sales_(EU)_v1.2"),
+        ("../../etc/passwd", "etc_passwd_7"),
+        ('a/b\\c:d*e?f"g<h>i|j\nk', "a_b_c_d_e_f_g_h_i_j_k_7"),
+        ("-rf .hidden.", "rf_.hidden_7"),
+        ("...", "report_7"),
+        ("ص" * 150, "ص" * 100 + "_7"),
+        ("a" + "ص" * 149, "a" + "ص" * 99 + "_7"),
     ],
 )
 def test_send_file_names(server: SftpTestServer, name: str, expected: str) -> None:
@@ -381,6 +387,18 @@ def test_send_timestamps(
     assert list(server.files()) == [f"incoming/Daily_sales_{expected}.csv"]
 
 
+@pytest.mark.parametrize(
+    "first,second",
+    [("A/B", "A_B"), ("A/B", "A:B"), ("ص" * 101, "ص" * 102), ("?", "*")],
+)
+def test_send_keeps_files_of_similar_names_apart(
+    server: SftpTestServer, first: str, second: str
+) -> None:
+    _notification(name=first, schedule_id=1, csv=b"first").send()
+    _notification(name=second, schedule_id=2, csv=b"second").send()
+    assert sorted(server.files().values()) == [b"first", b"second"]
+
+
 @pytest.mark.parametrize("posix_rename", [True, False])
 def test_send_again_replaces_the_file(
     server: SftpTestServer, posix_rename: bool
@@ -391,11 +409,26 @@ def test_send_again_replaces_the_file(
     assert server.files() == {f"incoming/{FILE_NAME}": b"second"}
 
 
+@pytest.mark.parametrize("posix_rename", [True, False])
+@pytest.mark.parametrize("status", [SFTP_PERMISSION_DENIED, SFTP_FAILURE])
+def test_send_keeps_the_previous_file_when_renames_fail(
+    server: SftpTestServer, posix_rename: bool, status: int
+) -> None:
+    server.posix_rename = posix_rename
+    _notification(csv=b"first").send()
+    server.rename_status = status
+    with pytest.raises(NotificationParamException, match="refused the upload"):
+        _notification(csv=b"second").send()
+    assert server.files() == {f"incoming/{FILE_NAME}": b"first"}
+
+
 def test_send_without_permission_to_delete(server: SftpTestServer) -> None:
     server.posix_rename = False
     server.remove_denied = True
-    _notification().send()
-    assert list(server.files()) == [f"incoming/{FILE_NAME}"]
+    _notification(csv=b"first").send()
+    assert server.files() == {f"incoming/{FILE_NAME}": b"first"}
+    _notification(csv=b"second").send()
+    assert server.files()[f"incoming/{FILE_NAME}"] == b"second"
 
 
 def test_send_survives_a_slow_rename(
@@ -410,6 +443,16 @@ def test_send_survives_a_slow_rename(
 
 def test_send_uploads_every_screenshot_or_none(server: SftpTestServer) -> None:
     server.max_files = 1
+    with pytest.raises(NotificationParamException, match="refused the upload"):
+        _notification("PNG", csv=None, screenshots=[b"one", b"two"]).send()
+    assert server.files() == {}
+
+
+def test_send_removes_renamed_screenshots_when_a_later_rename_fails(
+    server: SftpTestServer,
+) -> None:
+    stem = FILE_NAME.removesuffix(".csv")
+    (server.root / "incoming" / f"{stem}_2.png").mkdir()
     with pytest.raises(NotificationParamException, match="refused the upload"):
         _notification("PNG", csv=None, screenshots=[b"one", b"two"]).send()
     assert server.files() == {}
@@ -519,13 +562,14 @@ def test_send_to_a_server_with_several_host_keys(
     [
         {"read_only": True},
         {"disk_full": True},
-        {"rename_denied": True},
-        {"rename_denied": True, "posix_rename": False},
+        {"rename_status": SFTP_PERMISSION_DENIED},
+        {"rename_status": SFTP_PERMISSION_DENIED, "posix_rename": False},
+        {"rename_status": SFTP_FAILURE, "posix_rename": False},
     ],
 )
 @pytest.mark.parametrize("folder", ["", "new"])
 def test_send_refused_by_the_server(
-    server: SftpTestServer, state: dict[str, bool], folder: str
+    server: SftpTestServer, state: dict[str, Any], folder: str
 ) -> None:
     for name, value in state.items():
         setattr(server, name, value)
