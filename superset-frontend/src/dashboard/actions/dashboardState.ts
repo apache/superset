@@ -59,7 +59,7 @@ import serializeActiveFilterValues from 'src/dashboard/util/serializeActiveFilte
 import serializeFilterScopes from 'src/dashboard/util/serializeFilterScopes';
 import { shouldAutoRefreshSkipChart } from 'src/dashboard/util/charts/isChartLoading';
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
-import { getSaveRefusal } from 'src/dashboard/util/getSaveRefusalReason';
+import getSaveRefusalReason from 'src/dashboard/util/getSaveRefusalReason';
 import getCopyRefreshAdjustment from 'src/dashboard/util/getCopyRefreshAdjustment';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
@@ -1483,89 +1483,90 @@ const colorWrites = new WeakMap<
   { id: number; pending: boolean; warned: boolean }
 >();
 
-const LOCKED_SAVE_CODES = new Set([
-  'auto_refresh_prohibited',
-  'below_minimum',
-  'invalid_boundary',
-]);
+// The colors endpoint merges only submitted keys. Scheme and custom labels
+// belong to an explicit dashboard save and may have changed in another tab.
+const derivedColors = (metadata: JsonObject) => ({
+  color_scheme_domain: metadata.color_scheme_domain || [],
+  shared_label_colors: metadata.shared_label_colors || [],
+  map_label_colors: metadata.map_label_colors || {},
+});
 
-const storeDashboardColorConfig = async (
-  id: number,
-  metadata: JsonObject,
-): Promise<JsonObject> =>
-  SupersetClient.put({
-    endpoint: `/api/v1/dashboard/${id}/colors?mark_updated=false`,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      color_namespace: metadata.color_namespace,
-      color_scheme: metadata.color_scheme,
-      color_scheme_domain: metadata.color_scheme_domain || [],
-      shared_label_colors: metadata.shared_label_colors || [],
-      map_label_colors: metadata.map_label_colors || {},
-      label_colors: metadata.label_colors || {},
-    }),
-  });
+/** A timer, Retry or unload may run after the editor has started a draft. */
+export const canSyncDashboardColors = (state: DashboardState) =>
+  !state.editMode && !state.hasUnsavedChanges && !state.dashboardIsSaving;
 
-/**
- *
- * Persists the label colors maps in the dashboard metadata.
- * It runs when outdated color info are detected in stored metadata.
- *
- * @returns void
- */
+/** Sync the latest derived maps, with one request per dashboard in flight. */
 export const persistDashboardLabelsColor =
-  () =>
+  (retry = false) =>
   async (dispatch: AppDispatch, getState: GetState): Promise<void> => {
     const {
-      dashboardInfo: { id, metadata, dash_edit_perm: canEdit },
-      dashboardState: { labelsColorMapMustSync, sharedLabelsColorsMustSync },
+      dashboardInfo: { id, dash_edit_perm: canEdit },
+      dashboardState,
     } = getState();
-
-    if (!labelsColorMapMustSync && !sharedLabelsColorsMustSync) return;
+    if (
+      !dashboardState.labelsColorMapMustSync &&
+      !dashboardState.sharedLabelsColorsMustSync
+    )
+      return;
     if (canEdit) {
       let write = colorWrites.get(dispatch);
       if (write?.id !== id) {
         write = { id, pending: false, warned: false };
         colorWrites.set(dispatch, write);
       }
-      if (write.pending) return;
+      if (write.pending || (write.warned && !retry)) return;
+      const isCurrent = () =>
+        getState().dashboardInfo.id === id &&
+        colorWrites.get(dispatch) === write;
       write.pending = true;
+      write.warned = false;
       try {
-        await storeDashboardColorConfig(id, metadata);
-        write.warned = false;
+        // A map can change while its dirty flag stays true. Coalesce changes
+        // during each successful PUT into a single follow-up.
+        while (isCurrent()) {
+          const state = getState();
+          if (
+            !canSyncDashboardColors(state.dashboardState) ||
+            !state.dashboardInfo.dash_edit_perm
+          )
+            return;
+          const colors = derivedColors(state.dashboardInfo.metadata);
+          await SupersetClient.put({
+            endpoint: `/api/v1/dashboard/${id}/colors?mark_updated=false`,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(colors),
+          });
+          const current = getState();
+          if (!isCurrent() || !canSyncDashboardColors(current.dashboardState))
+            return;
+          if (isEqual(colors, derivedColors(current.dashboardInfo.metadata)))
+            break;
+        }
+        if (!isCurrent()) return;
       } catch (error) {
-        const refusal = await getSaveRefusal(error);
-        if (!refusal?.code || !LOCKED_SAVE_CODES.has(refusal.code)) throw error;
-        if (!write.warned && getState().dashboardInfo.id === id) {
-          write.warned = true;
-          dispatch(
-            addWarningToast(
-              t(
-                'Dashboard label colors could not be saved. %s',
-                refusal.reason,
-              ),
-              {
-                action: {
-                  label: t('Retry'),
-                  onClick: () => {
-                    if (getState().dashboardInfo.id === id) {
-                      dispatch(persistDashboardLabelsColor()).catch(error =>
-                        logging.error(error),
-                      );
-                    }
-                  },
+        const reason = await getSaveRefusalReason(error).catch(() => undefined);
+        if (!isCurrent()) return;
+        write.warned = true;
+        dispatch(
+          addWarningToast(
+            t(
+              'Dashboard label colors could not be saved. %s',
+              reason || t('Unexpected error'),
+            ),
+            {
+              action: {
+                label: t('Retry'),
+                onClick: () => {
+                  if (isCurrent()) dispatch(persistDashboardLabelsColor(true));
                 },
               },
-            ),
-          );
-        }
+            },
+          ),
+        );
         return;
       } finally {
         write.pending = false;
       }
-      // A late response cannot acknowledge newer colors or another dashboard.
-      const current = getState().dashboardInfo;
-      if (current.id !== id || current.metadata !== metadata) return;
     }
     dispatch(setDashboardLabelsColorMapSynced());
     dispatch(setDashboardSharedLabelsColorsSynced());

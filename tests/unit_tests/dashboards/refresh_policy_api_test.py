@@ -2437,3 +2437,24 @@ def test_settings_put_echo_preserves_unrelated_metadata(
     assert response.status_code == 200
     assert json.loads(response.json["result"]["json_metadata"]) == update
     assert stored(dashboard) == {**saved, **update}
+
+
+def test_derived_colors_keep_another_owners_inputs(
+    make_dashboard: Callable[..., Any], client: Any, full_api_access: None
+) -> None:
+    """A delayed map sync must leave authoritative color edits in place."""
+    dashboard = make_dashboard({"color_scheme": "first"})
+    edits = {"color_scheme": "second", "label_colors": {"A": "#abcdef"}}
+    assert put(client, dashboard, edits).status_code == 200
+    derived = {
+        "color_scheme_domain": ["#abcdef"],
+        "shared_label_colors": ["A"],
+        "map_label_colors": {"B": "#aaaaaa"},
+    }
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard.id}/colors?mark_updated=false", json=derived
+    )
+    assert response.status_code == 200
+    actual = stored(dashboard)
+    for key, value in {**edits, **derived}.items():
+        assert actual[key] == value

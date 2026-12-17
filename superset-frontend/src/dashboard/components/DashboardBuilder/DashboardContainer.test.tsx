@@ -30,6 +30,7 @@ import { storeWithState } from 'spec/fixtures/mockStore';
 import mockState from 'spec/fixtures/mockState';
 import { sliceId } from 'spec/fixtures/mockChartQueries';
 import {
+  SupersetClient,
   ChartCustomizationType,
   NativeFilterType,
   CategoricalColorNamespace,
@@ -39,6 +40,9 @@ import { ChartCustomizationPlugins } from 'src/constants';
 import {
   applyDashboardLabelsColorOnLoad,
   persistDashboardLabelsColor,
+  setEditMode,
+  setUnsavedChanges,
+  saveDashboardFinished,
 } from 'src/dashboard/actions/dashboardState';
 import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
 import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
@@ -1611,3 +1615,76 @@ test.each([
     }
   },
 );
+
+test('Apply cancels pending color sync through a refused save and discard', async () => {
+  const flags = window.featureFlags;
+  window.featureFlags = { ...flags, AUTO_REFRESH_POLICY: true };
+  jest.useFakeTimers();
+  const persist = jest.mocked(persistDashboardLabelsColor);
+  persist.mockImplementation(
+    jest.requireActual('src/dashboard/actions/dashboardState')
+      .persistDashboardLabelsColor,
+  );
+  const put = jest.spyOn(SupersetClient, 'put');
+  const saved = {
+    ...mockState.dashboardInfo.metadata,
+    auto_refresh_policy: { auto_refresh_allowed: false },
+    color_scheme: 'saved',
+    shared_label_colors: [],
+    color_scheme_domain: [],
+    map_label_colors: { A: '#111111' },
+  };
+  const initial = {
+    dashboardInfo: {
+      ...mockState.dashboardInfo,
+      id: 42,
+      dash_edit_perm: true,
+      metadata: saved,
+    },
+    dashboardState: {
+      ...mockState.dashboardState,
+      editMode: false,
+      hasUnsavedChanges: false,
+      labelsColorMapMustSync: true,
+    },
+  };
+  try {
+    const { store, unmount } = setupWithStore(initial);
+    act(() => {
+      store.dispatch(setEditMode(true));
+      store.dispatch(
+        dashboardInfoChanged({
+          metadata: {
+            ...store.getState().dashboardInfo.metadata,
+            color_scheme: 'draft',
+            map_label_colors: { A: '#222222' },
+          },
+        }),
+      );
+      store.dispatch(setUnsavedChanges(true));
+      store.dispatch(saveDashboardFinished());
+    });
+    act(() => {
+      jest.advanceTimersByTime(2000);
+      window.dispatchEvent(new Event('beforeunload'));
+    });
+    unmount();
+    expect(put).not.toHaveBeenCalled();
+    const reloaded = setupWithStore(initial);
+    await act(async () => {
+      jest.advanceTimersByTime(1100);
+    });
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(put.mock.calls[0][0].body))).toEqual({
+      color_scheme_domain: [],
+      map_label_colors: saved.map_label_colors,
+      shared_label_colors: [],
+    });
+    reloaded.unmount();
+  } finally {
+    put.mockRestore();
+    persist.mockImplementation(() => async () => undefined);
+    jest.useRealTimers();
+    window.featureFlags = flags;
+  }
+});

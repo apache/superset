@@ -936,7 +936,12 @@ warnings in Properties and do not block unrelated saves. For example, a rename c
 preserve an old text or fractional default. A new default must be zero or a
 positive whole number of seconds from the allowed list. If another owner
 changed the policy, reload before submitting a change that would loosen it.
-If a policy blocks label color synchronization, correct the settings and retry. Warnings without a dedicated control direct
+If label color synchronization fails, editors can correct the problem and
+select **Retry** in the warning. Automatic synchronization only sends derived
+colors and waits while you edit. Save the dashboard to publish changes to the
+color scheme or custom labels.
+
+Warnings without a dedicated control direct
 editors to Advanced settings and show each validation message on its own line,
 with the policy key for field-specific problems. Existing dashboard
 permissions apply. Successful policy changes create an existing audit-log row

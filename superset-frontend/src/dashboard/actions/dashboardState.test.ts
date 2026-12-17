@@ -25,7 +25,6 @@ import {
   getLabelsColorMap,
   isFeatureEnabled,
 } from '@superset-ui/core';
-import { logging } from '@apache-superset/core/utils';
 import { createStore, applyMiddleware } from 'redux';
 import thunk from 'redux-thunk';
 import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
@@ -1795,7 +1794,7 @@ test('a held publish toggle does not move the dashboard to a state the server re
   expect(heard).toHaveLength(1);
 });
 
-const colorsSyncState = {
+const colorsSyncState = () => ({
   dashboardInfo: {
     id: 7,
     dash_edit_perm: true,
@@ -1805,7 +1804,7 @@ const colorsSyncState = {
     labelsColorMapMustSync: true,
     sharedLabelsColorsMustSync: false,
   },
-};
+});
 
 const colorsRefusal = (code: string, message: string) =>
   new Response(
@@ -1832,7 +1831,7 @@ test.each([
 ])(
   'colors sync warns once for %s and stays pending until a successful retry',
   async (code, message) => {
-    const { getState, dispatch } = setup(colorsSyncState);
+    const { getState, dispatch } = setup(colorsSyncState());
     putStub.mockRestore();
     putStub = jest
       .spyOn(SupersetClient, 'put')
@@ -1843,7 +1842,7 @@ test.each([
     await Promise.all([sync(), sync()]);
     expect(putStub).toHaveBeenCalledTimes(1);
     await sync();
-    expect(putStub).toHaveBeenCalledTimes(2);
+    expect(putStub).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1857,6 +1856,12 @@ test.each([
     expect(retry.label).toBe('Retry');
     dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
     retry.onClick();
+    const warnings = () =>
+      dispatch.mock.calls.filter(([action]) => action.type === ADD_TOAST);
+    await waitFor(() => expect(warnings()).toHaveLength(2));
+    expect(putStub).toHaveBeenCalledTimes(2);
+    dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+    warnings()[1][0].payload.action.onClick();
     await waitFor(() =>
       expect(dispatch).toHaveBeenCalledWith({
         type: SET_DASHBOARD_LABELS_COLORMAP_SYNCED,
@@ -1869,36 +1874,86 @@ test.each([
   },
 );
 
-test('colors sync still rejects on other validation errors', async () => {
-  const warn = jest.spyOn(logging, 'warn').mockImplementation(() => {});
-  const { getState, dispatch } = setup(colorsSyncState);
-  const failure = colorsRefusal(
-    'invalid_refresh_frequency',
-    'Refresh frequency must be 0 or a whole number of seconds.',
-  );
-  putStub.mockRestore();
-  putStub = jest.spyOn(SupersetClient, 'put').mockRejectedValue(failure);
-
-  await expect(persistDashboardLabelsColor()(dispatch, getState)).rejects.toBe(
-    failure,
-  );
-  expect(warn).not.toHaveBeenCalled();
-  warn.mockRestore();
+test('a generic retry failure keeps an actionable warning without automatic retries', async () => {
+  const { getState, dispatch } = setup(colorsSyncState());
+  putStub
+    .mockRejectedValueOnce(colorsRefusal('below_minimum', 'Raise the minimum'))
+    .mockRejectedValueOnce(new Error('offline'));
+  await persistDashboardLabelsColor()(dispatch, getState);
+  dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+  dispatch.mock.calls[0][0].payload.action.onClick();
+  await waitFor(() => expect(putStub).toHaveBeenCalledTimes(2));
+  await persistDashboardLabelsColor()(dispatch, getState);
+  expect(putStub).toHaveBeenCalledTimes(2);
+  expect(
+    dispatch.mock.calls.filter(([action]) => action.type === ADD_TOAST),
+  ).toHaveLength(2);
+  expect(dispatch.mock.calls.at(-1)?.[0].payload.action.label).toBe('Retry');
 });
 
-test('colors sync still rejects on other save errors', async () => {
-  const { getState, dispatch } = setup(colorsSyncState);
-  const failure = new Response('{}', {
-    status: 500,
-    statusText: 'INTERNAL SERVER ERROR',
+test.each(['editMode', 'hasUnsavedChanges'])(
+  'color sync skips drafts during %s including Retry and unload',
+  async key => {
+    const { getState, dispatch } = setup(colorsSyncState());
+    putStub.mockRejectedValueOnce(
+      colorsRefusal('below_minimum', 'Raise the minimum'),
+    );
+    await persistDashboardLabelsColor()(dispatch, getState);
+    const retry = dispatch.mock.calls[0][0].payload.action;
+    getState().dashboardState[key] = true;
+    getState().dashboardInfo.metadata = {
+      color_scheme: 'draft',
+      label_colors: { A: 'red' },
+      map_label_colors: { A: 'red' },
+    };
+    dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+    retry.onClick();
+    await persistDashboardLabelsColor()(dispatch, getState);
+    expect(putStub).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('color sync coalesces new maps and never sends authoritative inputs', async () => {
+  const { getState, dispatch } = setup(colorsSyncState());
+  const info = getState().dashboardInfo;
+  info.metadata.color_scheme = 'saved';
+  info.metadata.label_colors = { X: 'red' };
+  putStub
+    .mockImplementationOnce(async () => {
+      info.metadata = { ...info.metadata, map_label_colors: { B: 'green' } };
+      await persistDashboardLabelsColor()(dispatch, getState);
+      info.metadata = { ...info.metadata, map_label_colors: { C: 'blue' } };
+      return {};
+    })
+    .mockImplementationOnce(async () => {
+      info.metadata = { ...info.metadata, cross_filters_enabled: false };
+      return {};
+    });
+  await persistDashboardLabelsColor()(dispatch, getState);
+  expect(putStub).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(putStub.mock.calls[1][0].body)).toEqual({
+    color_scheme_domain: [],
+    shared_label_colors: [],
+    map_label_colors: { C: 'blue' },
   });
-  putStub.mockRestore();
-  putStub = jest.spyOn(SupersetClient, 'put').mockRejectedValue(failure);
-
-  await expect(persistDashboardLabelsColor()(dispatch, getState)).rejects.toBe(
-    failure,
-  );
+  expect(dispatch).toHaveBeenCalledWith({
+    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCED,
+  });
 });
+
+test.each([true, false])(
+  'a late color completion ignores a different dashboard on success=%s',
+  async success => {
+    const { getState, dispatch } = setup(colorsSyncState());
+    putStub.mockImplementationOnce(async () => {
+      getState().dashboardInfo.id = 2;
+      if (!success) throw new Error('offline');
+      return {};
+    });
+    await persistDashboardLabelsColor()(dispatch, getState);
+    expect(dispatch).not.toHaveBeenCalled();
+  },
+);
 
 const removedIntervalRefusal = (adjusted: boolean) =>
   new Response(

@@ -30,7 +30,6 @@ import {
 } from 'react';
 import { useDispatch, useSelector, shallowEqual } from 'react-redux';
 import type { AppDispatch } from 'src/views/store';
-import { logging } from '@apache-superset/core/utils';
 import { createSelector } from '@reduxjs/toolkit';
 import { isEqual } from 'lodash-es';
 import {
@@ -62,6 +61,7 @@ import { useChartIds } from 'src/dashboard/util/charts/useChartIds';
 import {
   applyDashboardLabelsColorOnLoad,
   updateDashboardLabelsColor,
+  canSyncDashboardColors,
   persistDashboardLabelsColor,
   ensureSyncedSharedLabelsColors,
   ensureSyncedLabelsColorMap,
@@ -234,6 +234,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
   // leaves the pending flag set, so it cannot schedule its own retry.
   const pendingPolicyColors = useSelector((state: RootState) =>
     Boolean(
+      canSyncDashboardColors(state.dashboardState) &&
       state.dashboardInfo.dash_edit_perm &&
       state.dashboardInfo.metadata?.auto_refresh_policy != null &&
       (state.dashboardState.labelsColorMapMustSync ||
@@ -247,9 +248,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     )
       return undefined;
     const timer = setTimeout(() => {
-      dispatch(persistDashboardLabelsColor()).catch(error =>
-        logging.error(error),
-      );
+      dispatch(persistDashboardLabelsColor());
     }, 1000);
     return () => clearTimeout(timer);
   }, [dashboardInfo.id, dispatch, pendingPolicyColors]);
