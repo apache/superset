@@ -62,7 +62,8 @@ def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
         for child in position.values()
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
         )
     }
@@ -155,7 +156,8 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     for child in position.values():
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
             and child["meta"]["uuid"] in chart_ids
         ):
