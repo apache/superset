@@ -102,6 +102,20 @@ test('the form data keeps the saved params, fills control defaults and names the
     datasource: '3__table',
     extra_form_data: { filters: [{ col: 'region', op: 'IN', val: ['EU'] }] },
   });
+  expect(
+    chartFormData(
+      { ...chart, params: { label_colors: { EU: '#000', US: '#111' } } },
+      [],
+      {
+        chartId: 42,
+        colors: { scheme: 'bnbColors', labelColors: { EU: '#fff' } },
+      },
+    ),
+  ).toMatchObject({
+    slice_id: 42,
+    color_scheme: 'bnbColors',
+    label_colors: { EU: '#fff', US: '#111' },
+  });
   // Without filters the saved extra_form_data is passed through untouched.
   expect(
     chartFormData(
@@ -135,6 +149,7 @@ test('the saved chart is read once and drawn with the canvas filters', async () 
     metrics: ['count'],
     viz_type: 'table',
     datasource: '3__table',
+    slice_id: 42,
     extra_form_data: { filters: [{ col: 'region', op: 'IN', val: ['EU'] }] },
   });
   expect(fetchMock.callHistory.calls('glob:*/api/v1/chart/42')).toHaveLength(1);

@@ -161,3 +161,35 @@ def test_converted_operations_build_a_valid_canvas(
     assert definition["settings"]["refresh"]["interval"] == 60
     assert definition["settings"]["crossFilters"]["enabled"] is False
     assert conversion.report == []
+
+
+def test_a_narrowed_cross_filter_scope_is_reported_and_the_rest_applies(
+    builtin_widgets: dict[str, Any],
+) -> None:
+    metadata = {
+        **METADATA,
+        "chart_configuration": {
+            "1": {
+                "id": 1,
+                "crossFilters": {"scope": {"rootPath": ["TAB-a"], "excluded": []}},
+            }
+        },
+    }
+    conversion = convert_dashboard(POSITION, metadata, CHARTS)
+
+    with patch(
+        "superset.canvas.definition.ops.get_widget_types", return_value=builtin_widgets
+    ):
+        definition, _ = apply_operations(
+            empty_definition(),
+            ops(*conversion.ops),
+            widget_types=builtin_widgets,
+            resolver=FakeResolver(),
+            pending={},
+            new_widget_id=sequential_widget_ids(),
+        )
+
+    assert "revenue" in definition["nodes"]
+    assert [(i.code, i.source) for i in conversion.report] == [
+        ("unsupported_setting", "chart_configuration")
+    ]
