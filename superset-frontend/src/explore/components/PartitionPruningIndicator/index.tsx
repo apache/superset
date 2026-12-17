@@ -206,10 +206,17 @@ export default function PartitionPruningIndicator({
           onClick={() => setViewQuery(true)}
           css={css`
             box-shadow: none;
-            padding: 0 ${theme.sizeUnit}px;
             height: auto;
             background: none;
             vertical-align: middle;
+            /* Hugs the icon: antd sizes an icon-only button controlHeight
+               wide, which takes room from the chip's label. */
+            &&& {
+              width: auto;
+              min-width: 0;
+              padding: 0 ${theme.sizeUnit}px;
+              border: 0;
+            }
             &&&:hover,
             &&&:focus,
             &&&:active {
