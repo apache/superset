@@ -49,7 +49,8 @@ class TimeRangeParseFailError(ValidationError, ValueError):
     # Also a ValueError so existing callers that catch the date parser's
     # ValueError keep handling malformed time ranges.
     def __init__(self, human_readable: str) -> None:
-        super().__init__(
+        ValidationError.__init__(
+            self,
             _(
                 "Cannot parse time string [%(human_readable)s]",
                 human_readable=human_readable,
