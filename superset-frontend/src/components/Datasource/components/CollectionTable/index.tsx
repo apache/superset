@@ -26,10 +26,11 @@ import {
 } from 'react';
 import { nanoid } from 'nanoid';
 import { t } from '@apache-superset/core/translation';
-import { styled, css, SupersetTheme } from '@apache-superset/core/theme';
+import { css, SupersetTheme, useTheme } from '@apache-superset/core/theme';
 import {
   Icons,
   Button,
+  Flex,
   InfoTooltip,
   Tooltip,
 } from '@superset-ui/core/components';
@@ -49,21 +50,6 @@ import {
   type Sort,
   SortOrder as SortOrderEnum,
 } from '../../types';
-
-const CrudButtonWrapper = styled.div`
-  text-align: right;
-  ${({ theme }) => `margin-bottom: ${theme.sizeUnit * 2}px`}
-`;
-
-const StyledButtonWrapper = styled.span`
-  ${({ theme }) => `
-    margin-top: ${theme.sizeUnit * 3}px;
-    margin-left: ${theme.sizeUnit * 3}px;
-    button>span>:first-of-type {
-      margin-right: 0;
-    }
-  `}
-`;
 
 type CollectionItem = { id: string | number; [key: string]: unknown };
 
@@ -100,7 +86,9 @@ export default function CRUDCollection({
   rowClassName,
   expandItemWhere,
   expandItemNonce,
+  toolbar,
 }: CRUDCollectionProps) {
+  const theme = useTheme();
   const [expandedColumns, setExpandedColumns] = useState<
     Record<PropertyKey, boolean>
   >({});
@@ -561,24 +549,35 @@ export default function CRUDCollection({
 
   return (
     <>
-      <CrudButtonWrapper>
-        {allowAddItem && (
-          <StyledButtonWrapper>
+      {(toolbar || allowAddItem) && (
+        <Flex
+          wrap
+          align="center"
+          justify={toolbar ? 'space-between' : 'flex-end'}
+          gap={theme.sizeUnit * 2}
+          css={css`
+            margin-bottom: ${theme.sizeUnit * 3}px;
+          `}
+        >
+          {toolbar}
+          {allowAddItem && (
             <Button
               buttonSize="small"
               buttonStyle="secondary"
               onClick={onAddItem}
+              icon={
+                <Icons.PlusOutlined
+                  iconSize="m"
+                  data-test="crud-add-table-item"
+                />
+              }
               data-test="add-item-button"
             >
-              <Icons.PlusOutlined
-                iconSize="m"
-                data-test="crud-add-table-item"
-              />
               {t('Add item')}
             </Button>
-          </StyledButtonWrapper>
-        )}
-      </CrudButtonWrapper>
+          )}
+        </Flex>
+      )}
       <Table<CollectionItem>
         data-test="crud-table"
         columns={antdColumns}

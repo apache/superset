@@ -407,7 +407,7 @@ const PartitionFilterFields = forwardRef<
       css={css`
         display: inline-flex;
         align-items: center;
-        height: ${theme.controlHeightLG}px;
+        height: ${theme.controlHeight}px;
       `}
     />
   );
@@ -613,7 +613,7 @@ const PartitionFilterFields = forwardRef<
                   display: inline-flex;
                   align-items: center;
                   justify-content: center;
-                  height: ${theme.controlHeightLG}px;
+                  height: ${theme.controlHeight}px;
                   padding: 0 ${theme.sizeUnit}px;
                   color: ${theme.colorTextTertiary};
                   &:hover,

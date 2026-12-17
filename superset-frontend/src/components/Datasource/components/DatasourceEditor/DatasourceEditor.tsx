@@ -65,7 +65,6 @@ import {
   InfoTooltip,
   Input,
   Loading,
-  Row,
   SafeMarkdown,
   Select,
   Tooltip,
@@ -380,6 +379,8 @@ interface ColumnCollectionTableProps {
   datasource?: DatasourceObject;
   /** Scroll to the partition filter card, from a tag or a row expand. */
   onEditPartitionFilter?: () => void;
+  /** The search and actions on the row above the table. */
+  toolbar?: ReactNode;
 }
 
 interface StackedFieldProps {
@@ -417,6 +418,15 @@ const DatasourceContainer = styled.div`
 
   .form-group.form-group-md {
     margin-bottom: 8px;
+  }
+
+  /* The shared Select pins its line-height to sizeXL. antd 6 sizes a single
+     select as its line-height plus the padding that centres antd's own
+     line-height in controlHeight, so the pinned one comes out 42px next to
+     32px inputs. With antd's line-height back, every control in the editor
+     is controlHeight. */
+  .ant-select-single {
+    line-height: ${({ theme }) => theme.lineHeight};
   }
 `;
 
@@ -467,11 +477,6 @@ const EditLockContainer = styled.div`
   a {
     padding: 0 10px;
   }
-`;
-
-const ColumnButtonWrapper = styled.div`
-  text-align: right;
-  ${({ theme }) => `margin-bottom: ${theme.sizeUnit * 2}px`}
 `;
 
 const StyledLabelWrapper = styled.div`
@@ -525,6 +530,24 @@ const StyledTableTabWrapper = styled.div`
   }
 `;
 
+/**
+ * Equal columns from the md breakpoint, stacked below it, as `Col md={12}`
+ * would lay them out, but spaced with a gap: a Row's gutter pulls the row
+ * past both edges with negative margins, which gives the scrolling tab body
+ * a horizontal scrollbar.
+ */
+const SideBySide = styled.div<{ rowGap?: number }>`
+  ${({ theme, rowGap = 0 }) => css`
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: ${rowGap}px ${theme.sizeUnit * 4}px;
+
+    @media (min-width: ${theme.screenMDMin}px) {
+      grid-auto-flow: column;
+    }
+  `}
+`;
+
 const DefaultColumnSettingsContainer = styled.div`
   ${({ theme }) => css`
     margin-bottom: ${theme.sizeUnit * 4}px;
@@ -543,18 +566,16 @@ const DefaultColumnSettingsTitle = styled.h4`
 const DefaultTimeFilterField = styled(Flex)`
   ${({ theme }) => css`
     button[name='default_time_filter'] {
-      height: ${theme.sizeXL + 2 * (theme.sizeUnit + theme.lineWidth)}px;
+      height: ${theme.controlHeight}px;
     }
   `}
 `;
 
-const StyledButtonWrapper = styled.span`
-  ${({ theme }) => `
-    margin-top: ${theme.sizeUnit * 3}px;
-    margin-left: ${theme.sizeUnit * 3}px;
-    button>span>:first-of-type {
-      margin-right: 0;
-    }
+/** A table's search, on its toolbar row; it gives way on a narrow modal. */
+const CollectionSearch = styled(Input.Search)`
+  ${({ theme }) => css`
+    width: ${theme.sizeUnit * 75}px;
+    max-width: 100%;
   `}
 `;
 
@@ -643,6 +664,7 @@ function ColumnCollectionTable({
   filterFields,
   datasource,
   onEditPartitionFilter,
+  toolbar,
 }: ColumnCollectionTableProps): JSX.Element {
   const tableColumns = [
     'column_name',
@@ -775,6 +797,7 @@ function ColumnCollectionTable({
         columnLabelTooltips={columnLabelTooltips}
         filterTerm={filterTerm}
         filterFields={filterFields}
+        toolbar={toolbar}
         stickyHeader
         expandFieldset={
           <FormContainer>
@@ -2373,63 +2396,59 @@ function DatasourceEditor({
             {t('Default Column Settings')}
           </DefaultColumnSettingsTitle>
           <Flex vertical gap={(theme?.sizeUnit ?? 4) * 3}>
-            <Row gutter={[16, (theme?.sizeUnit ?? 4) * 3]}>
-              <Col xs={24} md={showDefaultTimeFilter ? 12 : 24}>
-                <Flex vertical gap={theme?.sizeUnit ?? 4}>
+            <SideBySide rowGap={(theme?.sizeUnit ?? 4) * 3}>
+              <Flex vertical gap={theme?.sizeUnit ?? 4}>
+                <FieldLabelWithTooltip>
+                  <span>{t('Default datetime column')}</span>
+                  <InfoTooltip
+                    tooltip={t(
+                      'Sets the default temporal column for this dataset. Automatically selected as the time column when building charts that require a time dimension and used in dashboard level time filters.',
+                    )}
+                  />
+                </FieldLabelWithTooltip>
+                <Select
+                  ariaLabel={t('Default datetime column')}
+                  options={datetimeColumns}
+                  value={datasource.main_dttm_col}
+                  onChange={value =>
+                    handleMainDttmColChange(value as string | undefined)
+                  }
+                  placeholder={t('Select datetime column')}
+                  allowClear
+                  data-test="default-datetime-column-select"
+                />
+              </Flex>
+              {showDefaultTimeFilter && (
+                <DefaultTimeFilterField vertical gap={theme?.sizeUnit ?? 4}>
                   <FieldLabelWithTooltip>
-                    <span>{t('Default datetime column')}</span>
+                    <span id="filter-name-default_time_filter">
+                      {t('Default time filter')}
+                    </span>
                     <InfoTooltip
                       tooltip={t(
-                        'Sets the default temporal column for this dataset. Automatically selected as the time column when building charts that require a time dimension and used in dashboard level time filters.',
+                        'Time range of the time filters Explore adds for this dataset, such as on new charts.',
                       )}
                     />
                   </FieldLabelWithTooltip>
-                  <Select
-                    ariaLabel={t('Default datetime column')}
-                    options={datetimeColumns}
-                    value={datasource.main_dttm_col}
-                    onChange={value =>
-                      handleMainDttmColChange(value as string | undefined)
-                    }
-                    placeholder={t('Select datetime column')}
-                    allowClear
-                    data-test="default-datetime-column-select"
+                  <DateFilterComponent
+                    name="default_time_filter"
+                    placeholder={t('Use instance default')}
+                    value={defaultTimeFilter}
+                    onChange={setDefaultTimeFilter}
                   />
-                </Flex>
-              </Col>
-              {showDefaultTimeFilter && (
-                <Col xs={24} md={12}>
-                  <DefaultTimeFilterField vertical gap={theme?.sizeUnit ?? 4}>
-                    <FieldLabelWithTooltip>
-                      <span id="filter-name-default_time_filter">
-                        {t('Default time filter')}
-                      </span>
-                      <InfoTooltip
-                        tooltip={t(
-                          'Time range of the time filters Explore adds for this dataset, such as on new charts.',
-                        )}
-                      />
-                    </FieldLabelWithTooltip>
-                    <DateFilterComponent
-                      name="default_time_filter"
-                      placeholder={t('Use instance default')}
-                      value={defaultTimeFilter}
-                      onChange={setDefaultTimeFilter}
-                    />
-                    {defaultTimeFilter && (
-                      <div>
-                        <Button
-                          buttonStyle="link"
-                          onClick={() => setDefaultTimeFilter()}
-                        >
-                          {t('Use instance default')}
-                        </Button>
-                      </div>
-                    )}
-                  </DefaultTimeFilterField>
-                </Col>
+                  {defaultTimeFilter && (
+                    <div>
+                      <Button
+                        buttonStyle="link"
+                        onClick={() => setDefaultTimeFilter()}
+                      >
+                        {t('Use instance default')}
+                      </Button>
+                    </div>
+                  )}
+                </DefaultTimeFilterField>
               )}
-            </Row>
+            </SideBySide>
             <Flex vertical gap={theme?.sizeUnit ?? 4}>
               <FieldLabelWithTooltip>
                 <span>{t('Currency code column')}</span>
@@ -3084,14 +3103,15 @@ function DatasourceEditor({
     const sortedMetrics = metrics?.length ? sortMetrics(metrics) : [];
     return (
       <div>
-        <Input.Search
-          placeholder={t('Search metrics by key or label')}
-          value={metricSearchTerm}
-          onChange={e => setMetricSearchTerm(e.target.value)}
-          style={{ marginBottom: 16, width: 300 }}
-          allowClear
-        />
         <CollectionTable
+          toolbar={
+            <CollectionSearch
+              placeholder={t('Search metrics by key or label')}
+              value={metricSearchTerm}
+              onChange={e => setMetricSearchTerm(e.target.value)}
+              allowClear
+            />
+          }
           tableColumns={['metric_name', 'verbose_name', 'expression']}
           sortColumns={['metric_name', 'verbose_name', 'expression']}
           filterTerm={metricSearchTerm}
@@ -3363,29 +3383,28 @@ function DatasourceEditor({
             <DefaultColumnSettingsTitle>
               {t('Column Settings')}
             </DefaultColumnSettingsTitle>
-            <ColumnButtonWrapper>
-              <StyledButtonWrapper>
-                <Button
-                  buttonSize="small"
-                  buttonStyle="tertiary"
-                  onClick={syncMetadata}
-                  className="sync-from-source"
-                  disabled={isEditMode}
-                >
-                  <Icons.DatabaseOutlined iconSize="m" />
-                  {t('Sync columns from source')}
-                </Button>
-              </StyledButtonWrapper>
-            </ColumnButtonWrapper>
-            <Input.Search
-              placeholder={t('Search columns by name')}
-              value={columnSearchTerm}
-              onChange={e => setColumnSearchTerm(e.target.value)}
-              style={{ marginBottom: 16, width: 300 }}
-              allowClear
-            />
             <ColumnCollectionTable
               className="columns-table"
+              toolbar={
+                <>
+                  <CollectionSearch
+                    placeholder={t('Search columns by name')}
+                    value={columnSearchTerm}
+                    onChange={e => setColumnSearchTerm(e.target.value)}
+                    allowClear
+                  />
+                  <Button
+                    buttonSize="small"
+                    buttonStyle="tertiary"
+                    onClick={syncMetadata}
+                    className="sync-from-source"
+                    disabled={isEditMode}
+                    icon={<Icons.DatabaseOutlined iconSize="m" />}
+                  >
+                    {t('Sync columns from source')}
+                  </Button>
+                </>
+              }
               columns={databaseColumns}
               filterTerm={columnSearchTerm}
               filterFields={['column_name']}
@@ -3425,14 +3444,15 @@ function DatasourceEditor({
             <DefaultColumnSettingsTitle>
               {t('Column Settings')}
             </DefaultColumnSettingsTitle>
-            <Input.Search
-              placeholder={t('Search calculated columns by name')}
-              value={calculatedColumnSearchTerm}
-              onChange={e => setCalculatedColumnSearchTerm(e.target.value)}
-              style={{ marginBottom: 16, width: 300 }}
-              allowClear
-            />
             <ColumnCollectionTable
+              toolbar={
+                <CollectionSearch
+                  placeholder={t('Search calculated columns by name')}
+                  value={calculatedColumnSearchTerm}
+                  onChange={e => setCalculatedColumnSearchTerm(e.target.value)}
+                  allowClear
+                />
+              }
               columns={calculatedColumns}
               filterTerm={calculatedColumnSearchTerm}
               filterFields={['column_name']}
@@ -3504,17 +3524,13 @@ function DatasourceEditor({
         key: TABS_KEYS.SETTINGS,
         label: t('Settings'),
         children: (
-          <Row gutter={16}>
-            <Col xs={24} md={12}>
-              <FormContainer>
-                {renderSettingsFieldset()}
-                {renderCertificationFieldset()}
-              </FormContainer>
-            </Col>
-            <Col xs={24} md={12}>
-              <FormContainer>{renderAdvancedFieldset()}</FormContainer>
-            </Col>
-          </Row>
+          <SideBySide>
+            <FormContainer>
+              {renderSettingsFieldset()}
+              {renderCertificationFieldset()}
+            </FormContainer>
+            <FormContainer>{renderAdvancedFieldset()}</FormContainer>
+          </SideBySide>
         ),
       },
     ],
