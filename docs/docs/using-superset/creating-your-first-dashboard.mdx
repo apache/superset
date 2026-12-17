@@ -156,9 +156,9 @@ On PostgreSQL, a string column can also use a non-ISO **Datetime format** such
 as `%d/%m/%Y` or `%m/%d/%Y %H:%M`. Superset parses the column with
 `TO_TIMESTAMP` both when it groups by a time grain and when it applies a time
 range filter, so the filter compares dates rather than text. Other databases
-accept ISO 8601 and epoch formats only; for a string column in another layout,
-convert it to a date or timestamp in a calculated column or in the dataset's
-SQL.
+accept the formats they did before (ISO 8601 and epoch formats); for a string
+column in another layout, convert it to a date or timestamp in a calculated
+column or in the dataset's SQL.
 :::
 
 <img src={useBaseUrl('/img/tutorial/tutorial_column_properties.png')} />

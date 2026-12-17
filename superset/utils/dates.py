@@ -92,6 +92,23 @@ def is_iso_python_date_format(fmt: str) -> bool:
     return all(rank >= 0 for rank in ranks) and ranks == sorted(ranks)
 
 
+def _passes_earlier_python_date_format_rule(fmt: str) -> bool:
+    """
+    Whether ``fmt`` passes the rule ``python_date_format`` had before: the
+    current time, rendered with it, parses as ISO 8601.
+
+    Kept so a format that saves today (``%Y-%m-%d %I:%M:%S``, ``%Y-%m-%d %R``,
+    ``%Y-%m-%d %X``, ...) keeps saving and re-importing on every engine. Time
+    range filters compare such a column as they did before, unless the engine
+    parses it (`BaseEngineSpec.get_string_to_timestamp_template`).
+    """
+    try:
+        isoparse(datetime.now().strftime(fmt))
+    except ValueError:
+        return False
+    return True
+
+
 def _is_parseable_python_date_format(fmt: str) -> bool:
     """
     Whether ``fmt`` is a ``strftime`` format made of the directives in
@@ -141,9 +158,12 @@ def is_valid_python_date_format(
     - an epoch marker from ``EPOCH_FORMATS`` (``epoch_s``, ``epoch_ms``, ...);
     - any format that renders an ISO 8601 timestamp in date order
       (`is_iso_python_date_format`), on every engine, as before. This
-      includes ISO week formats such as ``%G-W%V``. The earlier rule rendered
-      the current date, so a swapped ``%Y-%d-%m`` passed on days 1-12 only;
-      that now goes through the engine check below like any non-ISO format;
+      includes ISO week formats such as ``%G-W%V``;
+    - any format the earlier rule accepted
+      (`_passes_earlier_python_date_format_rule`), on every engine, so nothing
+      that saves today is refused. That rule renders the current time, so a
+      swapped ``%Y-%d-%m`` passes it on days 1-12 only; on other days it goes
+      through the check below like any non-ISO format;
     - a non-ISO ``strftime`` format made of the directives in
       ``PYTHON_DATE_FORMAT_DIRECTIVES``, with ASCII letters, digits and the
       characters in ``PYTHON_DATE_FORMAT_SEPARATORS`` between them, that has
@@ -158,7 +178,11 @@ def is_valid_python_date_format(
     request or import schema: the format only has to be well formed there, and
     the database is checked once the dataset is resolved.
     """
-    if fmt in EPOCH_FORMATS or is_iso_python_date_format(fmt):
+    if (
+        fmt in EPOCH_FORMATS
+        or is_iso_python_date_format(fmt)
+        or _passes_earlier_python_date_format_rule(fmt)
+    ):
         return True
     if not _is_parseable_python_date_format(fmt):
         return False

@@ -302,6 +302,36 @@ def test_get_time_filter_parses_postgres_varchar_with_date_format_and_grain(
     )
 
 
+@pytest.mark.parametrize(
+    "python_date_format,start,end",
+    [
+        # Date-only: the parsed value is midnight, so the bounds keep only their
+        # day, as the text comparison of a ``%Y-%m-%d`` column does.
+        ("%d/%m/%Y", "2024-12-01 00:00:00.000000", "2025-01-01 00:00:00.000000"),
+        # With a time of day the offset still moves the bounds.
+        (
+            "%d/%m/%Y %H:%M",
+            "2024-12-01 05:00:00.000000",
+            "2025-01-01 05:00:00.000000",
+        ),
+    ],
+)
+def test_get_time_filter_parsed_varchar_bounds_with_hour_offset(
+    app: Flask, python_date_format: str, start: str, end: str
+) -> None:
+    """
+    An Hours offset shifts the bounds by some hours; on a date-only column that
+    would drop the first day of the range and add the day after it.
+    """
+    table, time_col = _postgres_string_time_column(python_date_format)
+    table.offset = -5
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=None)
+
+    assert f">= CAST('{start}' AS TIMESTAMP)" in sql
+    assert f"< CAST('{end}' AS TIMESTAMP)" in sql
+
+
 @pytest.mark.parametrize("time_grain", [None, "P1D"])
 def test_get_time_filter_keeps_postgres_varchar_with_iso_date_format(
     app: Flask, time_grain: str | None

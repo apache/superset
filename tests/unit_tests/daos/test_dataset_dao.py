@@ -67,6 +67,12 @@ PG = "postgresql://u:p@host/db"
         ("sqlite://", "%Y-%m-%d", "VARCHAR(10)", True),
         ("sqlite://", "%G-W%V", "VARCHAR(10)", True),
         ("sqlite://", "epoch_s", "BIGINT", True),
+        # Formats the earlier rule accepted keep working on every engine and
+        # column type.
+        ("sqlite://", "%Y-%m-%d %I:%M:%S", "VARCHAR(30)", True),
+        ("mysql://u:p@host/db", "%Y-%m-%d %R", "VARCHAR(30)", True),
+        (PG, "%Y-%m-%dT%X", "INTEGER", True),
+        (PG, "%Y-%m-%d %H:%S:%M", None, True),
     ],
 )
 def test_validate_python_date_format_for_database(
@@ -79,6 +85,63 @@ def test_validate_python_date_format_for_database(
         DatasetDAO.validate_python_date_format(dt_format, database, column_type)
         is valid
     )
+
+
+def _passes_earlier_rule(dt_format: str) -> bool:
+    """The rule ``python_date_format`` had before non-ISO formats were allowed."""
+    from datetime import datetime
+
+    from dateutil.parser import isoparse
+
+    if dt_format in ("epoch_s", "epoch_ms", "epoch_us"):
+        return True
+    try:
+        isoparse(datetime.now().strftime(dt_format))
+    except ValueError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("today", ["2024-01-05 09:30:00", "2024-12-31 23:59:58"])
+@pytest.mark.parametrize(
+    "dt_format",
+    [
+        "%Y-%m-%d",
+        "%Y-%m-%d %H:%M:%S%z",
+        "%Y-%m-%dT%H:%M:%S%Z",
+        "%Y-%m-%d %I:%M:%S",
+        "%Y-%m-%d %R",
+        "%Y-%m-%d %X",
+        "%Y-%m-%d %H:%S:%M",
+        "%Y-%d-%m",
+        "%Y%m%d%H",
+        "%G-W%V",
+        "2024-01-01",
+        "epoch_ms",
+    ],
+)
+@pytest.mark.parametrize("sqlalchemy_uri", ["sqlite://", "mysql://u:p@host/db", PG])
+@pytest.mark.parametrize("column_type", ["VARCHAR(30)", "INTEGER", None])
+def test_validate_python_date_format_keeps_what_the_earlier_rule_accepted(
+    today: str,
+    dt_format: str,
+    sqlalchemy_uri: str,
+    column_type: str | None,
+) -> None:
+    """
+    A format the earlier rule accepted is never refused, on any engine or
+    column type, so a dataset that saves today keeps saving and re-importing.
+    """
+    from freezegun import freeze_time
+
+    from superset.models.core import Database
+
+    database = Database(database_name="db", sqlalchemy_uri=sqlalchemy_uri)
+    with freeze_time(today):
+        if not _passes_earlier_rule(dt_format):
+            pytest.skip("not accepted by the earlier rule on this day")
+        assert DatasetDAO.validate_python_date_format(dt_format)
+        assert DatasetDAO.validate_python_date_format(dt_format, database, column_type)
 
 
 def _dataset(sqlalchemy_uri: str, python_date_format: str | None = None) -> Any:

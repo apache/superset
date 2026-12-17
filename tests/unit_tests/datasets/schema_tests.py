@@ -58,6 +58,12 @@ from superset.datasets.schemas import (
         "%d/%m/%y",
         # No directive but renders ISO 8601, accepted by the earlier rule.
         "2024-01-01",
+        # Not ISO 8601 in date order, but accepted by the earlier rule, so
+        # datasets storing them keep saving.
+        "%Y-%m-%d %I:%M:%S",
+        "%Y-%m-%d %R",
+        "%Y-%m-%dT%X",
+        "%Y-%m-%d %H:%S:%M",
     ],
 )
 def test_validate_python_date_format(payload) -> None:

@@ -7280,6 +7280,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         engine compare both in the session time zone, where a DST gap can
         collapse a range.
         """
+        if is_date_only_format(col.python_date_format):
+            # The parsed value is midnight; cut the bound to its day, as the text
+            # comparison of an ISO date column does.
+            dttm = dttm.replace(hour=0, minute=0, second=0, microsecond=0)
         return f"""CAST('{dttm.strftime("%Y-%m-%d %H:%M:%S.%f")}' AS TIMESTAMP)"""
 
     def values_for_column(  # pylint: disable=too-many-locals # noqa: C901
