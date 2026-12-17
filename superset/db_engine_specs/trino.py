@@ -649,7 +649,8 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                     for key, value in g_copy.__dict__.items():
                         setattr(g, key, value)
                     cls.execute(cursor, sql, query_database)
-            except Exception as ex:  # pylint: disable=broad-except
+            # A dead worker (SystemExit, etc.) must surface, not look like success.
+            except BaseException as ex:  # pylint: disable=broad-except
                 results["error"] = ex
             finally:
                 event.set()
