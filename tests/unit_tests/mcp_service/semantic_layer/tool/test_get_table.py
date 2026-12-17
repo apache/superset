@@ -71,7 +71,7 @@ from superset.mcp_service.semantic_layer.schemas import (
     SemanticLayerError,
 )
 from superset.security.guest_token import GuestToken, GuestTokenRlsRule, GuestUser
-from superset.semantic_layers.dimension_resolution import GrainSelectionError
+from superset.semantic_layers.dimension_resolution import UnrelatedFieldsError
 from superset.semantic_layers.exceptions import (
     execute_semantic_query,
     provider_code,
@@ -102,6 +102,12 @@ class HostileRuntimeError(RuntimeError):
 get_table_module: ModuleType = importlib.import_module(
     "superset.mcp_service.semantic_layer.tool.get_table"
 )
+
+
+def _caused_by(error: Exception, cause: Exception) -> Exception:
+    """Chain two exceptions as ``raise error from cause`` does."""
+    error.__cause__ = cause
+    return error
 
 
 @pytest.fixture
@@ -309,28 +315,26 @@ async def test_get_table_dataset_error_uses_http_guest_rule_without_context_leak
             "The selected column is invalid.",
         ),
         (
-            # The host's grain refusal reaches MCP with its remedy.
-            GrainSelectionError(
-                "The time grain 'Day' isn't available for 'metric_time'. "
-                "Choose one of: Month, Year."
-            ),
-            "INVALID_QUERY",
-            "ValidationError",
-            "The time grain 'Day' isn't available for 'metric_time'. "
-            "Choose one of: Month, Year.",
-        ),
-        (
-            # The host's own unreachable-dimension refusal keeps its code; MCP
-            # reports a rejection by code, with the fixed guidance for it.
-            SemanticLayerQueryRejectedError(
-                SemanticQueryErrorCode.UNRELATED_FIELDS,
-                message="'region' can't be reached from the selected metrics.",
+            # The host's own refusal of an unreachable field keeps the code of
+            # that refusal, and its text names the field to change.
+            UnrelatedFieldsError(
+                "'region' can't be reached from the selected metrics. "
+                "Remove it, or choose a dimension these metrics share."
             ),
             "UNRELATED_FIELDS",
-            "QueryValidationError",
-            "The selected metrics, dimensions and filters can't be combined in one "
-            "query because the semantic view doesn't relate them. Remove a field "
-            "or filter, or chart the metrics separately, then try again.",
+            "ValidationError",
+            "'region' can't be reached from the selected metrics. "
+            "Remove it, or choose a dimension these metrics share.",
+        ),
+        (
+            # The same refusal as the chart-data command re-raises it.
+            _caused_by(
+                ChartDataQueryValidationError("Error: 'region' can't be reached."),
+                UnrelatedFieldsError("'region' can't be reached."),
+            ),
+            "UNRELATED_FIELDS",
+            "ValidationError",
+            "'region' can't be reached.",
         ),
     ],
 )
@@ -1429,6 +1433,7 @@ def test_get_table_grain_hints_match_each_columns_validation(
     )
     assert isinstance(rejected, SemanticLayerError)
     assert "Queryable grains: P1D (Day)" in rejected.error
+    assert rejected.error_code == "INVALID_QUERY"
 
 
 def test_get_table_grain_alias_hint(temporal_view: MagicMock) -> None:
@@ -3540,31 +3545,81 @@ async def test_selected_metric_grain_intersection_rejects_before_execution(
 
 @pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.parametrize(
-    ("grain", "problem"),
+    ("dimension", "grain", "code", "error"),
     [
-        ("P1D", "Unsupported grain 'P1D' for 'metric_time'."),
-        (None, "'metric_time' needs a grain with the selected metrics."),
+        (
+            "metric_time",
+            "P1D",
+            "INVALID_QUERY",
+            "Unsupported grain 'P1D' for 'metric_time'. "
+            "Choose one of: PT1H (Hour), P1M (Month), P1Y (Year).",
+        ),
+        (
+            "metric_time",
+            None,
+            "INVALID_QUERY",
+            "'metric_time' needs a grain with the selected metrics. "
+            "Choose one of: PT1H (Hour), P1M (Month), P1Y (Year).",
+        ),
+        # Nothing to choose from: the remedy is to drop the grain.
+        (
+            "country_name",
+            "P1M",
+            "INVALID_QUERY",
+            "Unsupported grain 'P1M' for 'country_name'. Remove the time grain.",
+        ),
+        # The caller's own grain is echoed, so an oversized one is cut.
+        (
+            "country_name",
+            "P" + "0" * 100 + "1D",
+            "INVALID_QUERY",
+            f"Unsupported grain 'P{'0' * 31}' for 'country_name'. "
+            "Remove the time grain.",
+        ),
+        # The view has the field but the metrics can't reach it: the grain is
+        # not the problem, so the refusal is the unrelated-fields one.
+        (
+            "signup_date",
+            "P1D",
+            "UNRELATED_FIELDS",
+            "Dimension(s) ['signup_date'] are not compatible with the selected "
+            "metric(s) ['bookings'] for view 'view_5'. "
+            "Call get_compatible_dimensions for the valid combinations.",
+        ),
+        (
+            "no_such_field",
+            "P1D",
+            "INVALID_QUERY",
+            "Unsupported grain selection for 'no_such_field'.",
+        ),
     ],
 )
 @pytest.mark.asyncio
-async def test_explicit_grain_refusal_lists_the_queryable_grains(
+async def test_explicit_grain_refusal_says_what_to_change(
     temporal_view: MagicMock,
     mcp_server: FastMCP,
+    dimension: str,
     grain: str | None,
-    problem: str,
+    code: str,
+    error: str,
 ) -> None:
-    """A per-dimension grain refusal says which grains to ask for instead."""
+    """A per-dimension grain refusal names the values to send instead."""
+    temporal_view.columns = [
+        *temporal_view.columns,
+        _make_column("signup_date", True),
+    ]
     temporal_view.get_compatible_dimension_metadata.side_effect = None
     temporal_view.get_compatible_dimension_metadata.return_value = {
         Dimension(
             "metric_time",
             "metric_time",
             pa.timestamp("us"),
-            grains=frozenset({Grains.YEAR, Grains.MONTH}),
+            grains=frozenset({Grains.YEAR, Grains.HOUR, Grains.MONTH}),
             allows_default_grain=False,
             omitted_grain=Grains.MONTH,
             ungrained_filter=Grains.MONTH,
-        )
+        ),
+        Dimension("country_name", "country_name", pa.string()),
     }
     execute: MagicMock
     client: Client
@@ -3576,16 +3631,16 @@ async def test_explicit_grain_refusal_lists_the_queryable_grains(
                     "request": {
                         "view_id": 5,
                         "metrics": ["bookings"],
-                        "dimensions": ["metric_time"],
-                        "dimension_grains": {"metric_time": grain},
+                        "dimensions": [dimension],
+                        "dimension_grains": {dimension: grain},
                     }
                 },
             )
         result: dict[str, Any] = json.loads(response.content[0].text)
     assert result["success"] is False
     assert result["error_type"] == "ValidationError"
-    assert result["error_code"] == "INVALID_QUERY"
-    assert result["error"] == (f"{problem} Queryable grains: P1M (Month), P1Y (Year).")
+    assert result["error_code"] == code
+    assert result["error"] == error
     execute.assert_not_called()
 
 

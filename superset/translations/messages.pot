@@ -198,6 +198,18 @@ msgid "%(engine)s doesn't support partition filter mapping, so charts won't mirr
 msgstr ""
 
 #, python-format
+msgid "%(fields)s can't be combined with the other selected fields. Remove it, or choose fields the semantic view relates."
+msgid_plural "%(fields)s can't be combined with the other selected fields. Remove them, or choose fields the semantic view relates."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(fields)s can't be reached from the selected metrics. Remove it, or choose a dimension these metrics share."
+msgid_plural "%(fields)s can't be reached from the selected metrics. Remove them, or choose dimensions these metrics share."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%(file)s (database \"%(name)s\")"
 msgstr ""
 
@@ -16552,6 +16564,10 @@ msgid "The time granularity for the visualization. This applies a date transform
 msgstr ""
 
 msgid "The time range for the visualization. All relative times, e.g. \"Last month\", \"Last 7 days\", \"now\", etc. are evaluated on the server using the server's local time (sans timezone). All tooltips and placeholder times are expressed in UTC (sans timezone). The timestamps are then evaluated by the database using the engine's local timezone. Note one can explicitly set the timezone per the ISO 8601 format if specifying either the start and/or end time."
+msgstr ""
+
+#, python-format
+msgid "The time range on '%(column)s' can't be combined with the selected metrics and dimensions. Remove the time range, or choose fields that share '%(column)s'."
 msgstr ""
 
 msgid "The time unit for each block. Should be a smaller unit than domain_granularity. Should be larger or equal to Time Grain"

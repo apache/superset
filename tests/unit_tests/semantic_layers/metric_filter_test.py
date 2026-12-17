@@ -578,7 +578,7 @@ def test_chart_grouped_by_unreachable_dimension_says_what_to_change(
     assert response.status_code == 400, response.json
     assert response.json is not None
     assert response.json["message"] == (
-        "'region' can't be reached from the selected metrics. "
+        "Error: 'region' can't be reached from the selected metrics. "
         "Remove it, or choose a dimension these metrics share."
     )
     narrowed_view[1].get_table.assert_not_called()

@@ -35,8 +35,7 @@ from zoneinfo import ZoneInfo
 import isodate
 import numpy as np
 import pyarrow as pa
-from flask_babel import gettext as _
-from superset_core.semantic_layers.errors import SemanticQueryErrorCode
+from flask_babel import gettext as _, ngettext
 from superset_core.semantic_layers.types import (
     AdhocExpression,
     Dimension,
@@ -87,6 +86,7 @@ from superset.semantic_layers.dimension_resolution import (
     GrainSelectionError,
     resolve_dimensions,
     select_dimension,
+    UnrelatedFieldsError,
 )
 from superset.semantic_layers.exceptions import (
     discover_dimensions,
@@ -628,9 +628,11 @@ def _refuse_unreachable_dimensions(
 ) -> None:
     """Refuse fields the query's context excludes, saying what to change.
 
-    A provider narrows the catalog for the query's metrics instead of refusing,
-    so its own wording is never reached and the host names the fields. A name
-    the catalog lacks is a different problem, left to dimension resolution.
+    A provider that narrows the catalog for the query instead of refusing
+    never reaches its own wording, so the host names the fields. The host sees
+    only that the context lacks a name: the wording follows providers that
+    narrow by the selected metrics. A name the catalog lacks is a different
+    problem, left to dimension resolution.
     """
     unreachable: list[str] = list(
         dict.fromkeys(
@@ -642,33 +644,26 @@ def _refuse_unreachable_dimensions(
     if not unreachable:
         return
     fields: str = ", ".join(f"'{name}'" for name in unreachable)
-    message: str
-    if has_metrics and len(unreachable) > 1:
-        message = _(
-            "%(fields)s can't be reached from the selected metrics. "
-            "Remove them, or choose dimensions these metrics share.",
-            fields=fields,
+    if has_metrics:
+        raise UnrelatedFieldsError(
+            ngettext(
+                "%(fields)s can't be reached from the selected metrics. "
+                "Remove it, or choose a dimension these metrics share.",
+                "%(fields)s can't be reached from the selected metrics. "
+                "Remove them, or choose dimensions these metrics share.",
+                len(unreachable),
+                fields=fields,
+            )
         )
-    elif has_metrics:
-        message = _(
-            "%(fields)s can't be reached from the selected metrics. "
-            "Remove it, or choose a dimension these metrics share.",
-            fields=fields,
-        )
-    elif len(unreachable) > 1:
-        message = _(
-            "%(fields)s can't be combined with the other selected fields. "
-            "Remove them, or choose fields the semantic view relates.",
-            fields=fields,
-        )
-    else:
-        message = _(
+    raise UnrelatedFieldsError(
+        ngettext(
             "%(fields)s can't be combined with the other selected fields. "
             "Remove it, or choose fields the semantic view relates.",
+            "%(fields)s can't be combined with the other selected fields. "
+            "Remove them, or choose fields the semantic view relates.",
+            len(unreachable),
             fields=fields,
         )
-    raise SemanticLayerQueryRejectedError(
-        SemanticQueryErrorCode.UNRELATED_FIELDS, message=message
     )
 
 
@@ -778,7 +773,22 @@ def _map_query_object(
         name: all_dimensions.get(name, dimension)
         for name, dimension in contextual_dimensions.items()
     }
-    catalog_dimensions: dict[str, Dimension] = all_dimensions
+    order_names: list[str] = [
+        element
+        for element, _ascending in query_object.orderby
+        if isinstance(element, str) and element not in all_metrics
+    ]
+    # Before the time-bounds refusal, so a grouped time column is named too.
+    _refuse_unreachable_dimensions(
+        [
+            *normalized_column_order,
+            *order_names,
+            *(query_object.series_columns if query_object.series_limit else []),
+        ],
+        all_dimensions,
+        contextual_dimensions,
+        has_metrics=bool(metrics),
+    )
     all_dimensions = contextual_dimensions
     # Time bounds on an excluded time column refuse, whoever supplied them.
     if (
@@ -794,29 +804,15 @@ def _map_query_object(
             )
         )
     ):
-        raise QueryObjectValidationError(
-            "The time column is not supported in this query."
+        raise UnrelatedFieldsError(
+            _(
+                "The time range on '%(column)s' can't be combined with the "
+                "selected metrics and dimensions. Remove the time range, or "
+                "choose fields that share '%(column)s'.",
+                column=filter_time_axis,
+            )
         )
     validate_filter_columns(query_object.filter, all_dimensions, all_metrics)
-    order_names: set[str] = {
-        element
-        for element, _ascending in query_object.orderby
-        if isinstance(element, str) and element not in all_metrics
-    }
-    _refuse_unreachable_dimensions(
-        [
-            *normalized_column_order,
-            *(
-                element
-                for element, _ascending in query_object.orderby
-                if isinstance(element, str) and element in order_names
-            ),
-            *(query_object.series_columns if query_object.series_limit else []),
-        ],
-        catalog_dimensions,
-        contextual_dimensions,
-        has_metrics=bool(metrics),
-    )
     grouping_dimensions = resolve_dimensions(
         view_dimensions,
         usage=DimensionUsage.GROUP,

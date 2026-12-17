@@ -72,6 +72,10 @@ from superset.semantic_layers.access import (
     is_semantic_layers_enabled,
     SemanticLayersDisabledError,
 )
+from superset.semantic_layers.dimension_resolution import (
+    grain_remedy,
+    UnrelatedFieldsError,
+)
 from superset.semantic_layers.exceptions import (
     configuration_recovery_message,
     normalize_provider_request_errors,
@@ -84,6 +88,9 @@ if TYPE_CHECKING:
     from superset.semantic_layers.models import SemanticView
 
 logger = logging.getLogger(__name__)
+
+# A refusal echoes the caller's grain; keep an oversized value out of the reply.
+_MAX_GRAIN_ECHO: int = 32
 
 # Range filters compare raw values whatever grain they carry, so a grain on
 # them is ambiguous (whole bucket or raw instant?) and is refused up front.
@@ -251,8 +258,28 @@ def _resolve_external_view(
     return _resolve_external_view_metadata(request, view)
 
 
+def _incompatible_dimensions_error(
+    incompatible: list[str], metrics: list[str], display_name: str
+) -> SemanticLayerError:
+    """Name the dimensions the selected metrics can't reach, and the remedy."""
+    return SemanticLayerError.create(
+        error=(
+            f"Dimension(s) {incompatible} are not compatible with the selected "
+            f"metric(s) {sorted(metrics)} "
+            f"for view '{display_name}'. "
+            "Call get_compatible_dimensions for the valid combinations."
+        ),
+        error_type="ValidationError",
+        # The code the query path reports for the same refusal.
+        error_code=UnrelatedFieldsError.code,
+    )
+
+
 def _validate_explicit_grains(
-    request: GetTableRequest, catalog: dict[str, Dimension]
+    request: GetTableRequest,
+    catalog: dict[str, Dimension],
+    valid_columns: set[str],
+    display_name: str,
 ) -> SemanticLayerError | None:
     """Validate explicit grouping and filter operands against metric support."""
     explicit: list[tuple[str, str | None]] = list(request.dimension_grains.items())
@@ -288,25 +315,27 @@ def _validate_explicit_grains(
             if grain is None
             else grain not in {value.representation for value in dimension.grains}
         ):
+            if dimension is None and name in valid_columns:
+                # The view has the field; the selected metrics exclude it. The
+                # grain is not the problem, so report the field.
+                return _incompatible_dimensions_error(
+                    [name], request.metrics, display_name
+                )
             if dimension is None:
                 return SemanticLayerError.create(
                     error=f"Unsupported grain selection for '{name}'.",
                     error_type="ValidationError",
+                    error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
                 )
-            # Say what to ask for instead, as the time_grain refusal does.
-            choices: str = ", ".join(
-                f"{value.representation} ({value.name})"
-                for value in sorted(
-                    dimension.grains, key=lambda value: value.representation
-                )
-            )
+            # Say what to ask for instead, in the values the request accepts.
             problem: str = (
                 f"'{name}' needs a grain with the selected metrics."
                 if grain is None
-                else f"Unsupported grain '{grain}' for '{name}'."
+                else f"Unsupported grain '{grain[:_MAX_GRAIN_ECHO]}' for '{name}'."
             )
+            remedy: str = grain_remedy(dimension, grain_requested=grain is not None)
             return SemanticLayerError.create(
-                error=f"{problem} Queryable grains: {choices or 'none'}.",
+                error=f"{problem} {remedy}",
                 error_type="ValidationError",
                 error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
             )
@@ -349,7 +378,9 @@ def _resolve_external_view_metadata(
     )
     valid_grains: dict[str, dict[str, str]] = _grains_by_column(support)
     catalog: dict[str, Dimension] = {dimension.name: dimension for dimension in support}
-    error: SemanticLayerError | None = _validate_explicit_grains(request, catalog)
+    error: SemanticLayerError | None = _validate_explicit_grains(
+        request, catalog, valid_columns, display_name
+    )
     if error is not None:
         return error
     grain_column: str | None = request.time_column
@@ -383,6 +414,7 @@ def _resolve_external_view_metadata(
                 f"'{display_name}', column '{grain_column}'. "
                 f"Queryable grains: {choices or 'none'}.",
                 error_type="ValidationError",
+                error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
             )
         # time_column controls both filtering and the grain axis in the mapper.
         time_col = grain_column
@@ -620,16 +652,8 @@ async def _run_get_table_query(
             )
         incompatible: list[str] = sorted(required_dimensions - compatible)
         if incompatible:
-            return SemanticLayerError.create(
-                error=(
-                    f"Dimension(s) {incompatible} are not compatible with the selected "
-                    f"metric(s) {sorted(request.metrics)} "
-                    f"for view '{resolved.display_name}'. "
-                    "Call get_compatible_dimensions for the valid combinations."
-                ),
-                error_type="ValidationError",
-                # The code the query path reports for the same refusal.
-                error_code=SemanticQueryErrorCode.UNRELATED_FIELDS.value,
+            return _incompatible_dimensions_error(
+                incompatible, request.metrics, resolved.display_name
             )
 
     await ctx.report_progress(3, 5, "Building query")

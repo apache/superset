@@ -17,6 +17,7 @@
 
 """Host mapping of catalog capabilities into separate grain operands."""
 
+import re
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -24,7 +25,6 @@ from unittest.mock import MagicMock
 
 import pyarrow as pa
 import pytest
-from superset_core.semantic_layers.errors import SemanticQueryErrorCode
 from superset_core.semantic_layers.types import (
     Dimension,
     DimensionSelection,
@@ -41,7 +41,6 @@ from superset_core.semantic_layers.view import SemanticView, SemanticViewFeature
 
 from superset.exceptions import QueryObjectValidationError
 from superset.semantic_layers import dimension_resolution as resolution
-from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
 from superset.semantic_layers.mapper import (
     _map_query_object,
     _ViewMetadata,
@@ -429,7 +428,11 @@ def test_context_cannot_silently_drop_chart_time_bounds(
     view: GrainView = GrainView(time_dimension())
     view.catalog = {category, time_dimension()}
     view.contextual = {category}
-    with pytest.raises(QueryObjectValidationError, match="time column"):
+    with pytest.raises(
+        resolution.UnrelatedFieldsError,
+        match="The time range on 'event_time' can't be combined .* "
+        "Remove the time range",
+    ):
         map_query_object(
             ValidatedQueryObject(
                 datasource=datasource(view),
@@ -559,7 +562,7 @@ def test_context_excluded_dimension_says_what_to_change(
     The provider narrows the catalog for the query's metrics instead of
     refusing, so the host owns the wording a user or an agent acts on.
     """
-    with pytest.raises(SemanticLayerQueryRejectedError) as excinfo:
+    with pytest.raises(resolution.UnrelatedFieldsError) as excinfo:
         map_query_object(
             ValidatedQueryObject(
                 datasource=datasource(_unrelated_view()),
@@ -567,8 +570,8 @@ def test_context_excluded_dimension_says_what_to_change(
                 **selection,
             )
         )
-    assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS
-    assert excinfo.value.error.message == (
+    assert excinfo.value.code == "UNRELATED_FIELDS"
+    assert str(excinfo.value) == (
         "'region' can't be reached from the selected metrics. "
         "Remove it, or choose a dimension these metrics share."
     )
@@ -578,7 +581,7 @@ def test_context_excluded_dimensions_are_all_named() -> None:
     """Every unreachable dimension is listed, so one edit fixes the query."""
     view: GrainView = _unrelated_view()
     view.catalog = view.catalog | {Dimension("city", "city", pa.string())}
-    with pytest.raises(SemanticLayerQueryRejectedError) as excinfo:
+    with pytest.raises(resolution.UnrelatedFieldsError) as excinfo:
         map_query_object(
             ValidatedQueryObject(
                 datasource=datasource(view),
@@ -586,8 +589,8 @@ def test_context_excluded_dimensions_are_all_named() -> None:
                 metrics=["revenue"],
             )
         )
-    assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS
-    assert excinfo.value.error.message == (
+    assert excinfo.value.code == "UNRELATED_FIELDS"
+    assert str(excinfo.value) == (
         "'region', 'city' can't be reached from the selected metrics. "
         "Remove them, or choose dimensions these metrics share."
     )
@@ -596,7 +599,7 @@ def test_context_excluded_dimensions_are_all_named() -> None:
 def test_context_excluded_dimension_without_metrics() -> None:
     """With no metric selected, the remedy does not mention metrics."""
     view: GrainView = _unrelated_view()
-    with pytest.raises(SemanticLayerQueryRejectedError) as excinfo:
+    with pytest.raises(resolution.UnrelatedFieldsError) as excinfo:
         map_query_object(
             ValidatedQueryObject(
                 datasource=datasource(view),
@@ -604,10 +607,98 @@ def test_context_excluded_dimension_without_metrics() -> None:
                 metrics=[],
             )
         )
-    assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS
-    assert excinfo.value.error.message == (
+    assert excinfo.value.code == "UNRELATED_FIELDS"
+    assert str(excinfo.value) == (
         "'region' can't be combined with the other selected fields. "
         "Remove it, or choose fields the semantic view relates."
+    )
+
+
+def test_context_excluded_dimensions_without_metrics_are_all_named() -> None:
+    view: GrainView = _unrelated_view()
+    view.catalog = view.catalog | {Dimension("city", "city", pa.string())}
+    with pytest.raises(resolution.UnrelatedFieldsError) as excinfo:
+        map_query_object(
+            ValidatedQueryObject(
+                datasource=datasource(view),
+                columns=["category", "region", "city"],
+                metrics=[],
+            )
+        )
+    assert str(excinfo.value) == (
+        "'region', 'city' can't be combined with the other selected fields. "
+        "Remove them, or choose fields the semantic view relates."
+    )
+
+
+def test_unrelated_refusal_is_a_validation_error_with_a_stable_code() -> None:
+    """Callers that report validation errors keep working, and can read a code.
+
+    The code is the SDK's value, held as text: a host may run with an SDK
+    that predates the enum member.
+    """
+    assert issubclass(resolution.UnrelatedFieldsError, QueryObjectValidationError)
+    assert resolution.UnrelatedFieldsError.code == "UNRELATED_FIELDS"
+
+
+def test_series_columns_without_a_series_limit_are_not_refused() -> None:
+    """Series columns only reach the provider under a series limit."""
+    mapped: SemanticQuery = map_query_object(
+        ValidatedQueryObject(
+            datasource=datasource(_unrelated_view()),
+            columns=["category"],
+            metrics=["revenue"],
+            series_columns=["region"],
+            series_limit=0,
+        )
+    )[0]
+    assert [selection.name for selection in mapped.dimensions] == ["category"]
+
+
+def test_grouped_time_column_the_metrics_cannot_reach_is_named() -> None:
+    """Time bounds don't hide which grouped field has to change."""
+    category: Dimension = Dimension("category", "category", pa.string())
+    view: GrainView = GrainView(time_dimension())
+    view.catalog = {category, time_dimension()}
+    view.contextual = {category}
+    with pytest.raises(resolution.UnrelatedFieldsError) as excinfo:
+        map_query_object(
+            ValidatedQueryObject(
+                datasource=datasource(view),
+                columns=["category", "event_time"],
+                metrics=[],
+                granularity="event_time",
+                from_dttm=datetime(2026, 1, 15),
+                to_dttm=datetime(2026, 2, 1),
+            )
+        )
+    assert str(excinfo.value) == (
+        "'event_time' can't be combined with the other selected fields. "
+        "Remove it, or choose fields the semantic view relates."
+    )
+
+
+def test_time_range_on_a_column_the_metrics_cannot_reach_says_what_to_change() -> None:
+    category: Dimension = Dimension("category", "category", pa.string())
+    view: GrainView = GrainView(time_dimension())
+    view.catalog = {category, time_dimension()}
+    view.contextual = {category}
+    with pytest.raises(resolution.UnrelatedFieldsError) as excinfo:
+        map_query_object(
+            ValidatedQueryObject(
+                datasource=datasource(view),
+                columns=["category"],
+                metrics=[],
+                granularity="event_time",
+                from_dttm=datetime(2026, 1, 15),
+                to_dttm=datetime(2026, 2, 1),
+            )
+        )
+    assert excinfo.value.code == "UNRELATED_FIELDS"
+    assert str(excinfo.value) == (
+        "The time range on 'event_time' can't be combined with the selected "
+        "metrics and dimensions. Remove the time range, or choose fields that "
+        "share 'event_time'."
     )
 
 
@@ -638,7 +729,8 @@ def test_context_narrowed_grain_names_the_remaining_grains() -> None:
             )
         )
     assert str(excinfo.value) == (
-        "The time grain 'Day' isn't available for 'event_time'. Choose one of: Month."
+        "The time grain P1D (Day) isn't available for 'event_time'. "
+        "Choose one of: P1M (Month)."
     )
 
 
@@ -751,8 +843,9 @@ def test_explicit_dimension_grains_validate_contextual_native_support() -> None:
     }
     with pytest.raises(
         QueryObjectValidationError,
-        match=(
-            "'event_time' needs a time grain in this query. Choose one of: Day, Month."
+        match=re.escape(
+            "'event_time' needs a time grain in this query. "
+            "Choose one of: P1D (Day), P1M (Month)."
         ),
     ):
         map_query_object(

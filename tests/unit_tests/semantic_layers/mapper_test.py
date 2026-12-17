@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import re
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 from dataclasses import replace
@@ -1828,9 +1829,9 @@ def test_map_query_object_rejects_unsupported_grain_without_native_default(
 
     with pytest.raises(
         QueryObjectValidationError,
-        match=(
-            "The time grain 'Month' isn't available for 'order_date'. "
-            "Choose one of: Hour, Day."
+        match=re.escape(
+            "The time grain P1M (Month) isn't available for 'order_date'. "
+            "Choose one of: PT1H (Hour), P1D (Day)."
         ),
     ):
         map_query_object(query_object)
@@ -1874,9 +1875,9 @@ def test_map_query_object_rejects_unsupported_grain_with_native_default(
 
     with pytest.raises(
         QueryObjectValidationError,
-        match=(
-            "The time grain 'Day' isn't available for 'order_date'. "
-            "Choose one of: Hour."
+        match=re.escape(
+            "The time grain P1D (Day) isn't available for 'order_date'. "
+            "Choose one of: PT1H (Hour)."
         ),
     ):
         map_query_object(query_object)
@@ -6225,8 +6226,8 @@ def test_semantic_drill_rejects_unsupported_filter_grain(mocker: MockerFixture) 
     )
     with pytest.raises(
         QueryObjectValidationError,
-        match=(
-            "The time grain 'Month' isn't available for 'order_date'. "
+        match=re.escape(
+            "The time grain P1M (Month) isn't available for 'order_date'. "
             "Remove the time grain."
         ),
     ):

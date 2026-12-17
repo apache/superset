@@ -427,6 +427,20 @@ assists people when migrating to a new version.
   are removed. Clients matching error types or message prefixes should handle
   these changes.
 
+- Semantic view refusals now say what to change. A query that selects a
+  dimension its metrics can't be combined with names that dimension, and a
+  time grain the dimension doesn't support in that query lists the grains it
+  does. Clients matching the old texts (`"Semantic dimension '...' is not
+  supported in this query."`, `"The time grain is not supported for '...'."`,
+  `"The filter dimension '...' is not supported in this query."`,
+  `"The time column is not supported in this query."`) should match on status
+  or `error_code` instead. For MCP clients, the host's own refusal of an
+  unreachable dimension reports `error_code="UNRELATED_FIELDS"` with
+  `error_type="ValidationError"`, from both the `get_table` pre-check and the
+  query path (a provider-raised `UNRELATED_FIELDS` still reports
+  `"QueryValidationError"`). The `get_table` grain refusals now report
+  `error_code="INVALID_QUERY"`.
+
 - Permissions on a resource an extension registers with `@api` are now
   classified admin-only during role sync. `_is_gamma_pvm` is a denylist, so
   until now every such permission was granted to the stock Gamma and Alpha
