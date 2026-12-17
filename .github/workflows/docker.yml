@@ -6,6 +6,7 @@ on:
       - "master"
       - "[0-9].[0-9]*"
   pull_request:
+    types: [synchronize, opened, reopened, ready_for_review]
     branches:
       - "master"
 
@@ -22,6 +23,10 @@ concurrency:
 
 jobs:
   changes:
+    # Draft PRs skip this workflow's jobs; marking the PR ready for review
+    # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
+    # no runner, and the jobs that `needs` it are skipped with it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
@@ -56,6 +61,7 @@ jobs:
   # check-freshness in superset-docs-deploy.yml, which hit the same
   # cancelled-vs-skipped problem first.
   check-freshness:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -83,6 +89,7 @@ jobs:
         run: .github/workflows/scripts/check-branch-freshness.sh
 
   setup_matrix:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
@@ -113,6 +120,7 @@ jobs:
   # matrix never includes the "py311"/"py312" presets that logic protects.
   docker-command-check:
     name: verify docker build command
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
