@@ -2634,10 +2634,12 @@ test('a successful save refreshes the baseline, so the next unchanged save omits
     const { getState, dispatch, state, data } = setupPolicySave({
       policy: changed,
     });
-    putStub.mockResolvedValue({
+    putStub.mockImplementation(async ({ body }) => ({
+      json: { result: JSON.parse(body) },
+    }));
+    getStub.mockResolvedValue({
       json: {
         result: {
-          ...mockDashboardData,
           json_metadata: JSON.stringify({
             auto_refresh_policy: changed,
             refresh_frequency: 300,
@@ -2765,6 +2767,116 @@ test('a failed policy precheck reports the error and does not save', async () =>
       ),
     );
     expect(putStub).not.toHaveBeenCalled();
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+function setupEchoSave(
+  options: Parameters<typeof setupPolicySave>[0],
+  saved: Record<string, unknown>,
+) {
+  const { getState, dispatch, data } = setupPolicySave(options);
+  putStub.mockImplementation(async ({ body }) => ({
+    json: { result: JSON.parse(body) },
+  }));
+  getStub.mockResolvedValue({
+    json: { result: { json_metadata: JSON.stringify(saved) } },
+  } as unknown as JsonResponse);
+  dispatch.mockImplementation(action => {
+    if (typeof action === 'function') return action(dispatch, getState);
+    if (action.type === DASHBOARD_INFO_UPDATED)
+      Object.assign(getState().dashboardInfo, action.newInfo);
+    return action;
+  });
+  const save = () =>
+    saveDashboardRequest(
+      {
+        ...data,
+        metadata: { ...data.metadata, ...getState().dashboardInfo.metadata },
+      },
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+  return { save, getState };
+}
+
+test.each([true, false])(
+  'a frequency-only PUT echo updates the next save baseline with flag=%s',
+  async enabled => {
+    if (enabled) enableRefreshPolicy();
+    else disableConfirmDashboardDiff();
+    try {
+      const saved = {
+        auto_refresh_policy: sessionPolicy,
+        refresh_frequency: 600,
+      };
+      const { getState, save } = setupEchoSave({ frequency: 600 }, saved);
+      await save();
+      expect(sentMetadata()).not.toHaveProperty('auto_refresh_policy');
+      expect(getState().dashboardInfo.refreshSettingsBaseline).toEqual(saved);
+      getState().dashboardInfo.metadata.refresh_frequency = 300;
+      await save();
+      expect(sentMetadata(1).refresh_frequency).toBe(300);
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test('an omitted pair adopts the saved co-owner policy before another layout save', async () => {
+  enableRefreshPolicy();
+  try {
+    const saved = {
+      auto_refresh_policy: prohibitedPolicy,
+      refresh_frequency: 0,
+    };
+    const { getState, save } = setupEchoSave({}, saved);
+    await save();
+    expect(getState().dashboardInfo.metadata).toMatchObject(saved);
+    expect(getState().dashboardInfo.refreshSettingsBaseline).toEqual(saved);
+    await save();
+    expect(sentMetadata(1)).not.toHaveProperty('auto_refresh_policy');
+    expect(sentMetadata(1)).not.toHaveProperty('refresh_frequency');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test.each([true, false])(
+  'explicit policy null keeps the saved frequency with flag=%s',
+  async enabled => {
+    if (enabled) enableRefreshPolicy();
+    else disableConfirmDashboardDiff();
+    try {
+      const saved = {
+        refresh_frequency: 300,
+        auto_refresh_policy: enabled ? undefined : null,
+      };
+      const { getState, save } = setupEchoSave({ policy: null }, saved);
+      await save();
+      expect(sentMetadata().auto_refresh_policy).toBeNull();
+      expect(getState().dashboardInfo.refreshSettingsBaseline).toEqual(saved);
+      await save();
+      expect(sentMetadata(1)).not.toHaveProperty('auto_refresh_policy');
+      expect(sentMetadata(1)).not.toHaveProperty('refresh_frequency');
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test('a failed read-back does not turn a successful PUT into a failure or erase omitted settings', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, save } = setupEchoSave({ frequency: 600 }, {});
+    getStub.mockRejectedValue(new Error('offline'));
+    await save();
+    expect(getState().dashboardInfo.refreshSettingsBaseline).toEqual({
+      auto_refresh_policy: sessionPolicy,
+      refresh_frequency: 600,
+    });
+    expect(mockNavigateWithState).toHaveBeenCalled();
   } finally {
     restoreFeatureFlagMock();
   }

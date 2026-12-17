@@ -650,7 +650,9 @@ export function saveDashboardRequest(
       return response;
     };
 
-    const onUpdateSuccess = (response: JsonObject): JsonObject => {
+    const onUpdateSuccess = async (
+      response: JsonObject,
+    ): Promise<JsonObject> => {
       // A write the server accepted without applying. The body carries no
       // updated dashboard to sync local state from, and what viewers see is
       // unchanged. `Response.ok` is true for a 202, so without this the
@@ -705,30 +707,44 @@ export function saveDashboardRequest(
           dispatch(replaceDashboardSemanticDatasets(id, [], requestId));
           logging.error('Error fetching dashboard datasets:', error);
         });
-      // syncing with the backend transformations of the metadata
       if (updatedDashboard.json_metadata) {
         const parsedMetadata: JsonObject = JSON.parse(
           updatedDashboard.json_metadata as string,
         );
-        const refreshPolicyEnabled = isFeatureEnabled(
-          FeatureFlag.AutoRefreshPolicy,
-        );
-        // A stored policy the server dropped must not linger in the session
-        // metadata, or the next save would send it back.
-        dispatch(
-          setDashboardMetadata(
-            refreshPolicyEnabled && !Object.hasOwn(parsedMetadata, POLICY_KEY)
-              ? { ...parsedMetadata, [POLICY_KEY]: undefined }
-              : parsedMetadata,
-          ),
-        );
-        if (refreshPolicyEnabled || Object.hasOwn(parsedMetadata, POLICY_KEY)) {
-          dispatch(
-            dashboardInfoChanged({
-              refreshSettingsBaseline:
-                getRefreshSettingsBaseline(parsedMetadata),
-            }),
-          );
+        const { refreshSettingsBaseline } = getState().dashboardInfo;
+        if (
+          refreshSettingsBaseline ||
+          Object.hasOwn(parsedMetadata, POLICY_KEY)
+        ) {
+          // PUT echoes the request. Only a read-back includes omitted values
+          // merged under the lock, including changes by another owner.
+          let saved = getRefreshSettingsBaseline({
+            ...refreshSettingsBaseline,
+            ...parsedMetadata,
+          });
+          if (
+            isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) &&
+            saved.auto_refresh_policy === null
+          ) {
+            saved.auto_refresh_policy = undefined;
+          }
+          try {
+            const { json } = await SupersetClient.get({
+              endpoint: `/api/v1/dashboard/${id}?q=${rison.encode({ columns: ['json_metadata'] })}`,
+            });
+            const metadata =
+              json.result?.json_metadata &&
+              parseJsonObject(json.result.json_metadata);
+            if (metadata) saved = getRefreshSettingsBaseline(metadata);
+          } catch (error) {
+            // The write succeeded. Retain the last known values for omissions.
+            logging.error('Error fetching saved dashboard settings:', error);
+          }
+          if (getState().dashboardInfo.id !== id) return response;
+          dispatch(setDashboardMetadata({ ...parsedMetadata, ...saved }));
+          dispatch(dashboardInfoChanged({ refreshSettingsBaseline: saved }));
+        } else {
+          dispatch(setDashboardMetadata(parsedMetadata));
         }
         if (parsedMetadata.chart_configuration) {
           dispatch({

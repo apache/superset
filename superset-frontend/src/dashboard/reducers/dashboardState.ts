@@ -298,6 +298,7 @@ export default function dashboardStateReducer(
         maxUndoHistoryExceeded: false,
         editMode: false,
         updatedColorScheme: false,
+        shouldPersistRefreshFrequency: false,
         // server-side returns last_modified_time for latest change
         lastModifiedTime: action.lastModifiedTime,
         versionHistoryRevision: (state.versionHistoryRevision ?? 0) + 1,
