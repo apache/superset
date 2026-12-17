@@ -3976,9 +3976,9 @@ def test_calculated_column_series_limit_join_on_is_parenthesized(
     )
     sql = _compile(database, sqla_query)
 
-    # The join uses null-safe equality (IS NOT DISTINCT FROM, rendered as
-    # IS on SQLite); the calculated expression must stay parenthesized.
-    assert f"({CALC_EXPR}) IS is_ca_or_ny__" in sql, (
+    # The main join is a plain equality against the ranking subquery; the
+    # calculated expression must stay parenthesized.
+    assert f"({CALC_EXPR}) = series_limit.is_ca_or_ny__" in sql, (
         f"Series-limit JOIN ON should compare the parenthesized expression. SQL: {sql}"
     )
     # The bare (mis-parsing) form must be absent.
@@ -4097,7 +4097,7 @@ def test_series_limit_others_keeps_null_group_out_of_others(
     }
 
 
-def test_series_limit_others_folds_null_group_when_not_in_top(
+def test_series_limit_others_keeps_top_null_group_with_limit_one(
     database: Database,
 ) -> None:
     """
@@ -4108,6 +4108,80 @@ def test_series_limit_others_folds_null_group_when_not_in_top(
         (None, 5),
         ("Others", 4),
     }
+
+
+def test_series_limit_join_keeps_plain_equality(database: Database) -> None:
+    """
+    The ranking subquery must not be joined with IS NOT DISTINCT FROM:
+    PostgreSQL cannot hash or merge join on it, so every series-limit query
+    would nested-loop over the whole table, and Redshift does not support
+    it at all. The main join stays a plain equality (hashable everywhere);
+    NULL-containing top series are matched by a second join restricted to
+    tuples that contain a NULL, using the portable ``= OR both IS NULL``
+    form.
+    """
+    table = _series_limit_null_table(database)
+    sqla_query = table.get_sqla_query(
+        groupby=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "IS NOT DISTINCT FROM" not in sql.upper(), sql
+    assert "category = series_limit.category__" in sql, sql
+    assert "AS series_limit_null ON" in sql, sql
+    assert "series_limit_null.superset_series_limit_has_null__" in sql, sql
+    assert "category IS NULL" in sql, sql
+    assert "series_limit_null.category__ IS NULL" in sql, sql
+
+
+def test_series_limit_multi_dimension_null_groups(database: Database) -> None:
+    """
+    With two series dimensions, a top series may contain a NULL in either
+    dimension. Only the exact top tuples are kept: (None, "C") shares its
+    NULL dimension with the top (None, "A") but is not itself a top series,
+    so it must still fold into "Others".
+    """
+    import sqlite3
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="series_limit_null_t",
+        columns=[
+            TableColumn(column_name="category", type="TEXT"),
+            TableColumn(column_name="subcategory", type="TEXT"),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    rows = [(None, "A")] * 5 + [("B", None)] * 3 + [(None, "C"), ("D", "E")]
+
+    for group_others, expected in (
+        (False, {(None, "A", 5), ("B", None, 3)}),
+        (True, {(None, "A", 5), ("B", None, 3), ("Others", "Others", 2)}),
+    ):
+        sqla_query = table.get_sqla_query(
+            groupby=["category", "subcategory"],
+            metrics=["count"],
+            series_columns=["category", "subcategory"],
+            series_limit=2,
+            group_others_when_limit_reached=group_others,
+            extras={},
+            is_timeseries=False,
+        )
+        sql = _compile(database, sqla_query)
+        connection = sqlite3.connect(":memory:")
+        connection.execute(
+            "CREATE TABLE series_limit_null_t (category TEXT, subcategory TEXT)"
+        )
+        connection.executemany("INSERT INTO series_limit_null_t VALUES (?, ?)", rows)
+        assert set(connection.execute(sql).fetchall()) == expected, sql
 
 
 def test_top_groups_predicate_matches_null_group(database: Database) -> None:
