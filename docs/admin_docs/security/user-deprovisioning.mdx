@@ -102,7 +102,7 @@ To run once by hand:
 celery --app=superset.tasks.celery_app:app call users.deprovision
 ```
 
-The worker log shows the result, and each deactivation also adds a `user_deprovisioning_deactivate` entry to **Settings > Action Log** with the user's id and username. To undo a mistaken deactivation, first stop the adapter from reporting the user as deprovisioned, or give them a role in `USER_DEPROVISIONING_EXCLUDED_ROLES`; otherwise the next run deactivates them again. Then re-enable the user in **Settings > List Users** and turn back on the alerts and reports the run switched off for them in **Alerts & Reports**.
+The worker log shows the result, and each deactivation also adds a `user_deprovisioning_deactivate` entry to **Settings > Action Log** with the user's id only. To undo a mistaken deactivation, first stop the adapter from reporting the user as deprovisioned, or give them a role in `USER_DEPROVISIONING_EXCLUDED_ROLES`; otherwise the next run deactivates them again. Then re-enable the user in **Settings > List Users** and turn back on the alerts and reports the run switched off for them in **Alerts & Reports**.
 
 ## Built-in Slack adapter
 

@@ -35,11 +35,11 @@ def run(pages: list[list[dict[str, Any]]], emails: list[str]) -> Any:
     client.users_list.return_value = iter([{"members": page} for page in pages])
     with (
         patch(
-            "superset.tasks.user_deprovisioning_slack.get_slack_client",
+            "superset.utils.slack.get_slack_client",
             return_value=client,
         ),
         patch(
-            "superset.tasks.user_deprovisioning_slack.get_team_id",
+            "superset.utils.slack.get_team_id",
             return_value="T123",
         ),
     ):
@@ -127,10 +127,16 @@ def test_api_error_raises() -> None:
     client.users_list.side_effect = RuntimeError("ratelimited")
     with (
         patch(
-            "superset.tasks.user_deprovisioning_slack.get_slack_client",
+            "superset.utils.slack.get_slack_client",
             return_value=client,
         ),
-        patch("superset.tasks.user_deprovisioning_slack.get_team_id"),
+        patch("superset.utils.slack.get_team_id"),
         pytest.raises(RuntimeError),
     ):
         SlackUserDeprovisioningProvider().statuses(["a@example.com"])
+
+
+def test_heavy_slack_import_is_lazy() -> None:
+    from superset.tasks import user_deprovisioning_slack as module
+
+    assert not hasattr(module, "get_slack_client")

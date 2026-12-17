@@ -222,7 +222,6 @@ def _log_deactivation(user: Any) -> None:
             log_to_statsd=False,
             include_request_data=False,
             deactivated_user_id=user.id,
-            deactivated_username=user.username,
         )
     except Exception:  # pylint: disable=broad-except
         # The user is already deactivated; a logging failure must not undo that

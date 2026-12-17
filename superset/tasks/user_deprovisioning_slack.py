@@ -26,7 +26,6 @@ from __future__ import annotations
 from collections.abc import Collection
 
 from superset.tasks.user_deprovisioning import DeprovisioningStatus
-from superset.utils.slack import get_slack_client, get_team_id
 
 
 class SlackUserDeprovisioningProvider:
@@ -37,6 +36,10 @@ class SlackUserDeprovisioningProvider:
     """
 
     def statuses(self, emails: Collection[str]) -> DeprovisioningStatus:
+        # Lazy: importing this module from superset_config.py must not load
+        # Superset models before the app exists.
+        from superset.utils.slack import get_slack_client, get_team_id
+
         # users.list plus local matching keeps Superset emails out of Slack
         # requests; users.lookupByEmail would send each one.
         active: dict[str, bool] = {}
