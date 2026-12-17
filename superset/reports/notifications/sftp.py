@@ -114,8 +114,8 @@ def _replace(sftp: SFTPClient, source: str, target: str) -> None:
             if isinstance(ex, TimeoutError) or ex.errno is not None:
                 raise
     previous = f"{source}.old"
-    sftp.rename(target, previous)
     try:
+        sftp.rename(target, previous)
         sftp.rename(source, target)
     except BaseException:
         with suppress(OSError, *CONNECTION_ERRORS):

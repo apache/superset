@@ -142,7 +142,9 @@ class _Files(paramiko.SFTPServerInterface):
             return self.server.rename_status
         if self._path(newpath).exists():
             return SFTP_FAILURE
-        return self._run(lambda: self._path(oldpath).rename(self._path(newpath)))
+        status = self._run(lambda: self._path(oldpath).rename(self._path(newpath)))
+        self.server.pause(f"rename {self.server.renames}")
+        return status
 
     def posix_rename(self, oldpath: str, newpath: str) -> int:
         if not self.server.posix_rename:
@@ -438,6 +440,18 @@ def test_send_puts_the_previous_file_back(server: SftpTestServer) -> None:
     with pytest.raises(NotificationParamException, match="refused the upload"):
         _notification(csv=b"second").send()
     assert server.files() == {f"incoming/{FILE_NAME}": b"first"}
+
+
+def test_send_survives_a_slow_replacement(
+    server: SftpTestServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server.posix_rename = False
+    _notification(csv=b"first").send()
+    monkeypatch.setitem(current_app.config, "ALERT_REPORTS_SFTP_TIMEOUT", 1)
+    server.pauses[f"rename {server.renames + 2}"] = 1.5
+    _notification(csv=b"second").send()
+    assert server.connections == 3
+    assert server.files() == {f"incoming/{FILE_NAME}": b"second"}
 
 
 def test_send_without_permission_to_delete(server: SftpTestServer) -> None:
