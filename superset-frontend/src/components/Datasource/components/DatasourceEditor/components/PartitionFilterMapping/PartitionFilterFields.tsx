@@ -555,6 +555,13 @@ const PartitionFilterFields = forwardRef<
                       .ant-select-item-group:first-child {
                         display: none;
                       }
+                      /* A group title is an option-sized row; the divider's
+                         is only the line, with the list's own gap above and
+                         below it. */
+                      .ant-select-item-group {
+                        min-height: 0;
+                        padding: ${theme.sizeUnit}px 0;
+                      }
                     `}
                   >
                     {menu}
@@ -627,6 +634,8 @@ const PartitionFilterFields = forwardRef<
 
           {notice && <NoticeLine notice={notice} />}
 
+          {/* Two blocks at the card's field gap, each a control with what
+            belongs to it (its label, its help) a size unit away. */}
           {isCustom && (
             <Flex vertical gap={theme.sizeUnit}>
               <FieldLabel
@@ -655,6 +664,10 @@ const PartitionFilterFields = forwardRef<
                   `}
                 />
               </FormItem>
+            </Flex>
+          )}
+          {isCustom && (
+            <Flex vertical gap={theme.sizeUnit}>
               <Flex align="center" gap={theme.sizeUnit}>
                 <Checkbox
                   checked={isMonotonic}
@@ -670,7 +683,12 @@ const PartitionFilterFields = forwardRef<
                 />
               </Flex>
               {!isMonotonic && isTemporalSource && (
-                <Typography.Text type="secondary">
+                <Typography.Text
+                  type="secondary"
+                  css={css`
+                    font-size: ${theme.fontSizeSM}px;
+                  `}
+                >
                   {t(
                     'Only exact-match filters are sped up. Tick "Keeps date order" to include date ranges.',
                   )}

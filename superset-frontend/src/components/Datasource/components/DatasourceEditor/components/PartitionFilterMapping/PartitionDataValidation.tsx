@@ -20,7 +20,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
 import { t, tn } from '@apache-superset/core/translation';
-import { useTheme } from '@apache-superset/core/theme';
+import { css, useTheme } from '@apache-superset/core/theme';
 import {
   Button,
   Flex,
@@ -174,16 +174,23 @@ export default function PartitionDataValidation(props: Props) {
   const visible = resultIdentity === identity ? result : undefined;
   if (!open) {
     return (
-      <div>
+      // A row of its own, as tall as the link: an inline box would add its
+      // line's slack around it.
+      <Flex>
         <Button
           buttonStyle="link"
           buttonSize="small"
           onClick={() => setOpen(true)}
           data-test="partition-check-against-data"
+          // Flush with the card's content edge, as the card's other links.
+          css={css`
+            padding: 0;
+            height: auto;
+          `}
         >
           {t('Check against data')}
         </Button>
-      </div>
+      </Flex>
     );
   }
   return (
