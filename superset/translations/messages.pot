@@ -1166,6 +1166,9 @@ msgstr ""
 msgid "A metric to use for color"
 msgstr ""
 
+msgid "A missing folder is created on the server"
+msgstr ""
+
 msgid "A multiplier applied to the point radius. Use this to uniformly scale all points."
 msgstr ""
 
@@ -1230,6 +1233,9 @@ msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr ""
 
 msgid "A referenced database, schema, or table is unavailable. Check that it exists in the destination connection and that the database account can access it, then retry."
+msgstr ""
+
+msgid "A report can only use one SFTP server"
 msgstr ""
 
 #, python-format
@@ -2037,6 +2043,9 @@ msgid "Ambiguous region %s; choose the matching country/region format or explici
 msgstr ""
 
 msgid "An Error Occurred"
+msgstr ""
+
+msgid "An SFTP server is required"
 msgstr ""
 
 #, python-format
@@ -7987,6 +7996,9 @@ msgstr ""
 msgid "Flow"
 msgstr ""
 
+msgid "Folder"
+msgstr ""
+
 msgid "Folder with content must have a name"
 msgstr ""
 
@@ -8009,6 +8021,9 @@ msgid "For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost
 msgstr ""
 
 msgid "For Trino, describe full schemas of nested ROW types, expanding them with dotted paths"
+msgstr ""
+
+msgid "For example, daily/sales"
 msgstr ""
 
 msgid "For further instructions, consult the"
@@ -8849,6 +8864,9 @@ msgid "Invalid JSON metadata"
 msgstr ""
 
 msgid "Invalid JSON metadata. Please resolve syntax errors in Advanced settings to use the GUI."
+msgstr ""
+
+msgid "Invalid SFTP server configuration"
 msgstr ""
 
 #, python-format
@@ -13276,6 +13294,24 @@ msgstr ""
 msgid "SEP"
 msgstr ""
 
+msgid "SFTP delivery is not configured. Contact your administrator."
+msgstr ""
+
+msgid "SFTP delivery is only available for reports"
+msgstr ""
+
+msgid "SFTP delivery of a dashboard requires the PNG or PDF format"
+msgstr ""
+
+msgid "SFTP delivery requires a report in PNG, PDF, CSV or Excel format. Dashboards only support PNG and PDF."
+msgstr ""
+
+msgid "SFTP delivery requires the PNG, PDF, CSV or Excel format"
+msgstr ""
+
+msgid "SFTP server"
+msgstr ""
+
 msgid "SQL"
 msgstr ""
 
@@ -13891,6 +13927,9 @@ msgid "Select all data"
 msgstr ""
 
 msgid "Select all items"
+msgstr ""
+
+msgid "Select an SFTP server"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -15707,6 +15746,15 @@ msgstr ""
 msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
 msgstr ""
 
+msgid "The SFTP folder can't contain .."
+msgstr ""
+
+msgid "The SFTP folder can't contain backslashes or control characters"
+msgstr ""
+
+msgid "The SFTP server is not configured"
+msgstr ""
+
 msgid "The SQL query mutator removed all executable statements from this query."
 msgstr ""
 
@@ -17083,6 +17131,9 @@ msgstr ""
 msgid "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter specific parameters."
 msgstr ""
 
+msgid "This SFTP server is no longer configured. Choose another server or contact your administrator."
+msgstr ""
+
 #, python-format
 msgid "This action will permanently delete %s."
 msgstr ""
@@ -18221,6 +18272,9 @@ msgstr ""
 
 #, python-format
 msgid "Unable to interpret the time offset: %(offset)s. Use a relative time such as \"1 month ago\"."
+msgstr ""
+
+msgid "Unable to load SFTP servers. Try reopening this dialog."
 msgstr ""
 
 msgid "Unable to load Teams destinations. Try reopening this dialog."
