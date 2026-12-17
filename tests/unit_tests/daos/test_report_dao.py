@@ -16,16 +16,22 @@
 # under the License.
 from __future__ import annotations
 
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
 from sqlalchemy.orm.session import Session
 
-from superset.daos.report import ReportScheduleDAO
+from superset.daos.report import (
+    REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    ReportScheduleDAO,
+)
 from superset.reports.models import (
     ReportCreationMethod,
+    ReportExecutionLog,
     ReportSchedule,
     ReportScheduleType,
+    ReportState,
 )
 from superset.utils import json
 
@@ -182,3 +188,151 @@ def test_validate_unique_creation_method_conflicts_on_same_creation_method(
         )
         is False
     )
+
+
+def _create_execution_log(
+    session: Session,
+    schedule: ReportSchedule,
+    state: ReportState,
+    end_dttm: datetime,
+    error_message: str | None = None,
+) -> ReportExecutionLog:
+    log = ReportExecutionLog(
+        report_schedule=schedule,
+        state=state,
+        error_message=error_message,
+        scheduled_dttm=end_dttm,
+        start_dttm=end_dttm,
+        end_dttm=end_dttm,
+    )
+    session.add(log)
+    session.flush()
+    return log
+
+
+def test_find_last_error_notification_ignores_prior_non_error_logs(
+    session: Session,
+) -> None:
+    """Historical NOOP/SUCCESS logs before an error cycle must not disable
+    the error notification grace period."""
+    schedule = _create_report(session, "alert-with-history")
+    _create_execution_log(
+        session, schedule, ReportState.SUCCESS, datetime(2026, 1, 1, 9, 50, 0)
+    )
+    _create_execution_log(
+        session, schedule, ReportState.NOOP, datetime(2026, 1, 1, 9, 59, 0)
+    )
+    _create_execution_log(
+        session,
+        schedule,
+        ReportState.ERROR,
+        datetime(2026, 1, 1, 10, 0, 0),
+        error_message="Database error",
+    )
+    marker = _create_execution_log(
+        session,
+        schedule,
+        ReportState.ERROR,
+        datetime(2026, 1, 1, 10, 0, 1),
+        error_message=REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    )
+    _create_execution_log(
+        session, schedule, ReportState.WORKING, datetime(2026, 1, 1, 10, 1, 0)
+    )
+    _create_execution_log(
+        session,
+        schedule,
+        ReportState.ERROR,
+        datetime(2026, 1, 1, 10, 1, 0),
+        error_message="Database error",
+    )
+
+    found = ReportScheduleDAO.find_last_error_notification(schedule)
+    assert found is not None
+    assert found.id == marker.id
+
+
+def test_find_last_error_notification_resets_after_recovery_and_tracks_next_cycle(
+    session: Session,
+) -> None:
+    """A non-error execution after the last error notification resets the
+    grace period; a subsequent error notification starts a new cycle."""
+    schedule = _create_report(session, "alert-recovery")
+    _create_execution_log(
+        session,
+        schedule,
+        ReportState.ERROR,
+        datetime(2026, 1, 1, 10, 0, 1),
+        error_message=REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    )
+    _create_execution_log(
+        session, schedule, ReportState.NOOP, datetime(2026, 1, 1, 10, 1, 0)
+    )
+
+    assert ReportScheduleDAO.find_last_error_notification(schedule) is None
+
+    second_marker = _create_execution_log(
+        session,
+        schedule,
+        ReportState.ERROR,
+        datetime(2026, 1, 1, 10, 2, 1),
+        error_message=REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    )
+    found = ReportScheduleDAO.find_last_error_notification(schedule)
+    assert found is not None
+    assert found.id == second_marker.id
+
+
+def test_find_last_error_notification_same_second_tiebreaker(
+    session: Session,
+) -> None:
+    """When logs share the same 1-second timestamp, insertion id breaks ties."""
+    same_sec = datetime(2026, 1, 1, 10, 0, 0)
+
+    prior_noop_schedule = _create_report(session, "same-sec-prior-noop")
+    _create_execution_log(session, prior_noop_schedule, ReportState.NOOP, same_sec)
+    marker = _create_execution_log(
+        session,
+        prior_noop_schedule,
+        ReportState.ERROR,
+        same_sec,
+        error_message=REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    )
+    found = ReportScheduleDAO.find_last_error_notification(prior_noop_schedule)
+    assert found is not None
+    assert found.id == marker.id
+
+    recovered_schedule = _create_report(session, "same-sec-recovered")
+    _create_execution_log(
+        session,
+        recovered_schedule,
+        ReportState.ERROR,
+        same_sec,
+        error_message=REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    )
+    _create_execution_log(session, recovered_schedule, ReportState.NOOP, same_sec)
+    assert ReportScheduleDAO.find_last_error_notification(recovered_schedule) is None
+
+
+def test_find_last_error_notification_isolates_schedules_and_handles_missing_marker(
+    session: Session,
+) -> None:
+    schedule = _create_report(session, "target-schedule")
+    other = _create_report(session, "other-schedule")
+
+    assert ReportScheduleDAO.find_last_error_notification(schedule) is None
+
+    marker = _create_execution_log(
+        session,
+        schedule,
+        ReportState.ERROR,
+        datetime(2026, 1, 1, 10, 0, 1),
+        error_message=REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    )
+    _create_execution_log(
+        session, other, ReportState.SUCCESS, datetime(2026, 1, 1, 10, 5, 0)
+    )
+
+    found = ReportScheduleDAO.find_last_error_notification(schedule)
+    assert found is not None
+    assert found.id == marker.id
