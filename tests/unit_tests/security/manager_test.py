@@ -20,7 +20,7 @@
 import json  # noqa: TID251
 import logging
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any, cast, Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -2298,7 +2298,7 @@ def test_query_context_modified_pivot_columns_without_stored_query(
     mocker: MockerFixture,
     groupby_rows: list[str],
     groupby_columns: list[str],
-    requested_columns: list[str],
+    requested_columns: list[AdhocColumn | str],
 ) -> None:
     """
     A pivot table stores its dimensions under ``groupbyRows`` and
@@ -2335,7 +2335,7 @@ def test_query_context_modified_pivot_columns_without_stored_query(
         QueryObject(
             columns=requested_columns,
             metrics=[metric],
-            orderby=[[metric, False]],
+            orderby=[(metric, False)],
         )
     ]
     query_context.result_type = None
@@ -2395,7 +2395,10 @@ def test_query_context_modified_pivot_base_axis_column_reference(
     }
     query_context.form_data = {"slice_id": 42, "metrics": [metric]}
     query_context.queries = [
-        QueryObject(columns=["region", year_axis], metrics=[metric])
+        QueryObject(
+            columns=["region", cast(AdhocColumn, year_axis)],
+            metrics=[metric],
+        )
     ]
     query_context.result_type = None
     assert not query_context_modified(query_context)
