@@ -65,6 +65,18 @@ const metricLabels = (binding: unknown): string[] => {
     .filter((label): label is string => typeof label === 'string');
 };
 
+/** Only ad-hoc metric aliases are explicitly authored display labels. */
+const adhocMetricLabels = (binding: unknown): ReadonlySet<string> => {
+  const metrics = (binding as { metrics?: unknown[] } | undefined)?.metrics;
+  return new Set(
+    metricLabels({
+      metrics: Array.isArray(metrics)
+        ? metrics.filter(metric => typeof metric !== 'string')
+        : [],
+    }),
+  );
+};
+
 /**
  * The metric as a compact number, with the full figure in a tooltip. Asking
  * for decimal places shows the full figure instead.
@@ -163,6 +175,44 @@ export function columnNumberFormatter(
   return getNumberFormatter(integers ? ',d' : ',.2f');
 }
 
+const HEADER_ABBREVIATIONS: Record<string, string> = {
+  id: 'ID',
+  uuid: 'UUID',
+  url: 'URL',
+  api: 'API',
+  ip: 'IP',
+  usd: 'USD',
+  sku: 'SKU',
+  kpi: 'KPI',
+  utm: 'UTM',
+};
+
+/** Humanize lowercase words and snake_case, not expressions or localized text. */
+const humanizeHeader = (field: string): string => {
+  if (!/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(field)) return field;
+  return field
+    .split('_')
+    .map((word, index) =>
+      Object.hasOwn(HEADER_ABBREVIATIONS, word)
+        ? HEADER_ABBREVIATIONS[word]
+        : index === 0
+          ? word[0].toUpperCase() + word.slice(1)
+          : word,
+    )
+    .join(' ');
+};
+
+/** Explicit header → genuine verbose name → authored alias or humanized identifier. */
+export const columnTitle = (
+  field: string,
+  headerName: string | undefined,
+  authored: ReadonlySet<string>,
+  verboseName?: string,
+): string =>
+  headerName ||
+  verboseName ||
+  (authored.has(field) ? field : humanizeHeader(field));
+
 /** The query's rows as a table; `columnDefs` picks and names the columns. */
 export function TableRenderer(widget: Props) {
   const { props, refreshKey } = widget;
@@ -176,13 +226,14 @@ export function TableRenderer(widget: Props) {
       ? defs.filter(def => def.field)
       : Object.keys(rows[0] ?? {}).map(field => ({ field }) as ColumnDef);
     const metrics = metricLabels(binding);
+    const authoredLabels = adhocMetricLabels(binding);
     return fields.map(def => {
       const field = def.field as string;
       const format = columnNumberFormatter(field, rows, metrics);
       return {
         key: field,
         dataIndex: field,
-        title: def.headerName || field,
+        title: columnTitle(field, def.headerName, authoredLabels),
         render: (value: unknown) =>
           typeof value === 'number' ? format(value) : String(value ?? ''),
       };
