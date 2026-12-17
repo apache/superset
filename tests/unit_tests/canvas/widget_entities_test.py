@@ -1053,6 +1053,15 @@ def test_legacy_formats_survive_rename_unrelated_edits_and_draft_publish(
         props: dict[str, Any] = (
             {
                 "dataBinding": {"datasetId": 1, "metrics": []},
+                "echartsOptions": {
+                    "series": [
+                        {
+                            "label": {
+                                "formatter": {"$template": "{{formatDate value 'DD'}}"}
+                            }
+                        }
+                    ]
+                },
                 "chrome": {"tooltipTemplate": '{{formatDate value "MMM YYYY"}}'},
             }
             if widget_type == "echarts"
