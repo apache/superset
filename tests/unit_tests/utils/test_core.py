@@ -27,7 +27,7 @@ from flask import current_app, g, session
 from pandas.api.types import is_datetime64_dtype
 from pytest_mock import MockerFixture
 
-from superset.exceptions import SupersetException
+from superset.exceptions import QueryObjectValidationError, SupersetException
 from superset.models.sql_lab import Query
 from superset.utils import json
 from superset.utils.core import (
@@ -37,6 +37,7 @@ from superset.utils.core import (
     check_is_safe_zip,
     DateColumn,
     extract_dataframe_dtypes,
+    extract_display_labels,
     FilterOperator,
     generic_find_constraint_name,
     generic_find_fk_constraint_name,
@@ -451,6 +452,196 @@ def test_normalize_dttm_col_with_time_shift() -> None:
     assert df["date_col"][2].strftime("%Y-%m-%d") == "2022-01-02"
 
 
+def test_normalize_dttm_col_with_month_time_shift() -> None:
+    """Month shifts are calendar operations, applied per row with clamping.
+
+    Measuring "1 month" once against the current date and applying the
+    resulting fixed timedelta lands rows on wrong dates (2024-01-31 became
+    2024-03-02 when the query ran in December).
+    """
+    df = pd.DataFrame(
+        {"date_col": ["2024-01-31", "2024-02-01", "2024-02-29", "2024-03-31"]}
+    )
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col", timestamp_format="%Y-%m-%d", time_shift="1 month"
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d") for ts in df["date_col"]] == [
+        "2024-02-29",
+        "2024-03-01",
+        "2024-03-29",
+        "2024-04-30",
+    ]
+
+
+def test_normalize_dttm_col_with_year_time_shift() -> None:
+    """Year shifts clamp leap days instead of drifting by a fixed day count."""
+    df = pd.DataFrame({"date_col": ["2024-02-29", "2024-03-01"]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d",
+            time_shift="1 year ago",
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d") for ts in df["date_col"]] == [
+        "2023-02-28",
+        "2023-03-01",
+    ]
+
+
+def test_normalize_dttm_col_with_unparseable_time_shift() -> None:
+    """An unparseable shift must fail loudly instead of silently not shifting."""
+    df = pd.DataFrame({"date_col": ["2024-01-01"]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d",
+            time_shift="not a shift",
+        ),
+    )
+
+    with pytest.raises(QueryObjectValidationError):
+        normalize_dttm_col(df, dttm_cols)
+
+
+def test_normalize_dttm_col_with_anchor_time_shift() -> None:
+    """Anchor phrases shift every row by one shared delta.
+
+    "yesterday" resolves to a single timestamp (09:00 by default), so
+    applying it per row collapses every row to 09:00 on the previous
+    day. A shared delta preserves each row's time of day.
+    """
+    df = pd.DataFrame({"date_col": ["2024-01-15 08:00:00", "2024-01-15 20:00:00"]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d %H:%M:%S",
+            time_shift="yesterday",
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][1] - df["date_col"][0] == pd.Timedelta(hours=12)
+
+
+def test_normalize_dttm_col_with_day_time_shift_across_dst() -> None:
+    """Day shifts preserve the local clock time across DST boundaries.
+
+    A "1 day" shift is a calendar operation, matching the offset
+    alignment paths, so tz-aware values keep their wall-clock time and
+    span 23 elapsed hours at spring-forward and 25 at fall-back instead
+    of a fixed 24.
+    """
+    df = pd.DataFrame(
+        {
+            "date_col": pd.to_datetime(
+                ["2024-03-09 12:00:00", "2024-11-02 12:00:00"]
+            ).tz_localize("America/New_York")
+        }
+    )
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format=None, time_shift="1 day"),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d %H:%M %z") for ts in df["date_col"]] == [
+        "2024-03-10 12:00 -0400",
+        "2024-11-03 12:00 -0500",
+    ]
+
+
+def test_normalize_dttm_col_with_day_time_shift_into_dst_gap() -> None:
+    """Shifts landing in the DST gap or repeated hour do not fail.
+
+    A "1 day" shift from 2024-03-09 02:30 lands on a wall-clock time
+    that does not exist in America/New_York, and one from
+    2024-11-02 01:30 lands in the repeated fall-back hour; plain
+    ``DateOffset`` arithmetic raises for both, failing the whole
+    query. The gap value moves forward to the first valid time and
+    the repeated-hour value takes the standard-time occurrence,
+    matching the 25-hour fall-back day; other rows are unchanged.
+    """
+    df = pd.DataFrame(
+        {
+            "date_col": pd.to_datetime(
+                ["2024-03-09 02:30:00", "2024-11-02 01:30:00", "2024-03-09 12:00:00"]
+            ).tz_localize("America/New_York")
+        }
+    )
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format=None, time_shift="1 day"),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d %H:%M %z") for ts in df["date_col"]] == [
+        "2024-03-10 03:00 -0400",
+        "2024-11-03 01:30 -0500",
+        "2024-03-10 12:00 -0400",
+    ]
+
+    # a month shift can land in the gap too
+    df = pd.DataFrame(
+        {
+            "date_col": pd.to_datetime(["2024-02-10 02:30:00"]).tz_localize(
+                "America/New_York"
+            )
+        }
+    )
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format=None, time_shift="1 month"),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][0].strftime("%Y-%m-%d %H:%M %z") == "2024-03-10 03:00 -0400"
+
+
+def test_normalize_dttm_col_with_constant_phrase_time_shift() -> None:
+    """Constant phrases outside the ago/later form shift per row.
+
+    "1 month from now" misses the ``DateOffset`` path but shifts every
+    source time by the same calendar amount, so it is applied per value
+    with month-end clamping; nulls stay null.
+    """
+    df = pd.DataFrame({"date_col": ["2024-01-31", "2024-03-31", None]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d",
+            time_shift="1 month from now",
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][0].strftime("%Y-%m-%d") == "2024-02-29"
+    assert df["date_col"][1].strftime("%Y-%m-%d") == "2024-04-30"
+    assert pd.isna(df["date_col"][2])
+
+
+def test_normalize_dttm_col_with_empty_time_shift() -> None:
+    """An empty time_shift is a no-op, as in get_since_until."""
+    df = pd.DataFrame({"date_col": ["2024-01-15"]})
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format="%Y-%m-%d", time_shift=""),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][0].strftime("%Y-%m-%d") == "2024-01-15"
+
+
 def test_normalize_dttm_col_with_offset_and_time_shift() -> None:
     """Test with both offset and time shift."""
     df = pd.DataFrame({"date_col": ["2020-01-01", "2021-01-01", "2022-01-01"]})
@@ -849,7 +1040,7 @@ def test_generic_find_fk_constraint_none_exist():
 
 
 def test_generic_find_uq_constraint_accepts_list():
-    """Regression pin for the ``list == set`` foot-gun (sc-112173).
+    """Regression pin for the ``list == set`` foot-gun.
 
     Migration ``df3d7e2eb9a4`` passed a list and silently never matched,
     because the helper compared it with ``==`` against a set. The helper
@@ -2295,3 +2486,76 @@ def test_extract_dataframe_dtypes_with_duplicate_columns() -> None:
     df = pd.DataFrame([[1, 2, 3]], columns=["a", "b", "a"])
     result = extract_dataframe_dtypes(df)
     assert len(result) == 3
+
+
+def _display_labels_datasource(
+    columns: list[Any], metrics: list[Any] | None = None
+) -> MagicMock:
+    datasource = MagicMock()
+    datasource.columns = columns
+    datasource.metrics = metrics or []
+    return datasource
+
+
+def test_extract_display_labels_accepts_dict_column_metadata() -> None:
+    """Dict-shaped column metadata resolves to its verbose name without raising."""
+    datasource = _display_labels_datasource(
+        [
+            {"column_name": "revenue", "verbose_name": "Revenue"},
+            {"column_name": "region", "is_dttm": False},
+            {"is_dttm": False},
+        ]
+    )
+    assert extract_display_labels(
+        {"revenue": ["revenue"], "region": ["region"]},
+        ["revenue", "region"],
+        datasource,
+    ) == ["Revenue", "region"]
+
+
+def test_extract_display_labels_uses_orm_column_verbose_name() -> None:
+    """ORM-style columns resolve to verbose_name, falling back to column_name."""
+    datasource = _display_labels_datasource(
+        [
+            MagicMock(column_name="revenue", verbose_name="Revenue"),
+            MagicMock(column_name="region", verbose_name=None),
+        ]
+    )
+    assert extract_display_labels({}, ["revenue", "region", "other"], datasource) == [
+        "Revenue",
+        "region",
+        "other",
+    ]
+
+
+def test_extract_display_labels_does_not_leak_alias_onto_raw_column() -> None:
+    """An adhoc alias of a column does not relabel the raw column itself."""
+    datasource = _display_labels_datasource(
+        [MagicMock(column_name="revenue", verbose_name="Revenue")]
+    )
+    label_map = {"revenue": ["revenue"], "Revenue copy": ["revenue"]}
+    assert extract_display_labels(
+        label_map, ["revenue", "Revenue copy"], datasource
+    ) == ["Revenue", "Revenue copy"]
+
+
+def test_extract_display_labels_handles_missing_label_map() -> None:
+    """A payload without a label map still yields one label per column."""
+    assert extract_display_labels({}, ["a", "b"]) == ["a", "b"]
+    assert extract_display_labels({}, []) == []
+
+
+def test_extract_display_labels_uses_saved_metric_verbose_name() -> None:
+    """Saved metrics resolve to their verbose name, as dicts or objects."""
+    datasource = _display_labels_datasource(
+        [],
+        [
+            {"metric_name": "sum__num", "verbose_name": "Yearly Total"},
+            MagicMock(metric_name="count", verbose_name="Row Count"),
+        ],
+    )
+    assert extract_display_labels(
+        {"sum__num": ["sum__num"], "count": ["count"]},
+        ["sum__num", "count"],
+        datasource,
+    ) == ["Yearly Total", "Row Count"]

@@ -881,7 +881,7 @@ def test_update_dataset_validation_errors(
 def test_update_dataset_soft_deleted_twin_gets_guidance(
     mocker: MockerFixture,
 ) -> None:
-    """sc-107581: the update path mirrors create's hidden-twin 422.
+    """The update path mirrors create's hidden-twin 422.
 
     When the uniqueness blocker is a SOFT-DELETED dataset (invisible in the
     caller's list), the targeted error names the twin's uuid and the restore

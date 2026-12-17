@@ -1061,19 +1061,16 @@ class TestFavoriteChartCommand(SupersetTestCase):
         with self.client.application.test_request_context():
             example_chart = db.session.query(Slice).all()[0]
 
-            # Assert that the chart exists
             assert example_chart is not None
 
             with override_user(security_manager.find_user("admin")):
                 AddFavoriteChartCommand(example_chart.id).run()
 
-                # Assert that the dashboard was faved
                 ids = ChartDAO.favorited_ids([example_chart])
                 assert example_chart.id in ids
 
                 DelFavoriteChartCommand(example_chart.id).run()
 
-                # Assert that the chart was unfaved
                 ids = ChartDAO.favorited_ids([example_chart])
                 assert example_chart.id not in ids
 
@@ -1098,7 +1095,6 @@ class TestFavoriteChartCommand(SupersetTestCase):
             example_chart = db.session.query(Slice).all()[0]
             mock_find_by_id.return_value = example_chart
 
-            # Assert that the chart exists
             assert example_chart is not None
 
             # Grant gamma read access to the datasource so the access check passes.
