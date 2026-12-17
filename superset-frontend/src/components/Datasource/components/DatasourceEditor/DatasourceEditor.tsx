@@ -96,6 +96,7 @@ import {
 } from '../../utils';
 import DatasetUsageTab, { type UsageChart } from './components/DatasetUsageTab';
 import {
+  focusRing,
   PartitionFilterFields,
   PartitionRowNote,
 } from './components/PartitionFilterMapping';
@@ -550,7 +551,8 @@ const SideBySide = styled.div<{ rowGap?: number }>`
 
 const DefaultColumnSettingsContainer = styled.div`
   ${({ theme }) => css`
-    margin-bottom: ${theme.sizeUnit * 4}px;
+    /* The editor's gap between sections, above Column Settings. */
+    margin-bottom: ${theme.sizeUnit * 6}px;
   `}
 `;
 
@@ -571,10 +573,13 @@ const DefaultTimeFilterField = styled(Flex)`
   `}
 `;
 
-/** A table's search, on its toolbar row; it gives way on a narrow modal. */
+/**
+ * A table's search, on its toolbar row; it gives way on a narrow modal. Wide
+ * enough for the longest placeholder, "Search calculated columns by name".
+ */
 const CollectionSearch = styled(Input.Search)`
   ${({ theme }) => css`
-    width: ${theme.sizeUnit * 75}px;
+    width: ${theme.sizeUnit * 80}px;
     max-width: 100%;
   `}
 `;
@@ -719,6 +724,7 @@ function ColumnCollectionTable({
         type="primary"
         icon={icon}
         tabIndex={0}
+        css={focusRing}
         onClick={onEditPartitionFilter}
         onKeyDown={event => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -3394,7 +3400,6 @@ function DatasourceEditor({
                     allowClear
                   />
                   <Button
-                    buttonSize="small"
                     buttonStyle="tertiary"
                     onClick={syncMetadata}
                     className="sync-from-source"

@@ -27,8 +27,9 @@ import {
   Icons,
   Input,
   Tooltip,
-  Typography,
 } from '@superset-ui/core/components';
+import FieldLabelWithTooltip from '../FieldLabelWithTooltip';
+import StatusText from './StatusText';
 import type {
   PartitionDataValidationResult,
   PartitionMappingPreview,
@@ -195,6 +196,10 @@ export default function PartitionDataValidation(props: Props) {
   }
   return (
     <Flex vertical gap={theme.sizeUnit}>
+      {/* Labelled like every other field in the editor. */}
+      <FieldLabelWithTooltip>
+        {t('Existing partition keys')}
+      </FieldLabelWithTooltip>
       <Flex gap={theme.sizeUnit * 2} align="center">
         <Input
           aria-label={t('Existing partition keys')}
@@ -205,8 +210,10 @@ export default function PartitionDataValidation(props: Props) {
         />
         <Tooltip title={disabledReason}>
           <span>
+            {/* Control height, beside the input; secondary, as an optional
+              check next to the modal's Save. */}
             <Button
-              buttonSize="small"
+              buttonStyle="secondary"
               onClick={validate}
               loading={loading}
               disabled={Boolean(disabledReason)}
@@ -217,26 +224,29 @@ export default function PartitionDataValidation(props: Props) {
         </Tooltip>
       </Flex>
       {disabledReason && keys.trim() && (
-        <Typography.Text
-          type="secondary"
-          data-test="partition-validation-disabled"
-        >
+        <StatusText data-test="partition-validation-disabled">
           {disabledReason}
-        </Typography.Text>
+        </StatusText>
       )}
+      {/* The icon carries the verdict's colour: no success or warning text
+        colour reads at 4.5:1 on a light background, as for "Works on". */}
       {visible && (
-        <Typography.Text
-          aria-live="polite"
-          type={visible.status === 'matched' ? 'success' : 'warning'}
-          data-test="partition-validation-result"
-        >
+        <StatusText aria-live="polite" data-test="partition-validation-result">
           {visible.status === 'matched' ? (
-            <Icons.CheckOutlined iconSize="s" />
+            <Icons.CheckOutlined
+              iconSize="s"
+              iconColor={theme.colorSuccessTextActive}
+              aria-hidden
+            />
           ) : (
-            <Icons.WarningOutlined iconSize="s" />
+            <Icons.WarningOutlined
+              iconSize="s"
+              iconColor={theme.colorWarningTextActive}
+              aria-hidden
+            />
           )}{' '}
           {resultLine(visible)}
-        </Typography.Text>
+        </StatusText>
       )}
     </Flex>
   );

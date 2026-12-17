@@ -562,7 +562,6 @@ export default function CRUDCollection({
           {toolbar}
           {allowAddItem && (
             <Button
-              buttonSize="small"
               buttonStyle="secondary"
               onClick={onAddItem}
               icon={

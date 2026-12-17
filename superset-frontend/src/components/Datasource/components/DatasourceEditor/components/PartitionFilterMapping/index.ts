@@ -18,5 +18,6 @@
  */
 export { default as PartitionFilterFields } from './PartitionFilterFields';
 export { default as PartitionRowNote } from './PartitionRowNote';
+export { focusRing } from './StatusText';
 export * from './utils';
 export * from './types';

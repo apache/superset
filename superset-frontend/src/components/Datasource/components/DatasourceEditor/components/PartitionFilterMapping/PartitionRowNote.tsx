@@ -18,7 +18,8 @@
  */
 import { t } from '@apache-superset/core/translation';
 import { css, useTheme } from '@apache-superset/core/theme';
-import { Button, Flex, Icons, Typography } from '@superset-ui/core/components';
+import { Button, Flex, Icons } from '@superset-ui/core/components';
+import StatusText from './StatusText';
 import { partitionRowState } from './utils';
 import type { PartitionMappingDatasource } from './types';
 
@@ -52,23 +53,25 @@ export default function PartitionRowNote({
       gap={theme.sizeUnit * 2}
       data-test="partition-row-note"
       css={css`
-        background-color: ${theme.colorFillQuaternary};
+        /* As the card's example panel: visible on the expand's own
+           background in both themes. */
+        background-color: ${theme.colorFillTertiary};
         border-radius: ${theme.borderRadius}px;
         padding: ${theme.sizeUnit * 2}px ${theme.sizeUnit * 3}px;
         margin-bottom: ${theme.sizeUnit * 3}px;
       `}
     >
-      <Typography.Text type="secondary">
+      {/* The size of its link, as the card's status lines. */}
+      <StatusText>
         <Icons.FilterOutlined iconSize="s" aria-hidden />{' '}
         {state === 'mapped'
           ? t('Filters on this column also filter %(partition)s.', {
               partition: datasource.partition_column,
             })
           : t('This is the partition column of the partition filter.')}
-      </Typography.Text>
+      </StatusText>
       <Button
         buttonStyle="link"
-        buttonSize="small"
         onClick={onEdit}
         css={css`
           padding: 0;

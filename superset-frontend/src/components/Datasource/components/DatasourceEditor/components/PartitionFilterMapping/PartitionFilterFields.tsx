@@ -42,6 +42,7 @@ import {
 import FieldLabelWithTooltip from '../FieldLabelWithTooltip';
 import { parseExtra } from '../../datasetCertification';
 import PartitionDataValidation from './PartitionDataValidation';
+import StatusText, { focusRing } from './StatusText';
 import { useDebouncedCommit } from './useDebouncedCommit';
 import { usePartitionMappingPreview } from './usePartitionMappingPreview';
 import {
@@ -109,10 +110,27 @@ interface PartitionFilterNotice {
 }
 
 /**
+ * A predicate in the example. One longer than the line wraps inside its own
+ * box, rather than the box splitting across lines.
+ */
+const predicate = css`
+  min-width: 0;
+  & > code {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+`;
+
+/** A link inside a line of text: no button padding or height of its own. */
+const inlineLink = css`
+  padding: 0;
+  height: auto;
+`;
+
+/**
  * The notice inside the card, where the change happened: a floating message
- * would cover the dataset modal it is about. Secondary text at the card's
- * 12px label size, with a link, so it reads as part of the card in either
- * theme.
+ * would cover the dataset modal it is about. A status line with a link, so it
+ * reads as part of the card in either theme.
  */
 function NoticeLine({ notice }: { notice: PartitionFilterNotice }) {
   const theme = useTheme();
@@ -126,22 +144,8 @@ function NoticeLine({ notice }: { notice: PartitionFilterNotice }) {
       gap={theme.sizeUnit * 2}
       data-test="partition-filter-notice"
     >
-      <Typography.Text
-        type="secondary"
-        css={css`
-          font-size: ${theme.fontSizeSM}px;
-        `}
-      >
-        {notice.message}
-      </Typography.Text>
-      <Button
-        buttonStyle="link"
-        onClick={notice.onAction}
-        css={css`
-          padding: 0;
-          height: auto;
-        `}
-      >
+      <StatusText>{notice.message}</StatusText>
+      <Button buttonStyle="link" onClick={notice.onAction} css={inlineLink}>
         {notice.action}
       </Button>
     </Flex>
@@ -246,7 +250,12 @@ const PartitionFilterFields = forwardRef<
   // Picking "Custom expression…" keeps the preset's SQL to edit, which would
   // otherwise be recognised as that preset again straight away.
   const [customPicked, setCustomPicked] = useState(false);
-  const isCustom = customPicked || !matchedPreset;
+  // Waiting for its first partition column, the filter has no conversion
+  // yet -- one is guessed when the column is picked -- so Convert waits too,
+  // rather than opening an empty custom expression already in error.
+  const awaitingConversion =
+    !partitionColumn && !storedTransform && !customPicked;
+  const isCustom = customPicked || (!matchedPreset && !awaitingConversion);
   useEffect(() => {
     if (!partitionColumn) {
       setCustomPicked(false);
@@ -429,6 +438,12 @@ const PartitionFilterFields = forwardRef<
           .ant-form-item {
             margin-bottom: 0;
           }
+          /* A hint under a field ("Pick the partition column."): antd's
+             colorTextDescription is under 4.5:1 on a light background. An
+             error keeps its own colour. */
+          .ant-form-item-explain {
+            color: ${theme.colorTextSecondary};
+          }
         `}
       >
         <Flex vertical gap={theme.sizeUnit * 3}>
@@ -475,11 +490,11 @@ const PartitionFilterFields = forwardRef<
             />
             <span />
 
+            {/* Asking for a column is a hint, not a warning: it is where every
+              new filter without a column to follow starts. */}
             <FormItem
               validateStatus={
-                !mappedColumn || issueFor('partition_mapped_column')
-                  ? 'warning'
-                  : undefined
+                issueFor('partition_mapped_column') ? 'error' : undefined
               }
               help={
                 issueFor('partition_mapped_column') ??
@@ -497,7 +512,11 @@ const PartitionFilterFields = forwardRef<
                   following && value === datasource.main_dttm_col ? (
                     <>
                       {label}{' '}
-                      <Typography.Text type="secondary">
+                      <Typography.Text
+                        css={css`
+                          color: ${theme.colorTextSecondary};
+                        `}
+                      >
                         {t('(default)')}
                       </Typography.Text>
                     </>
@@ -578,11 +597,7 @@ const PartitionFilterFields = forwardRef<
             {arrow}
             <FormItem
               validateStatus={
-                issueFor('partition_column')
-                  ? 'error'
-                  : !partitionColumn
-                    ? 'warning'
-                    : undefined
+                issueFor('partition_column') ? 'error' : undefined
               }
               help={
                 issueFor('partition_column') ??
@@ -622,11 +637,13 @@ const PartitionFilterFields = forwardRef<
                   justify-content: center;
                   height: ${theme.controlHeight}px;
                   padding: 0 ${theme.sizeUnit}px;
+                  border-radius: ${theme.borderRadius}px;
                   color: ${theme.colorTextTertiary};
                   &:hover,
                   &:focus-visible {
                     color: ${theme.colorError};
                   }
+                  ${focusRing(theme)}
                 `}
               />
             </Tooltip>
@@ -673,6 +690,13 @@ const PartitionFilterFields = forwardRef<
                   checked={isMonotonic}
                   onChange={event => onMonotonicChange(event.target.checked)}
                   data-test="partition-filter-keeps-order"
+                  // The ⓘ a size unit after the text, as after a field label,
+                  // not after the label's own end padding as well.
+                  css={css`
+                    & > span:not(.ant-checkbox) {
+                      padding-inline-end: 0;
+                    }
+                  `}
                 >
                   {t('Keeps date order')}
                 </Checkbox>
@@ -683,16 +707,11 @@ const PartitionFilterFields = forwardRef<
                 />
               </Flex>
               {!isMonotonic && isTemporalSource && (
-                <Typography.Text
-                  type="secondary"
-                  css={css`
-                    font-size: ${theme.fontSizeSM}px;
-                  `}
-                >
+                <StatusText>
                   {t(
                     'Only exact-match filters are sped up. Tick "Keeps date order" to include date ranges.',
                   )}
-                </Typography.Text>
+                </StatusText>
               )}
             </Flex>
           )}
@@ -711,7 +730,9 @@ const PartitionFilterFields = forwardRef<
                 data-test="partition-filter-example"
                 aria-busy={loading}
                 css={css`
-                  background-color: ${theme.colorBgLayout};
+                  /* colorBgLayout in light, but not black inside the dark
+                     card. */
+                  background-color: ${theme.colorFillTertiary};
                   border-radius: ${theme.borderRadius}px;
                   padding: ${theme.sizeUnit * 2}px ${theme.sizeUnit * 3}px;
                   opacity: ${loading ? 0.5 : 1};
@@ -741,19 +762,32 @@ const PartitionFilterFields = forwardRef<
                     <Label
                       icon={<Icons.ClockCircleOutlined iconSize="s" />}
                       tabIndex={0}
+                      css={focusRing(theme)}
                     >
                       {datasetTimezone ?? t('UTC')}
                     </Label>
                   </Tooltip>
                 )}
-                <Typography.Text code>{example.sample_input}</Typography.Text>
-                <Icons.ArrowRightOutlined
-                  aria-hidden
-                  iconColor={theme.colorTextTertiary}
-                />
-                <Typography.Text code>
-                  {example.emitted_predicate}
+                <Typography.Text code css={predicate}>
+                  {example.sample_input}
                 </Typography.Text>
+                {/* The arrow wraps with what it points at, so a wrap never
+                  leaves it at the end of a line. */}
+                <Flex
+                  align="center"
+                  gap={theme.sizeUnit * 2}
+                  css={css`
+                    min-width: 0;
+                  `}
+                >
+                  <Icons.ArrowRightOutlined
+                    aria-hidden
+                    iconColor={theme.colorTextTertiary}
+                  />
+                  <Typography.Text code css={predicate}>
+                    {example.emitted_predicate}
+                  </Typography.Text>
+                </Flex>
                 {/* No success token reads at 4.5:1 on this background, so
                   the text takes the secondary text colour and the check
                   carries the green, at a shade graphics can use (3:1). */}
@@ -776,22 +810,25 @@ const PartitionFilterFields = forwardRef<
             )}
           </output>
           {rateLimited && (
-            <Typography.Text type="secondary" aria-live="polite">
+            <StatusText aria-live="polite">
               {t('Example paused. It updates again in a moment.')}
-            </Typography.Text>
+            </StatusText>
           )}
           {requestError && !conversionError && (
-            <Flex align="center" gap={theme.sizeUnit} aria-live="polite">
-              <Typography.Text type="secondary">{requestError}</Typography.Text>
-              <Button buttonStyle="link" buttonSize="small" onClick={retry}>
+            <Flex
+              wrap
+              align="center"
+              gap={theme.sizeUnit * 2}
+              aria-live="polite"
+            >
+              <StatusText>{requestError}</StatusText>
+              <Button buttonStyle="link" onClick={retry} css={inlineLink}>
                 {t('Retry')}
               </Button>
             </Flex>
           )}
           {preview?.reason === 'unsaved' && (
-            <Typography.Text type="secondary" aria-live="polite">
-              {preview.error}
-            </Typography.Text>
+            <StatusText aria-live="polite">{preview.error}</StatusText>
           )}
           {example &&
             mappingIsActive(datasource, allColumns) &&
