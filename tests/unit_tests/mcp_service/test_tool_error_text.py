@@ -191,6 +191,16 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "normalized messages follow the guest redaction rule"
     ),
     (
+        "chart/tool/get_chart_data.py",
+        "_get_chart_data",
+        "MarshmallowValidationError",
+        6,
+    ): (
+        "query-context schema validation of the chart's saved query context, "
+        "such as an unparsable time range; normalized messages follow the "
+        "guest redaction rule"
+    ),
+    (
         "chart/validation/dataset_validator.py",
         "_build_ambiguous_reference_error",
         "parameter AmbiguousDatasetReferenceError",

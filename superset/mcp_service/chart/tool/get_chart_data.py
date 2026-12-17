@@ -29,6 +29,7 @@ from uuid import UUID
 import pandas as pd
 from fastmcp import Context
 from flask import current_app
+from marshmallow import ValidationError as MarshmallowValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
@@ -105,6 +106,7 @@ from superset.semantic_layers.access import (
 )
 from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
 from superset.utils.core import DatasourceType, GenericDataType
+from superset.utils.error_sanitization import sanitize_error_message
 from superset.utils.json import JSONDecodeError
 
 logger = logging.getLogger(__name__)
@@ -1012,7 +1014,24 @@ async def _get_chart_data(  # noqa: C901
 
                 # Create QueryContext from the saved context using the schema
                 # This is exactly how the API does it
-                query_context = ChartDataQueryContextSchema().load(query_context_json)
+                try:
+                    query_context = ChartDataQueryContextSchema().load(
+                        query_context_json
+                    )
+                except MarshmallowValidationError as ex:
+                    # The schema's post_load builds the query context, and
+                    # marshmallow re-raises a validation error from it, such
+                    # as an unparsable time range, as its own ValidationError.
+                    # The chart-data API answers this with a 400.
+                    logger.warning(
+                        "Saved query context validation failed for chart %s",
+                        chart_id,
+                    )
+                    detail = sanitize_error_message(str(ex.normalized_messages()))
+                    return ChartError(
+                        error=f"Invalid chart query data: {detail}",
+                        error_type="ValidationError",
+                    )
 
             await ctx.report_progress(3, 4, "Executing data query")
             await ctx.debug(

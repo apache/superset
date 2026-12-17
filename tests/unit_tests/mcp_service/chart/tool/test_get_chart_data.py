@@ -4499,6 +4499,68 @@ async def test_chart_data_time_range_error_keeps_date_parser_guidance(
         assert "From date cannot be larger than to date" in data["error"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+async def test_saved_query_context_unparsable_time_range_is_validation_error(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    guest: bool,
+) -> None:
+    """A stored query context whose time range the parser cannot read is a
+    ValidationError with the parser's text for a signed-in user.
+
+    The real query-context schema loads the stored context. Its ``post_load``
+    builds the query context, and the stand-in factory calls the real date
+    parser on the query's ``time_range`` as the real factory does, so the
+    parser's error is re-raised by marshmallow as it is in production.
+    """
+    from superset.utils.date_parser import get_since_until
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
+    chart: Any = routing._make_chart()
+    chart.query_context = json.dumps(
+        {
+            "datasource": {"id": 1, "type": "table"},
+            "queries": [{"metrics": ["count"], "time_range": "foo : bar"}],
+            "result_format": "json",
+            "result_type": "full",
+        }
+    )
+    routing._patch_query_path(monkeypatch, chart, _engine_query_failure())
+
+    class ParsingQueryContextFactory:
+        def create(self, **kwargs: Any) -> object:
+            for query in kwargs.get("queries", []):
+                get_since_until(time_range=query.get("time_range"))
+            return SimpleNamespace(queries=[], form_data={})
+
+    monkeypatch.setattr(
+        importlib.import_module("superset.common.query_context_factory"),
+        "QueryContextFactory",
+        ParsingQueryContextFactory,
+    )
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        async with Client(mcp_server) as client:
+            result: Any = await client.call_tool(
+                "get_chart_data", {"request": {"identifier": 1}}
+            )
+            data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["error_type"] == "ValidationError"
+    guidance = "Cannot parse time string [foo]"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+        assert guidance not in data["error"]
+    else:
+        assert guidance in data["error"]
+
+
 MISSING_VALUE_QUERY: dict[str, Any] = {
     "columns": ["STATUS"],
     "metrics": ["ORDER_COUNT"],
