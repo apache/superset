@@ -24,13 +24,15 @@ the lock statement's dialect rendering.
 """
 
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import mysql, postgresql, sqlite
 from sqlalchemy.orm import Session
-from sqlalchemy_continuum import version_class
+from sqlalchemy_continuum import version_class, versioning_manager
 
 from superset.app import SupersetApp
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
@@ -39,7 +41,11 @@ from superset.extensions import db
 from superset.models.core import Database
 from superset.models.slice import Slice
 from superset.versioning.changes.table import version_changes_table
-from superset.versioning.unit_of_work import _table_rank, lock_statement
+from superset.versioning.unit_of_work import (
+    _table_rank,
+    lock_statement,
+    VersionOrderConflictError,
+)
 
 pytestmark: pytest.MarkDecorator = pytest.mark.parametrize(
     "app", [{"SQLALCHEMY_DATABASE_URI": "sqlite://"}], indirect=True
@@ -200,6 +206,61 @@ def test_rows_are_locked_before_the_history_transaction(
         if statement.startswith("insert into version_transaction")
     )
     assert lock < transaction
+
+
+def test_newer_version_refusal_runs_once_per_row_per_transaction(
+    capture_session: Session, app: SupersetApp
+) -> None:
+    """A second lock pass checks only the rows it newly locks."""
+    first: Slice = _chart(capture_session)
+    second: Slice = _chart(capture_session)
+    # Load both rows so a later attribute write does not autoflush.
+    capture_session.refresh(first)
+    capture_session.refresh(second)
+    unit: Any = versioning_manager.unit_of_work(capture_session)
+    connection: Any = capture_session.connection()
+
+    with (
+        patch.object(unit, "current_transaction", SimpleNamespace(id=1)),
+        patch.object(unit, "_refuse_newer_versions") as refuse,
+    ):
+        first.description = "changed once"
+        unit.lock_changed_rows(capture_session)
+        refuse.assert_called_once_with(connection, [first])
+
+        refuse.reset_mock()
+        unit.lock_changed_rows(capture_session)
+        refuse.assert_not_called()
+
+        second.description = "first changed in a later pass"
+        unit.lock_changed_rows(capture_session)
+        refuse.assert_called_once_with(connection, [second])
+
+
+def test_refused_rows_are_checked_again_on_the_next_lock_pass(
+    capture_session: Session, app: SupersetApp
+) -> None:
+    """A caught refusal does not let a retried flush skip the check."""
+    chart: Slice = _chart(capture_session)
+    capture_session.refresh(chart)
+    unit: Any = versioning_manager.unit_of_work(capture_session)
+    connection: Any = capture_session.connection()
+
+    with (
+        patch.object(unit, "current_transaction", SimpleNamespace(id=1)),
+        patch.object(
+            unit,
+            "_refuse_newer_versions",
+            side_effect=[VersionOrderConflictError("concurrent"), None],
+        ) as refuse,
+    ):
+        chart.description = "refused"
+        with pytest.raises(VersionOrderConflictError):
+            unit.lock_changed_rows(capture_session)
+        unit.lock_changed_rows(capture_session)
+
+    assert refuse.call_count == 2
+    refuse.assert_called_with(connection, [chart])
 
 
 @pytest.mark.parametrize(

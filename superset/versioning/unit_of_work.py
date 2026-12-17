@@ -249,8 +249,7 @@ class CaptureUnitOfWork(UnitOfWork):
         if not self.capture_if_needed(session):
             return
         self._written_rows = {}
-        if self.is_modified(session):
-            self.lock_changed_rows(session)
+        self.lock_changed_rows(session)
         if self.version_session is None and self.is_modified(session):
             self._ensure_version_session(session)
         super().process_before_flush(session)
@@ -282,11 +281,13 @@ class CaptureUnitOfWork(UnitOfWork):
         # locks in the same global order. A table with any delete takes the
         # full lock for all its rows rather than splitting the key order.
         groups: dict[Any, list[Any]] = defaultdict(list)
+        newly_locked: list[Any] = []
         for target in targets:
             lock_id: tuple[Any, ...] = (_lock_key(target), target in deleted)
             if lock_id in self._locked:
                 continue
             self._locked.add(lock_id)
+            newly_locked.append(target)
             groups[sa.inspect(target).mapper].append(target)
         for mapper in sorted(groups, key=lambda item: _lock_key(groups[item][0])[:2]):
             rows: list[Any] = groups[mapper]
@@ -300,8 +301,17 @@ class CaptureUnitOfWork(UnitOfWork):
                     deleting=any(target in deleted for target in rows),
                 )
             ).all()
-        if self.current_transaction is not None:
-            self._refuse_newer_versions(connection, targets)
+        # A row this transaction already holds cannot gain a newer version
+        # from another writer, so only rows locked by this call are checked.
+        if self.current_transaction is not None and newly_locked:
+            try:
+                self._refuse_newer_versions(connection, newly_locked)
+            except VersionOrderConflictError:
+                # Rows that failed the check are not cleared: a caller that
+                # catches the error and flushes again must be refused again.
+                for target in newly_locked:
+                    self._locked.discard((_lock_key(target), target in deleted))
+                raise
 
     def _refuse_newer_versions(
         self, connection: Connection, targets: list[Any]
