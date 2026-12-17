@@ -62,7 +62,11 @@ interface LayoutContext {
   unmanagedAxes?: Partial<Record<AxisDimension, boolean[]>>;
 }
 
-/** Exclude temporal bindings and explicitly saved chrome rotations, including zero. */
+/**
+ * Exclude temporal bindings and saved chrome rotations. Zero is the unset
+ * value (chrome.ts only applies a truthy rotation), so only a non-zero
+ * rotation counts as an author choice.
+ */
 export function unmanagedCategoryAxes(
   option: Option,
   columns: ReadonlySet<string>,
@@ -74,7 +78,7 @@ export function unmanagedCategoryAxes(
       axes(option[dimension]).map((axis, index) => {
         const { alias } = record(record(axis.data).$bind);
         return (
-          (index === 0 && chrome[`${dimension}Rotate`] !== undefined) ||
+          (index === 0 && Boolean(chrome[`${dimension}Rotate`])) ||
           (typeof alias === 'string' && columns.has(alias))
         );
       }),
@@ -160,6 +164,8 @@ export function categoryLabelPatch(
       const lengths = text.map(value => measure(value, font));
       const words = text
         .flatMap(value => value.split(/\s+/u))
+        // Padded values split into empty tokens, which measure as zero.
+        .filter(Boolean)
         .map(value => measure(value, font));
       if (
         ![...lengths, ...words, lineHeight].every(

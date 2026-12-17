@@ -400,7 +400,7 @@ test('nominal numeric suffixes remain eligible, but untyped y axes do not', () =
   });
 });
 
-test('only an axis bound to a temporal column opts out; saved zero rotation is explicit', () => {
+test('only a temporal binding or a non-zero saved rotation opts an axis out', () => {
   const raw = {
     xAxis: [
       { data: { $bind: { source: 'dimension', alias: 'store' } } },
@@ -411,9 +411,12 @@ test('only an axis bound to a temporal column opts out; saved zero rotation is e
   expect(unmanagedAxes.xAxis).toEqual([false, true]);
   expect(
     unmanagedCategoryAxes(raw, new Set(), { xAxisRotate: 0 }).xAxis,
+  ).toEqual([false, false]);
+  expect(
+    unmanagedCategoryAxes(raw, new Set(), { xAxisRotate: 45 }).xAxis,
   ).toEqual([true, false]);
   expect(
-    unmanagedCategoryAxes(raw, new Set(['date']), { xAxisRotate: 0 }).xAxis,
+    unmanagedCategoryAxes(raw, new Set(['date']), { xAxisRotate: -30 }).xAxis,
   ).toEqual([true, true]);
   expect(
     categoryLabelPatch(
@@ -428,6 +431,53 @@ test('only an axis bound to a temporal column opts out; saved zero rotation is e
     expect.objectContaining({ axisLabel: expect.anything() }),
     {},
   ]);
+});
+
+test('a normalized chrome payload with zero rotations keeps the automatic layout', () => {
+  const chrome = {
+    titleText: '',
+    legendShow: true,
+    legendPosition: null,
+    tooltipTrigger: null,
+    tooltipTemplate: '',
+    xAxisName: '',
+    xAxisRotate: 0,
+    xAxisFormat: '',
+    yAxisName: '',
+    yAxisRotate: 0,
+    yAxisFormat: '',
+  };
+  const unmanagedAxes = unmanagedCategoryAxes(option, new Set(), chrome);
+  expect(unmanagedAxes).toEqual({ xAxis: [false], yAxis: [false] });
+  expect(
+    categoryLabelPatch(option, { ...context, unmanagedAxes }),
+  ).toHaveProperty('xAxis.axisLabel', expect.anything());
+});
+
+test('padded category values still lay out', () => {
+  const padded = {
+    ...option,
+    xAxis: {
+      type: 'category',
+      data: [' Classic Cars ', 'Motorcycles  ', '  Trucks  and   Buses'],
+    },
+  };
+  expect(categoryLabelPatch(padded, context)).toEqual(
+    categoryLabelPatch(
+      {
+        ...option,
+        xAxis: {
+          type: 'category',
+          data: ['Classic Cars', 'Motorcycles', 'Trucks and Buses'],
+        },
+      },
+      context,
+    ),
+  );
+  expect(categoryLabelPatch(padded, context)).toHaveProperty(
+    'xAxis.axisLabel',
+    expect.anything(),
+  );
 });
 
 test('subpixel band changes do not rewrite identical rounded widths', () => {
