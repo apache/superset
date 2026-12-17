@@ -392,7 +392,9 @@ test.each(['PT6H', 'PT5S', 'PT30S', 'PT0.5H', 'P0.25Y', 'custom_grain'])(
       grain: grain as TimeGranularity,
       raw: Date.UTC(2024, 9, 7, 6),
     });
-    expect(path[1].name).toBe('06 AM');
+    expect(path[1].name).toBe(
+      grain === TimeGranularity.QUARTER_YEAR ? '2024 Q4' : '06 AM',
+    );
     eventHandlers.click(event());
     expect(setDataMask.mock.lastCall[0].extraFormData).toEqual({
       filters: [

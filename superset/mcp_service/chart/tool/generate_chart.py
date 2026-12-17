@@ -140,7 +140,8 @@ async def generate_chart(  # noqa: C901
       The two ID spaces are unrelated. Use saved metrics and named dimensions;
       ad-hoc aggregation and SQL metrics are not supported on semantic views.
     - MUST include chart_type in config (one of: 'xy', 'table', 'pie', 'bullet',
-      'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'heatmap_v2', 'radar',
+      'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'funnel', 'heatmap_v2',
+      'radar',
       'pivot_table',
       'mixed_timeseries',
       'handlebars', 'big_number', 'histogram', 'box_plot', 'waterfall',
@@ -170,6 +171,7 @@ async def generate_chart(  # noqa: C901
     - "gauge" / "dial" / "speedometer" -> chart_type='gauge'
     - "treemap" / "hierarchy" -> chart_type='treemap_v2'
     - "bubble" / "bubble chart" -> chart_type='bubble_v2'
+    - "funnel" / "conversion funnel" -> chart_type='funnel'
     - "heatmap" / "density grid" -> chart_type='heatmap_v2'
     - "radar" / "spider" / "multi-metric comparison" -> chart_type='radar'
     - "custom HTML template" -> chart_type='handlebars'
@@ -245,6 +247,9 @@ async def generate_chart(  # noqa: C901
         )
         with event_logger.log_context(action="mcp.generate_chart.validation"):
             from superset.mcp_service.chart.validation import ValidationPipeline
+            from superset.mcp_service.chart.validation.dataset_validator import (
+                DatasetValidator,
+            )
 
             validation_result: ValidationResult
             if target is not None:
@@ -254,6 +259,20 @@ async def generate_chart(  # noqa: C901
                 valid, semantic_error, semantic_context = validate_semantic_view_config(
                     request.config, target
                 )
+                if valid:
+                    try:
+                        request = request.model_copy(
+                            update={
+                                "config": DatasetValidator.normalize_column_names(
+                                    request.config,
+                                    target.id,
+                                    dataset_context=semantic_context,
+                                )
+                            }
+                        )
+                    except ValueError as ex:
+                        valid = False
+                        semantic_error = DatasetValidator.normalization_error(ex)
                 validation_result = ValidationResult(
                     is_valid=valid, request=request, error=semantic_error
                 )
@@ -394,10 +413,6 @@ async def generate_chart(  # noqa: C901
                 await ctx.warning(
                     "Dataset not found: dataset_id=%s" % (request.dataset_id,)
                 )
-                from superset.mcp_service.common.error_schemas import (
-                    ChartGenerationError,
-                )
-
                 execution_time = int((time.time() - start_time) * 1000)
                 error = ChartGenerationError(
                     error_type="dataset_not_found",
@@ -462,10 +477,6 @@ async def generate_chart(  # noqa: C901
                 await ctx.warning(
                     "Chart compile check failed: error=%s" % (compile_result.error,)
                 )
-                from superset.mcp_service.common.error_schemas import (
-                    ChartGenerationError,
-                )
-
                 execution_time = int((time.time() - start_time) * 1000)
                 error = compile_result.error_obj or ChartGenerationError(
                     error_type="compile_error",
@@ -697,10 +708,6 @@ async def generate_chart(  # noqa: C901
                     await ctx.warning(
                         "Chart compile check failed: error=%s" % (compile_result.error,)
                     )
-                    from superset.mcp_service.common.error_schemas import (
-                        ChartGenerationError,
-                    )
-
                     execution_time = int((time.time() - start_time) * 1000)
                     error = compile_result.error_obj or ChartGenerationError(
                         error_type="compile_error",

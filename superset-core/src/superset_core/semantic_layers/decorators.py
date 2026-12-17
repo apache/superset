@@ -51,6 +51,8 @@ def semantic_layer(
     id: str,
     name: str,
     description: str | None = None,
+    short_name: str | None = None,
+    logo: str | None = None,
 ) -> Callable[[T], T]:
     """
     Decorator to register a semantic layer implementation.
@@ -58,6 +60,10 @@ def semantic_layer(
     Automatically detects extension context and applies appropriate
     namespacing to prevent ID conflicts between host and extension
     semantic layers.
+
+    Registration arguments are display metadata that a host may ignore: hosts
+    log and drop arguments they do not recognize. Anything that changes how a
+    provider behaves is declared on the provider class instead.
 
     Host implementations will replace this function during initialization
     with a concrete implementation providing actual functionality.
@@ -70,6 +76,20 @@ def semantic_layer(
             Shown in the UI when listing available semantic layer types.
         description: Optional description for documentation and UI
             tooltips.
+        short_name: Optional short display name (e.g., "Snowflake") for
+            compact UI such as a provider picker. Clients fall back to
+            ``name`` when it is not set.
+        logo: Optional logo for the provider. An extension gives a path
+            to an image inside its own frontend bundle, relative to
+            ``frontend/dist`` (e.g., ``"images/logo.svg"``); a provider
+            built into Superset gives an image path under ``/static/``.
+            The host ignores, with a logged warning, any other value
+            (a URL, an absolute path, ``..``, ``%`` escapes, a non-image
+            file), and the provider still registers. Declare
+            ``short_name`` and ``logo`` only when the extension's minimum
+            ``apache-superset-core`` version includes them, or check the
+            host's decorator signature first: older hosts raise
+            ``TypeError`` for unknown arguments.
 
     Returns:
         Decorated semantic layer class registered with the host

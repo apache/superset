@@ -625,7 +625,7 @@ def test_put_dataset_rejects_stale_if_match(
 
     assert response.status_code == 412
     # Pins the endpoint wiring: a conditional write must ask for the
-    # locking validator read (sc-120050) -- without this, dropping the
+    # locking validator read -- without this, dropping the
     # lock_for_stale_check kwarg at the call site survives every test.
     assert version_info.call_args.kwargs["lock_for_stale_check"] is True
     assert response.headers["ETag"] == '"new"'
@@ -638,7 +638,7 @@ def test_put_dataset_maps_lock_contention_to_retryable_409(
     client: FlaskClient,
     full_api_access: None,
 ) -> None:
-    """sc-120050: a deadlock at the locked validator read is a 409, not 412.
+    """A deadlock at the locked validator read is a 409, not 412.
 
     A lock race lost at the locking read proves concurrent contention, not
     that this request's If-Match token is stale -- 412's refetch-the-token
@@ -794,7 +794,7 @@ def test_put_dataset_keeps_422_when_sql_text_merely_mentions_a_lock(
 ) -> None:
     """Response boundary: a contaminated non-lock failure stays a 422.
 
-    sc-120050 review (Richard Fogaça): an unrelated ``DataError`` whose
+    An unrelated ``DataError`` whose
     SQL or bound parameters happen to contain "deadlock" used to be
     classified as contention and answered 409 "Retry the same request"
     — advice that can never succeed, because nothing is contending. The
