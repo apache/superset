@@ -181,7 +181,7 @@ def _load_users() -> list[UserRecord]:
     ]
     # End the read transaction: the provider call can be slow, and a later
     # call must see rows committed since.
-    db.session.commit()
+    db.session.commit()  # pylint: disable=consider-using-transaction
     return records
 
 
@@ -202,7 +202,7 @@ def _apply(user_ids: Collection[int]) -> int:
         # only logs "Updated user <full name>" when it commits itself.
         if security_manager.update_user(user, commit=False) is False:
             raise RuntimeError(f"update failed for user id={user_id}")
-        db.session.commit()
+        db.session.commit()  # pylint: disable=consider-using-transaction
         done += 1
         logger.warning("user_deprovisioning: deactivated user id=%s", user_id)
     return done
