@@ -910,3 +910,116 @@ def test_preview_shows_driver_errors_only_to_who_can_view_the_query(
         if view_query
         else "The widget's query failed."
     )
+
+
+@pytest.mark.parametrize("empty_rows", [False, True])
+def test_preview_reports_duplicate_currency_without_a_renderer(
+    empty_rows: bool,
+) -> None:
+    """Agent-facing lint survives empty data and does not depend on rendering."""
+    from superset.mcp_service.canvas.schemas import PreviewWidgetResponse
+    from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
+
+    template = '${{formatNumber value "$,.2s"}}'
+    node: dict[str, Any] = {
+        "widgetType": "echarts",
+        "props": {
+            "dataBinding": {"datasetId": 13, "metrics": [REVENUE]},
+            "echartsOptions": {
+                "yAxis": {"axisLabel": {"formatter": {"$template": template}}}
+            },
+        },
+    }
+    rows = [] if empty_rows else [{"revenue": 1200000}]
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.run_binding", return_value=PlacementData(rows, None, None)),
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(f"{PREVIEW}._render") as render,
+    ):
+        dao.load.return_value = _preview_canvas(node)
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": None}
+        result, image = _preview_widget_impl(1, "chart", dark=False)
+    payload = PreviewWidgetResponse.model_validate(result).model_dump()
+    assert any(
+        "/props/echartsOptions/yAxis/axisLabel/formatter/$template" in warning
+        and "two currency symbols" in warning
+        for warning in payload["warnings"]
+    )
+    assert (
+        node["props"]["echartsOptions"]["yAxis"]["axisLabel"]["formatter"]["$template"]
+        == template
+    )
+    assert payload["sample_rows"] == rows
+    assert image is None
+    render.assert_not_called()
+
+
+def test_preview_format_warning_is_bounded_and_survives_query_failure() -> None:
+    """Static format diagnostics remain useful when data or image checks fail."""
+    from superset.mcp_service.canvas.tool.preview_widget import (
+        _preview_widget_impl,
+        MAX_RENDER_WARNING_LENGTH,
+        MAX_RENDER_WARNINGS,
+    )
+
+    node = {
+        "widgetType": "echarts",
+        "props": {
+            "dataBinding": {"datasetId": 13, "metrics": [REVENUE]},
+            "echartsOptions": {
+                "x" * 600: [
+                    {"formatter": {"$template": '${{formatNumber value "$,.2s"}}'}}
+                    for _ in range(20)
+                ],
+            },
+        },
+    }
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.run_binding", side_effect=ValueError("query failed")),
+        patch(
+            "superset.mcp_service.canvas.tool.canvas_ops_common.can_view_query",
+            return_value=False,
+        ),
+    ):
+        dao.load.return_value = _preview_canvas(node)
+        result, image = _preview_widget_impl(1, "chart", dark=False)
+    assert image is None
+    assert "error" in result
+    assert len(result["warnings"]) == MAX_RENDER_WARNINGS
+    assert all(
+        len(warning) <= MAX_RENDER_WARNING_LENGTH for warning in result["warnings"]
+    )
+
+
+def test_preview_caps_the_combined_warning_sources() -> None:
+    from superset.mcp_service.canvas.tool.preview_widget import (
+        _preview_widget_impl,
+        MAX_RENDER_WARNINGS,
+    )
+
+    node = {
+        "widgetType": "echarts",
+        "props": {
+            "dataBinding": {"datasetId": 13, "metrics": [REVENUE]},
+            "echartsOptions": {
+                "x": [
+                    {"$template": '${{formatNumber value "$,.2s"}}'} for _ in range(8)
+                ]
+            },
+        },
+    }
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.run_binding", return_value=PlacementData([], None, None)),
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(
+            f"{PREVIEW}._render",
+            return_value={"warnings": ["renderer warning"] * 10, "option": {}},
+        ),
+    ):
+        dao.load.return_value = _preview_canvas(node)
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": "http://renderer"}
+        result, _ = _preview_widget_impl(1, "chart", False)
+    assert len(result["warnings"]) == MAX_RENDER_WARNINGS

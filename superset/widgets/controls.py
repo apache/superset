@@ -42,9 +42,17 @@ from pydantic import (
     Tag,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     ValidatorFunctionWrapHandler,
 )
 from superset_core.widgets import MetricControl
+
+from superset.widgets.format_validation import (
+    markdown_bound,
+    previous_value,
+    validate_markdown_formats,
+    validate_template_formats,
+)
 
 FilterScalar = str | int | float | bool
 
@@ -404,6 +412,22 @@ class MarkdownControls(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    @model_validator(mode="after")
+    def _valid_number_formats(self, info: ValidationInfo) -> MarkdownControls:
+        """Validate only active, changed numeric placeholders."""
+        old = (info.context or {}).get("previous_values")
+        if (
+            self.data_binding
+            and self.data_binding.dataset_id
+            and not (
+                isinstance(old, dict)
+                and markdown_bound(old)
+                and old.get("content") == self.content
+            )
+        ):
+            validate_markdown_formats(self.content)
+        return self
+
     content: str = Field(
         title="Text",
         description=(
@@ -490,6 +514,15 @@ class EchartsChrome(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    @field_validator("tooltip_template")
+    @classmethod
+    def _valid_template_formats(cls, value: str, info: ValidationInfo) -> str:
+        """Apply the raw-template format rules to structured tooltips."""
+        validate_template_formats(
+            value, previous_value(info, "chrome", "tooltipTemplate")
+        )
+        return value
+
     title_text: str = Field(
         default="",
         alias="titleText",
@@ -540,7 +573,8 @@ class EchartsChrome(BaseModel):
             '`{{marker}} {{seriesName}}: {{formatNumber value ",.2f"}}` or '
             "`{{name}}\\n{{#each items}}{{marker}} {{seriesName}}: {{value}}\\n"
             "{{/each}}`. Helpers: `formatNumber value d3-format`, "
-            "`formatDate value d3-time-format`, `default value fallback`. Plain "
+            "`formatDate value d3-time-format` (e.g. `%b %Y`, not `MMM YYYY`), "
+            "`default value fallback`. Plain "
             "text, not HTML. Empty leaves the tooltip's own `formatter` (or "
             "none) untouched."
         ),
@@ -618,12 +652,15 @@ class EchartsControls(BaseModel):
 
     @field_validator("echarts_options")
     @classmethod
-    def _no_javascript(cls, options: dict[str, Any]) -> dict[str, Any]:
+    def _no_javascript(
+        cls, options: dict[str, Any], info: ValidationInfo
+    ) -> dict[str, Any]:
         if found := javascript_functions(options):
             raise ValueError(
                 f"{found[0]} is a JavaScript function, which a JSON option "
                 f"cannot carry; {FUNCTION_ALTERNATIVES}"
             )
+        validate_template_formats(options, previous_value(info, "echartsOptions"))
         return options
 
     data_binding: DataBinding = Field(

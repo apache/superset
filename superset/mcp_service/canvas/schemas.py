@@ -180,7 +180,8 @@ class PreviewWidgetResponse(_Compact):
     )
     warnings: list[str] = Field(
         default_factory=list,
-        description="Problems found without looking: unbound fields, empty "
+        description="Problems found without looking: duplicate currency affixes in "
+        "number-format templates, unbound fields, empty "
         "data, tooltips or labels that would print raw objects.",
     )
     image: str | None = Field(

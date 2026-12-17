@@ -277,6 +277,8 @@ class Widget:
     def validate_control_values(
         cls,
         control_values: dict[str, Any] | None,
+        *,
+        previous_values: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Strictly validate ``control_values`` against ``controls_class``,
@@ -289,12 +291,16 @@ class Widget:
         on ``controls_class`` — so a caller (or an AI) gets an actionable
         message instead of a silently-broken widget. It is widget-agnostic:
         every rule lives declaratively on the model; this method just surfaces
-        whatever the model enforces.
+        whatever the model enforces. ``previous_values`` is trusted saved state
+        supplied by the host, allowing opt-in rules to grandfather unchanged
+        values. It does not disable any other model or unknown-key checks.
         """
         if control_values is None:
             return []
         try:
-            parsed = cls.controls_class.model_validate(control_values)
+            parsed = cls.controls_class.model_validate(
+                control_values, context={"previous_values": previous_values}
+            )
         except ValidationError as ex:
             return [
                 {

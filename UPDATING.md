@@ -24,6 +24,20 @@ assists people when migrating to a new version.
 
 ## Next
 
+- With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
+  malformed literal d3 number formats and `formatDate` arguments without a
+  percent directive or a supported named format. Use `%b %Y`, not `MMM YYYY`,
+  in `formatDate`; put constant labels outside the helper. Native ECharts time
+  templates are unchanged. This applies to ECharts `$template`, structured
+  tooltips, and Markdown pipe-number formats as appropriate. Existing saved
+  rendering, renames, draft publication, moves/resizes and unrelated prop edits
+  preserve unchanged legacy formats. A changed format-bearing property must be
+  valid; other schema checks still run. Unbound Markdown is literal text, and
+  unknown string/date pipe helpers are not treated as malformed number formats.
+  No schema migration or currency default is added.
+  `preview_widget` returns non-blocking warnings for duplicate dollar affixes
+  without rewriting templates.
+
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and
