@@ -310,6 +310,10 @@ msgstr ""
 msgid "Set maxmemory and an eviction policy."
 msgstr ""
 
+#, python-format
+msgid "Skipped. Needs %(needs)s, which is not allowed."
+msgstr ""
+
 msgid "Skipped. Run with --write (CLI) or write=True to run this check."
 msgstr ""
 
