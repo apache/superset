@@ -94,6 +94,7 @@ import getOverwriteItems from '../util/getOverwriteItems';
 import {
   getRefreshSettingsBaseline,
   getStaleRefreshPolicyMessage,
+  mergeStoredPolicy,
   omitUnchangedRefreshSettings,
   isStaleLooserRefreshPolicy,
   POLICY_KEY,
@@ -662,6 +663,7 @@ export function saveDashboardRequest(
 
     const onUpdateSuccess = async (
       response: JsonObject,
+      prechecked?: Record<string, unknown>,
     ): Promise<JsonObject> => {
       // A write the server accepted without applying. The body carries no
       // updated dashboard to sync local state from, and what viewers see is
@@ -728,15 +730,21 @@ export function saveDashboardRequest(
         ) {
           // PUT echoes the request. Only a read-back includes omitted values
           // merged under the lock, including changes by another owner.
+          const known = prechecked
+            ? getRefreshSettingsBaseline(prechecked)
+            : refreshSettingsBaseline;
           let saved = getRefreshSettingsBaseline({
-            ...refreshSettingsBaseline,
+            ...known,
             ...parsedMetadata,
           });
           if (
             isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) &&
-            saved.auto_refresh_policy === null
+            Object.hasOwn(parsedMetadata, POLICY_KEY)
           ) {
-            saved.auto_refresh_policy = undefined;
+            saved.auto_refresh_policy = mergeStoredPolicy(
+              parsedMetadata[POLICY_KEY] ?? undefined,
+              known?.auto_refresh_policy,
+            );
           }
           try {
             const { json } = await SupersetClient.get({
@@ -835,14 +843,16 @@ export function saveDashboardRequest(
               }),
             };
 
-      const updateDashboard = async (): Promise<JsonObject | void> => {
+      const updateDashboard = async (
+        stored?: Record<string, unknown>,
+      ): Promise<JsonObject | void> => {
         try {
           const response = await SupersetClient.put({
             endpoint: `/api/v1/dashboard/${id}`,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(updatedDashboard),
           });
-          return await onUpdateSuccess(response);
+          return await onUpdateSuccess(response, stored);
         } catch (error) {
           return onError(error as Response);
         }
@@ -852,16 +862,17 @@ export function saveDashboardRequest(
         parseJsonObject(updatedDashboard.json_metadata as string) ?? {};
       const checksPolicy =
         policyGuard && !!baseline && Object.hasOwn(sentMetadata, POLICY_KEY);
-      const refusesStalePolicy = (dashboard: JsonObject): boolean => {
+      const refusesStalePolicy = (
+        stored?: Record<string, unknown>,
+      ): boolean => {
         if (!checksPolicy) {
           return false;
         }
         const state = getState();
-        const stored = parseJsonObject(dashboard.json_metadata as string) ?? {};
         if (
           !isStaleLooserRefreshPolicy(
             sentMetadata[POLICY_KEY],
-            stored[POLICY_KEY],
+            stored?.[POLICY_KEY],
             baseline?.auto_refresh_policy,
             selectAdminRefreshIntervals(state),
             selectAdminRefreshLimit(state),
@@ -874,42 +885,30 @@ export function saveDashboardRequest(
         return true;
       };
 
-      if (
-        !isFeatureEnabled(FeatureFlag.ConfirmDashboardDiff) ||
-        saveType === SAVE_TYPE_OVERWRITE_CONFIRMED
-      ) {
-        if (!checksPolicy) {
-          // skip overwrite precheck
-          return updateDashboard();
-        }
-        return SupersetClient.get({
-          endpoint: `/api/v1/dashboard/${id}`,
-        })
-          .then((response: JsonObject) => {
-            const dashboard = (response.json as JsonObject)
-              .result as JsonObject;
-            return refusesStalePolicy(dashboard)
-              ? undefined
-              : updateDashboard();
-          })
-          .catch(onError);
-      }
+      const confirmDiff =
+        isFeatureEnabled(FeatureFlag.ConfirmDashboardDiff) &&
+        saveType !== SAVE_TYPE_OVERWRITE_CONFIRMED;
+      if (!confirmDiff && !checksPolicy) return updateDashboard();
 
-      // precheck for overwrite items
       return SupersetClient.get({
         endpoint: `/api/v1/dashboard/${id}`,
       })
         .then((response: JsonObject) => {
           const dashboard = (response.json as JsonObject).result as JsonObject;
-          if (refusesStalePolicy(dashboard)) {
+          const stored =
+            dashboard.json_metadata != null
+              ? parseJsonObject(dashboard.json_metadata as string)
+              : undefined;
+          if (refusesStalePolicy(stored)) {
             return undefined;
           }
+          if (!confirmDiff) return updateDashboard(stored);
           const overwriteConfirmItems = getOverwriteItems(
             dashboard,
             updatedDashboard,
           );
           if (overwriteConfirmItems.length === 0) {
-            return updateDashboard();
+            return updateDashboard(stored);
           }
           dispatch(
             setOverrideConfirm({

@@ -64,6 +64,7 @@ import {
   DASHBOARD_INFO_UPDATED,
   saveFilterBarOrientation,
 } from 'src/dashboard/actions/dashboardInfo';
+import { getAllowedRefreshOptions } from '../components/RefreshFrequency';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import undoableLayoutReducer from 'src/dashboard/reducers/undoableDashboardLayout';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
@@ -3010,6 +3011,108 @@ test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
         ).toBe(0);
       }
       expect(metadata.refresh_frequency).toBeNull();
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test.each([
+  {
+    stored: { auto_refresh_allowed: true, minimum_refresh_interval: 300 },
+    policy: { auto_refresh_allowed: true, maximum_refresh_interval: 3600 },
+    expected: {
+      auto_refresh_allowed: true,
+      minimum_refresh_interval: 300,
+      maximum_refresh_interval: 3600,
+    },
+  },
+  {
+    stored: {
+      auto_refresh_allowed: false,
+      minimum_refresh_interval: 300,
+      maximum_refresh_interval: 1800,
+    },
+    policy: { maximum_refresh_interval: null },
+    expected: { minimum_refresh_interval: 300, maximum_refresh_interval: null },
+  },
+  {
+    stored: { minimum_refresh_interval: 300 },
+    policy: null,
+    expected: undefined,
+  },
+  {
+    stored: null,
+    policy: { maximum_refresh_interval: 3600 },
+    expected: { maximum_refresh_interval: 3600 },
+  },
+])(
+  'a successful save retains prechecked bounds after a failed read-back for $policy',
+  async ({ stored, policy, expected }) => {
+    enableRefreshPolicy();
+    try {
+      const baselinePolicy = stored?.auto_refresh_allowed
+        ? { auto_refresh_allowed: true }
+        : stored;
+      const frequency = stored?.auto_refresh_allowed === false ? 0 : 300;
+      const { getState, save } = setupEchoSave(
+        { baselinePolicy, policy, frequency, baselineFrequency: frequency },
+        {},
+      );
+      getStub.mockImplementation(async ({ endpoint }) => {
+        if (endpoint.includes('?q=')) throw new Error('offline');
+        if (endpoint.endsWith('/datasets')) return { json: { result: [] } };
+        return {
+          json: {
+            result: {
+              json_metadata: JSON.stringify({
+                auto_refresh_policy: stored,
+                refresh_frequency: frequency,
+              }),
+            },
+          },
+        };
+      });
+      await save();
+      expect(putStub).toHaveBeenCalledTimes(1);
+      expect(sentMetadata().auto_refresh_policy).toEqual(policy);
+      expect(getState().dashboardInfo.metadata.auto_refresh_policy).toEqual(
+        expected,
+      );
+      expect(getState().dashboardInfo.refreshSettingsBaseline).toEqual({
+        auto_refresh_policy: expected,
+        refresh_frequency: frequency,
+      });
+      if (expected?.minimum_refresh_interval) {
+        const options = getAllowedRefreshOptions(
+          getState().dashboardInfo.metadata.auto_refresh_policy,
+        ).map(({ value }) => value);
+        expect(options).toContain(300);
+        expect(options).not.toContain(60);
+      }
+      await save();
+      expect(sentMetadata(1)).not.toHaveProperty('auto_refresh_policy');
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test.each([null, { maximum_refresh_interval: 3600 }])(
+  'a disabled policy stays a replacement after a failed read-back for %p',
+  async policy => {
+    disableConfirmDashboardDiff();
+    try {
+      const { getState, save } = setupEchoSave({ policy }, {});
+      getStub.mockRejectedValue(new Error('offline'));
+      await save();
+      expect(sentMetadata().auto_refresh_policy).toEqual(policy);
+      expect(getState().dashboardInfo.metadata.auto_refresh_policy).toEqual(
+        policy,
+      );
+      expect(
+        getState().dashboardInfo.refreshSettingsBaseline.auto_refresh_policy,
+      ).toEqual(policy);
     } finally {
       restoreFeatureFlagMock();
     }
