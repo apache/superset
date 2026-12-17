@@ -652,6 +652,46 @@ test('setting up with no partition column to suggest adds nothing until one is p
   ).not.toBeInTheDocument();
 });
 
+test('deleting a filter still waiting for its partition column closes the row', async () => {
+  const props = configuredProps({ partition_column: null }, null);
+  props.datasource.columns = props.datasource.columns.filter(
+    column => !/INT|NUM|DEC|FLOAT|DOUBLE/i.test(column.type ?? ''),
+  );
+  await renderEditor(props);
+
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
+  // Choices made while it waits, so there is something for delete to clear.
+  await selectOption('ingest_time', 'When charts filter on');
+  await selectInLatest('Same value', 'Convert the value');
+  await waitFor(() => {
+    expect(conversions(lastSavedColumns(props))).toEqual({
+      ingest_time: [':value', true],
+    });
+  });
+
+  await userEvent.click(screen.getByTestId('partition-filter-remove'));
+
+  // Back to the empty card, as after any other remove. It was never added,
+  // so there is nothing to undo.
+  expect(screen.queryByTestId('partition-filter')).not.toBeInTheDocument();
+  expect(screen.getByTestId('partition-filter-set-up')).toBeInTheDocument();
+  expect(notice()).not.toBeInTheDocument();
+  await waitFor(() => {
+    expect(lastSaved(props)).toMatchObject({
+      partition_column: null,
+      partition_mapped_column: null,
+    });
+  });
+  expect(conversions(lastSavedColumns(props))).toEqual({});
+
+  // Set up again starts over, following the default datetime column.
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
+  expect(
+    within(card()).getByText('Pick the partition column.'),
+  ).toBeInTheDocument();
+  expect(within(card()).getByText('(default)')).toBeInTheDocument();
+});
+
 test('Keep goes with the next edit to the filter', async () => {
   // Keep is about the column the filter left; once the filter is edited it
   // would overwrite that edit, so the line goes.

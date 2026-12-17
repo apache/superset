@@ -252,6 +252,17 @@ const PartitionFilterFields = forwardRef<
       setCustomPicked(false);
     }
   }, [partitionColumn]);
+  // Removing closes the row from either state. The effects above only see a
+  // partition column come or go, and a filter still waiting for its first
+  // one has none to lose.
+  const closeRow = () => {
+    setDrafting(false);
+    setCustomPicked(false);
+  };
+  const remove = () => {
+    closeRow();
+    onRemove();
+  };
 
   const {
     value: expression,
@@ -575,9 +586,13 @@ const PartitionFilterFields = forwardRef<
                 ariaLabel={t('Also filter partition column')}
                 options={partitionOptions}
                 value={partitionColumn ?? undefined}
-                onChange={value =>
-                  onPartitionColumnChange((value as string) ?? null)
-                }
+                onChange={value => {
+                  if (!value) {
+                    // Clearing removes the filter, as the delete icon does.
+                    closeRow();
+                  }
+                  onPartitionColumnChange((value as string) ?? null);
+                }}
                 allowClear
                 placeholder={t('Select column')}
                 data-test="partition-filter-partition-column"
@@ -590,8 +605,8 @@ const PartitionFilterFields = forwardRef<
               <Icons.DeleteOutlined
                 aria-label={t('Remove partition filter')}
                 tabIndex={0}
-                onClick={onRemove}
-                onKeyDown={onKeyActivate(onRemove)}
+                onClick={remove}
+                onKeyDown={onKeyActivate(remove)}
                 iconSize="l"
                 data-test="partition-filter-remove"
                 css={css`
