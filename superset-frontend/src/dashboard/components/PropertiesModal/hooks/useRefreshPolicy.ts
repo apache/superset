@@ -40,7 +40,10 @@ export const ALLOWED_FIELD = `${POLICY_KEY}.${ALLOWED_KEY}`;
 export const MINIMUM_FIELD = `${POLICY_KEY}.${MINIMUM_KEY}`;
 export const MAXIMUM_FIELD = `${POLICY_KEY}.${MAXIMUM_KEY}`;
 
-export type RefreshPolicyValues = { policy: unknown; refreshFrequency: number };
+export type RefreshPolicyValues = {
+  policy: unknown;
+  refreshFrequency: number | null;
+};
 
 type ParsedRefreshKeys = { policy: unknown; refreshFrequency: unknown };
 
@@ -142,8 +145,8 @@ const getDefaultFrequencyMessage = (
 
 interface UseRefreshPolicyProps {
   enabled?: boolean;
-  refreshFrequency: number;
-  setRefreshFrequency: (value: number) => void;
+  refreshFrequency: number | null;
+  setRefreshFrequency: (value: number | null) => void;
 }
 
 /** Manage policy edits, validation errors and accessible field focus. */
@@ -206,7 +209,11 @@ export function useRefreshPolicy({
       const loaded = metadata?.[POLICY_KEY];
       setPolicy(loaded);
       setReadPolicy(loaded);
-      setReadFrequency(metadata?.[FREQUENCY_FIELD] ?? 0);
+      setReadFrequency(
+        metadata?.[FREQUENCY_FIELD] === undefined
+          ? 0
+          : metadata[FREQUENCY_FIELD],
+      );
       setServerErrorsState({});
       rememberJson(metadata);
     },
@@ -315,6 +322,7 @@ export function useRefreshPolicy({
         refreshFrequency === readFrequency;
       result[field] =
         (field === FREQUENCY_FIELD &&
+          typeof refreshFrequency === 'number' &&
           !belowAdminMinimum &&
           getDefaultFrequencyMessage(code, refreshFrequency, adminList)) ||
         message;
@@ -351,6 +359,7 @@ export function useRefreshPolicy({
         .map(([field, { code, message }]) => [
           field,
           (field === FREQUENCY_FIELD &&
+            typeof refreshFrequency === 'number' &&
             getDefaultFrequencyMessage(code, refreshFrequency, adminList)) ||
             message,
         ]),

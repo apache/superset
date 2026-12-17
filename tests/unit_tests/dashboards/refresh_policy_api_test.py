@@ -2439,6 +2439,20 @@ def test_settings_put_echo_preserves_unrelated_metadata(
     assert stored(dashboard) == {**saved, **update}
 
 
+def test_prohibited_null_default_requires_explicit_zero(
+    make_dashboard: Callable[..., Any], client: Any, full_api_access: None
+) -> None:
+    """An inherited null is invalid until an owner selects numeric zero."""
+    saved = {"auto_refresh_policy": PROHIBITED, "refresh_frequency": None}
+    dashboard = make_dashboard(saved)
+    response = put(client, dashboard, {}, dashboard_title="renamed")
+    assert response.status_code == 422
+    assert error_codes(response) == [(FREQ, "auto_refresh_prohibited")]
+    assert stored(dashboard) == saved
+    assert put(client, dashboard, {"refresh_frequency": 0}).status_code == 200
+    assert stored(dashboard)["refresh_frequency"] == 0
+
+
 def test_derived_colors_keep_another_owners_inputs(
     make_dashboard: Callable[..., Any], client: Any, full_api_access: None
 ) -> None:

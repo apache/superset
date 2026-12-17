@@ -49,8 +49,10 @@ const Harness = ({
   serverErrors?: Record<string, string>;
   edited: boolean;
 }) => {
-  const [refreshFrequency, setRefreshFrequency] = useState(
-    (metadata.refresh_frequency as number) ?? 0,
+  const [refreshFrequency, setRefreshFrequency] = useState<number | null>(
+    metadata.refresh_frequency === undefined
+      ? 0
+      : (metadata.refresh_frequency as number | null),
   );
   const refreshPolicy = useRefreshPolicy({
     refreshFrequency,

@@ -37,6 +37,7 @@ import {
   formatBound,
   getAllowedRefreshOptions,
   getBoundSeconds,
+  CUSTOM_REFRESH_FREQUENCY,
   getRefreshFrequencyOptions,
   getStandardSeconds,
   isMalformedRefreshPolicy,
@@ -74,7 +75,7 @@ const HelperText = styled(Typography.Text)`
 
 interface RefreshSectionProps {
   policyEnabled?: boolean;
-  refreshFrequency: number;
+  refreshFrequency: number | null;
   onRefreshFrequencyChange: (value: number) => void;
   policy?: unknown;
   errors?: Record<string, string>;
@@ -262,7 +263,7 @@ const RefreshSection = ({
                 aria-describedby={describedBy(
                   frequencyError && errorId(FREQUENCY_FIELD),
                 )}
-                value={refreshFrequency}
+                value={refreshFrequency ?? 0}
                 onChange={onRefreshFrequencyChange}
               />
             </div>
@@ -449,7 +450,7 @@ const RefreshSection = ({
                   frequencyError && errorId(FREQUENCY_FIELD),
                   warnings[FREQUENCY_FIELD] && warningId(FREQUENCY_FIELD),
                 )}
-                value={refreshFrequency}
+                value={refreshFrequency ?? CUSTOM_REFRESH_FREQUENCY}
                 onChange={onRefreshFrequencyChange}
                 options={defaultOptions}
                 showCustom={false}

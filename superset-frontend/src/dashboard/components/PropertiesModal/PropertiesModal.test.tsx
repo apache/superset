@@ -2954,3 +2954,43 @@ test('Apply focuses a refresh-only error without applying or saving the draft', 
   expect(props.onSubmit).not.toHaveBeenCalled();
   expect(put).not.toHaveBeenCalled();
 });
+
+test('a prohibited null default needs an explicit zero from the radio', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  await renderRefreshModal({
+    auto_refresh_policy: { auto_refresh_allowed: false },
+    refresh_frequency: null,
+  });
+  await openRefresh();
+  await saveFocusesInvalidField(put, defaultGroup);
+  const zero = screen.getByRole('radio', { name: "Don't refresh" });
+  expect(zero).not.toBeChecked();
+  await userEvent.click(zero);
+  expect((await save(put)).refresh_frequency).toBe(0);
+});
+
+test.each([true, false])(
+  'Advanced repairs a prohibited null default with zero on Apply=%s',
+  async onlyApply => {
+    const put = mockPut().mockResolvedValue(new Response('{}'));
+    const policy = { auto_refresh_allowed: false };
+    const { props } = await renderRefreshModal(
+      { auto_refresh_policy: policy, refresh_frequency: null },
+      { onlyApply },
+    );
+    await typeJson({
+      auto_refresh_policy: policy,
+      refresh_frequency: 0,
+      color_scheme: 'supersetColors',
+    });
+    if (onlyApply) {
+      await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+      expect(
+        JSON.parse(props.onSubmit.mock.calls[0][0].jsonMetadata)
+          .refresh_frequency,
+      ).toBe(0);
+    } else {
+      expect((await save(put)).refresh_frequency).toBe(0);
+    }
+  },
+);

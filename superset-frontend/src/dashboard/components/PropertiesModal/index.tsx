@@ -183,7 +183,7 @@ const PropertiesModal = ({
   const saveLabel = onlyApply ? t('Apply') : t('Save');
   const [tags, setTags] = useState<TagType[]>([]);
   const [customCss, setCustomCss] = useState('');
-  const [refreshFrequency, setRefreshFrequency] = useState(0);
+  const [refreshFrequency, setRefreshFrequency] = useState<number | null>(0);
   const [asyncMode, setAsyncMode] = useState<AsyncModeOverride>('default');
   const [selectedThemeId, setSelectedThemeId] = useState<number | null>(null);
   const [showChartTimestamps, setShowChartTimestamps] = useState(false);
@@ -340,7 +340,11 @@ const PropertiesModal = ({
       ]);
 
       setJsonMetadata(metaDataCopy ? jsonStringify(metaDataCopy) : '');
-      setRefreshFrequency(metadata?.refresh_frequency ?? 0);
+      setRefreshFrequency(
+        metadata?.refresh_frequency === undefined
+          ? 0
+          : metadata.refresh_frequency,
+      );
       setAsyncMode(
         (metadata?.async_mode as AsyncModeOverride | undefined) || 'default',
       );
@@ -904,7 +908,7 @@ const PropertiesModal = ({
             : (getJsonMetadata()?.refresh_frequency ?? refreshFrequency);
           return [
             ...validateRefreshFrequency(
-              effectiveRefreshFrequency,
+              effectiveRefreshFrequency ?? 0,
               refreshLimit,
             ),
             ...refreshSectionErrors,

@@ -605,7 +605,6 @@ export function saveDashboardRequest(
         label_colors: customLabelsColor,
         shared_label_colors: getFreshSharedLabels(sharedLabelsColor),
         map_label_colors: getFreshLabelsColorMapEntries(customLabelsColor),
-        refresh_frequency: data.metadata?.refresh_frequency ?? 0,
         timed_refresh_immune_slices:
           data.metadata?.timed_refresh_immune_slices || [],
         // cross-filters should be enabled by default

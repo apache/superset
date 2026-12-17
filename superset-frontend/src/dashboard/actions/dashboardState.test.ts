@@ -2881,3 +2881,27 @@ test('a failed read-back does not turn a successful PUT into a failure or erase 
     restoreFeatureFlagMock();
   }
 });
+
+test.each([0, null, undefined])(
+  'a layout save distinguishes an applied %s from a stored null default',
+  async frequency => {
+    enableRefreshPolicy();
+    try {
+      const { getState, dispatch, data } = setupPolicySave({
+        policy: prohibitedPolicy,
+        baselinePolicy: prohibitedPolicy,
+      });
+      getState().dashboardInfo.refreshSettingsBaseline.refresh_frequency = null;
+      Object.assign(data.metadata, { refresh_frequency: frequency });
+      await saveDashboardRequest(
+        data,
+        192,
+        SAVE_TYPE_OVERWRITE,
+      )(dispatch, getState);
+      if (frequency === 0) expect(sentMetadata().refresh_frequency).toBe(0);
+      else expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);

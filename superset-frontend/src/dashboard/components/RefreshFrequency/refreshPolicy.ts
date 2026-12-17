@@ -149,17 +149,20 @@ export const getRefreshPolicyErrors = (
 ): Record<string, RefreshPolicyError> => {
   const policy = metadata[POLICY_KEY];
   const adminMinimum = normalizeRefreshLimitSeconds(refreshLimit);
+  const frequency = Object.hasOwn(metadata, 'refresh_frequency')
+    ? metadata.refresh_frequency
+    : 0;
   if (
     readFrequency !== undefined &&
     isEqual(policy, readPolicy) &&
-    (metadata.refresh_frequency ?? 0) === 0
+    frequency === 0
   ) {
     return getBoundsBelowAdminMinimum(policy, adminMinimum);
   }
   if (
     readFrequency !== undefined &&
     isEqual(policy, readPolicy) &&
-    isEqual(metadata.refresh_frequency ?? 0, readFrequency)
+    isEqual(frequency, readFrequency)
   ) {
     const refused =
       isMalformedRefreshPolicy(policy) ||
@@ -167,7 +170,6 @@ export const getRefreshPolicyErrors = (
     if (refused) {
       return { refresh_frequency: getProhibitedError() };
     }
-    const frequency = metadata.refresh_frequency ?? 0;
     return {
       ...getBoundsBelowAdminMinimum(policy, adminMinimum),
       ...(isPlainObject(policy) &&
@@ -288,9 +290,6 @@ export const getRefreshPolicyErrors = (
     return errors;
   }
 
-  const frequency = Object.hasOwn(metadata, 'refresh_frequency')
-    ? metadata.refresh_frequency
-    : 0;
   const field = 'refresh_frequency';
   if (
     typeof frequency !== 'number' ||
@@ -343,7 +342,8 @@ export const getRefreshSettingsBaseline = (
   metadata?: Record<string, unknown> | null,
 ): RefreshSettingsBaseline => ({
   auto_refresh_policy: metadata?.[POLICY_KEY],
-  refresh_frequency: metadata?.refresh_frequency ?? 0,
+  refresh_frequency:
+    metadata?.refresh_frequency === undefined ? 0 : metadata.refresh_frequency,
 });
 
 /** A merge must not write stale session values over another owner's changes. */
