@@ -204,6 +204,7 @@ export const DataTablesPane = ({
     isRequest: isRequest.results,
     setForceQuery,
     canDownload,
+    columnDisplayNames: datasource?.verbose_map,
     queriesResponse,
   }).map((pane, idx) => {
     const tabKey =

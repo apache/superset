@@ -1126,12 +1126,12 @@ def _native_filter_allowed_targets(
 
     allowed_columns: set[str] = set()
     allowed_metrics: set[str] = set()
-    for fltr in metadata.get("native_filter_configuration", []):
+    for fltr in metadata.get("native_filter_configuration") or []:
         if fltr.get("id") != native_filter_id:
             continue
         matching_targets: list[dict[str, Any]] = [
             target
-            for target in fltr.get("targets", [])
+            for target in fltr.get("targets") or []
             if _datasource_matches(
                 datasource,
                 target.get("datasetId"),
@@ -6485,11 +6485,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                                 target.get("datasetId"),
                                 target.get("datasourceType") or DatasourceType.TABLE,
                             )
-                            for fltr in json_metadata.get(
-                                "native_filter_configuration",
-                                [],
-                            )
-                            for target in fltr.get("targets", [])
+                            for fltr in json_metadata.get("native_filter_configuration")
+                            or []
+                            for target in fltr.get("targets") or []
                             if native_filter_id == fltr.get("id")
                         )
                     )

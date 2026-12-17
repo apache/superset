@@ -939,9 +939,10 @@ class ColumnRef(UnknownFieldCheckMixin, OmittedMeansUnchanged):
     ) = Field(None, description="SQL aggregate function")
     saved_metric: bool = Field(
         False,
-        description="If true, 'name' refers to a saved metric from the dataset "
-        "(use get_dataset_info to see available metrics). "
-        "When set, 'aggregate' is ignored.",
+        description="If true, 'name' is a saved metric's exact technical name or "
+        "unique trimmed, case-insensitive technical/display name. "
+        "When set, 'aggregate' is ignored. "
+        "Discover with get_dataset_info or list_metrics.",
     )
     sql_expression: str | None = Field(
         None,
@@ -1016,7 +1017,10 @@ class ColumnRef(UnknownFieldCheckMixin, OmittedMeansUnchanged):
         if not isinstance(v, str):
             return v
         return sanitize_user_input(
-            v, "Column name", max_length=255, check_sql_keywords=True
+            v,
+            "Column name",
+            max_length=255,
+            check_sql_keywords=True,
         )
 
     @field_validator("label", mode="before")
@@ -3123,7 +3127,8 @@ class RadarChartConfig(BaseChartConfig):
     groupby: List[ColumnRef] | None = Field(
         None,
         description="Optional category columns; each row becomes one polygon. "
-        "Omit for a single-polygon radar.",
+        "Omit for a single-polygon radar. On update, omitting it keeps the "
+        "saved grouping; pass [] to clear it.",
     )
     row_limit: int = Field(10, description="Max series polygons", ge=1, le=10000)
     filters: List[FilterConfig] | None = Field(

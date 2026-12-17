@@ -1846,7 +1846,8 @@ while True:
 - **Per-user and live**: every call reads through the same DAO visibility filters as the matching list tool, as the calling user. Nothing is cached or stored, and the tool is always excluded from MCP response caching, so a revoked grant is reflected on the next call. This also applies through the tool-search `call_tool` proxy (including a custom `call_tool_name`): proxy responses are never cached, leaving cache policy to the target tool.
 - **Field allowlist**: each item has only `id`, `uuid`, `name`, `description`, `changed_on`, and `url`. SQL, `extra`, template parameters, metric expressions, and connection details are never read or returned.
 - **Restricted marker**: users without data-model metadata access receive `restricted: true` with no items for `databases` and `datasets`.
-- **Bounded**: `page_size` is at most 100, and each response stays under 32 KiB. Pages use an opaque keyset `next_cursor`, bound to the asset type and search term, that stays stable when assets are added or removed between pages. `truncated: true` means byte-bound pagination held entries back, not that fields were shortened; otherwise `truncated` is `false`. Use `next_cursor` as the continuation signal: pass it back as `cursor` to fetch the next page, or stop when it is `null`.
+- **Search** matches names by default. Set `search_metadata` to `true` to also match dataset, chart, and dashboard descriptions and dashboard slugs. Databases are always matched by name. Keep `asset_type`, `search`, and `search_metadata` unchanged between pages.
+- **Bounded**: `page_size` is at most 100, and each response stays under 32 KiB. Pages use an opaque keyset `next_cursor` that stays stable when assets are added or removed between pages. `truncated: true` means byte-bound pagination held entries back, not that fields were shortened; otherwise `truncated` is `false`. Use `next_cursor` as the continuation signal: pass it back as `cursor` to fetch the next page, or stop when it is `null`.
 - **Field shortening**: `fields_shortened: true` means a long name or description was shortened, or a URL longer than 2,048 characters was returned as `null` rather than shortened into an unusable link. It does not mean entries are missing.
 
 ```python
@@ -3113,9 +3114,31 @@ left and right axis titles, respectively—not Query A/B titles. Series axis
 assignments are independent. Omitted titles retain their saved values; explicit
 titles, empty strings and null clears replace stale native aliases.
 
-Use exact metric names from the source dataset. Preserve untouched adhoc metrics'
-expressions, aggregates, labels and label provenance. Omit unchanged optional
-controls to retain comparisons (including YoY and percentage comparison), custom
+For `new` with `saved_metric: true` (also supported in chart configs), use a
+technical metric name or an unambiguous display name (`verbose_name`) from the
+source dataset or semantic view. Names are stripped of surrounding whitespace
+before resolution. Exact technical spelling wins, even over another metric's
+display name. Otherwise, matching ignores case across both technical and display
+names; multiple matches return an error listing canonical candidates. The stored
+metric remains the canonical technical name, not an adhoc expression. `old` still
+requires the exact effective name/label from the chart. Saved-metric display names
+also work in Mixed Query B limit metrics, Table and XY saved-metric sorts, and
+Bullet metric ordering. On datasets, a bare XY sort can use an unambiguous display
+name. On semantic views, set `saved_metric: true` on the sort reference.
+Selecting the same metric by both its technical and display name produces a
+duplicate output; validation rejects it before saving. The shared normalization-error
+response uses `VALIDATION_ERROR` for schema revalidation failures and
+`CHART_NORMALIZATION_ERROR` for other normalization failures.
+
+`list_metrics` searches technical names, display names and descriptions, returning
+both the canonical `name` and `verbose_name`. Progressive `get_dataset_info`
+metric search includes display names and returns `metric_name` alongside
+`verbose_name`. Both metric searches trim surrounding whitespace; a blank search
+is treated as absent. Discovery can list multiple matches; it does not select one.
+
+Preserve the expressions, aggregates, labels and label provenance of untouched
+adhoc metrics. Omit unchanged optional controls to retain comparisons (including
+YoY and percentage comparison), custom
 time ranges, filters and formatting. A supplied grouping or predicate replaces
 its whole role family, including legacy aliases; an explicit empty list clears
 that role. For Mixed charts, native `adhoc_filters_b` replaces all Query B filters,

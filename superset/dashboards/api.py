@@ -800,6 +800,7 @@ class DashboardRestApi(
     @safe
     @statsd_metrics
     @remember_view_access
+    @handle_metadata_db_error
     @with_dashboard
     @event_logger.log_this_with_extra_payload
     @handle_metadata_db_error

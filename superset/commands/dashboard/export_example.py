@@ -368,7 +368,7 @@ def remap_native_filters(
         # Remap targets to use datasetUuid
         if "targets" in new_filter:
             new_targets = []
-            for target in new_filter["targets"]:
+            for target in new_filter["targets"] or []:
                 new_target = target.copy()
                 if "datasetId" in new_target:
                     dataset_id = new_target.pop("datasetId")
@@ -437,7 +437,7 @@ def prune_excluded_references(
     """
     key_map = {str(chart_id): chart_id for chart_id in retained_chart_ids}
     native_filters: list[dict[str, Any]] = []
-    for native_filter in json_metadata.get("native_filter_configuration", []):
+    for native_filter in json_metadata.get("native_filter_configuration") or []:
         targets = native_filter.get("targets")
         if targets:
             native_filter["targets"] = [
@@ -524,7 +524,7 @@ def export_dashboard_yaml(
         )
 
     # Remap native filters
-    native_filters = json_metadata.get("native_filter_configuration", [])
+    native_filters = json_metadata.get("native_filter_configuration") or []
     remapped_filters = remap_native_filters(
         native_filters, chart_id_to_uuid, dataset_id_to_uuid
     )
@@ -641,8 +641,8 @@ class ExportExampleCommand(BaseCommand):
             return
         native_filter: dict[str, Any]
         target: dict[str, Any]
-        for native_filter in metadata.get("native_filter_configuration", []):
-            for target in native_filter.get("targets", []):
+        for native_filter in metadata.get("native_filter_configuration") or []:
+            for target in native_filter.get("targets") or []:
                 if target.get("datasourceType") == "semantic_view":
                     raise ExportExampleSemanticViewError()
 

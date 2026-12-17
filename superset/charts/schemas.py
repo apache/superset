@@ -1540,8 +1540,10 @@ class ChartDataQueryObjectSchema(Schema):
     )
     time_shift = fields.String(
         metadata={
-            "description": "A human-readable date/time string. "
-            "Please refer to [parsdatetime](https://github.com/bear/parsedatetime) "
+            "description": "A human-readable date/time shift, applied per row "
+            "as calendar arithmetic (e.g. `1 month ago`). An empty value "
+            "applies no shift. Please refer to "
+            "[parsedatetime](https://github.com/bear/parsedatetime) "
             "documentation for details on valid values."
         },
         allow_none=True,
@@ -2254,7 +2256,15 @@ class ChartGetResponseSchema(Schema):
     datasource_name_text = fields.Function(lambda obj: obj.datasource_name_text())
     datasource_type = fields.String()
     datasource_url = fields.Function(lambda obj: obj.datasource_url())
-    datasource_uuid = fields.UUID(attribute="table.uuid")
+    datasource_uuid = fields.Function(
+        lambda obj: (
+            str(datasource_uuid)
+            if (datasource_uuid := getattr(obj._display_datasource(), "uuid", None))
+            else None
+        ),
+        allow_none=True,
+        metadata={"type": "string", "format": "uuid"},
+    )
 
 
 CHART_SCHEMAS = (
