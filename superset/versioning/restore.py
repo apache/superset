@@ -256,6 +256,40 @@ def _sync_chart_perms(chart: Any, datasource: Any | None) -> None:
     chart.schema_perm = getattr(datasource, "schema_perm", None)
 
 
+def _chart_query_definition(model_cls: type, entity: Any) -> tuple[Any, ...] | None:
+    """Return the fields a chart's saved query context is built from.
+
+    ``None`` for any non-chart model.
+    """
+    if model_cls.__name__ != "Slice":
+        return None
+    return (
+        entity.params,
+        entity.viz_type,
+        entity.datasource_type,
+        entity.datasource_id,
+    )
+
+
+def _clear_stale_query_context(
+    model_cls: type, entity: Any, query_definition_before: tuple[Any, ...] | None
+) -> None:
+    """Clear a chart's saved query context when the restore changed its query.
+
+    ``query_context`` is not versioned, so a restore that rewrites the chart's
+    params, viz type or datasource would otherwise keep the newer saved query.
+    Reports, cache warm-up and the saved-chart data API replay that query, so
+    they would run the newer definition (or query the newer datasource). This
+    mirrors the update path, which clears the context when the datasource is
+    repointed without a replacement. Explore and reports regenerate a missing
+    context on their next run.
+    """
+    if query_definition_before is None:
+        return
+    if _chart_query_definition(model_cls, entity) != query_definition_before:
+        entity.query_context = None
+
+
 def _verify_child_history_complete(entity: Any, target_tx: int) -> None:
     """Refuse the restore when a needed child shadow row was pruned.
 
@@ -705,10 +739,14 @@ def restore_version(
     # Read before the flush: after a failed flush, touching an expired
     # attribute raises PendingRollbackError instead of the original error.
     entity_id: int = entity.id
+    query_definition_before: tuple[Any, ...] | None = _chart_query_definition(
+        model_cls, entity
+    )
     try:
         with single_flush_scope(db.session):
             target_version.revert(relations=relations)
             _sync_chart_perms(entity, chart_datasource)
+            _clear_stale_query_context(model_cls, entity, query_definition_before)
             if model_cls.__name__ == "Dashboard":
                 skipped_slice_ids, changed_slice_ids = _restore_dashboard_membership(
                     entity, transaction_id
