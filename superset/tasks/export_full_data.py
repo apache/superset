@@ -35,6 +35,7 @@ datasets and row-level-security rules they would see on screen.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import tempfile
@@ -432,6 +433,14 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
         logger.warning(
             "Full data export %s timed out after %s rows", job_id, rows_written
         )
+        if source is not None:
+            # Closing the connection as the stack unwinds does not stop the
+            # query on every engine. Cancelled from here rather than inside
+            # the export: when the limit fires the export may be waiting on
+            # the warehouse or suspended while the writer works, and an
+            # exception raised here reaches neither.
+            with contextlib.suppress(Exception):
+                source.command.cancel_running_query()
         settle_failure(
             "timeout",
             str(_TIMEOUT_FAILURE_MESSAGE),

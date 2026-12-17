@@ -458,8 +458,9 @@ def test_an_engine_that_knows_its_id_only_after_execute_is_not_cancellable() -> 
 
 def test_a_timed_out_export_cancels_the_warehouse_query() -> None:
     """Closing the connection as the stack unwinds does not stop the query on
-    every engine, so an export that runs out of time could leave it running
-    for as long as the warehouse allows."""
+    every engine. Cancelled by whoever gave up, because when the limit fires
+    the export may be waiting on the warehouse or suspended in the writer --
+    an exception raised inside the generator reaches neither."""
     proxy = _FakeResultProxy([(index,) for index in range(5)], ["n"])
     database = MagicMock()
     database.db_engine_spec.has_query_id_before_execute = True
@@ -468,21 +469,48 @@ def test_a_timed_out_export_cancels_the_warehouse_query() -> None:
     connection.execution_options.return_value.exec_driver_sql.return_value = proxy
 
     module = "superset.commands.streaming_export.base"
+    command = _Command(chunk_size=10)
     with (
         patch(f"{module}.db"),
         patch(f"{module}.capture_cancel_query_id", return_value="handle-1"),
         patch(f"{module}.cancel_chart_query") as cancel,
     ):
-        stream = _Command(chunk_size=10)._execute_query_and_stream_rows(  # noqa: SLF001
+        stream = command._execute_query_and_stream_rows(  # noqa: SLF001
             "SELECT n FROM t", database, None, catalog="c", schema="s"
         )
         next(stream)
-        with pytest.raises(SoftTimeLimitExceeded):
-            stream.throw(SoftTimeLimitExceeded())
+        # Suspended mid-export, as it is while the writer works.
+        assert command.cancel_running_query() is cancel.return_value
 
-    cancel.assert_called_once()
     assert cancel.call_args.args[1] == "handle-1"
     assert cancel.call_args.kwargs == {"catalog": "c", "schema": "s"}
+
+
+def test_there_is_nothing_to_cancel_once_the_export_is_done() -> None:
+    """The handle is dropped when the statement finishes, so a late caller
+    does not cancel a query that already returned."""
+    proxy = _FakeResultProxy([(1,)], ["n"])
+    database = MagicMock()
+    database.db_engine_spec.has_query_id_before_execute = True
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    module = "superset.commands.streaming_export.base"
+    command = _Command(chunk_size=10)
+    with (
+        patch(f"{module}.db"),
+        patch(f"{module}.capture_cancel_query_id", return_value="handle-1"),
+        patch(f"{module}.cancel_chart_query") as cancel,
+    ):
+        list(
+            command._execute_query_and_stream_rows(  # noqa: SLF001
+                "SELECT n FROM t", database, None
+            )
+        )
+        assert command.cancel_running_query() is False
+
+    cancel.assert_not_called()
 
 
 def test_an_engine_without_a_cancel_handle_still_times_out_cleanly() -> None:
@@ -501,11 +529,11 @@ def test_an_engine_without_a_cancel_handle_still_times_out_cleanly() -> None:
         patch(f"{module}.capture_cancel_query_id", side_effect=RuntimeError("nope")),
         patch(f"{module}.cancel_chart_query") as cancel,
     ):
-        stream = _Command(chunk_size=10)._execute_query_and_stream_rows(  # noqa: SLF001
+        command = _Command(chunk_size=10)
+        stream = command._execute_query_and_stream_rows(  # noqa: SLF001
             "SELECT n FROM t", database, None
         )
         next(stream)
-        with pytest.raises(SoftTimeLimitExceeded):
-            stream.throw(SoftTimeLimitExceeded())
+        assert command.cancel_running_query() is False
 
     cancel.assert_not_called()

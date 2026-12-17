@@ -30,9 +30,17 @@ from contextlib import closing, contextmanager
 from contextvars import copy_context
 from decimal import Decimal
 from numbers import Real
-from typing import Any, Callable, Generator, Iterable, Iterator, Sequence, TypeVar
+from typing import (
+    Any,
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    NamedTuple,
+    Sequence,
+    TypeVar,
+)
 
-from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app as app, g
 from flask.globals import _cv_app, _cv_request
 from sqlalchemy import inspect
@@ -51,6 +59,16 @@ from superset.utils.csv import escape_value, format_decimal
 from superset.utils.error_sanitization import sanitize_superset_error
 
 logger = logging.getLogger(__name__)
+
+
+class _RunningQuery(NamedTuple):
+    """What cancelling the export's in-flight query needs."""
+
+    database: Any
+    cancel_query_id: str
+    catalog: str | None
+    schema: str | None
+
 
 _T = TypeVar("_T")
 _Y = TypeVar("_Y")
@@ -236,6 +254,8 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         self._chunk_size = chunk_size
         self._progress_callback = progress_callback
         self._raise_on_error = raise_on_error
+        # Set while a statement is in flight, for cancel_running_query().
+        self._running_query: _RunningQuery | None = None
 
     @abstractmethod
     def _get_sql_and_database(self) -> tuple[str, Any, str | None, str | None]:
@@ -522,26 +542,43 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                     # from the streaming cursor would replace the rows the
                     # export is there to fetch.
                     cancel_query_id = self._cancel_handle(merged_database, connection)
-                    result_proxy = connection.execution_options(
-                        stream_results=True, no_parameters=True
-                    ).exec_driver_sql(mutated_sql)
+                    # Published before the statement is submitted and left
+                    # until it finishes, so a caller that runs out of time can
+                    # cancel it whatever the export was doing: still waiting on
+                    # the warehouse, reading rows, or suspended while the
+                    # writer works. An exception inside the generator reaches
+                    # only the second of those.
+                    self._running_query = (
+                        _RunningQuery(merged_database, cancel_query_id, catalog, schema)
+                        if cancel_query_id is not None
+                        else None
+                    )
                     try:
+                        result_proxy = connection.execution_options(
+                            stream_results=True, no_parameters=True
+                        ).exec_driver_sql(mutated_sql)
                         yield list(result_proxy.keys()), result_proxy
-                    except SoftTimeLimitExceeded:
-                        # Closing the connection as the stack unwinds does not
-                        # stop the warehouse on every engine, so an export that
-                        # runs out of time can leave its query running for as
-                        # long as the warehouse allows. Cancel it over a fresh
-                        # connection, the way the chart-data task's abort
-                        # handler does.
-                        if cancel_query_id is not None:
-                            cancel_chart_query(
-                                merged_database,
-                                cancel_query_id,
-                                catalog=catalog,
-                                schema=schema,
-                            )
-                        raise
+                    finally:
+                        self._running_query = None
+
+    def cancel_running_query(self) -> bool:
+        """Stop the export's query on the warehouse, if one is still running.
+
+        Closing the connection as the stack unwinds does not stop the query on
+        every engine, so an export abandoned part-way can leave it running for
+        as long as the warehouse allows. Called by whoever gave up -- the task
+        on its soft time limit -- because the export itself may be suspended
+        inside the writer when that happens.
+        """
+        running = self._running_query
+        if running is None:
+            return False
+        return cancel_chart_query(
+            running.database,
+            running.cancel_query_id,
+            catalog=running.catalog,
+            schema=running.schema,
+        )
 
     @staticmethod
     def _cancel_handle(database: Any, connection: Any) -> str | None:
