@@ -8663,6 +8663,11 @@
             "description": "The chart ID",
             "type": "integer"
           },
+          "dashboard_id": {
+            "description": "Dashboard the Explore session is bound to, when the chart was opened from that dashboard",
+            "nullable": true,
+            "type": "integer"
+          },
           "datasource_id": {
             "description": "The datasource ID",
             "type": "integer"
@@ -8695,6 +8700,11 @@
         "properties": {
           "chart_id": {
             "description": "The chart ID",
+            "type": "integer"
+          },
+          "dashboard_id": {
+            "description": "Dashboard the Explore session is bound to, when the chart was opened from that dashboard",
+            "nullable": true,
             "type": "integer"
           },
           "datasource_id": {
@@ -30366,6 +30376,13 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dashboard_id",
+            "schema": {
+              "type": "integer"
             }
           }
         ],

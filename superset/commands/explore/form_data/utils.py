@@ -37,9 +37,12 @@ def check_access(
     datasource_id: int,
     chart_id: Optional[int],
     datasource_type: DatasourceType,
+    dashboard_id: Optional[int] = None,
 ) -> None:
     try:
-        explore_check_access(datasource_id, chart_id, datasource_type)
+        explore_check_access(
+            datasource_id, chart_id, datasource_type, dashboard_id=dashboard_id
+        )
     except (ChartNotFoundError, DatasetNotFoundError) as ex:
         raise TemporaryCacheResourceNotFoundError from ex
     except (

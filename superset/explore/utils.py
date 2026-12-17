@@ -18,7 +18,7 @@ from typing import Optional
 
 from jinja2.exceptions import TemplateError
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.commands.chart.exceptions import (
     ChartAccessDeniedError,
     ChartNotFoundError,
@@ -37,6 +37,8 @@ from superset.daos.dataset import DatasetDAO
 from superset.daos.query import QueryDAO
 from superset.daos.semantic_layer import SemanticViewDAO
 from superset.exceptions import SupersetTemplateException
+from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.semantic_layers.access import (
     is_semantic_layers_enabled,
     SemanticLayersDisabledError,
@@ -114,11 +116,57 @@ def check_datasource_access(
     raise DatasourceNotFoundValidationError()
 
 
+def dashboard_bound_dashboard(
+    slc: Slice, dashboard_id: Optional[int]
+) -> Optional[Dashboard]:
+    """
+    Return the dashboard whose viewer grant covers ``slc`` on a request
+    bound to it, or None when the grant does not apply.
+
+    A request is bound to a dashboard when it carries the dashboard's id
+    (``dashboard_id``), which the frontend sends when a chart is opened
+    in Explore from the dashboard page. The grant is the request-bound
+    one chart-data requests already use: listed viewers of a published
+    dashboard may read its member charts and their datasources while
+    ``VIEWER_PROMISCUOUS_MODE`` is on (with ``ENABLE_VIEWERS``). It never
+    applies to a bare chart load, to a chart that is not a member of the
+    named dashboard, or to dashboard editors, who the grant deliberately
+    excludes.
+    """
+    if dashboard_id is None:
+        return None
+
+    dashboard = db.session.query(Dashboard).filter_by(id=dashboard_id).one_or_none()
+    if (
+        dashboard is None
+        or not security_manager.has_promiscuous_dashboard_access(dashboard)
+        or slc not in dashboard.slices
+        or not security_manager.can_access_dashboard(dashboard)
+    ):
+        return None
+
+    return dashboard
+
+
 def check_access(
     datasource_id: int,
     chart_id: Optional[int],
     datasource_type: DatasourceType,
+    dashboard_id: Optional[int] = None,
 ) -> Optional[bool]:
+    if dashboard_id is not None and chart_id:
+        # A dashboard-bound Explore session (bootstrap, form-data store
+        # and reload) is covered by the dashboard's viewer grant, but
+        # only for the member chart's own datasource: naming a different
+        # datasource falls through to the regular checks below.
+        chart = ChartDAO.find_by_id(chart_id, skip_base_filter=True)
+        if (
+            chart is not None
+            and (chart.datasource_id, chart.datasource_type)
+            == (datasource_id, DatasourceType(datasource_type).value)
+            and dashboard_bound_dashboard(chart, dashboard_id) is not None
+        ):
+            return True
     check_datasource_access(datasource_id, datasource_type)
     if not chart_id:
         return True

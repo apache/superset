@@ -169,6 +169,7 @@ const ExploreChartPanel = ({
   datasource,
   errorMessage,
   form_data: formData,
+  dashboardId,
   onQuery,
   actions,
   timeout,
@@ -195,6 +196,16 @@ const ExploreChartPanel = ({
       }
     },
     [dispatch, chart.id, vizType],
+  );
+
+  // The form data rebuilt from the registered controls drops
+  // `dashboardId` (it is not a control), so a dashboard-bound Explore
+  // session would send an unbound chart-data request and a dashboard
+  // viewer would be denied. Add it back for the query, the way
+  // addHistory does for the stored form data.
+  const queryFormDataWithDashboard = useMemo(
+    () => (dashboardId && formData ? { ...formData, dashboardId } : formData),
+    [dashboardId, formData],
   );
 
   const mergedOwnState = useMemo(
@@ -282,15 +293,15 @@ const ExploreChartPanel = ({
   const refreshCachedQuery = useCallback(() => {
     actions.setForceQuery(true);
     actions.postChartFormData(
-      formData,
+      queryFormDataWithDashboard,
       true,
       timeout ?? 0,
       chart.id,
       undefined,
       ownState,
     );
-    actions.updateQueryFormData(formData, chart.id);
-  }, [actions, chart.id, formData, ownState, timeout]);
+    actions.updateQueryFormData(queryFormDataWithDashboard, chart.id);
+  }, [actions, chart.id, queryFormDataWithDashboard, ownState, timeout]);
 
   const onCollapseChange = useCallback((isOpen: boolean) => {
     let splitSizes: PanelSizes;
@@ -328,7 +339,7 @@ const ExploreChartPanel = ({
             force={force}
             datasource={datasource}
             errorMessage={errorMessage}
-            formData={formData}
+            formData={queryFormDataWithDashboard}
             latestQueryFormData={chart.latestQueryFormData}
             onQuery={onQuery}
             queriesResponse={chart.queriesResponse}
@@ -366,7 +377,7 @@ const ExploreChartPanel = ({
       datasource,
       errorMessage,
       force,
-      formData,
+      queryFormDataWithDashboard,
       handleChartStateChange,
       onQuery,
       mergedOwnState,

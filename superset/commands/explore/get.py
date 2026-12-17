@@ -38,8 +38,8 @@ from superset.daos.exceptions import DatasourceNotFound
 from superset.exceptions import SupersetException
 from superset.explore.exceptions import WrongEndpointError
 from superset.explore.permalink.exceptions import ExplorePermalinkGetFailedError
+from superset.explore.utils import dashboard_bound_dashboard
 from superset.extensions import security_manager
-from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.models.sql_lab import Query
 from superset.superset_typing import ExplorableData
@@ -51,38 +51,6 @@ from superset.views.utils import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _dashboard_bound_dashboard(
-    slc: "Slice", dashboard_id: Optional[int]
-) -> Optional[Dashboard]:
-    """
-    Return the dashboard whose viewer grant covers loading ``slc`` in a
-    bootstrap request bound to it, or None when the grant does not apply.
-
-    A bootstrap request is bound to a dashboard when it carries the
-    dashboard's id (``dashboard_id``), which the frontend sends when
-    a chart is opened in Explore from the dashboard page. The grant is
-    the request-bound one chart-data requests already use: listed
-    viewers of a published dashboard may read its member charts and
-    their datasources while ``VIEWER_PROMISCUOUS_MODE`` is on (with
-    ``ENABLE_VIEWERS``). It never applies to a bare chart load, to a
-    chart that is not a member of the named dashboard, or to dashboard
-    editors, who the grant deliberately excludes.
-    """
-    if dashboard_id is None:
-        return None
-
-    dashboard = db.session.query(Dashboard).filter_by(id=dashboard_id).one_or_none()
-    if (
-        dashboard is None
-        or not security_manager.has_promiscuous_dashboard_access(dashboard)
-        or slc not in dashboard.slices
-        or not security_manager.can_access_dashboard(dashboard)
-    ):
-        return None
-
-    return dashboard
 
 
 def _authorize_datasource(
@@ -97,7 +65,7 @@ def _authorize_datasource(
     routing below is testable without a request context.
     """
     if slc:
-        if _dashboard_bound_dashboard(slc, dashboard_id) is None:
+        if dashboard_bound_dashboard(slc, dashboard_id) is None:
             security_manager.raise_for_access(chart=slc)
         # Chart access — standalone, or through the dashboard's viewer
         # grant on a bound load — covers only the chart's own datasource.
@@ -169,9 +137,22 @@ class GetExploreCommand(BaseCommand, ABC):
                 initial_form_data["url_params"] = dict(url_params)
             permalink_chart_state = state.get("chartState")
         elif self._form_data_key:
-            parameters = FormDataCommandParameters(key=self._form_data_key)
+            parameters = FormDataCommandParameters(
+                key=self._form_data_key, dashboard_id=self._dashboard_id
+            )
             value = GetFormDataCommand(parameters).run()
             initial_form_data = json.loads(value) if value else {}
+
+        if self._dashboard_id is None:
+            # A reload from a form_data_key alone (the URL lost its
+            # dashboard_id) still carries the binding the session was
+            # stored under. It is only a claim: the bound check below
+            # re-evaluates the grant for the current user.
+            stored_dashboard_id = initial_form_data.get("dashboardId")
+            if isinstance(stored_dashboard_id, int) and not isinstance(
+                stored_dashboard_id, bool
+            ):
+                self._dashboard_id = stored_dashboard_id
 
         message = None
 
@@ -210,7 +191,7 @@ class GetExploreCommand(BaseCommand, ABC):
                 bound_slc = (
                     db.session.query(Slice).filter_by(id=bound_slice_id).one_or_none()
                 )
-                if bound_slc and _dashboard_bound_dashboard(
+                if bound_slc and dashboard_bound_dashboard(
                     bound_slc, self._dashboard_id
                 ):
                     slice_form_data = bound_slc.form_data.copy()

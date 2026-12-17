@@ -331,3 +331,109 @@ def test_explore_http_denies_dataset_only_request_from_outsider(
         "&datasource_type=table"
     )
     assert resp.status_code == 403
+
+
+def _form_data_payload(fixtures: dict[str, Any], dashboard_id: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "datasource_id": fixtures["dataset_id"],
+        "datasource_type": "table",
+        "chart_id": fixtures["chart_id"],
+        "form_data": json.dumps(
+            {
+                "datasource": f"{fixtures['dataset_id']}__table",
+                "slice_id": fixtures["chart_id"],
+                "viz_type": "table",
+                "row_limit": 123,
+                **({"dashboardId": dashboard_id} if dashboard_id else {}),
+            }
+        ),
+    }
+    if dashboard_id:
+        payload["dashboard_id"] = dashboard_id
+    return payload
+
+
+@pytest.mark.usefixtures("explore_bound_fixtures")
+@with_feature_flags(ENABLE_VIEWERS=True)
+@with_config({"VIEWER_PROMISCUOUS_MODE": True})
+def test_explore_bound_form_data_round_trip_allows_dashboard_viewer(
+    explore_bound_fixtures, test_client
+):
+    """A dashboard viewer in bound Explore can store form data, update it,
+    read it back, and reload the bootstrap from its key: without the
+    binding on these steps the viewer gets no form_data_key and a reload
+    drops the edits."""
+    login(test_client, username=VIEWER_USERNAME, password=USER_PASSWORD)
+    dashboard_id = explore_bound_fixtures["dashboard_id"]
+
+    resp = test_client.post(
+        "api/v1/explore/form_data",
+        json=_form_data_payload(explore_bound_fixtures, dashboard_id),
+    )
+    assert resp.status_code == 201
+    key = json.loads(resp.data.decode("utf-8"))["key"]
+
+    resp = test_client.put(
+        f"api/v1/explore/form_data/{key}",
+        json=_form_data_payload(explore_bound_fixtures, dashboard_id),
+    )
+    assert resp.status_code == 200
+
+    resp = test_client.get(
+        f"api/v1/explore/form_data/{key}?dashboard_id={dashboard_id}"
+    )
+    assert resp.status_code == 200
+    stored = json.loads(json.loads(resp.data.decode("utf-8"))["form_data"])
+    assert stored["row_limit"] == 123
+
+    result = _bootstrap(
+        test_client,
+        VIEWER_USERNAME,
+        f"form_data_key={key}&dashboard_id={dashboard_id}",
+    )
+    assert result["slice"]["slice_id"] == explore_bound_fixtures["chart_id"]
+    assert result["form_data"]["row_limit"] == 123
+
+
+@pytest.mark.usefixtures("explore_bound_fixtures")
+@with_feature_flags(ENABLE_VIEWERS=True)
+@with_config({"VIEWER_PROMISCUOUS_MODE": True})
+def test_explore_form_data_without_binding_denies_dashboard_viewer(
+    explore_bound_fixtures, test_client
+):
+    """Storing form data without the dashboard binding stays denied for a
+    viewer with no dataset permission, as does binding to a dashboard
+    the chart is not a member of."""
+    login(test_client, username=VIEWER_USERNAME, password=USER_PASSWORD)
+
+    resp = test_client.post(
+        "api/v1/explore/form_data",
+        json=_form_data_payload(explore_bound_fixtures, None),
+    )
+    assert resp.status_code == 403
+
+    resp = test_client.post(
+        "api/v1/explore/form_data",
+        json=_form_data_payload(
+            explore_bound_fixtures, explore_bound_fixtures["other_dashboard_id"]
+        ),
+    )
+    assert resp.status_code == 403
+
+
+@pytest.mark.usefixtures("explore_bound_fixtures")
+@with_feature_flags(ENABLE_VIEWERS=True)
+@with_config({"VIEWER_PROMISCUOUS_MODE": True})
+def test_explore_bound_form_data_denies_dashboard_editor(
+    explore_bound_fixtures, test_client
+):
+    """A dashboard editor is not a listed viewer: the bound form-data
+    store stays denied, matching the bootstrap."""
+    login(test_client, username=EDITOR_USERNAME, password=USER_PASSWORD)
+    resp = test_client.post(
+        "api/v1/explore/form_data",
+        json=_form_data_payload(
+            explore_bound_fixtures, explore_bound_fixtures["dashboard_id"]
+        ),
+    )
+    assert resp.status_code == 403

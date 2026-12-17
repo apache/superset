@@ -50,7 +50,16 @@ class DeleteFormDataCommand(BaseCommand, ABC):
                 datasource_id: int = state["datasource_id"]
                 chart_id: Optional[int] = state["chart_id"]
                 datasource_type = DatasourceType(state["datasource_type"])
-                check_access(datasource_id, chart_id, datasource_type)
+                check_access(
+                    datasource_id,
+                    chart_id,
+                    datasource_type,
+                    dashboard_id=(
+                        self._cmd_params.dashboard_id
+                        if self._cmd_params.dashboard_id is not None
+                        else state.get("dashboard_id")
+                    ),
+                )
                 if state["owner"] != get_user_id():
                     raise TemporaryCacheAccessDeniedError()
                 tab_id = self._cmd_params.tab_id

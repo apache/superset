@@ -96,3 +96,47 @@ test('postFormData without optional params should work', async () => {
     },
   });
 });
+
+test('postFormData sends dashboard_id for a dashboard-bound session', async () => {
+  (SupersetClient.post as jest.Mock).mockResolvedValue({
+    json: { key: 'bound-key' },
+  });
+
+  await postFormData(1, 'table', { slice_id: 42, dashboardId: 7 }, 42, 'tab-7');
+
+  expect(SupersetClient.post).toHaveBeenCalledWith({
+    endpoint: 'api/v1/explore/form_data?tab_id=tab-7',
+    jsonPayload: {
+      datasource_id: 1,
+      datasource_type: 'table',
+      form_data: JSON.stringify({ slice_id: 42, dashboardId: 7 }),
+      chart_id: 42,
+      dashboard_id: 7,
+    },
+  });
+});
+
+test('putFormData sends dashboard_id for a dashboard-bound session', async () => {
+  (SupersetClient.put as jest.Mock).mockResolvedValue({
+    json: { message: 'Form data updated' },
+  });
+
+  await putFormData(
+    1,
+    'table',
+    'bound-key',
+    { slice_id: 42, dashboardId: 7 },
+    42,
+  );
+
+  expect(SupersetClient.put).toHaveBeenCalledWith({
+    endpoint: 'api/v1/explore/form_data/bound-key',
+    jsonPayload: {
+      datasource_id: 1,
+      datasource_type: 'table',
+      form_data: JSON.stringify({ slice_id: 42, dashboardId: 7 }),
+      chart_id: 42,
+      dashboard_id: 7,
+    },
+  });
+});
