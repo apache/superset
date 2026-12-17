@@ -826,6 +826,12 @@ assists people when migrating to a new version.
   Existing charts using these grains will regroup, and cached results may show
   the old buckets until they expire.
 
+- The time grains for Ocient now use `DATE_TRUNC` instead of `ROUND`, so each
+  timestamp lands in the bucket it falls in. Previously `ROUND` could push a
+  row into the next bucket (with a Month grain, `2026-01-20` showed up under
+  February). Existing time-series charts on Ocient will regroup, and cached
+  results may show the old buckets until they expire.
+
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
   `supports_partition_filter_mapping = True`: Hive and Impala, plus the specs
