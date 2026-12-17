@@ -1457,7 +1457,6 @@ def test_email_dashboard_report_schedule(
             statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
 
 
-@pytest.mark.usefixtures("tabbed_dashboard")
 @patch("superset.utils.screenshots.DashboardScreenshot.get_screenshot")
 @patch("superset.reports.notifications.email.send_email_smtp")
 @patch.dict(
@@ -1466,6 +1465,7 @@ def test_email_dashboard_report_schedule(
 def test_email_dashboard_report_schedule_with_tab_anchor(
     _email_mock,  # noqa: PT019
     _screenshot_mock,  # noqa: PT019
+    tabbed_dashboard,  # noqa: F811
 ):
     """
     ExecuteReport Command: Test dashboard email report schedule with tab metadata
@@ -1475,12 +1475,12 @@ def test_email_dashboard_report_schedule_with_tab_anchor(
         with patch(
             "superset.extensions.stats_logger_manager.instance.gauge"
         ) as statsd_mock:
-            # get tabbed dashboard fixture
-            dashboard = db.session.query(Dashboard).all()[1]
-            # build report_schedule
+            # The anchor below only exists on the tabbed dashboard fixture, so
+            # take it by name: an unordered positional lookup returns whichever
+            # dashboard the test database happens to hold second.
             report_schedule = create_report_notification(
                 email_target="target@email.com",
-                dashboard=dashboard,
+                dashboard=tabbed_dashboard,
                 extra={
                     "dashboard": {
                         "anchor": "TAB-L2AB",
@@ -1490,28 +1490,29 @@ def test_email_dashboard_report_schedule_with_tab_anchor(
                     }
                 },
             )
-            AsyncExecuteReportScheduleCommand(
-                TEST_ID, report_schedule.id, datetime.utcnow()
-            ).run()
+            try:
+                AsyncExecuteReportScheduleCommand(
+                    TEST_ID, report_schedule.id, datetime.utcnow()
+                ).run()
 
-            # Assert logs are correct
-            assert_log(ReportState.SUCCESS)
-            statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
+                # Assert logs are correct
+                assert_log(ReportState.SUCCESS)
+                statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
 
-            pl = (
-                db.session.query(KeyValueEntry)
-                .order_by(KeyValueEntry.id.desc())
-                .first()
-            )
+                pl = (
+                    db.session.query(KeyValueEntry)
+                    .order_by(KeyValueEntry.id.desc())
+                    .first()
+                )
 
-            value = json.loads(pl.value)
-            # test that report schedule extra json matches permalink state
-            assert report_schedule.extra["dashboard"] == value["state"]
-
-            # remove report_schedule
-            cleanup_report_schedule(report_schedule)
-            # remove permalink kvalues
-            reset_key_values()
+                value = json.loads(pl.value)
+                # test that report schedule extra json matches permalink state
+                assert report_schedule.extra["dashboard"] == value["state"]
+            finally:
+                # A failed assert must still clean up, or the leaked schedule
+                # breaks the name-uniqueness of every later test in this file.
+                cleanup_report_schedule(report_schedule)
+                reset_key_values()
 
 
 @pytest.mark.parametrize(
@@ -1528,7 +1529,6 @@ def test_email_dashboard_report_schedule_with_tab_anchor(
         None,
     ],
 )
-@pytest.mark.usefixtures("tabbed_dashboard")
 @patch("superset.utils.screenshots.DashboardScreenshot.get_screenshot")
 @patch("superset.reports.notifications.email.send_email_smtp")
 @patch.dict(
@@ -1540,6 +1540,7 @@ def test_dashboard_report_executor_without_access_is_logged(
     email_mock,
     screenshot_mock,
     dashboard_state,
+    tabbed_dashboard,  # noqa: F811
 ):
     """
     ExecuteReport Command: an executor that cannot access the dashboard must
@@ -1571,10 +1572,11 @@ def test_dashboard_report_executor_without_access_is_logged(
             )
         return original_raise_for_access(**kwargs)
 
-    dashboard = db.session.query(Dashboard).all()[1]
+    # The parametrized anchor only exists on the tabbed dashboard fixture, so
+    # take it by name rather than by an unordered positional lookup.
     report_schedule = create_report_notification(
         email_target="target@email.com",
-        dashboard=dashboard,
+        dashboard=tabbed_dashboard,
         extra={"dashboard": dashboard_state} if dashboard_state else None,
     )
     try:
@@ -1608,7 +1610,6 @@ def test_dashboard_report_executor_without_access_is_logged(
         reset_key_values()
 
 
-@pytest.mark.usefixtures("tabbed_dashboard")
 @patch("superset.utils.screenshots.DashboardScreenshot.get_screenshot")
 @patch("superset.reports.notifications.email.send_email_smtp")
 @patch.dict(
@@ -1617,6 +1618,7 @@ def test_dashboard_report_executor_without_access_is_logged(
 def test_email_dashboard_report_schedule_disabled_tabs(
     _email_mock,  # noqa: PT019
     _screenshot_mock,  # noqa: PT019
+    tabbed_dashboard,  # noqa: F811
 ):
     """
     ExecuteReport Command: Test dashboard email report schedule with tab metadata
@@ -1626,12 +1628,12 @@ def test_email_dashboard_report_schedule_disabled_tabs(
         with patch(
             "superset.extensions.stats_logger_manager.instance.gauge"
         ) as statsd_mock:
-            # get tabbed dashboard fixture
-            dashboard = db.session.query(Dashboard).all()[1]
-            # build report_schedule
+            # The anchor below only exists on the tabbed dashboard fixture, so
+            # take it by name: an unordered positional lookup returns whichever
+            # dashboard the test database happens to hold second.
             report_schedule = create_report_notification(
                 email_target="target@email.com",
-                dashboard=dashboard,
+                dashboard=tabbed_dashboard,
                 extra={
                     "dashboard": {
                         "anchor": "TAB-L2AB",
@@ -1641,21 +1643,23 @@ def test_email_dashboard_report_schedule_disabled_tabs(
                     }
                 },
             )
-            AsyncExecuteReportScheduleCommand(
-                TEST_ID, report_schedule.id, datetime.utcnow()
-            ).run()
+            try:
+                AsyncExecuteReportScheduleCommand(
+                    TEST_ID, report_schedule.id, datetime.utcnow()
+                ).run()
 
-            # Assert logs are correct
-            assert_log(ReportState.SUCCESS)
-            statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
+                # Assert logs are correct
+                assert_log(ReportState.SUCCESS)
+                statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
 
-            permalinks = db.session.query(KeyValueEntry).all()
+                permalinks = db.session.query(KeyValueEntry).all()
 
-            # test that report schedule extra json matches permalink state
-            assert len(permalinks) == 0
-
-            # remove report_schedule
-            cleanup_report_schedule(report_schedule)
+                # test that report schedule extra json matches permalink state
+                assert len(permalinks) == 0
+            finally:
+                # A failed assert must still clean up, or the leaked schedule
+                # breaks the name-uniqueness of every later test in this file.
+                cleanup_report_schedule(report_schedule)
 
 
 @pytest.mark.usefixtures(
