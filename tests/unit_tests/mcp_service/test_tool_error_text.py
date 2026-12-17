@@ -202,13 +202,12 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     ),
     (
         "dataset/tool/query_dataset.py",
-        "_query_context_validation_error",
-        "parameter MarshmallowValidationError",
+        "_time_range_error",
+        "parameter TimeRangeAmbiguousError | TimeRangeParseFailError",
         0,
     ): (
-        "query-context validation, such as the date parser's text about the "
-        "caller's unparsable time range; normalized messages follow the guest "
-        "redaction rule"
+        "the date parser's text about the caller's unparsable time range; "
+        "normalized messages follow the guest redaction rule"
     ),
     (
         "chart/validation/dataset_validator.py",

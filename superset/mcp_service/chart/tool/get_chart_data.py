@@ -37,6 +37,8 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 from superset.charts.data.form_data import set_query_context_form_data
 from superset.commands.chart.exceptions import (
     ChartDataQueryValidationError,
+    TimeRangeAmbiguousError,
+    TimeRangeParseFailError,
 )
 from superset.commands.exceptions import CommandException
 from superset.exceptions import (
@@ -177,13 +179,15 @@ def _validation_error(
     return ChartError(error=message, error_type="ValidationError")
 
 
-def _query_context_validation_error(exc: MarshmallowValidationError) -> ChartError:
-    """Report a query context that failed schema validation, such as an
-    unparsable time range, in the category of the chart-data API's 400.
+# The date parser's errors about a time range it cannot read. They are
+# marshmallow ValidationErrors, which no other handler here recognises.
+_TIME_RANGE_ERRORS = (TimeRangeAmbiguousError, TimeRangeParseFailError)
 
-    The date parser raises a marshmallow ``ValidationError`` while the query
-    context is built. When that happens in the query-context schema's
-    ``post_load``, marshmallow re-raises it as a plain ``ValidationError``.
+
+def _query_context_validation_error(exc: MarshmallowValidationError) -> ChartError:
+    """Report a query context that failed validation, such as an unparsable
+    time range, in the category of the chart-data API's 400.
+
     Embedded guests get the generic message.
     """
     detail: str = sanitize_error_message(str(exc.normalized_messages()))
@@ -1029,7 +1033,20 @@ async def _get_chart_data(  # noqa: C901
 
                 # Create QueryContext from the saved context using the schema
                 # This is exactly how the API does it
-                query_context = ChartDataQueryContextSchema().load(query_context_json)
+                try:
+                    query_context = ChartDataQueryContextSchema().load(
+                        query_context_json
+                    )
+                except MarshmallowValidationError as ex:
+                    # The schema's post_load builds the query context, and
+                    # marshmallow re-raises a validation error from it, such
+                    # as the date parser's, as a plain ValidationError.
+                    logger.warning(
+                        "Query context validation failed for chart %s: %s",
+                        chart_id,
+                        ex,
+                    )
+                    return _query_context_validation_error(ex)
 
             await ctx.report_progress(3, 4, "Executing data query")
             await ctx.debug(
@@ -1346,12 +1363,8 @@ async def _get_chart_data(  # noqa: C901
             # The chart-data API answers 403; keep refusals out of DataError.
             logger.warning("Chart data access refused for chart %s", chart_id)
             return _access_denied_error(ex)
-        except MarshmallowValidationError as ex:
-            logger.warning(
-                "Chart query context validation failed for chart %s: %s",
-                chart_id,
-                ex,
-            )
+        except _TIME_RANGE_ERRORS as ex:
+            logger.warning("Chart time range rejected for chart %s: %s", chart_id, ex)
             return _query_context_validation_error(ex)
         except (CommandException, SupersetException, ValueError) as data_error:
             # Same rule as the chart-data API: engine text for a signed-in
@@ -1618,8 +1631,8 @@ async def _query_from_form_data(  # noqa: C901
     except SupersetSecurityException as ex:
         logger.warning("Unsaved chart data access refused")
         return _access_denied_error(ex)
-    except MarshmallowValidationError as ex:
-        logger.warning("Unsaved chart query context validation failed: %s", ex)
+    except _TIME_RANGE_ERRORS as ex:
+        logger.warning("Unsaved chart time range rejected: %s", ex)
         return _query_context_validation_error(ex)
     except (CommandException, SupersetException, ValueError) as e:
         return internal_error_response(

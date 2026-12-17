@@ -4602,6 +4602,37 @@ async def test_unparsable_time_range_is_validation_error(
         assert guidance in data["error"]
 
 
+@pytest.mark.asyncio
+async def test_other_marshmallow_error_while_querying_is_not_validation_error(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the date parser's errors become the caller's ValidationError.
+
+    A marshmallow ValidationError raised while the query runs, such as a
+    database's invalid stored OAuth2 configuration, is a server fault: its
+    text must not reach the caller as validation guidance.
+    """
+    from marshmallow import ValidationError as MarshmallowValidationError
+
+    routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
+    routing._patch_query_path(
+        monkeypatch,
+        routing._make_chart(),
+        MarshmallowValidationError({"secret": ["Missing data for required field."]}),
+    )
+
+    async with Client(mcp_server) as client:
+        result: Any = await client.call_tool(
+            "get_chart_data", {"request": {"identifier": 1}}
+        )
+        data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["error_type"] != "ValidationError"
+    assert "secret" not in data["error"]
+
+
 MISSING_VALUE_QUERY: dict[str, Any] = {
     "columns": ["STATUS"],
     "metrics": ["ORDER_COUNT"],

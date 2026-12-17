@@ -1522,7 +1522,7 @@ async def test_query_dataset_unparsable_time_range(
     ``"foo : bar"`` carries the separator, so the request guard leaves it to
     the parser, which raises ``TimeRangeParseFailError``.
     """
-    dataset = _make_dataset(main_dttm_col="order_date")
+    dataset: Any = _make_dataset(main_dttm_col="order_date")
 
     def create_with_real_parser(**kwargs: Any) -> MagicMock:
         for query in kwargs.get("queries", []):
@@ -1547,7 +1547,7 @@ async def test_query_dataset_unparsable_time_range(
         ),
     ):
         async with Client(mcp_server) as client:
-            result = await client.call_tool(
+            result: Any = await client.call_tool(
                 "query_dataset",
                 {
                     "request": {
@@ -1558,9 +1558,9 @@ async def test_query_dataset_unparsable_time_range(
                 },
             )
 
-    data = json.loads(result.content[0].text)
+    data: dict[str, Any] = json.loads(result.content[0].text)
     assert data["error_type"] == "ValidationError"
-    guidance = "Cannot parse time string [foo"
+    guidance: str = "Cannot parse time string [foo"
     if guest:
         assert str(GENERIC_ERROR_MESSAGE) in data["error"]
         assert guidance not in data["error"]
