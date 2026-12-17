@@ -24,7 +24,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  \n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-30 09:40-0800\n"
+"POT-Creation-Date: 2026-12-16 17:17-0800\n"
 "PO-Revision-Date: 2024-07-14 15:10+0300\n"
 "Last-Translator: Abdalrahim G. Fakhouri <abdilra7eem@yahoo.com>\n"
 "Language: ar\n"
@@ -5769,6 +5769,13 @@ msgstr "قواعد البيانات"
 
 msgid "Dataset"
 msgstr "مجموعة البيانات"
+
+#, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
 
 #, python-format
 msgid "Dataset %(table)s already exists"
@@ -16661,6 +16668,9 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr "تم حفظ لوحة التحكم"
 
+msgid "The dashboard layout (position_json) is not a JSON object"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -16998,6 +17008,11 @@ msgid ""
 msgstr ""
 "لم يتم تكوين metadata_params في الحقل الإضافي بشكل صحيح. المفتاح %(key)s "
 "غير صالح."
+
+msgid ""
+"The metadata_params in Extra field must be a mapping from string keys to "
+"values."
+msgstr ""
 
 msgid ""
 "The metadata_params object gets unpacked into the sqlalchemy.MetaData "
@@ -21678,12 +21693,9 @@ msgstr "قم بالتوسع"
 msgid "extra.dashboard must be an object"
 msgstr "extra.dashboard يجب أن يكون كائناً"
 
-msgid "extra.dashboard.position_json is not valid JSON"
-msgstr ""
-
 msgid ""
-"extra.nativeFilters could not be validated: dashboard metadata is not "
-"valid JSON"
+"extra.nativeFilters could not be validated: dashboard metadata is not a "
+"valid JSON object"
 msgstr ""
 
 msgid "failed"

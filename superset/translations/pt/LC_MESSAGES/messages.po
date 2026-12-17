@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-30 09:40-0800\n"
+"POT-Creation-Date: 2026-12-16 17:17-0800\n"
 "PO-Revision-Date: 2026-07-17 14:21+0000\n"
 "Last-Translator: José Teixeira <jose.teixeira@douroeci.com>\n"
 "Language: pt\n"
@@ -6821,6 +6821,13 @@ msgstr "Bases de dados"
 
 msgid "Dataset"
 msgstr "Conjunto de Dados"
+
+#, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
 
 #, python-format
 msgid "Dataset %(table)s already exists"
@@ -19941,6 +19948,9 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr "Dashboard gravado com sucesso."
 
+msgid "The dashboard layout (position_json) is not a JSON object"
+msgstr ""
+
 msgid ""
 "The dashboard this report targets was deleted. Restore the dashboard, or "
 "update the report to point at an active dashboard."
@@ -20356,6 +20366,11 @@ msgid ""
 msgstr ""
 "O metadata_params no campo Extra não está configurado correctamente. A "
 "chave %(key)s é inválida."
+
+msgid ""
+"The metadata_params in Extra field must be a mapping from string keys to "
+"values."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -26217,12 +26232,9 @@ msgstr "expandir"
 msgid "extra.dashboard must be an object"
 msgstr "extra.dashboard deve ser um objeto"
 
-msgid "extra.dashboard.position_json is not valid JSON"
-msgstr ""
-
 msgid ""
-"extra.nativeFilters could not be validated: dashboard metadata is not "
-"valid JSON"
+"extra.nativeFilters could not be validated: dashboard metadata is not a "
+"valid JSON object"
 msgstr ""
 
 msgid "failed"
