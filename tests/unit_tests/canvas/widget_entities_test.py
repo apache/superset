@@ -1135,23 +1135,55 @@ def test_table_legacy_column_formats_survive_unrelated_draft_saves(
         "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
     )
     props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
-    legacy = {
+    legacy: dict[str, Any] = {
         **props,
         "inheritMetricFormats": False,
         "columnDefs": [
             {
                 "field": "count",
                 "numberFormat": "MMM YYYY",
+                "number_format": "invalid",
+                "dateFormat": "MMM YYYY",
                 "currencyFormat": {},
+                "currency_format": {},
                 "width": 100,
             },
             {
                 "field": "other",
+                "date_format": "%b %Y",
                 "numberFormat": "$.2s",
                 "currencyFormat": {"symbol": "USD"},
             },
         ],
     }
+    if version == 1:
+        legacy["dataBinding"] = {
+            **props["dataBinding"],
+            "filters": [
+                {
+                    "expressionType": "SIMPLE",
+                    "subject": "region",
+                    "operator": "==",
+                    "comparator": "FR",
+                }
+            ],
+        }
+    expected_columns = [
+        {
+            key: value
+            for key, value in column.items()
+            if key
+            not in {
+                "dateFormat",
+                "date_format",
+                "numberFormat",
+                "number_format",
+                "currencyFormat",
+                "currency_format",
+            }
+        }
+        for column in legacy["columnDefs"]
+    ]
     with patch.dict(widget_registry, {"ag-grid-table": AgGridTable}):
         apply_ops(
             1,
@@ -1177,10 +1209,7 @@ def test_table_legacy_column_formats_survive_unrelated_draft_saves(
         else:
             rendered = render_context(json.loads(canvas.definition))
             read_props = rendered["widgets"][widget_id]["props"]
-            assert read_props["columnDefs"] == [
-                {"field": "count", "width": 100},
-                {"field": "other"},
-            ]
+            assert read_props["columnDefs"] == expected_columns
             read_props["columnDefs"][0]["width"] = 120
             draft = CreateCanvasDraftCommand(canvas.id).run()
             draft, _ = ApplyCanvasDraftOperationsCommand(
@@ -1191,8 +1220,11 @@ def test_table_legacy_column_formats_survive_unrelated_draft_saves(
             assert commit_draft(client, draft).status_code == 200
         session.refresh(widget)
         assert widget.schema_version == 4
-        assert widget.props["columnDefs"] == [
-            {"field": "count", "width": 100 if stale_pending else 120},
-            {"field": "other"},
-        ]
+        expected_columns[0]["width"] = 100 if stale_pending else 120
+        assert widget.props["columnDefs"] == expected_columns
         assert widget.props["inheritMetricFormats"] is False
+
+        if version == 1:
+            assert widget.props["dataBinding"]["filters"] == [
+                {"column": "region", "op": "=", "value": "FR"}
+            ]

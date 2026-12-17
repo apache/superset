@@ -24,15 +24,22 @@ assists people when migrating to a new version.
 
 ## Next
 
-- Canvas querying widgets use schema version 4 for explicit KPI/table
-  `numberFormat` and `currencyFormat` controls. The chained v3-to-v4 migrator
-  removes pre-existing `numberFormat`/`currencyFormat` keys inside `columnDefs`:
-  these keys were stored but ignored, so retaining them would change displays
-  or make invalid legacy keys block unrelated saves. Other column properties
-  remain intact. Newly authored controls at v4 are active. Column currency null
-  opts out of table/saved currency objects. Any KPI affix conflicts with an
-  explicit currency object; literal dollar affixes also conflict with dollar
-  directives, including registered aliases. No date-display change is included.
+- Canvas ECharts, KPI tiles and tables use widget schema version 4 for explicit
+  number, currency and date controls and readable monthly chart labels. A single
+  chained v3-to-v4 props migrator removes previously ignored
+  `numberFormat`/`currencyFormat`/`dateFormat` column keys (including snake-case
+  aliases) and pins unformatted monthly ECharts category axes to their canonical
+  `YYYY-MM` labels. Existing saved canvases keep their display and remain editable;
+  unrelated column properties, explicit axis formats and earlier compatibility
+  pins survive. New controls authored at v4 are active.
+  New monthly category axes default to UTC `%b %Y` (`Jan 2003`), with matching
+  axis-trigger tooltip headers. Item-trigger tooltips retain raw values. Table
+  dates change only with an opt-in `columnDefs[].dateFormat` on a temporal result
+  column; omitted formats preserve table display. Column currency null opts out
+  of table/saved currency objects. Any KPI affix conflicts with an explicit
+  currency object; literal dollar affixes also conflict with dollar directives,
+  including registered aliases. Raw values and query ordering are unchanged.
+  This is a widget-props migration, not a database migration.
 
 - Canvas ECharts, KPI tiles and tables inherit saved metric formats starting
   at schema version 3. The chained

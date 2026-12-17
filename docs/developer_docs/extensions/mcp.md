@@ -391,6 +391,11 @@ omit `fields`; consumers must treat absence as no display hints. External previe
 renderers must explicitly adopt this additive contract before using these hints;
 adding the payload does not by itself implement formatting in those renderers.
 
+New monthly Canvas category axes display `Jan 2003` (`%b %Y`); values remain
+`YYYY-MM` for templates, filters and `orderBy`. Use `{value}` to retain canonical
+axis labels, or `{{axisValueLabel}}` in axis-trigger tooltip templates to match the
+tick. Item tooltips stay raw; table `columnDefs[].dateFormat` is opt-in (temporal columns only).
+
 ### Response Format
 
 Use consistent response structures:

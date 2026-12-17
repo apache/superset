@@ -52,6 +52,7 @@ from superset.utils.number_format import (
     is_valid_d3_format,
     LEGACY_FORMAT_SHIMS,
 )
+from superset.utils.time_format import is_valid_d3_time_format
 
 FilterScalar = str | int | float | bool
 
@@ -297,7 +298,9 @@ class DataBinding(MetricControl):
             "this period: a monthly trend is `P1M` on a date dimension. "
             "`PT1H` hour, `P1D` day, `P1W` week, `P1M` month, `P3M` quarter, "
             "`P1Y` year; without `orderBy` the rows sort by period. Unset groups "
-            "by the raw values."
+            "by the raw values. New monthly category axes display `Jan 2003` "
+            "by default; values for templates, filters and orderBy remain "
+            "`YYYY-MM`. Do not add an axis formatter just to name months."
         ),
     )
     filters: list[BindingFilter] = Field(
@@ -442,6 +445,36 @@ class TableColumnDisplayControls(NumberDisplayControls):
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
+    date_format: str | None = Field(
+        default=None,
+        alias="dateFormat",
+        max_length=128,
+        title="Date format",
+        description=(
+            "Optional d3-time-format for this column only, e.g. '%b %Y' renders "
+            "a monthly bucket as Jan 2003; '%Y-%m-%d' renders a date. "
+            "Use percent directives or a registered name such as 'smart_date', "
+            "not Moment tokens (MMM YYYY) or ECharts time templates. "
+            "Applies only to temporal result columns: canonical query dates or "
+            "epoch milliseconds are parsed as UTC. On temporal columns it "
+            "takes precedence over number/currency formats for this column. "
+            "Omit/null/empty to keep the original display, including YYYY-MM "
+            "monthly buckets. Never changes row values or sorting."
+        ),
+    )
+
+    @field_validator("date_format")
+    @classmethod
+    def _valid_date_format(cls, value: str | None) -> str | None:
+        """Reject wrong-dialect and unsupported directives at the column path."""
+        value = value.strip() if value is not None else None
+        if not is_valid_d3_time_format(value):
+            raise ValueError(
+                "Invalid d3 date format; use '%b %Y', '%Y-%m-%d' or 'smart_date'; "
+                "Moment tokens and directives %D, %F, %h are unsupported"
+            )
+        return value or None
+
 
 class MetricTileControls(NumberDisplayControls, MetricFormatInheritanceControls):
     """Controls for the ``metric-tile`` widget (a single "big number")."""
@@ -542,6 +575,8 @@ class AgGridTableControls(NumberDisplayControls, MetricFormatInheritanceControls
             "dimension. Per-column formats beat table defaults, then saved metric "
             "metadata. Set currencyFormat to null on a column to opt out of "
             "table and saved currency objects; numberFormat remains independent. "
+            "Set dateFormat on a temporal column for an opt-in d3 date display "
+            "such as '%b %Y'; omit it to keep the original values. "
             "Other AG Grid options are preserved."
         ),
         json_schema_extra={"x-control": "code", "x-language": "json"},

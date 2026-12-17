@@ -32,6 +32,7 @@ import WithQuery from '../WithQuery';
 import { WidgetError, WidgetNoData, WidgetSkeleton } from '../WidgetStates';
 import { seriesFieldFormats } from './fieldFormats';
 import { withNumberFormats } from './numberFormat';
+import { withMonthlyFormats } from './temporalFormat';
 import { resolveOption } from './resolveBindings';
 import { applyStructuredSeries, StructuredProps } from './structuredSeries';
 import { themedOption, withLabelColors } from './themedOption';
@@ -101,9 +102,13 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
         );
         const palette =
           getCategoricalSchemeRegistry().get(scheme)?.colors ?? [];
-        const chromed = applyStructuredChrome(
-          resolved,
-          props?.chrome as EchartsChromeValue | undefined,
+        const chromed = withMonthlyFormats(
+          applyStructuredChrome(
+            resolved,
+            props?.chrome as EchartsChromeValue | undefined,
+          ),
+          structured,
+          data.monthlyFormats,
         );
         // The canvas titles the placement above the chart; drawing the
         // option's title as well would show it twice.

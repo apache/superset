@@ -17,6 +17,7 @@
  * under the License.
  */
 import { useMemo } from 'react';
+import { GenericDataType } from '@apache-superset/core/common';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { NumberFormats } from '@superset-ui/core';
@@ -38,6 +39,7 @@ import {
   type ValueFormatter,
   type DisplayFormat,
 } from './valueFormat';
+import { formatTemporalLabel } from './temporalFormat';
 import { WidgetError, WidgetNoData, WidgetSkeleton } from './WidgetStates';
 
 type Props = CanvasRendererProps;
@@ -168,6 +170,7 @@ export function MetricTileRenderer(widget: Props) {
 }
 
 interface ColumnDef extends DisplayFormat {
+  dateFormat?: string | null;
   field?: string;
   headerName?: string;
 }
@@ -209,8 +212,17 @@ export function columnNumberFormatter(
 export function TableRenderer(widget: Props) {
   const { props, refreshKey } = widget;
   const filters = dataFilters(widget);
-  const { rows, fields, loading, error, query, language, datasource, retry } =
-    useWidgetRows(widget, filters, refreshKey);
+  const {
+    rows,
+    fields,
+    coltypes,
+    loading,
+    error,
+    query,
+    language,
+    datasource,
+    retry,
+  } = useWidgetRows(widget, filters, refreshKey);
   const metadata = inheritsMetricFormats(widget) ? fields : undefined;
   const defs = (props?.columnDefs ?? []) as ColumnDef[];
   const binding = props?.dataBinding;
@@ -245,10 +257,14 @@ export function TableRenderer(widget: Props) {
         dataIndex: field,
         title: def.headerName || field,
         render: (value: unknown) =>
-          typeof value === 'number' ? format(value) : String(value ?? ''),
+          coltypes?.[field] === GenericDataType.Temporal && def.dateFormat
+            ? formatTemporalLabel(value, def.dateFormat)
+            : typeof value === 'number'
+              ? format(value)
+              : String(value ?? ''),
       };
     });
-  }, [defs, rows, binding, metadata, props]);
+  }, [defs, rows, binding, metadata, props, coltypes]);
   if (loading && rows.length === 0) return <WidgetSkeleton shape="table" />;
   if (error) return <WidgetError message={error} onRetry={retry} />;
   if (rows.length === 0) {

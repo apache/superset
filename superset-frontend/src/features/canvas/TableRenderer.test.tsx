@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { GenericDataType } from '@apache-superset/core/common';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { render, screen } from 'spec/helpers/testing-library';
 import type { PlacementData } from './echarts/chartData';
@@ -155,12 +156,12 @@ test.each([undefined, null])(
   },
 );
 
-test('version-four migrated table props preserve neutral displays and ignored date keys', () => {
+test('version-four migrated table props preserve neutral displays', () => {
   mockData.rows = [{ revenue: 1200000, month: '2003-01' }];
   mockData.fields = {
     revenue: { role: 'metric', currency: { symbol: 'USD' } },
   };
-  // Shape produced by the backend migrator: inert number/currency keys removed.
+  // Shape produced by the migration chain: all formerly inert format keys removed.
   render(
     <TableRenderer
       {...widget}
@@ -168,10 +169,7 @@ test('version-four migrated table props preserve neutral displays and ignored da
       props={{
         inheritMetricFormats: false,
         dataBinding: { metrics: ['revenue'] },
-        columnDefs: [
-          { field: 'revenue', width: 120 },
-          { field: 'month', dateFormat: 'MMM YYYY' },
-        ],
+        columnDefs: [{ field: 'revenue', width: 120 }, { field: 'month' }],
       }}
     />,
     { useRedux: true },
@@ -179,3 +177,96 @@ test('version-four migrated table props preserve neutral displays and ignored da
   expect(screen.getByText('1.2M')).toBeInTheDocument();
   expect(screen.getByText('2003-01')).toBeInTheDocument();
 });
+
+test('opt-in table date formatting uses UTC without changing row values or order', () => {
+  mockData.rows = [
+    { month: '2003-12', epoch: 0 },
+    { month: '2004-01', epoch: 1072915200000 },
+    { month: '2004-03-01T00:30:00+02:00', epoch: null },
+    { month: 'not a date', epoch: null },
+  ];
+  mockData.fields = undefined;
+  mockData.coltypes = {
+    month: GenericDataType.Temporal,
+    epoch: GenericDataType.Temporal,
+  };
+  const original = JSON.stringify(mockData.rows);
+  render(
+    <TableRenderer
+      {...widget}
+      props={{
+        dataBinding: { metrics: [] },
+        columnDefs: [
+          { field: 'month', dateFormat: '%b %Y' },
+          { field: 'epoch', dateFormat: '%Y-%m-%d', numberFormat: '$.2s' },
+        ],
+      }}
+    />,
+    { useRedux: true },
+  );
+  expect(
+    screen
+      .getAllByRole('row')
+      .slice(1)
+      .map(row => row.textContent),
+  ).toEqual([
+    'Dec 20031970-01-01',
+    'Jan 20042004-01-01',
+    'Feb 2004',
+    'not a date',
+  ]);
+  expect(JSON.stringify(mockData.rows)).toBe(original);
+});
+
+test.each([undefined, null, ''])(
+  'table date format %p preserves the existing temporal display',
+  dateFormat => {
+    mockData.rows = [{ month: '2003-01', epoch: 0 }];
+    mockData.fields = undefined;
+    mockData.coltypes = {
+      month: GenericDataType.Temporal,
+      epoch: GenericDataType.Temporal,
+    };
+    render(
+      <TableRenderer
+        {...widget}
+        props={{
+          dataBinding: { metrics: [] },
+          columnDefs: [
+            { field: 'month', dateFormat },
+            { field: 'epoch', dateFormat, numberFormat: '$.2s' },
+          ],
+        }}
+      />,
+      { useRedux: true },
+    );
+    expect(screen.getByText('2003-01')).toBeInTheDocument();
+    expect(screen.getByText('$0.0')).toBeInTheDocument();
+  },
+);
+
+test.each([GenericDataType.Numeric, GenericDataType.String, undefined])(
+  'dateFormat does not reinterpret non-temporal or untyped columns (%p)',
+  type => {
+    mockData.rows = [{ count: 2024, month: '2003-01' }];
+    mockData.fields = undefined;
+    mockData.coltypes =
+      type === undefined ? undefined : { count: type, month: type };
+    const props = {
+      dataBinding: { metrics: [] },
+      columnDefs: [
+        { field: 'count', dateFormat: '%b %Y' },
+        { field: 'month', dateFormat: '%b %Y' },
+      ],
+    };
+    const { rerender } = render(<TableRenderer {...widget} props={props} />, {
+      useRedux: true,
+    });
+    expect(screen.getByText('2,024')).toBeInTheDocument();
+    expect(screen.getByText('2003-01')).toBeInTheDocument();
+    mockData.coltypes = { month: GenericDataType.Temporal };
+    rerender(<TableRenderer {...widget} props={props} />);
+    expect(screen.getByText('Jan 2003')).toBeInTheDocument();
+    expect(screen.getByText('2,024')).toBeInTheDocument();
+  },
+);

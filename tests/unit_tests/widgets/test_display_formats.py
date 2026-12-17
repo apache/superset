@@ -127,9 +127,21 @@ def test_legacy_props_and_grid_options_round_trip_without_format_defaults() -> N
 
 
 @pytest.mark.parametrize("operation", ["add", "set_props"])
-@pytest.mark.parametrize("widget", [MetricTile, AgGridTable])
+@pytest.mark.parametrize(
+    "widget, field, invalid, valid",
+    [
+        (MetricTile, "numberFormat", ",$,.2s", "$.2s"),
+        (AgGridTable, "numberFormat", ",$,.2s", "$.2s"),
+        (AgGridTable, "dateFormat", "MMM YYYY", "%b %Y"),
+    ],
+)
 def test_canvas_operations_use_the_typed_format_boundary(
-    operation: str, widget: Any, mocker: MockerFixture
+    operation: str,
+    widget: Any,
+    field: str,
+    invalid: str,
+    valid: str,
+    mocker: MockerFixture,
 ) -> None:
     from superset.canvas.definition.ops import apply_operations, OperationError
     from superset.canvas.definition.schemas import empty_definition
@@ -149,10 +161,22 @@ def test_canvas_operations_use_the_typed_format_boundary(
         "widget_types",
         side_effect=lambda ids: {widget_id: widget.widget_type for widget_id in ids},
     )
+
+    def format_props(spec: str) -> dict[str, Any]:
+        """Select the widget-level number or column-level date control."""
+        return {
+            "dataBinding": BINDING,
+            **(
+                {"numberFormat": spec}
+                if field == "numberFormat"
+                else {"columnDefs": [{"field": "month", "dateFormat": spec}]}
+            ),
+        }
+
     original = deepcopy(doc)
     change = {
         "op": operation,
-        "props": {"dataBinding": BINDING, "numberFormat": ",$,.2s"},
+        "props": format_props(invalid),
     }
     change.update(
         {"id": "chart"}
@@ -161,7 +185,11 @@ def test_canvas_operations_use_the_typed_format_boundary(
     )
     with patch.dict(registry, {widget.widget_type: widget}):
         with pytest.raises(
-            (OperationError, DefinitionValidationError), match="/props/numberFormat"
+            (OperationError, DefinitionValidationError),
+            match="/props/"
+            + (
+                "numberFormat" if field == "numberFormat" else "columnDefs/0/dateFormat"
+            ),
         ):
             apply_operations(
                 doc,
@@ -170,7 +198,7 @@ def test_canvas_operations_use_the_typed_format_boundary(
                 resolver=resolver,
             )
         assert doc == original
-        change["props"] = {"dataBinding": BINDING, "numberFormat": "$.2s"}
+        change["props"] = format_props(valid)
         apply_operations(
             doc,
             ops(change),
@@ -281,9 +309,7 @@ def test_v4_drops_preexisting_inert_column_formats(
         "table"
     ]
     assert upgraded.schema_version == 4
-    assert upgraded.props["columnDefs"] == [
-        {"field": "revenue", "width": 120, "dateFormat": "MMM YYYY"}
-    ]
+    assert upgraded.props["columnDefs"] == [{"field": "revenue", "width": 120}]
     assert props == original
     assert AgGridTable.validate_control_values(upgraded.props) == []
     assert AgGridTable.normalize_control_values(upgraded.props) == upgraded.props
@@ -293,3 +319,85 @@ def test_v4_drops_preexisting_inert_column_formats(
         "columnDefs": [{"field": "revenue", "numberFormat": "$.2s"}],
     }
     assert AgGridTable.upgrade_props(authored, 4) == authored
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        None,
+        "",
+        "  ",
+        "%b %Y",
+        "%Y-%m-%d",
+        "%-d %B",
+        "%Q",
+        "%% %H:%M",
+        "smart_date",
+        "smart_date_verbose",
+        "smart_date_detailed",
+    ],
+)
+def test_table_date_formats_validate_and_normalize(spec: str | None) -> None:
+    """Table dates share d3-time directives and named Superset formatters."""
+    props = {
+        "dataBinding": BINDING,
+        "columnDefs": [{"field": "month", "dateFormat": spec}],
+    }
+    assert AgGridTable.validate_control_values(props) == []
+    expected = spec.strip() or None if spec is not None else None
+    assert (
+        AgGridTable.normalize_control_values(props)["columnDefs"][0]["dateFormat"]
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    ["MMM YYYY", "{yyyy}-{MM}", "%D", "%F", "%h", "%K", "%", "%Y%", 123, "%Y" * 65],
+)
+def test_invalid_table_date_formats_report_the_column_path(spec: Any) -> None:
+    """Reject other format dialects and unsupported strftime shortcuts."""
+    errors = AgGridTable.validate_control_values(
+        {"dataBinding": BINDING, "columnDefs": [{"field": "month", "dateFormat": spec}]}
+    )
+    assert errors[0]["loc"] == ["columnDefs", "0", "dateFormat"]
+
+
+@pytest.mark.parametrize("widget_type", ["echarts", "ag-grid-table", "metric-tile"])
+@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("spec", ["%b %Y", "MMM YYYY", None])
+@pytest.mark.parametrize("snake_case", [False, True])
+def test_v4_drops_all_inert_column_formats_and_preserves_current_controls(
+    widget_type: str, version: int, spec: str | None, snake_case: bool
+) -> None:
+    """Every querying widget shares a linear, nonmutating v1-to-v4 chain."""
+    widget = registry[widget_type]
+    column = {
+        "field": "month",
+        "width": 120,
+        "number_format" if snake_case else "numberFormat": "$.2s",
+        "currency_format" if snake_case else "currencyFormat": {"symbol": "EUR"},
+    }
+    props = {
+        "dataBinding": BINDING,
+        "columnDefs": [{**column, "dateFormat": spec, "date_format": spec}],
+    }
+    original = deepcopy(props)
+    upgraded = widget.upgrade_props(props, version)
+    expected = {"field": "month", "width": 120}
+    assert upgraded["columnDefs"] == [expected]
+    assert props == original
+    assert widget.upgrade_props(upgraded, 3) == upgraded
+    assert widget.upgrade_props(upgraded, 4) == upgraded
+    assert widget.upgrade_props(props, 4) == props
+
+
+def test_table_date_schema_explains_temporal_only_opt_in() -> None:
+    """MCP and UI expose the same opt-in control and UTC rules."""
+    schema = AgGridTable.get_control_schema(for_mcp=True)
+    description = schema["$defs"]["TableColumnDisplayControls"]["properties"][
+        "dateFormat"
+    ]["description"]
+    assert "%b %Y" in description
+    assert "temporal" in description
+    assert "UTC" in description

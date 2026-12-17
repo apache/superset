@@ -146,6 +146,11 @@ def test_human_filter_schema_keeps_enriched_dropdowns(client, full_api_access) -
     "widget_type, extra, location",
     [
         ("metric-tile", {"numberFormat": ",$,.2s"}, ["numberFormat"]),
+        (
+            "ag-grid-table",
+            {"columnDefs": [{"field": "month", "dateFormat": "%F"}]},
+            ["columnDefs", "0", "dateFormat"],
+        ),
         ("metric-tile", {"prefix": "$", "numberFormat": "$,.f"}, ["numberFormat"]),
         (
             "metric-tile",
