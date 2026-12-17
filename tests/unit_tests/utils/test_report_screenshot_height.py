@@ -143,12 +143,11 @@ def chromium() -> Iterator[Any]:
         playwright.stop()
 
 
-class _BrowserManager:
-    def __init__(self, browser: Any) -> None:
-        self._browser = browser
-
-    def get_browser(self, args: Any) -> Any:
-        return self._browser
+def _browser_manager(browser: Any) -> MagicMock:
+    """Hand the real browser to every capture, whatever else the manager offers."""
+    manager = MagicMock()
+    manager.get_browser.return_value = browser
+    return manager
 
 
 def _write_page(tmp_path: Path, html: str, name: str = "dashboard.html") -> str:
@@ -224,7 +223,7 @@ def _capture(
     with (
         patch.dict(app.config, config),
         patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True),
-        patch("superset.utils.webdriver._browser_manager", _BrowserManager(chromium)),
+        patch("superset.utils.webdriver._browser_manager", _browser_manager(chromium)),
     ):
         png = screenshot.get_screenshot(user=None, report_execution_context=context)
     assert png
@@ -675,7 +674,6 @@ def test_driver_trims_the_finished_capture_only_when_asked(
         ),
         patch(
             "superset.utils.webdriver.trim_report_screenshot_to_content",
-            create=True,
             return_value=b"trimmed",
         ) as trim,
     ):

@@ -1233,6 +1233,8 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_STRUCTURED_OUTPUT_ENABLED` | `False` | Advertise native tool `outputSchema` metadata and return matching `structuredContent`. The text-only default supports clients and transport bridges that cannot encode structured results. Enable only after validating every MCP client and bridge used by the deployment. |
 | `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `generate_chart` and `get_chart_type_schema`, which returns a `DISABLED_CHART_TYPE` error for them. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_CHART_PLUGIN_ENABLED_FUNC` | `None`        | Callable `(chart_type: str) -> bool` evaluated per registry lookup for dynamic enable/disable decisions. Takes precedence over `MCP_DISABLED_CHART_PLUGINS` when set. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
+| `MCP_HELLO_PAGE` | `None` | Dict of overrides for the page the MCP endpoint shows to browsers that open it directly. Keys are merged over the defaults (`title`, `server_key`, `app_name` and, when `APP_ICON` resolves to a URL, `logo_url`, all derived from `APP_NAME`/`APP_ICON`); other keys such as `show_transport` and `clients` are passed through to the page. A non-dict value is ignored with a warning. Example: `MCP_HELLO_PAGE = {"title": "Acme MCP Server"}`. |
+| `MCP_BUG_REPORT_CONTACT` | `None` | Support contact (a string, such as an internal support address or channel) that the `generate_bug_report` tool returns in its `support_contact` field, next to the report, as where to send it. When unset or blank, it points users at their Superset administrator and the Apache Superset issue tracker. |
 
 ### Authentication
 
@@ -1252,6 +1254,9 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_USER_RESOLVER`    | `None`    | Custom function `(app, access_token) -> username` to extract a Superset username from a validated JWT token. Use `get_verifier_client_id(access_token)` from `superset.mcp_service.composite_token_verifier` instead of reading `access_token.client_id`: FastMCP 4 `MultiAuth` qualifies that field. The helper supports FastMCP 3 and 4 and identifies the originating verifier, not proof of bearer validity. When `None`, the default resolver checks `preferred_username`, `username`, `email`, and `sub` claims in that order. |
 | `MCP_EMBEDDED_GUEST_AUTH_ENABLED` | `False` | Accept embedded [guest tokens](#embedded-guest-authentication) as Bearer auth. Also requires the `EMBEDDED_SUPERSET` feature flag. |
 | `MCP_GUEST_ALLOWED_TOOLS` | see [default list](#embedded-guest-authentication) | The only tool names callable by embedded guests (default-deny), regardless of `MCP_RBAC_ENABLED`. |
+| `MCP_API_KEY_ENABLED` | `None` | Whether FAB API keys are accepted by the MCP transport. When `None`, it follows `FAB_API_KEY_ENABLED`, and Superset logs a startup warning if that makes API keys implicitly enabled. Set `True` or `False` to control the MCP transport independently of the FAB REST API. |
+| `MCP_API_KEY_CREATE_URL` | `"/user_info/"` | Link included in the error raised when an API key that reached the Flask layer fails validation (for example with a custom `MCP_AUTH_FACTORY`), pointing at where to create or rotate a key. The link shows up in the server log only: clients get the generic "Permission denied" text. With the default verifier an invalid key gets a plain 401 without this link. Override it if keys are managed elsewhere. |
+| `MCP_RESTRICTED_TOOL_POLICY` | `None` | Callable `(user) -> frozenset[str] \| None` that returns the tool names a principal may call (an allow-list, checked regardless of `MCP_RBAC_ENABLED`) or `None` if the principal is not restricted. When unset, [embedded guests](#embedded-guest-authentication) are restricted to `MCP_GUEST_ALLOWED_TOOLS` and everyone else is governed by RBAC. A custom policy replaces this default, so it must return an allow-list for embedded guests itself; otherwise `MCP_GUEST_ALLOWED_TOOLS` no longer applies. A non-callable value falls back to the default; a return value that is not a set, list, tuple or `None` denies all tools. |
 
 ### Response Size Guard
 
@@ -1846,7 +1851,8 @@ while True:
 - **Per-user and live**: every call reads through the same DAO visibility filters as the matching list tool, as the calling user. Nothing is cached or stored, and the tool is always excluded from MCP response caching, so a revoked grant is reflected on the next call. This also applies through the tool-search `call_tool` proxy (including a custom `call_tool_name`): proxy responses are never cached, leaving cache policy to the target tool.
 - **Field allowlist**: each item has only `id`, `uuid`, `name`, `description`, `changed_on`, and `url`. SQL, `extra`, template parameters, metric expressions, and connection details are never read or returned.
 - **Restricted marker**: users without data-model metadata access receive `restricted: true` with no items for `databases` and `datasets`.
-- **Bounded**: `page_size` is at most 100, and each response stays under 32 KiB. Pages use an opaque keyset `next_cursor`, bound to the asset type and search term, that stays stable when assets are added or removed between pages. `truncated: true` means byte-bound pagination held entries back, not that fields were shortened; otherwise `truncated` is `false`. Use `next_cursor` as the continuation signal: pass it back as `cursor` to fetch the next page, or stop when it is `null`.
+- **Search** matches names by default. Set `search_metadata` to `true` to also match dataset, chart, and dashboard descriptions and dashboard slugs. Databases are always matched by name. Keep `asset_type`, `search`, and `search_metadata` unchanged between pages.
+- **Bounded**: `page_size` is at most 100, and each response stays under 32 KiB. Pages use an opaque keyset `next_cursor` that stays stable when assets are added or removed between pages. `truncated: true` means byte-bound pagination held entries back, not that fields were shortened; otherwise `truncated` is `false`. Use `next_cursor` as the continuation signal: pass it back as `cursor` to fetch the next page, or stop when it is `null`.
 - **Field shortening**: `fields_shortened: true` means a long name or description was shortened, or a URL longer than 2,048 characters was returned as `null` rather than shortened into an unusable link. It does not mean entries are missing.
 
 ```python
@@ -3113,9 +3119,31 @@ left and right axis titles, respectively—not Query A/B titles. Series axis
 assignments are independent. Omitted titles retain their saved values; explicit
 titles, empty strings and null clears replace stale native aliases.
 
-Use exact metric names from the source dataset. Preserve untouched adhoc metrics'
-expressions, aggregates, labels and label provenance. Omit unchanged optional
-controls to retain comparisons (including YoY and percentage comparison), custom
+For `new` with `saved_metric: true` (also supported in chart configs), use a
+technical metric name or an unambiguous display name (`verbose_name`) from the
+source dataset or semantic view. Names are stripped of surrounding whitespace
+before resolution. Exact technical spelling wins, even over another metric's
+display name. Otherwise, matching ignores case across both technical and display
+names; multiple matches return an error listing canonical candidates. The stored
+metric remains the canonical technical name, not an adhoc expression. `old` still
+requires the exact effective name/label from the chart. Saved-metric display names
+also work in Mixed Query B limit metrics, Table and XY saved-metric sorts, and
+Bullet metric ordering. On datasets, a bare XY sort can use an unambiguous display
+name. On semantic views, set `saved_metric: true` on the sort reference.
+Selecting the same metric by both its technical and display name produces a
+duplicate output; validation rejects it before saving. The shared normalization-error
+response uses `VALIDATION_ERROR` for schema revalidation failures and
+`CHART_NORMALIZATION_ERROR` for other normalization failures.
+
+`list_metrics` searches technical names, display names and descriptions, returning
+both the canonical `name` and `verbose_name`. Progressive `get_dataset_info`
+metric search includes display names and returns `metric_name` alongside
+`verbose_name`. Both metric searches trim surrounding whitespace; a blank search
+is treated as absent. Discovery can list multiple matches; it does not select one.
+
+Preserve the expressions, aggregates, labels and label provenance of untouched
+adhoc metrics. Omit unchanged optional controls to retain comparisons (including
+YoY and percentage comparison), custom
 time ranges, filters and formatting. A supplied grouping or predicate replaces
 its whole role family, including legacy aliases; an explicit empty list clears
 that role. For Mixed charts, native `adhoc_filters_b` replaces all Query B filters,

@@ -70,6 +70,7 @@ from superset.common.chart_data_timing import (
 from superset.common.query_context_factory import QueryContextFactory
 from superset.connectors.sqla.models import BaseDatasource
 from superset.constants import CACHE_DISABLED_TIMEOUT, SemanticCacheStatus
+from superset.daos.chart import ChartDAO
 from superset.daos.exceptions import DatasourceNotFound
 from superset.databases.error_provenance import is_database_engine_error
 from superset.errors import SupersetErrorType
@@ -80,7 +81,10 @@ from superset.exceptions import (
 )
 from superset.extensions import cache_manager, event_logger
 from superset.models.sql_lab import Query
-from superset.semantic_layers.access import SemanticLayersDisabledError
+from superset.semantic_layers.access import (
+    CHART_VIEW_UNAVAILABLE_MESSAGE,
+    SemanticLayersDisabledError,
+)
 from superset.semantic_layers.chart_types import pin_saved_chart_type
 from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
 from superset.tasks.async_queries import submit_chart_data_query_tasks
@@ -129,6 +133,16 @@ class ChartDataRestApi(ChartRestApi):
     openapi_spec_component_schemas: tuple[type[Schema], ...] = (
         ChartRestApi.openapi_spec_component_schemas + (ChartDataStopSchema,)
     )
+
+    def _datasource_not_found_response(self, chart: Slice | None) -> Response:
+        """Explain unavailable views only for an already access-filtered chart."""
+        if (
+            chart
+            and chart.datasource_type == "semantic_view"
+            and chart.semantic_view is None
+        ):
+            return self.response(404, message=CHART_VIEW_UNAVAILABLE_MESSAGE)
+        return self.response_404()
 
     @expose("/<int:pk>/data/", methods=("GET",))
     @start_pre_handler_timer
@@ -302,7 +316,7 @@ class ChartDataRestApi(ChartRestApi):
         except SemanticLayersDisabledError as error:
             return self.response(404, message=str(error))
         except DatasourceNotFound:
-            return self.response_404()
+            return self._datasource_not_found_response(chart)
         except SupersetSecurityException as ex:
             if isinstance(ex, SemanticViewGuestRLSUnsupportedError):
                 return self.response(403, message=ex.error.message)
@@ -431,7 +445,17 @@ class ChartDataRestApi(ChartRestApi):
         except SemanticLayersDisabledError as error:
             return self.response(404, message=str(error))
         except DatasourceNotFound:
-            return self.response_404()
+            form_data: object = json_body.get("form_data")
+            datasource: object = json_body.get("datasource")
+            chart: Slice | None = (
+                ChartDAO.find_by_id(form_data["slice_id"])
+                if isinstance(datasource, dict)
+                and datasource.get("type") == "semantic_view"
+                and isinstance(form_data, dict)
+                and form_data.get("slice_id") is not None
+                else None
+            )
+            return self._datasource_not_found_response(chart)
         except SupersetSecurityException as ex:
             if isinstance(ex, SemanticViewGuestRLSUnsupportedError):
                 return self.response(403, message=ex.error.message)

@@ -342,7 +342,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -384,7 +383,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -399,7 +397,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is not None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -438,7 +435,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -523,7 +519,6 @@ class TestRolePermission(SupersetTestCase):
             is None
         )
 
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "datasource_access", f"[tmp_db2].[tmp_table1](id:{table1.id})"

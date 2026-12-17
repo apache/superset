@@ -307,8 +307,8 @@ def get_dashboard_filter_context(
     _validate_chart_on_dashboard(dashboard, chart_id)
 
     metadata = json.loads(dashboard.json_metadata or "{}")
-    native_filter_config: list[dict[str, Any]] = metadata.get(
-        "native_filter_configuration", []
+    native_filter_config: list[dict[str, Any]] = (
+        metadata.get("native_filter_configuration") or []
     )
 
     position_json: dict[str, Any] = json.loads(dashboard.position_json or "{}")
