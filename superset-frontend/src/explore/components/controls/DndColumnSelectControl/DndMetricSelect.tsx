@@ -288,7 +288,7 @@ const DndMetricSelect = (props: any) => {
           : false;
       return !isMetricAlreadyInValues && !isColumnAlreadyInValues;
     },
-    [value, extra, savedMetricSet],
+    [value, disallowAdhocMetrics, savedMetricSet],
   );
 
   const onNewMetric = useCallback(

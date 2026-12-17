@@ -984,6 +984,41 @@ const dropColumnOn = (datasource: Record<string, unknown>) => {
   return onChange;
 };
 
+test('stops offering adhoc metrics when the declaration changes', () => {
+  const props = {
+    ...defaultProps,
+    columns: droppableColumns,
+    value: [],
+    onChange: jest.fn(),
+    multi: true,
+  };
+  const { rerender } = render(
+    <DndMetricSelect
+      {...props}
+      datasource={{
+        type: 'table',
+        capabilities: { operations: ['ADHOC_METRICS'] },
+      }}
+    />,
+    { useDndKit: true, useRedux: true },
+  );
+  rerender(
+    <DndMetricSelect
+      {...props}
+      datasource={{ type: 'table', capabilities: { operations: [] } }}
+    />,
+  );
+  act(() => {
+    simulateDrop(captured, {
+      type: DndItemType.Column,
+      value: droppableColumns[0],
+    });
+  });
+  expect(
+    screen.queryByRole('combobox', { name: 'Select column' }),
+  ).not.toBeInTheDocument();
+});
+
 test.each([
   [
     'a dataset declaring ADHOC_METRICS',
