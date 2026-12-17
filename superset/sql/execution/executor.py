@@ -91,7 +91,6 @@ from superset.sql.execution.serialization import deserialize_nested_columns
 from superset.sql.parse import SQLScript
 from superset.superset_typing import FetchedRows
 from superset.utils import core as utils, json
-from superset.utils.cache import skip_oversized_cache_value
 from superset.utils.dates import now_as_float
 from superset.utils.hashing import hash_from_str
 
@@ -1729,6 +1728,10 @@ class SQLExecutor:
         # An oversized result is left uncached and any older result under the key
         # is removed; ``_get_from_cache`` then misses and the query re-runs on the
         # next request.
+        # Imported lazily: ``superset.utils.cache`` pulls in ``superset.models``,
+        # which would be circular at app-initialization import time.
+        from superset.utils.cache import skip_oversized_cache_value
+
         if skip_oversized_cache_value(cache_manager.data_cache, cache_key, cached_data):
             return
 
