@@ -380,12 +380,62 @@ def test_cidr_translate_filter_func_not_in_double():
     input_condition = ~(input_column.in_([]))
 
     cidr_translate_filter_response: sqlalchemy.sql.expression.BinaryExpression = (
-        input_condition & (input_column > 33686018) & (input_column < 16843009)
+        input_condition & ((input_column > 33686018) | (input_column < 16843009))
     )
 
     assert internet_address.translate_filter(
         input_column, input_operation, input_values
     ).compare(cidr_translate_filter_response)
+
+
+def test_cidr_translate_filter_func_not_in_mixed_single_and_range():
+    """NOT IN with a single IP and a CIDR range excludes both."""
+
+    input_column = Column("user_ip", Integer)
+    input_values = [150994945, {"start": 167772160, "end": 184549375}]
+
+    expected = ~(input_column.in_([150994945])) & (
+        (input_column > 184549375) | (input_column < 167772160)
+    )
+
+    assert internet_address.translate_filter(
+        input_column, FilterOperator.NOT_IN, input_values
+    ).compare(expected)
+
+
+def test_cidr_not_in_range_matches_rows_outside_the_range():
+    """Execute the NOT IN predicate: rows outside the CIDR range match."""
+
+    import ipaddress
+
+    from sqlalchemy import MetaData, Table, create_engine, select
+
+    metadata = MetaData()
+    events = Table("events", metadata, Column("user_ip", Integer))
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine)
+    addresses = ["9.0.0.1", "10.0.0.5", "10.255.255.255", "11.0.0.1"]
+    with engine.begin() as connection:
+        connection.execute(
+            events.insert(),
+            [{"user_ip": int(ipaddress.ip_address(address))} for address in addresses],
+        )
+
+    translated = internet_address.translate_type(
+        {"advanced_data_type": "cidr", "values": ["10.0.0.0/8"]}
+    )["values"]
+    clause = internet_address.translate_filter(
+        events.c.user_ip, FilterOperator.NOT_IN, translated
+    )
+    with engine.connect() as connection:
+        matched = [
+            str(ipaddress.ip_address(row[0]))
+            for row in connection.execute(
+                select(events.c.user_ip).where(clause).order_by(events.c.user_ip)
+            )
+        ]
+
+    assert matched == ["9.0.0.1", "11.0.0.1"]
 
 
 def test_port_translate_filter_func_equals():
