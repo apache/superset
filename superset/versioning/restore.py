@@ -278,11 +278,17 @@ def _clear_stale_query_context(
 
     ``query_context`` is not versioned, so a restore that rewrites the chart's
     params, viz type or datasource would otherwise keep the newer saved query.
-    Reports, cache warm-up and the saved-chart data API replay that query, so
-    they would run the newer definition (or query the newer datasource). This
-    mirrors the update path, which clears the context when the datasource is
-    repointed without a replacement. Explore and reports regenerate a missing
-    context on their next run.
+    The saved-chart data API, report data exports, the chart cache warm-up
+    command and the MCP chart data tools replay that query, so they would run
+    the newer definition (or query the newer datasource). This mirrors the
+    update path, which clears the context when the datasource is repointed
+    without a replacement.
+
+    Clearing fails closed: until the context is saved again, the data API
+    returns an error asking for a re-save and warm-up skips the chart.
+    Regeneration is best-effort: Explore saves a missing context in the
+    background when an editor opens the chart, and report data exports try to
+    trigger that through a screenshot before running.
     """
     if query_definition_before is None:
         return

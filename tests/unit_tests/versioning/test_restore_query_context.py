@@ -38,6 +38,7 @@ from superset.connectors.sqla.models import SqlaTable
 from superset.extensions import db
 from superset.models.core import Database
 from superset.models.slice import Slice
+from superset.models.sql_lab import SavedQuery
 from superset.utils import json
 from superset.versioning.queries import derive_version_uuid
 
@@ -146,6 +147,43 @@ def test_restore_with_different_datasource_clears_query_context(
     restored: Slice = _restore(capture_session, chart, older)
 
     assert restored.datasource_id == original.id
+    assert restored.query_context is None
+
+
+def test_restore_with_different_datasource_type_clears_query_context(
+    capture_session: Session,
+) -> None:
+    """A repoint to another datasource type with the same id still clears."""
+    database: Database = Database(database_name="query_db", sqlalchemy_uri="sqlite://")
+    capture_session.add(database)
+    capture_session.flush()
+    saved_query: SavedQuery = SavedQuery(
+        label="saved", sql="select 1", db_id=database.id
+    )
+    capture_session.add(saved_query)
+    capture_session.commit()
+    chart: Slice = Slice(
+        slice_name="chart",
+        datasource_type="saved_query",
+        datasource_id=saved_query.id,
+        viz_type="table",
+        query_context=json.dumps({"queries": [{"metrics": ["sum__older"]}]}),
+    )
+    capture_session.add(chart)
+    capture_session.commit()
+    older: UUID = _latest_version(capture_session, chart)
+    dataset: SqlaTable = _table(capture_session, "ds")
+    assert dataset.id == saved_query.id
+    chart.datasource_type = "table"
+    chart.query_context = NEWER_QUERY_CONTEXT
+    capture_session.commit()
+
+    restored: Slice = _restore(capture_session, chart, older)
+
+    assert (restored.datasource_type, restored.datasource_id) == (
+        "saved_query",
+        saved_query.id,
+    )
     assert restored.query_context is None
 
 
