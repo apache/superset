@@ -414,7 +414,7 @@ const GridItem = styled.div<{
       `
     }
     /*
-     * Picked up and put down with a little motion, not a cut. transform is
+     * Picked up and put down with a little motion, not a cut. translate is
      * not on the list: while carried it follows the pointer, and a slide
      * home after a drop is driven inline by useFlip.
      */
@@ -427,10 +427,10 @@ const GridItem = styled.div<{
       offset &&
       css`
         /* Follow the pointer without reflowing the grid under it. */
-        transform: translate(${offset.x}px, ${offset.y}px);
+        translate: ${offset.x}px ${offset.y}px;
         /* Slightly larger than its cell: lifted off the page, in the hand. */
         scale: ${LIFT_SCALE};
-        will-change: transform;
+        will-change: translate, scale;
         z-index: 2;
         opacity: 0.85;
         cursor: grabbing;
@@ -1282,7 +1282,7 @@ export default function CanvasGridSurface({
     drag.dragging || Boolean(gesture?.armed),
     carried,
     gesture ? { x: gesture.dx, y: gesture.dy } : undefined,
-    ['transform', 'scale', 'box-shadow', 'opacity']
+    ['translate', 'scale', 'box-shadow', 'opacity']
       .map(
         property =>
           `${property} ${theme.motionDurationMid} ${theme.motionEaseOut}`,

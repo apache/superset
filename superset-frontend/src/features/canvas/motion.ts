@@ -32,7 +32,7 @@
 
 import { RefObject, useLayoutEffect, useRef } from 'react';
 
-/** A layout box relative to the grid, transforms excluded. */
+/** A layout box relative to the grid, translation excluded. */
 interface Box {
   left: number;
   top: number;
@@ -40,13 +40,20 @@ interface Box {
   height: number;
 }
 
-/** The translation in a computed `transform`, which is `matrix(a,b,c,d,tx,ty)`. */
-export function translationOf(transform: string): { x: number; y: number } {
-  const match = /^matrix\((.+)\)$/.exec(transform);
+/**
+ * The offset in a computed `translate`, e.g. `12px -7.5px`, or `none`. The
+ * individual property is used rather than `transform` so the lift's `scale`
+ * applies to the widget alone instead of multiplying its translation.
+ */
+export function translationOf(translate: string): { x: number; y: number } {
+  const match = /^(-?[\d.]+)px(?:\s+(-?[\d.]+)px)?(?:\s+-?[\d.]+px)?$/.exec(
+    translate.trim(),
+  );
   if (!match) return { x: 0, y: 0 };
-  const parts = match[1].split(',').map(Number);
-  if (parts.length !== 6 || parts.some(Number.isNaN)) return { x: 0, y: 0 };
-  return { x: parts[4], y: parts[5] };
+  return {
+    x: Number(match[1]),
+    y: match[2] === undefined ? 0 : Number(match[2]),
+  };
 }
 
 /**
@@ -100,7 +107,7 @@ export function useFlip(
   carried: string | undefined,
   carriedShift: { x: number; y: number } | undefined,
   /**
-   * The `transition` a slide runs under, e.g. `transform 0.2s ease-out`. It
+   * The `transition` a slide runs under, e.g. `translate 0.2s ease-out`. It
    * stays on the element afterwards, so it should also carry whatever the
    * stylesheet transitions, which it overrides.
    */
@@ -129,7 +136,7 @@ export function useFlip(
           // In the hand: drawn by its own style, with nothing left over from
           // a slide, which would otherwise ease it after the pointer.
           element.style.transition = '';
-          element.style.transform = '';
+          element.style.translate = '';
           return;
         }
         if (!was || was.width === 0 || was.height === 0) return;
@@ -150,22 +157,22 @@ export function useFlip(
         const shifted =
           settled && settled.id === id
             ? { x: settled.x, y: settled.y }
-            : translationOf(getComputedStyle(element).transform);
+            : translationOf(getComputedStyle(element).translate);
         // A box that changed size as well as place is a resize under the
         // hand, which should track the hand rather than ease after it.
         if (was.width !== now.width || was.height !== now.height) {
           element.style.transition = '';
-          element.style.transform = '';
+          element.style.translate = '';
           return;
         }
         const delta = flipDelta(was, now, shifted);
         if (!delta) return;
         element.style.transition = 'none';
-        element.style.transform = `translate(${delta.x}px, ${delta.y}px)`;
+        element.style.translate = `${delta.x}px ${delta.y}px`;
         // Flush, so the transition below starts from the translated spot.
         element.getBoundingClientRect();
         element.style.transition = transition;
-        element.style.transform = '';
+        element.style.translate = '';
       });
     boxes.current.forEach((_box, id) => {
       if (!seen.has(id)) boxes.current.delete(id);

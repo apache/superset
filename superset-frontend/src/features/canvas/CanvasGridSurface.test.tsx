@@ -1687,6 +1687,23 @@ test('a widget being dragged is opaque enough to read as lifted', () => {
   expect(style.boxShadow).not.toBe('');
 });
 
+test('a widget being dragged follows the pointer by translate, not transform', () => {
+  // The lift's `scale` composes after the individual `translate`, so it
+  // enlarges the widget without stretching how far it has travelled.
+  const onPlace = renderSurface();
+  const body = widgetBody(onPlace.container, 'kpi');
+
+  pointer(body, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
+  pointer(body, 'pointermove', { clientX: COL_PITCH * 4, clientY: 0 });
+
+  const item = onPlace.container.querySelector(
+    '[data-node-id="kpi"]',
+  ) as HTMLElement;
+  expect(item).toHaveStyleRule('translate', `${COL_PITCH * 4}px 0px`);
+  expect(item).toHaveStyleRule('scale', '1.02');
+  expect(item).not.toHaveStyleRule('transform', expect.anything());
+});
+
 test('only the widget being dragged is marked as such', () => {
   // The marker an ancestor's scroll box keys on to stop clipping.
   const onPlace = renderSurface();
