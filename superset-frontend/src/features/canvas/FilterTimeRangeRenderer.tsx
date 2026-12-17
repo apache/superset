@@ -20,20 +20,24 @@ import { useEffect, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { NO_TIME_RANGE, getExtensionsRegistry } from '@superset-ui/core';
 import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
-import type { TimeRangeFilterValue } from './echarts/chartData';
+import {
+  filterSourceOf,
+  type DataSource,
+  type TimeRangeFilterValue,
+} from './echarts/chartData';
 import FilterField, { filterLabel } from './FilterField';
 
 const initialRange = (value: unknown): string =>
   typeof value === 'string' && value ? value : NO_TIME_RANGE;
 
 function FilterTimeRange({
-  datasetId,
+  source,
   column,
   nodeId,
   props,
   title,
   setFilterValue,
-}: CanvasRendererProps & { datasetId: number; column: string }) {
+}: CanvasRendererProps & { source: DataSource; column: string }) {
   // The same extension point the dashboard's native time filter uses, so a
   // deployment's replacement control applies here too.
   const DateFilterComponent =
@@ -46,8 +50,15 @@ function FilterTimeRange({
   // As for `filter.select`: always publish, so an empty range clears a value
   // the previous binding left.
   useEffect(() => {
+    const { datasetId, semanticViewId } = source;
     const value: TimeRangeFilterValue | null =
-      timeRange !== NO_TIME_RANGE ? { datasetId, column, timeRange } : null;
+      timeRange !== NO_TIME_RANGE
+        ? {
+            ...(datasetId ? { datasetId } : { semanticViewId }),
+            column,
+            timeRange,
+          }
+        : null;
     setFilterValue(value);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeRange]);
@@ -64,24 +75,25 @@ function FilterTimeRange({
 }
 
 /**
- * A time range picker on one temporal column. Its value reaches the widgets in
- * its scope as `{datasetId, column, timeRange}`, or clears with no range.
+ * A time range picker on one temporal column or semantic dimension. Its value
+ * reaches the widgets in its scope as `{datasetId, column, timeRange}`
+ * (`semanticViewId` for a semantic view), or clears with no range.
  */
 export default function FilterTimeRangeRenderer(widget: CanvasRendererProps) {
-  const datasetId = Number(widget.props?.datasetId);
+  const source = filterSourceOf(widget.props);
   const column =
     typeof widget.props?.column === 'string' ? widget.props.column : '';
   const sourceKey = JSON.stringify([
     widget.canvasId,
     widget.nodeId,
-    datasetId,
+    source,
     column,
   ]);
   return (
     <FilterTimeRange
       key={sourceKey}
       {...widget}
-      datasetId={datasetId}
+      source={source}
       column={column}
     />
   );

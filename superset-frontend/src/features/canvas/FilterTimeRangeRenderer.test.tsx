@@ -104,6 +104,25 @@ test('publishes the range the viewer picks, and clears on No filter', () => {
   expect(widget.setFilterValue).toHaveBeenLastCalledWith(null);
 });
 
+test('publishes a semantic view source when the filter targets one', () => {
+  render(
+    <FilterTimeRangeRenderer
+      {...widget}
+      props={{
+        semanticViewId: 4,
+        column: 'order_date',
+        defaultTimeRange: 'Last week',
+      }}
+    />,
+  );
+
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    semanticViewId: 4,
+    column: 'order_date',
+    timeRange: 'Last week',
+  });
+});
+
 test('renders the replacement control a deployment registers', () => {
   const registry = getExtensionsRegistry();
   registry.set('filter.dateFilterControl', () => <span>custom control</span>);

@@ -19,6 +19,7 @@
 import fetchMock from 'fetch-mock';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
+  datasourceOf,
   fetchPlacementData,
   runtimeFilters,
   formatTemporal,
@@ -50,6 +51,22 @@ test('sends the time range filter values that have a range', () => {
   ).toEqual([{ datasetId: 13, column: 'order_date', timeRange: 'Last month' }]);
 });
 
+test('sends a time range on a semantic view dimension', () => {
+  expect(
+    runtimeFilters([
+      {
+        value: {
+          semanticViewId: 4,
+          column: 'order_date',
+          timeRange: 'Last month',
+        },
+      },
+    ]),
+  ).toEqual([
+    { semanticViewId: 4, column: 'order_date', timeRange: 'Last month' },
+  ]);
+});
+
 test('drops filter values not yet bound to a dataset column', () => {
   expect(
     runtimeFilters([
@@ -58,6 +75,30 @@ test('drops filter values not yet bound to a dataset column', () => {
       { value: { datasetId: NaN, column: '', values: ['USA'] } },
     ]),
   ).toEqual([]);
+});
+
+test('sends semantic view filter values, and drops values without one source', () => {
+  expect(
+    runtimeFilters([
+      { value: { semanticViewId: 4, column: 'country', values: ['USA'] } },
+      {
+        value: {
+          datasetId: 13,
+          semanticViewId: 4,
+          column: 'country',
+          values: ['USA'],
+        },
+      },
+      { value: { column: 'country', values: ['USA'] } },
+    ]),
+  ).toEqual([{ semanticViewId: 4, column: 'country', values: ['USA'] }]);
+});
+
+test('names the source of a binding as Superset names datasources', () => {
+  expect(datasourceOf({ datasetId: 13 })).toBe('13__table');
+  expect(datasourceOf({ semanticViewId: 4 })).toBe('4__semantic_view');
+  expect(datasourceOf({})).toBeUndefined();
+  expect(datasourceOf(undefined)).toBeUndefined();
 });
 
 test('reads the placement data route, with the draft token in a header', async () => {

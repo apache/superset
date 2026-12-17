@@ -32,7 +32,7 @@ from sqlalchemy.orm.session import Session
 from superset.canvas.data import PlacementData, query_context_payload, RuntimeFilter
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetSecurityException
+from superset.exceptions import QueryObjectValidationError, SupersetSecurityException
 from superset.models.canvas import Canvas
 from superset.models.core import Database
 from superset.utils import json
@@ -125,6 +125,22 @@ def test_returns_rows_and_the_query_that_ran(
     can_view_query.assert_any_call("can_view_query", "Dashboard")
 
 
+def test_runs_a_placement_bound_to_a_semantic_view(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    widget_types: FakeResolver,
+) -> None:
+    binding = {"semanticViewId": 4, "metrics": ["revenue"]}
+    widget_types.props["chart-1"] = {"dataBinding": binding}
+
+    response = client.post(URL.format("chart"), json={})
+
+    assert response.status_code == 200
+    assert run_binding.call_args.args[0] == binding
+
+
 def test_the_query_needs_view_query(
     client: Any,
     full_api_access: None,
@@ -202,12 +218,26 @@ def test_without_dataset_access(
     assert client.post(URL.format("chart"), json={}).status_code == 403
 
 
+@pytest.mark.parametrize(
+    "runtime_filter",
+    [
+        pytest.param({"datasetId": 13, "column": "", "values": "FR"}, id="shape"),
+        pytest.param({"column": "country", "values": ["FR"]}, id="no-source"),
+        pytest.param(
+            {"datasetId": 13, "semanticViewId": 4, "column": "c", "values": ["FR"]},
+            id="two-sources",
+        ),
+    ],
+)
 def test_rejects_malformed_filters(
-    client: Any, full_api_access: None, canvas: Any, run_binding: MagicMock
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    runtime_filter: dict[str, Any],
 ) -> None:
     response = client.post(
-        URL.format("chart"),
-        json={"runtime_filters": [{"datasetId": 13, "column": "", "values": "FR"}]},
+        URL.format("chart"), json={"runtime_filters": [runtime_filter]}
     )
 
     assert response.status_code == 400
@@ -390,6 +420,207 @@ def test_a_time_range_on_a_column_that_is_not_temporal_is_an_error(
     assert "temporal" in response.json["message"]
 
 
+@pytest.fixture
+def semantic_view_run(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
+    """``run_binding`` against a semantic view, the pipeline mocked out: the
+    view has typed dimensions and no ``dttm_cols``."""
+    from superset.charts.schemas import ChartDataQueryContextSchema
+
+    datasource = SimpleNamespace(
+        type="semantic_view",
+        query_language=None,
+        columns=[
+            SimpleNamespace(column_name="country", is_dttm=False),
+            SimpleNamespace(column_name="order_date", is_dttm=True),
+        ],
+    )
+    load = mocker.patch.object(
+        ChartDataQueryContextSchema,
+        "load",
+        autospec=True,
+        return_value=SimpleNamespace(datasource=datasource),
+    )
+    command = mocker.patch(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    )
+    command.return_value.run.return_value = {
+        "queries": [{"data": [], "query": "-- sql\nSELECT 1"}]
+    }
+    # The view as loaded before the query context, for its provider check.
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        side_effect=lambda *args: load.return_value.datasource,
+    )
+    mocker.patch(
+        "superset.common.query_context_factory.authorize_semantic_view_before_metadata",
+        return_value=True,
+    )
+    return load, command
+
+
+def test_a_query_without_a_time_range_reads_no_semantic_view_dimensions(
+    semantic_view_run: tuple[MagicMock, MagicMock], mocker: MockerFixture
+) -> None:
+    """Checking a range's column means asking the provider for the view's
+    dimensions; a query with no range skips that call."""
+    from superset.canvas.data import run_binding
+
+    load, _ = semantic_view_run
+    datasource = load.return_value.datasource
+    load.return_value = SimpleNamespace(
+        datasource=mocker.MagicMock(
+            spec=["type", "query_language", "columns"],
+            type=datasource.type,
+            query_language=None,
+        )
+    )
+    type(load.return_value.datasource).columns = mocker.PropertyMock(
+        side_effect=AssertionError("dimensions were discovered")
+    )
+
+    run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+
+
+def test_a_time_range_on_a_non_temporal_semantic_view_dimension_is_an_error(
+    semantic_view_run: tuple[MagicMock, MagicMock],
+) -> None:
+    from superset.canvas.data import run_binding
+
+    _, command = semantic_view_run
+    binding = {"semanticViewId": 4, "metrics": ["revenue"]}
+
+    with pytest.raises(QueryObjectValidationError) as refused:
+        run_binding(
+            binding,
+            [RuntimeFilter(semanticViewId=4, column="country", timeRange="Last month")],
+        )
+
+    assert "country" in str(refused.value)
+    assert "temporal" in str(refused.value)
+    assert "semantic view" in str(refused.value)
+    command.return_value.run.assert_not_called()
+
+    run_binding(
+        binding,
+        [RuntimeFilter(semanticViewId=4, column="order_date", timeRange="Last month")],
+    )
+
+    command.return_value.run.assert_called_once()
+
+
+def test_a_view_selected_under_an_older_version_is_refused_in_plain_words(
+    semantic_view_run: tuple[MagicMock, MagicMock], mocker: MockerFixture
+) -> None:
+    from superset.canvas.data import run_binding, VIEW_VERSION_CHANGED
+
+    load, command = semantic_view_run
+    load.return_value.datasource.implementation = SimpleNamespace(
+        selection_identity_version="v2"
+    )
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_VERSION_CHANGED):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    with pytest.raises(QueryObjectValidationError, match=VIEW_VERSION_CHANGED):
+        run_binding(
+            {
+                "semanticViewId": 4,
+                "metrics": ["revenue"],
+                "semanticSelectionVersion": "v1",
+            }
+        )
+    command.return_value.run.assert_not_called()
+
+    run_binding(
+        {"semanticViewId": 4, "metrics": ["revenue"], "semanticSelectionVersion": "v2"}
+    )
+    command.return_value.run.assert_called_once()
+
+
+def test_a_view_whose_provider_is_not_installed_is_refused_in_plain_words(
+    semantic_view_run: tuple[MagicMock, MagicMock], mocker: MockerFixture
+) -> None:
+    from superset.canvas.data import run_binding, VIEW_PROVIDER_MISSING
+
+    load, command = semantic_view_run
+    mocker.patch.dict("superset.semantic_layers.registry.registry", {"pg": object()})
+    load.return_value.datasource.semantic_layer = SimpleNamespace(type="gone")
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_PROVIDER_MISSING):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    command.return_value.run.assert_not_called()
+
+    load.return_value.datasource.semantic_layer = SimpleNamespace(type="pg")
+    run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    command.return_value.run.assert_called_once()
+
+
+def test_a_missing_provider_is_refused_before_the_query_context_is_built(
+    mocker: MockerFixture,
+) -> None:
+    """Building the query context reads the view's columns from its provider,
+    which fails on a missing one with an error a viewer can't act on."""
+    from superset.canvas.data import run_binding, VIEW_PROVIDER_MISSING
+    from superset.charts.schemas import ChartDataQueryContextSchema
+
+    mocker.patch.dict(
+        "superset.semantic_layers.registry.registry", {"pg": object()}, clear=True
+    )
+    view = mocker.MagicMock(spec=["type", "semantic_layer", "columns"])
+    view.type = "semantic_view"
+    view.semantic_layer = SimpleNamespace(type="gone")
+    type(view).columns = mocker.PropertyMock(side_effect=KeyError("gone"))
+    get = mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+    authorize = mocker.patch(
+        "superset.common.query_context_factory.authorize_semantic_view_before_metadata",
+        return_value=True,
+    )
+    load = mocker.spy(ChartDataQueryContextSchema, "load")
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_PROVIDER_MISSING):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    assert get.call_args.args[1] == 4
+    authorize.assert_called_once_with(view)
+    load.assert_not_called()
+
+    # The caller's access is checked first: a view they can't read is not
+    # described.
+    authorize.side_effect = SupersetSecurityException(
+        SupersetError(
+            "denied",
+            SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            ErrorLevel.ERROR,
+        )
+    )
+    with pytest.raises(SupersetSecurityException):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+
+
+def test_a_missing_source_says_what_is_missing() -> None:
+    from superset.canvas.query_errors import canvas_query_error
+    from superset.daos.exceptions import DatasourceNotFound
+
+    error = canvas_query_error(DatasourceNotFound())
+
+    assert (error.status, error.reason) == (404, "missing_datasource")
+    assert "no longer exists" in error.message
+
+
+def test_a_semantic_view_is_authorized_before_its_provider_is_asked(
+    semantic_view_run: tuple[MagicMock, MagicMock],
+) -> None:
+    from superset.canvas.data import run_binding
+
+    load, _ = semantic_view_run
+
+    run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+
+    schema = load.call_args.args[0]
+    assert schema.query_context_factory is not None
+    assert schema.query_context_factory._authorize_semantic_before_metadata is True
+
+
 def test_runtime_filters_narrow_only_the_bindings_dataset() -> None:
     payload = query_context_payload(
         BINDING,
@@ -482,6 +713,36 @@ def test_rejects_malformed_time_range_filters(
 
     assert response.status_code == 400
     run_binding.assert_not_called()
+
+
+def test_a_semantic_view_binding_queries_the_view() -> None:
+    payload = query_context_payload(
+        {
+            "semanticViewId": 4,
+            "semanticSelectionVersion": "v2",
+            "metrics": ["revenue"],
+            "dimensions": ["country"],
+        },
+        [
+            RuntimeFilter(semanticViewId=4, column="country", values=["FR"]),
+            # Same id, other kind of source: not this binding's.
+            RuntimeFilter(datasetId=4, column="country", values=["DE"]),
+        ],
+    )
+
+    assert payload["datasource"] == {"id": 4, "type": "semantic_view"}
+    query = payload["queries"][0]
+    assert query["filters"] == [{"col": "country", "op": "IN", "val": ["FR"]}]
+    assert query["extras"] == {"semantic_selection_version": "v2"}
+
+
+def test_a_dataset_binding_ignores_semantic_view_filters() -> None:
+    payload = query_context_payload(
+        BINDING, [RuntimeFilter(semanticViewId=13, column="country", values=["FR"])]
+    )
+
+    assert payload["datasource"] == {"id": 13, "type": "table"}
+    assert payload["queries"][0]["filters"] == []
 
 
 ADHOC_SUM = {
@@ -888,6 +1149,15 @@ def test_command_query_failure_retains_classification_and_original_traceback(
     assert (
         exc_info.value.error.errors[0].error_type == SupersetErrorType.INVALID_SQL_ERROR
     )
+
+
+def test_a_semantic_view_while_semantic_layers_are_off_is_a_missing_source() -> None:
+    from superset.canvas.query_errors import canvas_query_error
+    from superset.semantic_layers.access import SemanticLayersDisabledError
+
+    error = canvas_query_error(SemanticLayersDisabledError())
+
+    assert (error.status, error.reason) == (404, "missing_datasource")
 
 
 def test_a_time_grain_groups_the_first_dimension_as_explores_x_axis() -> None:

@@ -1173,7 +1173,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
           summary: Get a placement's data
           description: >-
             Runs the query the placement's stored `dataBinding` describes, as
-            the caller, narrowed by `runtime_filters` on the binding's dataset.
+            the caller, narrowed by `runtime_filters` on the binding's source.
             With the `X-Canvas-Draft` header, reads the placement from the
             caller's draft of this canvas; with `X-Canvas-Version`, from that
             version of it, which only its editors can read. Each dataset
@@ -1198,12 +1198,18 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                       type: array
                       items:
                         type: object
-                        required: [datasetId, column]
-                        oneOf:
-                          - required: [values]
-                          - required: [timeRange]
+                        required: [column]
+                        allOf:
+                          - oneOf:
+                              - required: [datasetId]
+                              - required: [semanticViewId]
+                          - oneOf:
+                              - required: [values]
+                              - required: [timeRange]
                         properties:
                           datasetId:
+                            type: integer
+                          semanticViewId:
                             type: integer
                           column:
                             type: string
@@ -1275,7 +1281,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             error = ex.error
             if error.reason == "missing_datasource":
                 _report_canvas_error(self, ex, 404, scope="placement_data")
-                return self.response_404()
+                return self.response(404, message=error.message)
             if error.status >= 500:
                 logger.warning("Canvas placement query failed", exc_info=True)
             _report_canvas_error(self, ex, error.status, scope="placement_data")

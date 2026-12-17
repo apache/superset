@@ -120,6 +120,68 @@ def test_create_refuses_a_binding_to_a_dataset_the_author_cannot_read(
     }
 
 
+def test_create_refuses_a_semantic_view_whose_provider_is_not_installed(
+    create_deps: None, mocker: MockerFixture
+) -> None:
+    from superset.widgets.registry import registry as widget_registry
+    from tests.unit_tests.canvas.ops_test import _bound_widget_types
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views",
+        return_value={9: "gone"},
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.installed_semantic_providers",
+        return_value=["pg"],
+    )
+    definition = canvas({"n": inline("note", {"dataBinding": {"semanticViewId": 9}})})
+    command = create_command({"title": "x", "definition": definition})
+
+    with patch.dict(widget_registry, _bound_widget_types()):
+        with pytest.raises(CanvasInvalidError) as excinfo:
+            command.validate()
+
+    assert excinfo.value.normalized_messages() == {
+        "definition": {
+            "/nodes/n/props/dataBinding/semanticViewId": [
+                "semantic view 9 uses the 'gone' provider, which is not installed "
+                "here; installed providers: pg"
+            ]
+        }
+    }
+
+
+def test_create_stamps_the_selection_version_of_inline_bindings(
+    create_deps: None, mocker: MockerFixture
+) -> None:
+    from superset.widgets.registry import registry as widget_registry
+    from tests.unit_tests.canvas.ops_test import _bound_widget_types
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+    )
+    mocker.patch(
+        "superset.canvas.definition.ops.current_selection_version", return_value="v2"
+    )
+    definition = canvas({"n": inline("note", {"dataBinding": {"semanticViewId": 9}})})
+    command = create_command({"title": "x", "definition": definition})
+
+    with patch.dict(widget_registry, _bound_widget_types()):
+        command.validate()
+
+    stored = json.loads(command._properties["definition"])
+    assert stored["nodes"]["n"]["props"]["dataBinding"] == {
+        "semanticViewId": 9,
+        "semanticSelectionVersion": "v2",
+    }
+
+
 @pytest.mark.parametrize("dataset_id", [17.0, "17", True])
 def test_create_refuses_a_dataset_id_that_is_not_an_integer(
     create_deps: None, mocker: MockerFixture, dataset_id: Any
