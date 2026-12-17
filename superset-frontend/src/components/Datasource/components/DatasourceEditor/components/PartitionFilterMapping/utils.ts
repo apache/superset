@@ -211,25 +211,18 @@ export function valueTransformIssues(
     return [
       {
         field: 'partition_value_transform',
-        message: t(
-          "Jinja isn't supported here. Use :value for the filter value.",
-        ),
+        message: t("Jinja isn't supported here."),
       },
     ];
   }
 
-  // An empty expression leaves the filter doing nothing. That saves -- the
-  // backend files it as inactive -- except on a non-temporal column, where it
-  // blocks, as it always has: there is no reading of an empty conversion of a
-  // category that an owner would mean.
+  // Both block the save: the card shows them as errors, and a filter saved
+  // in either state would do nothing.
   if (!transform?.trim()) {
     return [
       {
         field: 'partition_value_transform',
-        message: t(
-          'Add an expression. Use :value where the filter value goes.',
-        ),
-        blocking: !column.is_dttm,
+        message: t('Add an expression that uses :value.'),
       },
     ];
   }
@@ -239,7 +232,6 @@ export function valueTransformIssues(
       {
         field: 'partition_value_transform',
         message: t('Add :value where the filter value goes.'),
-        blocking: false,
       },
     ];
   }
@@ -307,10 +299,9 @@ export function presetForTransform(
 
 /** Why a date preset cannot convert `columnName`, and what can. */
 export function notADateMessage(columnName: string | null): string {
-  return t(
-    '%(column)s isn\'t a date. Use "Same value" or a custom expression.',
-    { column: columnName },
-  );
+  return t("%(column)s isn't a date. Use Same value or a custom expression.", {
+    column: columnName,
+  });
 }
 
 /**
@@ -378,7 +369,7 @@ export function partitionMappingErrors(
   if (!columnNames.has(partitionColumn)) {
     issues.push({
       field: 'partition_column',
-      message: t('Partition column %(name)s is not a column on this dataset.', {
+      message: t("%(name)s isn't a column in this dataset.", {
         name: partitionColumn,
       }),
     });
@@ -388,13 +379,22 @@ export function partitionMappingErrors(
   if (override && !columnNames.has(override)) {
     issues.push({
       field: 'partition_mapped_column',
-      message: t('Mapped column %(name)s is not a column on this dataset.', {
+      message: t("%(name)s isn't a column in this dataset.", {
         name: override,
       }),
     });
   }
 
   const mappedColumnName = resolveMappedColumn(datasource);
+  // Nothing to follow and nothing picked: the card asks for the column, and
+  // a filter without one would do nothing.
+  if (!mappedColumnName) {
+    issues.push({
+      field: 'partition_mapped_column',
+      message: t('Pick the column charts filter on.'),
+    });
+    return issues;
+  }
   if (mappedColumnName === partitionColumn) {
     // Only the *explicit* self-mapping blocks the save, matching
     // `validate_partition_mapping`: an override naming the partition column is
@@ -412,10 +412,9 @@ export function partitionMappingErrors(
     issues.push({
       field: 'partition_column',
       blocking: Boolean(datasource.partition_mapped_column),
-      message: t(
-        'The partition column cannot be mapped onto itself. %(name)s is both the partition column and the mapped column.',
-        { name: partitionColumn },
-      ),
+      message: t('%(name)s is also the column charts filter on.', {
+        name: partitionColumn,
+      }),
     });
     return issues;
   }

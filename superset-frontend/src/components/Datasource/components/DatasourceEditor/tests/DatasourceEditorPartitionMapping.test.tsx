@@ -19,6 +19,7 @@
 import fetchMock from 'fetch-mock';
 import {
   createStore,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -105,6 +106,9 @@ const lastValidationErrors = (props: DatasourceEditorProps): string[] => {
   const { calls } = props.onChange.mock;
   return (calls[calls.length - 1][1] ?? []) as string[];
 };
+
+/** Save's tooltip line while the partition filter card shows an error. */
+const FIX_TO_SAVE = 'Fix the partition filter to save.';
 
 /** Only the column conversions, so a comparison ignores everything else. */
 const conversions = (columns: EditorColumn[]) =>
@@ -534,10 +538,7 @@ test('choosing a preset writes its SQL and declares date order', async () => {
 });
 
 test.each([
-  [
-    "unix_timestamp('{{ ds }}')",
-    "Jinja isn't supported here. Use :value for the filter value.",
-  ],
+  ["unix_timestamp('{{ ds }}')", "Jinja isn't supported here."],
   ['unix_timestamp(ds)', 'Add :value where the filter value goes.'],
 ])(
   'an expression the editor can judge shows its error inline (%s)',
@@ -589,14 +590,13 @@ test('a date preset on a column that is not a date blocks the save from the star
   const props = configuredProps({ partition_mapped_column: 'state' });
   await renderEditor(props);
 
-  const message =
-    'state isn\'t a date. Use "Same value" or a custom expression.';
+  const message = "state isn't a date. Use Same value or a custom expression.";
   expect(within(card()).getByText(message)).toBeInTheDocument();
   expect(
     screen.queryByTestId('partition-filter-example'),
   ).not.toBeInTheDocument();
   await waitFor(() => {
-    expect(lastValidationErrors(props)).toEqual([message]);
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
   });
   expect(screen.getAllByText(message)).toHaveLength(1);
 
@@ -614,9 +614,7 @@ test('moving a date preset onto a column that is not a date blocks the save', as
   await selectOption('state', 'When charts filter on');
 
   await waitFor(() => {
-    expect(lastValidationErrors(props)).toEqual([
-      'state isn\'t a date. Use "Same value" or a custom expression.',
-    ]);
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
   });
 });
 
@@ -717,10 +715,9 @@ test('Jinja is reported once, at the expression', async () => {
   await renderEditor(props);
   await userEvent.click(screen.getByTestId('partition-filter-keeps-order'));
 
-  const message =
-    "Jinja isn't supported here. Use :value for the filter value.";
+  const message = "Jinja isn't supported here.";
   await waitFor(() => {
-    expect(lastValidationErrors(props)).toEqual([message]);
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
   });
   expect(screen.getAllByText(message)).toHaveLength(1);
 });
@@ -805,16 +802,12 @@ test('a non-temporal column with no expression blocks the save', async () => {
   await renderEditor(props);
 
   expect(
-    screen.getByText(
-      'Add an expression. Use :value where the filter value goes.',
-    ),
+    screen.getByText('Add an expression that uses :value.'),
   ).toBeInTheDocument();
   // Any edit runs the save gate.
   await userEvent.click(screen.getByTestId('partition-filter-keeps-order'));
   await waitFor(() => {
-    expect(lastValidationErrors(props)).toEqual([
-      'Add an expression. Use :value where the filter value goes.',
-    ]);
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
   });
 });
 
@@ -1011,4 +1004,134 @@ test('DatasourceEditor source pins the sync to the mapping it leaves behind', ()
   expect(src).toMatch(
     /setCalculatedColumns\(prev =>\s*clearUnmappedTransformsAcrossMove\(\s*liveDatasource,\s*syncedDatasource,\s*prev,?\s*\),\s*\);/,
   );
+});
+
+// Save follows every error the card shows, and comes back once it is fixed.
+const typeExpression = async (expression: string) => {
+  const input = screen.getByTestId('partition-filter-expression');
+  await userEvent.clear(input);
+  if (expression) {
+    await userEvent.type(input, expression.replace(/[{[]/g, '$&$&'));
+  }
+  fireEvent.blur(input);
+};
+
+const previewAnswers = (result: Record<string, unknown>) => {
+  fetchMock.removeRoute(PREVIEW_URL);
+  fetchMock.post(PREVIEW_URL, { result }, { name: PREVIEW_URL });
+};
+
+const VALID_PREVIEW = {
+  valid: true,
+  sample_input: "ds = '2026-01-15 10:47:23'",
+  emitted_predicate: 'num = 1768435200',
+};
+
+test.each([
+  ['parse', "Apache Hive can't run this: syntax error at position 17."],
+  ['engine', "Apache Hive can't run this: Invalid function extrct"],
+  ['validation', 'now() changes between runs. Use :value instead.'],
+])(
+  "the example's %s error blocks Save until the expression is fixed",
+  async (reason, error) => {
+    previewAnswers({ valid: false, reason, error });
+    const props = configuredProps({}, 'extrct(:value)', false);
+    await renderEditor(props);
+
+    expect(await within(card()).findByText(error)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
+    });
+
+    previewAnswers(VALID_PREVIEW);
+    await typeExpression('unix_timestamp(:value)');
+    await waitFor(
+      () => {
+        expect(lastValidationErrors(props)).toEqual([]);
+      },
+      { timeout: 3000 },
+    );
+  },
+);
+
+test.each([
+  ["Jinja isn't supported here.", "unix_timestamp('{{ ds }}')"],
+  ['Add :value where the filter value goes.', 'unix_timestamp(ds)'],
+  ['Add an expression that uses :value.', ''],
+])('"%s" blocks Save until fixed', async (message, expression) => {
+  const props = configuredProps({}, 'unix_timestamp(:value)', false);
+  await renderEditor(props);
+
+  await typeExpression(expression);
+  await waitFor(
+    () => {
+      expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
+    },
+    { timeout: 3000 },
+  );
+  expect(within(card()).getByText(message)).toBeInTheDocument();
+
+  await typeExpression('unix_timestamp(:value)');
+  await waitFor(
+    () => {
+      expect(lastValidationErrors(props)).toEqual([]);
+    },
+    { timeout: 3000 },
+  );
+});
+
+test('a filter waiting for its partition column blocks Save until one is picked', async () => {
+  const props = configuredProps({ partition_column: null }, null);
+  props.datasource.columns = props.datasource.columns.filter(
+    column => !/INT|NUM|DEC|FLOAT|DOUBLE/i.test(column.type ?? ''),
+  );
+  await renderEditor(props);
+
+  await userEvent.click(screen.getByTestId('partition-filter-set-up'));
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
+  });
+
+  await selectOption('state', 'Also filter partition column');
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([]);
+  });
+});
+
+test('a filter with no column to filter on blocks Save from the start', async () => {
+  const props = configuredProps({ main_dttm_col: undefined });
+  await renderEditor(props);
+
+  expect(
+    within(card()).getByText('Pick the column charts filter on.'),
+  ).toBeInTheDocument();
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([FIX_TO_SAVE]);
+  });
+});
+
+test('a loading or paused example does not block Save', async () => {
+  fetchMock.removeRoute(PREVIEW_URL);
+  fetchMock.post(PREVIEW_URL, new Promise(() => {}), { name: PREVIEW_URL });
+  const props = configuredProps({}, 'unix_timestamp(:value)', false);
+  await renderEditor(props);
+  await userEvent.click(screen.getByTestId('partition-filter-keeps-order'));
+  await waitFor(() => {
+    expect(lastValidationErrors(props)).toEqual([]);
+  });
+
+  fetchMock.removeRoute(PREVIEW_URL);
+  fetchMock.post(PREVIEW_URL, 429, { name: PREVIEW_URL });
+  await typeExpression('unix_timestamp(:value) + 0');
+  await waitFor(
+    () => {
+      expect(
+        within(card()).getByText(
+          'Example paused. It updates again in a moment.',
+        ),
+      ).toBeInTheDocument();
+    },
+    { timeout: 3000 },
+  );
+  expect(lastValidationErrors(props)).toEqual([]);
 });

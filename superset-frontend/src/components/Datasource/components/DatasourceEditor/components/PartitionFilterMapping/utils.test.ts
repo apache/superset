@@ -580,10 +580,10 @@ test('a partition column that is not on the dataset stops the save', () => {
   const issues = partitionMappingErrors(
     { main_dttm_col: 'event_time', partition_column: 'dropped_col' },
     COLUMNS,
-  ).filter(issue => issue.blocking !== false);
+  ).filter(issue => issue.field === 'partition_column');
 
   expect(issues).toHaveLength(1);
-  expect(issues[0].field).toBe('partition_column');
+  expect(issues[0].blocking).not.toBe(false);
   expect(issues[0].message).toContain('dropped_col');
 });
 
@@ -616,7 +616,7 @@ test('an explicit self-mapping stops the save', () => {
 
   expect(issues).toHaveLength(1);
   expect(issues[0].field).toBe('partition_column');
-  expect(issues[0].message).toContain('mapped onto itself');
+  expect(issues[0].message).toContain('also the column charts filter on');
   expect(issues[0].blocking).toBe(true);
 });
 
@@ -637,7 +637,7 @@ test('an implicit self-mapping warns but does not stop the save', () => {
 
   expect(issues).toHaveLength(1);
   expect(issues[0].field).toBe('partition_column');
-  expect(issues[0].message).toContain('mapped onto itself');
+  expect(issues[0].message).toContain('also the column charts filter on');
   expect(issues[0].blocking).toBe(false);
 });
 
@@ -668,13 +668,11 @@ test('a non-temporal mapped column must carry a transform', () => {
 
   expect(issues).toHaveLength(1);
   expect(issues[0].field).toBe('partition_value_transform');
-  expect(issues[0].message).toBe(
-    'Add an expression. Use :value where the filter value goes.',
-  );
-  expect(issues[0].blocking).toBe(true);
+  expect(issues[0].message).toBe('Add an expression that uses :value.');
+  expect(issues[0].blocking).not.toBe(false);
 });
 
-test('a temporal mapped column with no transform saves and stays inactive', () => {
+test('a temporal mapped column with no transform blocks the save too', () => {
   expect(
     partitionMappingErrors(
       {
@@ -685,10 +683,10 @@ test('a temporal mapped column with no transform saves and stays inactive', () =
       withTransform('event_time', null),
     ),
   ).toEqual([
-    expect.objectContaining({
-      blocking: false,
-      message: 'Add an expression. Use :value where the filter value goes.',
-    }),
+    {
+      field: 'partition_value_transform',
+      message: 'Add an expression that uses :value.',
+    },
   ]);
 });
 
@@ -707,7 +705,7 @@ test("an unparseable transform is the server's call, not the editor's", () => {
   ).toEqual([]);
 });
 
-test('a missing placeholder is explained without blocking Save', () => {
+test('a missing placeholder blocks Save', () => {
   expect(
     partitionMappingErrors(
       {
@@ -718,10 +716,10 @@ test('a missing placeholder is explained without blocking Save', () => {
       withTransform('event_time', 'unix_timestamp(event_time)'),
     ),
   ).toEqual([
-    expect.objectContaining({
-      blocking: false,
+    {
+      field: 'partition_value_transform',
       message: 'Add :value where the filter value goes.',
-    }),
+    },
   ]);
 });
 
@@ -1129,7 +1127,7 @@ test('a date preset on a column that is not a date blocks the save', () => {
   expect(partitionMappingErrors(datasource, columns)).toEqual([
     {
       field: 'partition_value_transform',
-      message: 'stamp isn\'t a date. Use "Same value" or a custom expression.',
+      message: "stamp isn't a date. Use Same value or a custom expression.",
     },
   ]);
 

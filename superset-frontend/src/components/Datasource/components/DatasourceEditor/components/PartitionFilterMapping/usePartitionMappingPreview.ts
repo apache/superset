@@ -124,9 +124,7 @@ export function usePartitionMappingPreview({
       setPreview({
         valid: false,
         reason: 'unsaved',
-        error: t(
-          'Save the dataset to preview this mapping. The preview runs against the saved columns, and this mapping uses one that has not been saved yet.',
-        ),
+        error: t('Save the dataset to see an example for this column.'),
       });
       setLoading(false);
       return undefined;
@@ -195,10 +193,7 @@ export function usePartitionMappingPreview({
         }
         setPreview(null);
         setRequestError(
-          selectClientErrorMessage(
-            clientError,
-            t('The example could not be loaded. Try again.'),
-          ),
+          selectClientErrorMessage(clientError, t("The example didn't load.")),
         );
       })
       .finally(() => {

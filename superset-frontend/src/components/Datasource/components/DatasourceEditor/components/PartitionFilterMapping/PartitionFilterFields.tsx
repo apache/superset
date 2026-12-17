@@ -21,6 +21,7 @@ import {
   type ReactNode,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { t } from '@apache-superset/core/translation';
@@ -42,7 +43,11 @@ import {
 import FieldLabelWithTooltip from '../FieldLabelWithTooltip';
 import { parseExtra } from '../../datasetCertification';
 import PartitionDataValidation from './PartitionDataValidation';
-import StatusText, { focusRing } from './StatusText';
+import StatusText, {
+  errorTextColor,
+  focusRing,
+  OneLineError,
+} from './StatusText';
 import { useDebouncedCommit } from './useDebouncedCommit';
 import { usePartitionMappingPreview } from './usePartitionMappingPreview';
 import {
@@ -196,6 +201,12 @@ interface PartitionFilterFieldsProps {
   onRemove: () => void;
   /** The last change with a way back, until the next edit to the filter. */
   notice?: PartitionFilterNotice;
+  /**
+   * The errors only the card knows, for the editor to block Save on: the
+   * example's verdict, and a filter still waiting for its partition column.
+   * Not while the example is loading or paused.
+   */
+  onIssuesChange?: (issues: string[]) => void;
 }
 
 /**
@@ -226,6 +237,7 @@ const PartitionFilterFields = forwardRef<
     onPartitionColumnChange,
     onRemove,
     notice,
+    onIssuesChange,
   },
   ref,
 ) {
@@ -345,6 +357,21 @@ const PartitionFilterFields = forwardRef<
     previewError;
   const example = !conversionError && !notADate && preview?.valid && preview;
 
+  // Reported only when they change, so an editor that has not heard of any
+  // is not asked to validate again for nothing.
+  const cardIssues = [
+    ...(drafting && !partitionColumn ? [t('Pick the partition column.')] : []),
+    ...(previewError && !loading && !rateLimited ? [previewError] : []),
+  ];
+  const issuesKey = JSON.stringify(cardIssues);
+  const reportedIssues = useRef('[]');
+  useEffect(() => {
+    if (issuesKey !== reportedIssues.current) {
+      reportedIssues.current = issuesKey;
+      onIssuesChange?.(JSON.parse(issuesKey));
+    }
+  }, [issuesKey, onIssuesChange]);
+
   if (!partitionColumn && !drafting) {
     return (
       <Flex
@@ -450,11 +477,15 @@ const PartitionFilterFields = forwardRef<
           .ant-form-item {
             margin-bottom: 0;
           }
-          /* A hint under a field ("Pick the partition column."): antd's
-             colorTextDescription is under 4.5:1 on a light background. An
-             error keeps its own colour. */
-          .ant-form-item-explain {
+          /* A field's message at the card's status size, in a colour that
+             reads at 4.5:1: antd's colorTextDescription and colorError are
+             both under it. */
+          && .ant-form-item-explain {
+            font-size: ${theme.fontSizeSM}px;
             color: ${theme.colorTextSecondary};
+          }
+          && .ant-form-item-explain-error {
+            color: ${errorTextColor(theme)};
           }
         `}
       >
@@ -502,11 +533,12 @@ const PartitionFilterFields = forwardRef<
             />
             <span />
 
-            {/* Asking for a column is a hint, not a warning: it is where every
-              new filter without a column to follow starts. */}
+            {/* A missing column blocks the save, so it is an error too. */}
             <FormItem
               validateStatus={
-                issueFor('partition_mapped_column') ? 'error' : undefined
+                issueFor('partition_mapped_column') || !mappedColumn
+                  ? 'error'
+                  : undefined
               }
               help={
                 issueFor('partition_mapped_column') ??
@@ -550,7 +582,9 @@ const PartitionFilterFields = forwardRef<
                 notADate
                   ? notADateMessage(mappedColumn)
                   : !isCustom
-                    ? conversionError
+                    ? conversionError && (
+                        <OneLineError>{conversionError}</OneLineError>
+                      )
                     : undefined
               }
             >
@@ -609,7 +643,9 @@ const PartitionFilterFields = forwardRef<
             {arrow}
             <FormItem
               validateStatus={
-                issueFor('partition_column') ? 'error' : undefined
+                issueFor('partition_column') || !partitionColumn
+                  ? 'error'
+                  : undefined
               }
               help={
                 issueFor('partition_column') ??
@@ -675,7 +711,11 @@ const PartitionFilterFields = forwardRef<
               />
               <FormItem
                 validateStatus={conversionError ? 'error' : undefined}
-                help={conversionError}
+                help={
+                  conversionError && (
+                    <OneLineError>{conversionError}</OneLineError>
+                  )
+                }
               >
                 <Input
                   aria-label={t('Expression')}

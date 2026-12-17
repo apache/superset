@@ -276,7 +276,7 @@ test('a date preset already on a source that is not a date is an error at Conver
   expect(within(convert).getByText('Epoch seconds · day')).toBeInTheDocument();
   expect(
     screen.getByText(
-      'country isn\'t a date. Use "Same value" or a custom expression.',
+      "country isn't a date. Use Same value or a custom expression.",
     ),
   ).toBeInTheDocument();
 });
@@ -463,7 +463,9 @@ test('a column that is not saved yet says so instead of previewing', async () =>
   });
 
   expect(
-    await screen.findByText(/Save the dataset to preview this mapping/),
+    await screen.findByText(
+      /Save the dataset to see an example for this column/,
+    ),
   ).toBeInTheDocument();
   expect(fetchMock.callHistory.calls(PREVIEW_URL)).toHaveLength(0);
 });
@@ -567,5 +569,5 @@ test('a calculated column charts filter on is not reported as missing', () => {
     />,
   );
 
-  expect(screen.queryByText(/is not a column on this dataset/)).toBeNull();
+  expect(screen.queryByText(/isn't a column in this dataset/)).toBeNull();
 });

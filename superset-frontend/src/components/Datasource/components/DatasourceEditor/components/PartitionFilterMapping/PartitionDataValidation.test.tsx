@@ -82,7 +82,7 @@ test('validation is explicit and preserves integer keys as strings', async () =>
   await userEvent.click(screen.getByRole('button', BUTTON));
   expect(
     await screen.findByText(
-      /Partition mismatch found: 2026-01-15 10:47:23 converts to 1768474043, but its stored key is 1768471200\./,
+      /Mismatch: 2026-01-15 10:47:23 gives 1768474043, but is stored under 1768471200\./,
     ),
   ).toBeInTheDocument();
   const call = fetchMock.callHistory.lastCall(endpoint);

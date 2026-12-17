@@ -106,7 +106,6 @@ import {
   clearUnmappedTransformsAcrossMove,
   followsDefaultColumn,
   mappingTransformOf,
-  misplacedTemporalPreset,
   nextMappedColumnOverride,
   partitionFilterMappingEnabled,
   partitionMappingErrors,
@@ -1166,6 +1165,10 @@ function DatasourceEditor({
   // They still disable Save, but the form-level alert leaves them out rather
   // than saying the same thing twice.
   const [fieldErrors, setFieldErrors] = useState<string[]>([]);
+  // What the partition filter card reports that the editor cannot work out
+  // from the dataset: the example's verdict, and a filter still waiting for
+  // its partition column.
+  const [partitionCardIssues, setPartitionCardIssues] = useState<string[]>([]);
   const [isSqla] = useState(
     propsDatasource.datasource_type === 'table' ||
       propsDatasource.type === 'table',
@@ -1286,17 +1289,25 @@ function DatasourceEditor({
       // that is a blocking error with no way out -- the partition-column
       // dropdown is physical-only, so reopening such a dataset and changing
       // nothing but its description left Save permanently disabled.
-      const partitionErrors = partitionFilterMappingEnabled(datasource)
-        ? partitionMappingErrors(datasource, [
-            ...databaseColumns,
-            ...calculatedColumns,
-          ])
-            // Only the blocking tier disables Save. The implicit self-mapping
-            // is reported as a warning at the field instead -- blocking it left
-            // a dataset already in that state unsaveable even for a
-            // description-only edit.
-            .filter(issue => issue.blocking !== false)
-            .map(issue => issue.message)
+      const partitionIssues = partitionFilterMappingEnabled(datasource)
+        ? [
+            ...partitionMappingErrors(datasource, [
+              ...databaseColumns,
+              ...calculatedColumns,
+            ])
+              // Only the blocking tier disables Save. The implicit
+              // self-mapping is reported at the field instead -- blocking it
+              // left a dataset already in that state unsaveable even for a
+              // description-only edit.
+              .filter(issue => issue.blocking !== false)
+              .map(issue => issue.message),
+            ...partitionCardIssues,
+          ]
+        : [];
+      // One line for Save's tooltip, however many the card shows: each is
+      // already at its field, and the tooltip says where to look.
+      const partitionErrors = partitionIssues.length
+        ? [t('Fix the partition filter to save.')]
         : [];
       validationErrors = validationErrors.concat(partitionErrors);
 
@@ -1304,7 +1315,14 @@ function DatasourceEditor({
       setFieldErrors(partitionErrors);
       callback(validationErrors);
     },
-    [datasource, databaseColumns, calculatedColumns, folders, findDuplicates],
+    [
+      datasource,
+      databaseColumns,
+      calculatedColumns,
+      folders,
+      findDuplicates,
+      partitionCardIssues,
+    ],
   );
 
   const onChangeInternal = useCallback(
@@ -1351,19 +1369,17 @@ function DatasourceEditor({
 
   // A dataset can open with a partition filter that cannot be saved: a date
   // preset on a column that is not a date, stored before anything refused
-  // one. Validation otherwise waits for the first edit, so Save would look
-  // fine until then; ask once on mount instead, so it is disabled from the
-  // start and says why. The card names the way out at the Convert field.
+  // one, or no column to filter on. Validation otherwise waits for the first
+  // edit, so Save would look fine until then; ask once on mount instead, so
+  // it is disabled from the start and says why. The card names the way out
+  // at the field.
   useEffect(() => {
-    const columns = [...databaseColumns, ...calculatedColumns];
     if (
       partitionFilterMappingEnabled(datasource) &&
-      misplacedTemporalPreset(
-        datasource.partition_value_transform_presets,
-        columns.find(
-          column => column.column_name === resolveMappedColumn(datasource),
-        ),
-      )
+      partitionMappingErrors(datasource, [
+        ...databaseColumns,
+        ...calculatedColumns,
+      ]).some(issue => issue.blocking !== false)
     ) {
       validateAndChange();
     }
@@ -1407,6 +1423,15 @@ function DatasourceEditor({
       engine_name: null,
     }));
   }, []);
+
+  // The card's own verdicts arrive after it renders -- the example is a
+  // request -- so Save follows them as they change.
+  useEffect(() => {
+    if (isComponentMounted.current) {
+      validateAndChange();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [partitionCardIssues]);
 
   // Effect to trigger validation after datasource changes (skip initial mount)
   useEffect(() => {
@@ -2497,6 +2522,7 @@ function DatasourceEditor({
                   onPartitionColumnChange={handlePartitionColumnChange}
                   onRemove={handleRemovePartitionFilter}
                   notice={partitionFilterNotice}
+                  onIssuesChange={setPartitionCardIssues}
                 />
               )}
           </Flex>

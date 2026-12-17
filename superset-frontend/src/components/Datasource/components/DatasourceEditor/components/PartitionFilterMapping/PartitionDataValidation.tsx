@@ -29,7 +29,7 @@ import {
   Tooltip,
 } from '@superset-ui/core/components';
 import FieldLabelWithTooltip from '../FieldLabelWithTooltip';
-import StatusText from './StatusText';
+import StatusText, { ErrorText, errorTextColor } from './StatusText';
 import type {
   PartitionDataValidationResult,
   PartitionMappingPreview,
@@ -77,7 +77,7 @@ function resultLine(result: PartitionDataValidationResult): string {
   const example = result.examples?.[0];
   if (result.status === 'mismatch' && example) {
     return t(
-      'Partition mismatch found: %(source)s converts to %(actual)s, but its stored key is %(stored)s.',
+      'Mismatch: %(source)s gives %(actual)s, but is stored under %(stored)s.',
       {
         source: example.source_value,
         actual: example.transformed_value ?? 'NULL',
@@ -87,7 +87,7 @@ function resultLine(result: PartitionDataValidationResult): string {
   }
   const headline =
     result.status === 'mismatch'
-      ? t('Partition mismatch found.')
+      ? t('Mismatch found.')
       : result.status === 'refused'
         ? t("This conversion isn't used, so filters aren't sped up.")
         : t('Check inconclusive.');
@@ -128,9 +128,7 @@ export default function PartitionDataValidation(props: Props) {
       : !keys.trim()
         ? t('Enter one to three existing partition keys.')
         : !keysValid
-          ? t(
-              'Partition keys must be whole numbers within the 64-bit range, up to three.',
-            )
+          ? t('Enter up to three whole-number partition keys.')
           : undefined);
 
   const validate = async () => {
@@ -164,7 +162,7 @@ export default function PartitionDataValidation(props: Props) {
       if (current()) {
         setResult({
           status: 'inconclusive',
-          message: clientError.error || t('Data validation failed.'),
+          message: clientError.error || t('The check failed.'),
         });
         setResultIdentity(submittedIdentity);
       }
@@ -224,13 +222,24 @@ export default function PartitionDataValidation(props: Props) {
         </Tooltip>
       </Flex>
       {disabledReason && keys.trim() && (
-        <StatusText data-test="partition-validation-disabled">
+        <ErrorText data-test="partition-validation-disabled">
           {disabledReason}
-        </StatusText>
+        </ErrorText>
       )}
-      {/* The icon carries the verdict's colour: no success or warning text
-        colour reads at 4.5:1 on a light background, as for "Works on". */}
-      {visible && (
+      {/* A mismatch is an error, in the error shade. Otherwise the icon
+        carries the verdict's colour: no success or warning text colour reads
+        at 4.5:1 on a light background, as for "Works on". */}
+      {visible?.status === 'mismatch' && (
+        <ErrorText aria-live="polite" data-test="partition-validation-result">
+          <Icons.WarningOutlined
+            iconSize="s"
+            iconColor={errorTextColor(theme)}
+            aria-hidden
+          />{' '}
+          {resultLine(visible)}
+        </ErrorText>
+      )}
+      {visible && visible.status !== 'mismatch' && (
         <StatusText aria-live="polite" data-test="partition-validation-result">
           {visible.status === 'matched' ? (
             <Icons.CheckOutlined
