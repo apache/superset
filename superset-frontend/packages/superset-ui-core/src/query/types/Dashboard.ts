@@ -260,6 +260,8 @@ export interface LegacyChartCustomizationConfig {
   defaultDataMask?: DataMask;
   controlValues?: {
     enableEmptyFilter?: boolean;
+    /** Commit changes to this filter without the filter bar's Apply button. */
+    applyInstantly?: boolean;
     [key: string]: any;
   };
   description?: string;
