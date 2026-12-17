@@ -398,7 +398,9 @@ class DatabaseSchema(Schema):
 
 
 class DashboardDatasetCapabilitiesSchema(Schema):
-    operations = fields.List(
+    """Declared host operations for a dashboard dataset (SIP-246)."""
+
+    operations: fields.List = fields.List(
         fields.Str(),
         metadata={
             "description": "Optional declared host operations, not access grants. "

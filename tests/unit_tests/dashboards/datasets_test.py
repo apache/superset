@@ -2423,5 +2423,8 @@ def test_dashboard_dataset_operations_survive_serialization(
         serialized: dict[str, Any] = DashboardRestApi()._serialize_dashboard_dataset(
             SqlaTable(id=7, table_name="orders"), payload
         )
-    assert serialized.get("capabilities") == expected
+    if expected is None:
+        assert "capabilities" not in serialized
+    else:
+        assert serialized["capabilities"] == expected
     assert serialized["supports_samples"] is True
