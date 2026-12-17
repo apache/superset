@@ -38,7 +38,7 @@ from superset.common.chart_data_timing import (
     QueryContextExecutionResult,
 )
 from superset.common.db_query_status import QueryStatus
-from superset.common.grouping_sets import grouping_marker_label
+from superset.common.grouping_sets import GROUPING_MARKER_SUFFIX, grouping_marker_label
 from superset.common.query_actions import get_query_results_with_timing
 from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.common.utils.time_range_utils import (
@@ -1347,6 +1347,42 @@ class QueryContextProcessor:
             result.df = result.df.iloc[query_object.row_offset :].reset_index(drop=True)
         return result
 
+    @staticmethod
+    def _strip_grouping_set_subtotals(
+        df: pd.DataFrame,
+        coltypes: list[GenericDataType],
+    ) -> tuple[pd.DataFrame, list[GenericDataType]]:
+        """
+        Keep only leaf rows and drop internal ``__superset_grouping`` marker
+        columns for flat tabular (CSV/XLSX) exports. Post-processed exports
+        keep rollup rows so pivot client processing can compute totals.
+        """
+        markers = [
+            col
+            for col in df.columns
+            if isinstance(col, str) and col.endswith(GROUPING_MARKER_SUFFIX)
+        ]
+        if not markers:
+            return df, coltypes
+
+        marker_set = set(markers)
+        # Leaf rows have 0 in every grouping marker; subtotal/total rows have 1.
+        leaf_mask = (df[markers].fillna(1) == 0).all(axis=1)
+        filtered = df.loc[leaf_mask].drop(columns=markers)
+        if isinstance(df.index, pd.RangeIndex):
+            filtered = filtered.reset_index(drop=True)
+
+        if len(coltypes) == len(df.columns):
+            filtered_coltypes = [
+                coltype
+                for col, coltype in zip(df.columns, coltypes, strict=True)
+                if col not in marker_set
+            ]
+        else:
+            filtered_coltypes = coltypes
+
+        return filtered, filtered_coltypes
+
     def get_data(
         self, df: pd.DataFrame, coltypes: list[GenericDataType]
     ) -> str | bytes | list[dict[str, Any]]:
@@ -1354,6 +1390,8 @@ class QueryContextProcessor:
             return self._to_arrow_ipc(df)
 
         if self._query_context.result_format in ChartDataResultFormat.table_like():
+            if self._query_context.result_type != ChartDataResultType.POST_PROCESSED:
+                df, coltypes = self._strip_grouping_set_subtotals(df, coltypes)
             include_index = not isinstance(df.index, pd.RangeIndex)
             columns = list(df.columns)
             verbose_map = self._qc_datasource.data.get("verbose_map", {})

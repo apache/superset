@@ -4445,3 +4445,122 @@ def test_get_query_result_discards_a_result_stopped_mid_statement() -> None:
     mock_datasource.get_query_result.assert_called_once()
     assert result.status == QueryStatus.FAILED
     assert result.df.empty
+
+
+def test_strip_grouping_set_subtotals_filters_rows_columns_and_coltypes() -> None:
+    """Flat tabular exports drop subtotal rows and __superset_grouping columns."""
+    from superset.utils.core import GenericDataType
+
+    df = pd.DataFrame(
+        {
+            "Root": ["Default", "Default", "Default", None],
+            "Location 1": ["Default", "West", None, None],
+            "Member": [321, 92, 413, 413],
+            "Root__superset_grouping": [0, 0, 0, 1],
+            "Location 1__superset_grouping": [0, 0, 1, 1],
+        }
+    )
+    coltypes = [
+        GenericDataType.STRING,
+        GenericDataType.STRING,
+        GenericDataType.NUMERIC,
+        GenericDataType.NUMERIC,
+        GenericDataType.NUMERIC,
+    ]
+
+    filtered_df, filtered_coltypes = (
+        QueryContextProcessor._strip_grouping_set_subtotals(  # noqa: SLF001
+            df, coltypes
+        )
+    )
+
+    assert list(filtered_df.columns) == ["Root", "Location 1", "Member"]
+    assert filtered_df["Member"].tolist() == [321, 92]
+    assert isinstance(filtered_df.index, pd.RangeIndex)
+    assert filtered_coltypes == [
+        GenericDataType.STRING,
+        GenericDataType.STRING,
+        GenericDataType.NUMERIC,
+    ]
+    # Original df and coltypes are not mutated in place
+    assert "Root__superset_grouping" in df.columns
+    assert len(coltypes) == 5
+
+
+def test_get_data_strips_grouping_sets_only_for_flat_table_exports() -> None:
+    """Flat CSV/XLSX exports strip grouping sets; JSON and POST_PROCESSED keep them."""
+    from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+    from superset.utils.core import GenericDataType
+
+    base_df = pd.DataFrame(
+        {
+            "Root": ["Default", None],
+            "Member": [321, 321],
+            "Root__superset_grouping": [0, 1],
+        }
+    )
+    coltypes = [
+        GenericDataType.STRING,
+        GenericDataType.NUMERIC,
+        GenericDataType.NUMERIC,
+    ]
+
+    for result_format, result_type, expect_stripped in [
+        (ChartDataResultFormat.CSV, ChartDataResultType.FULL, True),
+        (ChartDataResultFormat.CSV, ChartDataResultType.RESULTS, True),
+        (ChartDataResultFormat.XLSX, ChartDataResultType.RESULTS, True),
+        (ChartDataResultFormat.CSV, ChartDataResultType.POST_PROCESSED, False),
+        (ChartDataResultFormat.XLSX, ChartDataResultType.POST_PROCESSED, False),
+        (ChartDataResultFormat.JSON, ChartDataResultType.FULL, False),
+    ]:
+        qc = MagicMock()
+        qc.result_format = result_format
+        qc.result_type = result_type
+        qc.form_data = {"viz_type": "pivot_table_v2"}
+        processor = QueryContextProcessor(qc)
+        processor._qc_datasource = MagicMock(data={"verbose_map": {}})
+
+        with (
+            patch(
+                "superset.common.query_context_processor.csv.df_to_escaped_csv",
+                side_effect=lambda frame, **_: frame.to_csv(index=False),
+            ) as csv_spy,
+            patch(
+                "superset.common.query_context_processor.excel.apply_column_types"
+            ) as types_spy,
+            patch(
+                "superset.common.query_context_processor.excel.df_to_excel",
+                return_value=b"xlsx",
+            ),
+            patch(
+                "superset.utils.excel_conditional.write_explore_xlsx",
+                return_value=b"xlsx",
+            ),
+            patch(
+                "superset.utils.excel_display.attach_datasource_formats",
+                side_effect=lambda fd, _ds: fd,
+            ),
+            patch(
+                "superset.common.query_context_processor.current_app",
+                MagicMock(config={"CSV_EXPORT": {}, "EXCEL_EXPORT": {}}),
+            ),
+        ):
+            result = processor.get_data(base_df.copy(), coltypes)
+
+        if result_format == ChartDataResultFormat.CSV:
+            rendered = result.decode("utf-8") if isinstance(result, bytes) else result
+            has_marker = "Root__superset_grouping" in rendered
+            assert has_marker is (not expect_stripped)
+            passed_df = csv_spy.call_args.args[0]
+            assert len(passed_df) == (1 if expect_stripped else 2)
+        elif result_format == ChartDataResultFormat.XLSX:
+            passed_df, passed_types = types_spy.call_args.args
+            assert ("Root__superset_grouping" in passed_df.columns) is (
+                not expect_stripped
+            )
+            assert len(passed_df) == (1 if expect_stripped else 2)
+            assert len(passed_types) == (2 if expect_stripped else 3)
+        else:
+            assert isinstance(result, list)
+            assert len(result) == 2
+            assert "Root__superset_grouping" in result[0]

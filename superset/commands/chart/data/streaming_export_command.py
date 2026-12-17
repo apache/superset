@@ -66,7 +66,11 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
         # Note: datasource should already be attached to a session from query_context
         datasource = self._query_context.datasource
         query_obj = self._query_context.queries[0]
-        sql_query = datasource.get_query_str(query_obj.to_dict())
+        query_obj_dict = dict(query_obj.to_dict())
+        # Streaming CSV exports emit unpivoted flat rows directly from SQL;
+        # strip grouping_sets so GROUPING() columns and subtotal rows are omitted.
+        query_obj_dict["grouping_sets"] = []
+        sql_query = datasource.get_query_str(query_obj_dict)
         database = getattr(datasource, "database", None)
         catalog = getattr(datasource, "catalog", None)
         schema = getattr(datasource, "schema", None)
