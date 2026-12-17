@@ -26,7 +26,7 @@ import re
 import time
 import traceback
 from abc import abstractmethod
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import copy_context
 from decimal import Decimal
 from numbers import Real
@@ -515,10 +515,16 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                 # rows stream.
                 session.commit()  # pylint: disable=consider-using-transaction
                 with engine.connect() as connection:
+                    # Read before the export runs, on a cursor of its own.
+                    # ``get_cancel_query_id`` *executes* a statement on the
+                    # cursor it is handed (``SELECT CONNECTION_ID()`` on
+                    # MySQL, ``pg_backend_pid()`` on Postgres), so reading it
+                    # from the streaming cursor would replace the rows the
+                    # export is there to fetch.
+                    cancel_query_id = self._cancel_handle(merged_database, connection)
                     result_proxy = connection.execution_options(
                         stream_results=True, no_parameters=True
                     ).exec_driver_sql(mutated_sql)
-                    cancel_query_id = self._cancel_handle(merged_database, result_proxy)
                     try:
                         yield list(result_proxy.keys()), result_proxy
                     except SoftTimeLimitExceeded:
@@ -538,14 +544,25 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                         raise
 
     @staticmethod
-    def _cancel_handle(database: Any, result_proxy: Any) -> str | None:
-        """An engine cancel handle for the running statement, if it has one.
+    def _cancel_handle(database: Any, connection: Any) -> str | None:
+        """An engine cancel handle for the session the export will run in.
 
-        Best effort: an engine that cannot produce one, or raises trying,
-        leaves the export non-cancellable rather than failing it.
+        Taken on a scratch cursor of the connection, before the export's own
+        statement is submitted: the handle identifies the session (MySQL's
+        connection id, Postgres's backend pid), so a cursor of the same
+        connection answers for the query that runs next.
+
+        Engines that only know the id once a statement has run
+        (``has_query_id_before_execute`` False) are left non-cancellable
+        rather than read afterwards, which would discard the export's rows.
+        Best effort otherwise: an engine that raises trying leaves the export
+        non-cancellable rather than failing it.
         """
+        if not database.db_engine_spec.has_query_id_before_execute:
+            return None
         try:
-            return capture_cancel_query_id(database, result_proxy.cursor)
+            with closing(connection.connection.cursor()) as cursor:
+                return capture_cancel_query_id(database, cursor)
         except Exception:  # pylint: disable=broad-except
             logger.warning(
                 "Could not capture a cancel handle for the export query",
