@@ -277,6 +277,29 @@ to clear the default. Unrelated updates preserve the setting.
 Filter-value discovery reports `parent_unresolved` until an enabled automatic
 parent without an explicit value has settled.
 
+### Matching text in a Value filter
+
+A **Value** filter on a text column can match part of a value instead of picking
+exact values. In the filter's settings, choose a **Match type**:
+
+- **Exact match (IN)** (default): viewers pick values from a list.
+- **Contains text (ILIKE %x%)**, **Starts with (ILIKE x%)** or
+  **Ends with (ILIKE %x)**: the list becomes a text box, and charts are filtered
+  by a case-insensitive pattern match on what the viewer types.
+
+The text options only appear for string columns, and switching to a non-text
+column resets the setting to **Exact match**. `ILIKE` queries cannot use indexes
+effectively, so they may be slow on large datasets. Support for `ILIKE` and its
+case-insensitivity depends on the database engine.
+
+### Limiting the grains in a Time Grain filter
+
+A **Time grain** filter (or chart customization) offers every time grain the
+dataset's database supports. To show viewers fewer, turn on **Pre-filter
+available values** in its settings and pick the grains to keep. This is a UI
+allow-list only: it narrows the choices in the control and adds no conditions to
+the underlying queries. The option appears only when the dataset has time grains.
+
 ### Native filters on semantic views
 
 When the `SEMANTIC_LAYERS` feature flag is enabled, Superset can connect to external semantic layers
@@ -810,6 +833,18 @@ When a dashboard has tabs, each tab gets its own shareable URL. Navigate to the 
 When you return to a dashboard with selected native filters, those values apply to charts
 in each filter's configured scope. A filter scoped to one tab does not apply to charts
 outside that scope.
+
+### Styling dashboards for light and dark mode
+
+Superset sets a `data-theme-mode` attribute on the page's `<html>` element,
+with the value `light` or `dark` (the mode currently in effect), and updates it
+when the theme changes. Dashboard CSS can use it to style each mode separately:
+
+```css
+[data-theme-mode="dark"] .my-class {
+  background-color: #1f1f1f;
+}
+```
 
 ### Retrying a Filter
 
