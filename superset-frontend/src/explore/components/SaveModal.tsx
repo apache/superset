@@ -605,20 +605,17 @@ const SaveModal = ({
               );
             } catch (error) {
               logging.error('Error adding chart to dashboard tab:', error);
-              addDangerToast(
-                t(
-                  'Chart was saved but could not be added to the selected tab.',
-                ),
-              );
               const reason = await getSaveRefusalReason(error);
-              if (reason) {
-                addDangerToast(
-                  t(
-                    'Sorry, there was an error saving this dashboard: %s',
-                    reason,
-                  ),
-                );
-              }
+              addDangerToast(
+                reason
+                  ? t(
+                      'Chart was saved but could not be added to the selected tab. %s',
+                      reason,
+                    )
+                  : t(
+                      'Chart was saved but could not be added to the selected tab.',
+                    ),
+              );
             }
           }
         }

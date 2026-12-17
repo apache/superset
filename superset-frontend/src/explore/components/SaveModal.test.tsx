@@ -1215,14 +1215,9 @@ test('adding a saved chart to a tab says the chart was saved and shows the serve
     ),
   );
 
-  await waitFor(() => expect(addDangerToast).toHaveBeenCalledTimes(2));
-  expect(addDangerToast).toHaveBeenNthCalledWith(
-    1,
-    'Chart was saved but could not be added to the selected tab.',
-  );
-  expect(addDangerToast).toHaveBeenNthCalledWith(
-    2,
-    `Sorry, there was an error saving this dashboard: ${PROHIBITED}`,
+  expect(addDangerToast).toHaveBeenCalledTimes(1);
+  expect(addDangerToast).toHaveBeenCalledWith(
+    `Chart was saved but could not be added to the selected tab. ${PROHIBITED}`,
   );
 });
 
