@@ -510,8 +510,12 @@ def inject_canvas_implementations() -> None:  # noqa: C901
         from superset.canvas.definition.registry import get_widget_resolver
         from superset.commands.canvas.draft import load_draft
         from superset.commands.exceptions import ForbiddenError, ObjectNotFoundError
+        from superset.extensions import security_manager
 
-        if not canvases_readable():
+        # Changing a placed widget goes through the canvas write routes.
+        if not canvases_readable() or not security_manager.can_access(
+            "can_write", "Canvas"
+        ):
             return set()
         if not draft_token:
             return get_widget_resolver().editable(widget_ids)

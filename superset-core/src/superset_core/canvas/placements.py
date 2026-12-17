@@ -95,11 +95,15 @@ def editable_widgets(
     Those of the saved widgets ``widget_ids`` (UUIDs) that the current user
     may change, as canvases decide it: an admin, or an editor of the widget,
     through their roles and groups too. Ids that name no widget are left out.
+    A role without ``can_write`` on Canvas, the permission the canvas's edit
+    routes require, may change none; reads need only ``can_read``.
 
-    With ``draft_token``, answered as the caller's draft of the canvas sees it,
-    so a widget the draft created and has not saved yet counts as the caller's.
-    Pass the token that ``load_placed_widget`` read the widget with. A draft the
-    caller can't use answers nothing.
+    Without ``draft_token`` this is the widget's own editorship, not whether
+    the caller may edit a canvas that places it. With ``draft_token``, answered
+    as the caller's draft of the canvas sees it, so a widget the draft created
+    and has not saved yet counts as the caller's. Pass the token that
+    ``load_placed_widget`` read the widget with. A draft the caller can't use
+    answers nothing.
 
     Host implementations will replace this function during initialization
     with a concrete implementation providing actual functionality.

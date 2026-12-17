@@ -332,3 +332,24 @@ def test_extensions_get_no_unfiltered_read_of_saved_widgets() -> None:
 
     assert "get_widget_resolver" not in public
     assert {"load_placed_widget", "editable_widgets"} <= public
+
+
+def test_a_role_without_canvas_write_may_change_no_widget(
+    full_api_access: None,
+    widget_types: FakeResolver,
+    placements: Any,
+    mocker: MockerFixture,
+) -> None:
+    """Reading a placement needs ``can_read`` on Canvas; changing its widget
+    goes through the canvas write routes, so it needs ``can_write`` too."""
+    from superset.extensions import security_manager
+
+    mocker.patch.object(
+        security_manager,
+        "can_access",
+        side_effect=lambda permission, view: (permission, view)
+        == ("can_read", "Canvas"),
+    )
+
+    assert placements.editable_widgets({"chart-1"}) == set()
+    assert placements.editable_widgets({"chart-1"}, "token") == set()
