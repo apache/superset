@@ -65,9 +65,30 @@ def declared_capabilities(source: object) -> ExplorableCapabilities | None:
     implementations need their existing behavior until explicitly adapted.
     """
     declaration: object = getattr(source, "explorable_capabilities", None)
-    if declaration is None or isinstance(declaration, ExplorableCapabilities):
+    if declaration is None:
+        return None
+    if isinstance(declaration, ExplorableCapabilities) and _well_formed(declaration):
         return declaration
     return ExplorableCapabilities()
+
+
+def _is_name_set(value: object) -> bool:
+    """Whether ``value`` is a set of names, not a string or other iterable."""
+    return isinstance(value, (set, frozenset)) and all(
+        isinstance(item, str) for item in value
+    )
+
+
+def _well_formed(declaration: ExplorableCapabilities) -> bool:
+    """Check field shapes, which a frozen dataclass does not enforce."""
+    return (
+        isinstance(declaration.supported, (set, frozenset))
+        and (
+            declaration.supported_operators is None
+            or _is_name_set(declaration.supported_operators)
+        )
+        and (declaration.features is None or _is_name_set(declaration.features))
+    )
 
 
 def project_operation_flags(

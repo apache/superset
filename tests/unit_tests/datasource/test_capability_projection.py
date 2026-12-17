@@ -28,6 +28,7 @@ from superset_core.semantic_layers.view import SemanticViewFeature
 
 from superset.connectors.sqla.models import SqlaTable
 from superset.datasource.api import _HttpError, DatasourceRestApi
+from superset.exceptions import SupersetException
 from superset.explorables.capabilities import (
     declared_capabilities,
     ExplorableCapabilities,
@@ -151,6 +152,61 @@ def test_malformed_host_declarations_grant_nothing(value: object) -> None:
     )
     assert declaration is not None
     assert declaration.names == []
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"supported": None},
+        {"supported": "RAW_ROWS"},
+        {"supported_operators": "=="},
+        {"features": "GROUP_LIMIT"},
+        {"features": frozenset({7})},
+    ],
+)
+def test_malformed_declaration_fields_grant_nothing(fields: dict[str, Any]) -> None:
+    """A typed facet with malformed fields refuses operations, not legacy axes."""
+    source: SimpleNamespace = SimpleNamespace(
+        explorable_capabilities=ExplorableCapabilities(**fields),
+        data={"id": 7, "supports_samples": True},
+        is_rls_supported=False,
+        query_language="custom",
+        get_time_grains=lambda: [],
+    )
+    api: DatasourceRestApi = DatasourceRestApi()
+    with (
+        patch.object(
+            api, "_resolve_for_query", return_value=SimpleNamespace(explorable=source)
+        ),
+        patch.object(api, "response") as response,
+    ):
+        unwrap(DatasourceRestApi.datasource_info)(api, "table", 7)
+
+    assert response.call_args.args == (200,)
+    result: dict[str, Any] = response.call_args.kwargs["result"]
+    capabilities: dict[str, Any] = result["capabilities"]
+    assert capabilities["operations"] == []
+    assert capabilities["supports_samples"] is False
+    assert result["supports_samples"] is False
+    assert capabilities["supported_operators"] == sorted(
+        op.value for op in FilterOperator
+    )
+    assert capabilities["features"] == []
+
+
+def test_semantic_view_data_classifies_provider_bind_faults() -> None:
+    """Reading the declaration must not bind the provider ahead of discovery."""
+    with (
+        patch.object(
+            SemanticView,
+            "implementation",
+            new_callable=PropertyMock,
+            side_effect=ValueError("provider detail"),
+        ),
+        pytest.raises(SupersetException) as info,
+    ):
+        _ = SemanticView().data
+    assert "provider detail" not in str(info.value)
 
 
 def test_sql_sample_and_detail_overrides_remain_consistent() -> None:

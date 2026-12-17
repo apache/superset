@@ -640,10 +640,10 @@ than reject the response.
 SQL datasets and SQL Lab queries declare SQL operations. Semantic views expose
 their provider's recognized SDK features through the model adapter rather than
 an endpoint rule that infers capabilities from the source type. No SDK feature
-is promoted into an additional operation here. Existing SDK feature payloads
-and supported filter operators remain unchanged, and providers need no new method.
-The operation list can grow additively as future capabilities are agreed; this
-change defines no new expression kinds, evaluators or reserved operation names.
+maps to an operation, so semantic views declare an empty operation list; SDK
+feature payloads and supported filter operators are reported separately, and
+providers need no extra method. The operation list can grow additively as
+future capabilities are agreed. There are no expression-kind operations.
 
 Host implementations can optionally expose an `ExplorableCapabilities` value
 through `explorable_capabilities`; it is not required by the `Explorable` protocol.
@@ -665,8 +665,8 @@ of the operation list. A malformed declaration refuses only operations.
 
 This is metadata, not an access grant or a replacement for query validation.
 Source-owned authorization, RLS, saved charts, caches, chart pickers and SQL Lab
-actions are unchanged. Consumer migrations require their own compatibility tests;
-an old server's missing list must not be treated as an explicit refusal.
+actions do not read it. A consumer that adopts it must treat an old server's
+missing list as unknown, not as an explicit refusal.
 
 ## Server pagination
 

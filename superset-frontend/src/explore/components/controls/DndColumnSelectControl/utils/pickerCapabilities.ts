@@ -19,16 +19,9 @@
 import { DatasourceType } from '@superset-ui/core';
 import {
   ColumnPickerCapabilities,
+  EXPLORABLE_OPERATIONS,
   ExplorableOperation,
 } from 'src/explore/types';
-
-const OPERATIONS: ExplorableOperation[] = [
-  'ADHOC_METRICS',
-  'FILTERED_ROWS',
-  'RAW_ROWS',
-  'ROW_SAMPLE',
-  'SQL_HANDOFF',
-];
 
 const DEFAULT_CAPABILITIES: ColumnPickerCapabilities = {
   dimensionClassification: 'expression',
@@ -55,7 +48,7 @@ function declaredOperations(
   }
   return Array.isArray(operations)
     ? operations.filter((value): value is ExplorableOperation =>
-        OPERATIONS.some(operation => operation === value),
+        EXPLORABLE_OPERATIONS.some(operation => operation === value),
       )
     : [];
 }

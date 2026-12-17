@@ -733,13 +733,14 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
 
     @property
     def data(self) -> ExplorableData:
+        # Discovery binds the provider first, so its faults stay classified.
+        dimensions = self._unique_dimensions
+        metrics = list(self._provider_metrics())
         flags: dict[str, Any] = {
             "supports_samples": self.supports_samples,
             "supports_drill_to_detail": self.supports_drill_to_detail,
         }
         project_operation_flags(flags, declared_capabilities(self))
-        dimensions = self._unique_dimensions
-        metrics = list(self._provider_metrics())
         verbose_map = {
             **{metric.name: metric.verbose_name or metric.name for metric in metrics},
             **{
