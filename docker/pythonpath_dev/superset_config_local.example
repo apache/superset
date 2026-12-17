@@ -15,12 +15,9 @@
 # limitations under the License.
 #
 
-#
-# This is an example "local" configuration file. In order to set/override config
-# options that ONLY apply to your local environment, simply copy/rename this file
-# to docker/pythonpath_dev/superset_config_docker.py
-# The development container loads these overrides from docker/pythonpath_dev/superset_config.py.
-#
+# Copy this example to docker/pythonpath_dev/superset_config_docker.py and
+# edit that copy for local overrides. At startup, the development container
+# loads docker/pythonpath_dev/superset_config.py, which imports those overrides.
 
 SQLALCHEMY_DATABASE_URI = "postgresql+psycopg2://pguser:pgpwd@some.host/superset"
 SQLALCHEMY_ECHO = True
