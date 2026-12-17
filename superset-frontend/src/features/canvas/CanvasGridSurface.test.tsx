@@ -421,8 +421,10 @@ test('the navbar is off the canvas however far the page has scrolled', () => {
   scroller.style.overflowY = 'auto';
   Object.defineProperty(scroller, 'scrollHeight', { value: 2000 });
   Object.defineProperty(scroller, 'clientHeight', { value: 700 });
-  scroller.getBoundingClientRect = () =>
-    ({ left: 0, right: WIDTH, top: 60, bottom: 760 }) as DOMRect;
+  // Defined, not assigned: the prototype's mock is not writable.
+  Object.defineProperty(scroller, 'getBoundingClientRect', {
+    value: () => ({ left: 0, right: WIDTH, top: 60, bottom: 760 }) as DOMRect,
+  });
   scrollTo(ROW_PITCH * 8);
   const [, handle] = handles('Move widget');
 
@@ -461,11 +463,14 @@ test('a drag carried just past the top edge still drops on the first row', () =>
   // A hand overshooting the top by less than a row is aiming at row 1, not
   // leaving. Only well clear of the canvas does a release abandon the drag.
   const onPlace = renderSurface();
-  const [, handle] = handles('Move widget');
 
-  drag(handle, 0, -ROW_PITCH / 2);
+  drag(handles('Move widget')[0], COL_PITCH * 4, -ROW_PITCH / 2);
 
-  expect(onPlace).toHaveBeenCalled();
+  expect(onPlace).toHaveBeenCalledWith(
+    'kpi',
+    { col: 5, row: 1, colSpan: 6, rowSpan: 4 },
+    expect.anything(),
+  );
 });
 
 test('a drag shows where the widget would land', () => {
