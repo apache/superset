@@ -21,7 +21,8 @@ Each check returns a list of results with a status (``ok``, ``info``, ``warn``,
 ``fail``), a message and a suggested fix. Checks live in a registry so the CLI
 and other callers share them through ``run_checks()``; deployments add their own
 with ``register_check()`` or the ``DOCTOR_EXTRA_CHECKS`` config key. A check's
-``needs`` says what it touches. Heavy imports (models, redis) happen inside the
+``needs`` says what it touches, and ``run_checks(allow=...)`` skips checks that
+need more than the caller allows. Heavy imports (models, redis) happen inside the
 checks, so importing this module stays cheap.
 """
 
@@ -31,7 +32,7 @@ import importlib
 import re
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
-from typing import Any, Callable, get_args, Iterable, Literal
+from typing import Any, Callable, Collection, get_args, Iterable, Literal
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -288,15 +289,17 @@ def run_checks(
     write: bool = False,
     verbose: bool = False,
     checks: list[Check] | None = None,
+    allow: Collection[Needs] | None = None,
 ) -> list[Result]:
     """
     Run the selected checks (all by default) and tag results with their check.
 
     Checks that need ``write`` only run with ``write=True``; selected by id
-    without it, they report that they were skipped. Result details are kept only
-    with ``verbose=True``, at most ``MAX_DETAILS`` of them. Pass ``checks`` from
-    ``get_checks()`` to run those instead of resolving them again. Raises
-    ``ValueError`` for an unknown id.
+    without it, they report that they were skipped. With ``allow``, such as
+    ``{"config"}``, checks that need anything else are skipped the same way.
+    Result details are kept only with ``verbose=True``, at most ``MAX_DETAILS``
+    of them. Pass ``checks`` from ``get_checks()`` to run those instead of
+    resolving them again. Raises ``ValueError`` for an unknown id.
     """
     checks = get_checks() if checks is None else checks
     selected = {ids} if isinstance(ids, str) else set(ids or ())
@@ -307,17 +310,20 @@ def run_checks(
         if selected and check.id not in selected:
             continue
         if "write" in check.needs and not write:
+            skipped = _(
+                "Skipped. Run with --write (CLI) or write=True to run this check."
+            )
+        elif allow is not None and (denied := check.needs - set(allow)):
+            skipped = _(
+                "Skipped. Needs %(needs)s, which is not allowed.",
+                needs=", ".join(sorted(denied)),
+            )
+        else:
+            skipped = None
+        if skipped is not None:
             if not selected:
                 continue
-            check_results = [
-                Result(
-                    INFO,
-                    _(
-                        "Skipped. Run with --write (CLI) or write=True to run "
-                        "this check."
-                    ),
-                )
-            ]
+            check_results = [Result(INFO, skipped)]
         else:
             # A check that reads the metadata database runs in a savepoint, so
             # its failure rolls back only its own work: the session stays usable

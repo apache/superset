@@ -1005,6 +1005,28 @@ def test_run_checks_write_needs_write(mocker: MockerFixture) -> None:
     )
 
 
+def test_run_checks_allow_skips_other_needs(mocker: MockerFixture) -> None:
+    _registry(
+        mocker,
+        _check("config"),
+        _check("db", needs="metadata_db"),
+        _check("redis", needs=frozenset({"config", "network"})),
+    )
+
+    assert [r.check for r in checks.run_checks(allow={"config"})] == ["config"]
+    assert [r.check for r in checks.run_checks(allow={"config", "network"})] == [
+        "config",
+        "redis",
+    ]
+    (skipped,) = checks.run_checks(["redis"], allow={"config"})
+    assert (skipped.status, skipped.message) == (
+        INFO,
+        "Skipped. Needs network, which is not allowed.",
+    )
+    # Without allow every check that does not write runs.
+    assert len(checks.run_checks()) == 3
+
+
 @pytest.mark.parametrize("verbose, details", [(False, ()), (True, ("chart 1: Sales",))])
 def test_run_checks_keeps_details_when_verbose(
     mocker: MockerFixture, verbose: bool, details: tuple[str, ...]
