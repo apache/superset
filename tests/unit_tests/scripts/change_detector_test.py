@@ -410,6 +410,16 @@ def test_docker_workflow_changes_trigger_docker_build() -> None:
     )
 
 
+def test_python_checks_workflow_changes_trigger_extensions_cli_tests() -> None:
+    """The extensions CLI tests are steps of superset-python-checks.yml, so a
+    change to only that workflow must still set the superset-extensions-cli
+    group, or the steps it gates never run on the PR that edits them."""
+    assert change_detector.detect_changes(
+        [".github/workflows/superset-python-checks.yml"],
+        change_detector.PATTERNS["superset-extensions-cli"],
+    )
+
+
 def test_grype_config_changes_trigger_docker_build() -> None:
     """A change to only `.grype.yaml` (the vulnerability-scan config) must
     still be classified as "docker", or an accidental broad exclusion in it
