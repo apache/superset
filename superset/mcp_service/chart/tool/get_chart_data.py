@@ -258,6 +258,12 @@ def _build_data_columns(
     return format_data_columns(data, raw_columns, coltypes)
 
 
+def _drop_rollup_levels(query_context: Any) -> None:
+    """Query only the detail rows, without subtotal and total levels."""
+    for query in getattr(query_context, "queries", None) or []:
+        query.grouping_sets = []
+
+
 def _compute_effective_force(request: GetChartDataRequest) -> bool:
     """use_cache=False must also bypass the cache, not just force_refresh=True."""
     return request.force_refresh or not request.use_cache
@@ -1049,6 +1055,7 @@ async def _get_chart_data(  # noqa: C901
                     query_context, guest_dashboard_id, guest_chart
                 )
 
+            _drop_rollup_levels(query_context)
             set_query_context_form_data(
                 query_context,
                 query_datasource_id,
@@ -1445,6 +1452,7 @@ async def _query_from_form_data(  # noqa: C901
         await ctx.warning(query_context_accuracy_warning)
 
         await ctx.report_progress(3, 4, "Executing data query")
+        _drop_rollup_levels(query_context)
         set_query_context_form_data(query_context, datasource_id, datasource_type)
         with event_logger.log_context(action="mcp.get_chart_data.query_execution"):
             command = ChartDataCommand(query_context)
