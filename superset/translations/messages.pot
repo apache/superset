@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-12 11:14-0800\n"
+"POT-Creation-Date: 2026-12-16 09:48+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2061,6 +2061,7 @@ msgstr ""
 msgid "An error occurred"
 msgstr ""
 
+#, python-format
 msgid "An error occurred (status %s)"
 msgstr ""
 
@@ -2876,10 +2877,10 @@ msgstr ""
 msgid "Back to current"
 msgstr ""
 
-msgid "Back to sign in"
+msgid "Back to execution log"
 msgstr ""
 
-msgid "Back to execution log"
+msgid "Back to sign in"
 msgstr ""
 
 #. i18n: the kind of system behind a connection: a database engine
@@ -3124,9 +3125,6 @@ msgstr ""
 msgid "CC recipients"
 msgstr ""
 
-msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
-msgstr ""
-
 msgid "CREATE TABLE AS"
 msgstr ""
 
@@ -3262,10 +3260,16 @@ msgstr ""
 msgid "Calculation type"
 msgstr ""
 
+msgid "Calendar"
+msgstr ""
+
 msgid "Calendar Heatmap"
 msgstr ""
 
 msgid "Calendar Heatmap is not yet supported on semantic views. Use a Line or Bar chart."
+msgstr ""
+
+msgid "Calendar date picker"
 msgstr ""
 
 msgid "Can not move top level tab into nested tabs"
@@ -4320,6 +4324,9 @@ msgstr ""
 msgid "Column name [%s] is duplicated"
 msgstr ""
 
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
+msgstr ""
+
 #, python-format
 msgid "Column referenced by aggregate is undefined: %(column)s"
 msgstr ""
@@ -4494,6 +4501,9 @@ msgid "Configure %s"
 msgstr ""
 
 msgid "Configure Advanced Time Range "
+msgstr ""
+
+msgid "Configure Time Range: Calendar..."
 msgstr ""
 
 msgid "Configure Time Range: Current..."
@@ -14515,6 +14525,9 @@ msgstr ""
 msgid "Show a draggable slider to control the visible range of the Y-axis."
 msgstr ""
 
+msgid "Show a plain date range picker that selects whole days, with the end date included, instead of all time range options. The default value is still set with all options."
+msgstr ""
+
 msgid "Show a summary row of total aggregations: the selected metrics in aggregate mode, or an aggregation of numeric columns in raw records mode. Note that row limit does not apply to the result."
 msgstr ""
 
@@ -15072,6 +15085,9 @@ msgid "Start Longitude & Latitude"
 msgstr ""
 
 msgid "Start Time"
+msgstr ""
+
+msgid "Start and end date (end date included)"
 msgstr ""
 
 msgid "Start angle"
@@ -17470,6 +17486,9 @@ msgstr ""
 msgid "This query asks for more rows than this semantic provider can return. Request fewer rows, add filters, or go back to an earlier page."
 msgstr ""
 
+msgid "This range includes a time of day, so it is not made of whole days. Pick dates to use whole days."
+msgstr ""
+
 #, python-format
 msgid "This report runs as %(username)s, who cannot access this %(kind)s. Choose a %(kind)s that user can access, or ask an administrator to update the execution account's access."
 msgstr ""
@@ -18964,9 +18983,6 @@ msgstr ""
 msgid "WFS"
 msgstr ""
 
-msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
-msgstr ""
-
 #. do-not-translate
 msgid "WMS"
 msgstr ""
@@ -19162,6 +19178,9 @@ msgid "When using this option, default value can't be set. Using this option may
 msgstr ""
 
 msgid "Where to place the ellipsis when a tooltip label is too long. Choose Off to always show the full label, or Start when labels share a common prefix."
+msgstr ""
+
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
 msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
