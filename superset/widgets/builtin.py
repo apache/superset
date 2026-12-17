@@ -158,9 +158,13 @@ class Markdown(Widget):
 
 
 def _readable_semantic_view(view_id: int, widget_type: str) -> Any | None:
-    """The semantic view ``view_id`` when the caller can read it, else ``None``."""
+    """
+    The semantic view ``view_id`` when the caller can read it and its
+    provider is installed, else ``None``.
+    """
     # pylint: disable=import-outside-toplevel
     from superset.daos.datasource import DatasourceDAO
+    from superset.semantic_layers.registry import registry
     from superset.utils.core import DatasourceType
 
     try:
@@ -171,6 +175,14 @@ def _readable_semantic_view(view_id: int, widget_type: str) -> Any | None:
             "Not enriching %s for semantic view %s, which the caller can't read",
             widget_type,
             view_id,
+        )
+        return None
+    if view.semantic_layer.type not in registry:
+        logger.info(
+            "Not enriching %s for semantic view %s, whose provider %r is not installed",
+            widget_type,
+            view_id,
+            view.semantic_layer.type,
         )
         return None
     return view
@@ -195,9 +207,10 @@ def _populate_selection_version(
     view_id = getattr(source, "semantic_view_id", None) if source else None
     if not view_id:
         return
-    view = _readable_semantic_view(view_id, "semanticSelectionVersion")
-    version = view.implementation.selection_identity_version if view else None
-    if isinstance(version, str):
+    # pylint: disable=import-outside-toplevel
+    from superset.canvas.definition.ops import current_selection_version
+
+    if version := current_selection_version(view_id):
         node["enum"] = [version]
         node["default"] = version
 
@@ -463,7 +476,18 @@ class FilterSelect(Widget):
     def _semantic_dimensions(view_id: int) -> list[str]:
         """The filterable dimensions of a semantic view the caller can read."""
         view = _readable_semantic_view(view_id, "filter.select")
-        return list(view.column_names) if view else []
+        if view is None:
+            return []
+        try:
+            return list(view.column_names)
+        except Exception:  # pylint: disable=broad-except
+            # A failing provider leaves this control unenumerated, not the form.
+            logger.warning(
+                "Could not list the dimensions of semantic view %s",
+                view_id,
+                exc_info=True,
+            )
+            return []
 
     enrichers: ClassVar[dict[str, EnricherFn]] = {
         "datasetId": _populate_datasets,
@@ -516,9 +540,17 @@ class FilterTimeRange(Widget):
         if view_id:
             node["enum"] = []
             if view := _readable_semantic_view(view_id, "filter.time_range"):
-                node["enum"] = [
-                    column.column_name for column in view.columns if column.is_dttm
-                ]
+                try:
+                    node["enum"] = [
+                        column.column_name for column in view.columns if column.is_dttm
+                    ]
+                except Exception:  # pylint: disable=broad-except
+                    # A failing provider leaves this control unenumerated.
+                    logger.warning(
+                        "Could not list the dimensions of semantic view %s",
+                        view_id,
+                        exc_info=True,
+                    )
         elif dataset := _readable_dataset(node, parsed, "filter.time_range"):
             node["enum"] = dataset.dttm_cols
 

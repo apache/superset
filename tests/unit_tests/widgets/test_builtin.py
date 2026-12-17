@@ -16,7 +16,7 @@
 # under the License.
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 
@@ -310,6 +310,7 @@ def test_filter_time_range_column_enum_lists_a_semantic_views_temporal_dimension
     mocker.patch(
         "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
     )
+    mocker.patch("superset.db.session.get", return_value=view)
 
     widget = registry.get("filter.time_range")
     assert widget is not None
@@ -520,7 +521,7 @@ def test_filter_select_column_enum_lists_a_semantic_views_dimensions(
 ) -> None:
     _semantic_layers(mocker, False)
     mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
-    view = MagicMock()
+    view = _view(4, "orders")
     view.column_names = ["country", "order_date"]
     get = mocker.patch(
         "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
@@ -536,15 +537,23 @@ def test_filter_select_column_enum_lists_a_semantic_views_dimensions(
 
 
 def test_the_selection_version_offers_the_chosen_views_current_one(mocker) -> None:
-    _semantic_layers(mocker, False)
+    _semantic_layers(mocker, True)
     mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
     mocker.patch("superset.widgets.builtin.DatasetDAO.find_by_id", return_value=None)
-    view = MagicMock()
+    mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
+        return_value=[],
+    )
+    mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_by_id", return_value=None
+    )
+    view = _view(4, "orders")
     view.column_names = ["country"]
     view.implementation.selection_identity_version = "v2"
     mocker.patch(
         "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
     )
+    mocker.patch("superset.db.session.get", return_value=view)
 
     for widget_type, values, path in (
         ("filter.select", {"semanticViewId": 4}, ("semanticSelectionVersion",)),
@@ -575,6 +584,44 @@ def test_the_selection_version_offers_the_chosen_views_current_one(mocker) -> No
         "semanticSelectionVersion"
     ]
     assert (node["enum"], "default" in node) == ([], False)
+
+
+def test_a_missing_or_failing_provider_leaves_the_rest_of_the_form_enriched(
+    mocker,
+) -> None:
+    _semantic_layers(mocker, True)
+    mocker.patch("superset.widgets.builtin.DatasetDAO.list", return_value=([], -1))
+    mocker.patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_accessible_summaries",
+        return_value=[_view(4, "orders")],
+    )
+    view = _view(4, "orders", provider="gone")
+    type(view).column_names = PropertyMock(side_effect=KeyError("gone"))
+    type(view).columns = PropertyMock(side_effect=KeyError("gone"))
+    type(view.implementation).selection_identity_version = PropertyMock(
+        side_effect=KeyError("gone")
+    )
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+    mocker.patch("superset.db.session.get", return_value=view)
+
+    for widget_type in ("filter.select", "filter.time_range"):
+        widget = registry.get(widget_type)
+        assert widget is not None
+        schema = widget.get_control_schema({"semanticViewId": 4}, None)
+        assert schema["properties"]["semanticViewId"]["enum"] == [4], widget_type
+        assert schema["properties"]["column"]["enum"] == [], widget_type
+        assert schema["properties"]["semanticSelectionVersion"]["enum"] == []
+
+    # An installed provider that fails while listing dimensions.
+    view.semantic_layer.type = "pg"
+    for widget_type in ("filter.select", "filter.time_range"):
+        widget = registry.get(widget_type)
+        assert widget is not None
+        schema = widget.get_control_schema({"semanticViewId": 4}, None)
+        assert schema["properties"]["semanticViewId"]["enum"] == [4], widget_type
+        assert schema["properties"]["column"]["enum"] == [], widget_type
 
 
 def test_filter_select_column_enum_blank_for_an_unreadable_semantic_view(
