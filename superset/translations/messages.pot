@@ -448,6 +448,10 @@ msgid "%s aggregates(s)"
 msgstr ""
 
 #, python-format
+msgid "%s bytes"
+msgstr ""
+
+#, python-format
 msgid "%s change(s)"
 msgstr ""
 
@@ -590,6 +594,10 @@ msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "%s ms"
+msgstr ""
 
 #, python-format
 msgid "%s operator(s)"
@@ -1828,6 +1836,9 @@ msgstr ""
 msgid "Alert name"
 msgstr ""
 
+msgid "Alert name is required"
+msgstr ""
+
 msgid "Alert on grace period"
 msgstr ""
 
@@ -2048,6 +2059,10 @@ msgid "An error has occurred"
 msgstr ""
 
 msgid "An error occurred"
+msgstr ""
+
+#, python-format
+msgid "An error occurred (status %s)"
 msgstr ""
 
 msgid "An error occurred saving dataset"
@@ -2727,6 +2742,9 @@ msgstr ""
 msgid "Asynchronous query execution"
 msgstr ""
 
+msgid "At least one editor is required"
+msgstr ""
+
 msgid "Athena work group to run queries against"
 msgstr ""
 
@@ -2859,10 +2877,10 @@ msgstr ""
 msgid "Back to current"
 msgstr ""
 
-msgid "Back to sign in"
+msgid "Back to execution log"
 msgstr ""
 
-msgid "Back to execution log"
+msgid "Back to sign in"
 msgstr ""
 
 #. i18n: the kind of system behind a connection: a database engine
@@ -3107,9 +3125,6 @@ msgstr ""
 msgid "CC recipients"
 msgstr ""
 
-msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
-msgstr ""
-
 msgid "CREATE TABLE AS"
 msgstr ""
 
@@ -3192,6 +3207,9 @@ msgid "Cache cleared; reload to fetch metadata"
 msgstr ""
 
 msgid "Cache data separately for each user based on their data access roles and permissions. When disabled, a single cache will be used for all users."
+msgstr ""
+
+msgid "Cache hits"
 msgstr ""
 
 msgid "Cache timeout"
@@ -3689,6 +3707,9 @@ msgid "Chart height"
 msgstr ""
 
 msgid "Chart imported"
+msgstr ""
+
+msgid "Chart load time"
 msgstr ""
 
 msgid "Chart name"
@@ -4295,6 +4316,9 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 #, python-format
@@ -5368,6 +5392,9 @@ msgid "Data validation requires physical columns and a numeric partition key."
 msgstr ""
 
 msgid "DataFrame include at least one series"
+msgstr ""
+
+msgid "DataFrame must include at least one numeric series"
 msgstr ""
 
 msgid "DataFrame must include temporal column"
@@ -10754,6 +10781,9 @@ msgstr ""
 msgid "No records found"
 msgstr ""
 
+msgid "No response data is available yet."
+msgstr ""
+
 msgid "No results"
 msgstr ""
 
@@ -10919,6 +10949,9 @@ msgid "Not a Slack channel id: %(invalid)s. Superset uploads report attachments 
 msgstr ""
 
 msgid "Not a valid ZIP file"
+msgstr ""
+
+msgid "Not a valid mapping type."
 msgstr ""
 
 msgid "Not added to any dashboard"
@@ -11384,9 +11417,6 @@ msgid "Optional: CA certificate (PEM)"
 msgstr ""
 
 msgid "Options"
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -12216,6 +12246,9 @@ msgstr ""
 msgid "Query in a new tab"
 msgstr ""
 
+msgid "Query inspector"
+msgstr ""
+
 msgid "Query is too complex and takes too long to run."
 msgstr ""
 
@@ -12741,6 +12774,9 @@ msgstr ""
 msgid "Report name"
 msgstr ""
 
+msgid "Report name is required"
+msgstr ""
+
 msgid "Report not yet run"
 msgstr ""
 
@@ -12902,6 +12938,12 @@ msgstr ""
 msgid "Resource was removed before editorship could be verified"
 msgstr ""
 
+msgid "Response"
+msgstr ""
+
+msgid "Response size"
+msgstr ""
+
 msgid "Restore filter"
 msgstr ""
 
@@ -12993,6 +13035,9 @@ msgid "Return to Superset"
 msgstr ""
 
 msgid "Return to specific datetime."
+msgstr ""
+
+msgid "Returned rows"
 msgstr ""
 
 #, python-format
@@ -15073,6 +15118,9 @@ msgid "State"
 msgstr ""
 
 msgid "Statistical"
+msgstr ""
+
+msgid "Stats"
 msgstr ""
 
 msgid "Status"
@@ -17312,6 +17360,9 @@ msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 msgid "This folder is currently empty"
 msgstr ""
 
@@ -17677,6 +17728,9 @@ msgid "Time filter"
 msgstr ""
 
 msgid "Time format"
+msgstr ""
+
+msgid "Time from chart update start until rendering completes; this is not query execution time."
 msgstr ""
 
 msgid "Time grain"
@@ -18912,9 +18966,6 @@ msgstr ""
 msgid "WFS"
 msgstr ""
 
-msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
-msgstr ""
-
 #. do-not-translate
 msgid "WMS"
 msgstr ""
@@ -19110,6 +19161,9 @@ msgid "When using this option, default value can't be set. Using this option may
 msgstr ""
 
 msgid "Where to place the ellipsis when a tooltip label is too long. Choose Off to always show the full label, or Start when labels share a common prefix."
+msgstr ""
+
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
 msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
