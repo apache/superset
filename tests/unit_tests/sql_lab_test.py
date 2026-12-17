@@ -358,7 +358,6 @@ def test_execute_sql_statement_exceeds_payload_limit(
     Test for `execute_sql_statements` when the result payload size exceeds the limit.
     """
 
-    # Mock the query object and database
     query = mocker.MagicMock()
     query.limit = 1
     query.database = mocker.MagicMock()
@@ -373,7 +372,6 @@ def test_execute_sql_statement_exceeds_payload_limit(
     # Mock sys.getsizeof to simulate a large payload size
     mocker.patch("sys.getsizeof", return_value=100000000)  # 100 MB
 
-    # Mock _serialize_payload
     def mock_serialize_payload(payload, use_msgpack):
         return "serialized_payload"
 
@@ -418,7 +416,6 @@ def test_execute_sql_statement_within_payload_limit(mocker: MockerFixture, app) 
     and check if the flow executes smoothly without raising any exceptions.
     """
 
-    # Mock the query object and database
     query = mocker.MagicMock()
     query.limit = 1
     query.database = mocker.MagicMock()
@@ -433,7 +430,6 @@ def test_execute_sql_statement_within_payload_limit(mocker: MockerFixture, app) 
     # Mock sys.getsizeof to simulate a payload size that is within the limit
     mocker.patch("sys.getsizeof", return_value=10000000)  # 10 MB (within limit)
 
-    # Mock _serialize_payload
     def mock_serialize_payload(payload, use_msgpack):
         return "serialized_payload"
 
