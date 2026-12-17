@@ -24,7 +24,18 @@ assists people when migrating to a new version.
 
 ## Next
 
-- Canvas ECharts, KPI tiles and tables use widget schema version 3. The chained
+- Canvas querying widgets use schema version 4 for explicit KPI/table
+  `numberFormat` and `currencyFormat` controls. The chained v3-to-v4 migrator
+  removes pre-existing `numberFormat`/`currencyFormat` keys inside `columnDefs`:
+  these keys were stored but ignored, so retaining them would change displays
+  or make invalid legacy keys block unrelated saves. Other column properties
+  remain intact. Newly authored controls at v4 are active. Column currency null
+  opts out of table/saved currency objects. Any KPI affix conflicts with an
+  explicit currency object; literal dollar affixes also conflict with dollar
+  directives, including registered aliases. No date-display change is included.
+
+- Canvas ECharts, KPI tiles and tables inherit saved metric formats starting
+  at schema version 3. The chained
   props migrator pins `inheritMetricFormats: false` on existing version 1/2
   instances so upgrades and unrelated edits preserve their number displays.
   Replacement writes retain an omitted compatibility flag; MCP control schemas

@@ -146,11 +146,32 @@ def _preserve_legacy_metric_formats(props: dict[str, Any]) -> dict[str, Any]:
     return {**props, "inheritMetricFormats": False}
 
 
-# Keep every step: version 1 filters upgrade before version 2 display defaults.
-METRIC_FORMAT_SCHEMA_VERSION = 3
+def _drop_legacy_column_formats(props: dict[str, Any]) -> dict[str, Any]:
+    """Remove column format keys that were accepted but never rendered before v4."""
+    columns = props.get("columnDefs")
+    if not isinstance(columns, list):
+        return props
+    return {
+        **props,
+        "columnDefs": [
+            {
+                key: value
+                for key, value in column.items()
+                if key not in {"numberFormat", "currencyFormat"}
+            }
+            if isinstance(column, dict)
+            else column
+            for column in columns
+        ],
+    }
+
+
+# Preserve every prior step before activating formerly inert column controls.
+METRIC_FORMAT_SCHEMA_VERSION = 4
 METRIC_FORMAT_MIGRATORS = {
     1: _upgrade_binding_filters,
     2: _preserve_legacy_metric_formats,
+    3: _drop_legacy_column_formats,
 }
 
 

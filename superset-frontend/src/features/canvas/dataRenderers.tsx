@@ -19,7 +19,7 @@
 import { useMemo } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
-import { getNumberFormatter, NumberFormats } from '@superset-ui/core';
+import { NumberFormats } from '@superset-ui/core';
 import {
   Statistic,
   Table,
@@ -36,6 +36,7 @@ import {
   inheritsMetricFormats,
   valueFormatter,
   type ValueFormatter,
+  type DisplayFormat,
 } from './valueFormat';
 import { WidgetError, WidgetNoData, WidgetSkeleton } from './WidgetStates';
 
@@ -80,23 +81,27 @@ export function formatMetric(
   decimals = 0,
   field?: FieldMetadata,
   suppressInherited = false,
+  display: DisplayFormat = {},
 ): { short: string; full: string } {
   if (value === null || value === undefined || Number.isNaN(value)) {
     return { short: NO_VALUE, full: NO_VALUE };
   }
-  const explicit = decimals > 0 ? `,.${decimals}f` : undefined;
+  const explicit =
+    display.numberFormat || (decimals > 0 ? `,.${decimals}f` : undefined);
   const inherited = suppressInherited ? undefined : metricFormat(field);
   const short = valueFormatter(
     field,
     NumberFormats.SMART_NUMBER,
     explicit,
     suppressInherited,
+    display.currencyFormat ?? undefined,
   )(value);
   const full = valueFormatter(
     field,
     ',',
     explicit ?? exactFormat(inherited?.d3format),
     suppressInherited,
+    display.currencyFormat ?? undefined,
   )(value);
   return { short, full };
 }
@@ -130,6 +135,7 @@ export function MetricTileRenderer(widget: Props) {
     decimals,
     column ? metadata?.[column] : undefined,
     Boolean(text(props?.prefix) || text(props?.suffix)),
+    props as DisplayFormat,
   );
   // Nothing to prefix or suffix when there is no value: `$--%` reads wrong.
   const prefix = value === null ? '' : text(props?.prefix);
@@ -161,7 +167,7 @@ export function MetricTileRenderer(widget: Props) {
   );
 }
 
-interface ColumnDef {
+interface ColumnDef extends DisplayFormat {
   field?: string;
   headerName?: string;
 }
@@ -176,14 +182,27 @@ export function columnNumberFormatter(
   rows: Record<string, unknown>[],
   metrics: string[],
   metadata?: FieldMetadata,
+  display: DisplayFormat = {},
 ): ValueFormatter {
   if (metrics.includes(field))
-    return valueFormatter(metadata, NumberFormats.SMART_NUMBER);
+    return valueFormatter(
+      metadata,
+      NumberFormats.SMART_NUMBER,
+      display.numberFormat || undefined,
+      false,
+      display.currencyFormat,
+    );
   const integers = rows.every(row => {
     const value = row[field];
     return typeof value !== 'number' || Number.isInteger(value);
   });
-  return getNumberFormatter(integers ? ',d' : ',.2f');
+  return valueFormatter(
+    undefined,
+    integers ? ',d' : ',.2f',
+    display.numberFormat || undefined,
+    false,
+    display.currencyFormat,
+  );
 }
 
 /** The query's rows as a table; `columnDefs` picks and names the columns. */
@@ -207,6 +226,19 @@ export function TableRenderer(widget: Props) {
         rows,
         metrics,
         metadata?.[field],
+        {
+          numberFormat:
+            def.numberFormat ||
+            (metrics.includes(field)
+              ? (props as DisplayFormat).numberFormat
+              : undefined),
+          currencyFormat:
+            def.currencyFormat !== undefined
+              ? def.currencyFormat
+              : metrics.includes(field)
+                ? ((props as DisplayFormat).currencyFormat ?? undefined)
+                : undefined,
+        },
       );
       return {
         key: field,
@@ -216,7 +248,7 @@ export function TableRenderer(widget: Props) {
           typeof value === 'number' ? format(value) : String(value ?? ''),
       };
     });
-  }, [defs, rows, binding, metadata]);
+  }, [defs, rows, binding, metadata, props]);
   if (loading && rows.length === 0) return <WidgetSkeleton shape="table" />;
   if (error) return <WidgetError message={error} onRetry={retry} />;
   if (rows.length === 0) {

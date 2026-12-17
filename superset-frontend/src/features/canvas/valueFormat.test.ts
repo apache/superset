@@ -186,3 +186,58 @@ test.each([
     }
   },
 );
+
+test.each([10032628.85, 1200000, -1200000, 0])(
+  'explicit formats keep classic precedence for %s',
+  value => {
+    const field: FieldMetadata = {
+      role: 'metric',
+      d3format: ',.2f',
+      currency: { symbol: 'EUR', symbolPosition: 'suffix' },
+    };
+    const currency = { symbol: 'USD', symbolPosition: 'prefix' };
+    const classic = getValueFormatter(
+      'revenue',
+      { revenue: { symbol: 'EUR', symbolPosition: 'suffix' } },
+      { revenue: ',.2f' },
+      '.2s',
+      currency,
+    );
+    expect(
+      formatMetric(value, 3, field, false, {
+        numberFormat: '.2s',
+        currencyFormat: currency,
+      }).short,
+    ).toBe(classic(value));
+  },
+);
+
+test('explicit AUTO and null stay neutral and legacy affixes suppress inherited formats', () => {
+  const field: FieldMetadata = { role: 'metric', currency: { symbol: 'EUR' } };
+  expect(
+    formatMetric(1200000, 0, field, false, {
+      numberFormat: '$.2s',
+      currencyFormat: { symbol: 'AUTO' },
+    }).short,
+  ).toBe('1.2M');
+  expect(
+    formatMetric(null, 0, field, false, { numberFormat: '$.2s' }).short,
+  ).toBe('--');
+  expect(formatMetric(1200000, 2, field, true, {}).short).toBe('1,200,000.00');
+});
+
+test('explicit column null disables saved currency objects without changing number format', () => {
+  expect(
+    columnNumberFormatter(
+      'count',
+      [],
+      ['count'],
+      {
+        role: 'metric',
+        d3format: ',.0f',
+        currency: { symbol: 'EUR' },
+      },
+      { currencyFormat: null },
+    )(1200000),
+  ).toBe('1,200,000');
+});

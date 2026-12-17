@@ -44,7 +44,14 @@ from pydantic import (
     ValidationError,
     ValidatorFunctionWrapHandler,
 )
+from pydantic_core import PydanticCustomError
 from superset_core.widgets import MetricControl
+
+from superset.utils.number_format import (
+    D3_FORMAT_RE,
+    is_valid_d3_format,
+    LEGACY_FORMAT_SHIMS,
+)
 
 FilterScalar = str | int | float | bool
 
@@ -357,7 +364,86 @@ class MetricFormatInheritanceControls(BaseModel):
     )
 
 
-class MetricTileControls(MetricFormatInheritanceControls):
+class DisplayCurrency(BaseModel):
+    """Classic currency shape; an explicit control never looks up a dataset symbol."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    symbol: str = Field(
+        min_length=1,
+        max_length=128,
+        description=(
+            'Explicit currency symbol/code, e.g. "USD" or "EUR". Required when '
+            "currencyFormat is set; no default currency or dataset lookup. "
+            '"AUTO" has no currency-code data in Canvas and displays a plain number.'
+        ),
+    )
+    symbol_position: Literal["prefix", "suffix"] | None = Field(
+        default=None,
+        alias="symbolPosition",
+        description="Symbol placement; omit to follow the deployment locale.",
+    )
+
+    @field_validator("symbol")
+    @classmethod
+    def _configured_symbol(cls, value: str) -> str:
+        """Reject whitespace-only currency without changing configured symbols."""
+        if not value.strip():
+            raise ValueError("currencyFormat requires an explicit nonempty symbol")
+        return value
+
+
+class NumberDisplayControls(BaseModel):
+    """Optional classic formats, shared by metric tiles and table columns."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    number_format: str | None = Field(
+        default=None,
+        alias="numberFormat",
+        max_length=128,
+        title="Number format",
+        description=(
+            "Classic d3-format specifier or registered number format. "
+            "Examples: ',.2f' for grouped decimals, '.2s' for 10M, '$.2s' for "
+            "$10M, '.1%' for percentages. Omit/null/empty to follow the existing "
+            "fallback/inheritance policy. Overrides legacy decimals when set. "
+            "currencyFormat takes precedence over a dollar directive in numberFormat. "
+            "On tables this is the default for metric columns; columnDefs can "
+            "override each numeric column."
+        ),
+    )
+    currency_format: DisplayCurrency | None = Field(
+        default=None,
+        alias="currencyFormat",
+        title="Currency format",
+        description=(
+            'Classic currency object, e.g. {"symbol":"USD","symbolPosition":"prefix"}. '
+            "Requires an explicit symbol. Omit to inherit at render time. "
+            "On a column, explicit null disables table/saved currency objects; "
+            "at widget level null follows the existing fallback policy. "
+            "Uses classic symbol spacing; for a compact literal dollar with no "
+            "currency metadata use numberFormat '$.2s'. Table columnDefs override "
+            "this metric-column default."
+        ),
+    )
+
+    @field_validator("number_format")
+    @classmethod
+    def _valid_number_format(cls, value: str | None) -> str | None:
+        """Use the same number-format grammar as other Superset write boundaries."""
+        if not is_valid_d3_format(value):
+            raise ValueError("Invalid d3 number format; use ',.2f', '.2s' or '$.2s'")
+        return value or None
+
+
+class TableColumnDisplayControls(NumberDisplayControls):
+    """Validate known display controls while preserving legacy AG Grid options."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class MetricTileControls(NumberDisplayControls, MetricFormatInheritanceControls):
     """Controls for the ``metric-tile`` widget (a single "big number")."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -375,17 +461,27 @@ class MetricTileControls(MetricFormatInheritanceControls):
         ge=0,
         le=10,
         title="Decimal places",
-        description="How many decimal places to show.",
+        description=(
+            "Legacy full-value decimal places; positive values override saved "
+            "numeric precision, but explicit numberFormat wins. Zero keeps "
+            "the saved format or compact default."
+        ),
     )
     prefix: str = Field(
         default="",
         title="Prefix",
-        description='Text shown before the value (e.g. "$").',
+        description=(
+            'Text before the value (e.g. "$"); suppresses all inherited formats. '
+            "Do not combine with an explicit currencyFormat."
+        ),
     )
     suffix: str = Field(
         default="",
         title="Suffix",
-        description='Text shown after the value (e.g. "%").',
+        description=(
+            'Text after the value (e.g. "%"); suppresses all inherited formats. '
+            "Do not combine with an explicit currencyFormat."
+        ),
     )
     label: str = Field(
         default="",
@@ -393,8 +489,38 @@ class MetricTileControls(MetricFormatInheritanceControls):
         description="Caption under the number. Defaults to the column name.",
     )
 
+    @model_validator(mode="after")
+    def _no_duplicate_currency(self) -> MetricTileControls:
+        """Reject conflicting affixes and currency, including registered aliases."""
+        affix = self.prefix + self.suffix
+        canonical = LEGACY_FORMAT_SHIMS.get(
+            self.number_format or "", self.number_format or ""
+        )
+        spec = D3_FORMAT_RE.fullmatch(canonical)
+        currency_directive = spec is not None and spec[4] == "$"
+        if (affix and self.currency_format is not None) or (
+            "$" in affix and currency_directive
+        ):
+            path = (
+                "currencyFormat" if self.currency_format is not None else "numberFormat"
+            )
+            raise ValidationError.from_exception_data(
+                "Metric tile display formats",
+                [
+                    {
+                        "type": PydanticCustomError(
+                            "duplicate_currency",
+                            "An affix and explicit currency formatting conflict; "
+                            "remove the affix or the currency format",
+                        ),
+                        "loc": (path,),
+                    }
+                ],
+            )
+        return self
 
-class AgGridTableControls(MetricFormatInheritanceControls):
+
+class AgGridTableControls(NumberDisplayControls, MetricFormatInheritanceControls):
     """Controls for the ``ag-grid-table`` widget (query results as a table)."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -404,13 +530,19 @@ class AgGridTableControls(MetricFormatInheritanceControls):
         title="Data",
         description="The query whose rows fill the table.",
     )
-    column_defs: list[dict[str, Any]] = Field(
+    column_defs: list[TableColumnDisplayControls] = Field(
         default_factory=list,
         alias="columnDefs",
         title="Column definitions",
         description=(
             "Optional AG Grid column definitions. When empty, columns are "
-            "derived one-to-one from the query result columns."
+            "derived one-to-one from the query result columns. Each object names "
+            "a field and optional headerName; set numberFormat/currencyFormat "
+            "on that object to override one numeric column, including a numeric "
+            "dimension. Per-column formats beat table defaults, then saved metric "
+            "metadata. Set currencyFormat to null on a column to opt out of "
+            "table and saved currency objects; numberFormat remains independent. "
+            "Other AG Grid options are preserved."
         ),
         json_schema_extra={"x-control": "code", "x-language": "json"},
     )

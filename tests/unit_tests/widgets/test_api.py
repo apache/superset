@@ -25,6 +25,7 @@ can drift apart."""
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -139,3 +140,45 @@ def test_human_filter_schema_keeps_enriched_dropdowns(client, full_api_access) -
     assert properties["datasetId"]["x-enumNames"] == ["Orders"]
     assert properties["column"]["enum"] == ["country", "region"]
     dataset.raise_for_access.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "widget_type, extra, location",
+    [
+        ("metric-tile", {"numberFormat": ",$,.2s"}, ["numberFormat"]),
+        ("metric-tile", {"prefix": "$", "numberFormat": "$,.f"}, ["numberFormat"]),
+        (
+            "metric-tile",
+            {"suffix": " USD", "currencyFormat": {"symbol": "USD"}},
+            ["currencyFormat"],
+        ),
+        (
+            "metric-tile",
+            {"prefix": "€", "currencyFormat": {"symbol": "EUR"}},
+            ["currencyFormat"],
+        ),
+        (
+            "ag-grid-table",
+            {"columnDefs": [{"field": "revenue", "currencyFormat": {}}]},
+            ["columnDefs", "0", "currencyFormat", "symbol"],
+        ),
+    ],
+)
+def test_typed_display_format_errors_match_the_shared_boundary(
+    client: Any,
+    full_api_access: None,
+    widget_type: str,
+    extra: dict[str, Any],
+    location: list[str | int],
+) -> None:
+    resp = client.post(
+        f"/api/v1/widgets/type/{widget_type}/validate",
+        json={
+            "control_values": {
+                "dataBinding": {"datasetId": 1, "metrics": ["revenue"]},
+                **extra,
+            }
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.get_json()["result"]["errors"][0]["loc"] == location

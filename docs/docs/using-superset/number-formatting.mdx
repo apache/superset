@@ -145,3 +145,67 @@ not change the display. Explicit decimals, affixes and author templates retain
 their precedence. Row values and query order never change. This is a widget-props
 migration, not a database migration. External preview renderers must respect both
 field metadata and the compatibility field.
+
+### Explicit KPI and table formats
+
+Use `numberFormat` (classic d3-format) and `currencyFormat` (the classic currency
+object) on KPI tiles or tables. Table defaults apply to metric columns only;
+`columnDefs` can override either setting for an individual numeric column.
+
+For a KPI without saved currency metadata, use a literal dollar and compact precision:
+
+```json
+{
+  "dataBinding": {"datasetId": 1, "metrics": ["revenue"]},
+  "numberFormat": "$.2s"
+}
+```
+
+With no saved currency override, `10032628.85` displays as `$10M`. To select an
+explicit ISO currency, use `"currencyFormat": {"symbol": "USD"}` (optionally
+`"symbolPosition": "prefix"` or `"suffix"`). Classic currency formatting adds its
+normal symbol spacing, for example `$ 10M`; it is not a new formatting dialect.
+A currency object requires a nonempty `symbol`, never a dataset lookup. `AUTO`
+falls back to a plain number; custom symbols follow the classic formatter's
+fallback behavior.
+
+```json
+{
+  "dataBinding": {"datasetId": 1, "metrics": ["revenue", "orders"]},
+  "numberFormat": ",.0f",
+  "columnDefs": [
+    {"field": "revenue", "numberFormat": ",.2f", "currencyFormat": {"symbol": "EUR", "symbolPosition": "suffix"}},
+    {"field": "orders"}
+  ]
+}
+```
+
+Precedence is resolved independently for number format and currency:
+
+1. A table column override beats its table's metric defaults. A column
+   `currencyFormat: null` opts out of table and saved currency objects. Number
+   formats remain independent, including an explicit dollar directive. A numeric dimension
+   uses only its own explicit column override, not the table's metric defaults.
+2. An explicit `numberFormat` beats positive KPI `decimals`, which beats the saved
+   metric format, which beats the existing context-specific number default.
+3. Explicit `currencyFormat` beats saved currency. CurrencyFormatter takes
+   precedence over a dollar directive embedded in the selected number format.
+4. Nonempty KPI `prefix`/`suffix` suppress the **whole inherited format**.
+   Any affix combined with an explicit `currencyFormat` is rejected, including
+   EUR/€ and GBP/£ as well as dollar text. A literal dollar affix also conflicts
+   with a dollar directive in `numberFormat`, including registered aliases.
+   Dollar padding/fill is not a currency directive. Errors identify the property.
+   Explicit numeric formats and positive legacy decimals still take precedence.
+
+Omitting a format, an empty `numberFormat`, or widget-level null requests the
+normal fallback/inheritance behavior. Explicit column currency null opts out
+instead of inheriting; omission still inherits. Null cells and missing tiles retain their
+existing empty/dash presentation. Typed formats are validated at the shared
+widget boundary, including Canvas add/set_props, UI validation and MCP writes.
+Widget schema version 4 chains a migrator that removes existing
+`numberFormat`/`currencyFormat` keys from `columnDefs`, where those keys were
+stored but ignored. This preserves old displays and keeps invalid old format
+keys from blocking unrelated saves. Other properties and the version-3
+inheritance pin survive. New formats authored at v4 are active. No database
+migration is needed. Date display and per-series ECharts typed formats are not
+part of these controls.

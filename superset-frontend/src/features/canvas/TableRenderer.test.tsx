@@ -74,3 +74,108 @@ test('a migrated table preserves legacy formatting despite saved formats', () =>
   expect(screen.getByText('10M')).toBeInTheDocument();
   expect(screen.getByText('2,024')).toBeInTheDocument();
 });
+
+test('table format defaults apply to metrics and per-column formats override them', () => {
+  mockData.rows = [{ revenue: 10032628.85, budget: 1200000, year: 2024 }];
+  mockData.fields = {
+    revenue: { role: 'metric', currency: { symbol: 'EUR' }, d3format: ',.2f' },
+  };
+  render(
+    <TableRenderer
+      {...widget}
+      props={{
+        dataBinding: { metrics: ['revenue', 'budget'], dimensions: ['year'] },
+        numberFormat: '.2s',
+        currencyFormat: { symbol: 'USD', symbolPosition: 'prefix' },
+        columnDefs: [
+          {
+            field: 'revenue',
+            numberFormat: ',.2f',
+            currencyFormat: { symbol: 'EUR', symbolPosition: 'suffix' },
+          },
+          { field: 'budget' },
+          { field: 'year' },
+        ],
+      }}
+    />,
+    { useRedux: true },
+  );
+  expect(screen.getByText('10,032,628.85 €')).toBeInTheDocument();
+  expect(screen.getByText('$ 1.2M')).toBeInTheDocument();
+  expect(screen.getByText('2,024')).toBeInTheDocument();
+});
+
+test('an explicit column format can format a numeric dimension but leaves text untouched', () => {
+  mockData.rows = [
+    { amount: 10032628.85 },
+    { amount: 'not numeric' },
+    { amount: null },
+  ];
+  mockData.fields = undefined;
+  render(
+    <TableRenderer
+      {...widget}
+      props={{
+        dataBinding: { metrics: [] },
+        columnDefs: [{ field: 'amount', numberFormat: '$.2s' }],
+      }}
+    />,
+    { useRedux: true },
+  );
+  expect(screen.getByText('$10M')).toBeInTheDocument();
+  expect(screen.getByText('not numeric')).toBeInTheDocument();
+});
+
+test.each([undefined, null])(
+  'column currency %p distinguishes inheritance from opt-out',
+  currencyFormat => {
+    mockData.rows = [{ revenue: 1200000, count: 1200000 }];
+    mockData.fields = {
+      count: { role: 'metric', d3format: ',.0f', currency: { symbol: 'EUR' } },
+    };
+    render(
+      <TableRenderer
+        {...widget}
+        props={{
+          dataBinding: { metrics: ['revenue', 'count'] },
+          numberFormat: '.2s',
+          currencyFormat: { symbol: 'USD', symbolPosition: 'prefix' },
+          columnDefs: [
+            { field: 'revenue' },
+            { field: 'count', numberFormat: ',.0f', currencyFormat },
+          ],
+        }}
+      />,
+      { useRedux: true },
+    );
+    expect(screen.getByText('$ 1.2M')).toBeInTheDocument();
+    expect(
+      screen.getByText(currencyFormat === null ? '1,200,000' : '$ 1,200,000'),
+    ).toBeInTheDocument();
+  },
+);
+
+test('version-four migrated table props preserve neutral displays and ignored date keys', () => {
+  mockData.rows = [{ revenue: 1200000, month: '2003-01' }];
+  mockData.fields = {
+    revenue: { role: 'metric', currency: { symbol: 'USD' } },
+  };
+  // Shape produced by the backend migrator: inert number/currency keys removed.
+  render(
+    <TableRenderer
+      {...widget}
+      schemaVersion={4}
+      props={{
+        inheritMetricFormats: false,
+        dataBinding: { metrics: ['revenue'] },
+        columnDefs: [
+          { field: 'revenue', width: 120 },
+          { field: 'month', dateFormat: 'MMM YYYY' },
+        ],
+      }}
+    />,
+    { useRedux: true },
+  );
+  expect(screen.getByText('1.2M')).toBeInTheDocument();
+  expect(screen.getByText('2003-01')).toBeInTheDocument();
+});
