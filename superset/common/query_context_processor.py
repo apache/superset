@@ -538,6 +538,17 @@ def _split_dimension_filters(
     return supported, skipped
 
 
+def _dimension_key(value: Any) -> str:
+    """The string a dimension value is compared as.
+
+    A whole float is written without its fraction, so a tag of ``2004`` matches
+    a filter value of ``2004.0`` from a float column.
+    """
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
 def _matches_dimensions(
     dimensions: Any, filters: list[QueryObjectFilterClause]
 ) -> bool:
@@ -547,7 +558,7 @@ def _matches_dimensions(
     A filter passes when the annotation has no values for the filter's column,
     or when at least one of its values does. Columns are matched on their exact
     name and values as strings, so a tag of ``2004`` passes a filter on
-    ``"2004"``.
+    ``"2004"`` or on ``2004.0``.
     """
     if not isinstance(dimensions, dict):
         return True
@@ -555,10 +566,10 @@ def _matches_dimensions(
         tagged = dimensions.get(flt["col"])
         if not isinstance(tagged, list) or not tagged:
             continue
-        values = {str(value) for value in tagged}
+        values = {_dimension_key(value) for value in tagged}
         filter_value = flt.get("val")
         selected = {
-            str(value)
+            _dimension_key(value)
             for value in (
                 filter_value
                 if isinstance(filter_value, (list, tuple))

@@ -195,6 +195,8 @@ def test_annotation_schemas_accept_dimensions(dimensions: Any) -> None:
         {"country": [["USA"]]},
         {"country": [{"name": "USA"}]},
         {"": ["USA"]},
+        {"year": [float("nan")]},
+        {"year": [float("inf")]},
     ],
 )
 def test_annotation_schemas_reject_invalid_dimensions(dimensions: Any) -> None:

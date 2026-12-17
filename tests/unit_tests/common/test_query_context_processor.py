@@ -3265,6 +3265,11 @@ def test_get_native_annotation_data_requires_annotation_read_access():
         ({"country": ["USA"]}, [{"col": "country", "op": "!=", "val": "UK"}], True),
         # Values are compared as strings; column names are matched exactly.
         ({"year": [2004]}, [{"col": "year", "op": "IN", "val": ["2004"]}], True),
+        # Numbers are compared by value, so a whole float matches an integer.
+        ({"year": [2004]}, [{"col": "year", "op": "IN", "val": [2004.0]}], True),
+        ({"year": [2004.0]}, [{"col": "year", "op": "==", "val": 2004}], True),
+        ({"rate": [1.5]}, [{"col": "rate", "op": "IN", "val": [1.5]}], True),
+        ({"rate": [1.5]}, [{"col": "rate", "op": "NOT IN", "val": [1.50]}], False),
         ({"Country": ["USA"]}, [{"col": "country", "op": "IN", "val": ["UK"]}], True),
         # Every filter has to pass.
         (

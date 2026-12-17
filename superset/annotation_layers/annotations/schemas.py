@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import math
 from typing import Any, Union
 
 from marshmallow import fields, Schema, ValidationError
@@ -68,7 +69,9 @@ def validate_json(value: Union[bytes, bytearray, str]) -> None:
 
 def validate_dimension_value(value: Any) -> None:
     """Accept only the scalar types a filter value can be compared with."""
-    if not isinstance(value, (str, int, float, bool)):
+    if not isinstance(value, (str, int, float, bool)) or (
+        isinstance(value, float) and not math.isfinite(value)
+    ):
         raise ValidationError("Dimension values must be strings, numbers or booleans")
 
 
