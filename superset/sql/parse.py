@@ -2678,6 +2678,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "MERGE",
             "RECONFIGURE",
             "RESTORE",
+            "REVERT",
             "REVOKE",
             "SETUSER",
             "SHUTDOWN",
@@ -2739,6 +2740,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
+    # ASCII control characters, which the scan treats as word separators.
+    _TSQL_CONTROL_CHARACTERS: re.Pattern[str] = re.compile(r"[\x00-\x1f\x7f]")
+
     def _is_tsql_cursor_statement(self) -> bool:
         """Recognize ``OPEN``/``CLOSE``/``DEALLOCATE <cursor>`` read as an alias."""
         head = self._parsed.this
@@ -2783,7 +2787,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         opaque = bool(
             self._parsed.find(exp.Command, exp.IfBlock, exp.WhileBlock, exp.Block)
         )
-        tokens = _TSQLStatementTokenizer().tokenize(self.format(comments=False))
+        # Control characters separate words for the scan, as whitespace does,
+        # but the tokenizer would otherwise fold them into a single name.
+        text = self._TSQL_CONTROL_CHARACTERS.sub(" ", self.format(comments=False))
+        tokens = _TSQLStatementTokenizer().tokenize(text)
         # Multi-word keywords such as `UPDATE STATISTICS` are one token, so only
         # the first word counts. Literals and quoted names get no word.
         words = [
@@ -2819,12 +2826,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             return False
         previous = tokens[index - 1] if index else None
         following = tokens[index + 1] if index + 1 < len(tokens) else None
-        # `t.update`, `@update` and `#update` are names, not keywords.
-        if previous and previous.token_type in {
-            TokenType.DOT,
-            TokenType.PARAMETER,
-            TokenType.HASH,
-        }:
+        # `t.update`, `@update` and `#update` are names, not keywords. A sigil
+        # only makes a name of a word written directly after it: in `@ DELETE`
+        # the `@` stands alone and `DELETE` is still a keyword.
+        if previous and (
+            previous.token_type == TokenType.DOT
+            or (
+                previous.token_type in {TokenType.PARAMETER, TokenType.HASH}
+                and previous.end + 1 == tokens[index].start
+            )
+        ):
             return False
         # `SELECT ... INTO t` creates a table; `FETCH ... INTO @v` assigns.
         if word == "INTO":

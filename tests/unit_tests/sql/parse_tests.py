@@ -2578,6 +2578,26 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
             "SET NOCOUNT ON RECEIVE TOP (1) * FROM scratch_q",
             id="tsql_batch_case_37",
         ),
+        pytest.param(
+            "mssql",
+            "DECLARE @ INT SELECT @ DELETE FROM scratch_t",
+            id="tsql_batch_sigil_separated_from_name",
+        ),
+        pytest.param(
+            "mssql",
+            "SELECT a FROM scratch_t\x01DELETE\x01FROM\x01scratch_u",
+            id="tsql_batch_control_character_separators",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON DELETE\x01FROM scratch_t",
+            id="tsql_batch_command_head_control_character_separators",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON REVERT",
+            id="tsql_batch_command_head_followed_by_revert",
+        ),
     ],
 )
 def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
