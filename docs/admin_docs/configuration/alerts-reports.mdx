@@ -575,6 +575,42 @@ deprecated in favor of this configuration.
   Chromium instances they own, are recycled periodically.
 - It is recommended to run separate workers for the `sql_lab` and `email_reports` tasks. This can be
   done using the `queue` field in `task_annotations`.
+- Screenshots are the main memory consumers. A queue only orders tasks; how many run at once is set
+  by each worker's concurrency, and every worker process starts its own Chromium. To bound the peak
+  memory, lower the concurrency from the start. The official Docker image reads it from the
+  `CELERYD_CONCURRENCY` environment variable (default `2`), so on a memory-limited worker container:
+
+  ```bash
+  CELERYD_CONCURRENCY=1
+  ```
+
+  With other deployments, pass `--concurrency=1` (or `-c 1`) to `celery worker`, for example in the
+  worker `command` of the Helm chart. Pros: at most one Chromium at a time, so the peak is bounded
+  and predictable. Cons: reports (and any other task on that worker) run one after another, so
+  later ones may start late.
+- To keep report screenshots from delaying SQL Lab and other tasks, route report execution to a
+  dedicated queue and serve it with a single-process worker:
+
+  ```python
+  class CeleryConfig:
+      task_routes = {"reports.execute": {"queue": "reports"}}
+  ```
+
+  ```bash
+  celery --app=superset.tasks.celery_app:app worker -Q reports -c 1
+  celery --app=superset.tasks.celery_app:app worker -Q celery,sql_lab -c 4
+  ```
+
+  Pros: report load cannot starve SQL Lab, and Chromium concurrency is limited independently. Cons:
+  one more worker to run, and if no worker consumes the `reports` queue (for example a typo in the
+  queue name) report tasks silently stay queued. Keep `reports.scheduler` and
+  `reports.prune_log` on a queue that a worker consumes.
+- If a worker's memory limit is exceeded, the OS kills Chromium and the report fails with
+  `Browser crashed ... (possibly out of memory)`. Superset cannot prevent this; reduce concurrency
+  or raise the memory limit. With `ALERT_REPORTS_RETRY` enabled and retries turned on for the
+  schedule, such a failure is retried after the backoff delay, which only helps when the memory
+  pressure was temporary. Under sustained pressure a retry adds another memory peak and the same
+  crash can recur.
 - Adjust `WEBDRIVER_BASEURL` in your configuration file if celery workers can’t access Superset via
   its default value of `http://0.0.0.0:8080/`.
 
