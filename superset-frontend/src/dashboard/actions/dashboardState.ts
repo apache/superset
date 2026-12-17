@@ -564,6 +564,10 @@ export function saveDashboardRequest(
     const sharedLabelsColor = enforceSharedLabelsColorsArray(
       data.metadata?.shared_label_colors,
     );
+    const overwrite = [
+      SAVE_TYPE_OVERWRITE,
+      SAVE_TYPE_OVERWRITE_CONFIRMED,
+    ].includes(saveType);
     const cleanedData: JsonObject = {
       ...data,
       ...('positions' in data && { positions: layout }),
@@ -593,6 +597,12 @@ export function saveDashboardRequest(
           ),
       metadata: {
         ...data.metadata,
+        // A legacy null is not a valid REST integer. Leave it stored on
+        // overwrite and start a policy-free copy with refresh disabled.
+        ...(data.metadata?.refresh_frequency === null &&
+          data.metadata[POLICY_KEY] == null && {
+            refresh_frequency: overwrite ? undefined : 0,
+          }),
         ...(data.metadata?.positions && { positions: layout }),
         color_namespace: getColorNamespace(
           data.metadata?.color_namespace as string | undefined,
@@ -785,9 +795,7 @@ export function saveDashboardRequest(
       dispatch(addDangerToast(errorText));
     };
 
-    if (
-      [SAVE_TYPE_OVERWRITE, SAVE_TYPE_OVERWRITE_CONFIRMED].includes(saveType)
-    ) {
+    if (overwrite) {
       const { chartConfiguration, globalChartConfiguration } =
         handleChartConfiguration();
       const policyGuard = isFeatureEnabled(FeatureFlag.AutoRefreshPolicy);

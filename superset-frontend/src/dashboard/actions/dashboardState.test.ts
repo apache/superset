@@ -2982,3 +2982,36 @@ test.each([false, true])(
     }
   },
 );
+
+test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
+  'a legacy null without a policy produces a valid flag-off %s payload',
+  async mode => {
+    disableConfirmDashboardDiff();
+    try {
+      const { getState, dispatch, data } = setupPolicySave();
+      postStub.mockResolvedValue({ json: { result: { id: 123 } } });
+      delete getState().dashboardInfo.refreshSettingsBaseline;
+      const metadata = {
+        positions: data.metadata.positions,
+        refresh_frequency: null,
+      };
+      getState().dashboardInfo.metadata = metadata;
+      await saveDashboardRequest(
+        { ...data, metadata },
+        192,
+        mode,
+      )(dispatch, getState);
+      if (mode === SAVE_TYPE_OVERWRITE) {
+        expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+      } else {
+        expect(
+          JSON.parse(postStub.mock.calls[0][0].jsonPayload.json_metadata)
+            .refresh_frequency,
+        ).toBe(0);
+      }
+      expect(metadata.refresh_frequency).toBeNull();
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
