@@ -59,9 +59,6 @@ class CreateRLSRuleCommand(BaseCommand):
         return new_model
 
     def validate(self) -> None:
-        # Datasource existence/access is validated before revealing whether
-        # the requested name is already in use, so an unauthorized caller
-        # can't use the duplicate-name response to enumerate rule names.
         tables = (
             db.session.query(SqlaTable)
             .filter(SqlaTable.id.in_(self._tables))  # type: ignore[attr-defined]

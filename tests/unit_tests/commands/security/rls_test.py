@@ -133,8 +133,8 @@ def test_create_regular_rls_rule_requires_subjects() -> None:
 
 
 def test_create_rls_rule_rejects_duplicate_name() -> None:
-    """The database's unique constraint violation at flush is translated into
-    the descriptive validation error.
+    """The ``IntegrityError`` raised at flush is translated into the
+    descriptive validation error.
     """
     tables = _mock_tables(1)
 
@@ -180,25 +180,9 @@ def test_create_rls_rule_access_checked_before_write() -> None:
     flush.assert_not_called()
 
 
-def test_create_rls_rule_allows_unique_name() -> None:
-    tables = _mock_tables(1)
-
-    with (
-        _patch_query("superset.commands.security.create", tables),
-        patch(
-            "superset.commands.security.utils.security_manager.can_access_datasource",
-            return_value=True,
-        ),
-    ):
-        command = CreateRLSRuleCommand(
-            {"name": "unique", "tables": [1], "subjects": []}
-        )
-        command.validate()
-
-
 def test_update_rls_rule_rejects_duplicate_name() -> None:
-    """Renaming a rule to a taken name is rejected through the database's
-    unique constraint at flush, with the descriptive validation error.
+    """The ``IntegrityError`` raised at flush on a rename is translated into
+    the descriptive validation error.
     """
     rule = MagicMock()
     rule.id = 1
@@ -252,28 +236,6 @@ def test_update_rls_rule_access_checked_before_write() -> None:
 
     update.assert_not_called()
     flush.assert_not_called()
-
-
-def test_update_rls_rule_allows_unchanged_name() -> None:
-    """Saving a rule without renaming it must not be rejected as a duplicate."""
-    rule = MagicMock()
-    rule.id = 1
-    rule.tables = _mock_tables(1)
-
-    with (
-        patch(
-            "superset.commands.security.update.RLSDAO.find_by_id",
-            return_value=rule,
-        ),
-        patch(
-            "superset.commands.security.utils.security_manager.can_access_datasource",
-            return_value=True,
-        ),
-    ):
-        command = UpdateRLSRuleCommand(1, {"name": "same"})
-        command.validate()
-
-    assert command._properties == {"name": "same"}
 
 
 def test_update_rls_rule_forbidden_when_no_datasource_access() -> None:

@@ -67,9 +67,6 @@ class UpdateRLSRuleCommand(BaseCommand):
         if not self._model:
             raise RLSRuleNotFoundError()
 
-        # Datasource access is validated before revealing whether the
-        # requested name is already in use, so an unauthorized caller can't
-        # use the duplicate-name response to enumerate rule names.
         # Any update mutates the rule, including one that rebinds it to other
         # tables, which lifts the filter from the tables it leaves. The caller
         # must therefore access the rule's current tables, archived ones
