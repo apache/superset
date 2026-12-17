@@ -29,6 +29,8 @@ from uuid import UUID
 import pandas as pd
 from fastmcp import Context
 from flask import current_app
+from flask_babel import gettext as _
+from marshmallow import ValidationError as MarshmallowValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
@@ -1006,7 +1008,20 @@ async def _get_chart_data(  # noqa: C901
 
                 # Create QueryContext from the saved context using the schema
                 # This is exactly how the API does it
-                query_context = ChartDataQueryContextSchema().load(query_context_json)
+                try:
+                    query_context = ChartDataQueryContextSchema().load(
+                        query_context_json
+                    )
+                except MarshmallowValidationError as exc:
+                    # The schema's post_load raises this for a malformed
+                    # time_range; the chart-data API answers 400, so report it
+                    # as the same validation failure instead of an internal one.
+                    raise ChartDataQueryValidationError(
+                        _(
+                            "Request is incorrect: %(error)s",
+                            error=exc.normalized_messages(),
+                        )
+                    ) from None
 
             await ctx.report_progress(3, 4, "Executing data query")
             await ctx.debug(

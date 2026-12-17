@@ -118,6 +118,16 @@ SERVER_SIDE_MODULES: dict[str, str] = {
 # -> why the exception text is a host-owned message for the caller.
 HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
+        "chart/tool/get_chart_data.py",
+        "_get_chart_data",
+        "MarshmallowValidationError",
+        6,
+    ): (
+        "request validation messages from the chart-data schema, the same "
+        "text /api/v1/chart/data answers with 400; re-raised as a typed "
+        "ChartDataQueryValidationError"
+    ),
+    (
         "version_history.py",
         "_restore_refusal",
         "parameter Exception",

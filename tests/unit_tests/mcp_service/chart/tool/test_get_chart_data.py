@@ -36,6 +36,7 @@ import pandas as pd
 import pytest
 from dateutil import tz as dateutil_tz
 from fastmcp import Client
+from marshmallow import ValidationError as MarshmallowValidationError
 from psycopg2.extras import NumericRange
 
 from superset.commands.chart.exceptions import ChartDataQueryFailedError
@@ -6806,3 +6807,64 @@ def test_gauge_exports_and_docs_describe_nonfinite_as_blank(engine: str) -> None
     assert "non-finite floats to null before export" in guide
     assert "indistinguishable from SQL NULL" in guide
     assert "matching CSV and distinguishing them from blank NULL cells" not in guide
+
+
+@pytest.mark.asyncio
+async def test_saved_chart_malformed_time_range_is_validation_error(
+    app_context: None,
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A malformed time_range in a saved query_context is a validation error.
+
+    The schema's post_load raises marshmallow's ValidationError while loading
+    the saved context; it must not surface as an InternalError.
+    """
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    chart = SimpleNamespace(
+        id=9,
+        slice_name="Saved chart",
+        viz_type="table",
+        datasource_id=7,
+        datasource_type="table",
+        query_context=json.dumps(
+            {
+                "datasource": {"id": 7, "type": "table"},
+                "queries": [{"time_range": "DATEADD(DATETIME('2021-01-01'), x)"}],
+                "result_format": "json",
+                "result_type": "full",
+            }
+        ),
+        params=json.dumps({"datasource": "7__table", "viz_type": "table"}),
+    )
+    monkeypatch.setattr(
+        module, "find_chart_by_identifier", lambda *_args, **_kwargs: chart
+    )
+    monkeypatch.setattr(
+        module,
+        "validate_chart_dataset",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            is_valid=True, warnings=[], error=None
+        ),
+    )
+    monkeypatch.setattr(module.guest_scope, "is_guest_read", lambda: False)
+    monkeypatch.setattr(module.guest_scope, "guest_dashboard_id", lambda _c: None)
+
+    def _malformed(self: Any, payload: Any) -> Any:
+        raise MarshmallowValidationError(
+            "Cannot parse time string [x]", field_name="time_range"
+        )
+
+    monkeypatch.setattr(
+        "superset.charts.schemas.ChartDataQueryContextSchema.load", _malformed
+    )
+
+    async with Client(mcp_server) as client:
+        result: Any = await client.call_tool(
+            "get_chart_data", {"request": {"identifier": 9}}
+        )
+        data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["error_type"] == "ValidationError"
+    assert "Cannot parse time string" in data["error"]
