@@ -474,10 +474,10 @@
       "compact_description_chars": 252,
       "description_chars": 773,
       "entry_bytes": {
-        "structured": 3709,
-        "text_only": 1914
+        "structured": 3820,
+        "text_only": 2025
       },
-      "input_schema_bytes": 886,
+      "input_schema_bytes": 997,
       "output_schema_bytes": 1779
     },
     "get_chart_data": {
@@ -1683,12 +1683,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 703843,
-      "text_only": 292310
+      "structured": 703954,
+      "text_only": 292421
     },
     "compact_catalog_bytes": {
-      "structured": 629171,
-      "text_only": 217638
+      "structured": 629282,
+      "text_only": 217749
     },
     "largest_entry": {
       "structured": {

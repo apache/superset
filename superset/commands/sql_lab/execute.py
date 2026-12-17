@@ -52,11 +52,7 @@ from superset.sqllab.query_preparation import (
     preparation_error,
     PREPARATION_KEY,
 )
-from superset.sqllab.utils import (
-    get_allowed_partition_tables,
-    has_partition_macros,
-    set_query_limit,
-)
+from superset.sqllab.utils import scan_partition_macros, set_query_limit
 from superset.utils.dates import now_as_float
 from superset.utils.decorators import transaction
 
@@ -434,10 +430,11 @@ class ExecuteSqlCommand(BaseCommand):
         then refuses a partition macro call on any table not checked here.
         """
         database = cast(Database, self._execution_context.database)
-        self._execution_context.allowed_partition_tables = get_allowed_partition_tables(
+        allowed_partition_tables, unresolvable = scan_partition_macros(
             query.sql, database
         )
-        if not has_partition_macros(query.sql, database):
+        self._execution_context.allowed_partition_tables = allowed_partition_tables
+        if not (allowed_partition_tables or unresolvable):
             return
         try:
             self._access_validator.validate(

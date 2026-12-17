@@ -101,6 +101,29 @@ GUEST_TOKEN_REVOCATION_CLAIM = "rev"  # noqa: S105
 DEFAULT_GUEST_TOKEN_REVOCATION_VERSION = 0
 
 
+class GuestTokenRevocationVersionError(Exception):
+    """Raised when the stored guest-token revocation version cannot be used."""
+
+
+def _parse_guest_token_revocation_version(value: Any) -> int:
+    """
+    Convert a stored revocation version to an int.
+
+    A missing entry (``None``) means revocation has never been triggered, so the
+    default version is returned.
+
+    :raises GuestTokenRevocationVersionError: if the value is not an integer
+    """
+    if value is None:
+        return DEFAULT_GUEST_TOKEN_REVOCATION_VERSION
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError) as ex:
+        raise GuestTokenRevocationVersionError(
+            f"Invalid guest token revocation version stored: {value!r}"
+        ) from ex
+
+
 def get_current_guest_token_revocation_version() -> int:
     """
     Return the minimum guest-token revocation version accepted at validation time.
@@ -121,11 +144,9 @@ def get_current_guest_token_revocation_version() -> int:
         # to the default version (fail-open to the pre-feature behaviour).
         logger.warning("Could not read guest token revocation version", exc_info=True)
         return DEFAULT_GUEST_TOKEN_REVOCATION_VERSION
-    if value is None:
-        return DEFAULT_GUEST_TOKEN_REVOCATION_VERSION
     try:
-        return int(value)
-    except (TypeError, ValueError):
+        return _parse_guest_token_revocation_version(value)
+    except GuestTokenRevocationVersionError:
         logger.warning("Invalid guest token revocation version stored: %r", value)
         return DEFAULT_GUEST_TOKEN_REVOCATION_VERSION
 
@@ -135,14 +156,48 @@ def bump_guest_token_revocation_version() -> int:
     Increment and persist the guest-token revocation version, revoking every
     outstanding guest token minted with a lower version.
 
+    Unlike :func:`get_current_guest_token_revocation_version`, a read error
+    raises instead of falling back to the default, so a failed read never
+    restarts the version from the default. A stored value that reads fine but
+    is not an integer is treated as the default, as validation does, and
+    logged. The read, increment and write run in one transaction holding a row
+    lock (see :func:`superset.key_value.shared_entries.update_shared_value`),
+    so on backends with row locks concurrent bumps each increment the value
+    written by the previous one.
+
     :return: the new revocation version
+    :raises GuestTokenRevocationVersionError: if the stored version cannot be
+        read or updated; the transaction is rolled back
     """
     # pylint: disable=import-outside-toplevel
-    from superset.key_value.shared_entries import upsert_shared_value
+    from superset.key_value.shared_entries import update_shared_value
     from superset.key_value.types import SharedKey
 
-    new_version = get_current_guest_token_revocation_version() + 1
-    upsert_shared_value(SharedKey.GUEST_TOKEN_REVOCATION_VERSION, new_version)
+    def increment(value: Any) -> int:
+        try:
+            current = _parse_guest_token_revocation_version(value)
+        except GuestTokenRevocationVersionError:
+            # Minting and validation already treat this value as the default.
+            logger.warning(
+                "Invalid guest token revocation version stored: %r; "
+                "bumping from the default",
+                value,
+            )
+            current = DEFAULT_GUEST_TOKEN_REVOCATION_VERSION
+        return current + 1
+
+    try:
+        new_version = update_shared_value(
+            SharedKey.GUEST_TOKEN_REVOCATION_VERSION, increment
+        )
+    except GuestTokenRevocationVersionError:
+        raise
+    except Exception as ex:
+        logger.warning("Could not update guest token revocation version", exc_info=True)
+        cause = ex.__cause__ or ex
+        raise GuestTokenRevocationVersionError(
+            f"Could not update the guest token revocation version: {cause!r}"
+        ) from ex
     logger.info("Bumped guest token revocation version to %d", new_version)
     return new_version
 

@@ -20,6 +20,7 @@ import uuid
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 import yaml
 
 from superset.utils import json
@@ -1065,3 +1066,71 @@ def test_stabilize_chart_ids_resolves_id_collisions() -> None:
     assert {id_a, id_b} == {100, 101}
     # Neither expanded_slices entry was dropped by a key clash.
     assert set(payload["metadata"]["expanded_slices"]) == {str(id_a), str(id_b)}
+
+
+NULL_NATIVE_FILTER_SHAPES = [
+    pytest.param(None, id="null-filter-list"),
+    pytest.param([{"id": "NATIVE_FILTER-1", "targets": None}], id="null-targets"),
+]
+
+
+@pytest.mark.parametrize("native_filters", NULL_NATIVE_FILTER_SHAPES)
+def test_file_content_accepts_null_native_filter_configuration(
+    native_filters: list[dict[str, Any]] | None,
+) -> None:
+    """
+    The metadata schema allows a null filter list and null filter targets, so
+    either must export unchanged instead of failing.
+    """
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    metadata = {"native_filter_configuration": native_filters}
+    mock_dashboard = _make_mock_dashboard(metadata)
+
+    with patch(
+        "superset.commands.dashboard.export.DatasetDAO.find_by_ids", return_value=[]
+    ):
+        content = ExportDashboardsCommand._file_content(mock_dashboard)
+
+    assert yaml.safe_load(content)["metadata"] == metadata
+
+
+@pytest.mark.parametrize("native_filters", NULL_NATIVE_FILTER_SHAPES)
+def test_export_accepts_null_native_filter_configuration(
+    native_filters: list[dict[str, Any]] | None,
+) -> None:
+    """
+    A null filter list or null filter targets must not stop the export from
+    bundling the datasets that display controls reference.
+    """
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    mock_dashboard = _make_mock_dashboard(
+        {
+            "native_filter_configuration": native_filters,
+            "chart_customization_config": [
+                {"id": "CUSTOMIZATION-1", "targets": [{"datasetId": 1}]},
+            ],
+        }
+    )
+    mock_dataset = MagicMock()
+    mock_dataset.id = 1
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DatasetDAO.find_by_ids",
+            return_value=[mock_dataset],
+        ),
+        patch(
+            "superset.commands.dashboard.export.ExportDatasetsCommand"
+        ) as mock_datasets_cls,
+        patch("superset.commands.dashboard.export.ExportChartsCommand"),
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=False,
+        ),
+    ):
+        list(ExportDashboardsCommand._export(mock_dashboard))
+
+    (called_ids,), _ = mock_datasets_cls.call_args
+    assert called_ids == [1]

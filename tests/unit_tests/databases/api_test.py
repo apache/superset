@@ -130,6 +130,27 @@ def test_post_with_uuid(
     assert database.uuid == UUID("7c1b7880-a59d-47cd-8bf1-f1eb8d2863cb")
 
 
+@pytest.mark.parametrize("body", [[], "abc", 5, None, True])
+def test_post_non_object_body_is_rejected(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    body: Any,
+) -> None:
+    """
+    A request body that is valid JSON but not an object is rejected with a 4xx
+    instead of crashing with a 500.
+    """
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    response = client.post("/api/v1/database/", json=body)
+
+    assert 400 <= response.status_code < 500
+    assert session.query(Database).count() == 0
+
+
 @pytest.mark.parametrize("method", ["POST", "PUT"])
 @pytest.mark.parametrize("engine", ["bigquery", "gsheets"])
 @pytest.mark.parametrize("credential_type", ["oauth2", "service_account"])

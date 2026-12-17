@@ -3148,6 +3148,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
 
     @classmethod
+    def get_chart_cursor(cls, connection: Any, database: Database) -> Any:
+        """Open the cursor used by chart-data execution."""
+        return connection.cursor()
+
+    @classmethod
     def execute(  # pylint: disable=unused-argument
         cls,
         cursor: Any,

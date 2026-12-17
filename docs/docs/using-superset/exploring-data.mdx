@@ -725,6 +725,25 @@ does not establish warning support.
 
 ### Stopping chart queries
 
+For authenticated Explore users using the native Trino Python driver
+(`trino://`), **Stop** attempts to cancel the running warehouse query through
+`system.runtime.kill_query`. This administrative path requires a reachable
+cancellation cache and warehouse connection with permission to execute the
+procedure. It can interrupt warehouse execution while the original request is
+still waiting inside `execute()`. A Stop requested before Trino assigns its
+query ID is checked when the ID becomes available. This support does not extend
+to `trino+pyhive://` connections or add async task cancellation.
+
+When Stop is observed at the post-execute checkpoint, Superset attempts native
+`cursor.cancel()` cleanup instead of fetching the results, including when
+the administrative kill failed or permission was denied. This cleanup uses
+Trino's statement protocol rather than the SQL kill procedure. It cannot
+immediately interrupt a long query still waiting inside `execute()`, and a Stop
+that arrives after this checkpoint can miss the cleanup. Cancellation remains
+best effort: a late Stop or cache, connection or cleanup failures can leave
+warehouse work running. Closing the browser tab is not a substitute for pressing
+**Stop**.
+
 In Explore, a mouse, touch, pen, or Enter/Space key press that starts on **Stop** will not
 update the chart if the query finishes while the button is held, including when
 the browser delivers the release click without pointer metadata. With multiple touch
