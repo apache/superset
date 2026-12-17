@@ -346,3 +346,19 @@ def test_filter_time_range_takes_dataset_and_column_together(
     errors = FilterTimeRange.validate_control_values(values)
     assert len(errors) == 1
     assert "together" in errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"dataset_id": 1},
+        {"dataset_id": 1, "column": "order_date"},
+        {"default_time_range": "Last week"},
+    ],
+)
+def test_filter_time_range_refuses_python_field_names(
+    values: dict[str, object],
+) -> None:
+    errors = FilterTimeRange.validate_control_values(values)
+    assert [error["loc"] for error in errors] == [[next(iter(values))]]
+    assert "Unknown field" in errors[0]["message"]
