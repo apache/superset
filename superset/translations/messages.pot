@@ -3777,6 +3777,10 @@ msgstr ""
 msgid "Chart was saved but could not be added to the selected tab."
 msgstr ""
 
+#, python-format
+msgid "Chart was saved but could not be added to the selected tab. %s"
+msgstr ""
+
 msgid "Chart width"
 msgstr ""
 
@@ -5286,6 +5290,10 @@ msgid "Dashboard has no charts to export."
 msgstr ""
 
 msgid "Dashboard imported"
+msgstr ""
+
+#, python-format
+msgid "Dashboard label colors could not be saved. %s"
 msgstr ""
 
 msgid "Dashboard name and URL configuration"
@@ -10871,6 +10879,11 @@ msgid "No sort (original order)"
 msgstr ""
 
 msgid "No standard interval fits between the shortest and longest interval. Widen the range."
+msgstr ""
+
+msgid ""
+"No standard interval meets the refresh limits for this dashboard. You can"
+" still refresh manually."
 msgstr ""
 
 msgid "No stored results found, you need to re-run your query"
