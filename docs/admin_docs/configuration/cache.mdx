@@ -175,6 +175,15 @@ value defined in `DATA_CACHE_CONFIG`.
 Note, that by setting the cache timeout to `-1`, caching for charting data can be disabled, either
 per chart, dataset or database, or by default if set in `DATA_CACHE_CONFIG`.
 
+The chart, dataset and database settings take a number of seconds:
+
+| Value | Effect on chart data |
+| --- | --- |
+| Empty | Fall back to the next level in this order: chart, dataset, database, `DATA_CACHE_CONFIG["CACHE_DEFAULT_TIMEOUT"]`, then the top-level `CACHE_DEFAULT_TIMEOUT`. |
+| Positive number | Cache results for that many seconds. |
+| `0` | Cache results with no expiry. |
+| `-1` | Skip the cache. Every request queries the database. |
+
 The datasource column-values and compatibility endpoints skip cache reads and writes when
 their effective timeout is `-1`. They use the datasource timeout (for SQL datasets, falling
 back to the database timeout), then the **top-level** `CACHE_DEFAULT_TIMEOUT` when that value
@@ -670,6 +679,30 @@ When `DISTRIBUTED_COORDINATION_CONFIG` is not configured, Superset uses database
 
 While database-backed operations work reliably, the Redis backend is recommended for production
 deployments where low latency and reduced database load are important.
+
+## Checking the Cache Setup
+
+`superset doctor` checks the cache settings on this page and prints one line per finding with a
+status (`ok`, `info`, `warn` or `fail`), a message and a suggested fix. The checks only read
+configuration: they open no connections, query no database and write nothing.
+
+```bash
+superset doctor
+```
+
+| Check | What it looks at |
+| --- | --- |
+| `cache-backends` | The backend of each cache config. `NullCache` is a warning for `DATA_CACHE_CONFIG` (chart results are never cached) and for `FILTER_STATE_CACHE_CONFIG`, `EXPLORE_FORM_DATA_CACHE_CONFIG`, `CHART_QUERY_CANCEL_CACHE_CONFIG` and `EXTENSIONS_EPHEMERAL_STORAGE`, which Superset needs for filter state, Explore form data, the Stop button and extension state. A per-process `SimpleCache` on those four is reported as info. |
+| `shared-keyspace` | A cache with an empty key prefix (`CACHE_KEY_PREFIX = ""`, or a SQL Lab `RESULTS_BACKEND` built without `key_prefix`) on the Redis database of the Celery broker or result backend. Superset itself never calls `clear()` on a cache, but if anything does (a shell, a script or an extension), it runs `FLUSHDB` and also drops queued Celery tasks or task results. Without a `CACHE_KEY_PREFIX`, flask-caching uses `flask_cache_`, which is fine. Caches that share the same non-empty prefix are also fine. Sentinel and Cluster caches, the distributed coordination backend and `redis+socket://` Celery URLs are not checked. |
+| `async-queries` | With `GLOBAL_ASYNC_QUERIES` enabled, a data cache that workers and web servers cannot share: `SimpleCache` is a warning, and `FileSystemCache` needs the same `CACHE_DIR` on every web server and worker. With `NullCache`, async is refused and chart requests run synchronously (info). |
+
+Options:
+
+- `--check` followed by a check name runs only that check; repeat it to run several.
+- `--strict` exits with 1 when a check warns, for use in CI or after a deploy.
+
+The command exits with 1 when a check fails, including a check that cannot run, and with 0
+otherwise. Credentials in URLs are replaced with `***` in all output.
 
 :::resources
 

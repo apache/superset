@@ -31,7 +31,14 @@ from tests.unit_tests.fixtures.common import dttm  # noqa: F401
 def test_epoch_to_dttm() -> None:
     from superset.db_engine_specs.ydb import YDBEngineSpec
 
-    assert YDBEngineSpec.epoch_to_dttm() == "DateTime::MakeDatetime({col})"
+    # DateTime::MakeDatetime does not accept a number; DateTime::FromSeconds
+    # takes the epoch seconds as Uint32
+    assert YDBEngineSpec.epoch_to_dttm().format(col="epoch_column") == (
+        "DateTime::FromSeconds(CAST((epoch_column) AS Uint32))"
+    )
+    assert YDBEngineSpec.epoch_ms_to_dttm().format(col="epoch_column") == (
+        "DateTime::FromSeconds(CAST(((epoch_column/1000)) AS Uint32))"
+    )
 
 
 @pytest.mark.parametrize(

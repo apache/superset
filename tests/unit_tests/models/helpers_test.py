@@ -195,7 +195,7 @@ def test_build_like_predicate_is_case_insensitive_and_escaped() -> None:
     # unaffected by the BigQuery-specific fix.
     assert "ESCAPE" in postgres_sql
 
-    # Regression test for SUPERSET-PYTHON-176K: BigQuery's GoogleSQL has no
+    # Regression test: BigQuery's GoogleSQL has no
     # ESCAPE keyword, so the compiled predicate must not emit one.
     from sqlalchemy_bigquery import BigQueryDialect
 
@@ -1493,6 +1493,11 @@ def test_get_sqla_query_rejects_a_bad_range_in_a_second_temporal_filter(
             "From date cannot be larger than to date",
             id="reversed range in the last temporal filter",
         ),
+        pytest.param(
+            [{"col": "ds", "val": "2024-02-01T00:00:00Z : 2024-01-01"}],
+            "From date cannot be larger than to date",
+            id="reversed range mixing an offset-aware and an offset-naive bound",
+        ),
     ],
 )
 def test_processing_time_offsets_rejects_a_bad_temporal_range(
@@ -1507,6 +1512,8 @@ def test_processing_time_offsets_rejects_a_bad_temporal_range(
     be caught for the answer to be a 400. A range the parser cannot read raises
     ``TimeRangeParseFailError``, which is a marshmallow ``ValidationError``; a
     range whose bounds are the wrong way round raises a bare ``ValueError``.
+    Bounds mixing an offset-aware and an offset-naive value are ordered by wall
+    clock, so the mixed case is reversed rather than incomparable.
     """
     import pandas as pd
 
@@ -4290,8 +4297,6 @@ def test_adhoc_column_type_probe_uses_where_false(database: Database) -> None:
 
 def test_adhoc_column_type_probe_propagates_db_error(database: Database) -> None:
     """
-    Regression test for SUPERSET-PYTHON-WE6.
-
     A real DB/connectivity failure during the type-probe (surfaced by
     get_columns_description as a SupersetGenericDBErrorException) must propagate
     unchanged. It must NOT be relabeled as ColumnNotFoundException, which would
@@ -6225,6 +6230,158 @@ def test_like_filter_on_uuid_column_casts_to_string(
     )
 
 
+@pytest.mark.parametrize(
+    "native_type",
+    ["TIME", "time", "TIME WITH TIME ZONE", "time(3)"],
+)
+@pytest.mark.parametrize(
+    "op",
+    ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"],
+)
+def test_like_filter_on_time_column_casts_to_string(
+    database: Database, native_type: str, op: str
+) -> None:
+    """
+    LIKE-family filters on TIME columns must cast the column to string.
+
+    TIME (time of day only) maps to ``GenericDataType.STRING`` rather than
+    temporal, so the generic-type guard alone skips the string cast, but
+    PostgreSQL rejects LIKE/ILIKE against a raw TIME column ("operator does
+    not exist: time ~~* unknown"). Like native UUID columns, it gets the cast.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="opens_at", type=native_type)],
+    )
+
+    result = table.get_sqla_query(
+        columns=["opens_at"],
+        metrics=[],
+        extras={},
+        filter=[{"col": "opens_at", "op": op, "val": "09:%"}],
+        granularity=None,
+        is_timeseries=False,
+        orderby=[],
+    )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    assert any(isinstance(node, Cast) for node in iterate(whereclause)), (
+        f"Expected a Cast node in the filter expression: {whereclause}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("native_type", "expects_cast"),
+    [("TIME", True), ("time(3)", True), ("TEXT", False)],
+)
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
+def test_like_filter_on_adhoc_column_follows_dataset_column_type(
+    database: Database, native_type: str, expects_cast: bool, op: str
+) -> None:
+    """
+    An adhoc (dict) filter column that refers to a dataset column has no native
+    type in the filter loop, so the LIKE cast decision falls back to the
+    SQLAlchemy type of the expression: a TIME column is cast, a string column
+    is not.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="opens_at", type=native_type)],
+    )
+
+    result = table.get_sqla_query(
+        columns=["opens_at"],
+        metrics=[],
+        extras={},
+        filter=[
+            {
+                "col": AdhocColumn(
+                    label="opens_at",
+                    sqlExpression="opens_at",
+                ),
+                "op": op,
+                "val": "09:%",
+            }
+        ],
+        granularity=None,
+        is_timeseries=False,
+        orderby=[],
+    )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    has_cast = any(isinstance(node, Cast) for node in iterate(whereclause))
+    assert has_cast is expects_cast, str(whereclause)
+
+
+@pytest.mark.parametrize(
+    ("probed_type", "expects_cast"),
+    [("TIME", True), ("TIME WITH TIME ZONE", True), ("VARCHAR", False)],
+)
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
+def test_like_filter_on_adhoc_expression_follows_probed_type(
+    database: Database, probed_type: str, expects_cast: bool, op: str
+) -> None:
+    """
+    An inline adhoc filter expression that isn't a dataset column (such as
+    ``CAST(ts AS TIME)``) only learns its type from the DB probe. A probed TIME
+    expression is cast to a string for LIKE/ILIKE, a probed string one is not.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="ts", type="TIMESTAMP", is_dttm=True)],
+    )
+
+    def fake_get_columns_description(
+        db: object, catalog: object, schema: object, sql: str
+    ) -> list[dict[str, object]]:
+        spec = table.db_engine_spec.get_column_spec(native_type=probed_type)
+        return [
+            {
+                "column_name": "opens_at",
+                "name": "opens_at",
+                "type": probed_type,
+                "type_generic": spec.generic_type if spec else None,
+                "is_dttm": False,
+            }
+        ]
+
+    with patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        side_effect=fake_get_columns_description,
+    ):
+        result = table.get_sqla_query(
+            columns=["ts"],
+            metrics=[],
+            extras={},
+            filter=[
+                {
+                    "col": AdhocColumn(
+                        label="opens_at",
+                        sqlExpression="CAST(ts AS TIME)",
+                    ),
+                    "op": op,
+                    "val": "09:%",
+                }
+            ],
+            granularity=None,
+            is_timeseries=False,
+            orderby=[],
+        )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    has_cast = any(isinstance(node, Cast) for node in iterate(whereclause))
+    assert has_cast is expects_cast, str(whereclause)
+
+
 def test_like_filter_on_string_column_does_not_cast(database: Database) -> None:
     """
     LIKE-family filters on plain string columns must not add a redundant cast.
@@ -7728,3 +7885,228 @@ def test_date_range_and_relative_comparisons_on_a_series_chart_in_either_order(
         for day, grp in zip(df["event_ts"], df["grp"], strict=True)
     ]
     assert df[RELATIVE_COMPARISON_COLUMN].tolist() == expected
+
+
+def test_get_from_clause_aliases_unnamed_projections_for_trino(
+    mocker: MockerFixture,
+    database: Database,
+) -> None:
+    """
+    A virtual dataset saved from Trino's ``SELECT count(*) ...`` has a column
+    named ``_col0``. The inner SQL must alias the expression with that name, or
+    the outer ``SELECT _col0 FROM (...) AS virtual_table`` can't resolve it.
+    Jinja is rendered first, so the alias lands in the rendered SQL.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+    from superset.jinja_context import get_template_processor
+    from superset.models.core import Database as DatabaseModel
+
+    mocker.patch.object(
+        DatabaseModel,
+        "db_engine_spec",
+        new_callable=mocker.PropertyMock,
+        return_value=TrinoEngineSpec,
+    )
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql="SELECT b, count(*) FROM t WHERE a > {{ 0 }} GROUP BY b",
+        columns=[TableColumn(column_name="b"), TableColumn(column_name="_col1")],
+    )
+
+    from_clause, cte = table.get_from_clause(
+        get_template_processor(database=database, table=table)
+    )
+
+    assert cte is None
+    inner_sql = " ".join(str(from_clause.element).split())
+    assert inner_sql == "SELECT b, count(*) AS _col1 FROM t WHERE a > 0 GROUP BY b"
+
+
+def test_get_from_clause_leaves_sql_verbatim_by_default(database: Database) -> None:
+    """
+    Engines that don't override ``alias_unnamed_projections`` get the virtual
+    dataset SQL unchanged.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    sql = "SELECT b, count(*) FROM t GROUP BY b"
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql=sql,
+        columns=[TableColumn(column_name="b")],
+    )
+
+    from_clause, _ = table.get_from_clause()
+
+    assert str(from_clause.element).strip() == sql
+
+
+def test_group_others_preserves_orderby_limit_and_offset(database: Database) -> None:
+    """
+    When ``group_others_when_limit_reached=True`` reconstructs the outer SELECT,
+    it must preserve ``ORDER BY``, ``LIMIT`` (``row_limit``), and ``OFFSET``
+    (``row_offset``) alongside re-applied filters.
+    """
+    table = _calc_table(database)
+
+    sqla_query = table.get_sqla_query(
+        groupby=["a", "is_ca_or_ny"],
+        metrics=["count"],
+        series_columns=["a"],
+        series_limit=5,
+        group_others_when_limit_reached=True,
+        filter=[{"col": "a", "op": ">", "val": 0}],
+        orderby=[("count", False)],
+        row_limit=50,
+        row_offset=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "CASE WHEN" in sql, sql
+    assert "ELSE 'Others'" in sql, sql
+    outer_tail = sql.rsplit("GROUP BY", 1)[1]
+    assert "ORDER BY count DESC" in outer_tail, sql
+    assert "LIMIT 50" in outer_tail, sql
+    assert "OFFSET 10" in outer_tail, sql
+
+
+def test_group_others_prequery_preserves_outer_orderby_limit_and_offset(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    On non-join engines, ``group_others_when_limit_reached=True`` must preserve
+    the outer ``ORDER BY`` (even when ``series_limit_metric`` sets a prequery
+    order), ``LIMIT``, and ``OFFSET``.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.models.helpers import QueryResult
+
+    table = _calc_table(database)
+    mocker.patch.object(table.db_engine_spec, "allows_joins", False)
+    mocker.patch.object(
+        table,
+        "query",
+        return_value=QueryResult(
+            df=pd.DataFrame({"a": [1, 2], "count": [10, 5]}),
+            query="SELECT a, COUNT(*) AS count FROM t GROUP BY a LIMIT 2",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        ),
+    )
+
+    sqla_query = table.get_sqla_query(
+        groupby=["a"],
+        metrics=["count"],
+        series_columns=["a"],
+        series_limit=2,
+        series_limit_metric="count",
+        group_others_when_limit_reached=True,
+        orderby=[("a", True)],
+        row_limit=25,
+        row_offset=5,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "CASE WHEN" in sql, sql
+    outer_tail = sql.rsplit("GROUP BY", 1)[1]
+    assert "ORDER BY a ASC" in outer_tail, sql
+    assert "LIMIT 25" in outer_tail, sql
+    assert "OFFSET 5" in outer_tail, sql
+
+
+@pytest.mark.parametrize(
+    ("allows_alias_in_orderby", "allows_hidden_cc_in_orderby"),
+    [
+        (True, False),
+        (False, False),
+        (True, True),
+    ],
+)
+def test_group_others_series_column_orderby_targets_case_expression(
+    database: Database,
+    mocker: MockerFixture,
+    allows_alias_in_orderby: bool,
+    allows_hidden_cc_in_orderby: bool,
+) -> None:
+    """
+    Ordering by a series dimension with ``group_others_when_limit_reached=True``
+    must reference the rewritten CASE expression / alias rather than the raw
+    source expression that is no longer in GROUP BY.
+    """
+    table = _calc_table(database)
+    mocker.patch.object(
+        table.db_engine_spec, "allows_alias_in_orderby", allows_alias_in_orderby
+    )
+    mocker.patch.object(
+        table.db_engine_spec,
+        "allows_hidden_cc_in_orderby",
+        allows_hidden_cc_in_orderby,
+    )
+
+    sqla_query = table.get_sqla_query(
+        groupby=["is_ca_or_ny"],
+        metrics=["count"],
+        series_columns=["is_ca_or_ny"],
+        series_limit=2,
+        group_others_when_limit_reached=True,
+        orderby=[("is_ca_or_ny", False)],
+        row_limit=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    order_by = sql.rsplit("GROUP BY", 1)[1].split("ORDER BY", 1)[1]
+    if allows_alias_in_orderby:
+        assert "is_ca_or_ny" in order_by, sql
+        assert CALC_EXPR not in order_by, sql
+    else:
+        assert "CASE WHEN" in order_by, sql
+    assert "LIMIT 10" in order_by, sql
+
+
+def test_group_others_respects_supports_offset_flag(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    When an engine disables SQL ``OFFSET`` (``supports_offset=False``),
+    re-applying ordering and limits keeps ``ORDER BY`` and ``LIMIT`` without
+    emitting ``OFFSET``.
+    """
+    table = _calc_table(database)
+    mocker.patch.object(table.db_engine_spec, "supports_offset", False)
+
+    sqla_query = table.get_sqla_query(
+        groupby=["a"],
+        metrics=["count"],
+        series_columns=["a"],
+        series_limit=5,
+        group_others_when_limit_reached=True,
+        orderby=[("count", False)],
+        row_limit=50,
+        row_offset=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    outer_tail = sql.rsplit("GROUP BY", 1)[1]
+    assert "ORDER BY count DESC" in outer_tail, sql
+    assert "LIMIT 50" in outer_tail, sql
+    # SQLite always renders OFFSET 0 after LIMIT; check the statement itself
+    assert sqla_query.sqla_query._offset_clause is None, sql
+    assert "OFFSET 10" not in outer_tail, sql

@@ -1,0 +1,205 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Chart updates keep a query context paired with its validated datasource."""
+
+from collections.abc import Iterator
+from unittest.mock import patch
+
+import pytest
+import sqlalchemy as sa
+from flask_appbuilder.security.sqla.models import User
+from sqlalchemy.engine import Connection
+
+from superset import db, security_manager
+from superset.commands.chart.exceptions import ChartUpdateFailedError
+from superset.commands.chart.update import UpdateChartCommand
+from superset.connectors.sqla.models import SqlaTable
+from superset.models.core import Database
+from superset.models.slice import Slice
+from superset.subjects.utils import get_user_subject
+from superset.utils import json
+from superset.utils.core import override_user
+
+
+def _context(datasource_id: int, *, force: bool = False) -> str:
+    """Build a context with an explicit datasource identity."""
+    return json.dumps(
+        {
+            "datasource": {"id": datasource_id, "type": "table"},
+            "queries": [],
+            "force": force,
+        }
+    )
+
+
+@pytest.fixture
+def chart_sources(app_context: object) -> Iterator[tuple[Slice, SqlaTable]]:
+    """Create an owned chart and two independent datasource identities."""
+    admin: User = security_manager.find_user("admin")
+    database: Database = Database(
+        database_name="chart_update_race", sqlalchemy_uri="sqlite://"
+    )
+    first: SqlaTable = SqlaTable(table_name="chart_update_first", database=database)
+    second: SqlaTable = SqlaTable(table_name="chart_update_second", database=database)
+    db.session.add_all([database, first, second])
+    db.session.flush()
+    chart: Slice = Slice(
+        slice_name="Datasource update chart",
+        viz_type="table",
+        datasource_id=first.id,
+        datasource_type="table",
+        query_context=_context(first.id),
+        params="{}",
+        editors=[get_user_subject(admin.id)],
+    )
+    db.session.add(chart)
+    db.session.commit()
+    try:
+        with override_user(admin):
+            yield chart, second
+    finally:
+        db.session.rollback()
+        db.session.delete(chart)
+        db.session.flush()
+        db.session.delete(first)
+        db.session.delete(second)
+        db.session.flush()
+        db.session.delete(database)
+        db.session.commit()
+
+
+@pytest.mark.parametrize(
+    "context_only", [True, False], ids=["background-context", "explore-save"]
+)
+def test_update_rejects_datasource_changed_after_validation(
+    chart_sources: tuple[Slice, SqlaTable], context_only: bool
+) -> None:
+    """A concurrent repoint wins without acquiring a lock during validation."""
+    if db.engine.dialect.name == "sqlite":
+        pytest.skip("SQLite serializes writers; use PostgreSQL/MySQL for interleaving")
+    chart: Slice
+    second: SqlaTable
+    chart, second = chart_sources
+    chart_id: int = chart.id
+    second_id: int = second.id
+    second_context: str = _context(second_id)
+    properties: dict[str, object] = {
+        "query_context": _context(chart.datasource_id, force=True)
+    }
+    assert properties["query_context"] != chart.query_context
+    if context_only:
+        properties["query_context_generation"] = True
+    else:
+        properties.update(
+            datasource_id=chart.datasource_id,
+            datasource_type="table",
+            params='{"saved": "first"}',
+        )
+    command: UpdateChartCommand = UpdateChartCommand(chart_id, properties)
+
+    def validate_then_repoint() -> None:
+        """Commit a second request after the first validates its loaded row."""
+        UpdateChartCommand.validate(command)
+        connection: Connection
+        with db.engine.begin() as connection:
+            connection.execute(
+                sa.update(Slice.__table__)
+                .where(Slice.id == chart_id)
+                .values(
+                    datasource_id=second_id,
+                    query_context=second_context,
+                    params='{"saved": "second"}',
+                )
+            )
+
+    with patch.object(command, "validate", side_effect=validate_then_repoint):
+        with pytest.raises(ChartUpdateFailedError, match="Chart changed; reload"):
+            command.run()
+
+    db.session.expire_all()
+    stored: Slice = db.session.get(Slice, chart_id)
+    assert stored.datasource_id == second_id
+    assert stored.datasource_type == "table"
+    assert stored.query_context == second_context
+    assert stored.params == '{"saved": "second"}'
+
+
+def test_repoint_without_query_context_clears_stored_context(
+    chart_sources: tuple[Slice, SqlaTable],
+) -> None:
+    """Changing datasource without a replacement context clears the old one."""
+    chart: Slice
+    second: SqlaTable
+    chart, second = chart_sources
+    chart_id: int = chart.id
+    second_id: int = second.id
+    UpdateChartCommand(
+        chart_id, {"datasource_id": second_id, "datasource_type": "table"}
+    ).run()
+    db.session.expire_all()
+    stored: Slice = db.session.get(Slice, chart_id)
+    assert stored.datasource_id == second_id
+    assert stored.datasource_type == "table"
+    assert stored.query_context is None
+
+
+@pytest.mark.parametrize(
+    ("explicit_context", "initially_null"),
+    [(False, True), (True, True), (True, False)],
+    ids=["omitted-context", "explicit-null", "identical-context"],
+)
+def test_repoint_persists_context_after_concurrent_save(
+    chart_sources: tuple[Slice, SqlaTable], explicit_context: bool, initially_null: bool
+) -> None:
+    """A context must be written even when it equals the initially loaded value."""
+    if db.engine.dialect.name == "sqlite":
+        pytest.skip("SQLite serializes writers; use PostgreSQL/MySQL for interleaving")
+    chart: Slice
+    second: SqlaTable
+    chart, second = chart_sources
+    replacement_context: str | None = None if initially_null else _context(second.id)
+    # A legacy row can already contain a context for the requested new source.
+    chart.query_context = replacement_context
+    db.session.commit()
+    chart_id: int = chart.id
+    first_context: str = _context(chart.datasource_id)
+    second_id: int = second.id
+    properties: dict[str, object] = {
+        "datasource_id": second_id,
+        "datasource_type": "table",
+    }
+    if explicit_context:
+        properties["query_context"] = replacement_context
+    command: UpdateChartCommand = UpdateChartCommand(chart_id, properties)
+
+    def validate_then_save_context() -> None:
+        """Save a valid context for the old source through another connection."""
+        UpdateChartCommand.validate(command)
+        connection: Connection
+        with db.engine.begin() as connection:
+            connection.execute(
+                sa.update(Slice.__table__)
+                .where(Slice.id == chart_id)
+                .values(query_context=first_context)
+            )
+
+    with patch.object(command, "validate", side_effect=validate_then_save_context):
+        command.run()
+    db.session.expire_all()
+    stored: Slice = db.session.get(Slice, chart_id)
+    assert stored.datasource_id == second_id
+    assert stored.query_context == replacement_context

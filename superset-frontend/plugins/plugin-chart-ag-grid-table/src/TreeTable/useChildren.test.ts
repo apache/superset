@@ -32,6 +32,7 @@ import * as fetchModule from './fetchTreeTableData';
 import { TreeTableQueryResult } from './fetchTreeTableData';
 import { GridApi } from 'ag-grid-community';
 import { useRowHeights } from './TreeTableContext';
+import { depthsWithoutChildren } from './childrenState';
 import { AreaState, TreeTableFormData, TreeLevel } from './types';
 
 const CHART_DATA_ENDPOINT = 'glob:*/api/v1/chart/data';
@@ -1680,6 +1681,120 @@ test.each([
     });
   },
 );
+
+const emptySessions = ['e1', 'e2'].map(session_id => ({
+  channel: 'C',
+  session_id,
+  duration: 1,
+  step_id: null,
+  step: null,
+  result: null,
+}));
+const dataWithC = [...deepData, { channel: 'C' }];
+const withC = (extra: Partial<UseChildrenParams> = {}) =>
+  deepParams({
+    pageKeys: ['A', 'B', 'C'],
+    data: dataWithC,
+    expanded: new Set(['A', 'B', 'C']),
+    ...extra,
+  });
+const openEmptySessions = new Set([key3('C', 'e1'), key3('C', 'e2')]);
+
+async function openChannelC(failLevel3 = false) {
+  TABLE.push(...emptySessions);
+  deepRoute();
+  const hook = renderHook((props: UseChildrenParams) => useChildren(props), {
+    initialProps: withC(),
+  });
+  act(() => hook.result.current.open(['A']));
+  await flush();
+  if (failLevel3) deepFail = 2;
+  act(() => {
+    hook.result.current.open(['C', 'e1']);
+    hook.result.current.open(['C', 'e2']);
+  });
+  hook.rerender(withC({ childToggled: openEmptySessions }));
+  await flush();
+  await flush();
+  return hook;
+}
+
+const emptyDepthsOf = (result: { current: ReturnType<typeof useChildren> }) =>
+  depthsWithoutChildren(result.current.entries, result.current.visible);
+
+test('three levels: after a refresh keeps only the open empty sessions, Sessions are not reported as having no Steps', async () => {
+  try {
+    const { result, rerender } = await openChannelC();
+    expect(result.current.entries.get(key3('C', 'e1'))?.status).toBe('empty');
+    expect(result.current.entries.get(key3('A', 'a1'))?.status).toBe('loaded');
+    expect(emptyDepthsOf(result).has(2)).toBe(false);
+    rerender(
+      withC({
+        childToggled: openEmptySessions,
+        data: [...dataWithC],
+      }),
+    );
+    await flush();
+    await flush();
+    await flush();
+    expect(statuses(result.current.entries)).toEqual({
+      A: 'loaded',
+      B: 'loaded',
+      C: 'loaded',
+      'C > e1': 'empty',
+      'C > e2': 'empty',
+    });
+    expect(emptyDepthsOf(result).has(2)).toBe(false);
+  } finally {
+    TABLE.splice(-emptySessions.length);
+  }
+});
+
+test('three levels: after a failed level-3 batch and Retry of two open empty sessions, Sessions are not reported as having no Steps', async () => {
+  try {
+    const { result } = await openChannelC(true);
+    expect(statuses(result.current.entries)).toEqual({
+      A: 'loaded',
+      B: 'loaded',
+      C: 'loaded',
+      'C > e1': 'error',
+      'C > e2': 'error',
+    });
+    act(() => {
+      result.current.retry(['C', 'e1']);
+      result.current.retry(['C', 'e2']);
+    });
+    await flush();
+    await flush();
+    expect(statuses(result.current.entries)).toEqual({
+      A: 'loaded',
+      B: 'loaded',
+      C: 'loaded',
+      'C > e1': 'empty',
+      'C > e2': 'empty',
+    });
+    expect(emptyDepthsOf(result).has(2)).toBe(false);
+  } finally {
+    TABLE.splice(-emptySessions.length);
+  }
+});
+
+test('three levels: with every visible session answered and none having Steps, Sessions are reported', async () => {
+  const original = TABLE.splice(0);
+  try {
+    const { result } = await openChannelC();
+    expect(statuses(result.current.entries)).toEqual({
+      A: 'empty',
+      B: 'empty',
+      C: 'loaded',
+      'C > e1': 'empty',
+      'C > e2': 'empty',
+    });
+    expect(emptyDepthsOf(result)).toEqual(new Set([2]));
+  } finally {
+    TABLE.splice(0, TABLE.length, ...original);
+  }
+});
 
 test('three levels: reset aborts every level, clears every entry and keeps each level sort', async () => {
   const { result, rerender } = await openDeep();

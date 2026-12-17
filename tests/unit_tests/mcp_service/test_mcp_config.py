@@ -108,6 +108,62 @@ def test_get_default_instructions_forbid_disclosing_other_user_access_or_roles()
     assert "direct them to their workspace admin" in instructions
 
 
+_VERSION_AUTHOR_LIMITS: str = (
+    "next to that version, when the user asks about that specific chart's or "
+    "dashboard's history (only editors can read it). Do NOT use version authors "
+    "to answer who owns, edits, or can access X, do NOT aggregate them across "
+    "charts or dashboards to list people, and do NOT call version tools just to "
+    "identify people."
+)
+
+
+def test_get_default_instructions_allow_version_authors_only_for_history() -> None:
+    """Version authors are a narrow exception that does not answer access."""
+    flat: str = " ".join(get_default_instructions().split())
+
+    assert (
+        "you may show the author name and time that "
+        "list_chart_versions/list_dashboard_versions return for each version, "
+        + _VERSION_AUTHOR_LIMITS
+    ) in flat
+    # The general rule and the dashboard-owners exception stay intact.
+    assert "Do NOT disclose dashboard access lists" in flat
+    assert (
+        "do NOT proactively call these tools just to look up current owners/roles."
+        in flat
+    )
+
+
+@pytest.mark.parametrize(
+    ("disabled", "remaining"),
+    [
+        ("list_chart_versions", "list_dashboard_versions"),
+        ("list_dashboard_versions", "list_chart_versions"),
+    ],
+)
+def test_version_author_exception_stays_whole_when_one_tool_disabled(
+    disabled: str, remaining: str
+) -> None:
+    """Disabling one version tool must not leave a half-sentence exception."""
+    flat: str = " ".join(get_default_instructions(disabled_tools={disabled}).split())
+
+    assert (
+        f"author name and time that {remaining} return for each version, "
+        + _VERSION_AUTHOR_LIMITS
+    ) in flat
+    assert disabled not in flat
+
+
+def test_version_author_exception_absent_when_both_tools_disabled() -> None:
+    """No version tools means no version-author exception at all."""
+    instructions: str = get_default_instructions(
+        disabled_tools={"list_chart_versions", "list_dashboard_versions"}
+    )
+
+    assert "Exception to the rule above" not in instructions
+    assert "Do NOT disclose dashboard access lists" in instructions
+
+
 def test_get_default_instructions_describe_non_destructive_update_chart() -> None:
     """update_chart guidance matches merge-on-update semantics."""
     flat = " ".join(get_default_instructions().split())
@@ -131,10 +187,16 @@ def test_get_default_instructions_read_form_data_before_write() -> None:
 
 
 def test_get_default_instructions_copy_recipe_routes_semantic_views() -> None:
-    """Copying a semantic-view chart targets view_id, not dataset_id."""
+    """Copies retain the source family instead of rebuilding a generate config."""
     flat = " ".join(get_default_instructions().split())
 
-    assert 'view_id=<datasource_id> when datasource_type is "semantic_view"' in flat
+    assert "use duplicate_chart" in flat
+    assert "Omit config for an exact copy" in flat
+    assert "Semantic overrides follow update_chart validation" in flat
+    assert "identifier + returned form_data_key + save_chart=true" in flat
+    assert "NO config or replace_metrics" in flat
+    assert "IDENTICAL preview config" not in flat
+    assert "a config rebuilt from its form_data" not in flat
 
 
 def _mock_flask_config(app_name: str) -> MagicMock:

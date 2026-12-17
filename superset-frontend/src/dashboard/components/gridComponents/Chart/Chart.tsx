@@ -789,6 +789,11 @@ const Chart = (props: ChartProps) => {
       // eslint-disable-next-line camelcase
       (q: JsonObject) => q.cached_dttm as string,
     ) || [];
+  const cacheTimeout: (number | null)[] =
+    queriesResponse?.map(
+      // eslint-disable-next-line camelcase
+      (q: JsonObject) => (q.cache_timeout as number | null | undefined) ?? null,
+    ) || [];
 
   // Build slice header shape matching SliceHeaderControlsProps
   // A panel can override the chart's name for this dashboard, and the override
@@ -823,6 +828,7 @@ const Chart = (props: ChartProps) => {
         isExpanded={isExpanded}
         isCached={isCached as boolean[]}
         cachedDttm={cachedDttm as string[]}
+        cacheTimeout={cacheTimeout}
         queriedDttm={queriedDttm as string | null | undefined}
         updatedDttm={chartUpdateEndTime ?? null}
         toggleExpandSlice={boundActionCreators.toggleExpandSlice}

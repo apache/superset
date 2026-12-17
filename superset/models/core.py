@@ -104,7 +104,7 @@ from superset.constants import (
 )
 from superset.databases.error_provenance import mark_database_engine_error
 from superset.databases.utils import make_url_safe
-from superset.db_engine_specs.base import MetricType, TimeGrain
+from superset.db_engine_specs.base import BaseEngineSpec, MetricType, TimeGrain
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetGenericDBErrorException
 from superset.extensions import (
@@ -116,7 +116,7 @@ from superset.extensions import (
 )
 from superset.models.helpers import AuditMixinNullable, ImportExportMixin, UUIDMixin
 from superset.result_set import SupersetResultSet
-from superset.sql.parse import SQLScript, Table
+from superset.sql.parse import process_jinja_sql, SQLScript, Table
 from superset.superset_typing import (
     DbapiDescription,
     OAuth2ClientConfig,
@@ -619,6 +619,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         "allow_cvas",
         "allow_dml",
         "allow_file_upload",
+        "force_ctas_schema",
         "extra",
         "impersonate_user",
         "configuration_method",
@@ -648,6 +649,12 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def function_names(self) -> list[str]:
         try:
             return self.db_engine_spec.get_function_names(self)
+        except DBAPIError as ex:
+            # an unreachable database is an expected, transient condition
+            logger.warning(
+                "Unable to fetch database function names: %s",
+                str(ex),
+            )
         except Exception as ex:  # pylint: disable=broad-except
             # function_names property is used in bulk APIs and should not hard crash
             # more info in: https://github.com/apache/superset/issues/9678
@@ -1586,7 +1593,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         return self.db_engine_spec.get_search_path(self, catalog, tables)
 
     def get_default_schema_for_query(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Return the default schema for a given query.
@@ -1600,10 +1611,35 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         can change the default schema on a per-query basis; in other DB engine specs the
         default schema is defined in the SQLAlchemy URI; and in others the default schema
         might be determined by the database itself (like `public` for Postgres).
+
+        Before resolving, the engine's ``raise_for_default_schema_change`` checks
+        the statements, so a query cannot rebind the schema the result describes.
+
+        Pass ``rendered=True`` when ``query.sql`` is already rendered: it is then
+        read as-is, never rendered again, so it describes the text that runs, and
+        ``template_params`` is not used.
         """  # noqa: E501
-        return self.db_engine_spec.get_default_schema_for_query(
-            self, query, template_params
-        )
+        engine_spec = self.db_engine_spec
+        if rendered:
+            template_params = None
+        if not self._allows_default_schema_change():
+            script = (
+                SQLScript(query.sql, engine=engine_spec.engine)
+                if rendered
+                else process_jinja_sql(query.sql, self, template_params).script
+            )
+            engine_spec.raise_for_default_schema_change(script)
+        return engine_spec.get_default_schema_for_query(self, query, template_params)
+
+    def _allows_default_schema_change(self) -> bool:
+        """
+        Whether the engine spec keeps the base ``raise_for_default_schema_change``,
+        which allows everything. Those engines skip the render and parse the
+        check would need.
+        """
+        return getattr(
+            self.db_engine_spec.raise_for_default_schema_change, "__func__", None
+        ) is getattr(BaseEngineSpec.raise_for_default_schema_change, "__func__", None)
 
     def resolve_query_default_schema(
         self,
@@ -1611,6 +1647,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         schema: str | None,
         catalog: str | None,
         template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Resolve the effective per-query default schema for a SQL string through
@@ -1626,10 +1664,13 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         so the schema-resolution behavior stays in sync across these
         security-sensitive paths.
 
-        :param sql: Original (pre-render) SQL the query will execute
+        :param sql: SQL the query will execute: its Jinja source, or the
+            rendered text when ``rendered`` is True
         :param schema: Explicit per-query schema, if any
         :param catalog: Resolved catalog
         :param template_params: Jinja template parameters, if any
+        :param rendered: Whether ``sql`` is already rendered, in which case it is
+            read as-is rather than rendered again
         :returns: The runtime-resolved default schema, or None
         """
         from superset.models.sql_lab import Query
@@ -1642,7 +1683,9 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             user_id=utils.get_user_id(),
         )
         set_committed_value(probe_query, "database", self)
-        return self.get_default_schema_for_query(probe_query, template_params)
+        return self.get_default_schema_for_query(
+            probe_query, template_params, rendered=rendered
+        )
 
     @staticmethod
     def post_process_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -2740,6 +2783,7 @@ class Log(Model):  # pylint: disable=too-few-public-methods
     """ORM object used to log Superset actions to the database"""
 
     __tablename__ = "logs"
+    __table_args__ = (sqla.Index("ix_logs_dttm_dashboard_id", "dttm", "dashboard_id"),)
 
     id = Column(Integer, primary_key=True)
     action = Column(String(512))
