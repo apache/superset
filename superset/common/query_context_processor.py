@@ -1347,21 +1347,47 @@ class QueryContextProcessor:
             result.df = result.df.iloc[query_object.row_offset :].reset_index(drop=True)
         return result
 
+    def _expected_grouping_markers(self) -> set[str]:
+        """
+        Return the exact GROUPING() marker column names requested by queries
+        that use ``grouping_sets``, so real user columns ending with
+        ``GROUPING_MARKER_SUFFIX`` are never mistaken for internal markers.
+        """
+        markers: set[str] = set()
+        queries = getattr(self._query_context, "queries", None)
+        if not isinstance(queries, Sequence):
+            return markers
+        for query in queries:
+            grouping_sets = getattr(query, "grouping_sets", None)
+            if not isinstance(grouping_sets, Sequence) or not grouping_sets:
+                continue
+            for level in grouping_sets:
+                if isinstance(level, Sequence) and not isinstance(level, str):
+                    for col in level:
+                        markers.add(grouping_marker_label(get_column_name(col)))
+            for col in getattr(query, "columns", None) or ():
+                markers.add(grouping_marker_label(get_column_name(col)))
+        return markers
+
     @staticmethod
     def _strip_grouping_set_subtotals(
         df: pd.DataFrame,
         coltypes: list[GenericDataType],
+        expected_markers: set[str] | None = None,
     ) -> tuple[pd.DataFrame, list[GenericDataType]]:
         """
         Keep only leaf rows and drop internal ``__superset_grouping`` marker
         columns for flat tabular (CSV/XLSX) exports. Post-processed exports
         keep rollup rows so pivot client processing can compute totals.
         """
-        markers = [
-            col
-            for col in df.columns
-            if isinstance(col, str) and col.endswith(GROUPING_MARKER_SUFFIX)
-        ]
+        if expected_markers is not None:
+            markers = [col for col in df.columns if col in expected_markers]
+        else:
+            markers = [
+                col
+                for col in df.columns
+                if isinstance(col, str) and col.endswith(GROUPING_MARKER_SUFFIX)
+            ]
         if not markers:
             return df, coltypes
 
@@ -1391,7 +1417,11 @@ class QueryContextProcessor:
 
         if self._query_context.result_format in ChartDataResultFormat.table_like():
             if self._query_context.result_type != ChartDataResultType.POST_PROCESSED:
-                df, coltypes = self._strip_grouping_set_subtotals(df, coltypes)
+                expected_markers = self._expected_grouping_markers()
+                if expected_markers:
+                    df, coltypes = self._strip_grouping_set_subtotals(
+                        df, coltypes, expected_markers=expected_markers
+                    )
             include_index = not isinstance(df.index, pd.RangeIndex)
             columns = list(df.columns)
             verbose_map = self._qc_datasource.data.get("verbose_map", {})

@@ -68,8 +68,12 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
         query_obj = self._query_context.queries[0]
         query_obj_dict = dict(query_obj.to_dict())
         # Streaming CSV exports emit unpivoted flat rows directly from SQL;
-        # strip grouping_sets so GROUPING() columns and subtotal rows are omitted.
-        query_obj_dict["grouping_sets"] = []
+        # strip grouping_sets so GROUPING() columns and subtotal rows are omitted,
+        # and clear row_limit because grouping_sets bypassed SQL row limiting and
+        # this command enforces an unlimited export contract (_get_row_limit -> None).
+        if query_obj_dict.get("grouping_sets"):
+            query_obj_dict["grouping_sets"] = []
+            query_obj_dict["row_limit"] = None
         sql_query = datasource.get_query_str(query_obj_dict)
         database = getattr(datasource, "database", None)
         catalog = getattr(datasource, "catalog", None)

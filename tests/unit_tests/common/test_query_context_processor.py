@@ -4517,6 +4517,7 @@ def test_get_data_strips_grouping_sets_only_for_flat_table_exports() -> None:
         qc.result_format = result_format
         qc.result_type = result_type
         qc.form_data = {"viz_type": "pivot_table_v2"}
+        qc.queries = [MagicMock(grouping_sets=[["Root"], []], columns=["Root"])]
         processor = QueryContextProcessor(qc)
         processor._qc_datasource = MagicMock(data={"verbose_map": {}})
 
@@ -4564,3 +4565,139 @@ def test_get_data_strips_grouping_sets_only_for_flat_table_exports() -> None:
             assert isinstance(result, list)
             assert len(result) == 2
             assert "Root__superset_grouping" in result[0]
+
+
+def test_get_data_preserves_user_column_ending_with_grouping_suffix() -> None:
+    """Real columns ending in __superset_grouping are kept when not requested markers."""
+    from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+    from superset.utils.core import GenericDataType
+
+    df = pd.DataFrame(
+        {
+            "metric": ["a", "b", "c"],
+            "flag__superset_grouping": [0, 1, None],
+        }
+    )
+    coltypes = [GenericDataType.STRING, GenericDataType.NUMERIC]
+
+    qc = MagicMock()
+    qc.result_format = ChartDataResultFormat.CSV
+    qc.result_type = ChartDataResultType.RESULTS
+    qc.form_data = {"viz_type": "table"}
+    qc.queries = [
+        MagicMock(
+            grouping_sets=[],
+            columns=["metric", "flag__superset_grouping"],
+        )
+    ]
+    processor = QueryContextProcessor(qc)
+    processor._qc_datasource = MagicMock(data={"verbose_map": {}})
+
+    with (
+        patch(
+            "superset.common.query_context_processor.csv.df_to_escaped_csv",
+            side_effect=lambda frame, **_: frame.to_csv(index=False),
+        ) as csv_spy,
+        patch(
+            "superset.common.query_context_processor.current_app",
+            MagicMock(config={"CSV_EXPORT": {}, "EXCEL_EXPORT": {}}),
+        ),
+    ):
+        result = processor.get_data(df.copy(), coltypes)
+
+    rendered = result.decode("utf-8") if isinstance(result, bytes) else result
+    assert "flag__superset_grouping" in rendered
+    passed_df = csv_spy.call_args.args[0]
+    assert list(passed_df.columns) == ["metric", "flag__superset_grouping"]
+    assert len(passed_df) == 3
+
+    # Even with active grouping_sets, only requested marker columns are stripped.
+    mixed_df = pd.DataFrame(
+        {
+            "Root": ["East", "West", None],
+            "Root__superset_grouping": [0, 0, 1],
+            "flag__superset_grouping": [0, 1, 0],
+        }
+    )
+    mixed_coltypes = [
+        GenericDataType.STRING,
+        GenericDataType.NUMERIC,
+        GenericDataType.NUMERIC,
+    ]
+    qc.queries = [MagicMock(grouping_sets=[["Root"], []], columns=["Root"])]
+    with (
+        patch(
+            "superset.common.query_context_processor.csv.df_to_escaped_csv",
+            side_effect=lambda frame, **_: frame.to_csv(index=False),
+        ) as mixed_csv_spy,
+        patch(
+            "superset.common.query_context_processor.current_app",
+            MagicMock(config={"CSV_EXPORT": {}, "EXCEL_EXPORT": {}}),
+        ),
+    ):
+        mixed_result = processor.get_data(mixed_df.copy(), mixed_coltypes)
+
+    mixed_rendered = (
+        mixed_result.decode("utf-8") if isinstance(mixed_result, bytes) else mixed_result
+    )
+    assert "Root__superset_grouping" not in mixed_rendered
+    assert "flag__superset_grouping" in mixed_rendered
+    mixed_passed_df = mixed_csv_spy.call_args.args[0]
+    assert list(mixed_passed_df.columns) == ["Root", "flag__superset_grouping"]
+    assert len(mixed_passed_df) == 2
+
+
+def test_streaming_export_clears_row_limit_when_stripping_grouping_sets() -> None:
+    """Stripping grouping_sets in streaming CSV export also clears row_limit."""
+    from unittest.mock import patch
+    import sys
+
+    # Stub BaseStreamingCSVExportCommand if sparse checkout omits its module.
+    created_stub = "superset.commands.streaming_export.base" not in sys.modules
+    if created_stub:
+        import types
+
+        mod = types.ModuleType("superset.commands.streaming_export.base")
+
+        class _Base:
+            def __init__(self, chunk_size: int = 1000):
+                self.chunk_size = chunk_size
+
+        mod.BaseStreamingCSVExportCommand = _Base
+        sys.modules["superset.commands.streaming_export.base"] = mod
+
+    try:
+        from superset.commands.chart.data.streaming_export_command import (
+            StreamingCSVExportCommand,
+        )
+
+        captured: list[dict[str, Any]] = []
+        datasource = MagicMock(database=None, catalog=None, schema=None)
+        datasource.get_query_str.side_effect = lambda d: (captured.append(d) or "SELECT 1")
+
+        # Pivot export with grouping_sets strips both grouping_sets and row_limit.
+        pivot_q = MagicMock()
+        pivot_q.to_dict.return_value = {
+            "columns": ["Root"],
+            "grouping_sets": [["Root"], []],
+            "row_limit": 10000,
+        }
+        pivot_qc = MagicMock(datasource=datasource, queries=[pivot_q])
+        StreamingCSVExportCommand(pivot_qc)._get_sql_and_database()  # noqa: SLF001
+        assert captured[0]["grouping_sets"] == []
+        assert captured[0]["row_limit"] is None
+
+        # Non-pivot export leaves row_limit untouched.
+        flat_q = MagicMock()
+        flat_q.to_dict.return_value = {
+            "columns": ["Root"],
+            "grouping_sets": [],
+            "row_limit": 500,
+        }
+        flat_qc = MagicMock(datasource=datasource, queries=[flat_q])
+        StreamingCSVExportCommand(flat_qc)._get_sql_and_database()  # noqa: SLF001
+        assert captured[1]["grouping_sets"] == []
+        assert captured[1]["row_limit"] == 500
+    finally:
+        if created_stub:
+            sys.modules.pop("superset.commands.streaming_export.base", None)
