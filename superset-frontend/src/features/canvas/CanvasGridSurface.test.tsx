@@ -237,6 +237,11 @@ beforeAll(() => {
   HTMLElement.prototype.releasePointerCapture = jest.fn();
 });
 
+const rowOf = (container: HTMLElement, nodeId: string) =>
+  getComputedStyle(
+    container.querySelector(`[data-node-id="${nodeId}"]`) as HTMLElement,
+  ).gridRow;
+
 test('dragging a widget persists the cells it was dropped on', () => {
   const onPlace = renderSurface();
 
@@ -1025,11 +1030,6 @@ test('each widget wrapper is marked so the innermost one can be detected', () =>
 
   expect(container.querySelectorAll('.canvas-interactive')).toHaveLength(2);
 });
-
-const rowOf = (container: HTMLElement, nodeId: string) =>
-  getComputedStyle(
-    container.querySelector(`[data-node-id="${nodeId}"]`) as HTMLElement,
-  ).gridRow;
 
 test('a drop onto one widget exchanges places with it, before the drop', () => {
   // Live reflow: the same rules the write will apply run on every move, so
