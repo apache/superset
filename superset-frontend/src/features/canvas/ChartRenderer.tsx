@@ -101,7 +101,9 @@ export function chartFilters(
  * cache timeout), the canvas's colors, and the canvas's filters as
  * `extra_form_data`, the way a dashboard hands native filters to its charts.
  * A global `timeRange` becomes the chart's `time_range`, on its own time
- * column, as a dashboard's time range filter does.
+ * column, as a dashboard's time range filter does, unless a time range
+ * filter on the chart's dataset already applies: the server rewrites every
+ * TEMPORAL_RANGE filter to `time_range`, so the global one would override it.
  */
 export function chartFormData(
   chart: SavedChart,
@@ -136,7 +138,9 @@ export function chartFormData(
     extra_form_data: {
       ...extra,
       ...(filters.length ? { filters } : {}),
-      ...(timeRange ? { time_range: timeRange } : {}),
+      ...(timeRange && !filters.some(({ op }) => op === 'TEMPORAL_RANGE')
+        ? { time_range: timeRange }
+        : {}),
     },
   } as QueryFormData;
 }
