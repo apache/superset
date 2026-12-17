@@ -38,6 +38,7 @@ from flask import current_app
 from paramiko.common import AUTH_FAILED, AUTH_SUCCESSFUL, OPEN_SUCCEEDED
 from paramiko.sftp import (
     SFTP_FAILURE,
+    SFTP_NO_SUCH_FILE,
     SFTP_OK,
     SFTP_OP_UNSUPPORTED,
     SFTP_PERMISSION_DENIED,
@@ -109,6 +110,8 @@ class _Files(paramiko.SFTPServerInterface):
     def stat(self, path: str) -> paramiko.SFTPAttributes | int:
         try:
             return paramiko.SFTPAttributes.from_stat(os.stat(self._path(path)))
+        except FileNotFoundError:
+            return self.server.missing_status
         except OSError as ex:
             return paramiko.SFTPServer.convert_errno(ex.errno or 0)
 
@@ -132,6 +135,9 @@ class _Files(paramiko.SFTPServerInterface):
         return self._run(self._path(path).unlink)
 
     def rename(self, oldpath: str, newpath: str) -> int:
+        self.server.renames += 1
+        if self.server.renames in self.server.failing_renames:
+            return SFTP_FAILURE
         if self.server.rename_status is not None:
             return self.server.rename_status
         if self._path(newpath).exists():
@@ -177,6 +183,9 @@ class SftpTestServer:
         self.root = root
         self.posix_rename = True
         self.rename_status: int | None = None
+        self.failing_renames: set[int] = set()
+        self.renames = 0
+        self.missing_status = SFTP_NO_SUCH_FILE
         self.remove_denied = False
         self.max_files = 100
         self.pauses: dict[str, float] = {}
@@ -422,6 +431,15 @@ def test_send_keeps_the_previous_file_when_renames_fail(
     assert server.files() == {f"incoming/{FILE_NAME}": b"first"}
 
 
+def test_send_puts_the_previous_file_back(server: SftpTestServer) -> None:
+    server.posix_rename = False
+    _notification(csv=b"first").send()
+    server.failing_renames = {server.renames + 3}
+    with pytest.raises(NotificationParamException, match="refused the upload"):
+        _notification(csv=b"second").send()
+    assert server.files() == {f"incoming/{FILE_NAME}": b"first"}
+
+
 def test_send_without_permission_to_delete(server: SftpTestServer) -> None:
     server.posix_rename = False
     server.remove_denied = True
@@ -465,7 +483,9 @@ def test_send_writes_to_a_temporary_name(server: SftpTestServer) -> None:
     assert server.opened[0].endswith(".part")
 
 
-def test_send_creates_folders(server: SftpTestServer) -> None:
+@pytest.mark.parametrize("status", [SFTP_NO_SUCH_FILE, SFTP_FAILURE])
+def test_send_creates_folders(server: SftpTestServer, status: int) -> None:
+    server.missing_status = status
     config = '{"target": "finance", "path": "/daily/المبيعات/"}'
     _notification(config=config).send()
     _notification(config=config).send()
@@ -585,6 +605,13 @@ def test_send_without_base_path(
     _configure(monkeypatch, server, base_path="/missing")
     with pytest.raises(NotificationParamException, match="refused the upload"):
         _notification().send()
+
+
+def test_send_stops_at_a_folder_without_access(server: SftpTestServer) -> None:
+    server.missing_status = SFTP_PERMISSION_DENIED
+    with pytest.raises(NotificationParamException, match="refused the upload"):
+        _notification(config='{"target": "finance", "path": "new"}').send()
+    assert not (server.root / "incoming" / "new").exists()
 
 
 def test_send_retries_connection_errors(server: SftpTestServer) -> None:

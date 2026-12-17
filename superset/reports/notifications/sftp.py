@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import errno
 import logging
 import posixpath
 import re
@@ -95,7 +96,9 @@ def _ensure_folder(sftp: SFTPClient, base_path: str, folder: str) -> str:
         path = posixpath.join(path, part)
         try:
             sftp.stat(path)
-        except FileNotFoundError:
+        except OSError as ex:
+            if isinstance(ex, TimeoutError) or ex.errno not in (None, errno.ENOENT):
+                raise
             with suppress(OSError):
                 sftp.mkdir(path)
             sftp.stat(path)
@@ -112,7 +115,12 @@ def _replace(sftp: SFTPClient, source: str, target: str) -> None:
                 raise
     previous = f"{source}.old"
     sftp.rename(target, previous)
-    sftp.rename(source, target)
+    try:
+        sftp.rename(source, target)
+    except BaseException:
+        with suppress(OSError, *CONNECTION_ERRORS):
+            sftp.rename(previous, target)
+        raise
     with suppress(OSError, *CONNECTION_ERRORS):
         sftp.remove(previous)
 
