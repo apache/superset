@@ -21,6 +21,7 @@ import {
   createChartFromSnapshot,
   createDashboardFromSnapshot,
   fetchActivity,
+  fetchDashboardHydrationData,
   fetchDashboardRestoreRemovalCount,
 } from './api';
 import type {
@@ -333,4 +334,21 @@ test('bounds a stalled restore-impact request so confirmation can recover', asyn
   } finally {
     jest.useRealTimers();
   }
+});
+
+test('live hydration after preview or restore keeps unchecked policy integers and numeric chart IDs', async () => {
+  const digits = `1${'0'.repeat(400)}`;
+  const legacy = `[9007199254740993,${digits},false]`;
+  fetchMock.get('glob:*/api/v1/dashboard/42?q=*', {
+    result: {
+      id: 42,
+      json_metadata: `{"auto_refresh_policy":{"legacy":${legacy}},"timed_refresh_immune_slices":[123]}`,
+    },
+  });
+  fetchMock.get('glob:*/api/v1/dashboard/42/charts', { result: [] });
+  const { dashboard } = await fetchDashboardHydrationData(42);
+  expect(JSON.stringify(dashboard.metadata.auto_refresh_policy)).toBe(
+    `{"legacy":${legacy}}`,
+  );
+  expect(dashboard.metadata.timed_refresh_immune_slices).toEqual([123]);
 });

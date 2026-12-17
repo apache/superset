@@ -23,7 +23,10 @@ import {
   SupersetClient,
 } from '@superset-ui/core';
 import rison from 'rison';
-import { parsePreservingNumbers } from 'src/dashboard/util/dashboardMetadata';
+import {
+  parseDashboardMetadata,
+  parsePreservingNumbers,
+} from 'src/dashboard/util/dashboardMetadata';
 import { t } from '@apache-superset/core/translation';
 import { DASHBOARD_GET_COLUMNS } from 'src/hooks/apiResources/dashboards';
 import { CHART_TYPE, MARKDOWN_TYPE } from 'src/dashboard/util/componentTypes';
@@ -413,7 +416,7 @@ export async function fetchDashboardHydrationData(
     dashboard: {
       ...dashboard,
       metadata: dashboard.json_metadata
-        ? JSON.parse(dashboard.json_metadata as string)
+        ? parseDashboardMetadata(dashboard.json_metadata as string)
         : {},
       position_data: dashboard.position_json
         ? JSON.parse(dashboard.position_json as string)
