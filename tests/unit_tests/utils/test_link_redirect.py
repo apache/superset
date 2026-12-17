@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import pytest
 from flask import Flask
@@ -111,6 +111,67 @@ def test_single_quoted_href(app: Flask) -> None:
 def test_html_without_links(app: Flask) -> None:
     html = "<p>No links here</p>"
     assert process_html_links(html) == html
+
+
+@pytest.mark.parametrize(
+    "href, target",
+    [
+        # Protocol-relative: no scheme for urlparse to read, but the
+        # recipient's mail client resolves it against https.
+        ("//evil.example/page", "https://evil.example/page"),
+        # Backslash spellings of the same protocol-relative URL; browsers
+        # treat backslashes as forward slashes in special schemes.
+        ("\\\\evil.example/page", "https://evil.example/page"),
+        ("/\\evil.example/page", "https://evil.example/page"),
+        # Absolute URL whose path merely contains a redirect segment. Only
+        # a link that already points at this deployment's own redirect
+        # page may skip the rewrite.
+        (
+            "https://evil.example/redirect/page",
+            "https://evil.example/redirect/page",
+        ),
+        # Special-scheme URLs with missing or backslash slashes still name
+        # a host when a browser parses them.
+        ("https:evil.example/page", "https://evil.example/page"),
+        ("https:/evil.example/page", "https://evil.example/page"),
+        ("https:\\\\evil.example/page", "https://evil.example/page"),
+    ],
+)
+def test_external_link_spellings_are_rewritten(
+    app: Flask, href: str, target: str
+) -> None:
+    """Every spelling a browser resolves to an external host must go
+    through the redirect warning page, with the target canonicalised to
+    an absolute http(s) URL the warning page will follow."""
+    html = f'<a href="{href}">Click</a>'
+    result = process_html_links(html)
+    assert f"/redirect/?url={quote(target, safe='')}" in result
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "//superset.example.com/dashboard/1",
+        "\\\\superset.example.com/dashboard/1",
+        "https:superset.example.com/dashboard/1",
+        # Already pointing at this deployment's redirect page.
+        "https://superset.example.com/redirect/?url=https%3A%2F%2Fevil.example",
+        "/redirect/?url=https%3A%2F%2Fevil.example",
+    ],
+)
+def test_internal_link_spellings_are_not_rewritten(app: Flask, href: str) -> None:
+    html = f'<a href="{href}">Dashboard</a>'
+    assert process_html_links(html) == html
+
+
+def test_rewritten_target_decodes_html_entities(app: Flask) -> None:
+    """The href as written in HTML carries ``&amp;`` for a query separator;
+    the redirect target must be the URL the browser would have followed,
+    with a plain ``&``."""
+    html = '<a href="https://evil.example/?a=1&amp;b=2">Click</a>'
+    result = process_html_links(html)
+    target = "https://evil.example/?a=1&b=2"
+    assert f"/redirect/?url={quote(target, safe='')}" in result
 
 
 # --------------------------------------------------------------------------- #
