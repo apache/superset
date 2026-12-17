@@ -384,12 +384,22 @@ test('shows per-table dataset status and disables bulk creation when all selecte
   fetchMock.removeRoutes({ names: ['datasets'] });
   fetchMock.get(
     'glob:*/api/v1/dataset/?q*',
-    {
-      count: 2,
-      result: [
-        { id: 10, schema: 'public', table_name: 'orders' },
-        { id: 11, schema: 'sales', table_name: 'orders' },
-      ],
+    call => {
+      const query = new URL(call.url, 'http://localhost').searchParams.get('q');
+      const { filters } = rison.decode(query ?? '()') as {
+        filters: { col: string; value: unknown }[];
+      };
+      // The API rejects a null filter value, like FAB's list schema does
+      if (filters.some(({ value }) => value === null)) {
+        return { status: 400 };
+      }
+      return {
+        count: 2,
+        result: [
+          { id: 10, schema: 'public', table_name: 'orders' },
+          { id: 11, schema: 'sales', table_name: 'orders' },
+        ],
+      };
     },
     { name: 'datasets' },
   );
@@ -420,4 +430,14 @@ test('shows per-table dataset status and disables bulk creation when all selecte
   expect(
     screen.getByRole('button', { name: 'Create datasets' }),
   ).toBeDisabled();
+  const datasetQuery = new URL(
+    String(fetchMock.callHistory.lastCall('datasets')?.url),
+    'http://localhost',
+  ).searchParams.get('q');
+  expect(rison.decode(datasetQuery ?? '()')).toMatchObject({
+    filters: [
+      { col: 'database', opr: 'rel_o_m', value: 1 },
+      { col: 'sql', opr: 'dataset_is_null_or_empty', value: true },
+    ],
+  });
 });

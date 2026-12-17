@@ -88,7 +88,7 @@ const useDatasetsList = (
       ...(supportsSchemas && !fetchAllSchemas
         ? [{ col: 'schema', opr: 'eq', value: encodedSchema }]
         : []),
-      ...(catalog !== undefined
+      ...(catalog != null
         ? [{ col: 'catalog', opr: 'eq', value: catalog }]
         : []),
       { col: 'sql', opr: 'dataset_is_null_or_empty', value: true },
