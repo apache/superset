@@ -1476,6 +1476,13 @@ export function setDatasetsStatus(
 // Color persistence
 // ---------------------------------------------------------------------------
 
+// A page can unload while a color write is pending. Scope requests and
+// refusal notifications to the store that owns the dashboard.
+const colorWrites = new WeakMap<
+  AppDispatch,
+  { id: number; pending: boolean; warned: boolean }
+>();
+
 const LOCKED_SAVE_CODES = new Set([
   'auto_refresh_prohibited',
   'below_minimum',
@@ -1514,25 +1521,54 @@ export const persistDashboardLabelsColor =
       dashboardState: { labelsColorMapMustSync, sharedLabelsColorsMustSync },
     } = getState();
 
-    if (labelsColorMapMustSync || sharedLabelsColorsMustSync) {
-      dispatch(setDashboardLabelsColorMapSynced());
-      dispatch(setDashboardSharedLabelsColorsSynced());
-      // the backend refuses color updates from users who cannot edit
-      if (canEdit) {
-        try {
-          await storeDashboardColorConfig(id, metadata);
-        } catch (error) {
-          const refusal = await getSaveRefusal(error);
-          if (!refusal?.code || !LOCKED_SAVE_CODES.has(refusal.code)) {
-            throw error;
-          }
-          logging.warn(
-            'Skipped saving dashboard label colors:',
-            refusal.reason,
+    if (!labelsColorMapMustSync && !sharedLabelsColorsMustSync) return;
+    if (canEdit) {
+      let write = colorWrites.get(dispatch);
+      if (write?.id !== id) {
+        write = { id, pending: false, warned: false };
+        colorWrites.set(dispatch, write);
+      }
+      if (write.pending) return;
+      write.pending = true;
+      try {
+        await storeDashboardColorConfig(id, metadata);
+        write.warned = false;
+      } catch (error) {
+        const refusal = await getSaveRefusal(error);
+        if (!refusal?.code || !LOCKED_SAVE_CODES.has(refusal.code)) throw error;
+        if (!write.warned && getState().dashboardInfo.id === id) {
+          write.warned = true;
+          dispatch(
+            addWarningToast(
+              t(
+                'Dashboard label colors could not be saved. %s',
+                refusal.reason,
+              ),
+              {
+                action: {
+                  label: t('Retry'),
+                  onClick: () => {
+                    if (getState().dashboardInfo.id === id) {
+                      dispatch(persistDashboardLabelsColor()).catch(error =>
+                        logging.error(error),
+                      );
+                    }
+                  },
+                },
+              },
+            ),
           );
         }
+        return;
+      } finally {
+        write.pending = false;
       }
+      // A late response cannot acknowledge newer colors or another dashboard.
+      const current = getState().dashboardInfo;
+      if (current.id !== id || current.metadata !== metadata) return;
     }
+    dispatch(setDashboardLabelsColorMapSynced());
+    dispatch(setDashboardSharedLabelsColorsSynced());
   };
 
 /**

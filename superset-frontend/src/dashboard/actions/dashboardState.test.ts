@@ -54,6 +54,8 @@ import {
   SET_UNSAVED_CHANGES,
   SAVE_DASHBOARD_FINISHED,
   SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  SET_DASHBOARD_LABELS_COLORMAP_SYNCED,
+  SET_DASHBOARD_SHARED_LABELS_COLORS_SYNCED,
   ensureSyncedLabelsColorMap,
   persistDashboardLabelsColor,
 } from 'src/dashboard/actions/dashboardState';
@@ -1828,32 +1830,42 @@ test.each([
     "The interval must be at least the administrator's minimum of 5 minutes.",
   ],
 ])(
-  'colors sync skips and logs a save refused with %s, without a toast',
+  'colors sync warns once for %s and stays pending until a successful retry',
   async (code, message) => {
-    const warn = jest.spyOn(logging, 'warn').mockImplementation(() => {});
     const { getState, dispatch } = setup(colorsSyncState);
     putStub.mockRestore();
     putStub = jest
       .spyOn(SupersetClient, 'put')
-      .mockRejectedValue(colorsRefusal(code, message));
-
-    await expect(
-      persistDashboardLabelsColor()(dispatch, getState),
-    ).resolves.toBeUndefined();
-
-    expect(putStub).toHaveBeenCalledWith(
+      .mockRejectedValueOnce(colorsRefusal(code, message))
+      .mockRejectedValueOnce(colorsRefusal(code, message))
+      .mockResolvedValue({} as JsonResponse);
+    const sync = () => persistDashboardLabelsColor()(dispatch, getState);
+    await Promise.all([sync(), sync()]);
+    expect(putStub).toHaveBeenCalledTimes(1);
+    await sync();
+    expect(putStub).toHaveBeenCalledTimes(2);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
-        endpoint: '/api/v1/dashboard/7/colors?mark_updated=false',
+        type: ADD_TOAST,
+        payload: expect.objectContaining({
+          text: expect.stringContaining(message),
+        }),
       }),
     );
-    expect(warn).toHaveBeenCalledWith(
-      'Skipped saving dashboard label colors:',
-      message,
+    const retry = dispatch.mock.calls[0][0].payload.action;
+    expect(retry.label).toBe('Retry');
+    dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+    retry.onClick();
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith({
+        type: SET_DASHBOARD_LABELS_COLORMAP_SYNCED,
+      }),
     );
-    expect(dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: ADD_TOAST }),
-    );
-    warn.mockRestore();
+    expect(putStub).toHaveBeenCalledTimes(3);
+    expect(dispatch).toHaveBeenCalledWith({
+      type: SET_DASHBOARD_SHARED_LABELS_COLORS_SYNCED,
+    });
   },
 );
 

@@ -30,9 +30,12 @@ import {
 } from 'react';
 import { useDispatch, useSelector, shallowEqual } from 'react-redux';
 import type { AppDispatch } from 'src/views/store';
+import { logging } from '@apache-superset/core/utils';
 import { createSelector } from '@reduxjs/toolkit';
 import { isEqual } from 'lodash-es';
 import {
+  FeatureFlag,
+  isFeatureEnabled,
   ChartCustomizationConfiguration,
   ChartCustomizationType,
   LabelsColorMapSource,
@@ -226,6 +229,30 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     renderedChartIds.length > 0 &&
     chartIds.length === renderedChartIds.length &&
     prevRenderedChartIds.current.length < renderedChartIds.length;
+
+  // Surface policy refusals while the editor can still act. A refusal
+  // leaves the pending flag set, so it cannot schedule its own retry.
+  const pendingPolicyColors = useSelector((state: RootState) =>
+    Boolean(
+      state.dashboardInfo.dash_edit_perm &&
+      state.dashboardInfo.metadata?.auto_refresh_policy != null &&
+      (state.dashboardState.labelsColorMapMustSync ||
+        state.dashboardState.sharedLabelsColorsMustSync),
+    ),
+  );
+  useEffect(() => {
+    if (
+      !pendingPolicyColors ||
+      !isFeatureEnabled(FeatureFlag.AutoRefreshPolicy)
+    )
+      return undefined;
+    const timer = setTimeout(() => {
+      dispatch(persistDashboardLabelsColor()).catch(error =>
+        logging.error(error),
+      );
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [dashboardInfo.id, dispatch, pendingPolicyColors]);
 
   const onBeforeUnload = useCallback(() => {
     dispatch(persistDashboardLabelsColor());

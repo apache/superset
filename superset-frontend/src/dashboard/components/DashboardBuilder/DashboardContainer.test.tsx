@@ -36,7 +36,10 @@ import {
 } from '@superset-ui/core';
 import DashboardGrid from 'src/dashboard/containers/DashboardGrid';
 import { ChartCustomizationPlugins } from 'src/constants';
-import { applyDashboardLabelsColorOnLoad } from 'src/dashboard/actions/dashboardState';
+import {
+  applyDashboardLabelsColorOnLoad,
+  persistDashboardLabelsColor,
+} from 'src/dashboard/actions/dashboardState';
 import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
 import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
 import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
@@ -65,7 +68,7 @@ jest.mock('src/dashboard/actions/dashboardState', () => ({
   ...jest.requireActual('src/dashboard/actions/dashboardState'),
   applyDashboardLabelsColorOnLoad: jest.fn(() => () => undefined),
   updateDashboardLabelsColor: jest.fn(() => () => undefined),
-  persistDashboardLabelsColor: jest.fn(() => () => undefined),
+  persistDashboardLabelsColor: jest.fn(() => async () => undefined),
   ensureSyncedSharedLabelsColors: jest.fn(() => () => undefined),
   ensureSyncedLabelsColorMap: jest.fn(() => () => undefined),
 }));
@@ -1567,3 +1570,44 @@ test('hasActiveFiltersSelector is true when filters are applied without a value'
     } as any),
   ).toBe(false);
 });
+
+test.each([
+  { enabled: true, editor: true, expected: 1 },
+  { enabled: true, editor: false, expected: 0 },
+  { enabled: false, editor: true, expected: 0 },
+])(
+  'pending policy colors schedule $expected writes for editor=$editor with flag=$enabled',
+  ({ enabled, editor, expected }) => {
+    const flags = window.featureFlags;
+    window.featureFlags = { ...flags, AUTO_REFRESH_POLICY: enabled };
+    jest.useFakeTimers();
+    jest.mocked(persistDashboardLabelsColor).mockClear();
+    try {
+      const { rerender } = setupWithStore({
+        dashboardInfo: {
+          ...mockState.dashboardInfo,
+          dash_edit_perm: editor,
+          metadata: {
+            ...mockState.dashboardInfo.metadata,
+            auto_refresh_policy: { auto_refresh_allowed: false },
+          },
+        },
+        dashboardState: {
+          ...mockState.dashboardState,
+          labelsColorMapMustSync: true,
+        },
+      });
+      act(() => {
+        jest.advanceTimersByTime(2000);
+      });
+      rerender(<DashboardContainer />);
+      act(() => {
+        jest.advanceTimersByTime(30000);
+      });
+      expect(persistDashboardLabelsColor).toHaveBeenCalledTimes(expected);
+    } finally {
+      jest.useRealTimers();
+      window.featureFlags = flags;
+    }
+  },
+);
