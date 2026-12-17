@@ -400,13 +400,18 @@ class AgGridTableControls(BaseModel):
 
 
 class ChartControls(BaseModel):
-    """Controls for the ``chart`` widget (a saved Explore chart)."""
+    """
+    Controls for the ``chart`` widget (a saved Explore chart).
 
-    model_config = ConfigDict(populate_by_name=True)
+    Props are stored as written and the renderer reads a numeric ``chartId``,
+    so only that exact key and type are accepted: no ``chart_id`` alias and no
+    numeric strings.
+    """
 
     chart_id: int = Field(
         alias="chartId",
         ge=1,
+        strict=True,
         title="Chart",
         description=(
             "Numeric id of the saved chart to show. The chart's own query and "
