@@ -448,6 +448,10 @@ msgid "%s aggregates(s)"
 msgstr ""
 
 #, python-format
+msgid "%s bytes"
+msgstr ""
+
+#, python-format
 msgid "%s change(s)"
 msgstr ""
 
@@ -594,6 +598,10 @@ msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "%s ms"
+msgstr ""
 
 #, python-format
 msgid "%s operator(s)"
@@ -2057,6 +2065,10 @@ msgstr ""
 msgid "An error occurred"
 msgstr ""
 
+#, python-format
+msgid "An error occurred (status %s)"
+msgstr ""
+
 msgid "An error occurred saving dataset"
 msgstr ""
 
@@ -3201,6 +3213,9 @@ msgstr ""
 msgid "Cache data separately for each user based on their data access roles and permissions. When disabled, a single cache will be used for all users."
 msgstr ""
 
+msgid "Cache hits"
+msgstr ""
+
 msgid "Cache timeout"
 msgstr ""
 
@@ -3696,6 +3711,9 @@ msgid "Chart height"
 msgstr ""
 
 msgid "Chart imported"
+msgstr ""
+
+msgid "Chart load time"
 msgstr ""
 
 msgid "Chart name"
@@ -10767,6 +10785,9 @@ msgstr ""
 msgid "No records found"
 msgstr ""
 
+msgid "No response data is available yet."
+msgstr ""
+
 msgid "No results"
 msgstr ""
 
@@ -10932,6 +10953,9 @@ msgid "Not a Slack channel id: %(invalid)s. Superset uploads report attachments 
 msgstr ""
 
 msgid "Not a valid ZIP file"
+msgstr ""
+
+msgid "Not a valid mapping type."
 msgstr ""
 
 msgid "Not added to any dashboard"
@@ -12226,6 +12250,9 @@ msgstr ""
 msgid "Query in a new tab"
 msgstr ""
 
+msgid "Query inspector"
+msgstr ""
+
 msgid "Query is too complex and takes too long to run."
 msgstr ""
 
@@ -12915,6 +12942,12 @@ msgstr ""
 msgid "Resource was removed before editorship could be verified"
 msgstr ""
 
+msgid "Response"
+msgstr ""
+
+msgid "Response size"
+msgstr ""
+
 msgid "Restore filter"
 msgstr ""
 
@@ -12987,6 +13020,9 @@ msgstr ""
 msgid "Resume auto-refresh"
 msgstr ""
 
+msgid "Resume editing"
+msgstr ""
+
 msgid "Retry"
 msgstr ""
 
@@ -13006,6 +13042,9 @@ msgid "Return to Superset"
 msgstr ""
 
 msgid "Return to specific datetime."
+msgstr ""
+
+msgid "Returned rows"
 msgstr ""
 
 #, python-format
@@ -15088,6 +15127,9 @@ msgstr ""
 msgid "Statistical"
 msgstr ""
 
+msgid "Stats"
+msgstr ""
+
 msgid "Status"
 msgstr ""
 
@@ -15751,6 +15793,9 @@ msgid "The canvas changed since this draft started; rebase the draft onto it to 
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
 #, python-format
@@ -17695,6 +17740,9 @@ msgstr ""
 msgid "Time format"
 msgstr ""
 
+msgid "Time from chart update start until rendering completes; this is not query execution time."
+msgstr ""
+
 msgid "Time grain"
 msgstr ""
 
@@ -19308,7 +19356,7 @@ msgstr ""
 msgid "Widget parameters are invalid."
 msgstr ""
 
-msgid "Widgets this draft changes were changed since; discard the draft and edit the canvas again."
+msgid "Widgets this draft changes were saved since; rebase the draft onto the canvas to keep its other changes."
 msgstr ""
 
 msgid "Widgets you changed say this about what they ask of viewers."
@@ -19737,6 +19785,9 @@ msgstr ""
 msgid "You have unsaved changes"
 msgstr ""
 
+msgid "You have unsaved changes to this canvas."
+msgstr ""
+
 msgid "You have unsaved changes."
 msgstr ""
 
@@ -20015,6 +20066,18 @@ msgstr ""
 msgid "a few seconds"
 msgstr ""
 
+msgid "a move"
+msgstr ""
+
+msgid "a new widget"
+msgstr ""
+
+msgid "a removal"
+msgstr ""
+
+msgid "a resize"
+msgstr ""
+
 msgid "aggregate"
 msgstr ""
 
@@ -20031,6 +20094,9 @@ msgid "all"
 msgstr ""
 
 msgid "also copy (duplicate) charts"
+msgstr ""
+
+msgid "an edit"
 msgstr ""
 
 msgid "ancestor"

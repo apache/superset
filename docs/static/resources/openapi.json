@@ -2313,7 +2313,7 @@
             "type": "string"
           },
           "time_shift": {
-            "description": "A human-readable date/time string. Please refer to [parsdatetime](https://github.com/bear/parsedatetime) documentation for details on valid values.",
+            "description": "A human-readable date/time shift, applied per row as calendar arithmetic (e.g. `1 month ago`). An empty value applies no shift. Please refer to [parsedatetime](https://github.com/bear/parsedatetime) documentation for details on valid values.",
             "nullable": true,
             "type": "string"
           },
@@ -18679,6 +18679,10 @@
                         "layouts": {
                           "description": "The stored layout of every node on a grid, which placement is resolved from, for a client that previews a drag before writing it",
                           "type": "object"
+                        },
+                        "openDraft": {
+                          "description": "Whether the current user has a draft of this canvas open, which Edit resumes",
+                          "type": "boolean"
                         },
                         "placements": {
                           "description": "Resolved grid position of every node on a grid, auto-placed nodes included",
