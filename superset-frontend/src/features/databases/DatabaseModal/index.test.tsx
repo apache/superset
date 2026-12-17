@@ -651,6 +651,9 @@ test('BigQuery OAuth2 opt-in reaches Test connection and Connect', async () => {
     await userEvent.click(
       await screen.findByRole('option', { name: 'Google BigQuery' }),
     );
+    expect(
+      await screen.findByText(/For per-user OAuth2, use the SQLAlchemy URI/),
+    ).toBeInTheDocument();
     await userEvent.click(await screen.findByTestId('sqla-connect-btn'));
     fireEvent.change(await screen.findByTestId('sqlalchemy-uri-input'), {
       target: { value: 'bigquery://my-project' },

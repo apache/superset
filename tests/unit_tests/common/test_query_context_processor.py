@@ -398,7 +398,16 @@ def test_annotation_cache_key_binds_the_source_connection_embedded_identity(
     # Anyone else keeps the key bytes they had.
     database.embedded_fallback_applies.return_value = False
     database.embedded_guest_missing_oauth2_client.return_value = False
+    database.db_engine_spec.requires_per_user_caching.return_value = False
     assert "source_embedded_identity" not in context()
+    assert "source_oauth2_grants" not in context()
+
+    # The annotation source may also switch grants under one Superset login.
+    database.db_engine_spec.requires_per_user_caching.return_value = True
+    database.oauth2_grant_cache_key = "grant-1"
+    original = context()
+    database.oauth2_grant_cache_key = "grant-2"
+    assert context() != original
 
 
 def test_get_data_table_like(processor, mock_query_context):

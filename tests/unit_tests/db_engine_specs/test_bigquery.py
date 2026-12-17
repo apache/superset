@@ -2099,6 +2099,46 @@ def test_needs_oauth2_with_user_client_error(
     )
 
 
+def test_oauth2_redirect_is_not_restarted(mocker: MockerFixture) -> None:
+    """Nested handlers must preserve the original URL and PKCE state."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.exceptions import OAuth2RedirectError, OAuth2TokenRefreshError
+    from superset.utils.oauth2 import check_for_oauth2
+
+    mocker.patch("superset.utils.core.get_user_id", return_value=7)
+    database = mock.Mock(db_engine_spec=BigQueryEngineSpec)
+    redirect = OAuth2RedirectError("https://example.org", "tab", "/oauth2/")
+    refresh_error = OAuth2TokenRefreshError()
+    assert BigQueryEngineSpec.needs_oauth2(refresh_error)
+    assert not BigQueryEngineSpec.needs_oauth2(redirect)
+    start = mocker.patch.object(
+        BigQueryEngineSpec, "start_oauth2_dance", side_effect=redirect
+    )
+    with pytest.raises(OAuth2RedirectError) as exc_info:
+        with check_for_oauth2(database), check_for_oauth2(database):
+            raise refresh_error
+    assert exc_info.value is redirect
+    start.assert_called_once_with(database)
+
+
+def test_oauth2_rejected_token_retries_once(mocker: MockerFixture) -> None:
+    from superset.db_engine_specs.bigquery import _UserOAuth2Error, BigQueryEngineSpec
+    from superset.utils.oauth2 import execute_with_oauth2_retry
+
+    mocker.patch("superset.utils.core.get_user_id", return_value=7)
+    mocker.patch("superset.utils.oauth2.g").user.id = 7
+    mocker.patch("superset.utils.oauth2.db")
+    refresh = mocker.patch(
+        "superset.utils.oauth2.force_refresh_oauth2_token", return_value="fresh"
+    )
+    database = mock.Mock(id=42, db_engine_spec=BigQueryEngineSpec)
+    operation = mock.Mock(side_effect=[_UserOAuth2Error("rejected"), "ok"])
+    assert execute_with_oauth2_retry(database, operation) == "ok"
+    refresh.assert_called_once()
+    assert operation.call_count == 2
+    database.start_oauth2_dance.assert_not_called()
+
+
 def test_needs_oauth2_ignores_shared_credential_errors(mocker: MockerFixture) -> None:
     """
     Service-account/ADC errors must not redirect a user into OAuth2.
@@ -2500,6 +2540,7 @@ def test_service_account_parameters_remain_supported(as_string: bool) -> None:
         pytest.param({}),
         pytest.param({"oauth2_client_info": {}}),
         pytest.param({"credentials_info": None}),
+        pytest.param({"credentials_info": {"project_id": "   "}}),
     ],
 )
 def test_bigquery_requires_project(encrypted_extra: dict[str, Any] | None) -> None:
@@ -2510,6 +2551,57 @@ def test_bigquery_requires_project(encrypted_extra: dict[str, Any] | None) -> No
 
     with pytest.raises(ValidationError, match="project ID"):
         BigQueryEngineSpec.build_sqlalchemy_uri({}, encrypted_extra)
+
+
+def test_blank_project_id_is_rejected() -> None:
+    from marshmallow import ValidationError
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+
+    with pytest.raises(ValidationError, match="project ID"):
+        BigQueryEngineSpec.build_sqlalchemy_uri({"project_id": "   "})
+    database = mock.Mock(impersonate_user=True)
+    database.get_extra.return_value = {"use_bigquery_oauth2": True}
+    with pytest.raises(SupersetDBAPIConnectionError, match="project ID"):
+        BigQueryEngineSpec.impersonate_user(
+            database, None, None, make_url("bigquery://   /"), {}
+        )
+
+
+@pytest.mark.parametrize(
+    "client_info",
+    [
+        "invalid",
+        ["invalid"],
+        {"id": "client"},
+        {"id": " ", "secret": "secret"},
+        {"id": "client", "secret": "\t"},
+        {"id": "client", "secret": 1},
+    ],
+)
+def test_invalid_oauth2_client(mocker: MockerFixture, client_info: Any) -> None:
+    from flask import current_app
+    from marshmallow import ValidationError
+
+    from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+    from superset.models.core import Database
+
+    mocker.patch.dict(
+        current_app.config, DATABASE_OAUTH2_CLIENTS={"Google BigQuery": client_info}
+    )
+    database = Database(
+        sqlalchemy_uri="bigquery://my-project",
+        impersonate_user=True,
+        extra='{"use_bigquery_oauth2": true}',
+    )
+    assert not database.is_oauth2_enabled()
+    with pytest.raises(SupersetDBAPIConnectionError, match="configured client"):
+        database._get_sqla_engine()
+
+    database.encrypted_extra = json.dumps({"oauth2_client_info": client_info})
+    with pytest.raises(ValidationError, match="client ID and secret"):
+        database.get_oauth2_config()
 
 
 def test_oauth2_client_preserves_query_configuration(mocker: MockerFixture) -> None:
@@ -2618,6 +2710,30 @@ def test_df_to_sql_shared_client_creates_missing_dataset(mocker: MockerFixture) 
         project="billing-project",
         job_config=mock.ANY,
     )
+
+
+def test_upload_reports_invalid_column_type(mocker: MockerFixture) -> None:
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.exceptions import SupersetException
+
+    client = bigquery.Client(project="project", credentials=AnonymousCredentials())
+    table = bigquery.Table("project.dataset.tbl", schema=[SchemaField("id", "INTEGER")])
+    mocker.patch.object(client, "get_table", return_value=table)
+    mocker.patch.object(client, "load_table_from_file", side_effect=AssertionError)
+    engine = mocker.patch.object(
+        BigQueryEngineSpec, "get_engine"
+    ).return_value.__enter__.return_value
+    engine.url = make_url("bigquery://project")
+    engine.raw_connection.return_value.dbapi_connection._client = client
+    df = pd.DataFrame({"id": ["private-value"]})
+    with pytest.raises(SupersetException, match="column types") as exc_info:
+        BigQueryEngineSpec.df_to_sql(
+            mock.Mock(), Table("tbl", "dataset"), df, {"if_exists": "append"}
+        )
+    assert "private-value" not in str(exc_info.value)
 
 
 def test_upload_casts_values_to_existing_column_types() -> None:

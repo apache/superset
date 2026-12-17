@@ -18,6 +18,7 @@
  */
 import {
   FunctionComponent,
+  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -26,7 +27,13 @@ import {
 } from 'react';
 
 import { t } from '@apache-superset/core/translation';
-import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
+import {
+  type ClientErrorObject,
+  ErrorTypeEnum,
+  getClientErrorObject,
+  SupersetClient,
+  type SupersetError,
+} from '@superset-ui/core';
 import { SupersetTheme } from '@apache-superset/core/theme';
 import {
   Button,
@@ -47,8 +54,10 @@ import {
 import { Switch, SwitchProps } from '@superset-ui/core/components/Switch';
 import { Icons } from '@superset-ui/core/components/Icons';
 import rison from 'rison';
+import { ErrorMessageWithStackTrace } from 'src/components/ErrorMessage';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
+import { Engines } from '../types';
 import {
   antDModalNoPaddingStyles,
   antDModalStyles,
@@ -228,6 +237,12 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
 }) => {
   const [form] = Form.useForm();
   const [currentDatabaseId, setCurrentDatabaseId] = useState<number>(0);
+  const [isBigQuery, setIsBigQuery] = useState(false);
+  const [authorization, setAuthorization] = useState<{
+    error: SupersetError;
+    fromUpload: boolean;
+  }>();
+  const [schemaVersion, setSchemaVersion] = useState(0);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [columns, setColumns] = useState<string[]>([]);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
@@ -307,7 +322,12 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     setPreviewUploadedFile(value);
   };
 
-  const onChangeDatabase = (database: { value: number; label: string }) => {
+  const onChangeDatabase = (
+    database: { value: number; label: string },
+    option?: { backend?: string },
+  ) => {
+    setAuthorization(undefined);
+    setIsBigQuery(option?.backend === Engines.BigQuery);
     setCurrentDatabaseId(database?.value);
     setCurrentSchema(undefined);
     form.setFieldsValue({ schema: undefined });
@@ -326,6 +346,8 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     setColumns([]);
     setCurrentSchema('');
     setCurrentDatabaseId(0);
+    setAuthorization(undefined);
+    setIsBigQuery(false);
     setSheetNames([]);
     setIsLoading(false);
     setDelimiter(',');
@@ -353,15 +375,30 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
           endpoint: `/api/v1/database/?q=${query}`,
         }).then(response => {
           const list = response.json.result.map(
-            (item: { id: number; database_name: string }) => ({
+            (item: { id: number; database_name: string; backend: string }) => ({
               value: item.id,
               label: item.database_name,
+              backend: item.backend,
             }),
           );
           return { data: list, totalCount: response.json.count };
         });
       },
     [],
+  );
+
+  const requestAuthorization = useCallback(
+    (clientError: ClientErrorObject, fromUpload: boolean) => {
+      const error = clientError.errors?.find(
+        item => item.error_type === ErrorTypeEnum.OAUTH2_REDIRECT,
+      );
+      if (!isBigQuery || !error) return false;
+      if (form.getFieldValue('database')?.value === currentDatabaseId) {
+        setAuthorization({ error, fromUpload });
+      }
+      return true;
+    },
+    [currentDatabaseId, form, isBigQuery],
   );
 
   const loadSchemaOptions = useMemo(
@@ -372,15 +409,25 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
         }
         return SupersetClient.get({
           endpoint: `/api/v1/database/${currentDatabaseId}/schemas/?q=(upload_allowed:!t)`,
-        }).then(response => {
-          const list = response.json.result.map((item: string) => ({
-            value: item,
-            label: item,
-          }));
-          return { data: list, totalCount: response.json.count };
-        });
+        })
+          .then(response => {
+            const list = response.json.result.map((item: string) => ({
+              value: item,
+              label: item,
+            }));
+            return { data: list, totalCount: response.json.count };
+          })
+          .catch(async response => {
+            if (
+              isBigQuery &&
+              requestAuthorization(await getClientErrorObject(response), false)
+            ) {
+              return { data: [], totalCount: 0 };
+            }
+            throw response;
+          });
       },
-    [currentDatabaseId],
+    [currentDatabaseId, isBigQuery, requestAuthorization],
   );
 
   const loadFileMetadata = (file: File) => {
@@ -462,6 +509,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
   };
 
   const onFinish = () => {
+    if (authorization) return;
     const fields = form.getFieldsValue();
     delete fields.database;
     fields.schema = currentSchema;
@@ -487,7 +535,9 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
       })
       .catch(response =>
         getClientErrorObject(response).then(error => {
-          addDangerToast(error.error || 'Error');
+          if (!requestAuthorization(error, true)) {
+            addDangerToast(error.error || 'Error');
+          }
         }),
       )
       .finally(() => {
@@ -601,6 +651,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
         formStyles(theme),
       ]}
       primaryButtonLoading={isLoading}
+      disablePrimaryButton={!!authorization}
       name="database"
       data-test="upload-modal"
       onHandledPrimaryAction={form.submit}
@@ -611,6 +662,29 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
       show={show}
       title={<UploadDataModalTitle type={type} />}
     >
+      {authorization && (
+        <>
+          <ErrorMessageWithStackTrace
+            error={authorization.error}
+            source="crud"
+            closable={false}
+            oauth2RetryKey={`upload-${currentDatabaseId}`}
+            errorMitigationFunction={() => {
+              // Only refresh the schema picker. An upload might already have
+              // written rows, so the user must choose whether to retry it.
+              setAuthorization(undefined);
+              setSchemaVersion(version => version + 1);
+            }}
+          />
+          {authorization.fromUpload && (
+            <Typography.Paragraph>
+              {t(
+                'After authorizing, check whether the upload finished before trying again.',
+              )}
+            </Typography.Paragraph>
+          )}
+        </>
+      )}
       <Form
         form={form}
         onFinish={onFinish}
@@ -710,6 +784,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
                     <Col span={24}>
                       <StyledFormItem label={t('Schema')} name="schema">
                         <AsyncSelect
+                          key={schemaVersion}
                           ariaLabel={t('Select a schema')}
                           options={loadSchemaOptions}
                           onChange={onChangeSchema}

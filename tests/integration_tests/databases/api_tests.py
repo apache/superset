@@ -1291,12 +1291,39 @@ class TestDatabaseApi(SupersetTestCase):
                 assert "location" not in database.get_encrypted_extra()
 
                 token.return_value = None
-                rv = self.client.post("api/v1/database/test_connection/", json=payload)
+                with (
+                    mock.patch(
+                        "superset.db_engine_specs.base.is_safe_host", return_value=True
+                    ),
+                    mock.patch.object(
+                        BigQueryEngineSpec,
+                        "start_oauth2_dance",
+                        wraps=BigQueryEngineSpec.start_oauth2_dance,
+                    ) as start,
+                ):
+                    rv = self.client.post(
+                        "api/v1/database/test_connection/", json=payload
+                    )
+                start.assert_called_once()
                 assert rv.status_code == 422, rv.get_json()
+                assert rv.get_json()["errors"][0]["extra"]["url"].startswith(
+                    BigQueryEngineSpec.oauth2_authorization_request_uri
+                )
                 ping.assert_called_once()
 
                 token.reset_mock()
                 ping.reset_mock()
+                # The same URI with a different client cannot use the saved token.
+                rv = self.client.post(
+                    "api/v1/database/test_connection/",
+                    json={
+                        **payload,
+                        "masked_encrypted_extra": json.dumps(
+                            {"oauth2_client_info": {"id": "other", "secret": "test"}}
+                        ),
+                    },
+                )
+                assert rv.status_code == 200, rv.get_json()
                 # Changing the destination or enabling OAuth2 on an existing
                 # database requires saving the new settings before consent.
                 rv = self.client.post(

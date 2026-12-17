@@ -83,6 +83,14 @@ def add_impersonation_cache_key_if_needed(
         cache_dict.update(embedded_key)
         return
 
+    if database.db_engine_spec.requires_per_user_caching(database):
+        # The SQL executor also consumes this field, separately from chart data.
+        cache_dict["impersonation_key"] = (
+            database.db_engine_spec.get_impersonation_key(getattr(g, "user", None)),
+            database.oauth2_grant_cache_key,
+        )
+        return
+
     extra = json_loads(database.extra or "{}")
     if (
         (
@@ -91,7 +99,6 @@ def add_impersonation_cache_key_if_needed(
         )
         or feature_flag_manager.is_feature_enabled("CACHE_QUERY_BY_USER")
         or extra.get("per_user_caching", False)
-        or database.db_engine_spec.requires_per_user_caching(database)
     ):
         if key := database.db_engine_spec.get_impersonation_key(
             getattr(g, "user", None)

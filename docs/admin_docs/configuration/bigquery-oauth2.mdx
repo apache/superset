@@ -29,10 +29,30 @@ BigQuery connections can run queries and uploads with each user's Google IAM
 permissions. Service-account and Application Default Credentials (ADC) connections
 remain available when user impersonation is disabled.
 
+## Install the BigQuery driver
+
+Install Superset's `bigquery` extra in the web server and worker environments.
+For a [Docker Compose development setup](../installation/docker-compose.mdx),
+add these requirements to `docker/requirements-local.txt` and restart the stack.
+
+```text
+sqlalchemy-bigquery>=1.19.0
+google-cloud-bigquery>=3.47.0
+pandas-gbq>=0.35.4
+```
+
+Enable the BigQuery API. Each user needs [permission to run jobs](https://cloud.google.com/bigquery/docs/running-queries#required_permissions)
+in the billing project and access to the data they query.
+
 ## Configure the connection
 
 1. Create a Google OAuth 2.0 web application client. Register
    `https://<superset-host>/api/v1/database/oauth2/` as an authorized redirect URI.
+   For local development on port 8088, use `http://localhost:8088/api/v1/database/oauth2/`.
+   The scheme, host, port, path and trailing slash must match the
+   [redirect URI sent to Google](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation).
+   If Superset runs behind a proxy or workers cannot derive the URL, set
+   `DATABASE_OAUTH2_REDIRECT_URI` to that exact URL in `superset_config.py`.
 2. To share a client across BigQuery connections, set it in `superset_config.py`.
    For a database-specific client, you can skip this setting and enter
    the client details in step 4.
@@ -47,20 +67,14 @@ remain available when user impersonation is disabled.
    ```
 
    The `"Google BigQuery"` key must exactly match the database engine name.
-   Superset uses the engine name to find its OAuth2 client configuration.
+   For Docker Compose, put configuration overrides in
+   `docker/pythonpath_dev/superset_config_docker.py`. Restart the web server
+   and workers after changing the configuration.
 
-   Superset derives the redirect URI from its `/api/v1/database/oauth2/` endpoint.
-   Set `DATABASE_OAUTH2_REDIRECT_URI` if a proxy or multi-instance setup
-   requires a fixed endpoint, or if background workers cannot derive the URL
-   outside a request context.
-
-   ```python
-   DATABASE_OAUTH2_REDIRECT_URI = "https://<oauth-proxy>/api/v1/database/oauth2/"
-   ```
-
-3. Select **Google BigQuery**, then choose **Connect this database with a
-   SQLAlchemy URI string instead**. Enter `bigquery://<project-id>`. You can
-   include a default dataset and location, as in `bigquery://my-project/sales?location=EU`.
+3. In **Connect a database**, select **Google BigQuery**, then choose
+   **Connect this database with a SQLAlchemy URI string instead**. Enter
+   `bigquery://<project-id>`. You can include a default dataset and location,
+   as in `bigquery://my-project/sales?location=EU`. No service-account key is required.
 4. Open **Advanced → Security**. Select **Impersonate logged in user**, then
    **Use BigQuery OAuth2**. Both settings are required. Registering a global
    client alone leaves existing connections on their current credentials.
@@ -82,8 +96,13 @@ remain available when user impersonation is disabled.
    This client takes precedence over the shared client. Superset supplies
    the BigQuery scope and Google's authorization and token endpoints by
    default and masks the secret when you reopen the connection.
-5. Save the connection, then run a query in SQL Lab. Follow the Google consent
-   prompt if it appears. Each user authorizes separately.
+5. Return to **Basic**, select **Test connection**, then **Connect**.
+   In SQL Lab, select the saved connection and run
+   [`SELECT SESSION_USER()`](https://cloud.google.com/bigquery/docs/reference/standard-sql/security_functions#session_user).
+   If prompted, follow the authorization link and grant access in Google.
+   Verify that the result identifies your Google account. Each user authorizes separately.
+   If you cancel Google consent, close the denial page and follow the
+   authorization link again when you are ready.
 
 :::note
 **Test Connection** can succeed before Superset checks access to BigQuery
@@ -92,10 +111,10 @@ change its destination or OAuth2 client. Save the changes first, then run
 a query in SQL Lab to authorize access and verify the connection.
 :::
 
-The default scope is `https://www.googleapis.com/auth/bigquery`. Set `scope` in the
-client configuration to include additional scopes if required, such as Drive
-access for Google Sheets external tables. Google consent requests include offline
-access so Superset can store and refresh each user's tokens.
+The default scope is `https://www.googleapis.com/auth/bigquery`. To request
+additional scopes, such as Drive access for Google Sheets external tables,
+set `scope` to a space-separated string that includes the BigQuery scope.
+Google consent requests include offline access so Superset can refresh tokens.
 
 ## Execution behavior
 
@@ -103,12 +122,16 @@ Queries, metadata requests, cost estimates and uploads use the authenticated use
 client. Retained service-account credentials do not override it. The connection's
 default dataset, query settings (including `maximum_bytes_billed`), location and
 `billing_project_id` engine parameter are preserved. Uploads default to the
-project in the connection URI. Select an existing dataset for uploads. Superset
-can create a missing table there. If you set `billing_project_id`, that project
-pays for the load job.
+project in the connection URI. To upload files, enable **Allow file uploads to
+database** under **Advanced → Security** and select an existing dataset where
+the user can write. Superset can create a missing table there. If you set
+`billing_project_id`, that project pays for the load job.
+If an upload requests authorization, check whether the table already contains
+the new rows before retrying an append. Superset does not resubmit uploads
+automatically.
 
 Superset automatically separates cached query results and metadata by user
-for BigQuery OAuth2 connections. This prevents a chart from serving results
+and authorization grant for BigQuery OAuth2 connections. This prevents a chart from serving results
 fetched under another user's Google IAM permissions, even when `CACHE_IMPERSONATION` and
 `per_user_caching` are disabled.
 
@@ -117,6 +140,8 @@ A background task must carry an authenticated Superset user with a valid token.
 Tasks without a user fail instead of falling back to service-account credentials
 or ADC. Existing shared-credential connections remain unchanged.
 
-Expired or revoked user credentials trigger the OAuth2 recovery flow. Google IAM
-permission denials remain ordinary permission errors. Authentication failures on
-shared-credential connections do not prompt users to authorize a personal account.
+If authorization expires or is revoked, run the SQL Lab query again to renew
+access. If the query identifies the expected account but a table returns
+**Access Denied**, check that account's IAM permissions on the dataset.
+Authentication failures on shared-credential connections do not prompt users
+to authorize a personal account.

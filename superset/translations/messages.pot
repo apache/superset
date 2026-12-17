@@ -1763,6 +1763,9 @@ msgstr ""
 msgid "After"
 msgstr ""
 
+msgid "After authorizing, check whether the upload finished before trying again."
+msgstr ""
+
 msgid "After making the changes, copy the query and paste in the virtual dataset SQL snippet settings."
 msgstr ""
 
@@ -4785,6 +4788,9 @@ msgstr ""
 
 #, python-format
 msgid "Could not connect to database: \"%(database)s\""
+msgstr ""
+
+msgid "Could not convert the uploaded data to the BigQuery table schema. Check the column types."
 msgstr ""
 
 msgid "Could not enrich the controls for this widget; showing the default form. See the server logs for details."
@@ -8015,6 +8021,9 @@ msgid "For Trino, describe full schemas of nested ROW types, expanding them with
 msgstr ""
 
 msgid "For further instructions, consult the"
+msgstr ""
+
+msgid "For per-user OAuth2, use the SQLAlchemy URI form below and enable both impersonation and BigQuery OAuth2 under Advanced → Security."
 msgstr ""
 
 msgid "For regular filters, these are the subjects (users, roles, groups) this filter will be applied to. For base filters, these are the subjects that the filter DOES NOT apply to, e.g. Admin if admin should see all data."

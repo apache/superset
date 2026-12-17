@@ -55,12 +55,17 @@ from superset.db_engine_specs.exceptions import (
     SupersetDBAPIOperationalError,
 )
 from superset.errors import SupersetError, SupersetErrorType
-from superset.exceptions import OAuth2RedirectError, SupersetException
+from superset.exceptions import OAuth2TokenRefreshError, SupersetException
 from superset.sql.parse import SQLScript, Table
-from superset.superset_typing import FetchedRows, ResultSetColumnType
+from superset.superset_typing import (
+    FetchedRows,
+    OAuth2ClientConfig,
+    ResultSetColumnType,
+)
 from superset.utils import core as utils, json
 from superset.utils.fetch_memory_cap import is_fetch_memory_cap_disabled
 from superset.utils.hashing import hash_from_str
+from superset.utils.oauth2 import oauth2_client_info_configured
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.expression import Select
@@ -381,7 +386,9 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         "include_granted_scopes": "false",
         "prompt": "consent",
     }
-    oauth2_exception = (OAuth2RedirectError, _UserOAuth2Error)
+    # An OAuth2RedirectError already carries a completed authorization URL.
+    # Only its refresh-failure subtype still needs to start a new flow.
+    oauth2_exception = (OAuth2TokenRefreshError, _UserOAuth2Error)
 
     # when editing the database, mask this field in `encrypted_extra`
     # pylint: disable=invalid-name
@@ -854,6 +861,8 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         if not table.schema:
             raise SupersetException("The table schema must be defined")
 
+        from pyarrow import ArrowInvalid, ArrowTypeError
+
         if_exists = to_sql_kwargs.get("if_exists", "fail")
         with cls.get_engine(
             database,
@@ -865,13 +874,22 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             client = cls._get_connection_client(engine)
             destination = cls._table_reference(table, engine.url.host or client.project)
             supplied_client = engine.url.query.get("user_supplied_client", "")
-            cls._upload_with_client(
-                client,
-                destination,
-                df,
-                if_exists,
-                create_dataset=supplied_client.lower() != "true",
-            )
+            try:
+                cls._upload_with_client(
+                    client,
+                    destination,
+                    df,
+                    if_exists,
+                    create_dataset=supplied_client.lower() != "true",
+                )
+            except (ArrowInvalid, ArrowTypeError) as ex:
+                # Upload commands otherwise report ArrowInvalid as a table conflict.
+                raise SupersetException(
+                    __(
+                        "Could not convert the uploaded data to the BigQuery table "
+                        "schema. Check the column types."
+                    )
+                ) from ex
 
     @staticmethod
     def _ensure_upload_dataset(client: bigquery.Client, destination: str) -> None:
@@ -1212,9 +1230,11 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             encrypted_extra
         )
 
-        if project_id:
+        if isinstance(project_id, str) and project_id.strip():
             dataset = parameters.get("default_schema", "")
-            return f"{cls.default_driver}://{project_id}/{dataset}?{query_params}"
+            return (
+                f"{cls.default_driver}://{project_id.strip()}/{dataset}?{query_params}"
+            )
 
         raise ValidationError("A project ID or valid service credentials are required")
 
@@ -1272,12 +1292,24 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         params.pop("oauth2_client_info", None)
 
     @classmethod
+    def is_oauth2_enabled(cls) -> bool:
+        return oauth2_client_info_configured(
+            current_app.config["DATABASE_OAUTH2_CLIENTS"].get(cls.engine_name)
+        )
+
+    @classmethod
+    def get_oauth2_config(cls) -> OAuth2ClientConfig | None:
+        return super().get_oauth2_config() if cls.is_oauth2_enabled() else None
+
+    @classmethod
     def resolve_oauth2_client_info(
         cls,
         database: Database,
         client_info: dict[str, Any],
     ) -> dict[str, Any]:
         """Apply the same Google defaults to database and deployment clients."""
+        if not oauth2_client_info_configured(client_info):
+            raise ValidationError("BigQuery OAuth2 requires a client ID and secret.")
         return {
             "scope": cls.oauth2_scope,
             "authorization_request_uri": cls.oauth2_authorization_request_uri,
@@ -1312,7 +1344,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             raise SupersetDBAPIConnectionError(
                 "BigQuery OAuth2 requires a configured client."
             )
-        if not url.host:
+        if not url.host or not url.host.strip():
             raise SupersetDBAPIConnectionError("BigQuery OAuth2 requires a project ID.")
         user_id = utils.get_user_id()
         if user_id is None:
@@ -1375,8 +1407,8 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         """
         Check whether the exception means the user's OAuth2 token must be renewed.
 
-        Only errors marked by the user-supplied client trigger re-authorization;
-        the same Google errors from service-account or ADC clients do not.
+        A failed token refresh or a user-client authentication failure requires
+        re-authorization. An existing redirect and shared-credential errors do not.
         The BigQuery DBAPI and SQLAlchemy can wrap the error in ``args[0]`` or
         ``orig``, respectively.
         ``Forbidden`` is a genuine IAM denial for that user and must not trigger

@@ -22,6 +22,7 @@ from functools import partial
 from typing import Any
 
 from flask_appbuilder.models.sqla import Model
+from marshmallow import ValidationError
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand
@@ -72,7 +73,8 @@ class UpdateDatabaseCommand(BaseCommand):
 
         self.validate()
 
-        if "masked_encrypted_extra" in self._properties:
+        credentials_submitted = "masked_encrypted_extra" in self._properties
+        if credentials_submitted:
             # unmask ``encrypted_extra``
             self._properties["encrypted_extra"] = (
                 self._model.db_engine_spec.unmask_encrypted_extra(
@@ -81,8 +83,11 @@ class UpdateDatabaseCommand(BaseCommand):
                 )
             )
 
-            # Depending on the changes to the OAuth2 configuration we may need to purge
-            # existing personal tokens.
+        # Either BigQuery opt-in can change without a Secure Extra edit.
+        if credentials_submitted or (
+            {"extra", "impersonate_user"} & self._properties.keys()
+            and self._model.backend == "bigquery"
+        ):
             self._handle_oauth2()
 
         # The DAO updates the model in place, so compare settings before applying them.
@@ -193,18 +198,49 @@ class UpdateDatabaseCommand(BaseCommand):
         if not self._model:
             return
 
-        if self._properties["encrypted_extra"] is None:
-            self._model.purge_oauth2_tokens()
-            return
+        if self._model.backend == "bigquery":
+            # Compare the effective clients. An empty Secure Extra still uses
+            # the deployment client when both OAuth2 settings are enabled.
+            updated = Database(
+                sqlalchemy_uri=self._properties.get(
+                    "sqlalchemy_uri", self._model.sqlalchemy_uri
+                ),
+                extra=self._properties.get("extra", self._model.extra),
+                encrypted_extra=self._properties.get(
+                    "encrypted_extra", self._model.encrypted_extra
+                ),
+                impersonate_user=self._properties.get(
+                    "impersonate_user", self._model.impersonate_user
+                ),
+            )
+            try:
+                new_client = updated.get_oauth2_config()
+            except ValidationError as ex:
+                raise DatabaseInvalidError(exceptions=[ex]) from ex
+            try:
+                current_config = self._model.get_oauth2_config()
+            except ValidationError:
+                # A broken stored client must not prevent replacing or disabling it.
+                self._model.purge_oauth2_tokens()
+                return
+            if current_config is None or new_client is None:
+                if current_config != new_client:
+                    self._model.purge_oauth2_tokens()
+                return
+            new_config = dict(new_client)
+        else:
+            if self._properties["encrypted_extra"] is None:
+                self._model.purge_oauth2_tokens()
+                return
 
-        current_config = self._model.get_oauth2_config()
-        if not current_config:
-            return
+            current_config = self._model.get_oauth2_config()
+            if not current_config:
+                return
 
-        encrypted_extra = json.loads(self._properties["encrypted_extra"])
-        new_config = self._resolve_oauth2_client_info(
-            encrypted_extra.get("oauth2_client_info", {})
-        )
+            encrypted_extra = json.loads(self._properties["encrypted_extra"])
+            new_config = self._resolve_oauth2_client_info(
+                encrypted_extra.get("oauth2_client_info", {})
+            )
 
         # Keys that require purging personal tokens because they probably are no longer
         # valid. For example, if the scope has changed the existing tokens are still
@@ -216,10 +252,8 @@ class UpdateDatabaseCommand(BaseCommand):
             "authorization_request_uri",
             "token_request_uri",
         }
-        for key in keys:
-            if current_config.get(key) != new_config.get(key):
-                self._model.purge_oauth2_tokens()
-                break
+        if any(current_config.get(key) != new_config.get(key) for key in keys):
+            self._model.purge_oauth2_tokens()
 
     def _resolve_oauth2_client_info(self, client_info: Any) -> dict[str, Any]:
         """

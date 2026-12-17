@@ -18,6 +18,7 @@
  */
 
 import fetchMock from 'fetch-mock';
+import setupErrorMessages from 'src/setup/setupErrorMessages';
 import {
   act,
   createEvent,
@@ -715,3 +716,59 @@ test('trigger auto-selects a single schema without opening the popover', async (
     expect(props.onSchemaChange).toHaveBeenCalledWith('only_schema'),
   );
 });
+
+test.each([
+  ['bigquery', 'click'],
+  ['bigquery', 'Enter'],
+  ['trino', 'click'],
+])(
+  'SQL Lab preserves the %s selector behavior on OAuth link activation by %s',
+  async (backend, action) => {
+    setupErrorMessages();
+    fetchMock.removeRoute(schemaApiRoute);
+    fetchMock.get(schemaApiRoute, {
+      status: 403,
+      body: {
+        errors: [
+          {
+            error_type: 'OAUTH2_REDIRECT',
+            level: 'warning',
+            message: 'Authorization needed',
+            extra: { url: 'https://example.org/authorize', tab_id: 'test-tab' },
+          },
+        ],
+      },
+    });
+    const props = createProps();
+    render(
+      <DatabaseSelectorPopover {...props} db={{ ...props.db!, backend }} />,
+      {
+        useRedux: true,
+        initialState: {
+          sqlLab: { queries: {}, queryEditors: [], tabHistory: [] },
+          charts: {},
+        },
+      },
+    );
+    const link = await screen.findByRole('link', {
+      name: 'provide authorization',
+    });
+    expect(link).toHaveAttribute('href', 'https://example.org/authorize');
+    if (action === 'click') {
+      await userEvent.click(link);
+    } else {
+      link.focus();
+      await userEvent.keyboard('{Enter}');
+    }
+    if (backend !== 'bigquery') {
+      expect(
+        await screen.findByText('Select Database and Schema'),
+      ).toBeInTheDocument();
+      return;
+    }
+    expect(
+      screen.queryByText('Select Database and Schema'),
+    ).not.toBeInTheDocument();
+    expect(fetchMock.callHistory.calls(schemaApiRoute)).toHaveLength(1);
+  },
+);

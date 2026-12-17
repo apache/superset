@@ -2004,11 +2004,33 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         return self.sqlalchemy_uri
 
     @property
+    def oauth2_grant_cache_key(self) -> str:
+        """Partition a user's cached data across revocation and reauthorization."""
+        user_id = utils.get_user_id()
+        prefix = f"user:{user_id}:grant"
+        if self.id is None or user_id is None:
+            return f"{prefix}:missing"
+
+        # Consent replaces the row, while token refresh updates it in place.
+        # SQLite can reuse a deleted ID. Select only non-secret columns.
+        grant = (
+            db.session.query(
+                DatabaseUserOAuth2Tokens.id, DatabaseUserOAuth2Tokens.created_on
+            )
+            .filter_by(database_id=self.id, user_id=user_id)
+            .one_or_none()
+        )
+        if grant is None:
+            return f"{prefix}:missing"
+        created = grant.created_on.isoformat() if grant.created_on else ""
+        return f"{prefix}:{grant.id}:{created}"
+
+    @property
     def _metadata_cache_prefix(self) -> str:
         """Scope discovery results to the identity whose grants produced them."""
         prefix = f"db:{self.id}"
         if self.db_engine_spec.requires_per_user_caching(self):
-            return f"{prefix}:user:{utils.get_user_id()}"
+            return f"{prefix}:{self.oauth2_grant_cache_key}"
         return prefix
 
     @cache_util.memoized_func(

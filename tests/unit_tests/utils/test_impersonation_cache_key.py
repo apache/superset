@@ -18,6 +18,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 from flask_appbuilder.security.sqla.models import User
+from sqlalchemy.orm import Session
 
 from superset.models.core import Database
 from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
@@ -311,3 +312,60 @@ def test_a_guest_refused_for_a_missing_oauth2_client_gets_a_separate_cache_key(
         ),
     ):
         assert _run(database) == {"embedded_credentials_missing": True}
+
+
+def test_bigquery_oauth2_reconsent_isolates_warm_caches(session: Session) -> None:
+    """A Superset login may authorize a different Google account on the same DB."""
+    from datetime import datetime
+
+    from superset_core.queries.types import QueryOptions
+
+    from superset.common.query_object import QueryObject
+    from superset.models.core import DatabaseUserOAuth2Tokens
+    from superset.sql.execution.executor import SQLExecutor
+
+    DatabaseUserOAuth2Tokens.__table__.create(session.get_bind())
+    database = Database(
+        id=1,
+        sqlalchemy_uri="bigquery://my-project",
+        impersonate_user=True,
+        extra='{"use_bigquery_oauth2": true}',
+    )
+    query = QueryObject(columns=["region"], metrics=["count"])
+    query.datasource = Mock(database=database, uid="1__table")
+    executor = SQLExecutor(database)
+
+    def keys() -> tuple[str, str | None, str]:
+        return (
+            query.cache_key(),
+            executor._generate_cache_key("SELECT 1", QueryOptions()),
+            database._metadata_cache_prefix,
+        )
+
+    with override_user(User(id=42, username="alice")):
+        grant = DatabaseUserOAuth2Tokens(
+            id=1, user_id=42, database_id=1, created_on=datetime(2026, 1, 1)
+        )
+        session.add(grant)
+        session.flush()
+        original = keys()
+
+        grant.access_token_expiration = datetime(2026, 1, 2)
+        session.flush()
+        assert keys() == original
+
+        session.delete(grant)
+        session.flush()
+        revoked = keys()
+
+        # SQLite can reuse the primary key of the just-deleted grant.
+        session.add(
+            DatabaseUserOAuth2Tokens(
+                id=1, user_id=42, database_id=1, created_on=datetime(2026, 1, 3)
+            )
+        )
+        session.flush()
+        replacement = keys()
+
+    for versions in zip(original, revoked, replacement, strict=True):
+        assert len(set(versions)) == 3
