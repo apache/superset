@@ -26,7 +26,7 @@ import {
   setCurrencyLocale,
 } from '@superset-ui/core';
 import type { FieldMetadata } from './echarts/chartData';
-import { valueFormatter } from './valueFormat';
+import { exactFormat, valueFormatter } from './valueFormat';
 import { formatMetric, columnNumberFormatter } from './dataRenderers';
 
 const values = [10032628.85, 1200000, -1200000, 0];
@@ -46,13 +46,21 @@ test.each(['USD', 'EUR', 'AUTO', 'credits'])(
       undefined,
       undefined,
     );
+    // The tooltip keeps the saved currency, without the SI compaction.
+    const exact = getValueFormatter(
+      'revenue',
+      { revenue: currency },
+      { revenue: '$,' },
+      undefined,
+      undefined,
+    );
     values.forEach(value => {
       expect(valueFormatter(field, NumberFormats.SMART_NUMBER)(value)).toBe(
         classic(value),
       );
       expect(formatMetric(value, 0, field)).toEqual({
         short: classic(value),
-        full: classic(value),
+        full: exact(value),
       });
       expect(
         columnNumberFormatter('revenue', [], ['revenue'], field)(value),
@@ -60,6 +68,37 @@ test.each(['USD', 'EUR', 'AUTO', 'credits'])(
     });
   },
 );
+
+test('a compact saved format still leaves the exact figure for the tooltip', () => {
+  const field: FieldMetadata = {
+    role: 'metric',
+    d3format: '$,.3s',
+    currency: { symbol: 'USD', symbolPosition: 'prefix' },
+  };
+  const { short, full } = formatMetric(10032628.85, 0, field);
+  expect(short).toBe('$ 10.0M');
+  expect(full).toBe('$ 10,032,628.85');
+  expect(formatMetric(1200000, 0, { role: 'metric', d3format: '.2s' })).toEqual(
+    { short: '1.2M', full: '1,200,000' },
+  );
+  expect(
+    formatMetric(1200000, 0, { role: 'metric', d3format: 'SMART_NUMBER' }),
+  ).toEqual({ short: '1.2M', full: '1,200,000' });
+});
+
+test.each([
+  [undefined, undefined],
+  ['$,.3s', '$,'],
+  ['.2s', ','],
+  ['+$~s', '+$,'],
+  ['SMART_NUMBER', ','],
+  ['SMART_NUMBER_SIGNED', '+,'],
+  ['.1%', '.1%'],
+  [',.2f', ',.2f'],
+  ['DURATION', 'DURATION'],
+])('exactFormat(%s) drops only compaction', (spec, expected) => {
+  expect(exactFormat(spec)).toBe(expected);
+});
 
 test('saved ratios keep their units in both parts of a metric tile', () => {
   expect(formatMetric(0.125, 0, { role: 'metric', d3format: '.1%' })).toEqual({

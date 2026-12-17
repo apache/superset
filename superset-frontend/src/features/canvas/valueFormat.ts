@@ -17,7 +17,11 @@
  * under the License.
  */
 
-import { getValueFormatter, type Currency } from '@superset-ui/core';
+import {
+  getValueFormatter,
+  NumberFormats,
+  type Currency,
+} from '@superset-ui/core';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import type { FieldMetadata } from './echarts/chartData';
 
@@ -28,6 +32,25 @@ export function metricFormat(field?: FieldMetadata): FieldMetadata | undefined {
   return field?.role === 'metric' && (field.d3format || field.currency?.symbol)
     ? field
     : undefined;
+}
+
+/** d3-format's `[[fill]align][sign][symbol][0][width][,][.precision][~][type]`. */
+const D3_SPECIFIER =
+  /^((?:.?[<>=^])?[-+( ]?[$#]?0?\d*),?(?:\.\d+)?~?([a-zA-Z%])?$/;
+
+/**
+ * `spec` without its compaction, for an exact figure beside a compact one.
+ * Currency, sign and percent scaling are kept; SI prefixes and SMART_NUMBER
+ * become a grouped full number. Other specs, including named formats d3 cannot
+ * parse, are returned unchanged.
+ */
+export function exactFormat(spec: string | undefined): string | undefined {
+  if (!spec) return undefined;
+  if (spec === NumberFormats.SMART_NUMBER) return ',';
+  if (spec === NumberFormats.SMART_NUMBER_SIGNED) return '+,';
+  const match = D3_SPECIFIER.exec(spec);
+  // Keep fill, alignment, sign, currency and width; group the full figure.
+  return match?.[2] === 's' ? `${match[1]},` : spec;
 }
 
 /** Old-version payloads cannot opt into a default they have not migrated to. */

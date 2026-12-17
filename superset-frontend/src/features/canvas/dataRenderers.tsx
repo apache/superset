@@ -31,6 +31,7 @@ import { dataFilters, useWidgetRows } from './useWidgetRows';
 import WithQuery from './WithQuery';
 import type { FieldMetadata } from './echarts/chartData';
 import {
+  exactFormat,
   metricFormat,
   inheritsMetricFormats,
   valueFormatter,
@@ -69,8 +70,10 @@ const metricLabels = (binding: unknown): string[] => {
 };
 
 /**
- * The metric as a compact number, with the full figure in a tooltip. Asking
- * for decimal places shows the full figure instead.
+ * The metric as a compact number, with the exact figure in a tooltip. A saved
+ * format keeps its currency, sign and percent scaling in both; only its
+ * compaction is left out of the tooltip. Asking for decimal places shows the
+ * full figure instead.
  */
 export function formatMetric(
   value: number | null | undefined,
@@ -83,7 +86,6 @@ export function formatMetric(
   }
   const explicit = decimals > 0 ? `,.${decimals}f` : undefined;
   const inherited = suppressInherited ? undefined : metricFormat(field);
-  // A saved percent/scaled format must keep the same units in the tooltip.
   const short = valueFormatter(
     field,
     NumberFormats.SMART_NUMBER,
@@ -92,14 +94,11 @@ export function formatMetric(
   )(value);
   const full = valueFormatter(
     field,
-    inherited?.d3format ?? ',',
-    explicit,
+    ',',
+    explicit ?? exactFormat(inherited?.d3format),
     suppressInherited,
   )(value);
-  return {
-    short,
-    full,
-  };
+  return { short, full };
 }
 
 /** The first row's value of the tile's metric, as a big number. */
