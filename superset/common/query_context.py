@@ -33,6 +33,7 @@ from superset.common.query_context_processor import (
 from superset.common.query_object import QueryObject
 from superset.explorables.base import Explorable
 from superset.models.slice import Slice
+from superset.utils.cache import saved_cache_timeout
 from superset.utils.core import GenericDataType
 
 if TYPE_CHECKING:
@@ -112,6 +113,9 @@ class QueryContext:
         self.client_id = client_id
         self.custom_cache_timeout = custom_cache_timeout
         self.cache_values = cache_values
+        # Set for downloads (e.g. exported files) whose result is not rendered
+        # in the browser, so engine fetch memory caps do not apply.
+        self.is_download = False
         # Normalize the contribution totals query before any cache key is
         # computed. The return value is unused here; we only need the side
         # effect on the totals query's row_limit.
@@ -157,9 +161,7 @@ class QueryContext:
         """
         if self.custom_cache_timeout is not None:
             return self.custom_cache_timeout
-        if self.slice_ and self.slice_.cache_timeout is not None:
-            return self.slice_.cache_timeout
-        return self.datasource.cache_timeout
+        return saved_cache_timeout(self.slice_, self.datasource)[0]
 
     def query_cache_key(self, query_obj: QueryObject, **kwargs: Any) -> str | None:
         return self._processor.query_cache_key(query_obj, **kwargs)

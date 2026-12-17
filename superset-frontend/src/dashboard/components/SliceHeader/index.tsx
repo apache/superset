@@ -49,6 +49,8 @@ import {
 } from '@superset-ui/core/components';
 import { useSelector } from 'react-redux';
 import SliceHeaderControls from 'src/dashboard/components/SliceHeaderControls';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import { useIsMobile } from 'src/hooks/useIsMobile';
 import { SliceHeaderControlsProps } from 'src/dashboard/components/SliceHeaderControls/types';
 import MemoizedFiltersBadge from 'src/dashboard/components/FiltersBadge';
@@ -119,7 +121,7 @@ const ChartHeaderStyles = styled.div`
     & > .header-controls {
       display: flex;
       align-items: center;
-      height: 24px;
+      min-height: 24px;
     }
 
     .dropdown.btn-group {
@@ -167,6 +169,7 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
       annotationQuery = {},
       annotationError = {},
       cachedDttm = null,
+      cacheTimeout = null,
       queriedDttm = null,
       updatedDttm = null,
       isCached = [],
@@ -220,6 +223,18 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
 
     const secondQueryResponse = useSelector<RootState, QueryData | undefined>(
       state => state.charts[slice.slice_id].queriesResponse?.[1],
+    );
+
+    const queriesResponse = useSelector<RootState, QueryData[] | null>(
+      state => state.charts[slice.slice_id].queriesResponse,
+    );
+
+    const chartUpdateStartTime = useSelector<RootState, number>(
+      state => state.charts[slice.slice_id].chartUpdateStartTime,
+    );
+
+    const chartUpdateEndTime = useSelector<RootState, number | null>(
+      state => state.charts[slice.slice_id].chartUpdateEndTime,
     );
 
     const [isDescriptionOpen, setIsDescriptionOpen] = useState(false);
@@ -314,6 +329,10 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
               />
             </div>
           </Tooltip>
+          <ViewListExtension
+            viewId={ViewLocations.dashboard.chartNameCell}
+            viewProps={{ assetId: slice.slice_id }}
+          />
           {!!Object.values(annotationQuery).length && (
             <Tooltip
               id="annotations-loading-tooltip"
@@ -408,6 +427,7 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
                   isCached={isCached}
                   isExpanded={isExpanded}
                   cachedDttm={cachedDttm}
+                  cacheTimeout={cacheTimeout}
                   queriedDttm={queriedDttm}
                   updatedDttm={updatedDttm}
                   toggleExpandSlice={toggleExpandSlice}
@@ -437,6 +457,9 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
                   exportPivotExcel={exportPivotExcel}
                   chartHolderRef={chartHolderRef}
                   ownState={ownState}
+                  queriesResponse={queriesResponse}
+                  chartUpdateStartTime={chartUpdateStartTime}
+                  chartUpdateEndTime={chartUpdateEndTime}
                 />
               )}
             </>

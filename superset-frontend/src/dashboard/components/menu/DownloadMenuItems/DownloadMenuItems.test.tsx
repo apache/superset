@@ -32,6 +32,10 @@ import {
   isFeatureEnabled,
   SupersetClient,
 } from '@superset-ui/core';
+import {
+  isDownloadReasonRequired,
+  requestDownloadReason,
+} from 'src/utils/downloadReason';
 import downloadAsImage from 'src/utils/downloadAsImage';
 import downloadAsPdf from 'src/utils/downloadAsPdf';
 import { useDownloadMenuItems } from '.';
@@ -66,6 +70,12 @@ jest.mock('src/components/MessageToasts/withToasts', () => ({
   }),
 }));
 
+jest.mock('src/utils/downloadReason', () => ({
+  ...jest.requireActual('src/utils/downloadReason'),
+  isDownloadReasonRequired: jest.fn().mockReturnValue(false),
+  requestDownloadReason: jest.fn(),
+}));
+
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
   isFeatureEnabled: jest.fn().mockReturnValue(false),
@@ -88,6 +98,7 @@ const createProps = () => ({
   title: 'Download',
   submenuKey: 'download',
   userCanExport: true,
+  canExportAsExample: true,
 });
 
 // The default test store has an empty user; most tests exercise a logged-in
@@ -110,6 +121,7 @@ const MenuWrapper = () => {
 const MenuWrapperWithProps = (
   overrides: Partial<ReturnType<typeof createProps>> & {
     canExportImage?: boolean;
+    canExportAsExample?: boolean;
     editMode?: boolean;
   },
 ) => {
@@ -158,6 +170,7 @@ beforeEach(() => {
   // Reset the implementation each test: clearAllMocks resets call history but
   // not mockReturnValue, so an override in one test would otherwise leak.
   (isFeatureEnabled as jest.Mock).mockReturnValue(false);
+  (isDownloadReasonRequired as jest.Mock).mockReturnValue(false);
   // @ts-ignore
   delete window.location;
   window.location = { href: '' } as string & Location;
@@ -165,7 +178,15 @@ beforeEach(() => {
 
 // "Export Images to Excel" is gated on the webdriver screenshot feature flags.
 const enableWebDriverScreenshot = () =>
-  (isFeatureEnabled as jest.Mock).mockReturnValue(true);
+  (isFeatureEnabled as jest.Mock).mockImplementation(
+    (flag: FeatureFlag) =>
+      flag === FeatureFlag.EnableDashboardScreenshotEndpoints ||
+      flag === FeatureFlag.EnableDashboardDownloadWebDriverScreenshot,
+  );
+
+// REQUIRE_DOWNLOAD_REASON is a config setting: switch it on and stub the dialog.
+const requireDownloadReason = () =>
+  (isDownloadReasonRequired as jest.Mock).mockReturnValue(true);
 
 afterEach(() => {
   fetchMock.removeRoutes();
@@ -238,6 +259,25 @@ test('sessions without a user id get the data export but no bundle exports', () 
 
   expect(screen.getByText('Export Data to Excel')).toBeInTheDocument();
   expect(screen.queryByText('Export YAML')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export as Example')).not.toBeInTheDocument();
+});
+
+test('Export as Example does not depend on userCanExport', () => {
+  render(<MenuWrapperWithProps userCanExport={false} canExportAsExample />, {
+    useRedux: true,
+    initialState: loggedInState,
+  });
+
+  expect(screen.getByText('Export as Example')).toBeInTheDocument();
+});
+
+test('Export as Example is hidden without the can_export_as_example permission', () => {
+  render(<MenuWrapperWithProps canExportAsExample={false} />, {
+    useRedux: true,
+    initialState: loggedInState,
+  });
+
+  expect(screen.getByText('Export YAML')).toBeInTheDocument();
   expect(screen.queryByText('Export as Example')).not.toBeInTheDocument();
 });
 
@@ -508,6 +548,40 @@ test('Export Data to Excel polls status and auto-downloads once ready', async ()
   });
 });
 
+test('Export Data to Excel asks for a download reason when required and sends it', async () => {
+  requireDownloadReason();
+  (requestDownloadReason as jest.Mock).mockResolvedValue('WP-1 audit');
+  mockQueuedResponse();
+
+  render(<MenuWrapper />, { useRedux: true });
+  await userEvent.click(screen.getByText('Export Data to Excel'), {
+    pointerEventsCheck: 0,
+  });
+
+  await waitFor(() => {
+    expect(requestDownloadReason).toHaveBeenCalledTimes(1);
+    expect(mockSupersetClient.post).toHaveBeenCalledWith({
+      endpoint:
+        '/api/v1/dashboard/123/export_xlsx/?download_reason=WP-1%20audit',
+      fetchRetryOptions: { retries: 0 },
+      jsonPayload: { active_data_mask: {}, mode: 'data' },
+      parseMethod: 'raw',
+    });
+  });
+});
+
+test('Export Data to Excel is aborted when the download reason dialog is cancelled', async () => {
+  requireDownloadReason();
+  (requestDownloadReason as jest.Mock).mockResolvedValue(null);
+
+  render(<MenuWrapper />, { useRedux: true });
+  await userEvent.click(screen.getByText('Export Data to Excel'), {
+    pointerEventsCheck: 0,
+  });
+
+  await waitFor(() => expect(requestDownloadReason).toHaveBeenCalledTimes(1));
+  expect(mockSupersetClient.post).not.toHaveBeenCalled();
+});
 test('the ready download goes through an anchor and never navigates the page', async () => {
   jest.useFakeTimers();
   mockQueuedResponse();

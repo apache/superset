@@ -58,6 +58,9 @@ def create_test_roles_with_users(app_context: AppContext):
         )
         for i in range(3)
     ]
+    assert user1
+    assert user2
+    assert user3
 
     test_group = security_manager.add_group(
         name="test_group_1",
@@ -174,6 +177,18 @@ class TestSecurityGuestTokenApi(SupersetTestCase):
         self.login(GAMMA_USERNAME)
         response = self.client.post(self.uri)
         self.assert403(response)
+
+    def test_post_guest_token_wrong_content_type(self):
+        """
+        Security API: Posting a guest token request with a non-JSON
+        Content-Type (or no body) should return a clean 400, not an
+        unhandled 500.
+        """
+        self.login(ADMIN_USERNAME)
+        response = self.client.post(
+            self.uri, data="not-json", content_type="text/plain"
+        )
+        self.assert400(response)
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_post_guest_token_authorized(self):

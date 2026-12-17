@@ -56,6 +56,7 @@ from superset.mcp_service.common.error_schemas import (
     DatasetContext,
 )
 from superset.mcp_service.explore.schemas import GenerateExploreLinkResponse
+from superset.mcp_service.utils.tool_errors import report_tool_error
 from superset.mcp_service.utils.url_utils import (
     extract_permalink_key_from_url,
     get_superset_base_url,
@@ -267,11 +268,20 @@ async def generate_explore_link(  # noqa: C901
                 normalized_config = DatasetValidator.normalize_column_names(
                     config, request.dataset_id
                 )
+            except ValueError as ex:
+                return GenerateExploreLinkResponse(
+                    url="",
+                    form_data={},
+                    permalink_key=None,
+                    form_data_key=None,
+                    chart_type_label=None,
+                    error=DatasetValidator.normalization_error(ex),
+                    success=False,
+                )
             except (
                 ImportError,
                 AttributeError,
                 KeyError,
-                ValueError,
                 TypeError,
             ) as norm_err:
                 logger.warning(
@@ -386,19 +396,15 @@ async def generate_explore_link(  # noqa: C901
             ),
         )
     except Exception as e:
-        await ctx.error(
-            "Explore link generation failed for dataset_id=%s, chart_type=%s: %s: %s"
-            % (
-                request.dataset_id,
-                chart_type,
-                type(e).__name__,
-                str(e),
-            )
+        # The exception text stays in the server log; the client gets a
+        # host-owned message only.
+        error_message = await report_tool_error(
+            ctx,
+            "Failed to generate explore link",
+            e,
+            dataset_id=request.dataset_id,
+            chart_type=chart_type,
         )
-        # ``details`` intentionally omits ``str(e)`` so internal info
-        # (file paths, schema names) isn't echoed to the MCP response.
-        # The raw exception is already captured in the server-side log
-        # above via ``ctx.error``.
         return GenerateExploreLinkResponse(
             url="",
             form_data={},
@@ -409,9 +415,7 @@ async def generate_explore_link(  # noqa: C901
                 error_type="generation_failed",
                 error_code="MCP_EXPLORE_GENERATION_FAILED",
                 message="Failed to generate explore link",
-                details=(
-                    "An unexpected error occurred; check server logs for details."
-                ),
+                details=error_message,
             ),
             success=False,
         )
@@ -472,8 +476,22 @@ async def _generate_for_semantic_view(
     await ctx.report_progress(3, 4, "Converting configuration to form data")
     # No dataset ID here: use the authorized view metadata to correct any
     # dataset-backed temporal defaults applied by the chart plugin.
+    try:
+        config = DatasetValidator.normalize_column_names(
+            request.config, target.id, dataset_context=_context
+        )
+    except ValueError as ex:
+        return GenerateExploreLinkResponse(
+            url="",
+            form_data={},
+            permalink_key=None,
+            form_data_key=None,
+            chart_type_label=None,
+            error=DatasetValidator.normalization_error(ex),
+            success=False,
+        )
     form_data: dict[str, Any] = map_config_to_form_data(
-        request.config,
+        config,
         dataset_id=None,
         temporal_columns={
             column["name"]

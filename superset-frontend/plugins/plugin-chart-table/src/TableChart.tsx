@@ -362,6 +362,10 @@ function getTimeRangeFromGranularity(
   switch (granularity) {
     case TimeGranularity.SECOND:
       return [startTime, new Date(time + MS_IN_SECOND)];
+    case TimeGranularity.FIVE_SECONDS:
+      return [startTime, new Date(time + MS_IN_SECOND * 5)];
+    case TimeGranularity.THIRTY_SECONDS:
+      return [startTime, new Date(time + MS_IN_SECOND * 30)];
     case TimeGranularity.MINUTE:
       return [startTime, new Date(time + MS_IN_MINUTE)];
     case TimeGranularity.FIVE_MINUTES:
@@ -370,8 +374,11 @@ function getTimeRangeFromGranularity(
       return [startTime, new Date(time + MS_IN_MINUTE * 10)];
     case TimeGranularity.FIFTEEN_MINUTES:
       return [startTime, new Date(time + MS_IN_MINUTE * 15)];
+    case TimeGranularity.HALF_HOUR:
     case TimeGranularity.THIRTY_MINUTES:
       return [startTime, new Date(time + MS_IN_MINUTE * 30)];
+    case TimeGranularity.SIX_HOURS:
+      return [startTime, new Date(time + MS_IN_HOUR * 6)];
     case TimeGranularity.HOUR:
       return [startTime, new Date(time + MS_IN_HOUR)];
     case TimeGranularity.DAY:
@@ -390,6 +397,7 @@ function getTimeRangeFromGranularity(
       ];
     case TimeGranularity.MONTH:
       return [startTime, new Date(Date.UTC(year, month + 1, 1))];
+    case TimeGranularity.QUARTER_YEAR:
     case TimeGranularity.QUARTER:
       return [
         startTime,
@@ -402,6 +410,28 @@ function getTimeRangeFromGranularity(
   }
 }
 
+function SummaryValue({
+  column,
+  value,
+  allowRenderHtml,
+}: {
+  column: DataColumnMeta;
+  value: DataRecordValue;
+  allowRenderHtml: boolean;
+}) {
+  const [isHtml, text] = formatColumnValue(column, value);
+  if (isHtml && allowRenderHtml) {
+    return (
+      <strong
+        // Safe: HTML is sanitized via formatColumnValue
+        // eslint-disable-next-line react/no-danger
+        dangerouslySetInnerHTML={{ __html: text }}
+      />
+    );
+  }
+  return <strong>{text}</strong>;
+}
+
 export default function TableChart<D extends DataRecord = DataRecord>(
   props: TableChartTransformedProps<D> & {
     sticky?: DataTableProps<D>['sticky'];
@@ -409,6 +439,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 ) {
   const {
     timeGrain,
+    timeGrainColumns = [],
     height,
     width,
     data,
@@ -442,6 +473,23 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     slice_id,
     columnLabelToNameMap = {},
   } = props;
+
+  const timeGrainColumnSet = useMemo(
+    () => new Set(timeGrainColumns),
+    [timeGrainColumns],
+  );
+  const getAppliedTimeGrain = useCallback(
+    (columnKey: string) => {
+      const resolvedColumn = columnLabelToNameMap[columnKey] ?? columnKey;
+      return !isRawRecords &&
+        timeGrain &&
+        (resolvedColumn === DTTM_ALIAS ||
+          timeGrainColumnSet.has(resolvedColumn))
+        ? timeGrain
+        : undefined;
+    },
+    [columnLabelToNameMap, isRawRecords, timeGrain, timeGrainColumnSet],
+  );
 
   const comparisonColumns = useMemo(
     () => [
@@ -595,11 +643,12 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                         col: resolvedCol,
                         op: 'IS NULL' as const,
                       };
+                    const grain = getAppliedTimeGrain(resolvedCol);
                     return {
                       col: resolvedCol,
                       op: 'IN' as const,
                       val: val.map(el => getCrossFilterValue(el!, column)),
-                      grain: resolvedCol === DTTM_ALIAS ? timeGrain : undefined,
+                      ...(grain ? { grain } : {}),
                     };
                   }),
           },
@@ -622,6 +671,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       timeGrain,
       columnLabelToNameMap,
       columnsMeta,
+      getAppliedTimeGrain,
     ],
   );
 
@@ -655,7 +705,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       return columnsMeta;
     }
     const allColumns = comparisonColumns[0].key;
-    const main = comparisonLabels[0];
+    const [main] = comparisonLabels;
     const showAllColumns = selectedComparisonColumns.includes(allColumns);
 
     return columnsMeta.filter(({ label, key }) => {
@@ -694,6 +744,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         clientY: number,
       ) => {
         const drillToDetailFilters: BinaryQueryObjectFilterClause[] = [];
+        const grain = getAppliedTimeGrain(cellPoint.key);
+        const isNullCellValue =
+          cellPoint.value == null ||
+          (cellPoint.value instanceof DateWithFormatter &&
+            cellPoint.value.input == null);
         filteredColumnsMeta.forEach(col => {
           if (!col.isMetric) {
             const dataRecordValue = value[col.key];
@@ -750,12 +805,9 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                 filters: [
                   {
                     col: cellPoint.key,
-                    op: (cellPoint.value == null ||
-                    (cellPoint.value instanceof DateWithFormatter &&
-                      cellPoint.value.input == null)
-                      ? 'IS NULL'
-                      : '==') as any,
+                    op: (isNullCellValue ? 'IS NULL' : '==') as any,
                     val: extractTextFromHTML(cellPoint.value),
+                    ...(grain && !isNullCellValue ? { grain } : {}),
                   },
                 ],
                 groupbyFieldName: 'groupby',
@@ -770,6 +822,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     filteredColumnsMeta,
     getCrossFilterDataMask,
     timeGrain,
+    getAppliedTimeGrain,
   ]);
 
   const getHeaderColumns = useCallback(
@@ -1062,7 +1115,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
     sortedEntries.forEach(([key, value]) => {
       // Calculate the number of placeholder columns needed before the current header
-      const startPosition = value[0];
+      const [startPosition] = value;
       const colSpan = value.length;
       // Retrieve the originalLabel from the first column in this group.
       // Use visibleColumnsMeta to ensure consistent indexing with the actual table columns.
@@ -1219,8 +1272,9 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               formatter: ColorFormatters[number],
               valueToFormat: any,
             ) => {
-              const formatterResult =
-                formatter.getColorFromValue(valueToFormat);
+              const formatterResult = formatter.getColorFromRow
+                ? formatter.getColorFromRow(row.original)
+                : formatter.getColorFromValue(valueToFormat);
               if (!formatterResult) return;
 
               if (
@@ -1535,9 +1589,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             </th>
           ) : (
             <td key={`footer-total-${i}`} style={sharedStyle}>
-              <strong>
-                {formatColumnValue(column, displayedTotals[key])[1]}
-              </strong>
+              <SummaryValue
+                column={column}
+                value={displayedTotals[key]}
+                allowRenderHtml={allowRenderHtml}
+              />
             </td>
           )
         ) : undefined,
