@@ -28,6 +28,7 @@ from typing import Any, Callable, Iterator, TYPE_CHECKING, TypeGuard, TypeVar
 
 import backoff
 import jwt
+import requests
 from flask import current_app as app, g, url_for
 from marshmallow import EXCLUDE, fields, post_load, Schema, validate
 from sqlalchemy.orm import Session
@@ -236,6 +237,18 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             if force:
                 token_session.commit()  # pylint: disable=consider-using-transaction
             raise OAuth2TokenRefreshError() from None
+        # A network-level failure talking to the OAuth2 provider (timeout, DNS,
+        # connection refused, 5xx raised via raise_for_status) is an external/
+        # transient condition, not a Superset bug; log it as a warning and
+        # surface it as a 400 so it doesn't page as a 500 error.
+        except requests.exceptions.RequestException as ex:
+            logger.warning(
+                "OAuth2 token refresh failed: database_id=%s engine=%s error_type=%s",
+                database_id,
+                db_engine_spec.engine,
+                type(ex).__name__,
+            )
+            raise OAuth2Error("Token refresh failed", status=400) from None
         # Engine specs can delegate to arbitrary provider clients that do not share an
         # exception base class. Sanitize every other provider-boundary failure while
         # preserving the refresh token for a later retry.

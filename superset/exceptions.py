@@ -503,14 +503,15 @@ class OAuth2Error(SupersetErrorException):
 
     query_id: int | None = None
 
-    def __init__(self, error: str):
+    def __init__(self, error: str, status: Optional[int] = None):
         super().__init__(
             SupersetError(
                 message="Something went wrong while doing OAuth2",
                 error_type=SupersetErrorType.OAUTH2_REDIRECT_ERROR,
                 level=ErrorLevel.ERROR,
                 extra={"error": error},
-            )
+            ),
+            status=status,
         )
 
 

@@ -112,6 +112,40 @@ def test_get_oauth2_access_token_base_refresh(mocker: MockerFixture) -> None:
     db.session.add.assert_called_with(token)
 
 
+def test_get_oauth2_access_token_provider_timeout_warns_and_400s(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A network-level failure talking to the OAuth2 provider (eg. a read timeout)
+    is an external/transient condition, not a Superset bug: it should be logged
+    as a warning, not an error, and surfaced as a 400.
+    """
+    import requests
+
+    db = mocker.patch("superset.utils.oauth2.db")
+    db_engine_spec = mocker.MagicMock()
+    db_engine_spec.oauth2_exception = ValueError
+    db_engine_spec.get_oauth2_fresh_token.side_effect = requests.exceptions.ReadTimeout(
+        "timed out"
+    )
+    token = mocker.MagicMock()
+    token.access_token = "access-token"  # noqa: S105
+    token.access_token_expiration = datetime(2024, 1, 1)
+    token.refresh_token = "refresh-token"  # noqa: S105
+    db.session.query().filter_by().one_or_none.return_value = token
+
+    with freeze_time("2024-01-02"):
+        with caplog.at_level(logging.DEBUG):
+            with pytest.raises(OAuth2Error) as excinfo:
+                get_oauth2_access_token({}, 1, 1, db_engine_spec)
+
+    assert excinfo.value.status == 400
+    assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+    # the refresh token is preserved for a later retry
+    db.session.delete.assert_not_called()
+
+
 def test_get_oauth2_access_token_base_no_refresh(mocker: MockerFixture) -> None:
     """
     Test `get_oauth2_access_token` when token is expired and there's no refresh.
