@@ -5823,6 +5823,32 @@ def test_get_rls_filters_uses_table_id_directly(
     assert isinstance(result, list)
 
 
+def test_get_guest_rls_filters_uses_dataset_id_directly(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    Matching guest rules to a dataset reads ``dataset.id``, never ``dataset.data``.
+
+    ``data`` serializes every column and metric, so building it once per rule
+    made guest queries on wide datasets slow.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+
+    dataset = mocker.MagicMock()
+    dataset.id = 42
+    type(dataset).data = mocker.PropertyMock(
+        side_effect=AssertionError("dataset.data should not be accessed")
+    )
+    scoped = {"dataset": 42, "clause": "a = 1"}
+    other = {"dataset": 7, "clause": "b = 1"}
+    unscoped = {"clause": "c = 1"}
+    guest_user = mocker.MagicMock(rls=[scoped, other, unscoped])
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=guest_user)
+
+    assert sm.get_guest_rls_filters(dataset) == [scoped, unscoped]
+
+
 def test_get_rls_filters_returns_cached_result(
     mocker: MockerFixture,
     app_context: None,
