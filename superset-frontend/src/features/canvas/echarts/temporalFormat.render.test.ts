@@ -155,7 +155,8 @@ test.each([
 
 test.each([
   [{ axisLabel: { formatter: 'Period {value}' } }, undefined, 'Period 2002-12'],
-  // The v4-to-v5 migrator writes this pin for an unformatted monthly axis.
+  // The v3-to-v4 migrator (`_upgrade_display_formats`) writes this pin for an
+  // unformatted monthly axis.
   [{ axisLabel: { formatter: '{value}' } }, undefined, '2002-12'],
   [{ axisLabel: { formatter: '' } }, undefined, ''],
   [{ axisLabel: { formatter: null } }, undefined, '2002-12'],
