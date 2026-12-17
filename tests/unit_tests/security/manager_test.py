@@ -2347,7 +2347,8 @@ def test_query_context_modified_pivot_novel_column_still_tampered(
 ) -> None:
     """
     Recognizing pivot row and column controls does not authorize a column the
-    chart does not store.
+    chart does not store, including an adhoc column that reuses a saved label
+    with different SQL.
     """
     metric: AdhocMetric = {
         "expressionType": "SIMPLE",
@@ -2372,14 +2373,33 @@ def test_query_context_modified_pivot_novel_column_still_tampered(
     query_context.result_type = None
     assert query_context_modified(query_context)
 
+    # Same label as a saved adhoc dimension, different SQL.
+    saved_region: AdhocColumn = {"label": "region", "sqlExpression": "region"}
+    spoofed_region: AdhocColumn = {
+        "label": "region",
+        "sqlExpression": "secret_col",
+    }
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [saved_region],
+        "groupbyColumns": [],
+        "metrics": [metric],
+    }
+    query_context.queries = [QueryObject(columns=[spoofed_region], metrics=[metric])]
+    assert query_context_modified(query_context)
+
 
 def test_query_context_modified_pivot_base_axis_column_reference(
     mocker: MockerFixture,
 ) -> None:
     """
     A temporal pivot dimension sent as a ``BASE_AXIS`` column reference
-    (``isColumnReference``) still matches the physical column saved under
-    ``groupbyColumns``.
+    matches the physical column saved under ``groupbyColumns``.
+
+    The pivot query sets ``isColumnReference`` only for a semantic view.
+    ``_base_axis_physical_column`` always sets that flag, so this covers
+    that shape only. A regular dataset pivot with a time grain omits it
+    and is still rejected; that chart still needs a saved query context.
     """
     metric = "SUM(n)"
     year_axis = _base_axis_physical_column("year", "P1Y")
@@ -2402,6 +2422,44 @@ def test_query_context_modified_pivot_base_axis_column_reference(
     ]
     query_context.result_type = None
     assert not query_context_modified(query_context)
+
+
+def test_query_context_modified_pivot_dataset_time_grain_still_rejected(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A regular-dataset pivot with a time grain sends the temporal dimension
+    as a ``BASE_AXIS`` column and does not set ``isColumnReference``. That
+    dict does not match the string saved in ``groupbyColumns``, so a guest
+    is still rejected when the chart has no saved query context.
+    """
+    metric = "SUM(n)"
+    year_axis = cast(
+        AdhocColumn,
+        {
+            "timeGrain": "P1Y",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "year",
+            "label": "year",
+            "expressionType": "SQL",
+        },
+    )
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.queries = [
+        QueryObject(columns=["region", year_axis], metrics=[metric])
+    ]
+    query_context.result_type = None
+    assert query_context_modified(query_context)
 
 
 def test_query_context_modified_novel_values_still_tampered(
