@@ -518,14 +518,20 @@ passed this way.
 Each entry is matched to a native filter on the dashboard by column name (ignoring case and
 surrounding spaces):
 
-- **When a native filter targets that column**, the entry becomes that filter's value. The
-  entry is then removed from the URL, since the dashboard's usual filter state carries it
-  from there. Use only a value or list, on a column with a select filter. Other operators
-  show in the filter bar as a plain selection, and the next **Apply** filters the charts by
-  that selection, so a `NOT` can turn into its opposite. Avoid columns with a range filter:
-  `between` stops the range control from loading, and a two-value list is applied as `IN`, not as a range.
-- **When no native filter targets that column**, the condition is sent to every chart on the
-  dashboard. Charts whose dataset has no such column ignore it, so on a dashboard that mixes
+- **When a native filter targets that column and can show the entry**, the entry becomes that
+  filter's value and is removed from the URL, since the dashboard's usual filter state carries it
+  from there. A select filter shows a value or a list (one value on a single-select filter),
+  unless it uses inverse selection or a contains/starts-with match. A numeric range filter shows
+  `between`, `gte`, `lte` or a single number; a range filter limited to a minimum, maximum or
+  exact value shows only that operator.
+- **Otherwise**, the condition is sent to every chart on the dashboard, even charts the column's
+  native filter isn't scoped to. This covers a column with no native filter, and entries the
+  native filter can't show, such as `NOT`, `like`, `gt`/`lt`, or a list on a range filter
+  (applied as `IN`). A matched native filter is cleared so its default doesn't also apply. A
+  required filter keeps its default, and both apply, so a condition that excludes the default
+  returns no rows.
+
+  Charts whose dataset has no such column ignore the condition, so on a dashboard that mixes
   datasets some charts may still show unfiltered totals. The filter bar lists the condition in a
   **URL Filters** section; remove an entry there to drop it from the charts and from the URL. On a
   dashboard with no native filters, viewers who can't edit it don't get a filter bar, so they
