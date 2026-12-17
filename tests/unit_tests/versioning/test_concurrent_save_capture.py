@@ -208,10 +208,10 @@ def test_rows_are_locked_before_the_history_transaction(
     assert lock < transaction
 
 
-def test_newer_version_refusal_runs_once_per_row_per_transaction(
+def test_newer_version_refusal_runs_once_per_row_per_flush(
     capture_session: Session, app: SupersetApp
 ) -> None:
-    """A second lock pass checks only the rows it newly locks."""
+    """A second lock pass in the same flush checks only unchecked rows."""
     first: Slice = _chart(capture_session)
     second: Slice = _chart(capture_session)
     # Load both rows so a later attribute write does not autoflush.
@@ -518,3 +518,39 @@ def test_child_edit_after_skipped_parent_update_still_advances_dataset_version(
         capture_session, versions[-1].transaction_id
     )
     assert [change["path"] for change in changes] == [["metrics", "count"]]
+
+
+def test_row_skipped_as_a_no_op_is_checked_again_in_a_later_flush(
+    capture_session: Session, app: SupersetApp
+) -> None:
+    """A locked row whose UPDATE version was skipped is checked again when a
+    later flush versions it: its lock does not stop a membership version."""
+    chart: Slice = _chart(capture_session)
+    first: Slice = _chart(capture_session)
+    other: Session
+    with db.session.session_factory() as other:
+        concurrent: Slice | None = other.get(Slice, chart.id)
+        assert concurrent is not None
+        concurrent.description = "Shared edit"
+        other.commit()
+    first.description = "Allocates this transaction's id"
+    capture_session.flush()
+    unit: Any = versioning_manager.unit_of_work(capture_session)
+    own_id: Any = unit.current_transaction.id
+
+    with patch.object(
+        unit, "_refuse_newer_versions", wraps=unit._refuse_newer_versions
+    ) as refuse:
+        chart.description = "Shared edit"
+        capture_session.flush()
+        assert not any(
+            key[0] is version_class(Slice) and key[1] == (chart.id, own_id)
+            for key in unit.version_objs
+        )
+        chart.description = "Real change"
+        capture_session.flush()
+
+    checked: list[list[Any]] = [
+        targets for (_connection, targets), _ in refuse.call_args_list
+    ]
+    assert checked == [[chart], [chart]]

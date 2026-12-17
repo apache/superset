@@ -190,6 +190,7 @@ class CaptureUnitOfWork(UnitOfWork):
         self._capture_allowed: bool | None = None
         self._written_rows: dict[tuple[Any, ...], dict[str, Any] | None] = {}
         self._locked: set[tuple[Any, ...]] = set()
+        self._checked: set[tuple[Any, ...]] = set()
 
     def queue_parent_version(self, target: Any) -> None:
         """Anchor child edits without replacing this transaction's parent operation.
@@ -281,13 +282,14 @@ class CaptureUnitOfWork(UnitOfWork):
         # locks in the same global order. A table with any delete takes the
         # full lock for all its rows rather than splitting the key order.
         groups: dict[Any, list[Any]] = defaultdict(list)
-        newly_locked: list[Any] = []
+        unchecked: list[Any] = []
         for target in targets:
             lock_id: tuple[Any, ...] = (_lock_key(target), target in deleted)
+            if lock_id not in self._checked:
+                unchecked.append(target)
             if lock_id in self._locked:
                 continue
             self._locked.add(lock_id)
-            newly_locked.append(target)
             groups[sa.inspect(target).mapper].append(target)
         for mapper in sorted(groups, key=lambda item: _lock_key(groups[item][0])[:2]):
             rows: list[Any] = groups[mapper]
@@ -301,17 +303,13 @@ class CaptureUnitOfWork(UnitOfWork):
                     deleting=any(target in deleted for target in rows),
                 )
             ).all()
-        # A row this transaction already holds cannot gain a newer version
-        # from another writer, so only rows locked by this call are checked.
-        if self.current_transaction is not None and newly_locked:
-            try:
-                self._refuse_newer_versions(connection, newly_locked)
-            except VersionOrderConflictError:
-                # Rows that failed the check are not cleared: a caller that
-                # catches the error and flushes again must be refused again.
-                for target in newly_locked:
-                    self._locked.discard((_lock_key(target), target in deleted))
-                raise
+        # Checked once per flush: both before_flush passes share the result,
+        # and a row not versioned by this flush is checked again next flush.
+        if self.current_transaction is not None and unchecked:
+            self._refuse_newer_versions(connection, unchecked)
+            self._checked.update(
+                (_lock_key(target), target in deleted) for target in unchecked
+            )
 
     def _refuse_newer_versions(
         self, connection: Connection, targets: list[Any]
@@ -442,6 +440,7 @@ class CaptureUnitOfWork(UnitOfWork):
         """Discard savepoint-local state while preserving the capture decision."""
         # Rolling back a savepoint releases row locks taken after it.
         self._locked = set()
+        self._checked = set()
         self.release_version_session()
         self.current_transaction = checkpoint.transaction if checkpoint else None
         self.operations = checkpoint.operations if checkpoint else Operations()
@@ -452,6 +451,7 @@ class CaptureUnitOfWork(UnitOfWork):
         """Discard denied operations, including relationship-table statements."""
         if session is self.version_session:
             return
+        self._checked = set()
         if not self.capture_if_needed(session):
             self.operations = Operations()
             self.pending_statements.clear()
