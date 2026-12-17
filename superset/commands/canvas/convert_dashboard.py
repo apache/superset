@@ -26,7 +26,13 @@ from typing import Any
 from pydantic import TypeAdapter, ValidationError
 
 from superset import db, security_manager
-from superset.canvas.conversion import ChartInfo, convert_dashboard, Issue
+from superset.canvas.conversion import (
+    ChartInfo,
+    convert_dashboard,
+    filter_dataset_ids,
+    Issue,
+)
+from superset.canvas.definition.ops import unreadable_datasets
 from superset.canvas.definition.schemas import Operation
 from superset.commands.base import BaseCommand
 from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
@@ -60,10 +66,11 @@ class ConvertDashboardToCanvasCommand(BaseCommand):
     layout, native filters, cross-filter scopes and settings are mapped by
     ``superset.canvas.conversion``, which also reports what was left out.
 
-    The caller needs to read the dashboard; a chart they cannot read is left
-    out and reported rather than placed, so the canvas never shows them more
-    than the dashboard did. The canvas and its widgets are created in one
-    transaction: a conversion either lands whole or not at all.
+    The caller needs to read the dashboard; a chart, or a filter's dataset,
+    they cannot read is left out and reported rather than placed, so the
+    canvas never shows them more than the dashboard did. The canvas and its
+    widgets are created in one transaction: a conversion either lands whole
+    or not at all.
     """
 
     def __init__(
@@ -82,9 +89,13 @@ class ConvertDashboardToCanvasCommand(BaseCommand):
         self.validate()
         assert self._dashboard is not None  # noqa: S101
         dashboard = self._dashboard
+        metadata = (
+            json.loads(dashboard.json_metadata) if dashboard.json_metadata else {}
+        )
+        dataset_ids = filter_dataset_ids(metadata)
         conversion = convert_dashboard(
             dashboard.position,
-            json.loads(dashboard.json_metadata) if dashboard.json_metadata else {},
+            metadata,
             {
                 chart.id: ChartInfo(
                     id=chart.id,
@@ -93,6 +104,7 @@ class ConvertDashboardToCanvasCommand(BaseCommand):
                 )
                 for chart in dashboard.slices
             },
+            readable_datasets=dataset_ids - unreadable_datasets(dataset_ids),
         )
         canvas = CreateCanvasCommand(
             {

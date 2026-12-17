@@ -17,7 +17,7 @@
  * under the License.
  */
 import { useEffect, useMemo, useState } from 'react';
-import type { CanvasRendererProps } from 'src/core/canvas/types';
+import type { CanvasColors, CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
 import {
   getClientErrorObject,
@@ -81,6 +81,8 @@ export function chartFilters(
   filters: CanvasRendererProps['filters'],
   chart: Pick<SavedChart, 'datasourceId' | 'datasourceType'>,
 ): QueryObjectFilterClause[] {
+  // Canvas filters name a dataset by its tables id, which a semantic view
+  // (or any non-table datasource) never matches.
   if (chart.datasourceType !== 'table') return [];
   return runtimeFilters(filters)
     .filter(filter => filter.datasetId === chart.datasourceId)
@@ -95,15 +97,22 @@ export function chartFilters(
  * The form data the chart is drawn from: its saved params with the control
  * panel's defaults filled in, as a dashboard hydrates its charts (a plugin
  * reads controls the chart never saved, such as a border color), the
- * identity its record carries, and the canvas's filters as
+ * identity its record carries (`slice_id` lets the server use the chart's
+ * cache timeout), the canvas's colors, and the canvas's filters as
  * `extra_form_data`, the way a dashboard hands native filters to its charts.
  * A global `timeRange` becomes the chart's `time_range`, on its own time
- * column, as a dashboard's time range filter does.
+ * column, as a dashboard's time range filter does, unless a time range
+ * filter on the chart's dataset already applies: the server rewrites every
+ * TEMPORAL_RANGE filter to `time_range`, so the global one would override it.
  */
 export function chartFormData(
   chart: SavedChart,
   filters: QueryObjectFilterClause[],
-  timeRange?: string,
+  {
+    chartId,
+    colors,
+    timeRange,
+  }: { chartId?: number; colors?: CanvasColors; timeRange?: string } = {},
 ): QueryFormData {
   const saved = applyDefaultFormData({
     ...chart.params,
@@ -114,12 +123,24 @@ export function chartFormData(
     saved.extra_form_data && typeof saved.extra_form_data === 'object'
       ? (saved.extra_form_data as Record<string, unknown>)
       : {};
+  const savedLabelColors =
+    saved.label_colors && typeof saved.label_colors === 'object'
+      ? (saved.label_colors as Record<string, string>)
+      : {};
+  const labelColors = colors?.labelColors ?? {};
   return {
     ...saved,
+    ...(chartId ? { slice_id: chartId } : {}),
+    ...(colors?.scheme ? { color_scheme: colors.scheme } : {}),
+    ...(Object.keys(labelColors).length
+      ? { label_colors: { ...savedLabelColors, ...labelColors } }
+      : {}),
     extra_form_data: {
       ...extra,
       ...(filters.length ? { filters } : {}),
-      ...(timeRange ? { time_range: timeRange } : {}),
+      ...(timeRange && !filters.some(({ op }) => op === 'TEMPORAL_RANGE')
+        ? { time_range: timeRange }
+        : {}),
     },
   } as QueryFormData;
 }
@@ -138,7 +159,7 @@ const describe = async (error: unknown): Promise<string> => {
  * id and the drawing is left to `AssetChart`, which runs the chart's query.
  */
 export default function ChartRenderer(widget: CanvasRendererProps) {
-  const { props, refreshKey } = widget;
+  const { props, refreshKey, colors } = widget;
   const chartId =
     typeof props?.chartId === 'number' && props.chartId > 0
       ? props.chartId
@@ -170,16 +191,21 @@ export default function ChartRenderer(widget: CanvasRendererProps) {
   const filters = dataFilters(widget);
   const timeRange = globalTimeRange(filters);
   const filtersKey = JSON.stringify([runtimeFilters(filters), timeRange]);
+  const colorsKey = JSON.stringify(colors ?? null);
   const chart = state.chartId === chartId ? state.chart : undefined;
   // Identity is the signal `AssetChart` queries on: a new object per filter
   // change or refresh, the same one otherwise.
   const formData = useMemo(
     () =>
       chart
-        ? chartFormData(chart, chartFilters(filters, chart), timeRange)
+        ? chartFormData(chart, chartFilters(filters, chart), {
+            chartId,
+            colors,
+            timeRange,
+          })
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [chart, filtersKey, refreshKey],
+    [chart, chartId, filtersKey, colorsKey, refreshKey],
   );
 
   if (!chartId) {

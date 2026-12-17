@@ -457,7 +457,10 @@ class FilterSelect(Widget):
 @widget(
     widget_type="filter.time_range",
     name="Time range filter",
-    description="A time range dashboard filter on one temporal column.",
+    description=(
+        "A time range dashboard filter on one temporal column, or on each "
+        "saved chart's own time column when it names no dataset and column."
+    ),
 )
 class FilterTimeRange(Widget):
     """
@@ -505,15 +508,27 @@ class FilterTimeRange(Widget):
     ) -> list[dict[str, Any]]:
         """
         The schema's errors, plus one for a dataset without its column or a
-        column without its dataset. Checked at commit time only: while the
-        filter is being set up, a dataset alone is what populates the column
-        choices.
+        column without its dataset. Checked on every write, drafts included,
+        so a dataset is set together with its column.
+
+        Props are stored as written and the renderer reads the aliases, so a
+        field's Python name (``dataset_id``) is refused rather than accepted
+        and stored where the renderer would not see it.
         """
         errors = super().validate_control_values(control_values)
         if errors or not control_values:
             return errors
-        if (control_values.get("datasetId") is None) != (
-            not control_values.get("column")
+        fields = cls.controls_class.model_fields
+        errors.extend(
+            {"loc": [name], "message": f"Unknown field; use {field.alias!r}"}
+            for name, field in fields.items()
+            if field.alias and field.alias != name and name in control_values
+        )
+        if errors:
+            return errors
+        parsed = cls.controls_class.model_validate(control_values)
+        if (getattr(parsed, "dataset_id", None) is None) != (
+            not getattr(parsed, "column", "")
         ):
             errors.append(
                 {

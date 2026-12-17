@@ -91,8 +91,18 @@ test('filters on the chart dataset become query filters; others are left out', (
 });
 
 test("a global time range becomes the chart's own time_range", () => {
-  const formData = chartFormData(chart, [], 'Last year');
+  const formData = chartFormData(chart, [], { timeRange: 'Last year' });
   expect(formData.extra_form_data).toEqual({ time_range: 'Last year' });
+  // A time range on the chart's own dataset wins over the global one.
+  expect(
+    chartFormData(
+      chart,
+      [{ col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' }],
+      { timeRange: 'Last year' },
+    ).extra_form_data,
+  ).toEqual({
+    filters: [{ col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' }],
+  });
   // The column-less value is not a column filter for the chart's dataset.
   expect(
     chartFilters([filter('when', { timeRange: 'Last year' })], chart),
@@ -110,6 +120,20 @@ test('the form data keeps the saved params, fills control defaults and names the
     viz_type: 'table',
     datasource: '3__table',
     extra_form_data: { filters: [{ col: 'region', op: 'IN', val: ['EU'] }] },
+  });
+  expect(
+    chartFormData(
+      { ...chart, params: { label_colors: { EU: '#000', US: '#111' } } },
+      [],
+      {
+        chartId: 42,
+        colors: { scheme: 'bnbColors', labelColors: { EU: '#fff' } },
+      },
+    ),
+  ).toMatchObject({
+    slice_id: 42,
+    color_scheme: 'bnbColors',
+    label_colors: { EU: '#fff', US: '#111' },
   });
   // Without filters the saved extra_form_data is passed through untouched.
   expect(
@@ -144,6 +168,7 @@ test('the saved chart is read once and drawn with the canvas filters', async () 
     metrics: ['count'],
     viz_type: 'table',
     datasource: '3__table',
+    slice_id: 42,
     extra_form_data: { filters: [{ col: 'region', op: 'IN', val: ['EU'] }] },
   });
   expect(fetchMock.callHistory.calls('glob:*/api/v1/chart/42')).toHaveLength(1);

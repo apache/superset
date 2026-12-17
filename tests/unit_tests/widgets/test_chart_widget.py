@@ -37,6 +37,17 @@ def test_chart_schema_requires_a_positive_chart_id() -> None:
     assert [error["loc"] for error in errors] == [["chartId"]]
 
 
+def test_chart_refuses_ids_the_renderer_would_not_read(mocker) -> None:
+    find = mocker.patch("superset.widgets.builtin.ChartDAO.find_by_id")
+    assert Chart.validate_control_values({"chart_id": 7}) == [
+        {"loc": ["chartId"], "message": "Field required"}
+    ]
+    assert Chart.validate_control_values({"chartId": "7"}) == [
+        {"loc": ["chartId"], "message": "Input should be a valid integer"}
+    ]
+    find.assert_not_called()
+
+
 def test_chart_refuses_a_chart_the_author_cannot_read(mocker) -> None:
     mocker.patch("superset.widgets.builtin.ChartDAO.find_by_id", return_value=None)
     assert Chart.validate_control_values({"chartId": 7}) == [

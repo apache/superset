@@ -115,8 +115,9 @@ class Conversion:
 
     ops: list[dict[str, Any]] = field(default_factory=list)
     report: list[Issue] = field(default_factory=list)
-    # Canvas placement id of each converted chart, by chart id.
-    chart_nodes: dict[int, str] = field(default_factory=dict)
+    # Canvas placement ids of each converted chart, by chart id: a chart the
+    # dashboard shows twice has two placements.
+    chart_nodes: dict[int, list[str]] = field(default_factory=dict)
 
 
 def rows_for_height(height: Any) -> int:
@@ -142,17 +143,20 @@ class _Converter:
         position: dict[str, Any],
         metadata: dict[str, Any],
         charts: dict[int, ChartInfo],
+        readable_datasets: set[int] | None,
     ) -> None:
         self.position = position
         self.metadata = metadata
         self.charts = charts
+        self.readable_datasets = readable_datasets
         self.result = Conversion()
         self.taken: set[str] = set()
         # Canvas placement id of each converted native filter, by filter id.
         self.filter_nodes: dict[str, str] = {}
-        # Dashboard component ids on the path to each converted chart, for
-        # filter and cross-filter scopes, which name tabs and the root.
-        self.chart_paths: dict[int, list[str]] = {}
+        # Dashboard component ids on the path to each chart placement, by
+        # node id, for filter and cross-filter scopes, which name tabs and the
+        # root.
+        self.node_paths: dict[str, list[str]] = {}
 
     # -- helpers ----------------------------------------------------------
 
@@ -421,8 +425,8 @@ class _Converter:
                 "parent": parent,
             }
         )
-        self.result.chart_nodes[chart.id] = node_id
-        self.chart_paths[chart.id] = path
+        self.result.chart_nodes.setdefault(chart.id, []).append(node_id)
+        self.node_paths[node_id] = path
         return rows
 
     def place_column(
@@ -599,6 +603,19 @@ class _Converter:
         target = targets[0] if targets else {}
         dataset_id = target.get("datasetId")
         column = (target.get("column") or {}).get("name")
+        if (
+            filter_type in {"filter_select", "filter_time"}
+            and isinstance(dataset_id, int)
+            and self.readable_datasets is not None
+            and dataset_id not in self.readable_datasets
+        ):
+            self.report(
+                "unreadable_dataset",
+                f"Filter {name!r} is on dataset {dataset_id}, which the converting "
+                "user cannot read; left out.",
+                filter_id or None,
+            )
+            return None
         if filter_type == "filter_select":
             if not isinstance(dataset_id, int) or not isinstance(column, str):
                 self.report(
@@ -608,13 +625,8 @@ class _Converter:
                 )
                 return None
             props: dict[str, Any] = {"datasetId": dataset_id, "column": column}
-            default = (
-                (config.get("defaultDataMask") or {}).get("filterState") or {}
-            ).get("value")
-            if isinstance(default, list) and all(isinstance(v, str) for v in default):
-                props["defaultSelection"] = default
-            elif isinstance(default, str):
-                props["defaultSelection"] = [default]
+            if selection := self.select_default(config, name, filter_id):
+                props["defaultSelection"] = selection
             node_id = self.new_id(f"filter-{name}")
             self.filter_nodes[filter_id] = node_id
             return {
@@ -656,6 +668,26 @@ class _Converter:
         )
         return None
 
+    def select_default(
+        self, config: dict[str, Any], name: str, filter_id: str
+    ) -> list[str] | None:
+        default = ((config.get("defaultDataMask") or {}).get("filterState") or {}).get(
+            "value"
+        )
+        if isinstance(default, (str, int, float)):
+            default = [default]
+        if not isinstance(default, list) or not default:
+            return None
+        selection = default_selection(default)
+        if selection is None:
+            self.report(
+                "unsupported_filter_default",
+                f"Filter {name!r} has a default value a canvas select filter "
+                "cannot hold; it starts empty.",
+                filter_id or None,
+            )
+        return selection
+
     # -- scopes -----------------------------------------------------------
 
     def charts_in_scope(self, scope: Any) -> list[str] | None:
@@ -664,17 +696,18 @@ class _Converter:
         reaches everything, which the canvas's auto scope already does.
         """
         scope = scope if isinstance(scope, dict) else {}
-        root_path = [
-            p for p in scope.get("rootPath") or ["ROOT_ID"] if isinstance(p, str)
-        ]
+        # An empty ``rootPath`` reaches nothing, unlike a missing one.
+        raw_root = scope["rootPath"] if "rootPath" in scope else ["ROOT_ID"]
+        root_path = [p for p in raw_root or [] if isinstance(p, str)]
         excluded = {c for c in scope.get("excluded") or [] if isinstance(c, int)}
         if root_path == ["ROOT_ID"] and not excluded:
             return None
         return [
             node_id
-            for chart_id, node_id in self.result.chart_nodes.items()
+            for chart_id, node_ids in self.result.chart_nodes.items()
             if chart_id not in excluded
-            and any(p in root_path for p in self.chart_paths.get(chart_id, []))
+            for node_id in node_ids
+            if any(p in root_path for p in self.node_paths.get(node_id, []))
         ]
 
     def set_scope(self, kind: str, node_id: str, targets: list[str]) -> None:
@@ -702,16 +735,19 @@ class _Converter:
         global_scope = (self.metadata.get("global_chart_configuration") or {}).get(
             "scope"
         )
-        for chart_id, node_id in self.result.chart_nodes.items():
+        for chart_id in self.result.chart_nodes:
             entry = configured.get(str(chart_id)) or configured.get(chart_id) or {}
             scope = (entry.get("crossFilters") or {}).get("scope", "global")
             if scope == "global":
                 scope = global_scope
-            targets = self.charts_in_scope(scope)
-            if targets is not None:
-                # A chart never filters itself.
-                self.set_scope(
-                    "crossFilter", node_id, [t for t in targets if t != node_id]
+            # No canvas widget emits cross-filters, so a narrowed scope has no
+            # node to hold it; a set_scope on a chart would fail validation.
+            if self.charts_in_scope(scope) is not None:
+                self.report(
+                    "unsupported_setting",
+                    f"Chart {chart_id}'s cross-filter scope has no canvas "
+                    "equivalent: canvas charts don't emit cross-filters.",
+                    "chart_configuration",
                 )
 
     # -- settings ---------------------------------------------------------
@@ -738,9 +774,9 @@ class _Converter:
             if metadata.get("stagger_refresh") and isinstance(stagger, int):
                 refresh["stagger"] = max(stagger, 0)
             exempt = [
-                self.result.chart_nodes[c]
+                node_id
                 for c in metadata.get("timed_refresh_immune_slices") or []
-                if c in self.result.chart_nodes
+                for node_id in self.result.chart_nodes.get(c, [])
             ]
             if exempt:
                 refresh["exempt"] = exempt
@@ -762,14 +798,47 @@ class _Converter:
                 )
 
 
+def default_selection(values: list[Any]) -> list[str] | None:
+    """
+    A select filter's default as the strings ``filter.select`` compares
+    options as (JavaScript's ``String``), or ``None`` when a value has no such
+    form.
+    """
+    selection: list[str] = []
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            return None
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        selection.append(str(value))
+    return selection
+
+
+def filter_dataset_ids(metadata: dict[str, Any] | None) -> set[int]:
+    """The datasets the dashboard's native filters target."""
+    configured = (metadata or {}).get("native_filter_configuration") or []
+    return {
+        target["datasetId"]
+        for config in configured
+        if isinstance(config, dict)
+        for target in config.get("targets") or []
+        if isinstance(target, dict) and isinstance(target.get("datasetId"), int)
+    }
+
+
 def convert_dashboard(
     position: dict[str, Any] | None,
     metadata: dict[str, Any] | None,
     charts: dict[int, ChartInfo],
+    readable_datasets: set[int] | None = None,
 ) -> Conversion:
     """
     The operations that rebuild a dashboard as a canvas, from its parsed
     ``position_json`` and ``json_metadata``, and the report of what was left
-    out. ``charts`` are the dashboard's charts by id.
+    out. ``charts`` are the dashboard's charts by id; ``readable_datasets``,
+    when given, are the filter datasets the converting user may read, and a
+    filter on any other is left out.
     """
-    return _Converter(position or {}, metadata or {}, charts).convert()
+    return _Converter(
+        position or {}, metadata or {}, charts, readable_datasets
+    ).convert()
