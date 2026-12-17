@@ -1260,6 +1260,9 @@ msgstr ""
 msgid "A set of parameters that become available in the query using Jinja templating syntax"
 msgstr ""
 
+msgid "A single index label requires a single-level index."
+msgstr ""
+
 #, python-format
 msgid "A soft-deleted dataset (uuid %(uuid)s) already references this table. Restore it via POST /api/v1/dataset/%(uuid)s/restore before creating a new dataset over this table, or use a different table name."
 msgstr ""
@@ -3854,6 +3857,9 @@ msgid "Choose a metric for right axis"
 msgstr ""
 
 msgid "Choose a new password"
+msgstr ""
+
+msgid "Choose a non-empty index label distinct from the data columns."
 msgstr ""
 
 msgid "Choose a number format"

@@ -124,8 +124,15 @@ default dataset, query settings (including `maximum_bytes_billed`), location and
 `billing_project_id` engine parameter are preserved. Uploads default to the
 project in the connection URI. To upload files, enable **Allow file uploads to
 database** under **Advanced → Security** and select an existing dataset where
-the user can write. Superset can create a missing table there. If you set
+the user can write. Superset can create a missing table there. If an API upload
+specifies a missing dataset, Superset creates it with the user's credentials
+in the destination project, using the connection's location when configured.
+This requires `bigquery.datasets.create` in that project. If you set
 `billing_project_id`, that project pays for the load job.
+
+Select **Create dataframe index** to include the index as a column. Use
+**Index label** to give it a name distinct from the other columns.
+
 If an upload requests authorization, check whether the table already contains
 the new rows before retrying an append. Superset does not resubmit uploads
 automatically.

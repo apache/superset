@@ -863,6 +863,23 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
 
         from pyarrow import ArrowInvalid, ArrowTypeError
 
+        # The SDK infers named indexes even when omitted from the table schema.
+        # Normalize once so table creation and every load mode use the same columns.
+        if to_sql_kwargs.get("index"):
+            label = to_sql_kwargs.get("index_label") or None
+            if label and df.index.nlevels != 1:
+                raise SupersetException(
+                    __("A single index label requires a single-level index.")
+                )
+            df = df.reset_index(names=label, allow_duplicates=True)
+            names = [str(column).casefold() for column in df.columns]
+            if not names[0].strip() or len(set(names)) != len(names):
+                raise SupersetException(
+                    __("Choose a non-empty index label distinct from the data columns.")
+                )
+        elif any(name is not None for name in df.index.names):
+            df = df.reset_index(drop=True)
+
         if_exists = to_sql_kwargs.get("if_exists", "fail")
         with cls.get_engine(
             database,
@@ -873,15 +890,8 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             # that caches credentials process-wide, even with bigquery_client.
             client = cls._get_connection_client(engine)
             destination = cls._table_reference(table, engine.url.host or client.project)
-            supplied_client = engine.url.query.get("user_supplied_client", "")
             try:
-                cls._upload_with_client(
-                    client,
-                    destination,
-                    df,
-                    if_exists,
-                    create_dataset=supplied_client.lower() != "true",
-                )
+                cls._upload_with_client(client, destination, df, if_exists)
             except (ArrowInvalid, ArrowTypeError) as ex:
                 # Upload commands otherwise report ArrowInvalid as a table conflict.
                 raise SupersetException(
@@ -893,13 +903,18 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
 
     @staticmethod
     def _ensure_upload_dataset(client: bigquery.Client, destination: str) -> None:
-        from google.api_core.exceptions import NotFound
+        from google.api_core.exceptions import Forbidden, NotFound
 
         dataset = destination.rsplit(".", 1)[0]
         try:
             client.get_dataset(dataset)
         except NotFound:
             client.create_dataset(dataset, exists_ok=True)
+        except Forbidden as ex:
+            # A table writer can lack dataset metadata access. Never infer absence
+            # from a permission error. Let BigQuery check the write itself.
+            if not any(error.get("reason") == "accessDenied" for error in ex.errors):
+                raise
 
     @staticmethod
     def _create_upload_table(
@@ -908,8 +923,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         from google.api_core.exceptions import Conflict
         from pandas_gbq.schema.pandas_to_bigquery import dataframe_to_bigquery_fields
 
-        # Match the BigQuery client's schema inference for named indexes.
-        schema = dataframe_to_bigquery_fields(df, index=True)
+        schema = dataframe_to_bigquery_fields(df)
         try:
             client.create_table(
                 bigquery.Table(destination, schema=schema), exists_ok=exists_ok
@@ -924,8 +938,6 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         destination: str,
         df: pd.DataFrame,
         if_exists: str,
-        *,
-        create_dataset: bool = False,
     ) -> None:
         from google.api_core.exceptions import NotFound
         from pandas_gbq.load.core import cast_dataframe_for_parquet
@@ -941,9 +953,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         try:
             existing = client.get_table(destination)
         except NotFound:
-            # Only shared connections created missing datasets via pandas-gbq.
-            if create_dataset:
-                cls._ensure_upload_dataset(client, destination)
+            cls._ensure_upload_dataset(client, destination)
             # WRITE_EMPTY accepts existing empty tables. Reserve the name
             # atomically to catch a concurrent creation in fail mode.
             if if_exists == "fail" or (df.empty and if_exists == "append"):

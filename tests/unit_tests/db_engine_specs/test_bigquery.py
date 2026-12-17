@@ -2249,6 +2249,7 @@ def test_df_to_sql_uses_oauth2_token(
     user_client = mock.MagicMock(spec=bigquery.Client)
     user_client.project = "billing-project"
     user_client.get_table.side_effect = NotFound("new table")
+    user_client.get_dataset.side_effect = NotFound("new dataset")
 
     engine = mock.MagicMock()
     engine.url = make_url("bigquery://my-project?user_supplied_client=true")
@@ -2270,6 +2271,9 @@ def test_df_to_sql_uses_oauth2_token(
     get_token.assert_not_called()
     create_credentials.assert_not_called()
     to_gbq.assert_not_called()
+    user_client.create_dataset.assert_called_once_with(
+        f"{catalog or 'my-project'}.dataset", exists_ok=True
+    )
     load = user_client.load_table_from_dataframe
     load.assert_called_once_with(
         df,
@@ -2310,7 +2314,9 @@ def test_new_table_upload_does_not_share_oauth2_credentials(
     BigQueryEngineSpec.df_to_sql(mock.Mock(), table, df.head(0) if empty else df, {})
     assert pandas_gbq.context.credentials is None
     assert pandas_gbq.context.project is None
-    user_client.create_dataset.assert_not_called()
+    user_client.create_dataset.assert_called_once_with(
+        "data-project.dataset", exists_ok=True
+    )
     created = user_client.create_table.call_args.args[0]
     assert str(created.reference) == "data-project.dataset.new_table"
     assert created.schema[0].name == "value"
@@ -2710,6 +2716,103 @@ def test_df_to_sql_shared_client_creates_missing_dataset(mocker: MockerFixture) 
         project="billing-project",
         job_config=mock.ANY,
     )
+
+
+def test_upload_dataset_metadata_permissions() -> None:
+    """Missing metadata access does not imply a missing dataset."""
+    from google.api_core.exceptions import Forbidden, NotFound
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock(spec=bigquery.Client)
+    destination = "project.dataset.table"
+    client.get_dataset.side_effect = Forbidden(
+        "no metadata access", errors=[{"reason": "accessDenied"}]
+    )
+    BigQueryEngineSpec._ensure_upload_dataset(client, destination)
+    client.create_dataset.assert_not_called()
+
+    client.get_dataset.side_effect = Forbidden(
+        "quota exceeded", errors=[{"reason": "quotaExceeded"}]
+    )
+    with pytest.raises(Forbidden, match="quota exceeded"):
+        BigQueryEngineSpec._ensure_upload_dataset(client, destination)
+    client.create_dataset.assert_not_called()
+
+    client.get_dataset.side_effect = NotFound("missing dataset")
+    client.create_dataset.side_effect = Forbidden("no create permission")
+    with pytest.raises(Forbidden, match="no create permission"):
+        BigQueryEngineSpec._ensure_upload_dataset(client, destination)
+
+
+@pytest.mark.parametrize(
+    ("index_name", "options", "expected"),
+    [
+        ("row_id", {}, {"value": [1]}),
+        ("row_id", {"index": False, "index_label": "unused"}, {"value": [1]}),
+        ("row_id", {"index": True}, {"row_id": [42], "value": [1]}),
+        (None, {"index": True}, {"index": [0], "value": [1]}),
+        ("row_id", {"index": True, "index_label": "key"}, {"key": [42], "value": [1]}),
+    ],
+)
+def test_upload_dataframe_index(
+    mocker: MockerFixture,
+    index_name: str | None,
+    options: dict[str, Any],
+    expected: dict[str, list[int]],
+) -> None:
+    """The table schema and the SDK's Parquet payload must agree on the index."""
+    import pyarrow.parquet as pq
+    from google.api_core.exceptions import NotFound
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = bigquery.Client(project="project", credentials=AnonymousCredentials())
+    mocker.patch.object(client, "get_table", side_effect=NotFound("missing table"))
+    mocker.patch.object(client, "get_dataset")
+    create = mocker.patch.object(client, "create_table")
+    mocker.patch.object(client, "create_dataset", side_effect=AssertionError)
+    load = mocker.patch.object(client, "load_table_from_file")
+
+    def verify_payload(file: Any, *args: Any, **kwargs: Any) -> mock.Mock:
+        assert pq.read_table(file).to_pydict() == expected
+        return mock.Mock()
+
+    load.side_effect = verify_payload
+    engine = mocker.patch.object(
+        BigQueryEngineSpec, "get_engine"
+    ).return_value.__enter__.return_value
+    engine.url = make_url("bigquery://project?user_supplied_client=true")
+    engine.raw_connection.return_value.dbapi_connection._client = client
+    df = pd.DataFrame({"value": [1]})
+    if index_name:
+        df.index = pd.Index([42], name=index_name)
+    original = df.copy()
+    BigQueryEngineSpec.df_to_sql(mock.Mock(), Table("tbl", "dataset"), df, options)
+    assert [field.name for field in create.call_args.args[0].schema] == list(expected)
+    assert [field.name for field in load.call_args.kwargs["job_config"].schema] == list(
+        expected
+    )
+    pd.testing.assert_frame_equal(df, original)
+
+
+@pytest.mark.parametrize("label", ["VALUE", "  "])
+def test_upload_rejects_invalid_index_label(mocker: MockerFixture, label: str) -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.exceptions import SupersetException
+
+    get_engine = mocker.patch.object(BigQueryEngineSpec, "get_engine")
+    with pytest.raises(SupersetException, match="index label"):
+        BigQueryEngineSpec.df_to_sql(
+            mock.Mock(),
+            Table("tbl", "dataset"),
+            pd.DataFrame({"value": [1]}),
+            {"index": True, "index_label": label},
+        )
+    get_engine.assert_not_called()
 
 
 def test_upload_reports_invalid_column_type(mocker: MockerFixture) -> None:
