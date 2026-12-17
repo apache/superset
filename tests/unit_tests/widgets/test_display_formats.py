@@ -237,7 +237,9 @@ def test_any_affix_conflicts_with_explicit_currency(affix: str, position: str) -
         position: affix,
         "currencyFormat": {"symbol": "EUR"},
     }
-    assert MetricTile.validate_control_values(props)[0]["loc"] == ["currencyFormat"]
+    [error] = MetricTile.validate_control_values(props)
+    assert error["loc"] == ["currencyFormat"]
+    assert "remove the affix or currencyFormat" in error["message"]
 
 
 @pytest.mark.parametrize("alias", ["$,.f", "$f", "$,f", "$,.0", "$,.1"])
@@ -247,7 +249,11 @@ def test_registered_dollar_aliases_conflict_with_literal_dollar_affixes(
 ) -> None:
     """Accepted aliases are normalized before directive detection, not parsed raw."""
     props = {"dataBinding": BINDING, position: "$", "numberFormat": alias}
-    assert MetricTile.validate_control_values(props)[0]["loc"] == ["numberFormat"]
+    [error] = MetricTile.validate_control_values(props)
+    assert error["loc"] == ["numberFormat"]
+    # Only keys the payload carries are named.
+    assert "currencyFormat" not in error["message"]
+    assert "numberFormat without a currency directive" in error["message"]
 
 
 def test_dollar_fill_is_not_a_currency_directive() -> None:

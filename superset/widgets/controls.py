@@ -543,26 +543,31 @@ class MetricTileControls(NumberDisplayControls, MetricFormatInheritanceControls)
         )
         spec = D3_FORMAT_RE.fullmatch(canonical)
         currency_directive = spec is not None and spec[4] == "$"
-        if (affix and self.currency_format is not None) or (
-            "$" in affix and currency_directive
-        ):
-            path = (
-                "currencyFormat" if self.currency_format is not None else "numberFormat"
+        # Name only keys the payload carries, at the key that conflicts.
+        if affix and self.currency_format is not None:
+            path = "currencyFormat"
+            message = (
+                "prefix/suffix and currencyFormat both add currency text; "
+                "remove the affix or currencyFormat"
             )
-            raise ValidationError.from_exception_data(
-                "Metric tile display formats",
-                [
-                    {
-                        "type": PydanticCustomError(
-                            "duplicate_currency",
-                            "An affix and explicit currency formatting conflict; "
-                            "remove the affix or the currency format",
-                        ),
-                        "loc": (path,),
-                    }
-                ],
+        elif "$" in affix and currency_directive:
+            path = "numberFormat"
+            message = (
+                "A '$' in prefix/suffix and numberFormat's currency directive "
+                "both add a dollar sign; remove the '$' affix or use a "
+                "numberFormat without a currency directive"
             )
-        return self
+        else:
+            return self
+        raise ValidationError.from_exception_data(
+            "Metric tile display formats",
+            [
+                {
+                    "type": PydanticCustomError("duplicate_currency", message),
+                    "loc": (path,),
+                }
+            ],
+        )
 
 
 class AgGridTableControls(NumberDisplayControls, MetricFormatInheritanceControls):
