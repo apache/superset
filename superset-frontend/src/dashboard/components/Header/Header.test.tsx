@@ -28,6 +28,7 @@ import * as redux from 'redux';
 import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
 import {
   act,
+  fireEvent,
   screen,
   userEvent,
   within,
@@ -312,6 +313,7 @@ beforeEach(() => {
     setRefreshInFlight,
   });
   useRealTimeDashboardMock.mockReturnValue({
+    setPauseOnInactiveTab: jest.fn(),
     isPaused: false,
     setStatus,
     setPaused,
@@ -2396,4 +2398,51 @@ test('hides cached data age on mobile', () => {
     restoreFlags();
     restoreMatchMedia();
   }
+});
+
+test('keyboard users can save the only available interval for the session', async () => {
+  setup(viewStateWithPolicy({ minimum_refresh_interval: 86401 }));
+  const tabTo = async (target: HTMLElement) => {
+    for (let i = 0; i < 30 && !target.contains(document.activeElement); i += 1)
+      await userEvent.tab();
+    expect(target.contains(document.activeElement)).toBe(true);
+  };
+  await tabTo(screen.getByTestId('actions-trigger'));
+  await userEvent.keyboard('{Enter}');
+  const menu = await screen.findByTestId('header-actions-menu');
+  // The menu library checks layout visibility before moving focus. JSDOM
+  // has no layout, so supply a parent for the rendered menu items.
+  within(menu)
+    .getAllByRole('menuitem')
+    .forEach(item => {
+      Object.defineProperty(item, 'offsetParent', {
+        configurable: true,
+        value: menu,
+      });
+    });
+  await tabTo(menu);
+  expect(screen.getByText('Refresh dashboard')).toBeInTheDocument();
+  const target = screen
+    .getByText(/^(Set|Update) auto-refresh$/)
+    .closest('[role=menuitem]') as HTMLElement;
+  for (let i = 0; i < 15 && !target.contains(document.activeElement); i += 1) {
+    const previous = document.activeElement!;
+    fireEvent.keyDown(previous, { key: 'ArrowDown', keyCode: 40, which: 40 });
+    await waitFor(() => expect(document.activeElement).not.toBe(previous));
+  }
+  expect(target).toHaveFocus();
+  fireEvent.keyDown(target, { key: 'Enter', keyCode: 13, which: 13 });
+  const radio = await screen.findByRole('radio', { name: "Don't refresh" });
+  await tabTo(radio);
+  expect(radio).toBeChecked();
+  expect(
+    screen.getByRole('radiogroup', { name: 'Refresh frequency' }),
+  ).toHaveAccessibleDescription(/You can still refresh manually/);
+  const button = screen.getByRole('button', { name: 'Save for this session' });
+  await tabTo(button);
+  await userEvent.keyboard('{Enter}');
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+  );
+  expect(setRefreshFrequency).toHaveBeenCalledWith(0, false);
 });
