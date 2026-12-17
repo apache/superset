@@ -143,6 +143,45 @@ def test_report_recipient_schema_email_valid() -> None:
     assert result["recipient_config_json"]["target"] == "user@example.com"
 
 
+@pytest.mark.parametrize("address", ["me@localmailserver", "me@192.168.6.7"])
+def test_report_recipient_schema_email_accepts_dotless_and_ip_hosts(
+    address: str,
+) -> None:
+    """Addresses on a single-label host or an IPv4 host are accepted."""
+    schema = ReportRecipientSchema()
+    result = schema.load(
+        {
+            "type": "Email",
+            "recipient_config_json": {
+                "target": address,
+                "ccTarget": address,
+                "bccTarget": address,
+            },
+        }
+    )
+    assert result["recipient_config_json"] == {
+        "target": address,
+        "ccTarget": address,
+        "bccTarget": address,
+    }
+
+
+@pytest.mark.parametrize(
+    "address", ["me@.b", "me@a..b", "me@-mail", "me@mail-", "me@a.-b.com"]
+)
+def test_report_recipient_schema_email_rejects_malformed_host(address: str) -> None:
+    """Hosts with empty or hyphen-edged labels are rejected."""
+    schema = ReportRecipientSchema()
+    with pytest.raises(ValidationError) as excinfo:
+        schema.load(
+            {
+                "type": "Email",
+                "recipient_config_json": {"target": address},
+            }
+        )
+    assert "target" in excinfo.value.messages
+
+
 def test_report_recipient_schema_email_invalid_target() -> None:
     """Invalid email address in target field raises a validation error."""
     schema = ReportRecipientSchema()
@@ -352,6 +391,24 @@ def test_run_as_fields_validated_when_feature_enabled(
         "run_as_type",
         "run_alert_query_as_type",
     }
+
+
+@pytest.mark.parametrize(
+    "schema_class", [ReportSchedulePostSchema, ReportSchedulePutSchema]
+)
+@pytest.mark.parametrize("enabled", [True, False])
+def test_non_mapping_payload_raises_validation_error(
+    mocker: MockerFixture, schema_class: type, enabled: bool
+) -> None:
+    """
+    A malformed top-level payload (eg. a JSON list instead of an object)
+    must raise a normal ``ValidationError``, not crash with a ``TypeError``
+    from calling ``list.pop(key, default)`` in the retry/run-as
+    pre_load strip mixins.
+    """
+    mocker.patch("superset.reports.schemas.is_feature_enabled", return_value=enabled)
+    with pytest.raises(ValidationError):
+        schema_class().load(["not", "a", "mapping"])
 
 
 CUSTOM_WIDTH_CONFIG = {

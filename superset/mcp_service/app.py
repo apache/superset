@@ -80,6 +80,14 @@ _SNIPPET_CONNECT_GUIDANCE = (
     "\nWhen you first connect, call get_instance_info to learn the user's identity.\n"
     "Greet them by their first name (from current_user) and offer to help.\n"
 )
+_SNIPPET_VERSION_AUTHOR_EXCEPTION: str = (
+    "- Exception to the rule above: you may show the author name and time that\n"
+    "  {tools} return for each version, next to that version, when the\n"
+    "  user asks about that specific chart's or dashboard's history (only\n"
+    "  editors can read it). Do NOT use version authors to answer who owns,\n"
+    "  edits, or can access X, do NOT aggregate them across charts or dashboards\n"
+    "  to list people, and do NOT call version tools just to identify people.\n"
+)
 
 
 def get_default_instructions(
@@ -122,6 +130,18 @@ def get_default_instructions(
         if not {"create_canvas_draft", "apply_canvas_draft_ops"} & _disabled
         else ""
     )
+    # Built from the enabled version tools only, so the disabled-tool line
+    # filter below never leaves a half-sentence of this privacy exception.
+    _version_tools: str = "/".join(
+        tool
+        for tool in ("list_chart_versions", "list_dashboard_versions")
+        if tool not in _disabled
+    )
+    _version_author_bullet: str = (
+        _SNIPPET_VERSION_AUTHOR_EXCEPTION.format(tools=_version_tools)
+        if _version_tools
+        else ""
+    )
 
     instructions = f"""
 You are connected to the {branding} MCP (Model Context Protocol) service.
@@ -158,7 +178,7 @@ Available tools:
 Dashboard Management:
 - list_dashboards: List dashboards with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed dashboards the caller may restore)
 - get_dashboard_info: Resolve a dashboard by ID/UUID/slug or shared /dashboard/p/<key>/ permalink, including its active-tab and filter state
-- get_dashboard_layout: Get parsed tabs and chart positions by dashboard identifier or shared permalink, including the permalink's active-tab and filter context
+- get_dashboard_layout: Get parsed tabs, charts and text component coordinates by dashboard identifier or shared permalink, including the permalink's active-tab and filter context
 - get_dashboard_datasets: List the datasets used by a dashboard's charts, with columns and metrics (context for configuring native filters)
 - get_dashboard_data: Get bounded, filter-aware data across a dashboard's charts in one call (compact per-chart columns, sample rows, and row counts, selected in layout order) for analytical questions about a whole dashboard
 - generate_dashboard: Create a dashboard from chart IDs (requires write access)
@@ -167,10 +187,13 @@ Dashboard Management:
 - add_chart_to_existing_dashboard: Add a chart to an existing dashboard (requires write access)
 - delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
 - manage_native_filters: Add, update, remove, or reorder native filters on a dashboard (requires write access; supports filter_select, filter_time, filter_range, filter_timegrain, filter_timecolumn, and filter-bar divider)
+- move_dashboard_component: Move or resize a chart or text tile by layout component ID (requires write access)
 - manage_dashboard_markdown: Add, update, or remove markdown/header/divider layout components on a dashboard (requires write access)
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
 - restore_dashboard: Restore a soft-deleted dashboard from trash by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
+- list_dashboard_versions: List a dashboard's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_dashboard_version: Restore a dashboard to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_dashboard_versions)
 - manage_dashboard_owners: Add/remove dashboard owners by explicit operation (requires write access; rejects changes that would leave zero owners)
 - manage_dashboard_roles: Add/remove dashboard access roles by explicit operation (requires write access; applies regardless of the ENABLE_VIEWERS flag, but roles can only be removed while it is disabled)
 - manage_dashboard_certification: Set or clear a dashboard's certified_by/certification_details badge (requires write access)
@@ -244,6 +267,7 @@ Semantic Layer:
 Chart Management:
 - list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed charts the caller may restore)
 - get_chart_info: Get detailed chart information by ID, or the chart state behind an Explore permalink (permalink_key)
+- get_chart_performance: Data cache timeout and its source, and the cache backend, for a chart
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
 - get_chart_data: Get underlying chart data in text-friendly format
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
@@ -256,6 +280,8 @@ Chart Management:
 - update_chart_preview: Update cached chart preview without saving (requires write access)
 - delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
 - restore_chart: Restore a soft-deleted chart from trash by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
+- list_chart_versions: List a chart's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_chart_version: Restore a chart to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_chart_versions)
 
 SQL Lab Integration:
 - execute_sql: Execute SQL queries and get results (requires database_id and SQL access)
@@ -406,6 +432,9 @@ To explore metrics across all data sources (built-in datasets + external semanti
    - Use "view_id" when list_metrics returned source="external"
    - For external views, select current member IDs and pass semantic_selection_version
      from list_metrics when non-null. Never infer a version or upgrade saved title keys.
+   - For specific calendar dates (a named month, year or week), pass "start_date" and
+     "end_date" as the first and last days to include instead of "time_range": August
+     2025 is "2025-08-01" to "2025-08-31". An explicit time_range excludes its end.
 
 To progressively refine a query (compatible dimensions/metrics):
 - get_compatible_dimensions(request={{
@@ -514,10 +543,10 @@ Each chart returned by list_charts / get_chart_info includes a
 chart_type_display_name field with a human-readable name when available.
 This field is populated for chart types known to the MCP registry
 (xy, pie, sunburst, table, pivot_table, big_number, mixed_timeseries, handlebars,
-histogram, box_plot, heatmap_v2, radar, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
+histogram, box_plot, funnel, heatmap_v2, radar, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
 Availability gates creation and schema discovery, not display names for
 existing charts.
-For all other viz_types (Funnel, Gauge, etc.) it will be null —
+For all other viz_types (Gauge, Heatmap, etc.) it will be null —
 use the raw viz_type field instead when referring to those chart types.
 
 Query Examples:
@@ -660,7 +689,7 @@ Input format:
   save_sql_query, add_chart_to_existing_dashboard, manage_native_filters,
   remove_chart_from_dashboard, update_chart_preview, manage_dashboard_owners,
   manage_dashboard_roles, manage_dashboard_certification,
-  manage_dashboard_markdown) require write
+  manage_dashboard_markdown, move_dashboard_component) require write
   permissions. These tools are only listed for users who have the necessary access.
   If a write tool does not appear in the tool list, the current user lacks write access.
 - execute_sql requires SQL Lab access (execute_sql_query permission), which is separate
@@ -674,7 +703,7 @@ Input format:
   requested on that specific dashboard. Do NOT use that confirmation output to
   answer a general "who owns/can access X" question, and do NOT proactively
   call these tools just to look up current owners/roles.
-- Do NOT infer access-list answers from dashboard metadata such as published status,
+{_version_author_bullet}- Do NOT infer access-list answers from dashboard metadata such as published status,
   role restrictions, empty editor lists, or schema fields.
 - find_users is sanctioned ONLY for resolving a name the user supplied into a
   user ID for filtering (e.g., "what is <name> working on" -> filter
@@ -922,13 +951,8 @@ warnings.filterwarnings(
 )
 
 
-# Import all MCP tools to register them with the mcp instance
-# NOTE: Always add new tool imports here when creating new MCP tools.
-# Tools use the @tool decorator from `superset-core` and register automatically
-# on import. Import prompts and resources to register them with the mcp instance
-# NOTE: Always add new prompt/resource imports here when creating new prompts/resources.
-# Prompts use @mcp.prompt decorators and resources use @mcp.resource decorators.
-# They register automatically on import, similar to tools.
+# Import new tools, prompts, and resources here so their decorators register them
+# with the MCP instance.
 import superset.mcp_service.chart.plugins  # noqa: F401, E402  — registers all chart type plugins
 from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
     get_annotation_layer_info,
@@ -962,11 +986,14 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     generate_chart,
     get_chart_data,
     get_chart_info,
+    get_chart_performance,
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,
+    list_chart_versions,
     list_charts,
     restore_chart,
+    restore_chart_version,
     update_chart,
     update_chart_preview,
 )
@@ -980,14 +1007,17 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     get_dashboard_datasets,
     get_dashboard_info,
     get_dashboard_layout,
+    list_dashboard_versions,
     list_dashboards,
     manage_dashboard_certification,
     manage_dashboard_markdown,
     manage_dashboard_owners,
     manage_dashboard_roles,
     manage_native_filters,
+    move_dashboard_component,
     remove_chart_from_dashboard,
     restore_dashboard,
+    restore_dashboard_version,
     update_dashboard,
 )
 from superset.mcp_service.database.tool import (  # noqa: F401, E402
