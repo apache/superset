@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -123,13 +122,6 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _is_finite_double(value: Any) -> bool:
-    try:
-        return math.isfinite(float(value))
-    except OverflowError:
-        return False
-
-
 def _nested_pairs(left: Any, right: Any) -> list[tuple[Any, Any]] | None:
     """
     Pair the object values or array elements of two JSON values; ``None`` when
@@ -144,53 +136,6 @@ def _nested_pairs(left: Any, right: Any) -> list[tuple[Any, Any]] | None:
             return None
         return list(zip(left, right, strict=True))
     return None
-
-
-def _walk_json(
-    left: Any,
-    right: Any,
-    children: Callable[[Any, Any], list[tuple[Any, Any]] | None],
-) -> bool:
-    """
-    Compare two JSON values one level at a time with ``children``, which returns
-    ``None`` when a level differs, else the nested pairs still to compare. Nested
-    values are walked with a stack, so deep nesting can't exhaust the recursion
-    limit.
-    """
-    pending = [(left, right)]
-    while pending:
-        nested = children(*pending.pop())
-        if nested is None:
-            return False
-        pending.extend(nested)
-    return True
-
-
-def _round_trip_children(incoming: Any, stored: Any) -> list[tuple[Any, Any]] | None:
-    """Compare one level for ``same_json_value``."""
-    if incoming is None and _is_number(stored):
-        return None if _is_finite_double(stored) else []
-    if isinstance(incoming, bool) or isinstance(stored, bool):
-        return [] if type(incoming) is type(stored) and incoming == stored else None
-    if _is_number(incoming) and _is_number(stored):
-        try:
-            equal = float(incoming) == float(stored)
-        except OverflowError:
-            equal = incoming == stored
-        return [] if equal else None
-    if isinstance(incoming, (dict, list)) or isinstance(stored, (dict, list)):
-        return _nested_pairs(incoming, stored)
-    return [] if type(incoming) is type(stored) and incoming == stored else None
-
-
-def same_json_value(incoming: Any, stored: Any) -> bool:
-    """
-    Compare an incoming JSON value with a stored one the way a browser round trip
-    leaves the stored one: booleans never equal numbers, numbers are equal when
-    they are equal as doubles, and a stored number that isn't a finite double
-    equals an incoming ``null``. Nested values are walked with a stack.
-    """
-    return _walk_json(incoming, stored, _round_trip_children)
 
 
 def _json_children(left: Any, right: Any) -> list[tuple[Any, Any]] | None:
@@ -210,34 +155,13 @@ def same_json_type_and_value(left: Any, right: Any) -> bool:
     when Python compares them equal, so ``1`` equals ``1.0``. Nested values are
     walked with a stack.
     """
-    return _walk_json(left, right, _json_children)
-
-
-def same_stored_policy(policy: Any, stored_policy: Any) -> bool:
-    """
-    Whether a write leaves the stored policy unchanged. A boolean turned into a
-    number counts as a change. With the feature flag off a browser round trip
-    doesn't.
-    """
-    if is_feature_enabled("AUTO_REFRESH_POLICY"):
-        return same_json_type_and_value(policy, stored_policy)
-    return same_json_value(policy, stored_policy)
-
-
-def keep_stored_policy(metadata: dict[str, Any], stored_policy: Any) -> bool:
-    """
-    With the feature flag off, put the stored policy back into ``metadata`` when a
-    write resends it in an equal JSON form, so a browser round trip doesn't change it.
-    Returns whether the stored policy was put back.
-    """
-    if (
-        not is_feature_enabled("AUTO_REFRESH_POLICY")
-        and POLICY_KEY in metadata
-        and same_json_value(metadata[POLICY_KEY], stored_policy)
-    ):
-        metadata[POLICY_KEY] = stored_policy
-        return True
-    return False
+    pending = [(left, right)]
+    while pending:
+        nested = _json_children(*pending.pop())
+        if nested is None:
+            return False
+        pending.extend(nested)
+    return True
 
 
 def merge_stored_policy(metadata: dict[str, Any], stored_policy: Any) -> bool:
@@ -270,7 +194,7 @@ def refresh_settings_changed(
     metadata: dict[str, Any], stored_metadata: dict[str, Any]
 ) -> bool:
     """Compare effective policy and frequency with the stored refresh settings."""
-    return not same_stored_policy(
+    return not same_json_type_and_value(
         metadata.get(POLICY_KEY), stored_metadata.get(POLICY_KEY)
     ) or not same_json_type_and_value(
         metadata.get("refresh_frequency", 0),
@@ -396,18 +320,14 @@ def check_refresh_policy(  # noqa: C901
     Check the final dashboard metadata against its ``auto_refresh_policy``.
 
     Returns one error per field (the first failing rule wins); an empty list
-    means valid. Without a policy nothing is checked. With the feature flag off
-    only the shape of a policy that differs from ``stored_policy`` is checked.
-    With the flag on, changed policies that allow auto-refresh are checked
-    against the standard interval list and the administrator minimum. A default
-    refresh frequency is checked against the administrator minimum when the
-    policy or the frequency differs from ``stored_policy`` and
-    ``stored_frequency``. A bound under the administrator minimum fails
-    whenever the policy allows auto-refresh, changed or not.
+    means valid. Skip all checks without a policy or when the flag is off.
+    An unchanged bound may have left the standard list, but still limits
+    the default frequency.
     """
-    shape_only = not is_feature_enabled("AUTO_REFRESH_POLICY")
+    if not is_feature_enabled("AUTO_REFRESH_POLICY"):
+        return []
     policy = metadata.get(POLICY_KEY)
-    if policy is None or (shape_only and same_json_value(policy, stored_policy)):
+    if policy is None:
         return []
     if not isinstance(policy, dict):
         return [
@@ -438,9 +358,7 @@ def check_refresh_policy(  # noqa: C901
     # an invalid switch counts as the default (allowed)
     allowed = policy.get("auto_refresh_allowed") is not False
     standard = get_standard_refresh_intervals()
-    changed_policy = not shape_only and not same_json_type_and_value(
-        policy, stored_policy
-    )
+    changed_policy = not same_json_type_and_value(policy, stored_policy)
     check_list = changed_policy and allowed
     refresh_limit, limit_message = _admin_minimum()
 
@@ -455,7 +373,7 @@ def check_refresh_policy(  # noqa: C901
                 "invalid_boundary",
                 __("Use a whole number of seconds."),
             )
-        elif allowed and not shape_only and seconds < refresh_limit:
+        elif allowed and seconds < refresh_limit:
             add(field, "invalid_boundary", limit_message)
         elif check_list and seconds not in standard:
             add(
@@ -468,8 +386,6 @@ def check_refresh_policy(  # noqa: C901
             )
         else:
             valid[key] = seconds
-    if shape_only:
-        return list(errors.values())
 
     minimum, maximum = valid.get(MIN_KEY), valid.get(MAX_KEY)
     if minimum is not None and maximum is not None and minimum > maximum:
@@ -563,9 +479,7 @@ def check_refresh_policy_on_save(
     violation. Explicitly sending an empty range is invalid even on an echo.
     """
     policy = metadata.get(POLICY_KEY)
-    if not is_feature_enabled("AUTO_REFRESH_POLICY"):
-        return check_refresh_policy(metadata, stored.get(POLICY_KEY))
-    if policy is None:
+    if not is_feature_enabled("AUTO_REFRESH_POLICY") or policy is None:
         return []
     frequency = metadata.get("refresh_frequency", 0)
     no_refresh = _is_number(frequency) and frequency == 0

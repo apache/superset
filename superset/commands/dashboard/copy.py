@@ -30,7 +30,6 @@ from superset.daos.dashboard import DashboardDAO
 from superset.dashboards.refresh_policy import (
     check_refresh_policy,
     fit_new_dashboard_refresh_settings,
-    keep_stored_policy,
     log_refresh_policy_change,
     merge_stored_policy,
     POLICY_KEY,
@@ -83,21 +82,19 @@ class CopyDashboardCommand(BaseCommand):
         if not security_manager.is_editor(self._original_dash):
             raise DashboardForbiddenError()
 
+        if not is_feature_enabled("AUTO_REFRESH_POLICY"):
+            return
+
         source_metadata = stored_metadata(self._original_dash.json_metadata)
         stored_policy = source_metadata.get(POLICY_KEY)
-        stored_frequency = source_metadata.get("refresh_frequency", 0)
         submitted = json.loads(self._properties["json_metadata"])
         replace = bool(self._properties.get("replace_metadata"))
         merged = not replace and merge_stored_policy(submitted, stored_policy)
         metadata = {} if replace else source_metadata
         metadata.update(submitted)
-        if is_feature_enabled("AUTO_REFRESH_POLICY"):
-            errors = check_refresh_policy(metadata)
-        else:
-            errors = check_refresh_policy(metadata, stored_policy, stored_frequency)
-        if errors:
+        if errors := check_refresh_policy(metadata):
             raise DashboardRefreshPolicyInvalidError(
                 [], errors, fit_new_dashboard_refresh_settings(metadata)
             )
-        if keep_stored_policy(submitted, stored_policy) or merged:
+        if merged:
             self._properties["json_metadata"] = json.dumps(submitted)

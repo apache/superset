@@ -148,10 +148,10 @@ def test_mcp_update_null_and_history(mocker: MockerFixture, enabled: bool) -> No
         }
 
 
-def test_mcp_update_flag_off_checks_only_a_changed_policy_shape(
+def test_mcp_update_flag_off_skips_policy_validation(
     mocker: MockerFixture,
 ) -> None:
-    """With the flag off MCP refuses a malformed new policy and keeps a stored one."""
+    """With the flag off MCP accepts a malformed new policy and keeps a stored one."""
     from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
     from superset.mcp_service.dashboard.tool.update_dashboard import (
         _validate_update_request,
@@ -172,11 +172,7 @@ def test_mcp_update_flag_off_checks_only_a_changed_policy_shape(
             },
         ),
     )
-    assert error is not None
-    assert error.error_type == "InvalidRefreshPolicy"
-    assert error.error == (
-        "auto_refresh_policy.auto_refresh_allowed: Must be true or false."
-    )
+    assert error is None
 
     for request in (
         UpdateDashboardRequest(identifier=1, dashboard_title="Renamed"),
@@ -192,65 +188,6 @@ def test_mcp_update_flag_off_checks_only_a_changed_policy_shape(
     ):
         assert _validate_update_request(dashboard, request) is None
     assert dashboard.params_dict == stored
-
-
-SWAPS = [
-    ({"auto_refresh_allowed": True}, {"auto_refresh_allowed": 1}),
-    ({"auto_refresh_allowed": False}, {"auto_refresh_allowed": 0}),
-    (
-        {"minimum_refresh_interval": 1},
-        {"minimum_refresh_interval": True},
-    ),
-]
-
-
-@pytest.mark.parametrize("stored_policy, submitted", SWAPS)
-def test_mcp_update_flag_off_refuses_a_boolean_number_swap(
-    mocker: MockerFixture, stored_policy: dict[str, Any], submitted: dict[str, Any]
-) -> None:
-    """With the flag off MCP treats a boolean turned into a number as a change."""
-    from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
-    from superset.mcp_service.dashboard.tool.update_dashboard import (
-        _validate_update_request,
-    )
-
-    mocker.patch.dict(
-        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": False}
-    )
-    dashboard = Dashboard(
-        json_metadata=json.dumps({"auto_refresh_policy": stored_policy})
-    )
-    error = _validate_update_request(
-        dashboard,
-        UpdateDashboardRequest(
-            identifier=1, json_metadata_overrides={"auto_refresh_policy": submitted}
-        ),
-    )
-    assert error is not None
-    assert error.error_type == "InvalidRefreshPolicy"
-
-
-@pytest.mark.parametrize("stored_policy, submitted", SWAPS)
-def test_restore_flag_off_refuses_a_boolean_number_swap(
-    mocker: MockerFixture, stored_policy: dict[str, Any], submitted: dict[str, Any]
-) -> None:
-    """With the flag off a restore treats a boolean turned into a number as a change."""
-    from superset.commands.dashboard.exceptions import (
-        DashboardRefreshPolicyInvalidError,
-    )
-    from superset.versioning.restore import restore_version
-
-    mocker.patch.dict(
-        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": False}
-    )
-    current = {"auto_refresh_policy": stored_policy}
-    dashboard = Dashboard(id=1, uuid=uuid4(), json_metadata=json.dumps(current))
-    target = MagicMock(json_metadata=json.dumps({"auto_refresh_policy": submitted}))
-    _restore_mocks(mocker, dashboard, target)
-    with pytest.raises(DashboardRefreshPolicyInvalidError):
-        restore_version(Dashboard, dashboard.uuid, 1, entity=dashboard)
-    target.revert.assert_not_called()
-    assert dashboard.params_dict == current
 
 
 @pytest.mark.parametrize(
@@ -347,29 +284,10 @@ def _restore_mocks(mocker: MockerFixture, dashboard: Dashboard, target: Any) -> 
     )
 
 
-def test_restore_flag_off_refuses_a_malformed_policy(mocker: MockerFixture) -> None:
-    """With the flag off a restore can't bring back a different malformed policy."""
-    from superset.commands.dashboard.exceptions import (
-        DashboardRefreshPolicyInvalidError,
-    )
-    from superset.versioning.restore import restore_version
-
-    mocker.patch.dict(
-        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": False}
-    )
-    dashboard = Dashboard(id=1, uuid=uuid4(), json_metadata="{}")
-    target = MagicMock(json_metadata=json.dumps({"auto_refresh_policy": "invalid"}))
-    _restore_mocks(mocker, dashboard, target)
-    with pytest.raises(DashboardRefreshPolicyInvalidError) as excinfo:
-        restore_version(Dashboard, dashboard.uuid, 1, entity=dashboard)
-    assert [error["code"] for error in excinfo.value.errors] == ["invalid_policy"]
-    target.revert.assert_not_called()
-    assert dashboard.params_dict == {}
-
-
 @pytest.mark.parametrize(
     "current, restored",
     [
+        ({}, {"auto_refresh_policy": "invalid"}),
         (
             {"refresh_frequency": 0},
             {
@@ -386,7 +304,7 @@ def test_restore_flag_off_refuses_a_malformed_policy(mocker: MockerFixture) -> N
 def test_restore_flag_off_skips_rules_and_unchanged_policies(
     mocker: MockerFixture, current: dict[str, Any], restored: dict[str, Any]
 ) -> None:
-    """With the flag off a well-formed or unchanged policy is restored, no history."""
+    """With the flag off any policy is restored, no history."""
     from superset.versioning.restore import restore_version
 
     mocker.patch.dict(

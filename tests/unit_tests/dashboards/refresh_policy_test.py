@@ -512,40 +512,11 @@ def disable_policy(mocker: MockerFixture) -> None:
 
 
 @pytest.mark.parametrize(
-    "policy, expected",
-    [
-        ("invalid", [(POLICY, "invalid_policy")]),
-        ([], [(POLICY, "invalid_policy")]),
-        (
-            {"custom_refresh_allowed": False},
-            [(f"{POLICY}.custom_refresh_allowed", "invalid_policy")],
-        ),
-        (
-            {"auto_refresh_allowed": "yes"},
-            [(f"{POLICY}.auto_refresh_allowed", "invalid_policy")],
-        ),
-        ({"minimum_refresh_interval": 0}, [(MIN, "invalid_boundary")]),
-        (
-            {"maximum_refresh_interval": {"value": 1, "unit": "days"}},
-            [(MAX, "invalid_boundary")],
-        ),
-        (
-            {"minimum_refresh_interval": {"value": 30, "unit": "seconds"}},
-            [(MIN, "invalid_boundary")],
-        ),
-    ],
-)
-def test_flag_off_checks_only_the_policy_shape(
-    disable_policy: None, policy: Any, expected: list[tuple[str, str]]
-) -> None:
-    """With the flag off a malformed policy is refused with the usual errors."""
-    errors = check_refresh_policy({"auto_refresh_policy": policy})
-    assert [(error.field, error.code) for error in errors] == expected
-
-
-@pytest.mark.parametrize(
     "metadata",
     [
+        {"auto_refresh_policy": "invalid"},
+        {"auto_refresh_policy": {"auto_refresh_allowed": 1}},
+        {"auto_refresh_policy": {"maximum_refresh_interval": True}},
         {"auto_refresh_policy": None, "refresh_frequency": -1},
         {"refresh_frequency": "60"},
         {"auto_refresh_policy": {}, "refresh_frequency": 45},
@@ -566,18 +537,9 @@ def test_flag_off_checks_only_the_policy_shape(
 def test_flag_off_skips_the_policy_rules(
     disable_policy: None, mocker: MockerFixture, metadata: dict[str, Any]
 ) -> None:
-    """With the flag off a well-formed policy isn't checked against any rule."""
+    """With the flag off a policy isn't checked against any rule."""
     set_intervals(mocker, [[0, "Off"], [300, "5 minutes"]])
     assert check_refresh_policy(metadata) == []
-
-
-def test_flag_off_skips_an_unchanged_policy(disable_policy: None) -> None:
-    """With the flag off a stored policy is only checked when a write changes it."""
-    assert check_refresh_policy({"auto_refresh_policy": "invalid"}, "invalid") == []
-    assert [
-        error.code
-        for error in check_refresh_policy({"auto_refresh_policy": "other"}, "invalid")
-    ] == ["invalid_policy"]
 
 
 TYPE_CHANGES = [
@@ -589,73 +551,6 @@ TYPE_CHANGES = [
         "invalid_boundary",
     ),
 ]
-
-
-@pytest.mark.parametrize("stored, submitted, code", TYPE_CHANGES)
-def test_flag_off_a_boolean_number_swap_is_a_change(
-    disable_policy: None, stored: Any, submitted: Any, code: str
-) -> None:
-    """With the flag off JSON booleans and numbers never count as unchanged."""
-    from superset.dashboards.refresh_policy import refresh_settings_changed
-
-    assert [
-        error.code
-        for error in check_refresh_policy({"auto_refresh_policy": submitted}, stored)
-    ] == [code]
-    assert refresh_settings_changed(
-        {"auto_refresh_policy": submitted}, {"auto_refresh_policy": stored}
-    )
-
-
-@pytest.mark.parametrize(
-    "stored, submitted",
-    [
-        (
-            {"custom_refresh_allowed": 9007199254740993},
-            {"custom_refresh_allowed": 9007199254740992},
-        ),
-        ({"custom": [1, {"a": 2}]}, {"custom": [1.0, {"a": 2.0}]}),
-        ({"custom_refresh_allowed": 10**400}, {"custom_refresh_allowed": None}),
-        ({"custom": [-(10**400), float("inf")]}, {"custom": [None, None]}),
-    ],
-)
-def test_flag_off_numbers_equal_as_doubles_are_unchanged(
-    disable_policy: None, stored: Any, submitted: Any
-) -> None:
-    """With the flag off a policy that survives a browser JSON round trip is kept."""
-    from superset.dashboards.refresh_policy import refresh_settings_changed
-
-    assert check_refresh_policy({"auto_refresh_policy": submitted}, stored) == []
-    assert not refresh_settings_changed(
-        {"auto_refresh_policy": submitted}, {"auto_refresh_policy": stored}
-    )
-
-
-@pytest.mark.parametrize(
-    "stored, submitted",
-    [
-        ({"custom": 9007199254740993}, {"custom": 9007199254740995}),
-        ({"custom": 1}, {"custom": "1"}),
-        ({"custom": [1]}, {"custom": [1, 1]}),
-        ({"custom": {"a": 1}}, {"custom": {"b": 1}}),
-        ({"custom": None}, {"custom": False}),
-        ({"custom": None}, {"custom": 1}),
-        ({"custom": 1}, {"custom": None}),
-        ({"custom": None}, {"custom": 10**400}),
-        ({"custom": True}, {"custom": None}),
-        ({"custom": "x"}, {"custom": None}),
-        ({"custom": 10**400}, {"custom": False}),
-        ({"custom": 10**400}, {"custom": 10**401}),
-    ],
-)
-def test_flag_off_a_different_malformed_value_is_checked(
-    disable_policy: None, stored: Any, submitted: Any
-) -> None:
-    """With the flag off a genuinely different malformed policy is still refused."""
-    assert [
-        error.code
-        for error in check_refresh_policy({"auto_refresh_policy": submitted}, stored)
-    ] == ["invalid_policy"]
 
 
 @pytest.mark.parametrize("stored, submitted, code", TYPE_CHANGES)
@@ -740,35 +635,6 @@ def test_flag_on_a_deeply_nested_unchanged_policy_is_unchanged() -> None:
     assert not refresh_settings_changed(submitted, stored)
     assert not same_json_type_and_value({"a": [[[True]]]}, {"a": [[[1]]]})
     assert same_json_type_and_value({"a": [[[1]]]}, {"a": [[[1.0]]]})
-
-
-def test_flag_off_a_deeply_nested_unchanged_policy_is_unchanged(
-    mocker: MockerFixture,
-) -> None:
-    """With the flag off a deeply nested stored policy compares without recursion."""
-    from superset.dashboards.refresh_policy import (
-        keep_stored_policy,
-        refresh_settings_changed,
-        same_json_value,
-    )
-    from superset.extensions import feature_flag_manager
-    from superset.utils import json
-
-    mocker.patch.dict(
-        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": False}
-    )
-    stored, submitted = (json.loads(DEEP_LEGACY_METADATA) for _ in range(2))
-    assert not refresh_settings_changed(submitted, stored)
-    assert check_refresh_policy(submitted, stored[POLICY]) == []
-    assert keep_stored_policy(submitted, stored[POLICY])
-    assert submitted[POLICY] is stored[POLICY]
-
-    changed = json.loads(DEEP_LEGACY_METADATA.replace("0", "1"))
-    assert refresh_settings_changed(changed, stored)
-    assert not same_json_value({"a": [[[True]]]}, {"a": [[[1]]]})
-    assert same_json_value({"a": [[[2**53 + 1]]]}, {"a": [[[2**53]]]})
-    assert same_json_value({"a": [None]}, {"a": [10**400]})
-    assert not same_json_value({"a": [1]}, {"a": {"0": 1}})
 
 
 def test_a_numeric_bound_over_a_boolean_one_is_checked_against_the_list(

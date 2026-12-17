@@ -199,32 +199,11 @@ def disable_policy(mocker: MockerFixture) -> None:
     )
 
 
-def test_flag_off_import_rejects_a_malformed_policy(
-    schema: Session, disable_policy: None
+@pytest.mark.parametrize("bad", ["invalid", {"minimum_refresh_interval": 45}])
+def test_flag_off_import_stores_policy_unchecked(
+    schema: Session, disable_policy: None, bad: object
 ) -> None:
-    """With the flag off a malformed policy is refused before writing."""
-    with pytest.raises(CommandInvalidError) as excinfo:
-        ImportDashboardsCommand({FILE: export("invalid", 45, with_dataset=True)}).run()
-    assert excinfo.value.normalized_messages() == {
-        FILE: {
-            "json_metadata": {
-                "auto_refresh_policy": [
-                    "Auto-refresh policy must be an object with auto_refresh_allowed, "
-                    "minimum_refresh_interval and maximum_refresh_interval."
-                ],
-            }
-        }
-    }
-    assert db.session.query(Dashboard).count() == 0
-    assert db.session.query(SqlaTable).count() == 0
-    assert history() == []
-
-
-def test_flag_off_import_stores_a_well_formed_policy_unchecked(
-    schema: Session, disable_policy: None
-) -> None:
-    """With the flag off a well-formed policy is imported without rules or history."""
-    bad = {"minimum_refresh_interval": 45}
+    """With the flag off any policy is imported without rules or history."""
     ImportDashboardsCommand({FILE: export(bad, 10)}).run()
     assert db.session.query(Dashboard).one().params_dict["auto_refresh_policy"] == bad
     assert history() == []

@@ -2643,21 +2643,18 @@ async def test_generate_dashboard_rejects_invalid_refresh_policy(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "policy, error",
+    "policy",
     [
-        ("invalid", "auto_refresh_policy: Auto-refresh policy must be an object"),
-        ({"auto_refresh_allowed": False}, None),
-        ({"minimum_refresh_interval": 45}, None),
-        (
-            {"minimum_refresh_interval": {"value": 30, "unit": "seconds"}},
-            "auto_refresh_policy.minimum_refresh_interval:",
-        ),
+        "invalid",
+        {"auto_refresh_allowed": False},
+        {"minimum_refresh_interval": 45},
+        {"minimum_refresh_interval": {"value": 30, "unit": "seconds"}},
     ],
 )
-async def test_generate_dashboard_flag_off_checks_only_the_policy_shape(
-    mcp_server: FastMCP, policy: Any, error: str | None
+async def test_generate_dashboard_flag_off_skips_policy_validation(
+    mcp_server: FastMCP, policy: Any
 ) -> None:
-    """With the flag off only a malformed policy stops the dashboard creation."""
+    """With the flag off any policy can be stored."""
     from superset.extensions import feature_flag_manager
 
     with (
@@ -2682,10 +2679,5 @@ async def test_generate_dashboard_flag_off_checks_only_the_policy_shape(
                     }
                 },
             )
-        if error:
-            assert result.structured_content["error"].startswith(error)
-            dashboard_cls.assert_not_called()
-            session.add.assert_not_called()
-        else:
-            assert result.structured_content["error"] is None
-            dashboard_cls.assert_called_once()
+        assert result.structured_content["error"] is None
+        dashboard_cls.assert_called_once()

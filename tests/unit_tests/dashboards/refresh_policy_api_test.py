@@ -1563,51 +1563,13 @@ def disable_policy(mocker: MockerFixture) -> None:
 
 
 @pytest.mark.parametrize(
-    "policy, expected",
-    [
-        ("invalid", [(POLICY, "invalid_policy")]),
-        (
-            {"auto_refresh_allowed": "no"},
-            [(f"{POLICY}.auto_refresh_allowed", "invalid_policy")],
-        ),
-        ({"minimum_refresh_interval": 1.5}, [(MIN, "invalid_boundary")]),
-        (
-            {"minimum_refresh_interval": {"value": 1, "unit": "minutes"}},
-            [(MIN, "invalid_boundary")],
-        ),
-    ],
-)
-def test_flag_off_rejects_a_malformed_policy_on_writes(
-    make_dashboard: Callable[..., Any],
-    client: Any,
-    full_api_access: None,
-    disable_policy: None,
-    policy: Any,
-    expected: list[tuple[str, str]],
-) -> None:
-    """With the flag off a malformed policy is refused on every REST write path."""
-    from superset.models.dashboard import Dashboard
-
-    before = {"auto_refresh_policy": PROHIBITED, "refresh_frequency": 0}
-    dashboard = make_dashboard(before)
-    count = db.session.query(Dashboard).count()
-    metadata = {"auto_refresh_policy": policy, "refresh_frequency": 45}
-
-    for response in (
-        put(client, dashboard, metadata),
-        copy(client, dashboard, metadata),
-        post(client, metadata),
-    ):
-        assert response.status_code == 422
-        assert error_codes(response) == expected
-    assert stored(dashboard) == before
-    assert db.session.query(Dashboard).count() == count
-    assert history() == []
-
-
-@pytest.mark.parametrize(
     "policy",
     [
+        "invalid",
+        {"auto_refresh_allowed": 1},
+        {"minimum_refresh_interval": True},
+        {"minimum_refresh_interval": 1.5},
+        {"minimum_refresh_interval": {"value": 1, "unit": "minutes"}},
         {"minimum_refresh_interval": 45},
         {"auto_refresh_allowed": False},
         {
@@ -1617,14 +1579,14 @@ def test_flag_off_rejects_a_malformed_policy_on_writes(
         None,
     ],
 )
-def test_flag_off_stores_a_well_formed_policy_without_rules_or_history(
+def test_flag_off_stores_policy_without_validation_or_history(
     make_dashboard: Callable[..., Any],
     client: Any,
     full_api_access: None,
     disable_policy: None,
     policy: Any,
 ) -> None:
-    """With the flag off a well-formed policy is stored as sent, unchecked by rules."""
+    """With the flag off a policy is stored as sent, unchecked by rules."""
     from superset.models.dashboard import Dashboard
 
     dashboard = make_dashboard({"auto_refresh_policy": "previous"})
@@ -1703,9 +1665,8 @@ def test_flag_off_keeps_a_stored_malformed_policy(
     assert stored(dashboard)["refresh_frequency"] == 300
 
     response = put(client, dashboard, {"auto_refresh_policy": "invalid"})
-    assert response.status_code == 422
-    assert error_codes(response) == [(POLICY, "invalid_policy")]
-    assert stored(dashboard)["auto_refresh_policy"] == malformed
+    assert response.status_code == 200
+    assert stored(dashboard)["auto_refresh_policy"] == "invalid"
     assert history() == []
 
 
@@ -1731,132 +1692,37 @@ def test_flag_off_exports_a_stored_malformed_policy(
     assert content["metadata"]["auto_refresh_policy"] == malformed
 
 
-@pytest.mark.parametrize(
-    "stored_policy, submitted, field, code",
-    [
-        (
-            {"auto_refresh_allowed": True},
-            {"auto_refresh_allowed": 1},
-            f"{POLICY}.auto_refresh_allowed",
-            "invalid_policy",
-        ),
-        (
-            {"auto_refresh_allowed": False},
-            {"auto_refresh_allowed": 0},
-            f"{POLICY}.auto_refresh_allowed",
-            "invalid_policy",
-        ),
-        (
-            {"minimum_refresh_interval": 60},
-            {"minimum_refresh_interval": True},
-            MIN,
-            "invalid_boundary",
-        ),
-    ],
-)
-def test_flag_off_a_boolean_number_swap_is_refused(
+@pytest.mark.parametrize("value", [2**53 + 1, 10**400], ids=["big", "overflow"])
+def test_flag_off_omission_preserves_precision_and_reactivation_blocks_refresh(
     make_dashboard: Callable[..., Any],
     client: Any,
     full_api_access: None,
     disable_policy: None,
-    stored_policy: dict[str, Any],
-    submitted: dict[str, Any],
-    field: str,
-    code: str,
+    mocker: MockerFixture,
+    value: int,
 ) -> None:
-    """With the flag off a boolean turned into a number is a new malformed policy."""
+    """Preserve exact values and fail closed on activation."""
+    from superset.extensions import feature_flag_manager
     from superset.models.dashboard import Dashboard
 
-    before = {"auto_refresh_policy": stored_policy}
-    dashboard = make_dashboard(before)
-    count = db.session.query(Dashboard).count()
-    for response in (
-        put(client, dashboard, {"auto_refresh_policy": submitted}),
-        copy(client, dashboard, {"auto_refresh_policy": submitted}),
-    ):
-        assert response.status_code == 422
-        assert error_codes(response) == [(field, code)]
-    assert stored(dashboard) == before
-    assert db.session.query(Dashboard).count() == count
-
-
-BIG = 9007199254740993
-BIG_AS_DOUBLE = 9007199254740992
-HUGE = 10**400
-ROUND_TRIPS = [(BIG, BIG_AS_DOUBLE), (HUGE, None)]
-
-
-@pytest.mark.parametrize("value, browser_value", ROUND_TRIPS, ids=["big", "overflow"])
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"dashboard_title": "renamed"},
-        {"json_metadata_extra": {"positions": {}, "color_scheme": "x"}},
-    ],
-)
-def test_flag_off_a_browser_round_trip_keeps_the_stored_policy(
-    make_dashboard: Callable[..., Any],
-    client: Any,
-    full_api_access: None,
-    disable_policy: None,
-    body: dict[str, Any],
-    value: int,
-    browser_value: int | None,
-) -> None:
-    """An unrelated save that resends the policy as a browser parsed it passes."""
-    policy = {"custom_refresh_allowed": value}
-    dashboard = make_dashboard({"auto_refresh_policy": policy, "refresh_frequency": 0})
-    metadata = {
-        "auto_refresh_policy": {"custom_refresh_allowed": browser_value},
-        "refresh_frequency": 0,
-        **body.pop("json_metadata_extra", {}),
-    }
-    response = put(client, dashboard, metadata, **body)
-    assert response.status_code == 200
+    policy = {"legacy": value}
+    dashboard = make_dashboard({"auto_refresh_policy": policy, "refresh_frequency": 60})
+    assert put(client, dashboard, {"color_scheme": "x"}).status_code == 200
     assert stored(dashboard)["auto_refresh_policy"] == policy
-
-    for different in (BIG + 2, 1):
-        response = put(
-            client,
-            dashboard,
-            {"auto_refresh_policy": {"custom_refresh_allowed": different}},
-        )
-        assert response.status_code == 422
-        assert error_codes(response) == [
-            (f"{POLICY}.custom_refresh_allowed", "invalid_policy")
-        ]
-    assert stored(dashboard)["auto_refresh_policy"] == policy
-    assert history() == []
-
-
-@pytest.mark.parametrize("value, browser_value", ROUND_TRIPS, ids=["big", "overflow"])
-def test_flag_off_a_browser_round_trip_copy_keeps_the_source_policy(
-    make_dashboard: Callable[..., Any],
-    client: Any,
-    full_api_access: None,
-    disable_policy: None,
-    value: int,
-    browser_value: int | None,
-) -> None:
-    """A copy that resends the policy as a browser parsed it stores the source's."""
-    from superset.models.dashboard import Dashboard
-
-    policy = {"custom_refresh_allowed": value}
-    dashboard = make_dashboard({"auto_refresh_policy": policy})
-    response = copy(
-        client,
-        dashboard,
-        {"auto_refresh_policy": {"custom_refresh_allowed": browser_value}},
-    )
+    response = copy(client, dashboard, {})
     assert response.status_code == 200
     copied = db.session.get(Dashboard, response.json["result"]["id"])
     assert copied.params_dict["auto_refresh_policy"] == policy
-    assert stored(dashboard)["auto_refresh_policy"] == policy
+    assert history() == []
 
-    response = copy(
-        client, dashboard, {"auto_refresh_policy": {"custom_refresh_allowed": 1}}
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": True}
     )
-    assert response.status_code == 422
+    assert error_codes(put(client, dashboard, {"color_scheme": "y"})) == [
+        (FREQ, "auto_refresh_prohibited")
+    ]
+    assert put(client, dashboard, {"refresh_frequency": 0}).status_code == 200
+    assert stored(dashboard)["auto_refresh_policy"] == policy
 
 
 def test_merged_frequency_is_checked_before_update_side_effects(
