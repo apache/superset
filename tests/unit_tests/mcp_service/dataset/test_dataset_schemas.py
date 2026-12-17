@@ -323,3 +323,25 @@ class TestDatasetCertificationIsServed:
 def test_dataset_info_carries_a_fractional_hours_offset() -> None:
     """A dataset with a 3.5 hour offset must still serialize."""
     assert DatasetInfo.model_validate({"offset": 3.5}).offset == 3.5
+
+
+@pytest.mark.parametrize("symbol", ["USD", "EUR", "AUTO", "credits"])
+def test_dataset_serializer_exposes_saved_metric_currency(symbol: str) -> None:
+    """Full dataset reads retain the saved format and symbol, without inference."""
+    from superset.connectors.sqla.models import SqlMetric
+    from superset.mcp_service.dataset.schemas import serialize_dataset_object
+
+    dataset = _dataset_with_extra(None)
+    dataset.metrics = [
+        SqlMetric(
+            metric_name="amount",
+            expression="SUM(amount)",
+            d3format=",.2f",
+            currency={"symbol": symbol},
+        )
+    ]
+    result = serialize_dataset_object(dataset)
+    assert result is not None
+    metric = result.model_dump(mode="json")["metrics"][0]
+    assert metric["d3format"] == ",.2f"
+    assert metric["currency"]["symbol"] == symbol
