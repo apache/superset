@@ -1796,6 +1796,22 @@ test('allowed policy keeps the auto-refresh menu item and indicator', async () =
   expect(screen.getByText('Update auto-refresh')).toBeInTheDocument();
 });
 
+test('a range with no remaining intervals keeps the viewer action and manual refresh', async () => {
+  setup(
+    viewStateWithPolicy({
+      auto_refresh_allowed: true,
+      minimum_refresh_interval: 86401,
+    }),
+  );
+  await openActionsDropdown();
+  expect(screen.getByText('Refresh dashboard')).toBeInTheDocument();
+  await userEvent.click(screen.getByText(/^(Set|Update) auto-refresh$/));
+  expect(
+    await screen.findByRole('radio', { name: "Don't refresh" }),
+  ).toBeChecked();
+  expect(screen.getAllByRole('radio')).toHaveLength(1);
+});
+
 test('allowed policy opens the interval modal without Custom', async () => {
   setup(viewStateWithPolicy(OPEN_POLICY));
 

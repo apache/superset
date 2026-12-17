@@ -379,6 +379,8 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       dashboardInfo.common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
     ],
   );
+  // An allowed policy keeps “Don't refresh” reachable even when no
+  // positive interval fits. Prohibited and malformed policies return [].
   const autoRefreshAllowed = allowedRefreshOptions.length > 0;
   const hasRefreshPolicy =
     isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) &&
@@ -390,6 +392,10 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
   const malformedRefreshPolicyNote = t(
     'The auto-refresh policy is invalid, so auto-refresh is off. Fix it in Dashboard properties.',
   );
+  const effectiveFrequency = getEffectiveRefreshFrequency(
+    refreshFrequency,
+    allowedRefreshOptions,
+  );
   const {
     forceRefresh,
     handlePauseToggle,
@@ -398,10 +404,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
   } = useHeaderAutoRefresh({
     chartIds,
     dashboardId: dashboardInfo.id,
-    refreshFrequency: getEffectiveRefreshFrequency(
-      refreshFrequency,
-      allowedRefreshOptions,
-    ),
+    refreshFrequency: effectiveFrequency,
     timedRefreshImmuneSlices,
     autoRefreshMode,
     isLoading,
@@ -1057,7 +1060,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         <RefreshIntervalModal
           show={showingRefreshModal}
           onHide={hideRefreshModal}
-          refreshFrequency={refreshFrequency}
+          refreshFrequency={effectiveFrequency}
           onChange={handleRefreshChange}
           editMode={editMode}
           addSuccessToast={boundActionCreators.addSuccessToast}

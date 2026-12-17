@@ -63,7 +63,9 @@ const getPolicyHelp = (
   const hasMinimum = getBoundSeconds(bounds.minimum_refresh_interval) !== null;
   const hasMaximum = getBoundSeconds(bounds.maximum_refresh_interval) !== null;
   if (positive.length === 0) {
-    return t('Set refresh frequency for current session only.');
+    return t(
+      'No standard interval meets the refresh limits for this dashboard. You can still refresh manually.',
+    );
   }
   const first = positive[0].label;
   const last = positive[positive.length - 1].label;

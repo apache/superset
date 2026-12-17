@@ -230,6 +230,26 @@ test('with a policy only the allowed intervals are offered, without Custom', () 
   ).not.toBeInTheDocument();
 });
 
+const ZERO_HELP =
+  'No standard interval meets the refresh limits for this dashboard. You can still refresh manually.';
+
+test('a viewer can keep refresh off when no interval fits', async () => {
+  setupWithPolicy([{ value: 0, label: "Don't refresh" }], {
+    minimum_refresh_interval: 60,
+    maximum_refresh_interval: 60,
+  });
+  const group = screen.getByRole('radiogroup', { name: 'Refresh frequency' });
+  expect(group).toHaveAccessibleDescription(ZERO_HELP);
+  const radio = within(group).getByRole('radio', { name: "Don't refresh" });
+  expect(radio).toBeChecked();
+  radio.focus();
+  expect(radio).toHaveFocus();
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Save for this session' }),
+  );
+  expect(defaultProps.onChange).toHaveBeenCalledWith(0, false);
+});
+
 test.each([
   [
     '1: no interval left',
@@ -238,7 +258,7 @@ test.each([
       minimum_refresh_interval: 3600,
       maximum_refresh_interval: 300,
     },
-    SESSION_HELP,
+    ZERO_HELP,
   ],
   [
     '2: exactly one interval',
