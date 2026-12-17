@@ -83,11 +83,10 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from alembic import op
 from sqlalchemy import Column, Integer, String, Text
-from sqlalchemy.engine.url import make_url
-from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import declarative_base, lazyload
 
 from superset import db
@@ -176,10 +175,7 @@ def _explicit_catalog(uri: str, extra: dict[str, Any]) -> str | None:
 
     Mirrors where the native engine spec looks, without opening a connection.
     """
-    try:
-        catalog = make_url(uri).query.get("catalog")
-    except ArgumentError:
-        catalog = None
+    catalog = parse_qs(urlsplit(uri).query).get("catalog", [None])[0]
     if not catalog:
         connect_args = (extra.get("engine_params") or {}).get("connect_args") or {}
         catalog = connect_args.get("catalog")
