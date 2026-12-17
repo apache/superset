@@ -514,6 +514,18 @@ class OAuth2Error(SupersetErrorException):
         )
 
 
+class OAuth2ProviderUnreachableError(OAuth2Error):
+    """
+    Raised when the OAuth2 provider can't be reached during DB token refresh
+    (e.g. a dropped connection), as opposed to the provider rejecting the
+    request. This is environmental rather than a server bug, so unlike the
+    base ``OAuth2Error`` (whose 500 is an established contract for the token
+    exchange flow) this maps to a 4xx response.
+    """
+
+    status = 400
+
+
 class OAuth2RejectedError(SupersetErrorException):
     """
     Exception for when the OAuth2 callback itself can't be completed.
