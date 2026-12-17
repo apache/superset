@@ -261,8 +261,13 @@ def _writes_body_directly(df: pd.DataFrame, kwargs: Mapping[str, Any]) -> bool:
     column. Index columns (pivot exports) and multi-level headers keep
     the pandas writer, which merges and styles those cells.
     """
+    sheet_name = kwargs.get("sheet_name", "Sheet1")
     return (
         set(kwargs) <= _DIRECT_WRITE_KWARGS
+        # xlsxwriter renames a blank sheet, so the data cells would have no
+        # sheet to go to under the name given.
+        and isinstance(sheet_name, str)
+        and bool(sheet_name)
         and not kwargs.get("index", True)
         and not isinstance(df.columns, pd.MultiIndex)
         and len(df) <= _EXCEL_MAX_ROWS

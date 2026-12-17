@@ -802,3 +802,17 @@ def test_df_to_excel_rejects_timezone_aware_object_values() -> None:
 
     with pytest.raises(ValueError, match="Excel does not support datetimes"):
         body.write_column(0, 1, pd.Series([aware], dtype=object))
+
+
+def test_df_to_excel_blank_sheet_name_uses_pandas() -> None:
+    """
+    A blank ``sheet_name`` (e.g. from ``EXCEL_EXPORT``) is renamed by
+    xlsxwriter, so the frame is written by pandas rather than failing.
+    """
+    df = pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+
+    contents = df_to_excel(df.copy(), index=False, sheet_name="")
+
+    assert _workbook_parts(contents) == _workbook_parts(
+        _pandas_workbook(df.copy(), index=False, sheet_name="")
+    )

@@ -1226,6 +1226,7 @@ def _storage_cursor(
     *,
     bqstorage_client: Any = None,
     uses_storage: bool = True,
+    billing_project: str = "my-project",
 ) -> tuple[Any, list[tuple[Any, ...]]]:
     """
     A BigQuery DB-API cursor over ``batches`` read from the Storage API, and
@@ -1255,6 +1256,8 @@ def _storage_cursor(
     ]
     query_rows = mock.MagicMock()
     query_rows._should_use_bqstorage.return_value = uses_storage
+    query_rows._table.project = "my-project"
+    query_rows._billing_project = billing_project
     query_rows.to_arrow_iterable.return_value = iter(batches)
     cursor._query_rows = query_rows
 
@@ -1334,6 +1337,31 @@ def test_download_fetch_without_storage_read_uses_dbapi(
 
     _patch_bq_fetch_deps(mocker, max_mb=200)
     cursor, dbapi_rows = _storage_cursor(mocker, _storage_batches(), uses_storage=False)
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor)
+
+    assert result == dbapi_rows
+    Cursor.fetchall.assert_called_once()
+    cursor._query_rows.to_arrow_iterable.assert_not_called()
+
+
+def test_download_fetch_result_in_other_project_uses_dbapi(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A result table outside the client's project keeps the DB-API read, whose
+    read session is opened in the table's project.
+    """
+    from google.cloud.bigquery.dbapi import Cursor
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, dbapi_rows = _storage_cursor(
+        mocker, _storage_batches(), billing_project="other-project"
+    )
 
     with fetch_memory_cap_disabled():
         result = BigQueryEngineSpec.fetch_data(cursor)

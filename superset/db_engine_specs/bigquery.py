@@ -499,11 +499,17 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         rows = getattr(cursor, "_query_rows", None)
         bqstorage_client = getattr(cursor.connection, "_bqstorage_client", None)
         should_use_bqstorage = getattr(rows, "_should_use_bqstorage", None)
+        table_project = getattr(getattr(rows, "_table", None), "project", None)
         if (
             rows is None
             or bqstorage_client is None
             or should_use_bqstorage is None
             or getattr(cursor, "_query_data", None) is not None
+            # The DB-API opens the read session in the result table's project
+            # and ``to_arrow_iterable`` in the client's; read only where they
+            # are the same, so permissions and billing do not move.
+            or table_project is None
+            or table_project != getattr(rows, "_billing_project", None)
             or not should_use_bqstorage(bqstorage_client, create_bqstorage_client=False)
         ):
             return None
