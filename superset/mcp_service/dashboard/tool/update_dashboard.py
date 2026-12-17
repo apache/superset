@@ -311,7 +311,7 @@ def _validate_update_request(  # noqa: C901
             )
 
     try:
-        _collect_metadata_overrides(request)
+        overrides = _collect_metadata_overrides(request)
     except ValueError as ex:
         return DashboardError(error=str(ex), error_type="InvalidRequest")
 
@@ -320,11 +320,9 @@ def _validate_update_request(  # noqa: C901
         stored_metadata,
     )
 
-    metadata = json.loads(
-        _merge_json_metadata(dashboard, _collect_metadata_overrides(request))
-    )
+    metadata = json.loads(_merge_json_metadata(dashboard, overrides))
     stored = stored_metadata(dashboard.json_metadata)
-    if errors := check_refresh_policy_on_save(metadata, stored):
+    if errors := check_refresh_policy_on_save(metadata, stored, overrides):
         return DashboardError(
             error="; ".join(f"{error.field}: {error.message}" for error in errors),
             error_type="InvalidRefreshPolicy",

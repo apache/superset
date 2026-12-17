@@ -140,7 +140,7 @@ def refresh_policy_refusal(dashboard: "Dashboard") -> str | None:
     )
 
     stored = stored_metadata(dashboard.json_metadata)
-    if errors := check_refresh_policy_on_save(stored.copy(), stored):
+    if errors := check_refresh_policy_on_save(stored, stored, {}):
         return "; ".join(error.message for error in errors)
     return None
 

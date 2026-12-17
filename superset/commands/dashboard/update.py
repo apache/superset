@@ -238,6 +238,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         if incoming and is_feature_enabled("AUTO_REFRESH_POLICY"):
             DashboardDAO.lock_metadata(self._model)
         stored = stored_metadata(self._model.json_metadata)
+        submitted: dict[str, Any] = {}
         metadata = stored.copy()
         if incoming:
             submitted = json.loads(incoming)
@@ -246,7 +247,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
             ):
                 self._properties["json_metadata"] = json.dumps(submitted)
             metadata.update(submitted)
-        if errors := check_refresh_policy_on_save(metadata, stored):
+        if errors := check_refresh_policy_on_save(metadata, stored, submitted):
             raise DashboardRefreshPolicyInvalidError(exceptions, errors)
 
         if exceptions:

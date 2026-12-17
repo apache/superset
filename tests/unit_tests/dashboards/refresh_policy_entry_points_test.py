@@ -743,3 +743,44 @@ def test_mcp_update_allow_only_policy_restores_and_rechecks_the_kept_limits(
         if enabled
         else {"auto_refresh_allowed": True}
     )
+
+
+def test_empty_range_requires_omission_on_mcp_update_and_rejects_restore(
+    mocker: MockerFixture,
+) -> None:
+    """An explicit range or positive default cannot revive an empty range."""
+    from superset.commands.dashboard.exceptions import (
+        DashboardRefreshPolicyInvalidError,
+    )
+    from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
+    from superset.mcp_service.dashboard.tool.update_dashboard import (
+        _validate_update_request,
+    )
+    from superset.versioning.restore import restore_version
+
+    mocker.patch.dict(
+        current_app.config, {"DASHBOARD_AUTO_REFRESH_INTERVALS": [[300, "5m"]]}
+    )
+    policy = {"minimum_refresh_interval": 60, "maximum_refresh_interval": 60}
+    metadata = {"auto_refresh_policy": policy, "refresh_frequency": 60}
+    dashboard = Dashboard(id=1, uuid=uuid4(), json_metadata=json.dumps(metadata))
+    for overrides in ({"auto_refresh_policy": policy}, {"refresh_frequency": 60}):
+        error = _validate_update_request(
+            dashboard,
+            UpdateDashboardRequest(identifier=1, json_metadata_overrides=overrides),
+        )
+        assert error is not None
+        assert "Widen the range" in error.error
+    for allowed in ({"color_scheme": "x"}, {"refresh_frequency": 0}):
+        assert (
+            _validate_update_request(
+                dashboard,
+                UpdateDashboardRequest(identifier=1, json_metadata_overrides=allowed),
+            )
+            is None
+        )
+    target = MagicMock(json_metadata=dashboard.json_metadata)
+    _restore_mocks(mocker, dashboard, target)
+    with pytest.raises(DashboardRefreshPolicyInvalidError):
+        restore_version(Dashboard, dashboard.uuid, 1, entity=dashboard)
+    target.revert.assert_not_called()

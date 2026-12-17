@@ -687,7 +687,9 @@ def restore_version(  # noqa: C901
         current_metadata = stored_metadata(entity.json_metadata)
         old_policy = current_metadata.get(POLICY_KEY)
         target_metadata = stored_metadata(target_version.json_metadata)
-        if errors := check_refresh_policy_on_save(target_metadata, current_metadata):
+        if errors := check_refresh_policy_on_save(
+            target_metadata, current_metadata, target_metadata
+        ):
             raise DashboardRefreshPolicyInvalidError([], errors)
 
     relations = _RESTORE_RELATIONS.get(model_cls.__name__)

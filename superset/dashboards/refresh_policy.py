@@ -554,36 +554,45 @@ def check_refresh_policy(  # noqa: C901
 
 
 def check_refresh_policy_on_save(
-    metadata: dict[str, Any], stored: dict[str, Any]
+    metadata: dict[str, Any], stored: dict[str, Any], submitted: dict[str, Any]
 ) -> list[RefreshPolicyError]:
+    """Validate the effective pair, distinguishing submitted keys from inherited ones.
+
+    An unrelated update may keep stale settings except for a prohibited or
+    malformed policy with a nonzero default, or an active administrator minimum
+    violation. Explicitly sending an empty range is invalid even on an echo.
     """
-    Check a save's resulting metadata against the stored metadata. Changed
-    refresh settings get the full check, except that "Don't refresh" under the
-    stored policy always saves, so it stays a way out of any stored policy.
-    Unchanged ones only fail when, with the feature flag on, the policy
-    prohibits auto-refresh or is malformed (viewers get no auto-refresh either
-    way) and the default refresh frequency is anything but 0, or the policy
-    allows auto-refresh and the default or a bound is under the administrator's
-    minimum; other stale settings keep saving. A bound under the minimum fails
-    even with "Don't refresh"; setting it to a longer interval or no limit is
-    the way out.
-    """
+    policy = metadata.get(POLICY_KEY)
+    if not is_feature_enabled("AUTO_REFRESH_POLICY"):
+        return check_refresh_policy(metadata, stored.get(POLICY_KEY))
+    if policy is None:
+        return []
     frequency = metadata.get("refresh_frequency", 0)
     no_refresh = _is_number(frequency) and frequency == 0
-    policy = metadata.get(POLICY_KEY)
-    if no_refresh and same_stored_policy(policy, stored.get(POLICY_KEY)):
-        return _bounds_below_admin_minimum(policy)
-    if refresh_settings_changed(metadata, stored):
-        return check_refresh_policy(metadata, stored.get(POLICY_KEY))
-    if not is_feature_enabled("AUTO_REFRESH_POLICY") or policy is None or no_refresh:
-        return []
+    stored_policy = stored.get(POLICY_KEY)
+    if not (
+        no_refresh and same_json_type_and_value(policy, stored_policy)
+    ) and refresh_settings_changed(metadata, stored):
+        return check_refresh_policy(metadata, stored_policy)
     if is_malformed_policy(policy) or policy.get("auto_refresh_allowed") is False:
-        return [_prohibited_error()]
+        return [] if no_refresh else [_prohibited_error()]
+
     errors = _bounds_below_admin_minimum(policy)
     refresh_limit, limit_message = _admin_minimum()
     if _is_number(frequency) and 0 < frequency < refresh_limit:
         errors.append(
             RefreshPolicyError("refresh_frequency", "below_minimum", limit_message)
+        )
+    if not errors and (
+        POLICY_KEY in submitted
+        or (
+            "refresh_frequency" in submitted and _is_number(frequency) and frequency > 0
+        )
+    ):
+        errors.extend(
+            error
+            for error in check_refresh_policy(metadata, stored_policy)
+            if error.code == "no_standard_interval"
         )
     return errors
 

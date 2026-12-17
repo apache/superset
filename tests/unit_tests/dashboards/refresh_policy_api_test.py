@@ -1252,12 +1252,12 @@ def test_outdated_bounds_allow_unrelated_saves(
         current_app.config, {"DASHBOARD_AUTO_REFRESH_INTERVALS": without(86400)}
     )
 
+    assert put(client, dashboard, {"color_scheme": "x"}).status_code == 200
+    assert stored(dashboard)["auto_refresh_policy"] == policy
     response = put(
-        client,
-        dashboard,
-        {"auto_refresh_policy": policy, "refresh_frequency": 0, "color_scheme": "x"},
+        client, dashboard, {"auto_refresh_policy": policy, "refresh_frequency": 0}
     )
-    assert response.status_code == 200
+    assert error_codes(response) == [(MIN, "no_standard_interval")]
 
     response = put(client, dashboard, {"auto_refresh_policy": {**policy, **PROHIBITED}})
     assert response.status_code == 200
@@ -1280,7 +1280,14 @@ def test_equal_bounds_left_the_list_on_put_and_copy(
     )
     expected = [(MIN, "invalid_boundary"), (MAX, "invalid_boundary")]
 
-    assert put(client, dashboard, {"auto_refresh_policy": policy}).status_code == 200
+    assert put(client, dashboard, {"color_scheme": "x"}).status_code == 200
+    assert put(client, dashboard, {"refresh_frequency": 0}).status_code == 200
+    response = put(client, dashboard, {"auto_refresh_policy": policy})
+    assert error_codes(response) == [
+        (MIN, "no_standard_interval"),
+        (MAX, "no_standard_interval"),
+    ]
+    assert history() == []
     response = copy(client, dashboard, {})
     assert response.status_code == 422
     assert error_codes(response) == expected
