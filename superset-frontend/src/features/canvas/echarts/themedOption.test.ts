@@ -17,6 +17,7 @@
  * under the License.
  */
 import type { SupersetTheme } from '@apache-superset/core/theme';
+import { init } from 'echarts';
 import { themedOption } from './themedOption';
 
 const theme = {
@@ -143,7 +144,7 @@ test('a cartesian chart gets a tight grid, its labels flush with the title', () 
     bottom: 20,
     left: 0,
     outerBoundsMode: 'same',
-    outerBoundsContain: 'axisLabel',
+    outerBoundsContain: 'all',
   });
 });
 
@@ -197,6 +198,196 @@ test("the option's own grid wins over the default", () => {
 
   expect(grid).toMatchObject({ left: 80, right: 20 });
 });
+
+test.each(
+  [
+    { left: 0 },
+    { right: 30 },
+    { top: 20 },
+    { bottom: 40 },
+    { width: '80%' },
+    { height: 200 },
+    { containLabel: false },
+    { outerBounds: { left: 10 } },
+  ].flatMap(grid => [false, true].map(fromTheme => ({ grid, fromTheme }))),
+)(
+  'contains authored grid $grid against the chart, theme=$fromTheme',
+  ({ grid, fromTheme }) => {
+    const result = themedOption(
+      { xAxis: {}, ...(fromTheme ? {} : { grid }) },
+      fromTheme ? { ...theme, echartsOptionsOverrides: { grid } } : theme,
+      [],
+    );
+    expect(result.grid).toMatchObject({
+      ...grid,
+      outerBoundsMode: 'auto',
+      outerBoundsContain: 'all',
+    });
+  },
+);
+
+test.each([
+  { outerBoundsClampWidth: '10%' },
+  { outerBoundsMode: 'none' },
+  { outerBoundsContain: 'axisLabel' },
+])('preserves explicit containment without treating %j as a box', grid => {
+  expect(themedOption({ xAxis: {}, grid }, theme, []).grid).toMatchObject({
+    outerBoundsMode: 'same',
+    outerBoundsContain: 'all',
+    ...grid,
+  });
+});
+
+test.each([false, true])(
+  'preserves grid arrays exactly, theme=%s',
+  fromTheme => {
+    const grid = [{ left: 60 }, { right: 60, outerBoundsContain: 'all' }];
+    expect(
+      themedOption(
+        { xAxis: {}, ...(fromTheme ? {} : { grid }) },
+        fromTheme ? { ...theme, echartsOptionsOverrides: { grid } } : theme,
+        [],
+      ).grid,
+    ).toEqual(grid);
+  },
+);
+
+// Select server-side metrics before any ECharts draw caches a canvas context.
+let context: jest.SpyInstance;
+beforeAll(() => {
+  context = jest
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue(null);
+});
+afterAll(() => context.mockRestore());
+
+test.each([
+  ...[620, 320].flatMap(width =>
+    [false, true].flatMap(horizontal =>
+      // Long horizontal end names can exceed the engine's 25% shrink clamp.
+      [
+        'end',
+        'middle',
+        ...(!horizontal || width === 620 ? ['mixed'] : []),
+      ].flatMap(nameLocation =>
+        [0, 45].map(rotate => ({
+          width,
+          horizontal,
+          nameLocation,
+          rotate,
+          grid: undefined as Record<string, unknown> | undefined,
+          extras: false,
+        })),
+      ),
+    ),
+  ),
+  ...[
+    { top: 40 },
+    { bottom: 80 },
+    { containLabel: false },
+    { left: 100, right: 100 },
+  ].map(grid => ({
+    width: 620,
+    horizontal: false,
+    nameLocation: 'mixed',
+    rotate: 45,
+    grid,
+    extras: true,
+  })),
+])(
+  'contains rendered axis names at $width px, horizontal=$horizontal, $nameLocation, rotation=$rotate, grid=$grid',
+  ({ width, horizontal, nameLocation, rotate, grid, extras }) => {
+    const chart = init(null, null, {
+      renderer: 'svg',
+      ssr: true,
+      width,
+      height: 360,
+    });
+    const names = ['Revenue (currency unspecified)', 'Country'];
+    const valueAxis = {
+      type: 'value',
+      name: names[0],
+      nameLocation: nameLocation === 'mixed' ? 'end' : nameLocation,
+    };
+    const categoryAxis = {
+      type: 'category',
+      name: names[1],
+      nameLocation: nameLocation === 'mixed' ? 'middle' : nameLocation,
+      data: ['USA', 'Spain', 'France', 'Australia', 'UK'],
+      axisLabel: { rotate },
+    };
+    try {
+      chart.setOption(
+        themedOption(
+          {
+            animation: false,
+            grid,
+            xAxis: horizontal ? valueAxis : categoryAxis,
+            yAxis: [
+              horizontal ? categoryAxis : valueAxis,
+              { type: 'value', name: 'Units', offset: 20 },
+            ],
+            legend: extras ? { top: 0 } : { show: false },
+            dataZoom: extras ? [{ type: 'slider' }] : [],
+            series: [
+              { type: 'bar', name: 'Sales', data: [390, 110, 98, 71, 23] },
+              ...(extras
+                ? [
+                    {
+                      type: 'line',
+                      name: 'Orders',
+                      yAxisIndex: 1,
+                      data: [12000, 24000, 10000, 33000, 46000],
+                    },
+                  ]
+                : []),
+            ],
+          },
+          theme,
+          [],
+        ),
+      );
+      // ECharts/zrender internals expose rendered bounds; revisit on upgrades.
+      const model = (
+        chart as unknown as {
+          getModel(): {
+            getComponent(type: string): {
+              coordinateSystem: { getRect(): { width: number; x: number } };
+            };
+          };
+        }
+      )
+        .getModel()
+        .getComponent('grid');
+      const plot = model.coordinateSystem.getRect();
+      expect(plot.width).toBeGreaterThanOrEqual((width - 20) * 0.25);
+      if (grid?.left === 100) expect(plot.x).toBe(100);
+      const svg = chart.renderToSVGString();
+      const spans = chart
+        .getZr()
+        .storage.getDisplayList()
+        .filter(element => element.type === 'tspan');
+      for (const name of [...names, 'Units']) {
+        expect(svg).toContain(`>${name}</text>`);
+        const text = spans.filter(span => span.style.text === name);
+        expect(text).toHaveLength(1);
+        const bounds = text[0].getBoundingRect().clone();
+        bounds.applyTransform(text[0].getComputedTransform());
+        expect(bounds.width).toBeGreaterThan(0);
+        expect(bounds.x).toBeGreaterThanOrEqual(0);
+        expect(bounds.y).toBeGreaterThanOrEqual(0);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(360);
+      }
+    } finally {
+      chart.dispose();
+    }
+  },
+);
+
+test.todo(
+  'contains horizontal mixed end/middle names at 320px without collapsing the plot',
+);
 
 test('a chart without axes gets no grid', () => {
   expect(
