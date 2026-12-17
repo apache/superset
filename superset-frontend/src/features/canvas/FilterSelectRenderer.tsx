@@ -20,7 +20,7 @@ import { useContext, useEffect, useMemo, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
 import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
-import { Select } from '@superset-ui/core/components';
+import { Select, Typography } from '@superset-ui/core/components';
 import {
   datasourceOf,
   type DataSource,
@@ -138,13 +138,18 @@ function FilterSelect({
     setFilterValue(value);
   };
 
+  const unavailable =
+    fetched.key === optionsKey && Boolean(fetched.unavailable);
+
   // The keyed component owns one binding's selection. Always publish its
   // initial value, including an empty default that clears a parent's old value.
   // Draft transitions and refreshes preserve this component and its selection.
+  // Values picked under an outdated selection version would fail every query
+  // in scope, so none are applied until the filter is rebound.
   useEffect(() => {
-    publish(selected);
+    publish(unavailable ? [] : selected);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
+  }, [selected, unavailable]);
 
   const options = useMemo(
     () =>
@@ -168,18 +173,20 @@ function FilterSelect({
         ariaLabel={label}
         mode="multiple"
         allowClear
-        placeholder={
-          fetched.key === optionsKey && fetched.unavailable
-            ? t('Options unavailable: the semantic view has changed')
-            : t('All')
-        }
+        disabled={unavailable}
+        placeholder={t('All')}
         options={options}
-        value={selected}
+        value={unavailable ? [] : selected}
         onChange={value => {
           const values = strings(value);
           setSelected(values);
         }}
       />
+      {unavailable && (
+        <Typography.Text type="warning">
+          {t('Options unavailable: the semantic view has changed')}
+        </Typography.Text>
+      )}
     </FilterField>
   );
 }
