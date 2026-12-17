@@ -200,9 +200,7 @@ test('shows a permission message when saving is forbidden', async () => {
     name: /Allowed Domains/i,
   });
   await waitFor(() => {
-    expect((allowedDomainsInput as HTMLInputElement).value).toBe(
-      'example.com',
-    );
+    expect((allowedDomainsInput as HTMLInputElement).value).toBe('example.com');
   });
 
   const forbidden = new SupersetApiError({

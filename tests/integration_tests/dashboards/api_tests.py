@@ -6247,6 +6247,11 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.commit()
         try:
             self.login(ALPHA_USERNAME)
+            # Alpha can view the dashboard, so the 403 below comes from the
+            # editorship check rather than from dashboard access.
+            resp = self.get_assert_metric(f"api/v1/dashboard/{dashboard.id}", "get")
+            assert resp.status_code == 200
+
             resp = self.post_assert_metric(
                 uri,
                 {"allowed_domains": ["other.example.com"]},
