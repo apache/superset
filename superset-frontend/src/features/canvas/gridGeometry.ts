@@ -270,7 +270,8 @@ export function placementAt(
   fromColumns: number,
 ): GridPlacement {
   const { columns, gap, rowUnit } = metrics;
-  const colPitch = columnWidth(box.width, metrics) + gap;
+  // The column gap shrinks on a narrow grid; the row gap never does.
+  const colPitch = gridPitch(box.width, metrics).col;
   const rowPitch = rowUnit + gap;
   const colSpan = clamp(
     fromColumns > 0

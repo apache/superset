@@ -331,3 +331,14 @@ test('a grid too narrow for its gaps shrinks them so every column still fits', (
   // A wide grid keeps its configured gap.
   expect(columnGap(1440, metrics)).toBe(16);
 });
+
+test('a drop on a narrow grid lands under the pointer, with the shrunk gap', () => {
+  // 24 columns in 288px: 6px gaps and 6.25px columns, a 12.25px pitch.
+  const metrics = { columns: 24, gap: 16, rowUnit: 40 };
+  const box = { left: 0, top: 0, width: 288 };
+  const spans = { colSpan: 2, rowSpan: 1 };
+
+  expect(placementAt(11 * 12.25, 0, 0, 0, box, metrics, spans, 24).col).toBe(
+    12,
+  );
+});
