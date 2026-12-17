@@ -215,6 +215,7 @@ export type DashboardInfo = {
     label_colors: JsonObject;
     shared_label_colors: string[];
     map_label_colors: JsonObject;
+    filter_bar_orientation?: FilterBarOrientation;
     cross_filters_enabled: boolean;
     chart_customization_config?: (
       | ChartCustomization

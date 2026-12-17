@@ -58,7 +58,12 @@ import {
   ensureSyncedLabelsColorMap,
   persistDashboardLabelsColor,
 } from 'src/dashboard/actions/dashboardState';
-import { DASHBOARD_INFO_UPDATED } from 'src/dashboard/actions/dashboardInfo';
+import dashboardInfoReducer from 'src/dashboard/reducers/dashboardInfo';
+import { FilterBarOrientation } from 'src/dashboard/types';
+import {
+  DASHBOARD_INFO_UPDATED,
+  saveFilterBarOrientation,
+} from 'src/dashboard/actions/dashboardInfo';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import undoableLayoutReducer from 'src/dashboard/reducers/undoableDashboardLayout';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
@@ -2905,6 +2910,74 @@ test.each([0, null, undefined])(
       if (frequency === 0) expect(sentMetadata().refresh_frequency).toBe(0);
       else expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
     } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test.each([false, true])(
+  'a layout save retains the acknowledged orientation with a pending draft=%s',
+  async dirty => {
+    disableConfirmDashboardDiff();
+    const { getState, dispatch, data } = setupPolicySave();
+    const state = getState();
+    state.dashboardInfo.metadata.filter_bar_orientation =
+      FilterBarOrientation.Vertical;
+    state.dashboardInfo.filterBarOrientation = FilterBarOrientation.Vertical;
+    state.dashboardState = {
+      ...state.dashboardState,
+      editMode: dirty,
+      hasUnsavedChanges: dirty,
+    };
+    dispatch.mockImplementation(action => {
+      if (typeof action === 'function') return action(dispatch, getState);
+      state.dashboardInfo = dashboardInfoReducer(state.dashboardInfo, action);
+      state.dashboardState = dashboardStateReducer(
+        state.dashboardState,
+        action,
+      );
+      return action;
+    });
+    const request = jest
+      .spyOn(SupersetClient, 'request')
+      .mockImplementation(async ({ jsonPayload }) => {
+        state.dashboardInfo.metadata = {
+          ...state.dashboardInfo.metadata,
+          timed_refresh_immune_slices: [23],
+        };
+        return new Response(
+          JSON.stringify({ result: jsonPayload, last_modified_time: 123 }),
+          { status: 200 },
+        );
+      });
+    try {
+      await saveFilterBarOrientation(FilterBarOrientation.Horizontal)(
+        dispatch,
+        getState,
+      );
+      expect(state.dashboardInfo.filterBarOrientation).toBe(
+        FilterBarOrientation.Horizontal,
+      );
+      expect(state.dashboardState).toMatchObject({
+        hasUnsavedChanges: dirty,
+        editMode: dirty,
+      });
+      state.dashboardState.editMode = true;
+      state.dashboardState.hasUnsavedChanges = true;
+      await saveDashboardRequest(
+        {
+          ...data,
+          metadata: { ...data.metadata, ...state.dashboardInfo.metadata },
+        },
+        192,
+        SAVE_TYPE_OVERWRITE,
+      )(dispatch, getState);
+      expect(sentMetadata()).toMatchObject({
+        filter_bar_orientation: FilterBarOrientation.Horizontal,
+        timed_refresh_immune_slices: [23],
+      });
+    } finally {
+      request.mockRestore();
       restoreFeatureFlagMock();
     }
   },

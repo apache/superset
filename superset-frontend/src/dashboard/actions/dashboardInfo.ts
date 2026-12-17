@@ -257,6 +257,14 @@ export function saveFilterBarOrientation(orientation: FilterBarOrientation) {
         const metadata = JSON.parse(updatedDashboard.json_metadata);
         if (metadata.filter_bar_orientation) {
           dispatch(setFilterBarOrientation(metadata.filter_bar_orientation));
+          dispatch(
+            dashboardInfoChanged({
+              metadata: {
+                ...getState().dashboardInfo.metadata,
+                filter_bar_orientation: metadata.filter_bar_orientation,
+              },
+            }),
+          );
         }
       }
       if (lastModifiedTime) {
