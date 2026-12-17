@@ -420,6 +420,7 @@ def test_update_duplicate_name_raises_validation_error(
     database_dao = mocker.patch("superset.commands.database.update.DatabaseDAO")
     database_dao.find_by_id.return_value = database_without_catalog
     database_dao.update.return_value = database_without_catalog
+    database_dao.validate_update_uniqueness.return_value = False
     mocker.patch(
         "superset.commands.database.update.db.session.flush",
         side_effect=IntegrityError("UPDATE", {}, Exception("UNIQUE constraint")),

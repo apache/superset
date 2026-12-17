@@ -170,10 +170,14 @@ class CreateDatabaseCommand(BaseCommand):
             # commit, so a duplicate name can be reported as a validation error.
             db.session.flush()
         except IntegrityError as ex:
-            # The unique constraint on ``Database.database_name`` is the
-            # authoritative check; a pre-flight query is not atomic with the insert.
-            raise DatabaseInvalidError(
-                exceptions=[DatabaseExistsValidationError()]
-            ) from ex
+            # Only a name collision becomes the validation error; anything else
+            # (e.g. a client-supplied ``uuid`` already in use) keeps its own path.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            name = self._properties.get("database_name")
+            if name and not DatabaseDAO.validate_uniqueness(name):
+                raise DatabaseInvalidError(
+                    exceptions=[DatabaseExistsValidationError()]
+                ) from ex
+            raise
 
         return database

@@ -16,13 +16,16 @@
 # under the License.
 
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from superset.commands.database.create import CreateDatabaseCommand
 from superset.commands.database.exceptions import (
+    DatabaseCreateFailedError,
     DatabaseInvalidError,
     MissingOAuth2TokenError,
 )
@@ -144,6 +147,10 @@ def test_create_duplicate_name_raises_validation_error(
         "superset.commands.database.create.db.session.flush",
         side_effect=IntegrityError("INSERT", {}, Exception("UNIQUE constraint")),
     )
+    mocker.patch(
+        "superset.commands.database.create.DatabaseDAO.validate_uniqueness",
+        return_value=False,
+    )
 
     with pytest.raises(DatabaseInvalidError) as excinfo:
         CreateDatabaseCommand(
@@ -157,6 +164,28 @@ def test_create_duplicate_name_raises_validation_error(
     assert str(messages["database_name"]) == (
         "A database with the same name already exists."
     )
+
+
+def test_create_uuid_collision_is_not_a_duplicate_name(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    A ``uuid`` collision is not a duplicate name and must keep its own error path.
+    """
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    taken = uuid4()
+    session.add(Database(database_name="taken", sqlalchemy_uri="sqlite://", uuid=taken))
+    session.commit()
+    mocker.patch("superset.commands.database.create.TestConnectionDatabaseCommand")
+    mocker.patch("superset.commands.database.create.add_permissions")
+
+    with pytest.raises(DatabaseCreateFailedError):
+        CreateDatabaseCommand(
+            {"database_name": "new_name", "sqlalchemy_uri": "sqlite://", "uuid": taken}
+        ).run()
 
 
 def test_create_with_oauth2(
