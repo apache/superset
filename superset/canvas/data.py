@@ -277,18 +277,42 @@ VIEW_VERSION_CHANGED = (
 )
 
 
-def _check_semantic_view(datasource: Any, payload: dict[str, Any]) -> None:
-    """
-    Refuse, in plain words, what the pipeline would refuse with instructions
-    for Explore and the API, which a canvas viewer can't act on: a view whose
-    provider is gone, or whose members were selected under an older version.
-    """
+def _check_view_provider(datasource: Any) -> None:
     # pylint: disable=import-outside-toplevel
     from superset.semantic_layers.registry import registry
 
     layer = getattr(datasource, "semantic_layer", None)
     if layer is not None and layer.type not in registry:
         raise QueryObjectValidationError(VIEW_PROVIDER_MISSING)
+
+
+def _check_view_provider_before_load(view_id: int) -> None:
+    """
+    Refuse a view whose provider is gone before the query context is built:
+    building it reads the view's columns from the provider, which fails with
+    nothing a viewer can act on. Access is checked first, so the refusal
+    tells nothing about a view the caller can't read; where that check needs
+    the completed query context, the provider is checked after it.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.common.query_context_factory import (
+        authorize_semantic_view_before_metadata,
+    )
+    from superset.daos.datasource import DatasourceDAO
+    from superset.utils.core import DatasourceType
+
+    view = DatasourceDAO.get_datasource(DatasourceType.SEMANTIC_VIEW, view_id)
+    if authorize_semantic_view_before_metadata(view):
+        _check_view_provider(view)
+
+
+def _check_semantic_view(datasource: Any, payload: dict[str, Any]) -> None:
+    """
+    Refuse, in plain words, what the pipeline would refuse with instructions
+    for Explore and the API, which a canvas viewer can't act on: a view whose
+    provider is gone, or whose members were selected under an older version.
+    """
+    _check_view_provider(datasource)
     implementation = getattr(datasource, "implementation", None)
     current = getattr(implementation, "selection_identity_version", None)
     given = payload["queries"][0]["extras"].get("semantic_selection_version")
@@ -319,12 +343,15 @@ def run_binding(
     schema.query_context_factory = QueryContextFactory(
         authorize_semantic_before_metadata=True
     )
+    source = source_of(binding)
+    if source is not None and source.type == SEMANTIC_VIEW:
+        _check_view_provider_before_load(source.id)
     query_context = schema.load(payload)
     if query_context.datasource.type == SEMANTIC_VIEW:
         _check_semantic_view(query_context.datasource, payload)
     command = ChartDataCommand(query_context)
     command.validate()
-    noun = source.noun if (source := source_of(binding)) else "dataset"
+    noun = source.noun if source is not None else "dataset"
     # The pipeline runs a time range on any column: on a text column it
     # compares as text and quietly matches nothing. A semantic view's columns
     # come from its provider, so they are read only when a range needs them.

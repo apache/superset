@@ -446,6 +446,15 @@ def semantic_view_run(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
     command.return_value.run.return_value = {
         "queries": [{"data": [], "query": "-- sql\nSELECT 1"}]
     }
+    # The view as loaded before the query context, for its provider check.
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        side_effect=lambda *args: load.return_value.datasource,
+    )
+    mocker.patch(
+        "superset.common.query_context_factory.authorize_semantic_view_before_metadata",
+        return_value=True,
+    )
     return load, command
 
 
@@ -543,6 +552,49 @@ def test_a_view_whose_provider_is_not_installed_is_refused_in_plain_words(
     load.return_value.datasource.semantic_layer = SimpleNamespace(type="pg")
     run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
     command.return_value.run.assert_called_once()
+
+
+def test_a_missing_provider_is_refused_before_the_query_context_is_built(
+    mocker: MockerFixture,
+) -> None:
+    """Building the query context reads the view's columns from its provider,
+    which fails on a missing one with an error a viewer can't act on."""
+    from superset.canvas.data import run_binding, VIEW_PROVIDER_MISSING
+    from superset.charts.schemas import ChartDataQueryContextSchema
+
+    mocker.patch.dict(
+        "superset.semantic_layers.registry.registry", {"pg": object()}, clear=True
+    )
+    view = mocker.MagicMock(spec=["type", "semantic_layer", "columns"])
+    view.type = "semantic_view"
+    view.semantic_layer = SimpleNamespace(type="gone")
+    type(view).columns = mocker.PropertyMock(side_effect=KeyError("gone"))
+    get = mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+    authorize = mocker.patch(
+        "superset.common.query_context_factory.authorize_semantic_view_before_metadata",
+        return_value=True,
+    )
+    load = mocker.spy(ChartDataQueryContextSchema, "load")
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_PROVIDER_MISSING):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    assert get.call_args.args[1] == 4
+    authorize.assert_called_once_with(view)
+    load.assert_not_called()
+
+    # The caller's access is checked first: a view they can't read is not
+    # described.
+    authorize.side_effect = SupersetSecurityException(
+        SupersetError(
+            "denied",
+            SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            ErrorLevel.ERROR,
+        )
+    )
+    with pytest.raises(SupersetSecurityException):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
 
 
 def test_a_missing_source_says_what_is_missing() -> None:

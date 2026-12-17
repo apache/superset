@@ -50,6 +50,42 @@ def _uses_stock_raise_for_access() -> bool:
     )
 
 
+def authorize_semantic_view_before_metadata(
+    datasource: BaseDatasource | Explorable,
+    *,
+    slice_: Slice | None = None,
+    form_data: dict[str, Any] | None = None,
+    result_type: ChartDataResultType = ChartDataResultType.FULL,
+    result_format: ChartDataResultFormat = ChartDataResultFormat.JSON,
+) -> bool:
+    """
+    Check access to a semantic view before its provider is asked for
+    metadata, where that check doesn't need the completed query context.
+    Returns whether it ran.
+
+    Guest dashboard and payload checks need the completed query context, and
+    an operator EXTRA_RAISE_FOR_ACCESS_BYPASS hook or a custom security
+    manager's raise_for_access may read the request's queries; their
+    authorization path and timing stay unchanged.
+    """
+    if (
+        security_manager.is_guest_user()
+        or current_app.config.get("EXTRA_RAISE_FOR_ACCESS_BYPASS")
+        or not _uses_stock_raise_for_access()
+    ):
+        return False
+    QueryContext(
+        datasource=datasource,
+        queries=[],
+        slice_=slice_,
+        form_data=form_data,
+        result_type=result_type,
+        result_format=result_format,
+        cache_values={},
+    ).raise_for_access()
+    return True
+
+
 def create_query_object_factory() -> QueryObjectFactory:
     return QueryObjectFactory(current_app.config, DatasourceDAO())
 
@@ -95,24 +131,13 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             and datasource_model_instance is not None
             and DatasourceType(datasource["type"]) == DatasourceType.SEMANTIC_VIEW
         ):
-            # Guest dashboard and payload checks need the completed query context,
-            # and an operator EXTRA_RAISE_FOR_ACCESS_BYPASS hook or a custom
-            # security manager's raise_for_access may read the request's queries;
-            # keep their authorization path and timing unchanged.
-            if (
-                not security_manager.is_guest_user()
-                and not current_app.config.get("EXTRA_RAISE_FOR_ACCESS_BYPASS")
-                and _uses_stock_raise_for_access()
-            ):
-                QueryContext(
-                    datasource=datasource_model_instance,
-                    queries=[],
-                    slice_=slice_,
-                    form_data=form_data,
-                    result_type=result_type,
-                    result_format=result_format,
-                    cache_values={},
-                ).raise_for_access()
+            authorize_semantic_view_before_metadata(
+                datasource_model_instance,
+                slice_=slice_,
+                form_data=form_data,
+                result_type=result_type,
+                result_format=result_format,
+            )
 
         # The server pagination var is extracted from form data as the
         # row limit for server pagination is more
