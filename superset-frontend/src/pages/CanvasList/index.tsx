@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
@@ -31,6 +31,8 @@ import {
   CertifiedBadge,
   ConfirmStatusChange,
   DeleteModal,
+  Input,
+  Modal,
 } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import {
@@ -98,15 +100,45 @@ function CanvasList({
   );
   const canWrite = hasPerm('can_write');
 
+  // `undefined` while the name modal is closed.
+  const [newTitle, setNewTitle] = useState<string>();
+
+  const [creating, setCreating] = useState(false);
+  // Bumped on every create and every close, so a response only acts if its
+  // modal is still the one open, and a second submit is dropped while one runs.
+  const createRequestRef = useRef(0);
+  const createInFlightRef = useRef(false);
+
+  const closeNewCanvasModal = () => {
+    createRequestRef.current += 1;
+    createInFlightRef.current = false;
+    setCreating(false);
+    setNewTitle(undefined);
+  };
+
   const createCanvas = () => {
+    if (createInFlightRef.current) return;
+    createInFlightRef.current = true;
+    setCreating(true);
+    createRequestRef.current += 1;
+    const request = createRequestRef.current;
     SupersetClient.post({
       endpoint: '/api/v1/canvas/',
-      jsonPayload: { title: t('Untitled canvas') },
+      jsonPayload: { title: newTitle?.trim() || t('Untitled canvas') },
     }).then(
-      ({ json }) => history.push(`/canvas/${json.id}/`),
-      createErrorHandler(errMsg =>
-        addDangerToast(t('There was an issue creating the canvas: %s', errMsg)),
-      ),
+      ({ json }) => {
+        if (request !== createRequestRef.current) {
+          refreshData();
+          return;
+        }
+        history.push(`/canvas/${json.id}/`);
+      },
+      createErrorHandler(errMsg => {
+        if (request !== createRequestRef.current) return;
+        createInFlightRef.current = false;
+        setCreating(false);
+        addDangerToast(t('There was an issue creating the canvas: %s', errMsg));
+      }),
     );
   };
 
@@ -241,7 +273,7 @@ function CanvasList({
         name: t('Canvas'),
         buttonStyle: 'primary',
         icon: <Icons.PlusOutlined iconSize="m" />,
-        onClick: createCanvas,
+        onClick: () => setNewTitle(''),
       },
     );
   }
@@ -280,6 +312,27 @@ function CanvasList({
   return (
     <>
       <SubMenu {...menuData} />
+      <Modal
+        show={newTitle !== undefined}
+        title={t('New canvas')}
+        primaryButtonName={t('Create')}
+        onHandledPrimaryAction={createCanvas}
+        primaryButtonLoading={creating}
+        onHide={closeNewCanvasModal}
+        destroyOnHidden
+        name="new-canvas"
+      >
+        <Input
+          autoFocus
+          aria-label={t('Canvas title')}
+          data-test="new-canvas-title"
+          placeholder={t('Untitled canvas')}
+          value={newTitle ?? ''}
+          onChange={event => setNewTitle(event.target.value)}
+          onPressEnter={createCanvas}
+          maxLength={500}
+        />
+      </Modal>
       {canvasDeleting && (
         <DeleteModal
           description={t(
