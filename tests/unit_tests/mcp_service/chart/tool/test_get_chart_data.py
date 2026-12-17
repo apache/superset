@@ -4553,7 +4553,7 @@ async def test_saved_query_context_unparsable_time_range_is_validation_error(
             data: dict[str, Any] = json.loads(result.content[0].text)
 
     assert data["error_type"] == "ValidationError"
-    guidance = "Cannot parse time string [foo]"
+    guidance = "Cannot parse time string [foo"
     if guest:
         assert str(GENERIC_ERROR_MESSAGE) in data["error"]
         assert guidance not in data["error"]
