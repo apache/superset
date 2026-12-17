@@ -808,8 +808,8 @@ assists people when migrating to a new version.
   omits `auto_refresh_policy` keeps the stored policy; send
   `null` (or turn the policy off in Properties) to remove it. Disabling the flag
   restores ordinary refresh behavior and retains stored policies for re-enabling.
-  While it is off, policy validation and history are inactive. A PUT can
-  replace the policy with any JSON value, including null. Malformed policies
+  While it is off, policy validation and policy change logging are inactive.
+  A PUT can replace the policy with any JSON value, including null. Malformed policies
   suppress auto-refresh when the flag is enabled again. No migration is required.
 
 - Dashboard and chart `viewers` can no longer be added through the API or the MCP

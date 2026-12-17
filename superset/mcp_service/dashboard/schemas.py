@@ -1329,10 +1329,10 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
             "json_metadata. Merged shallowly — pass only the keys you "
             "want to change (e.g. label_colors, color_scheme, "
             "cross_filters_enabled). "
-            "Use positive whole seconds or null for the minimum_refresh_interval "
-            "and maximum_refresh_interval bounds in auto_refresh_policy. "
-            "Bounds left out of auto_refresh_policy keep their stored values; "
-            "send null to clear one."
+            "With AUTO_REFRESH_POLICY on, use whole positive seconds for "
+            "minimum_refresh_interval and maximum_refresh_interval. Omitted "
+            "bounds persist. Null clears a bound. With it off, a supplied "
+            "auto_refresh_policy replaces the stored value."
         ),
     )
     css: str | None = Field(

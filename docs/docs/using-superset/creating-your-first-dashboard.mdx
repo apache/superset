@@ -987,8 +987,8 @@ status.
 Rejected writes do not persist metadata or successful policy-history changes.
 
 With `AUTO_REFRESH_POLICY` disabled, the editor, timers and selectors retain their
-ordinary behavior and policy history is inactive. Writes, copies and imports skip
-policy validation. On update, omitting `auto_refresh_policy` preserves it.
+ordinary behavior and policy change logging is inactive. Writes, copies and
+imports skip policy validation. On update, omitting `auto_refresh_policy` preserves it.
 A supplied object replaces it without merging bounds, and an explicit `null`
 is stored as `null`. Omit unchanged settings to avoid rounding large numbers
 in browser clients. Review stored policies before enabling the flag again.
