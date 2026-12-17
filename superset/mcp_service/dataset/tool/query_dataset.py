@@ -27,6 +27,7 @@ import time
 from typing import Any, cast, Literal
 
 from fastmcp import Context
+from marshmallow import ValidationError as MarshmallowValidationError
 from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
@@ -85,6 +86,7 @@ from superset.mcp_service.utils.tool_errors import (
 )
 from superset.utils.core import apply_max_row_limit
 from superset.utils.date_parser import is_no_time_range
+from superset.utils.error_sanitization import sanitize_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -794,6 +796,23 @@ async def _query_dataset(  # noqa: C901
             "ValidationError",
             request.dataset_id,
         )
+
+    except MarshmallowValidationError as exc:
+        logger.warning("Query context validation failed: %s", exc)
+        return _query_context_validation_error(exc)
+
+
+def _query_context_validation_error(exc: MarshmallowValidationError) -> DatasetError:
+    """Report a query context that failed validation, such as a time range
+    the date parser cannot read, as the caller's error.
+
+    The date parser raises a marshmallow ``ValidationError`` while the query
+    context is built. Embedded guests get the generic message.
+    """
+    detail: str = sanitize_error_message(str(exc.normalized_messages()))
+    return DatasetError.create(
+        error=f"Invalid request: {detail}", error_type="ValidationError"
+    )
 
 
 async def _query_failure(

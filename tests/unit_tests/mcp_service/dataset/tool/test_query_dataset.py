@@ -1511,6 +1511,63 @@ async def test_query_dataset_reversed_time_range(
         assert any(guidance in text for text in notifications)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+async def test_query_dataset_unparsable_time_range(
+    mcp_server: FastMCP, guest: bool
+) -> None:
+    """An explicit range the parser cannot read is a ValidationError with the
+    parser's text for a signed-in user, not an internal error.
+
+    ``"foo : bar"`` carries the separator, so the request guard leaves it to
+    the parser, which raises ``TimeRangeParseFailError``.
+    """
+    dataset = _make_dataset(main_dttm_col="order_date")
+
+    def create_with_real_parser(**kwargs: Any) -> MagicMock:
+        for query in kwargs.get("queries", []):
+            for filt in query.get("filters", []):
+                if filt.get("op") == "TEMPORAL_RANGE":
+                    get_since_until(time_range=filt["val"])
+        return MagicMock()
+
+    with (
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+        patch.object(
+            query_dataset_module,
+            "resolve_dataset",
+            return_value=dataset,
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            side_effect=create_with_real_parser,
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "time_range": "foo : bar",
+                    }
+                },
+            )
+
+    data = json.loads(result.content[0].text)
+    assert data["error_type"] == "ValidationError"
+    guidance = "Cannot parse time string [foo"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+        assert guidance not in data["error"]
+    else:
+        assert guidance in data["error"]
+
+
 _QUERY_LEAK_MARKER = "password=hunter2 host=db.internal"
 _SANITIZATION_REQUIRED = "superset.utils.error_sanitization.is_sanitization_required"
 
