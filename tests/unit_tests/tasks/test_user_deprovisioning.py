@@ -309,6 +309,7 @@ def test_apply_deactivates_through_fab_without_its_log() -> None:
         patch(
             "superset.daos.user.UserDAO.deactivate_orphaned_report_schedules"
         ) as orphans,
+        patch.object(module, "event_logger") as event_logger,
     ):
         db.session = session
         assert module._apply([1, 2, 3]) == 1
@@ -316,6 +317,31 @@ def test_apply_deactivates_through_fab_without_its_log() -> None:
     assert target.active is False
     sm.update_user.assert_called_once_with(target, commit=False)
     session.commit.assert_called_once_with()
+    event_logger.log_with_context.assert_called_once_with(
+        action="user_deprovisioning_deactivate",
+        log_to_statsd=False,
+        include_request_data=False,
+        deactivated_user_id=target.id,
+        deactivated_username=target.username,
+    )
+
+
+def test_apply_keeps_going_when_the_action_log_fails() -> None:
+    first, second = MagicMock(active=True), MagicMock(active=True)
+    session = MagicMock()
+    session.get.side_effect = [first, second]
+    with (
+        patch.object(module, "security_manager", new=MagicMock()),
+        patch("superset.db") as db,
+        patch("superset.daos.user.UserDAO.deactivate_orphaned_report_schedules"),
+        patch.object(module, "event_logger") as event_logger,
+    ):
+        event_logger.log_with_context.side_effect = RuntimeError("logs table down")
+        db.session = session
+        assert module._apply([1, 2]) == 2
+    assert first.active is False
+    assert second.active is False
+    assert session.commit.call_count == 2
 
 
 def test_apply_raises_when_update_fails() -> None:

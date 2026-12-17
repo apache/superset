@@ -41,7 +41,12 @@ from flask import current_app
 
 from superset.distributed_lock import DistributedLock
 from superset.exceptions import LockAlreadyHeldException
-from superset.extensions import celery_app, security_manager, stats_logger_manager
+from superset.extensions import (
+    celery_app,
+    event_logger,
+    security_manager,
+    stats_logger_manager,
+)
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -205,7 +210,24 @@ def _apply(user_ids: Collection[int]) -> int:
         db.session.commit()  # pylint: disable=consider-using-transaction
         done += 1
         logger.warning("user_deprovisioning: deactivated user id=%s", user_id)
+        _log_deactivation(user)
     return done
+
+
+def _log_deactivation(user: Any) -> None:
+    """Add an Action Log entry so admins can see who was deactivated and when."""
+    try:
+        event_logger.log_with_context(
+            action="user_deprovisioning_deactivate",
+            log_to_statsd=False,
+            include_request_data=False,
+            deactivated_user_id=user.id,
+            deactivated_username=user.username,
+        )
+    except Exception:  # pylint: disable=broad-except
+        # The user is already deactivated; a logging failure must not undo that
+        # or stop the remaining deactivations.
+        logger.warning("user_deprovisioning: action log entry failed", exc_info=True)
 
 
 @celery_app.task(name="users.deprovision")
