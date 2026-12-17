@@ -84,6 +84,7 @@ from flask_babel import lazy_gettext as _
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_login import AnonymousUserMixin, LoginManager
+from jinja2.exceptions import TemplateError
 from jwt.api_jwt import _jwt_global_obj
 from sqlalchemy import (
     and_,
@@ -124,7 +125,7 @@ from superset.security.guest_token import (
     GuestUser,
     incr_security_metric,
 )
-from superset.sql.parse import process_jinja_sql, Table
+from superset.sql.parse import JinjaSQLResult, process_jinja_sql, SQLScript, Table
 from superset.tasks.utils import get_current_user
 from superset.utils import json
 from superset.utils.core import (
@@ -1126,12 +1127,12 @@ def _native_filter_allowed_targets(
 
     allowed_columns: set[str] = set()
     allowed_metrics: set[str] = set()
-    for fltr in metadata.get("native_filter_configuration", []):
+    for fltr in metadata.get("native_filter_configuration") or []:
         if fltr.get("id") != native_filter_id:
             continue
         matching_targets: list[dict[str, Any]] = [
             target
-            for target in fltr.get("targets", [])
+            for target in fltr.get("targets") or []
             if _datasource_matches(
                 datasource,
                 target.get("datasetId"),
@@ -2404,6 +2405,45 @@ def _result_type_modified(
     return False
 
 
+def _any_comparator_objects(
+    comparators: list[tuple[Callable[[], bool], str]],
+    chart_id: int,
+    stored_context_state: str,
+) -> bool:
+    """
+    Run the guest payload comparators in order and return True on the first one
+    that objects, logging its reason server-side (no payload values).
+
+    The chart API accepts stored values of the wrong shape (a number for
+    ``columns``/``orderby``, a string for ``extras``, ...), which the comparators
+    cannot compare and raise on. Any such ``TypeError``/``AttributeError`` is
+    treated as modified, like the malformed query_context/params cases in
+    ``query_context_modified``, so the whole class is handled in one place.
+    """
+    for is_modified, reason in comparators:
+        try:
+            modified = is_modified()
+        except (TypeError, AttributeError):
+            logger.warning(
+                "Guest chart payload rejected for slice %s: stored chart has an "
+                "unexpected shape (%s)",
+                chart_id,
+                reason,
+            )
+            return True
+        if modified:
+            logger.warning(
+                "Guest chart payload rejected for slice %s: %s "
+                "(stored query_context %s)",
+                chart_id,
+                reason,
+                stored_context_state,
+            )
+            return True
+
+    return False
+
+
 def query_context_modified(query_context: "QueryContext") -> bool:
     """
     Check if a query context has been modified.
@@ -2470,6 +2510,34 @@ def query_context_modified(query_context: "QueryContext") -> bool:
         logger.warning(
             "Guest chart payload rejected for slice %s: stored query_context "
             "is not valid JSON",
+            stored_chart.id,
+        )
+        return True
+
+    # Valid JSON that is not an object (e.g. ``[1, 2, 3]``, ``123``, ``true``,
+    # ``null``) is just as impossible to compare against, so it is rejected the
+    # same way; the comparators below expect a dict. Only an absent (NULL/empty)
+    # stored query_context falls back to the params-only comparison.
+    if stored_chart.query_context and not isinstance(stored_query_context, dict):
+        logger.warning(
+            "Guest chart payload rejected for slice %s: stored query_context "
+            "is not a JSON object",
+            stored_chart.id,
+        )
+        return True
+
+    # The comparators read the stored chart's params through ``params_dict``,
+    # which parses them without a guard. Parse them once here so that malformed
+    # or non-object params are rejected like a malformed query_context rather
+    # than raising out of the comparators.
+    try:
+        stored_params = stored_chart.params_dict
+    except (ValueError, TypeError):  # json.JSONDecodeError is a ValueError
+        stored_params = None
+    if not isinstance(stored_params, dict):
+        logger.warning(
+            "Guest chart payload rejected for slice %s: stored params are not "
+            "a valid JSON object",
             stored_chart.id,
         )
         return True
@@ -2542,18 +2610,7 @@ def query_context_modified(query_context: "QueryContext") -> bool:
             "annotation layer not on the stored chart",
         ),
     ]
-    for is_modified, reason in comparators:
-        if is_modified():
-            logger.warning(
-                "Guest chart payload rejected for slice %s: %s "
-                "(stored query_context %s)",
-                stored_chart.id,
-                reason,
-                stored_context_state,
-            )
-            return True
-
-    return False
+    return _any_comparator_objects(comparators, stored_chart.id, stored_context_state)
 
 
 class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
@@ -3339,7 +3396,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         A ``datasource_access`` grant on a semantic layer covers every view
         under it — the data path enforces this in
         ``SemanticView.raise_for_access``; object authorization mirrors the
-        same fallback (sc-119501). Only a ``SemanticView`` is ever consulted:
+        same fallback. Only a ``SemanticView`` is ever consulted:
         the isinstance guard (rather than attribute sniffing) keeps
         mock-shaped or future ``semantic_layer``-bearing datasources from
         reaching the permission lookup, and a view with no layer or layer
@@ -6592,12 +6649,15 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # ``search_path`` detection).
                 typed_query = cast(Query, query)
                 executed_sql = getattr(typed_query, "executed_sql", None)
-                if (
-                    rendered_sql is None
+                stored_executed_sql: str | None = (
+                    executed_sql
+                    if rendered_sql is None
                     and isinstance(executed_sql, str)
                     and executed_sql
-                ):
-                    rendered_sql = executed_sql
+                    else None
+                )
+                if stored_executed_sql is not None:
+                    rendered_sql = stored_executed_sql
                 # Already-rendered text is checked as-is, never rendered again,
                 # so the text checked here is the text that runs.
                 use_rendered_sql = rendered_sql is not None
@@ -6617,12 +6677,37 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     parse_template_params,
                     rendered=use_rendered_sql,
                 )
-                parse_result = process_jinja_sql(
-                    typed_query.sql or "",
-                    database,
-                    parse_template_params,
-                    rendered_sql=rendered_sql,
-                )
+                if stored_executed_sql is not None:
+                    # Parse the SQL that ran without rendering it again.
+                    parsed_script = SQLScript(
+                        stored_executed_sql,
+                        engine=database.db_engine_spec.engine,
+                    )
+                    parsed_tables: set[Table] = set()
+                    for parsed_statement in parsed_script.statements:
+                        parsed_tables |= parsed_statement.tables
+                    # A query-backed chart can run the partition macros again.
+                    # Only their results appear in the executed SQL.
+                    try:
+                        parsed_tables |= process_jinja_sql(
+                            typed_query.sql or "",
+                            database,
+                            partition_macros_only=True,
+                        ).tables
+                    except TemplateError:
+                        # SQL executed with templating off can be invalid Jinja.
+                        pass
+                    parse_result = JinjaSQLResult(
+                        script=parsed_script,
+                        tables=parsed_tables,
+                    )
+                else:
+                    parse_result = process_jinja_sql(
+                        typed_query.sql or "",
+                        database,
+                        parse_template_params,
+                        rendered_sql=rendered_sql,
+                    )
                 # Under strict scoping, refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
                 # (e.g. dynamic SQL inside a stored-procedure call) and
@@ -6913,7 +6998,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 self.can_access_schema(datasource)
                 or self.can_access("datasource_access", datasource.perm or "")
                 # A grant on a semantic view's parent layer covers the view,
-                # matching SemanticView.raise_for_access (sc-119501).
+                # matching SemanticView.raise_for_access.
                 or self._semantic_layer_grant_allows(datasource)
                 # ``allow_editorship`` is honored here too so a caller that opts
                 # out of the editorship accept (e.g. dataset define/repoint
@@ -6955,10 +7040,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                                     or DatasourceType.TABLE,
                                 )
                                 for fltr in json_metadata.get(
-                                    "native_filter_configuration",
-                                    [],
+                                    "native_filter_configuration"
                                 )
-                                for target in fltr.get("targets", [])
+                                or []
+                                for target in fltr.get("targets") or []
                                 if native_filter_id == fltr.get("id")
                             )
                         )

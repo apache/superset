@@ -2313,7 +2313,7 @@
             "type": "string"
           },
           "time_shift": {
-            "description": "A human-readable date/time string. Please refer to [parsdatetime](https://github.com/bear/parsedatetime) documentation for details on valid values.",
+            "description": "A human-readable date/time shift, applied per row as calendar arithmetic (e.g. `1 month ago`). An empty value applies no shift. Please refer to [parsedatetime](https://github.com/bear/parsedatetime) documentation for details on valid values.",
             "nullable": true,
             "type": "string"
           },
@@ -2409,6 +2409,13 @@
             "description": "Cache timestamp",
             "nullable": true,
             "type": "string"
+          },
+          "collabels": {
+            "description": "A list of column labels, for display purposes",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "colnames": {
             "description": "A list of column names",
@@ -3536,6 +3543,8 @@
           },
           "datasource_uuid": {
             "format": "uuid",
+            "nullable": true,
+            "readOnly": true,
             "type": "string"
           },
           "description": {
@@ -18348,6 +18357,31 @@
           }
         ],
         "summary": "Commit a canvas draft",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
+    "/api/v1/canvas/draft/notes": {
+      "get": {
+        "description": "For each widget the draft named by the `X-Canvas-Draft` header would save, the plain-text notes its widget type gives the editor before saving, such as what it asks of viewers. Read-only; they never block a commit.",
+        "responses": {
+          "200": {
+            "description": "The widgets that give notes, with their notes"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get a canvas draft's save notes",
         "tags": [
           "Canvases"
         ]

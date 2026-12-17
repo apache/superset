@@ -138,8 +138,9 @@ def test_format_sql_checks_access_before_rendering(
     full_api_access: None,
 ) -> None:
     """
-    Access must be checked before Jinja rendering, as some Jinja macros
-    execute statements against the database upon rendering.
+    Partition-macro tables must be checked before Jinja rendering, as those
+    macros run statements against the database upon rendering (everything
+    else is checked on the rendered text).
     """
     database = mocker.MagicMock()
     database.db_engine_spec.engine = "presto"
@@ -147,7 +148,13 @@ def test_format_sql_checks_access_before_rendering(
         "superset.sqllab.api.DatabaseDAO.find_by_id",
         return_value=database,
     )
-    get_template_processor = mocker.patch("superset.sqllab.api.get_template_processor")
+    from superset.jinja_context import PrestoTemplateProcessor
+
+    mocker.patch(
+        "superset.jinja_context.get_template_processor",
+        side_effect=lambda database: PrestoTemplateProcessor(database=database),
+    )
+    process_template = mocker.patch.object(PrestoTemplateProcessor, "process_template")
     raise_for_access = mocker.patch(
         "superset.sqllab.api.security_manager.raise_for_access",
         side_effect=SupersetSecurityException(
@@ -170,7 +177,7 @@ def test_format_sql_checks_access_before_rendering(
 
     assert response.status_code == 403
     raise_for_access.assert_called_once()
-    get_template_processor.assert_not_called()
+    process_template.assert_not_called()
 
 
 def _post_execute_with_access_failure(
@@ -388,7 +395,7 @@ def test_format_sql_reports_a_render_time_template_error(
     )
     mocker.patch("superset.sqllab.api.security_manager.raise_for_access")
     mocker.patch(
-        "superset.sqllab.api.get_template_processor",
+        "superset.jinja_context.get_template_processor",
         return_value=JinjaTemplateProcessor(database=database),
     )
 
@@ -403,6 +410,57 @@ def test_format_sql_reports_a_render_time_template_error(
 
     assert response.status_code == 422
     assert "Jinja2 template error (TypeError)" in response.json["errors"][0]["message"]
+
+
+def test_format_sql_checks_and_formats_one_render(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    The template is rendered once, the access check receives that rendered
+    text, and the same text is what gets formatted, even when the template
+    renders differently from one call to the next.
+    """
+    from superset.sql.parse import SQLScript
+
+    database = mocker.MagicMock()
+    database.db_engine_spec.engine = "sqlite"
+    mocker.patch(
+        "superset.sqllab.api.DatabaseDAO.find_by_id",
+        return_value=database,
+    )
+    get_template_processor = mocker.patch(
+        "superset.jinja_context.get_template_processor"
+    )
+    processor = get_template_processor.return_value
+    processor.env.parse.return_value.find_all.return_value = []
+    processor.process_template.side_effect = ["SELECT 1", "SELECT 2"]
+    raise_for_access = mocker.patch(
+        "superset.sqllab.api.security_manager.raise_for_access"
+    )
+
+    response = client.post(
+        "/api/v1/sqllab/format_sql/",
+        json={
+            "sql": "SELECT {{ n }}",
+            "database_id": 1,
+            "template_params": '{"n": 1}',
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json["result"] == SQLScript("SELECT 1", "sqlite").format()
+    processor.process_template.assert_called_once_with("SELECT {{ n }}", n=1)
+    raise_for_access.assert_called_once_with(
+        database=database,
+        sql="SELECT {{ n }}",
+        catalog=None,
+        schema=None,
+        template_params={"n": 1},
+        force_dataset_match=True,
+        rendered_sql="SELECT 1",
+    )
 
 
 def test_export_csv_non_ascii_query_name(
@@ -423,3 +481,21 @@ def test_export_csv_non_ascii_query_name(
     assert response.headers["Content-Disposition"] == (
         "attachment; filename=\"Resume.csv\"; filename*=UTF-8''R%C3%A9sum%C3%A9.csv"
     )
+
+
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_format_sql_doris_sample_variance(
+    client: Any, full_api_access: None, engine: str
+) -> None:
+    """View query formatting must preserve the guarded sample aggregate."""
+    sql = (
+        "SELECT CASE WHEN COUNT(`sales amount`) < 2 THEN NULL "
+        "ELSE VAR_SAMP(`sales amount`) END AS `sample variance` FROM sales"
+    )
+
+    response = client.post(
+        "/api/v1/sqllab/format_sql/", json={"sql": sql, "engine": engine}
+    )
+
+    assert response.status_code == 200
+    assert " ".join(response.json["result"].split()) == sql

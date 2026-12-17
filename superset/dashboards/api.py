@@ -599,7 +599,7 @@ class DashboardRestApi(
         "created_by.first_name",
         "dashboard_title",
         # Exposed so the Recently-Deleted view can sort archived dashboards by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
         "published",
         "changed_on",
@@ -634,7 +634,7 @@ class DashboardRestApi(
         "slug",
         "description",
         # Exposed so the Recently-Deleted view can filter archived dashboards by
-        # a deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # a deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "tags",
         "uuid",
@@ -758,6 +758,7 @@ class DashboardRestApi(
     @safe
     @statsd_metrics
     @remember_view_access
+    @handle_metadata_db_error
     @with_dashboard
     @event_logger.log_this_with_extra_payload
     @handle_metadata_db_error

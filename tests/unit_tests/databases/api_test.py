@@ -130,6 +130,27 @@ def test_post_with_uuid(
     assert database.uuid == UUID("7c1b7880-a59d-47cd-8bf1-f1eb8d2863cb")
 
 
+@pytest.mark.parametrize("body", [[], "abc", 5, None, True])
+def test_post_non_object_body_is_rejected(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    body: Any,
+) -> None:
+    """
+    A request body that is valid JSON but not an object is rejected with a 4xx
+    instead of crashing with a 500.
+    """
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    response = client.post("/api/v1/database/", json=body)
+
+    assert 400 <= response.status_code < 500
+    assert session.query(Database).count() == 0
+
+
 @pytest.mark.parametrize("method", ["POST", "PUT"])
 @pytest.mark.parametrize("engine", ["bigquery", "gsheets"])
 @pytest.mark.parametrize("credential_type", ["oauth2", "service_account"])
@@ -3923,7 +3944,7 @@ def test_turning_impersonation_off_is_refused_while_a_credential_is_stored(
     full_api_access: None,
 ) -> None:
     """
-    sc-130268: ``{"impersonate_user": false}`` alone used to be accepted, leaving
+    ``{"impersonate_user": false}`` alone used to be accepted, leaving
     the credential stored while every embedded viewer ran as the base account.
     """
     from superset.models.core import Database
@@ -3997,7 +4018,7 @@ def test_a_credential_is_refused_while_the_fallback_is_off(
     full_api_access: None,
 ) -> None:
     """
-    sc-130270: with the fallback off, a credential PUT on a non-impersonating
+    With the fallback off, a credential PUT on a non-impersonating
     connection used to be stored unchecked and go live when the flag came on.
     """
     from superset.models.core import Database
@@ -4072,7 +4093,7 @@ def test_a_credential_is_refused_on_a_blank_oauth2_client(
     full_api_access: None,
 ) -> None:
     """
-    sc-127897 step 6: a client block with an empty id and secret used to pass the
+    A client block with an empty id and secret used to pass the
     save check, and guests were then served through the fallback account.
     """
     from flask import current_app
@@ -4779,6 +4800,81 @@ def test_schemas_dialect_initialize_error_is_marked(
 
     assert response.status_code == 422
     assert response.json == {"message": "There was an error connecting to the database"}
+
+
+@pytest.mark.parametrize(
+    "render_error, status_code",
+    [
+        pytest.param(
+            "dataset_not_found",
+            404,
+            id="dataset-macro-not-found-keeps-404",
+        ),
+        pytest.param(
+            "operational_error",
+            500,
+            id="database-error-during-check-is-a-server-error",
+        ),
+        pytest.param(
+            "template_syntax_error",
+            400,
+            id="template-error-is-a-query-error",
+        ),
+    ],
+)
+def test_validate_sql_render_error_status(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    render_error: str,
+    status_code: int,
+) -> None:
+    """
+    Errors while rendering or checking the SQL before validation keep their own
+    status. Only template errors are reported as a problem with the query.
+    """
+    from jinja2 import TemplateSyntaxError
+
+    from superset.commands.dataset.exceptions import DatasetNotFoundError
+
+    errors: dict[str, Exception] = {
+        "dataset_not_found": DatasetNotFoundError(),
+        "operational_error": OperationalError(
+            "SELECT 1", {}, Exception("could not connect to host:443")
+        ),
+        "template_syntax_error": TemplateSyntaxError("unexpected '}'", lineno=1),
+    }
+    database = mocker.MagicMock()
+    database.db_engine_spec.engine = "presto"
+    DatabaseDAO = mocker.patch(  # noqa: N806
+        "superset.commands.database.validate_sql.DatabaseDAO"
+    )
+    DatabaseDAO.find_by_id.return_value = database
+    validator = mocker.MagicMock()
+    validator.name = "PrestoDBSQLValidator"
+    mocker.patch(
+        "superset.commands.database.validate_sql.get_validator_by_name",
+        return_value=validator,
+    )
+    mocker.patch.dict(
+        current_app.config,
+        {"SQL_VALIDATORS_BY_ENGINE": {"presto": "PrestoDBSQLValidator"}},
+    )
+    mocker.patch(
+        "superset.commands.database.validate_sql.render_and_authorize_sql",
+        side_effect=errors[render_error],
+    )
+
+    response = client.post(
+        "/api/v1/database/1/validate_sql/",
+        json={"sql": "SELECT * FROM t", "schema": "public"},
+    )
+
+    assert response.status_code == status_code
+    body = response.get_data(as_text=True)
+    if status_code != 400:
+        assert "Please recheck your query" not in body
+    validator.validate.assert_not_called()
 
 
 @pytest.mark.parametrize(
