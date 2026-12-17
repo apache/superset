@@ -118,7 +118,9 @@ def test_control_schema_is_json_in_model_field_order(client, full_api_access) ->
     assert resp.status_code == 200
     assert resp.mimetype == "application/json"
     controls = registry["metric-tile"].controls_class
-    expected = [field.alias or name for name, field in controls.model_fields.items()]
+    # Served in the pinned order, not Pydantic's inherited-fields-first order.
+    expected = controls.field_order
+    assert expected[0] == "dataBinding"
     assert list(resp.get_json()["result"]["properties"]) == expected
 
 

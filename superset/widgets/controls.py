@@ -476,10 +476,23 @@ class TableColumnDisplayControls(NumberDisplayControls):
         return value or None
 
 
+# Pydantic serves inherited fields first; these pin the required Data control
+# first and the hidden compatibility flag last, as ``DataBinding`` does.
 class MetricTileControls(NumberDisplayControls, MetricFormatInheritanceControls):
     """Controls for the ``metric-tile`` widget (a single "big number")."""
 
     model_config = ConfigDict(populate_by_name=True)
+
+    field_order: ClassVar[list[str]] = [
+        "dataBinding",
+        "numberFormat",
+        "currencyFormat",
+        "decimals",
+        "prefix",
+        "suffix",
+        "label",
+        "inheritMetricFormats",
+    ]
 
     data_binding: DataBinding = Field(
         alias="dataBinding",
@@ -557,6 +570,14 @@ class AgGridTableControls(NumberDisplayControls, MetricFormatInheritanceControls
     """Controls for the ``ag-grid-table`` widget (query results as a table)."""
 
     model_config = ConfigDict(populate_by_name=True)
+
+    field_order: ClassVar[list[str]] = [
+        "dataBinding",
+        "numberFormat",
+        "currencyFormat",
+        "columnDefs",
+        "inheritMetricFormats",
+    ]
 
     data_binding: DataBinding = Field(
         alias="dataBinding",
@@ -799,6 +820,15 @@ class EchartsControls(MetricFormatInheritanceControls):
     """
 
     model_config = ConfigDict(populate_by_name=True)
+
+    field_order: ClassVar[list[str]] = [
+        "dataBinding",
+        "echartsOptions",
+        "chartType",
+        "customize",
+        "chrome",
+        "inheritMetricFormats",
+    ]
 
     @field_validator("echarts_options")
     @classmethod

@@ -401,3 +401,55 @@ def test_table_date_schema_explains_temporal_only_opt_in() -> None:
     assert "%b %Y" in description
     assert "temporal" in description
     assert "UTC" in description
+
+
+@pytest.mark.parametrize(
+    "widget_type, expected",
+    [
+        (
+            "metric-tile",
+            [
+                "dataBinding",
+                "numberFormat",
+                "currencyFormat",
+                "decimals",
+                "prefix",
+                "suffix",
+                "label",
+                "inheritMetricFormats",
+            ],
+        ),
+        (
+            "ag-grid-table",
+            [
+                "dataBinding",
+                "numberFormat",
+                "currencyFormat",
+                "columnDefs",
+                "inheritMetricFormats",
+            ],
+        ),
+        (
+            "echarts",
+            [
+                "dataBinding",
+                "echartsOptions",
+                "chartType",
+                "customize",
+                "chrome",
+                "inheritMetricFormats",
+            ],
+        ),
+    ],
+)
+@pytest.mark.parametrize("for_mcp", [False, True])
+def test_served_control_order_leads_with_the_required_data_control(
+    widget_type: str, expected: list[str], for_mcp: bool
+) -> None:
+    """Inherited format fields do not displace the required Data control."""
+    schema = registry[widget_type].get_control_schema(for_mcp=for_mcp)
+    if for_mcp:
+        # Agents are not served the hidden compatibility flag.
+        expected = [name for name in expected if name != "inheritMetricFormats"]
+    assert list(schema["properties"]) == expected
+    assert schema["required"] == ["dataBinding"]
