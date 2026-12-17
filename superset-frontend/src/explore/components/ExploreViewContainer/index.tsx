@@ -106,7 +106,11 @@ import {
 } from 'src/explore/types';
 import { Slice } from 'src/types/Chart';
 import { User } from 'src/types/bootstrapTypes';
-import { selectIsChartVersionPreviewActive } from 'src/features/versionHistory/reducer';
+import {
+  selectIsChartVersionPreviewActive,
+  selectIsVersionHistoryPanelOpen,
+} from 'src/features/versionHistory/reducer';
+import { VERSION_HISTORY_PANEL_WIDTH } from 'src/features/versionHistory/constants';
 import ExploreChartPanel from '../ExploreChartPanel';
 import ConnectedControlPanelsContainer from '../ControlPanelsContainer';
 import SaveModal from '../SaveModal';
@@ -461,6 +465,14 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   const isChartVersionPreviewActive = useSelector(
     selectIsChartVersionPreviewActive,
   );
+  const isVersionHistoryPanelOpen = useSelector(
+    selectIsVersionHistoryPanelOpen,
+  );
+  // ChartVersionPreview reserves the panel's width itself while previewing.
+  const reservesVersionHistorySpace =
+    isFeatureEnabled(FeatureFlag.VersionHistory) &&
+    isVersionHistoryPanelOpen &&
+    !isChartVersionPreviewActive;
 
   const { chartStatus, latestQueryFormData, queriesResponse } = props.chart;
   const { viz_type: vizType } = props.form_data;
@@ -1346,6 +1358,19 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
             'main-explore-content',
             isCollapsed ? 'col-sm-9' : 'col-sm-7',
           )}
+          data-test="explore-chart-version-history-gate"
+          // The history overlay covers the column's right edge: reserve its
+          // width so nothing in the column sits under it, without growing the
+          // column's outer minimum width. Inline, so it beats the class rule.
+          style={
+            reservesVersionHistorySpace
+              ? {
+                  paddingRight:
+                    VERSION_HISTORY_PANEL_WIDTH + theme.sizeUnit * 4,
+                  minWidth: theme.sizeUnit * 128 - VERSION_HISTORY_PANEL_WIDTH,
+                }
+              : undefined
+          }
         >
           {/* Inside the chart column, not above the row: above it this
               spans the data panel and the controls too, and pushes all
