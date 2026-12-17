@@ -2351,6 +2351,84 @@ async function changeCountryToUk() {
   });
 }
 
+test('a required filter set to NULL keeps Apply usable when another filter changes', async () => {
+  // <NULL> is one of the options a select offers, so a required filter set to
+  // it is satisfied: changing a different filter must still be applicable.
+  const nullFilterId = 'NATIVE_FILTER-null-required';
+  const nullFilter = createFilter({
+    id: nullFilterId,
+    name: 'Channel',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'channel' } }],
+    controlValues: { enableEmptyFilter: true },
+    chartsInScope: [18],
+  });
+  const otherFilter = createFilter({
+    id: 'NATIVE_FILTER-other',
+    name: 'Country',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'country' } }],
+    chartsInScope: [18],
+  });
+
+  setupCascadeChartData();
+  const state = {
+    ...stateWithoutNativeFilters,
+    dashboardInfo: {
+      id: 1,
+      dash_edit_perm: true,
+      filterBarOrientation: FilterBarOrientation.Vertical,
+      metadata: {
+        native_filter_configuration: [otherFilter, nullFilter],
+        chart_configuration: {},
+      },
+    },
+    dashboardState: {
+      ...stateWithoutNativeFilters.dashboardState,
+      activeTabs: ['ROOT_ID'],
+    },
+    dataMask: {
+      [otherFilter.id]: createDataMask(otherFilter.id, ['USA'], {
+        filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+      }),
+      // The user picked <NULL> in the required filter.
+      [nullFilterId]: createDataMask(nullFilterId, [null], {
+        filters: [{ col: 'channel', op: 'IN', val: [null] }],
+      }),
+    },
+    nativeFilters: {
+      filters: { [otherFilter.id]: otherFilter, [nullFilterId]: nullFilter },
+      filtersState: {},
+    },
+  };
+
+  renderFilterBar(createOpenedBarProps(), state);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  // Change the other filter: USA -> UK.
+  const countryLabel = await screen.findByText('Country');
+  const countryFormItem = countryLabel.closest('.ant-form-item') as HTMLElement;
+  await act(async () => {
+    await userEvent.click(within(countryFormItem).getByRole('combobox'));
+  });
+  await act(async () => {
+    await userEvent.click(await screen.findByText('UK'));
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  // Apply stays usable, and nothing claims the NULL filter needs a value.
+  await waitFor(() => {
+    expect(screen.getByTestId(getTestId('apply-button'))).not.toBeDisabled();
+  });
+  expect(
+    screen.queryByText(/needs a value before the changes can be applied/),
+  ).not.toBeInTheDocument();
+});
+
 test('changing a parent filter value clears the child selection', async () => {
   setupCascadeChartData();
   // Spy must be created inside the test: earlier tests in this file restore

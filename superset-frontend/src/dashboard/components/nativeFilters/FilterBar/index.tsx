@@ -76,11 +76,11 @@ import {
   isProtectedFilterKey,
   releaseFilterKeyPublish,
 } from 'src/dashboard/util/sharedFilterStateHold';
+import { isEmptyFilterValue } from 'src/dataMask/utils';
 import { isChartCustomization } from '../FiltersConfigModal/utils';
 import {
   clearedCustomizationTarget,
   getApplyState,
-  isEmptyFilterValue,
   getAppliedFilterLogPayload,
   getFiltersToApply,
   isRequiredFirst,
@@ -388,12 +388,13 @@ const FilterBar: FC<FiltersBarProps> = ({
           incomingValue !== undefined;
         const appliedIsStillStaged = isEmptyFilterValue(
           appliedDataMask?.filterState?.value,
+          filter.filterType,
         );
         const resolvesAppliedReseed =
           resolvesAppliedAutoSelect ||
           (isAwaitingReseed &&
             appliedIsStillStaged &&
-            !isEmptyFilterValue(incomingValue) &&
+            !isEmptyFilterValue(incomingValue, filter.filterType) &&
             hasIncomingExtraFormData);
         if (
           resolvesAppliedReseed ||
@@ -821,7 +822,12 @@ const FilterBar: FC<FiltersBarProps> = ({
       if (dataMask) {
         if (
           cascadeClearedIdsRef.current.has(filterId) &&
-          isEmptyFilterValue(dataMask.filterState?.value) &&
+          isEmptyFilterValue(
+            dataMask.filterState?.value,
+            filters[filterId] && 'filterType' in filters[filterId]
+              ? filters[filterId].filterType
+              : undefined,
+          ) &&
           hasDefaultToResolve(filters[filterId])
         ) {
           awaitingReseedIdsRef.current.add(filterId);
