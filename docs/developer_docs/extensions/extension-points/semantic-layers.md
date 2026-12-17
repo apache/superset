@@ -622,11 +622,20 @@ their expression modes.
 ### Host operation metadata
 
 The authorized datasource-info endpoint (`GET /api/v1/datasource/<type>/<id>`)
-also exposes an optional `capabilities.operations` list. These host operations
-are distinct from SDK `features`: `RAW_ROWS`, `ADHOC_METRICS`, `ROW_SAMPLE`,
-`FILTERED_ROWS`, and `SQL_HANDOFF`. `SQL_HANDOFF` means executable SQL hand-off, not a
-promise of non-executing SQL preview. Ad-hoc metrics do not imply saved metrics
-or metric/dimension compatibility discovery.
+also exposes an optional `capabilities.operations` list. An operation is
+something a source can do; each name describes the source's ability, not the
+screen that uses it. These host operations are distinct from SDK `features`:
+
+- `RAW_ROWS`: row-level results without aggregation.
+- `ADHOC_METRICS`: metrics defined at query time rather than in the source.
+- `ROW_SAMPLE`: a bounded sample of rows.
+- `FILTERED_ROWS`: the rows behind a filtered aggregate.
+- `SQL_HANDOFF`: hand-off of executable SQL to another tool, not a promise of
+  non-executing SQL preview.
+
+Ad-hoc metrics do not imply saved metrics or metric/dimension compatibility
+discovery. Clients must ignore operation names they do not recognize rather
+than reject the response.
 
 SQL datasets and SQL Lab queries declare SQL operations. Semantic views expose
 their provider's recognized SDK features through the model adapter rather than

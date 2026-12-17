@@ -29574,7 +29574,7 @@
                         "capabilities": {
                           "properties": {
                             "operations": {
-                              "description": "Optional declared host operations, not access grants. Absent preserves legacy behavior; an empty array declares no operations.",
+                              "description": "Optional declared host operations, not access grants. Absent preserves legacy behavior; an empty array declares no operations. Clients must ignore unrecognized values.",
                               "items": {
                                 "enum": [
                                   "RAW_ROWS",

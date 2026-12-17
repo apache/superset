@@ -1276,6 +1276,7 @@ class DatasourceRestApi(BaseSupersetApi):
                                   Optional declared host operations, not access
                                   grants. Absent preserves legacy behavior;
                                   an empty array declares no operations.
+                                  Clients must ignore unrecognized values.
                                 items:
                                   type: string
                                   enum:
