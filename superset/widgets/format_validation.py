@@ -169,6 +169,17 @@ def _error(path: tuple[str | int, ...], message: str) -> InitErrorDetails:
     return {"type": PydanticCustomError("widget_format", message), "loc": path}
 
 
+def _valid_time_format(spec: str) -> bool:
+    """Accept time formats the registry resolves, without literal-only text."""
+    # The registry resolves an exact "" to its default (smart_date), as when
+    # the argument is omitted; whitespace alone is not trimmed to the default.
+    if spec == "":
+        return True
+    return bool(
+        TIME_DIRECTIVE.search(spec) or spec.strip() in NAMED_TIME_FORMATS
+    ) and not any(directive in "DFh" for directive in TIME_TOKENS.findall(spec))
+
+
 def validate_template_formats(
     value: str | dict[str, Any], previous: object = MISSING
 ) -> None:
@@ -194,12 +205,7 @@ def validate_template_formats(
                         "named format.",
                     )
                 )
-            elif argument.helper == "formatDate" and not (
-                (TIME_DIRECTIVE.search(spec) or spec.strip() in NAMED_TIME_FORMATS)
-                and not any(
-                    directive in "DFh" for directive in TIME_TOKENS.findall(spec)
-                )
-            ):
+            elif argument.helper == "formatDate" and not _valid_time_format(spec):
                 errors.append(
                     _error(
                         path,

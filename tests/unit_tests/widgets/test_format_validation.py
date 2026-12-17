@@ -57,7 +57,7 @@ def chart_props(template: str) -> dict[str, Any]:
         '{{formatNumber value "bad format"}}',
         '{{formatDate value "MMM YYYY"}}',
         "{{formatDate value 'YYYY-MM-DD'}}",
-        '{{formatDate value ""}}',
+        '{{formatDate value " "}}',
         '{{formatDate value "just literal text"}}',
         '{{formatDate value "MMM YYYY" literal=true}}',
         '{{formatNumber (default value 0) ",$,.2s"}}',
@@ -97,6 +97,8 @@ def test_invalid_helper_formats_have_a_property_path(source: str) -> None:
         "{{formatNumber value numberPattern}}",
         "{{formatDate value datePattern}}",
         "{{formatDate value}}",
+        '{{formatDate value ""}}',
+        "{{formatDate value ''}}",
         '{{formatDate value "%b %Y"}}',
         '{{formatDate value "Month: %b %Y"}}',
         '{{formatDate value "{{!%Y}}"}}',
@@ -121,6 +123,16 @@ def test_supported_and_dynamic_templates_remain_valid(source: str) -> None:
     """Static checks do not claim to evaluate arbitrary Handlebars expressions."""
     validate_template_formats(source)
     assert registry["echarts"].validate_control_values(chart_props(source)) == []
+
+
+@pytest.mark.parametrize("helper", ["formatDate", "formatNumber"])
+def test_empty_format_means_the_default_like_an_omitted_one(helper: str) -> None:
+    """An empty format resolves to the registry default, as an omitted one does."""
+    for source in (f'{{{{{helper} value ""}}}}', f"{{{{{helper} value}}}}"):
+        props = chart_props(source)
+        props["chrome"] = {"tooltipTemplate": source}
+        assert registry["echarts"].validate_control_values(props) == []
+        assert checked_props(registry["echarts"], props, None) == props
 
 
 def test_native_echarts_date_templates_are_not_d3_formats() -> None:

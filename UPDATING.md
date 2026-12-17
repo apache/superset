@@ -26,7 +26,8 @@ assists people when migrating to a new version.
 
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
-  percent directive or a supported named format. Use `%b %Y`, not `MMM YYYY`,
+  percent directive or a supported named format (an empty format still means
+  the default, `smart_date`). Use `%b %Y`, not `MMM YYYY`,
   in `formatDate`; put constant labels outside the helper. Native ECharts time
   templates are unchanged. This applies to ECharts `$template`, structured
   tooltips, and Markdown pipe-number formats as appropriate. Existing saved
