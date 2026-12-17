@@ -181,7 +181,10 @@ def _validation_error(
 
 # The date parser's errors about a time range it cannot read. They are
 # marshmallow ValidationErrors, which no other handler here recognises.
-_TIME_RANGE_ERRORS = (TimeRangeAmbiguousError, TimeRangeParseFailError)
+_TIME_RANGE_ERRORS: tuple[type[MarshmallowValidationError], ...] = (
+    TimeRangeAmbiguousError,
+    TimeRangeParseFailError,
+)
 
 
 def _query_context_validation_error(exc: MarshmallowValidationError) -> ChartError:
