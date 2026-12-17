@@ -1126,12 +1126,12 @@ def _native_filter_allowed_targets(
 
     allowed_columns: set[str] = set()
     allowed_metrics: set[str] = set()
-    for fltr in metadata.get("native_filter_configuration", []):
+    for fltr in metadata.get("native_filter_configuration") or []:
         if fltr.get("id") != native_filter_id:
             continue
         matching_targets: list[dict[str, Any]] = [
             target
-            for target in fltr.get("targets", [])
+            for target in fltr.get("targets") or []
             if _datasource_matches(
                 datasource,
                 target.get("datasetId"),
@@ -2404,6 +2404,45 @@ def _result_type_modified(
     return False
 
 
+def _any_comparator_objects(
+    comparators: list[tuple[Callable[[], bool], str]],
+    chart_id: int,
+    stored_context_state: str,
+) -> bool:
+    """
+    Run the guest payload comparators in order and return True on the first one
+    that objects, logging its reason server-side (no payload values).
+
+    The chart API accepts stored values of the wrong shape (a number for
+    ``columns``/``orderby``, a string for ``extras``, ...), which the comparators
+    cannot compare and raise on. Any such ``TypeError``/``AttributeError`` is
+    treated as modified, like the malformed query_context/params cases in
+    ``query_context_modified``, so the whole class is handled in one place.
+    """
+    for is_modified, reason in comparators:
+        try:
+            modified = is_modified()
+        except (TypeError, AttributeError):
+            logger.warning(
+                "Guest chart payload rejected for slice %s: stored chart has an "
+                "unexpected shape (%s)",
+                chart_id,
+                reason,
+            )
+            return True
+        if modified:
+            logger.warning(
+                "Guest chart payload rejected for slice %s: %s "
+                "(stored query_context %s)",
+                chart_id,
+                reason,
+                stored_context_state,
+            )
+            return True
+
+    return False
+
+
 def query_context_modified(query_context: "QueryContext") -> bool:
     """
     Check if a query context has been modified.
@@ -2470,6 +2509,34 @@ def query_context_modified(query_context: "QueryContext") -> bool:
         logger.warning(
             "Guest chart payload rejected for slice %s: stored query_context "
             "is not valid JSON",
+            stored_chart.id,
+        )
+        return True
+
+    # Valid JSON that is not an object (e.g. ``[1, 2, 3]``, ``123``, ``true``,
+    # ``null``) is just as impossible to compare against, so it is rejected the
+    # same way; the comparators below expect a dict. Only an absent (NULL/empty)
+    # stored query_context falls back to the params-only comparison.
+    if stored_chart.query_context and not isinstance(stored_query_context, dict):
+        logger.warning(
+            "Guest chart payload rejected for slice %s: stored query_context "
+            "is not a JSON object",
+            stored_chart.id,
+        )
+        return True
+
+    # The comparators read the stored chart's params through ``params_dict``,
+    # which parses them without a guard. Parse them once here so that malformed
+    # or non-object params are rejected like a malformed query_context rather
+    # than raising out of the comparators.
+    try:
+        stored_params = stored_chart.params_dict
+    except (ValueError, TypeError):  # json.JSONDecodeError is a ValueError
+        stored_params = None
+    if not isinstance(stored_params, dict):
+        logger.warning(
+            "Guest chart payload rejected for slice %s: stored params are not "
+            "a valid JSON object",
             stored_chart.id,
         )
         return True
@@ -2542,18 +2609,7 @@ def query_context_modified(query_context: "QueryContext") -> bool:
             "annotation layer not on the stored chart",
         ),
     ]
-    for is_modified, reason in comparators:
-        if is_modified():
-            logger.warning(
-                "Guest chart payload rejected for slice %s: %s "
-                "(stored query_context %s)",
-                stored_chart.id,
-                reason,
-                stored_context_state,
-            )
-            return True
-
-    return False
+    return _any_comparator_objects(comparators, stored_chart.id, stored_context_state)
 
 
 class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
@@ -3339,7 +3395,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         A ``datasource_access`` grant on a semantic layer covers every view
         under it — the data path enforces this in
         ``SemanticView.raise_for_access``; object authorization mirrors the
-        same fallback (sc-119501). Only a ``SemanticView`` is ever consulted:
+        same fallback. Only a ``SemanticView`` is ever consulted:
         the isinstance guard (rather than attribute sniffing) keeps
         mock-shaped or future ``semantic_layer``-bearing datasources from
         reaching the permission lookup, and a view with no layer or layer
@@ -6913,7 +6969,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 self.can_access_schema(datasource)
                 or self.can_access("datasource_access", datasource.perm or "")
                 # A grant on a semantic view's parent layer covers the view,
-                # matching SemanticView.raise_for_access (sc-119501).
+                # matching SemanticView.raise_for_access.
                 or self._semantic_layer_grant_allows(datasource)
                 # ``allow_editorship`` is honored here too so a caller that opts
                 # out of the editorship accept (e.g. dataset define/repoint
@@ -6955,10 +7011,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                                     or DatasourceType.TABLE,
                                 )
                                 for fltr in json_metadata.get(
-                                    "native_filter_configuration",
-                                    [],
+                                    "native_filter_configuration"
                                 )
-                                for target in fltr.get("targets", [])
+                                or []
+                                for target in fltr.get("targets") or []
                                 if native_filter_id == fltr.get("id")
                             )
                         )

@@ -42,8 +42,8 @@ def find_chart_uuids(position: dict[str, Any]) -> set[str]:
 
 def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
     uuids: set[str] = set()
-    for native_filter in metadata.get("native_filter_configuration", []):
-        targets = native_filter.get("targets", [])
+    for native_filter in metadata.get("native_filter_configuration") or []:
+        targets = native_filter.get("targets") or []
         for target in targets:
             dataset_uuid = target.get("datasetUuid")
             if dataset_uuid:
@@ -63,6 +63,7 @@ def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
         if (
             isinstance(child, dict)
             and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
         )
     }
@@ -155,7 +156,8 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     for child in position.values():
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
             and child["meta"]["uuid"] in chart_ids
         ):
@@ -180,12 +182,14 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
                 charts_in_scope, id_map, uuid_to_new_id
             )
 
-    # fix display control dataset references
+    # fix display control references
     for customization in (
         fixed.get("metadata", {}).get("chart_customization_config") or []
     ):
         for target in customization.get("targets") or []:
             _resolve_target_dataset_id(target, dataset_info, "Display control target")
+
+        _update_cross_filter_scope(customization, id_map, uuid_to_new_id)
 
     fixed = update_cross_filter_scoping(fixed, id_map, uuid_to_new_id)
     return fixed
@@ -237,6 +241,8 @@ def _update_cross_filter_scope(
     uuid_to_new_id: dict[str, int] | None = None,
 ) -> None:
     """Update scope.excluded and chartsInScope in a cross-filter configuration.
+
+    Display controls hold their scope in the same two fields, so they share this.
 
     Imported dashboard metadata is loosely validated, so malformed payloads may
     supply ``null`` or non-dict values where a cross-filter config is expected.

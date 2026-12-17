@@ -29,21 +29,34 @@ const MINUTE = '%Y-%m-%d %H:%M';
 const TimeFormatsForGranularity: Record<TimeGranularity, string> = {
   [TimeGranularity.DATE]: DATABASE_DATE,
   [TimeGranularity.SECOND]: DATABASE_DATETIME,
+  [TimeGranularity.FIVE_SECONDS]: DATABASE_DATETIME,
+  [TimeGranularity.THIRTY_SECONDS]: DATABASE_DATETIME,
   [TimeGranularity.MINUTE]: MINUTE,
   [TimeGranularity.FIVE_MINUTES]: MINUTE,
   [TimeGranularity.TEN_MINUTES]: MINUTE,
   [TimeGranularity.FIFTEEN_MINUTES]: MINUTE,
   [TimeGranularity.THIRTY_MINUTES]: MINUTE,
+  [TimeGranularity.HALF_HOUR]: MINUTE,
+  [TimeGranularity.SIX_HOURS]: MINUTE,
   [TimeGranularity.HOUR]: '%Y-%m-%d %H:00',
   [TimeGranularity.DAY]: DATABASE_DATE,
   [TimeGranularity.WEEK]: DATABASE_DATE,
   [TimeGranularity.MONTH]: '%b %Y',
   [TimeGranularity.QUARTER]: '%Y Q%q',
+  [TimeGranularity.QUARTER_YEAR]: '%Y Q%q',
   [TimeGranularity.YEAR]: '%Y',
   [TimeGranularity.WEEK_STARTING_SUNDAY]: DATABASE_DATE,
   [TimeGranularity.WEEK_STARTING_MONDAY]: DATABASE_DATE,
   [TimeGranularity.WEEK_ENDING_SATURDAY]: DATABASE_DATE,
   [TimeGranularity.WEEK_ENDING_SUNDAY]: DATABASE_DATE,
+};
+
+/** Same-day end formats for grain-derived bucket labels only. */
+export const TimeRangeEndFormatsForGranularity: Partial<
+  Record<TimeGranularity, string>
+> = {
+  [TimeGranularity.FIVE_SECONDS]: TimeFormats.TIME,
+  [TimeGranularity.THIRTY_SECONDS]: TimeFormats.TIME,
 };
 
 export default TimeFormatsForGranularity;

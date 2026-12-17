@@ -811,6 +811,20 @@ All MCP tool calls are logged to Superset's event logger, the same system used b
 
 This means MCP activity is auditable alongside normal user activity. No additional configuration is required — logging is on by default whenever the event logger is enabled in your Superset deployment.
 
+## Creating Charts
+
+The `generate_chart` and `generate_explore_link` tools build a chart from a typed `config` whose `chart_type` selects the schema. Call `get_chart_type_schema` with a `chart_type` for the full config schema and examples. The following chart types can be created:
+
+- `xy`: line, bar, area or scatter, chosen with `kind` (`line`, `bar`, `area`, `scatter`).
+- `table`: a data table. Set `viz_type="ag-grid-table"` for the interactive AG Grid table.
+- `pie`: a pie chart. Set `donut=True` for a donut.
+- `pivot_table`: a pivot table for cross-tabulation.
+- `mixed_timeseries`: a dual-series chart that combines two chart types.
+- `handlebars`: a custom HTML template chart (KPI cards, leaderboards, reports). Requires `handlebars_template`.
+- `big_number`: a Big Number display of a single metric. Set `show_trendline=True` together with a `temporal_column` for a Big Number with trendline.
+
+To use a saved dataset metric in a chart, pass it as a `ColumnRef` with `saved_metric` set, for example `{"name": "<metric>", "saved_metric": true}`. The `aggregate` field is ignored for saved metrics. Use `get_dataset_info` to see which saved metrics a dataset has.
+
 ## Tool Pagination
 
 MCP list tools (`list_datasets`, `list_charts`, `list_dashboards`, `list_databases`) use **offset pagination** via `page` (1-based) and `page_size` parameters. Responses include `page`, `page_size`, `total_count`, `total_pages`, `has_previous`, and `has_next`. To iterate through all results:

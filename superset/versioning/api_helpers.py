@@ -398,9 +398,8 @@ def resolve_endpoint_path_entity(
     entity = VersionDAO.find_active_by_uuid(model_cls, entity_uuid)
     if entity is None:
         raise PathEntityResponseError(api.response_404())
-    # Version history is EDIT-gated, not read-gated (sc-120001 decision,
-    # following the sc-103156 SIP): the full change log — author
-    # identities, timestamps, field-level before/after diffs — is for
+    # Version history is EDIT-gated, not read-gated: the full change
+    # log — author identities, timestamps, field-level before/after diffs — is for
     # principals who may alter the entity, matching the UI's edit-gated
     # menu and the restore command's gate. Object-level editorship
     # (owner/editor/admin via ``raise_for_editorship``) rather than
@@ -547,8 +546,8 @@ def restore_version_endpoint(
         RecycledChildIdentityError,
     ) as ex:
         # Fail-closed refusals: a chart snapshot's datasource no longer
-        # exists, needed child history was pruned by retention
-        # (sc-120012), or a snapshot child id belongs to a different live
+        # exists, needed child history was pruned by retention,
+        # or a snapshot child id belongs to a different live
         # child; the entity was left unchanged. The
         # exception's message is user-facing. Passes through the
         # command's @transaction untouched (on_error re-raises
