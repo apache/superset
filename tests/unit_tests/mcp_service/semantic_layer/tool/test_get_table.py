@@ -3645,6 +3645,77 @@ async def test_explicit_grain_refusal_says_what_to_change(
 
 
 @pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.parametrize(
+    ("supported", "time_grain", "code", "error"),
+    [
+        # The metrics exclude the column: say so, as for dimension_grains.
+        (
+            False,
+            "P1D",
+            "UNRELATED_FIELDS",
+            "Dimension(s) ['metric_time'] are not compatible with the selected "
+            "metric(s) ['bookings'] for view 'view_5'. "
+            "Call get_compatible_dimensions for the valid combinations.",
+        ),
+        # The caller's own grain is echoed, so an oversized one is cut.
+        (
+            True,
+            "P" + "0" * 100 + "1D",
+            "INVALID_QUERY",
+            f"Unsupported time_grain 'P{'0' * 31}' on view 'view_5', column "
+            "'metric_time'. Queryable grains: P1M (Month).",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_time_grain_refusal_says_what_to_change(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+    supported: bool,
+    time_grain: str,
+    code: str,
+    error: str,
+) -> None:
+    """The top-level grain parameter refuses like the per-dimension one."""
+    temporal_view.get_compatible_dimension_metadata.side_effect = None
+    temporal_view.get_compatible_dimension_metadata.return_value = {
+        Dimension("country_name", "country_name", pa.string()),
+        *(
+            [
+                Dimension(
+                    "metric_time",
+                    "metric_time",
+                    pa.timestamp("us"),
+                    grains=frozenset({Grains.MONTH}),
+                )
+            ]
+            if supported
+            else []
+        ),
+    }
+    execute: MagicMock
+    client: Client
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["metric_time"],
+                        "time_grain": time_grain,
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["success"] is False
+    assert result["error_code"] == code
+    assert result["error"] == error
+    execute.assert_not_called()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
 @pytest.mark.asyncio
 async def test_old_configuration_mcp_request_returns_recovery_without_execution(
     temporal_view: MagicMock, mcp_server: FastMCP

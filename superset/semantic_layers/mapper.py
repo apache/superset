@@ -789,9 +789,10 @@ def _map_query_object(
         contextual_dimensions,
         has_metrics=bool(metrics),
     )
+    catalog_names: frozenset[str] = frozenset(all_dimensions)
     all_dimensions = contextual_dimensions
     # Time bounds on an excluded time column refuse, whoever supplied them.
-    if (
+    time_axis_excluded: bool = bool(
         filter_time_axis
         and filter_time_axis not in all_dimensions
         and any(
@@ -803,12 +804,19 @@ def _map_query_object(
                 query_object.inner_to_dttm,
             )
         )
-    ):
+    )
+    if time_axis_excluded and filter_time_axis not in catalog_names:
+        # A column the view lacks is not an unrelated field.
+        raise QueryObjectValidationError(
+            "The time column is not supported in this query."
+        )
+    if time_axis_excluded:
         raise UnrelatedFieldsError(
             _(
                 "The time range on '%(column)s' can't be combined with the "
-                "selected metrics and dimensions. Remove the time range, or "
-                "choose fields that share '%(column)s'.",
+                "selected metrics and dimensions. Remove the time range, use "
+                "a different time column, or choose fields that share "
+                "'%(column)s'.",
                 column=filter_time_axis,
             )
         )

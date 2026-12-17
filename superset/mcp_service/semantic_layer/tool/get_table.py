@@ -275,6 +275,38 @@ def _incompatible_dimensions_error(
     )
 
 
+def _validate_time_grain(
+    request: GetTableRequest,
+    grain_column: str,
+    column_grains: dict[str, str],
+    *,
+    reachable: bool,
+    display_name: str,
+) -> SemanticLayerError | None:
+    """Check ``time_grain`` against the selected metrics' support for its column.
+
+    Explicit buckets use the same selected-metric support as the mapper.
+    """
+    if not reachable and request.metrics:
+        # The selected metrics exclude the column: the grain is not the problem.
+        return _incompatible_dimensions_error(
+            [grain_column], request.metrics, display_name
+        )
+    if request.time_grain in column_grains:
+        return None
+    choices: str = ", ".join(
+        f"{duration} ({name})" for duration, name in sorted(column_grains.items())
+    )
+    return SemanticLayerError.create(
+        error="Unsupported time_grain "
+        f"'{(request.time_grain or '')[:_MAX_GRAIN_ECHO]}' on view "
+        f"'{display_name}', column '{grain_column}'. "
+        f"Queryable grains: {choices or 'none'}.",
+        error_type="ValidationError",
+        error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
+    )
+
+
 def _validate_explicit_grains(
     request: GetTableRequest,
     catalog: dict[str, Dimension],
@@ -402,20 +434,15 @@ def _resolve_external_view_metadata(
                 error="time_grain conflicts with dimension_grains.",
                 error_type="ValidationError",
             )
-        # Explicit buckets use the same selected-metric support as the mapper.
-        column_grains: dict[str, str] = valid_grains.get(grain_column, {})
-        if request.time_grain not in column_grains:
-            choices: str = ", ".join(
-                f"{duration} ({name})"
-                for duration, name in sorted(column_grains.items())
-            )
-            return SemanticLayerError.create(
-                error=f"Unsupported time_grain '{request.time_grain}' on view "
-                f"'{display_name}', column '{grain_column}'. "
-                f"Queryable grains: {choices or 'none'}.",
-                error_type="ValidationError",
-                error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
-            )
+        error = _validate_time_grain(
+            request,
+            grain_column,
+            valid_grains.get(grain_column, {}),
+            reachable=grain_column in catalog,
+            display_name=display_name,
+        )
+        if error is not None:
+            return error
         # time_column controls both filtering and the grain axis in the mapper.
         time_col = grain_column
 

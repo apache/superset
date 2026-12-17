@@ -427,18 +427,24 @@ assists people when migrating to a new version.
   are removed. Clients matching error types or message prefixes should handle
   these changes.
 
-- Semantic view refusals now say what to change. A query that selects a
-  dimension its metrics can't be combined with names that dimension, and a
-  time grain the dimension doesn't support in that query lists the grains it
-  does. Clients matching the old texts (`"Semantic dimension '...' is not
-  supported in this query."`, `"The time grain is not supported for '...'."`,
-  `"The filter dimension '...' is not supported in this query."`,
-  `"The time column is not supported in this query."`) should match on status
-  or `error_code` instead. For MCP clients, the host's own refusal of an
-  unreachable dimension reports `error_code="UNRELATED_FIELDS"` with
-  `error_type="ValidationError"`, from both the `get_table` pre-check and the
-  query path (a provider-raised `UNRELATED_FIELDS` still reports
-  `"QueryValidationError"`). The `get_table` grain refusals now report
+- Some semantic view refusals now say what to change. A query that groups,
+  orders or ranks by a dimension its metrics can't be combined with names that
+  dimension. A time grain that the view offers but the query's metrics don't
+  support lists the grains they do; a grain the view doesn't offer at all
+  keeps its existing text. Four refusal texts changed for these cases:
+  `"Semantic dimension '...' is not supported in this query."` (still used
+  for a name the view lacks), `"The time grain is not supported for '...'."`,
+  `"The filter dimension '...' is not supported in this query."` and
+  `"The time column is not supported in this query."` (still used for a
+  column the view lacks). The HTTP responses still carry only `message` and
+  status 400, so don't match on these texts. For MCP clients, the host's own
+  refusal of an unreachable grouping dimension or time range reports
+  `error_code="UNRELATED_FIELDS"` with `error_type="ValidationError"`, from
+  both the `get_table` pre-checks and the query path; a provider-raised
+  `UNRELATED_FIELDS` still reports `"QueryValidationError"`, and a chart
+  filter on an unreachable dimension reports `INVALID_QUERY` from the query
+  path. The `get_table` refusals of an unsupported `time_grain`,
+  `dimension_grains` entry or filter grain now report
   `error_code="INVALID_QUERY"`.
 
 - Permissions on a resource an extension registers with `@api` are now

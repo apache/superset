@@ -16567,7 +16567,7 @@ msgid "The time range for the visualization. All relative times, e.g. \"Last mon
 msgstr ""
 
 #, python-format
-msgid "The time range on '%(column)s' can't be combined with the selected metrics and dimensions. Remove the time range, or choose fields that share '%(column)s'."
+msgid "The time range on '%(column)s' can't be combined with the selected metrics and dimensions. Remove the time range, use a different time column, or choose fields that share '%(column)s'."
 msgstr ""
 
 msgid "The time unit for each block. Should be a smaller unit than domain_granularity. Should be larger or equal to Time Grain"

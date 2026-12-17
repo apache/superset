@@ -697,9 +697,30 @@ def test_time_range_on_a_column_the_metrics_cannot_reach_says_what_to_change() -
     assert excinfo.value.code == "UNRELATED_FIELDS"
     assert str(excinfo.value) == (
         "The time range on 'event_time' can't be combined with the selected "
-        "metrics and dimensions. Remove the time range, or choose fields that "
-        "share 'event_time'."
+        "metrics and dimensions. Remove the time range, use a different time "
+        "column, or choose fields that share 'event_time'."
     )
+
+
+def test_time_range_on_a_column_the_view_lacks_is_not_reported_as_unrelated() -> None:
+    """Only a field the view has can be "unrelated" to the others."""
+    category: Dimension = Dimension("category", "category", pa.string())
+    view: GrainView = GrainView(time_dimension())
+    view.catalog = {category, time_dimension()}
+    view.contextual = {category}
+    with pytest.raises(QueryObjectValidationError) as excinfo:
+        map_query_object(
+            ValidatedQueryObject(
+                datasource=datasource(view),
+                columns=["category"],
+                metrics=[],
+                granularity="missing",
+                from_dttm=datetime(2026, 1, 15),
+                to_dttm=datetime(2026, 2, 1),
+            )
+        )
+    assert not isinstance(excinfo.value, resolution.UnrelatedFieldsError)
+    assert str(excinfo.value) == "The time column is not supported in this query."
 
 
 def test_unknown_dimension_is_not_reported_as_unrelated() -> None:
