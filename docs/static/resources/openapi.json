@@ -19710,6 +19710,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "description": "Metadata database temporarily unavailable"
           }
         },
         "security": [
@@ -20486,6 +20489,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "description": "Metadata database temporarily unavailable"
           }
         },
         "security": [
@@ -30303,6 +30309,9 @@
           },
           "500": {
             "$ref": "#/components/responses/500"
+          },
+          "503": {
+            "description": "Metadata database temporarily unavailable"
           }
         },
         "security": [

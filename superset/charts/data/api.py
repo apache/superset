@@ -33,7 +33,7 @@ from flask_appbuilder.api import expose, protect
 from flask_babel import gettext as _
 from flask_caching.backends import NullCache
 from marshmallow import Schema, ValidationError
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from werkzeug.utils import secure_filename
 
 from superset import is_feature_enabled, security_manager
@@ -79,7 +79,7 @@ from superset.exceptions import (
     SemanticViewGuestRLSUnsupportedError,
     SupersetSecurityException,
 )
-from superset.extensions import cache_manager, event_logger
+from superset.extensions import cache_manager, db, event_logger
 from superset.models.sql_lab import Query
 from superset.semantic_layers.access import (
     CHART_VIEW_UNAVAILABLE_MESSAGE,
@@ -143,6 +143,22 @@ class ChartDataRestApi(ChartRestApi):
         ):
             return self.response(404, message=CHART_VIEW_UNAVAILABLE_MESSAGE)
         return self.response_404()
+
+    def _metadata_db_unavailable_response(self, ex: OperationalError) -> Response:
+        """
+        Build a 503 for a statement timeout or connection-level failure while
+        querying Superset's own metadata database. This is a transient
+        availability issue, so it is logged as a warning and not surfaced as
+        an unhandled 500.
+        """
+        logger.warning("Metadata database error while serving chart data: %s", ex)
+        # Postgres leaves the transaction aborted after a timeout; roll back so
+        # later writes in this request (e.g. the event logger) can succeed.
+        db.session.rollback()  # pylint: disable=consider-using-transaction
+        return self.response(
+            503,
+            message=_("A database error occurred. Please try again shortly."),
+        )
 
     @expose("/<int:pk>/data/", methods=("GET",))
     @start_pre_handler_timer
@@ -232,9 +248,14 @@ class ChartDataRestApi(ChartRestApi):
               $ref: '#/components/responses/404'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: Metadata database temporarily unavailable
         """
-        with timed("chart_data.chart_lookup"):
-            chart = self.datamodel.get(pk, self._base_filters)
+        try:
+            with timed("chart_data.chart_lookup"):
+                chart = self.datamodel.get(pk, self._base_filters)
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
         if not chart:
             return self.response_404()
 
@@ -298,6 +319,8 @@ class ChartDataRestApi(ChartRestApi):
                 return self.response_400(message=str(error))
             except SupersetSecurityException:
                 return self.response_403()
+            except OperationalError as ex:
+                return self._metadata_db_unavailable_response(ex)
 
         try:
             with timed("chart_data.query_context.build"):
@@ -334,6 +357,8 @@ class ChartDataRestApi(ChartRestApi):
                     "Request is incorrect: %(error)s", error=error.normalized_messages()
                 )
             )
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
 
         # TODO: support CSV, SQL query and other non-JSON types
         if self._should_run_async(json_body, query_context):
@@ -416,6 +441,8 @@ class ChartDataRestApi(ChartRestApi):
               $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: Metadata database temporarily unavailable
         """
         json_body = None
         is_download = False
@@ -473,6 +500,8 @@ class ChartDataRestApi(ChartRestApi):
                     "Request is incorrect: %(error)s", error=error.normalized_messages()
                 )
             )
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
 
         # TODO: support CSV, SQL query and other non-JSON types
         if self._should_run_async(json_body, query_context):
