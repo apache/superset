@@ -110,6 +110,7 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
                 self._properties.get("props", model.props) or {},
                 self._properties.get("schema_version", model.schema_version),
                 previous=model.props,
+                previous_version=model.schema_version,
             )
         except WidgetContentError as ex:
             exceptions.append(ValidationError(ex.messages, field_name=ex.field_name))

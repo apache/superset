@@ -27,15 +27,23 @@
  * the default format too.
  */
 import { isPlainObject } from 'lodash-es';
-import { getNumberFormatter } from '@superset-ui/core';
+import { getNumberFormatter, NumberFormats } from '@superset-ui/core';
+import { valueFormatter, type ValueFormatter } from '../valueFormat';
+import type { FieldMetadata } from './chartData';
+import { axisFieldFormat } from './fieldFormats';
 
 type Option = Record<string, unknown>;
 type Params = Record<string, unknown>;
 
 /** A number in Superset's default format; anything else as text. */
-export function formatNumberValue(value: unknown): string {
+export function formatNumberValue(
+  value: unknown,
+  format?: ValueFormatter,
+): string {
   if (typeof value === 'number') {
-    return Number.isFinite(value) ? getNumberFormatter()(value) : '-';
+    return Number.isFinite(value)
+      ? (format ?? getNumberFormatter())(value)
+      : '-';
   }
   if (value === null || value === undefined || value === '') return '-';
   return String(value);
@@ -52,7 +60,7 @@ const formatValue = (value: unknown): unknown =>
 
 const tooltipValue = (value: unknown): string | string[] =>
   Array.isArray(value)
-    ? value.map(formatNumberValue)
+    ? value.map(item => formatNumberValue(item))
     : formatNumberValue(value);
 
 // ECharts' `{a}`..`{e}` name the params' `$vars` in order; `{c1}` reads the
@@ -133,11 +141,26 @@ const labelsScalarValues = (series: Option): boolean =>
 const labelDefault = (params: unknown): string =>
   formatNumberValue(isPlainObject(params) ? (params as Params).value : params);
 
-function withLabelFormat(label: unknown, valueLabel: boolean): unknown {
+function withLabelFormat(
+  label: unknown,
+  valueLabel: boolean,
+  format?: ValueFormatter,
+): unknown {
   if (label !== undefined && !isPlainObject(label)) return label;
   const record = (label ?? {}) as Option;
   if (record.formatter === undefined) {
-    return valueLabel ? { ...record, formatter: labelDefault } : label;
+    return valueLabel
+      ? {
+          ...record,
+          formatter: format
+            ? (params: unknown) =>
+                formatNumberValue(
+                  isPlainObject(params) ? (params as Params).value : params,
+                  format,
+                )
+            : labelDefault,
+        }
+      : label;
   }
   const formatter = valueTemplate(record.formatter);
   return formatter ? { ...record, formatter } : label;
@@ -159,11 +182,23 @@ function withTooltipFormat(
   return formatter ? { ...record, formatter } : tooltip;
 }
 
-function withSeriesFormat(item: unknown, templates: boolean): unknown {
+function withSeriesFormat(
+  item: unknown,
+  templates: boolean,
+  field?: FieldMetadata,
+  inheritTooltip = true,
+): unknown {
   if (!isPlainObject(item)) return item;
   const series = item as Option;
   const next: Option = { ...series };
-  const label = withLabelFormat(series.label, labelsScalarValues(series));
+  const format = field
+    ? valueFormatter(field, NumberFormats.SMART_NUMBER)
+    : undefined;
+  const label = withLabelFormat(
+    series.label,
+    labelsScalarValues(series),
+    format,
+  );
   if (label !== undefined) next.label = label;
   if (isPlainObject(series.upperLabel)) {
     next.upperLabel = withLabelFormat(series.upperLabel, false);
@@ -184,6 +219,19 @@ function withSeriesFormat(item: unknown, templates: boolean): unknown {
     const formatter = templates ? valueTemplate(tooltip.formatter) : undefined;
     if (formatter) next.tooltip = { ...tooltip, formatter };
   }
+  if (
+    format &&
+    inheritTooltip &&
+    series.tooltip !== false &&
+    (!isPlainObject(series.tooltip) ||
+      ((series.tooltip as Option).formatter === undefined &&
+        (series.tooltip as Option).valueFormatter === undefined))
+  ) {
+    next.tooltip = {
+      ...(series.tooltip as Option | undefined),
+      valueFormatter: (value: unknown) => formatNumberValue(value, format),
+    };
+  }
   return next;
 }
 
@@ -200,7 +248,11 @@ const axisLabelFull = (value: unknown): string =>
 const isOffsetAxis = (axis: Option): boolean =>
   axis.scale === true || (axis.min !== undefined && axis.min !== 0);
 
-function withAxisFormat(axis: unknown, defaultType: string): unknown {
+function withAxisFormat(
+  axis: unknown,
+  defaultType: string,
+  field?: FieldMetadata,
+): unknown {
   if (!isPlainObject(axis)) return axis;
   const record = axis as Option;
   const type = record.type ?? defaultType;
@@ -210,10 +262,21 @@ function withAxisFormat(axis: unknown, defaultType: string): unknown {
     : {};
   const { formatter } = axisLabel;
   const format = isOffsetAxis(record) ? axisLabelFull : axisLabelDefault;
+  const inherited = field
+    ? valueFormatter(
+        field,
+        isOffsetAxis(record) ? ',' : NumberFormats.SMART_NUMBER,
+      )
+    : undefined;
   if (formatter === undefined) {
     return {
       ...record,
-      axisLabel: { ...axisLabel, formatter: format },
+      axisLabel: {
+        ...axisLabel,
+        formatter: inherited
+          ? (value: unknown) => formatNumberValue(value, inherited)
+          : format,
+      },
     };
   }
   if (typeof formatter === 'string' && formatter.includes('{value}')) {
@@ -231,8 +294,8 @@ function withAxisFormat(axis: unknown, defaultType: string): unknown {
 
 const mapOneOrMany = (
   value: unknown,
-  apply: (item: unknown) => unknown,
-): unknown => (Array.isArray(value) ? value.map(apply) : apply(value));
+  apply: (item: unknown, index: number) => unknown,
+): unknown => (Array.isArray(value) ? value.map(apply) : apply(value, 0));
 
 const hasTimeAxis = (option: Option): boolean =>
   ['xAxis', 'yAxis', 'singleAxis', 'angleAxis', 'radiusAxis'].some(key => {
@@ -287,7 +350,10 @@ const tooltipShowsTypedValues = (option: Option): boolean =>
  * `option` with Superset's default number format on every series label,
  * tooltip and value-axis label that has no formatter of its own.
  */
-export function withNumberFormats(option: Option): Option {
+export function withNumberFormats(
+  option: Option,
+  fields: (FieldMetadata | undefined)[] = [],
+): Option {
   // On a time axis ECharts fills a tooltip template's date tokens before
   // its `{c}`; a function standing in for the template can't.
   const tooltipTemplates = !hasTimeAxis(option);
@@ -299,18 +365,35 @@ export function withNumberFormats(option: Option): Option {
     );
   }
   if (option.series !== undefined) {
-    next.series = mapOneOrMany(option.series, series =>
-      withSeriesFormat(series, tooltipTemplates),
+    const roots = Array.isArray(option.tooltip)
+      ? option.tooltip
+      : [option.tooltip];
+    const inheritTooltip = !roots.some(
+      tooltip =>
+        isPlainObject(tooltip) &&
+        ((tooltip as Option).formatter !== undefined ||
+          (tooltip as Option).valueFormatter !== undefined),
+    );
+    next.series = mapOneOrMany(option.series, (series, index) =>
+      withSeriesFormat(series, tooltipTemplates, fields[index], inheritTooltip),
     );
   }
   if (option.xAxis !== undefined) {
-    next.xAxis = mapOneOrMany(option.xAxis, axis =>
-      withAxisFormat(axis, 'category'),
+    next.xAxis = mapOneOrMany(option.xAxis, (axis, index) =>
+      withAxisFormat(
+        axis,
+        'category',
+        axisFieldFormat(option, fields, 'xAxis', index),
+      ),
     );
   }
   if (option.yAxis !== undefined) {
-    next.yAxis = mapOneOrMany(option.yAxis, axis =>
-      withAxisFormat(axis, 'value'),
+    next.yAxis = mapOneOrMany(option.yAxis, (axis, index) =>
+      withAxisFormat(
+        axis,
+        'value',
+        axisFieldFormat(option, fields, 'yAxis', index),
+      ),
     );
   }
   return next;
