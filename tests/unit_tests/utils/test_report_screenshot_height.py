@@ -674,7 +674,6 @@ def test_driver_trims_the_finished_capture_only_when_asked(
         ),
         patch(
             "superset.utils.webdriver.trim_report_screenshot_to_content",
-            create=True,
             return_value=b"trimmed",
         ) as trim,
     ):

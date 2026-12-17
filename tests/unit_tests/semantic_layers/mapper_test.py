@@ -4111,8 +4111,11 @@ def test_sort_by_selected_name_shared_with_dimension_orders_by_the_metric(
 
     assert validate_query_object(query_object)
     (query,) = map_query_object(query_object)
+    assert query.order is not None
     assert [type(element) for element, _ in query.order] == [Metric]
-    assert query.order[0][0].name == "status"
+    sort_element, _ = query.order[0]
+    assert isinstance(sort_element, Metric)
+    assert sort_element.name == "status"
 
 
 def test_validate_query_object_series_limit_metric_may_be_off_chart(
