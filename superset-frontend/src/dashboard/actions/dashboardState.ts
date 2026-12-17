@@ -62,6 +62,7 @@ import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
 import getSaveRefusalReason from 'src/dashboard/util/getSaveRefusalReason';
 import getCopyRefreshAdjustment from 'src/dashboard/util/getCopyRefreshAdjustment';
 import { parseDashboardMetadata } from 'src/dashboard/util/dashboardMetadata';
+import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CONFIRM_OVERWRITE_DASHBOARD_METADATA } from 'src/logger/LogUtils';
@@ -1503,7 +1504,7 @@ export function setDatasetsStatus(
 // refusal notifications to the store that owns the dashboard.
 const colorWrites = new WeakMap<
   AppDispatch,
-  { id: number; pending: boolean; warned: boolean }
+  { id: number; pending: boolean; warned: boolean; retryOnExit?: boolean }
 >();
 
 // The colors endpoint merges only submitted keys. Scheme and custom labels
@@ -1514,9 +1515,20 @@ const derivedColors = (metadata: JsonObject) => ({
   map_label_colors: metadata.map_label_colors || {},
 });
 
-/** A timer, Retry or unload may run after the editor has started a draft. */
-export const canSyncDashboardColors = (state: DashboardState) =>
-  !state.editMode && !state.hasUnsavedChanges && !state.dashboardIsSaving;
+/** Selection blocks writes during loading. Hydration keeps them blocked through exit. */
+const previewingColors = ({ dashboardState, versionHistory }: RootState) =>
+  Boolean(
+    dashboardState.versionPreview ||
+    (versionHistory &&
+      selectIsDashboardVersionPreviewActive({ versionHistory })),
+  );
+
+/** A timer, Retry or unload can run after a draft or preview has started. */
+export const canSyncDashboardColors = (state: RootState) =>
+  !previewingColors(state) &&
+  !state.dashboardState.editMode &&
+  !state.dashboardState.hasUnsavedChanges &&
+  !state.dashboardState.dashboardIsSaving;
 
 /** Sync the latest derived maps, with one request per dashboard in flight. */
 export const persistDashboardLabelsColor =
@@ -1531,6 +1543,11 @@ export const persistDashboardLabelsColor =
       !dashboardState.sharedLabelsColorsMustSync
     )
       return;
+    if (previewingColors(getState())) {
+      const blocked = colorWrites.get(dispatch);
+      if (retry && blocked?.id === id) blocked.retryOnExit = true;
+      return;
+    }
     if (canEdit) {
       let write = colorWrites.get(dispatch);
       if (write?.id !== id) {
@@ -1538,6 +1555,7 @@ export const persistDashboardLabelsColor =
         colorWrites.set(dispatch, write);
       }
       if (write.pending || (write.warned && !retry)) return;
+      write.retryOnExit = false;
       const isCurrent = () =>
         getState().dashboardInfo.id === id &&
         colorWrites.get(dispatch) === write;
@@ -1549,7 +1567,7 @@ export const persistDashboardLabelsColor =
         while (isCurrent()) {
           const state = getState();
           if (
-            !canSyncDashboardColors(state.dashboardState) ||
+            !canSyncDashboardColors(state) ||
             !state.dashboardInfo.dash_edit_perm
           )
             return;
@@ -1560,7 +1578,12 @@ export const persistDashboardLabelsColor =
             body: JSON.stringify(colors),
           });
           const current = getState();
-          if (!isCurrent() || !canSyncDashboardColors(current.dashboardState))
+          if (
+            !isCurrent() ||
+            !canSyncDashboardColors(current) ||
+            (!current.dashboardState.labelsColorMapMustSync &&
+              !current.dashboardState.sharedLabelsColorsMustSync)
+          )
             return;
           if (isEqual(colors, derivedColors(current.dashboardInfo.metadata)))
             break;
@@ -1593,6 +1616,15 @@ export const persistDashboardLabelsColor =
     }
     dispatch(setDashboardLabelsColorMapSynced());
     dispatch(setDashboardSharedLabelsColorsSynced());
+  };
+
+/** Retry clicks dismiss their toast, even when a preview delays the write. */
+export const resumeDeferredColorRetry =
+  () => (dispatch: AppDispatch, getState: GetState) => {
+    const write = colorWrites.get(dispatch);
+    if (write?.retryOnExit && write.id === getState().dashboardInfo.id) {
+      dispatch(persistDashboardLabelsColor(true));
+    }
   };
 
 /**
@@ -1703,7 +1735,9 @@ export const applyDashboardLabelsColorOnLoad =
 export const ensureSyncedLabelsColorMap =
   (metadata: JsonObject, forceFresh = false) =>
   (dispatch: AppDispatch, getState: GetState): void => {
+    if (getState().dashboardState.versionPreview) return;
     const syncLabelsColorMap = (): void => {
+      if (getState().dashboardState.versionPreview) return;
       const {
         dashboardInfo,
         dashboardState: { labelsColorMapMustSync },
@@ -1763,7 +1797,9 @@ export const ensureSyncedLabelsColorMap =
 export const ensureSyncedSharedLabelsColors =
   (metadata: JsonObject, forceFresh = false) =>
   (dispatch: AppDispatch, getState: GetState): void => {
+    if (getState().dashboardState.versionPreview) return;
     const syncSharedLabelsColors = (): void => {
+      if (getState().dashboardState.versionPreview) return;
       const {
         dashboardState: { sharedLabelsColorsMustSync },
       } = getState();

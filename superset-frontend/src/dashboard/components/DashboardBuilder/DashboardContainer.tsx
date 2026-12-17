@@ -62,6 +62,7 @@ import {
   applyDashboardLabelsColorOnLoad,
   updateDashboardLabelsColor,
   canSyncDashboardColors,
+  resumeDeferredColorRetry,
   persistDashboardLabelsColor,
   ensureSyncedSharedLabelsColors,
   ensureSyncedLabelsColorMap,
@@ -199,8 +200,11 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
 
   const [colorInitializedDashboardId, setColorInitializedDashboardId] =
     useState<number | null>(null);
+  const isSnapshot = useSelector((state: RootState) =>
+    Boolean(state.dashboardState.versionPreview),
+  );
   const dashboardLabelsColorInitiated =
-    colorInitializedDashboardId === dashboardInfo?.id;
+    !isSnapshot && colorInitializedDashboardId === dashboardInfo?.id;
   const prevRenderedChartIds = useRef<number[]>([]);
   const prevTabIndexRef = useRef<number>();
   const prevFilterScopesRef = useRef<FilterScopeData[]>([]);
@@ -230,11 +234,15 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     chartIds.length === renderedChartIds.length &&
     prevRenderedChartIds.current.length < renderedChartIds.length;
 
+  const canSyncColors = useSelector(canSyncDashboardColors);
+  useEffect(() => {
+    if (canSyncColors) dispatch(resumeDeferredColorRetry());
+  }, [canSyncColors, dispatch]);
+
   // Surface policy refusals while the editor can still act. A refusal
   // leaves the pending flag set, so it cannot schedule its own retry.
   const pendingPolicyColors = useSelector((state: RootState) =>
     Boolean(
-      canSyncDashboardColors(state.dashboardState) &&
       state.dashboardInfo.dash_edit_perm &&
       state.dashboardInfo.metadata?.auto_refresh_policy != null &&
       (state.dashboardState.labelsColorMapMustSync ||
@@ -243,6 +251,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
   );
   useEffect(() => {
     if (
+      !canSyncColors ||
       !pendingPolicyColors ||
       !isFeatureEnabled(FeatureFlag.AutoRefreshPolicy)
     )
@@ -251,7 +260,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
       dispatch(persistDashboardLabelsColor());
     }, 1000);
     return () => clearTimeout(timer);
-  }, [dashboardInfo.id, dispatch, pendingPolicyColors]);
+  }, [canSyncColors, dashboardInfo.id, dispatch, pendingPolicyColors]);
 
   const onBeforeUnload = useCallback(() => {
     dispatch(persistDashboardLabelsColor());
@@ -408,6 +417,11 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     const labelsColorMap = getLabelsColorMap();
     labelsColorMap.source = LabelsColorMapSource.Dashboard;
 
+    if (isSnapshot) {
+      setColorInitializedDashboardId(null);
+      return () =>
+        resetColors(getColorNamespace(dashboardInfo.metadata?.color_namespace));
+    }
     if (dashboardInfo?.id && !dashboardLabelsColorInitiated) {
       dispatch(applyDashboardLabelsColorOnLoad(dashboardInfo.metadata));
       // apply labels color as dictated by stored metadata (if any)
@@ -419,7 +433,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     };
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dashboardInfo?.id, dispatch]);
+  }, [dashboardInfo?.id, dispatch, isSnapshot]);
 
   useEffect(() => {
     window.addEventListener('beforeunload', onBeforeUnload);

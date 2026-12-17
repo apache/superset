@@ -38,6 +38,7 @@ import { UrlParamEntries } from 'src/utils/urlUtils';
 import { AsyncModeOverride } from 'src/utils/asyncMode';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import type { VersionHistoryState } from 'src/features/versionHistory/types';
 import User from 'src/types/User';
 import Subject from 'src/types/Subject';
 import { TagType } from 'src/components/Tag/TagType';
@@ -169,6 +170,8 @@ export type DashboardState = {
   refreshErrorCount?: number;
   autoRefreshFetchStartTime?: number | null;
   autoRefreshPauseOnInactiveTab?: boolean;
+  // Snapshot metadata can outlive the preview selection during exit.
+  versionPreview?: { pendingColors?: JsonObject };
   labelsColorMapMustSync?: boolean;
   sharedLabelsColorsMustSync?: boolean;
   maxUndoHistoryExceeded?: boolean;
@@ -297,6 +300,7 @@ export type DatasourcesState = {
 export type GetState = () => RootState;
 
 export type RootState = {
+  versionHistory?: VersionHistoryState;
   datasources: DatasourcesState;
   sliceEntities: SliceEntitiesState;
   charts: ChartsState;

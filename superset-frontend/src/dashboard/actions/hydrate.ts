@@ -129,6 +129,7 @@ interface HydrateDashboardParams {
    * live Save toolbar over a historical snapshot.
    */
   editMode?: boolean;
+  versionPreview?: 'snapshot' | 'exit';
 }
 
 export const hydrateDashboard =
@@ -140,9 +141,10 @@ export const hydrateDashboard =
     activeTabs,
     chartStates,
     editMode: editModeOverride,
+    versionPreview,
   }: HydrateDashboardParams) =>
   (dispatch: AppDispatch, getState: GetState): AnyAction => {
-    const { user, common, dashboardState } = getState();
+    const { user, common, dashboardState, dashboardInfo } = getState();
     const { metadata, position_data: positionData } = dashboard;
     const regularUrlParams = extractUrlParams('regular');
     const reservedUrlParams = extractUrlParams('reserved');
@@ -406,6 +408,33 @@ export const hydrateDashboard =
         ? []
         : getDefaultActiveTabs(dashboardLayout.present as DashboardLayout));
 
+    // The preview and the cached live copy share an ID. The cached copy
+    // predates any unsent color changes. Carry them across snapshot switches
+    // only for an ordinary exit, never for a restore or a fresh page load.
+    const sameDashboard = dashboardInfo?.id === dashboard.id;
+    const previousPreview = sameDashboard
+      ? dashboardState?.versionPreview
+      : undefined;
+    const pending =
+      sameDashboard &&
+      (dashboardState?.labelsColorMapMustSync ||
+        dashboardState?.sharedLabelsColorsMustSync);
+    const preview =
+      versionPreview === 'snapshot'
+        ? (previousPreview ?? {
+            pendingColors: pending
+              ? {
+                  map_label_colors: dashboardInfo.metadata.map_label_colors,
+                  shared_label_colors:
+                    dashboardInfo.metadata.shared_label_colors,
+                  color_scheme_domain:
+                    dashboardInfo.metadata.color_scheme_domain,
+                }
+              : undefined,
+          })
+        : undefined;
+    const returningColors =
+      versionPreview === 'exit' ? previousPreview?.pendingColors : undefined;
     return dispatch({
       type: HYDRATE_DASHBOARD,
       data: {
@@ -414,7 +443,9 @@ export const hydrateDashboard =
         // read-only data
         dashboardInfo: {
           ...dashboard,
-          metadata,
+          metadata: returningColors
+            ? { ...metadata, ...returningColors }
+            : metadata,
           userId: user.userId ? String(user.userId) : null, // legacy, please use state.user instead
           dash_edit_perm: canEdit,
           ...(isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) ||
@@ -452,6 +483,11 @@ export const hydrateDashboard =
         nativeFilters,
         dashboardState: {
           ...AUTO_REFRESH_STATE_DEFAULTS,
+          versionPreview: preview,
+          ...((!sameDashboard || (previousPreview && !versionPreview)) && {
+            labelsColorMapMustSync: false,
+            sharedLabelsColorsMustSync: false,
+          }),
           preselectNativeFilters: getUrlParam(URL_PARAMS.nativeFilters),
           sliceIds: Array.from(sliceIds),
           directPathToChild,

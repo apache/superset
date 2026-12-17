@@ -268,7 +268,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
       dashboard: HydrateDashboardData,
       charts: HydrateChartData[],
       dataMask: DataMaskStateWithId,
-      editMode?: boolean,
+      versionPreview?: 'snapshot' | 'exit',
     ) => {
       if (!isMountedRef.current) {
         return;
@@ -287,7 +287,8 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           dataMask,
           activeTabs: null,
           chartStates: null,
-          editMode,
+          editMode: false,
+          versionPreview,
         }),
       );
     };
@@ -321,7 +322,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           // edit mode: a stale `?edit=true` in the URL (it outlives the
           // navigation that set it) must not flip the page into edit mode
           // as a side effect of the reload.
-          hydrateWith(data.dashboard, data.charts, {}, false);
+          hydrateWith(data.dashboard, data.charts, {});
         })
         .catch(() => {
           if (fetchId === fetchIdRef.current) {
@@ -429,7 +430,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           // Never edit mode: `?edit=true` outlives the navigation that set
           // it, so deriving it from the URL would leave a live Save toolbar
           // over a historical snapshot.
-          false,
+          'snapshot',
         );
       };
       apply()
@@ -471,7 +472,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           liveData.dashboard,
           liveData.charts,
           liveDataMaskRef.current ?? {},
-          false,
+          'exit',
         );
       }
       liveDataMaskRef.current = null;

@@ -45,6 +45,11 @@ import {
   saveDashboardFinished,
 } from 'src/dashboard/actions/dashboardState';
 import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
+import {
+  openVersionHistoryPanel,
+  setVersionPreview,
+  clearVersionPreview,
+} from 'src/features/versionHistory/reducer';
 import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
 import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
 import { CHART_TYPE } from '../../util/componentTypes';
@@ -1682,6 +1687,106 @@ test('Apply cancels pending color sync through a refused save and discard', asyn
     });
     reloaded.unmount();
   } finally {
+    put.mockRestore();
+    persist.mockImplementation(() => async () => undefined);
+    jest.useRealTimers();
+    window.featureFlags = flags;
+  }
+});
+
+test('the color timer and unload wait for live hydration through preview loading, display and exit', async () => {
+  const flags = window.featureFlags;
+  window.featureFlags = {
+    ...flags,
+    AUTO_REFRESH_POLICY: true,
+    VERSION_HISTORY: true,
+  };
+  jest.useFakeTimers();
+  const persist = jest.mocked(persistDashboardLabelsColor);
+  persist.mockImplementation(
+    jest.requireActual('src/dashboard/actions/dashboardState')
+      .persistDashboardLabelsColor,
+  );
+  const put = jest.spyOn(SupersetClient, 'put');
+  const live = {
+    ...mockState.dashboardInfo.metadata,
+    auto_refresh_policy: {},
+    map_label_colors: { Live: '#123456' },
+  };
+  const { store, unmount } = setupWithStore({
+    dashboardInfo: {
+      ...mockState.dashboardInfo,
+      id: 42,
+      dash_edit_perm: true,
+      metadata: live,
+    },
+    dashboardState: {
+      ...mockState.dashboardState,
+      editMode: false,
+      hasUnsavedChanges: false,
+      labelsColorMapMustSync: true,
+    },
+  });
+  const hydrate = (snapshot: boolean) => {
+    const previous = store.getState();
+    store.dispatch({
+      type: HYDRATE_DASHBOARD,
+      data: {
+        ...previous,
+        dashboardState: {
+          editMode: false,
+          hasUnsavedChanges: false,
+          dashboardIsSaving: false,
+          versionPreview: snapshot ? { pendingColors: live } : undefined,
+        },
+        dashboardInfo: {
+          ...previous.dashboardInfo,
+          metadata: snapshot
+            ? { ...live, map_label_colors: { History: '#112244' } }
+            : live,
+        },
+      },
+    });
+  };
+  const checkBlocked = async () => {
+    await act(async () => {
+      jest.advanceTimersByTime(1100);
+      window.dispatchEvent(new Event('beforeunload'));
+    });
+    expect(put).not.toHaveBeenCalled();
+    expect(store.getState().dashboardState.labelsColorMapMustSync).toBe(true);
+  };
+  try {
+    act(() => {
+      store.dispatch(openVersionHistoryPanel('dashboard'));
+      store.dispatch(
+        setVersionPreview({
+          entityUuid: 'dash',
+          versionUuid: 'old',
+          transactionId: 1,
+          headline: 'Older',
+          issuedAt: '2025-12-01',
+        }),
+      );
+    });
+    await checkBlocked();
+    act(() => hydrate(true));
+    await checkBlocked();
+    act(() => {
+      store.dispatch(clearVersionPreview('dash'));
+    });
+    await checkBlocked();
+    act(() => hydrate(false));
+    await act(async () => {
+      jest.advanceTimersByTime(1100);
+    });
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(
+      JSON.parse(String(put.mock.calls[0][0].body)).map_label_colors,
+    ).toEqual(live.map_label_colors);
+    expect(store.getState().dashboardState.labelsColorMapMustSync).toBe(false);
+  } finally {
+    unmount();
     put.mockRestore();
     persist.mockImplementation(() => async () => undefined);
     jest.useRealTimers();

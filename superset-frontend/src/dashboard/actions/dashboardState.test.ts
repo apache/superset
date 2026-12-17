@@ -56,6 +56,8 @@ import {
   SET_DASHBOARD_LABELS_COLORMAP_SYNCED,
   SET_DASHBOARD_SHARED_LABELS_COLORS_SYNCED,
   ensureSyncedLabelsColorMap,
+  ensureSyncedSharedLabelsColors,
+  resumeDeferredColorRetry,
   persistDashboardLabelsColor,
 } from 'src/dashboard/actions/dashboardState';
 import dashboardInfoReducer from 'src/dashboard/reducers/dashboardInfo';
@@ -3118,3 +3120,89 @@ test.each([null, { maximum_refresh_interval: 3600 }])(
     }
   },
 );
+
+test.each([{}, undefined])(
+  'an in-flight color write cannot follow up with a preview policy of %p',
+  async policy => {
+    const { getState, dispatch } = setup(colorsSyncState());
+    const state = getState();
+    const live = {
+      auto_refresh_policy: {},
+      map_label_colors: { Live: '#112233' },
+    };
+    state.dashboardInfo.metadata = live;
+    putStub.mockImplementationOnce(async () => {
+      state.versionHistory = {
+        entityType: 'dashboard',
+        preview: { versionUuid: 'old' },
+      };
+      state.dashboardInfo.metadata = {
+        auto_refresh_policy: policy,
+        map_label_colors: { History: '#112244' },
+      };
+      return {};
+    });
+    await persistDashboardLabelsColor()(dispatch, getState);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(putStub).toHaveBeenCalledTimes(1);
+    state.versionHistory.preview = null;
+    state.dashboardState.versionPreview = {};
+    await persistDashboardLabelsColor()(dispatch, getState);
+    expect(putStub).toHaveBeenCalledTimes(1);
+    state.dashboardState.versionPreview = undefined;
+    state.dashboardInfo.metadata = {
+      ...live,
+      map_label_colors: { New: '#334455' },
+    };
+    await persistDashboardLabelsColor()(dispatch, getState);
+    expect(
+      putStub.mock.calls.map(
+        ([request]) => JSON.parse(request.body).map_label_colors,
+      ),
+    ).toEqual([live.map_label_colors, { New: '#334455' }]);
+  },
+);
+
+test('Retry during preview waits for live metadata even when the preview has no policy', async () => {
+  const { getState, dispatch } = setup(colorsSyncState());
+  putStub.mockRejectedValueOnce(new Error('offline'));
+  const sync = () => persistDashboardLabelsColor()(dispatch, getState);
+  await sync();
+  const retry = dispatch.mock.calls[0][0].payload.action;
+  getState().versionHistory = {
+    entityType: 'dashboard',
+    preview: { versionUuid: 'old' },
+  };
+  dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+  retry.onClick();
+  await sync();
+  expect(putStub).toHaveBeenCalledTimes(1);
+  getState().versionHistory.preview = null;
+  dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+  resumeDeferredColorRetry()(dispatch, getState);
+  expect(putStub).toHaveBeenCalledTimes(2);
+});
+
+test('deferred chart color calculations cannot cross into or out of a snapshot', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  try {
+    getLabelsColorMap().addSlice('History', '#123456', 1);
+    const metadata = { map_label_colors: {}, shared_label_colors: ['Old'] };
+    const { getState, dispatch } = setupLabelsColorSync(metadata);
+    const schedule = () => {
+      ensureSyncedLabelsColorMap(metadata)(dispatch, getState);
+      ensureSyncedSharedLabelsColors(metadata, true)(dispatch, getState);
+    };
+    schedule();
+    getState().dashboardState.versionPreview = {};
+    jest.advanceTimersByTime(600);
+    schedule();
+    getState().dashboardState.versionPreview = undefined;
+    jest.advanceTimersByTime(600);
+    expect(dispatch).not.toHaveBeenCalled();
+  } finally {
+    getLabelsColorMap().reset();
+    jest.useRealTimers();
+  }
+});

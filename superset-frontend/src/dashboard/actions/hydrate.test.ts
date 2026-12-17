@@ -80,6 +80,8 @@ const hydrate = (
   overrides: {
     activeTabs?: string[] | null;
     dashboardState?: Record<string, unknown>;
+    dashboardInfo?: Record<string, unknown>;
+    versionPreview?: 'snapshot' | 'exit';
     user?: Record<string, unknown>;
     metadata?: Record<string, unknown>;
     charts?: unknown[];
@@ -92,6 +94,7 @@ const hydrate = (
       user: overrides.user ?? { roles: {}, userId: 1 },
       common: { conf: {} },
       dashboardState: overrides.dashboardState ?? {},
+      dashboardInfo: overrides.dashboardInfo,
     }) as any;
   const action = (
     hydrateDashboard({
@@ -100,6 +103,7 @@ const hydrate = (
       charts: overrides.charts ?? [],
       dataMask: {},
       activeTabs: overrides.activeTabs ?? null,
+      versionPreview: overrides.versionPreview,
       chartStates: null,
     } as any) as any
   )(dispatch, getState);
@@ -871,4 +875,60 @@ test.each([2024, false, {}])('hydrates a non-string tab title: %p', title => {
     'TAB-2': { ...layout['TAB-2'], meta: { text: title } },
   });
   expect(action.data.dashboardLayout.present['TAB-2'].meta.urlName).toBe('tab');
+});
+
+test('same-ID snapshots preserve pending live colors only for preview exit', () => {
+  const live = {
+    map_label_colors: { Live: '#123456' },
+    shared_label_colors: ['Live'],
+    color_scheme_domain: ['#123456'],
+  };
+  const history = { map_label_colors: { History: '#112244' } };
+  const first = hydrate(
+    {},
+    {
+      dashboardInfo: { id: 1, metadata: live },
+      dashboardState: { sharedLabelsColorsMustSync: true },
+      versionPreview: 'snapshot',
+      metadata: history,
+    },
+  ).data;
+  expect(first.dashboardInfo.metadata).toEqual(history);
+  const second = hydrate(
+    {},
+    {
+      dashboardInfo: first.dashboardInfo,
+      dashboardState: first.dashboardState,
+      versionPreview: 'snapshot',
+      metadata: {},
+    },
+  ).data;
+  const cached = {
+    map_label_colors: { Cached: '#222222' },
+    color_scheme: 'cached',
+  };
+  const exit = hydrate(
+    {},
+    {
+      dashboardInfo: second.dashboardInfo,
+      dashboardState: second.dashboardState,
+      versionPreview: 'exit',
+      metadata: cached,
+    },
+  ).data;
+  expect(exit.dashboardInfo.metadata).toEqual({ ...cached, ...live });
+  expect(exit.dashboardState.versionPreview).toBeUndefined();
+  const restored = hydrate(
+    {},
+    {
+      dashboardInfo: second.dashboardInfo,
+      dashboardState: second.dashboardState,
+      metadata: cached,
+    },
+  ).data;
+  expect(restored.dashboardInfo.metadata).toEqual(cached);
+  expect(restored.dashboardState).toMatchObject({
+    labelsColorMapMustSync: false,
+    sharedLabelsColorsMustSync: false,
+  });
 });

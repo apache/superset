@@ -655,6 +655,9 @@ test('switching previewed versions keeps the original live dataMask for exit', a
   });
   await waitFor(() => expect(mockedHydrateDashboard).toHaveBeenCalledTimes(3));
   expect(hydrateMaskArg(2)).toEqual(liveMask);
+  expect(
+    mockedHydrateDashboard.mock.calls.map(([params]) => params.versionPreview),
+  ).toEqual(['snapshot', 'snapshot', 'exit']);
 });
 
 test('a save landing while a preview is applying refreshes the cached live copy', async () => {
