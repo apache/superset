@@ -213,6 +213,7 @@ from superset.tasks.thumbnails import (
     cache_dashboard_thumbnail,
 )
 from superset.tasks.utils import get_current_user
+from superset.utils import json
 from superset.utils.core import (
     get_user_id,
     parse_boolean_string,
@@ -224,6 +225,7 @@ from superset.utils.download_reason import (
     DownloadReasonRequiredError,
 )
 from superset.utils.file import get_filename
+from superset.utils.hashing import hash_from_str
 from superset.utils.i18n import (
     is_asset_translation_enabled,
     translate_many,
@@ -258,6 +260,7 @@ from superset.views.custom_tags_api_mixin import CustomTagsOptimizationMixin
 from superset.views.error_handling import (
     command_exception_response,
     handle_api_exception,
+    handle_metadata_db_error,
     json_error_response,
 )
 from superset.views.filters import (
@@ -596,7 +599,7 @@ class DashboardRestApi(
         "created_by.first_name",
         "dashboard_title",
         # Exposed so the Recently-Deleted view can sort archived dashboards by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
         "published",
         "changed_on",
@@ -631,7 +634,7 @@ class DashboardRestApi(
         "slug",
         "description",
         # Exposed so the Recently-Deleted view can filter archived dashboards by
-        # a deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # a deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "tags",
         "uuid",
@@ -755,8 +758,10 @@ class DashboardRestApi(
     @safe
     @statsd_metrics
     @remember_view_access
+    @handle_metadata_db_error
     @with_dashboard
     @event_logger.log_this_with_extra_payload
+    @handle_metadata_db_error
     # pylint: disable=arguments-differ,arguments-renamed
     def get(
         self,
@@ -840,10 +845,10 @@ class DashboardRestApi(
         add_extra_log_payload(
             dashboard_id=dash.id, action=f"{self.__class__.__name__}.get"
         )
-        return set_version_etag(
-            self.response(200, result=result),
-            current_entity_etag_uuid(Dashboard, dash.id, dash.uuid),
-        )
+        etag = current_entity_etag_uuid(Dashboard, dash.id, dash.uuid)
+        if etag and "charts" in result:
+            etag = f"{etag}-{hash_from_str(json.dumps(result['charts']))}"
+        return set_version_etag(self.response(200, result=result), etag)
 
     @expose("/<id_or_slug>/datasets", methods=("GET",))
     @protect()
@@ -1019,6 +1024,7 @@ class DashboardRestApi(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_charts",
         log_to_statsd=False,
     )
+    @handle_metadata_db_error
     def get_charts(self, id_or_slug: str) -> Response:
         """Get a dashboard's chart definitions.
         ---
@@ -1824,7 +1830,6 @@ class DashboardRestApi(
     @expose("/<pk>/export_as_example/", methods=("GET",))
     @protect()
     @safe
-    @permission_name("export")
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: (
@@ -1878,7 +1883,8 @@ class DashboardRestApi(
             500:
               $ref: '#/components/responses/500'
         """
-        # Same permission and the same audience as the bundle export.
+        # Gated by its own ``can_export_as_example`` permission. Like the bundle
+        # export, it is refused for sessions with no user id.
         if get_user_id() is None:
             return self.response_403()
 
@@ -3306,6 +3312,11 @@ class DashboardRestApi(
                         "databases/db.yaml") and values are JSON objects mapping
                         JSONPath expressions to secrets.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Dashboard import result
@@ -3316,6 +3327,13 @@ class DashboardRestApi(
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -3340,6 +3358,9 @@ class DashboardRestApi(
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         overwrite_all = parse_boolean_string(request.form.get("overwrite_all", "false"))
 
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -3353,6 +3374,7 @@ class DashboardRestApi(
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             overwrite_all=overwrite_all,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
@@ -3365,7 +3387,7 @@ class DashboardRestApi(
             # Return the same well-formed error body as the global
             # CommandException handler for expected, client-caused failures.
             return command_exception_response(ex)
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/<id_or_slug>/embedded", methods=("GET",))
     @protect()

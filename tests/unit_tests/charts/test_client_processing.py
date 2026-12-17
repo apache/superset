@@ -253,7 +253,7 @@ def test_apply_client_processing_temporal_pivot_totals(
 
 def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() -> None:
     """A metric/column label absent from the query result is a bad request,
-    not an unhandled 500 (SUPERSET-PYTHON-1CG5)."""
+    not an unhandled 500."""
     source = pd.DataFrame(
         {
             "region": ["east", "west"],
@@ -278,6 +278,51 @@ def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() 
 
     with pytest.raises(QueryObjectValidationError):
         apply_client_processing(result, form_data)
+
+
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.JSON, ChartDataResultFormat.CSV]
+)
+def test_pivot_table_v2_adhoc_labels_named_like_a_verbose_field(
+    result_format: ChartDataResultFormat,
+) -> None:
+    """
+    An adhoc metric or column labelled like a dataset field is still found.
+
+    The result columns are renamed through ``verbose_map`` whatever produced
+    them, so an adhoc label that is also a field name with a verbose name
+    arrives under that verbose name. The chart renders it, so the pivoted
+    export must too.
+    """
+    datasource = MagicMock()
+    datasource.columns = []
+    datasource.data = {
+        "verbose_map": {"region": "Sales Region", "%Res": "% Resolved"},
+        "column_formats": {},
+    }
+    frame = pd.DataFrame({"region": ["east", "west"], "%Res": [0.25, 0.75]})
+    if result_format == ChartDataResultFormat.JSON:
+        data: Any = frame.to_dict("records")
+    else:
+        data = frame.rename(columns=datasource.data["verbose_map"]).to_csv(index=False)
+    result = {"queries": [{"result_format": result_format, "data": data}]}
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [
+            {"expressionType": "SQL", "sqlExpression": "region", "label": "region"}
+        ],
+        "groupbyColumns": [],
+        "metrics": [
+            {"expressionType": "SQL", "sqlExpression": "AVG(x)", "label": "%Res"}
+        ],
+        "valueFormat": ".2f",
+    }
+
+    processed = apply_client_processing(result, form_data, datasource)
+
+    query = processed["queries"][0]
+    assert query["rowcount"] == 2
+    assert query["colnames"] == [("% Resolved",)]
 
 
 def test_pivot_df_no_cols_no_rows_single_metric():
@@ -413,6 +458,38 @@ def test_pivot_df_rows_total_keeps_nan_text_in_non_numeric_metric() -> None:
 
     assert pivoted.loc[("boy",), ("MAX(num)",)] == "nan"
     assert pivoted.to_csv().splitlines()[1] == "boy,NULL,nan,"
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        pytest.param(object, id="object"),
+        pytest.param("str", id="default-str"),
+        pytest.param(pd.StringDtype(), id="string"),
+    ],
+)
+def test_pivot_df_sums_text_metric_numerically(dtype: Any) -> None:
+    """
+    A metric column holding only text is summed as numbers, whatever dtype
+    pandas gives it: pandas 3 stores plain strings as ``str`` rather than
+    ``object``, and an object-only guard let ``"1" + "2"`` concatenate.
+    """
+    df = pd.DataFrame(
+        {
+            "gender": pd.Series(["boy", "boy", "girl"], dtype=dtype),
+            "SUM(num)": pd.Series(["1", "2", "NULL"], dtype=dtype),
+        }
+    )
+
+    pivoted = pivot_df(
+        df,
+        rows=["gender"],
+        columns=[],
+        metrics=["SUM(num)"],
+        aggfunc="Sum",
+    )
+
+    assert pivoted.loc[("boy",), ("SUM(num)",)] == 3
 
 
 def test_pivot_df_no_cols_no_rows_two_metrics():
@@ -997,6 +1074,48 @@ def test_pivot_df_single_row_null_mix_values_strings():
 | ('Total (Sum)', '')  | nan                |
     """.strip()
     )
+
+
+def test_pivot_df_aggregates_duplicate_group_with_mixed_string_metric():
+    """A duplicate pivot group mixing a string metric with numbers must not raise.
+
+    A literal "NULL" string alongside real numbers in the same metric column
+    is harmless as long as every pivot cell has at most one source row: the
+    pass-through "no-op" sum above keeps it as-is (see
+    ``test_pivot_df_single_row_null_mix_values_strings``). It stops being a
+    no-op the moment two source rows land in the same (row, column) cell --
+    pandas then genuinely reduces the group, and object-dtype sum/min/max
+    combine values pairwise with +/</>, raising ``TypeError: can only
+    concatenate str ... to str`` the moment it reaches past the leading
+    string to add a number. Coercing the metric column before aggregating
+    keeps this from reaching ``pivot_table`` at all.
+    """
+    df = pd.DataFrame(
+        {
+            "gender": ["girl", "girl", "boy"],
+            "state": ["CA", "CA", "CA"],
+            "SUM(num)": ["NULL", 100, 50],
+            "MAX(num)": [5, 6, 7],
+        }
+    )
+
+    pivoted = pivot_df(
+        df,
+        rows=["gender", "state"],
+        columns=[],
+        metrics=["SUM(num)", "MAX(num)"],
+        aggfunc="Sum",
+        transpose_pivot=False,
+        combine_metrics=False,
+        show_rows_total=False,
+        show_columns_total=False,
+        apply_metrics_on_rows=False,
+    )
+
+    # the "NULL" literal is coerced to missing and skipped, not summed with 0
+    assert pivoted.loc[("girl", "CA"), ("SUM(num)",)] == 100
+    assert pivoted.loc[("girl", "CA"), ("MAX(num)",)] == 11
+    assert pivoted.loc[("boy", "CA"), ("SUM(num)",)] == 50
 
 
 def test_pivot_df_single_row_null_mix_values_numbers():
@@ -4814,6 +4933,29 @@ def test_table_derived_small_number_format_uses_its_own_currency() -> None:
     assert formatted["% My Metric"].tolist() == ["$ 10.0"]
 
 
+def test_table_derived_small_number_format_blank_and_cleared_currency() -> None:
+    """
+    A blank small-number format is unset, and a cleared currency drops ``$``.
+
+    The blank case needs a value the raw fallback and SMART_NUMBER render
+    differently, or an unstripped blank would pass unnoticed. A ``currencyFormat``
+    object, even an empty one, makes ``getSmallNumberFormatter`` build a
+    ``CurrencyFormatter``, which strips ``$``; without one the ``$`` stays.
+    """
+    df = pd.DataFrame({"m": [0.123456], "m__P1D": [0]})
+    column_config = {
+        "Main m": {"d3SmallNumberFormat": "$.2f", "currencyFormat": {}},
+        "# m": {"d3SmallNumberFormat": "$.2f"},
+        "△ m": {"d3SmallNumberFormat": "  "},
+    }
+
+    formatted = table(df, comparison_form_data(column_config=column_config))
+
+    assert formatted["Main m"].tolist() == ["0.12"]
+    assert formatted["# m"].tolist() == ["$0.00"]
+    assert formatted["△ m"].tolist() == ["0.1235"]
+
+
 def test_table_derives_for_a_verbose_renamed_metric() -> None:
     """
     The offset is read off the query's labels, not the verbose ones.
@@ -6692,6 +6834,41 @@ def _assert_xlsx_client_processing(index: bool) -> None:
     assert query["rowcount"] == 2
 
 
+@with_config({"EXCEL_EXPORT": {"index": False}})
+def test_apply_client_processing_xlsx_attaches_table_cell_bars() -> None:
+    """Table XLSX export should carry Excel data bars when show_cell_bars is on."""
+    source_df = pd.DataFrame({"city": ["Paris", "London"], "value": [10, 20]})
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.XLSX,
+                "data": excel.df_to_excel(source_df, index=False),
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "table",
+        "columns": ["city", "value"],
+        "metrics": ["value"],
+        "show_cell_bars": True,
+        "conditional_formatting": [],
+    }
+
+    processed_result = apply_client_processing(result, form_data)
+    from openpyxl import load_workbook
+    from openpyxl.worksheet.worksheet import Worksheet
+
+    sheet: Worksheet = load_workbook(
+        BytesIO(processed_result["queries"][0]["data"])
+    ).active
+    types = [
+        rule.type
+        for cf_list in sheet.conditional_formatting._cf_rules.values()  # noqa: SLF001
+        for rule in cf_list
+    ]
+    assert "dataBar" in types
+
+
 @with_config({"EXCEL_EXPORT": {"index": True}})
 def test_apply_client_processing_xlsx_format_with_index() -> None:
     """XLSX post-processing should preserve an exported index."""
@@ -7596,3 +7773,59 @@ def test_table_reads_an_unusable_comparison_column_as_absent(
     assert formatted["# m"].tolist() == ["0", "0"]
     assert formatted["△ m"].tolist() == ["1", "2"]
     assert formatted["% m"].tolist() == ["100.000%", "100.000%"]
+
+
+def test_pivot_table_v2_maps_overlapping_verbose_names_once() -> None:
+    """A verbose name equal to another column's raw name is not mapped twice."""
+    datasource = MagicMock()
+    datasource.data = {"verbose_map": {"old": "sales", "sales": "Revenue"}}
+    df = pd.DataFrame({"sales": ["a", "b"], "Revenue": [1, 2]})
+    result = pivot_table_v2(
+        df,
+        {
+            "metrics": ["sales"],
+            "groupbyRows": ["old"],
+            "groupbyColumns": [],
+            "aggregateFunction": "Sum",
+        },
+        datasource,
+        apply_number_format=False,
+    )
+    assert result.index.get_level_values(0).tolist() == ["a", "b"]
+    assert result[("Revenue",)].tolist() == [1, 2]
+
+
+def test_pivot_table_v2_keeps_an_adhoc_max_rollup_under_its_verbose_name() -> None:
+    """A MAX metric and a column axis whose labels have verbose names.
+
+    The metric keeps its MAX rollup reducer, and the column dimension is found,
+    once both labels arrive under their verbose names.
+    """
+    datasource = MagicMock()
+    datasource.data = {"verbose_map": {"peak": "Peak Sales", "year": "Year"}}
+    df = pd.DataFrame(
+        {"region": ["east", "east"], "Year": ["2020", "2021"], "Peak Sales": [1, 3]}
+    )
+    result = pivot_table_v2(
+        df,
+        {
+            "metrics": [
+                {
+                    "expressionType": "SIMPLE",
+                    "aggregate": "MAX",
+                    "column": {"column_name": "sales"},
+                    "label": "peak",
+                }
+            ],
+            "groupbyRows": ["region"],
+            "groupbyColumns": [
+                {"expressionType": "SQL", "sqlExpression": "year", "label": "year"}
+            ],
+            "rowTotals": True,
+            "showValuesAs": "percent_row",
+        },
+        datasource,
+        apply_number_format=False,
+    )
+    # Divided by the row's MAX (3); a SUM rollup would divide by 4.
+    assert result.loc[("east",), ("Peak Sales", "2020")] == pytest.approx(1 / 3)

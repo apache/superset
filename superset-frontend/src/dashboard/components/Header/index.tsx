@@ -31,7 +31,9 @@ import {
 } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Global } from '@emotion/react';
-import { shallowEqual, useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import { bindActionCreators } from 'redux';
 import { VisuallyHidden } from 'src/components/Accessibility';
 import { LOG_ACTIONS_TOGGLE_EDIT_DASHBOARD } from 'src/logger/LogUtils';
@@ -101,10 +103,12 @@ import { logEvent } from '../../../logger/actions';
 import { dashboardInfoChanged } from '../../actions/dashboardInfo';
 import { ChartState } from 'src/explore/types';
 import { useChartIds } from '../../util/charts/useChartIds';
+import isDashboardLoading from '../../util/isDashboardLoading';
 import { useDashboardMetadataBar } from './useDashboardMetadataBar';
 import { useHeaderActionsMenu } from './useHeaderActionsDropdownMenu';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
 import { AutoRefreshIndicator } from '../AutoRefreshIndicator';
+import { CacheFreshnessIndicator } from '../CacheFreshnessIndicator';
 import { RefreshButton } from '../RefreshButton';
 import ViewListExtension from 'src/components/ViewListExtension';
 import { ViewLocations } from 'src/core/viewLocations';
@@ -117,6 +121,7 @@ type DashboardPropertiesUpdate = {
   certifiedBy?: string;
   certificationDetails?: string;
   editors?: Subject[];
+  viewers?: Subject[];
   tags?: TagType[];
   theme?: { id: number; theme_name: string; json_data: string } | null;
   css?: string;
@@ -236,7 +241,7 @@ interface HeaderComponentProps {
 }
 
 const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const theme = useTheme();
   const isMobile = useIsMobile();
   const [didNotifyMaxUndoHistoryToast, setDidNotifyMaxUndoHistoryToast] =
@@ -300,11 +305,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     shallowEqual,
   );
   const isLoading = useSelector((state: HeaderRootState) =>
-    Object.values(state.charts).some(chart => {
-      const start = chart.chartUpdateStartTime ?? 0;
-      const end = chart.chartUpdateEndTime ?? 0;
-      return start > end;
-    }),
+    isDashboardLoading(state.charts),
   );
   const ctrlYTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ctrlZTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -461,6 +462,9 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       dashboard_title: dashboardTitle,
       last_modified_time: actualLastModifiedTime,
       editors: dashboardInfo.editors,
+      ...(isFeatureEnabled(FeatureFlag.EnableViewers) && {
+        viewers: dashboardInfo.viewers,
+      }),
       slug,
       description: dashboardInfo.description,
       tags: (dashboardInfo.tags || []).filter(
@@ -512,6 +516,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     dashboardInfo.id,
     dashboardInfo.metadata,
     dashboardInfo.editors,
+    dashboardInfo.viewers,
     dashboardInfo.tags,
     dashboardTitle,
     layout,
@@ -603,6 +608,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         certified_by: updates.certifiedBy,
         certification_details: updates.certificationDetails,
         editors: updates.editors,
+        ...(updates.viewers !== undefined && { viewers: updates.viewers }),
         tags: updates.tags,
         // Conditional spread: omit `theme` key entirely when undefined
         // to prevent the reducer from overwriting the existing theme.
@@ -711,6 +717,15 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         />
       ),
       !editMode && !isEmbedded && !isMobile && metadataBar,
+      !editMode &&
+        !isEmbedded &&
+        !isMobile &&
+        dashboardInfo.metadata?.show_chart_timestamps && (
+          <CacheFreshnessIndicator
+            key="cache-freshness-indicator"
+            userCanEdit={userCanEdit}
+          />
+        ),
       <ViewListExtension
         key="dashboard-header-extension"
         viewId={ViewLocations.dashboard.header}

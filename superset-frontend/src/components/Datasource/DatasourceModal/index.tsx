@@ -126,6 +126,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   const [errors, setErrors] = useState<any[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isEditing, setIsEditing] = useState<boolean>(false);
+  const [hasPendingSync, setHasPendingSync] = useState(false);
   const [modal, contextHolder] = Modal.useModal();
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [isLoadingDatasource, setIsLoadingDatasource] = useState(false);
@@ -317,7 +318,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       let errorText: string | undefined;
       // sip-40 error response
       if (error?.errors?.length) {
-        errorResponse = error.errors[0];
+        [errorResponse] = error.errors;
       } else if (typeof error.error === 'string') {
         // backward compatible with old error messages
         errorText = error.error;
@@ -459,7 +460,8 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
               isSaving ||
               isLoadingDatasource ||
               errors.length > 0 ||
-              currentDatasource.is_managed_externally
+              currentDatasource.is_managed_externally ||
+              hasPendingSync
             }
             tooltip={
               currentDatasource.is_managed_externally
@@ -468,7 +470,11 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
                   )
                 : errors.length > 0
                   ? errors.join('\n')
-                  : ''
+                  : hasPendingSync
+                    ? t(
+                        'Apply or Discard the changes from "Sync columns from source" first.',
+                      )
+                    : ''
             }
           >
             {t('Save')}
@@ -496,6 +502,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
           datasource={currentDatasource}
           onChange={onDatasourceChange}
           setIsEditing={setIsEditing}
+          onPendingSyncChange={setHasPendingSync}
           currencies={currencies}
         />
       )}

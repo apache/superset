@@ -597,7 +597,7 @@ def test_import_database_malformed_credentials_valueerror_during_backfill_is_non
     session: Session,
 ) -> None:
     """
-    Regression for SUPERSET-PYTHON-1D8J: a BigQuery database imported with a
+    Regression test: a BigQuery database imported with a
     malformed/truncated service-account private key raises a bare
     ``ValueError`` (eg "Unable to load PEM file ... MalformedFraming") straight
     out of the ``google-auth``/``cryptography`` stack when
@@ -1182,8 +1182,7 @@ def test_import_database_refuses_impersonation_off_with_embedded_credential(
     """
     A file that turns impersonation off on a connection that keeps an embedded
     credential is refused with a 400, whether the file carries the credential or
-    leaves the stored one attached; otherwise viewers run as the base account
-    (sc-130268).
+    leaves the stored one attached; otherwise viewers run as the base account.
     """
     from superset.commands.database.importers.v1.utils import import_database
     from superset.commands.exceptions import ImportRefusedError
@@ -1220,8 +1219,7 @@ def test_import_database_refuses_changed_embedded_credential_when_flag_off(
 ) -> None:
     """
     With the fallback off nothing validates a credential, so a new or changed
-    one is refused with a 400, as the API refuses it; the stored one stays
-    (sc-130270).
+    one is refused with a 400, as the API refuses it; the stored one stays.
     """
     from superset.commands.database.importers.v1.utils import import_database
     from superset.commands.exceptions import ImportRefusedError
@@ -1328,7 +1326,7 @@ def test_import_database_refuses_embedded_credential_missing_private_key(
 ) -> None:
     """
     An overwrite whose embedded key-pair credential leaves out the private key
-    is refused, naming the key, and the stored key stays (sc-127530).
+    is refused, naming the key, and the stored key stays.
 
     The dialog and the API refuse the same half-filled credential; without this
     the import replaced the stored credential with one no viewer can log in with.
@@ -1579,3 +1577,51 @@ def test_import_database_keeps_readable_embedded_key(
     database = import_database(_snowflake_config(masked), overwrite=True)
 
     assert json.loads(database.encrypted_extra)["embedded_credentials"] == keypair
+
+
+@pytest.mark.parametrize("force_ctas_schema", ["ctas_schema", None])
+def test_database_export_import_round_trip_force_ctas_schema(
+    mocker: MockerFixture, session: Session, force_ctas_schema: str | None
+) -> None:
+    """
+    ``force_ctas_schema`` survives an export/import round trip, and is left out
+    of the export when unset so older versions can still import the bundle.
+    """
+    import yaml
+
+    from superset import security_manager
+    from superset.commands.database.export import ExportDatabasesCommand
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.databases.schemas import ImportV1DatabaseSchema
+    from superset.models.core import Database
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    original = Database(
+        database_name="ctas_db",
+        sqlalchemy_uri="postgresql://user:pass@host1/db",
+        allow_ctas=True,
+        force_ctas_schema=force_ctas_schema,
+    )
+    db.session.add(original)
+    db.session.flush()
+
+    exported = yaml.safe_load(
+        ExportDatabasesCommand._file_content(original)  # pylint: disable=protected-access
+    )
+    if force_ctas_schema is None:
+        assert "force_ctas_schema" not in exported
+    else:
+        assert exported["force_ctas_schema"] == force_ctas_schema
+
+    config = ImportV1DatabaseSchema().load(exported)
+
+    db.session.delete(original)
+    db.session.flush()
+
+    imported = import_database(config)
+    assert imported.force_ctas_schema == force_ctas_schema

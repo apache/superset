@@ -16,16 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import {
-  useState,
-  useEffect,
-  useLayoutEffect,
-  useCallback,
-  useRef,
-} from 'react';
-import isEqual from 'lodash/isEqual';
 import { t } from '@apache-superset/core/translation';
-import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
 import {
   Form,
   Input,
@@ -37,16 +28,7 @@ import {
 import { Alert } from '@apache-superset/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { JsonForms } from '@jsonforms/react';
-import {
-  Actions,
-  UPDATE_CORE,
-  UPDATE_DATA,
-  type JsonSchema,
-  type Middleware,
-  type UISchemaElement,
-} from '@jsonforms/core';
 import { cellRegistryEntries } from '@great-expectations/jsonforms-antd-renderers';
-import type { ErrorObject } from 'ajv';
 import {
   StandardModal,
   ModalFormField,
@@ -54,19 +36,11 @@ import {
   MODAL_MEDIUM_WIDTH,
 } from 'src/components/Modal';
 import { styled } from '@apache-superset/core/theme';
-import {
-  renderers,
-  sanitizeSchema,
-  buildUiSchema,
-  getDynamicDependencies,
-  areDependenciesSatisfied,
-  serializeDependencyValues,
-  SCHEMA_REFRESH_DEBOUNCE_MS,
-  SCHEMA_BACKFILL,
-} from './jsonFormsHelpers';
-
-import { isRecord } from '../semanticViews/creationResult';
+import { renderers } from './jsonFormsHelpers';
 import SemanticLayerSetupHelp from './SemanticLayerSetupHelp';
+import useSemanticLayerConnect, {
+  type SemanticLayerConnectOptions,
+} from './useSemanticLayerConnect';
 
 const ModalContent = styled.div`
   padding: ${({ theme }) => theme.sizeUnit * 4}px;
@@ -90,479 +64,34 @@ const ModalContent = styled.div`
   }
 `;
 
-type Step = 'type' | 'config';
-type ValidationMode = 'ValidateAndHide' | 'ValidateAndShow';
-
-const configurationErrorMessage = () =>
-  t(
-    'Could not refresh metadata. Check the connection details and your permissions.',
-  );
-
-interface SemanticLayerType {
-  id: string;
-  name: string;
-  description?: string | null;
-}
-
-interface SemanticLayerModalProps {
-  show: boolean;
-  onHide: () => void;
-  onCreated?: () => void;
-  onUpdated?: () => void;
-  addDangerToast: (msg: string) => void;
-  addSuccessToast: (msg: string) => void;
-  semanticLayerUuid?: string;
-}
-
-export default function SemanticLayerModal({
-  show,
-  onHide,
-  onCreated,
-  onUpdated,
-  addDangerToast,
-  addSuccessToast,
-  semanticLayerUuid,
-}: SemanticLayerModalProps) {
-  const isEditMode = !!semanticLayerUuid;
-  const [step, setStep] = useState<Step>('type');
-  const [name, setName] = useState('');
-  const [selectedType, setSelectedType] = useState<string | null>(null);
-  const [types, setTypes] = useState<SemanticLayerType[]>([]);
-  const [typeStatus, setTypeStatus] = useState<'loading' | 'success' | 'error'>(
-    'loading',
-  );
-  const typeRequestRef = useRef(0);
-  const saveRequestRef = useRef(0);
-  const onCreatedRef = useRef(onCreated);
-  const onUpdatedRef = useRef(onUpdated);
-  useLayoutEffect(() => {
-    onCreatedRef.current = onCreated;
-    onUpdatedRef.current = onUpdated;
-  }, [onCreated, onUpdated]);
-  const [loading, setLoading] = useState(false);
-  const [configSchema, setConfigSchema] = useState<JsonSchema | null>(null);
-  const [uiSchema, setUiSchema] = useState<UISchemaElement | undefined>(
-    undefined,
-  );
-  const [formData, setFormData] = useState<Record<string, unknown>>({});
-  const [saving, setSaving] = useState(false);
-  const [clearing, setClearing] = useState(false);
-  const [savedForm, setSavedForm] = useState<{
-    name: string;
-    configuration: Record<string, unknown>;
-  } | null>(null);
-  const clearRequestRef = useRef(0);
-  const savedConfiguration = { ...savedForm?.configuration };
-  for (const [field, property] of Object.entries(
-    configSchema?.properties ?? {},
-  )) {
-    if (typeof property !== 'object' || property === null) continue;
-    const backfilledValue =
-      property.const ?? (property.readOnly ? property.default : undefined);
-    if (backfilledValue !== undefined)
-      savedConfiguration[field] = backfilledValue;
-  }
-  const dirty =
-    !savedForm ||
-    name !== savedForm.name ||
-    !isEqual(formData, savedConfiguration);
-  const [hasErrors, setHasErrors] = useState(true);
-  const [refreshingSchema, setRefreshingSchema] = useState(false);
-  const [validationMode, setValidationMode] =
-    useState<ValidationMode>('ValidateAndHide');
-  const errorsRef = useRef<ErrorObject[]>([]);
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastDepSnapshotRef = useRef<string>('');
-  const dynamicDepsRef = useRef<Record<string, string[]>>({});
-  const [formSnapshots] = useState(() => new WeakSet<object>());
-  const formSessionRef = useRef(0);
-  // Back and close must unmount JsonForms so queued notifications retain
-  // the old session's callback and are rejected after the reset.
-  const formSession = formSessionRef.current;
-  const schemaRequestRef = useRef(0);
-  // Tracks the most recent value we auto-populated into the Name field so we
-  // can overwrite it when the user switches type — but leave alone anything
-  // the user has hand-edited.
-  const autoFilledNameRef = useRef<string>('');
-
-  const fetchTypes = useCallback(async () => {
-    typeRequestRef.current += 1;
-    const request = typeRequestRef.current;
-    setTypeStatus('loading');
-    try {
-      const { json } = await SupersetClient.get({
-        endpoint: '/api/v1/semantic_layer/types',
-      });
-      if (request !== typeRequestRef.current) return;
-      const result: unknown = json.result;
-      if (
-        !Array.isArray(result) ||
-        !result.every(
-          (type): type is SemanticLayerType =>
-            isRecord(type) &&
-            typeof type.id === 'string' &&
-            typeof type.name === 'string',
-        )
-      )
-        throw new Error('Invalid semantic layer types');
-      setTypes(result);
-      setTypeStatus('success');
-    } catch {
-      if (request !== typeRequestRef.current) return;
-      setTypeStatus('error');
-      addDangerToast(
-        t('An error occurred while fetching semantic layer types'),
-      );
-    }
-  }, [addDangerToast]);
-
-  const applySchema = useCallback((rawSchema: JsonSchema) => {
-    const schema = sanitizeSchema(rawSchema);
-    setConfigSchema(schema);
-    setUiSchema(buildUiSchema(schema));
-    dynamicDepsRef.current = getDynamicDependencies(rawSchema);
-  }, []);
-
-  const fetchConfigSchema = useCallback(
-    async (type: string, configuration?: Record<string, unknown>) => {
-      schemaRequestRef.current += 1;
-      const request = schemaRequestRef.current;
-      const isInitialFetch = !configuration;
-      if (isInitialFetch) setLoading(true);
-      else setRefreshingSchema(true);
-      try {
-        const { json } = await SupersetClient.post({
-          endpoint: '/api/v1/semantic_layer/schema/configuration',
-          jsonPayload: { type, configuration },
-        });
-        if (request !== schemaRequestRef.current) return;
-        applySchema(json.result);
-        if (json.warning) {
-          addDangerToast(configurationErrorMessage());
-        }
-        if (isInitialFetch) setStep('config');
-      } catch {
-        if (request !== schemaRequestRef.current) return;
-        addDangerToast(
-          isInitialFetch
-            ? t('An error occurred while fetching the configuration schema')
-            : configurationErrorMessage(),
-        );
-      } finally {
-        if (request === schemaRequestRef.current) {
-          if (isInitialFetch) setLoading(false);
-          else setRefreshingSchema(false);
-        }
-      }
-    },
-    [addDangerToast, applySchema],
-  );
-
-  const fetchExistingLayer = useCallback(
-    async (uuid: string) => {
-      schemaRequestRef.current += 1;
-      const request = schemaRequestRef.current;
-      setLoading(true);
-      try {
-        const { json } = await SupersetClient.get({
-          endpoint: `/api/v1/semantic_layer/${uuid}`,
-        });
-        if (request !== schemaRequestRef.current) return;
-        const layer = json.result;
-        setName(layer.name ?? '');
-        setSelectedType(layer.type);
-        setFormData(layer.configuration ?? {});
-        setSavedForm({
-          name: layer.name ?? '',
-          configuration: layer.configuration ?? {},
-        });
-        setHasErrors(false);
-        // Providers decide whether the saved configuration can enrich the schema.
-        const { json: schemaJson } = await SupersetClient.post({
-          endpoint: '/api/v1/semantic_layer/schema/configuration',
-          jsonPayload: { type: layer.type, configuration: layer.configuration },
-        });
-        if (request !== schemaRequestRef.current) return;
-        applySchema(schemaJson.result);
-        if (schemaJson.warning) addDangerToast(configurationErrorMessage());
-        setStep('config');
-      } catch {
-        if (request !== schemaRequestRef.current) return;
-        addDangerToast(
-          t('An error occurred while fetching the semantic layer'),
-        );
-      } finally {
-        if (request === schemaRequestRef.current) setLoading(false);
-      }
-    },
-    [addDangerToast, applySchema],
-  );
-
-  useEffect(() => {
-    if (show) {
-      if (isEditMode && semanticLayerUuid) {
-        fetchTypes();
-        fetchExistingLayer(semanticLayerUuid);
-      } else {
-        fetchTypes();
-      }
-    } else {
-      formSessionRef.current += 1;
-      typeRequestRef.current += 1;
-      schemaRequestRef.current += 1;
-      setStep('type');
-      setName('');
-      setSelectedType(null);
-      setTypes([]);
-      setTypeStatus('loading');
-      setLoading(false);
-      setSaving(false);
-      setConfigSchema(null);
-      setUiSchema(undefined);
-      setFormData({});
-      setSavedForm(null);
-      setClearing(false);
-      setHasErrors(true);
-      setRefreshingSchema(false);
-      setValidationMode('ValidateAndHide');
-      errorsRef.current = [];
-      lastDepSnapshotRef.current = '';
-      dynamicDepsRef.current = {};
-      autoFilledNameRef.current = '';
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-    }
-  }, [show, fetchTypes, isEditMode, semanticLayerUuid, fetchExistingLayer]);
-
-  useEffect(
-    () => () => {
-      typeRequestRef.current += 1;
-      saveRequestRef.current += 1;
-      clearRequestRef.current += 1;
-      schemaRequestRef.current += 1;
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-    },
-    [show, semanticLayerUuid],
-  );
-
-  const handleReloadMetadata = async () => {
-    if (!semanticLayerUuid || dirty || saving || clearing || refreshingSchema)
-      return;
-    clearRequestRef.current += 1;
-    const request = clearRequestRef.current;
-    setClearing(true);
-    try {
-      await SupersetClient.post({
-        endpoint: `/api/v1/semantic_layer/${semanticLayerUuid}/clear_cache`,
-        jsonPayload: {},
-      });
-      if (request !== clearRequestRef.current) return;
-      addSuccessToast(t('Cache cleared; reload to fetch metadata'));
-      onHide();
-    } catch (error) {
-      const clientError = await getClientErrorObject(error);
-      if (request === clearRequestRef.current) {
-        addDangerToast(
-          clientError.error || t('Unable to clear metadata cache'),
-        );
-      }
-    } finally {
-      if (request === clearRequestRef.current) setClearing(false);
-    }
-  };
-
-  const handleStepAdvance = () => {
-    if (selectedType) {
-      // Pre-fill the Name with the type's display name so a user who just
-      // wants the defaults doesn't have to invent one. Skip the overwrite
-      // once the user has typed something the auto-fill didn't put there.
-      const type = types.find(t => t.id === selectedType);
-      if (type && (name === '' || name === autoFilledNameRef.current)) {
-        setName(type.name);
-        autoFilledNameRef.current = type.name;
-      }
-      fetchConfigSchema(selectedType);
-    }
-  };
-
-  const handleBack = () => {
-    formSessionRef.current += 1;
-    schemaRequestRef.current += 1;
-    setRefreshingSchema(false);
-    setStep('type');
-    setConfigSchema(null);
-    setUiSchema(undefined);
-    setFormData({});
-    setValidationMode('ValidateAndHide');
-    errorsRef.current = [];
-    lastDepSnapshotRef.current = '';
-    dynamicDepsRef.current = {};
-    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-  };
-
-  const handleCreate = async () => {
-    saveRequestRef.current += 1;
-    const request = saveRequestRef.current;
-    setSaving(true);
-    try {
-      if (isEditMode && semanticLayerUuid) {
-        await SupersetClient.put({
-          endpoint: `/api/v1/semantic_layer/${semanticLayerUuid}`,
-          jsonPayload: { name, configuration: formData },
-        });
-        if (request !== saveRequestRef.current) {
-          // Cancel refreshed the parent before the update committed.
-          onUpdatedRef.current?.();
-          return;
-        }
-        addSuccessToast(t('Semantic layer updated'));
-      } else {
-        await SupersetClient.post({
-          endpoint: '/api/v1/semantic_layer/',
-          jsonPayload: { name, type: selectedType, configuration: formData },
-        });
-        // The server created the layer even if this dialog was closed. Only
-        // the parent may refresh the picker; stale dialog UI remains ignored.
-        onCreatedRef.current?.();
-        if (request !== saveRequestRef.current) return;
-        addSuccessToast(t('Semantic layer created'));
-      }
-      onHide();
-    } catch (error) {
-      if (request !== saveRequestRef.current) return;
-      const clientError = await getClientErrorObject(error);
-      if (request !== saveRequestRef.current) return;
-      addDangerToast(
-        clientError.error ||
-          (isEditMode
-            ? t('An error occurred while updating the semantic layer')
-            : t('An error occurred while creating the semantic layer')),
-      );
-    } finally {
-      if (request === saveRequestRef.current) setSaving(false);
-    }
-  };
-
-  // Edit mode skips the type-picker step. Gating on this prevents the brief
-  // flash of the Create modal's first step while the existing layer is being
-  // fetched.
-  const isTypeStep = step === 'type' && !isEditMode;
-
-  const handleSave = () => {
-    if (isTypeStep) {
-      handleStepAdvance();
-    } else {
-      // Trigger validation UI and submit only from explicit save action.
-      setValidationMode('ValidateAndShow');
-      if (errorsRef.current.length === 0) {
-        handleCreate();
-      }
-    }
-  };
-
-  const maybeRefreshSchema = useCallback(
-    (data: Record<string, unknown>) => {
-      if (!selectedType) return;
-
-      const dynamicDeps = dynamicDepsRef.current;
-      if (Object.keys(dynamicDeps).length === 0) return;
-
-      // Check if any dynamic field has all dependencies satisfied
-      const hasSatisfiedDeps = Object.values(dynamicDeps).some(deps =>
-        areDependenciesSatisfied(deps, data, configSchema ?? undefined),
-      );
-      if (!hasSatisfiedDeps) {
-        schemaRequestRef.current += 1;
-        if (debounceTimerRef.current) {
-          clearTimeout(debounceTimerRef.current);
-          debounceTimerRef.current = null;
-        }
-        setRefreshingSchema(false);
-        lastDepSnapshotRef.current = '';
-        return;
-      }
-
-      // Only re-fetch if dependency values actually changed
-      const snapshot = serializeDependencyValues(dynamicDeps, data);
-      if (snapshot === lastDepSnapshotRef.current) return;
-      lastDepSnapshotRef.current = snapshot;
-      // Invalidate in-flight results before the next debounced request starts.
-      schemaRequestRef.current += 1;
-
-      // Indicate pending discovery through the debounce window without
-      // preventing manual entry while suggestions are unavailable.
-      setRefreshingSchema(true);
-
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = setTimeout(() => {
-        fetchConfigSchema(selectedType, data);
-      }, SCHEMA_REFRESH_DEBOUNCE_MS);
-    },
-    [selectedType, fetchConfigSchema, configSchema],
-  );
-
-  const formMiddleware = useCallback<Middleware>(
-    (state, action, reduce) => {
-      // JSON Forms debounces notifications. An already-seen data object is
-      // feedback, not an instruction to replace edits made since it was emitted.
-      const update =
-        action.type === UPDATE_CORE && formSnapshots.has(action.data)
-          ? { ...action, data: state.data }
-          : action;
-      let next = reduce(state, update);
-      // Schema backfills are not user edits and must preserve saved dependents.
-      if (action.type === UPDATE_DATA && action.context !== SCHEMA_BACKFILL) {
-        // Clear dependencies in the same reduction as the edit, before
-        // validation/notification; a delayed host snapshot can be older.
-        const cleared: Record<string, unknown> = {};
-        for (const [field, deps] of Object.entries(dynamicDepsRef.current)) {
-          // Self-deps don't count — a field shouldn't wipe its own value
-          // every time the user picks something in it.
-          const externalDeps = deps.filter(dep => dep !== field);
-          if (externalDeps.length === 0) continue;
-          const depsChanged = externalDeps.some(
-            dep =>
-              JSON.stringify(state.data?.[dep]) !==
-              JSON.stringify(next.data?.[dep]),
-          );
-          if (
-            depsChanged &&
-            next.data?.[field] !== undefined &&
-            next.data[field] !== ''
-          ) {
-            cleared[field] = undefined;
-          }
-        }
-        if (Object.keys(cleared).length > 0) {
-          const data = { ...next.data, ...cleared };
-          next = reduce(
-            next,
-            Actions.update('', () => data),
-          );
-        }
-      }
-      if (isRecord(next.data)) formSnapshots.add(next.data);
-      return next;
-    },
-    [formSnapshots],
-  );
-
-  const handleFormChange = useCallback(
-    ({
-      data,
-      errors,
-    }: {
-      data: Record<string, unknown>;
-      errors?: ErrorObject[];
-    }) => {
-      // A notification queued by a dismissed form must not undo its reset.
-      if (formSession !== formSessionRef.current) return;
-      setFormData(data);
-      errorsRef.current = errors ?? [];
-      setHasErrors(errorsRef.current.length > 0);
-      maybeRefreshSchema(data);
-    },
-    [maybeRefreshSchema, formSession],
-  );
+export default function SemanticLayerModal(props: SemanticLayerConnectOptions) {
+  const { show, onHide } = props;
+  const {
+    isEditMode,
+    isTypeStep,
+    name,
+    setName,
+    selectedType,
+    setSelectedType,
+    types,
+    typeStatus,
+    fetchTypes,
+    loading,
+    saving,
+    clearing,
+    dirty,
+    hasErrors,
+    refreshingSchema,
+    configSchema,
+    uiSchema,
+    formData,
+    validationMode,
+    formMiddleware,
+    handleFormChange,
+    handleReloadMetadata,
+    handleBack,
+    handleSave,
+  } = useSemanticLayerConnect(props);
 
   const selectedProvider = types.find(type => type.id === selectedType);
   const selectedTypeName = selectedProvider?.name ?? '';
