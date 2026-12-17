@@ -58,7 +58,7 @@ from superset.exceptions import (
     SupersetTimeoutException,
 )
 from superset.models.core import Database
-from superset.models.helpers import ExploreMixin
+from superset.models.helpers import ExploreMixin, LiteralResolution
 from superset.sql.parse import SQLStatement
 from superset.superset_typing import QueryObjectDict
 from superset.utils import json
@@ -1129,6 +1129,29 @@ def test_the_probe_rounds_outward_on_a_date_column_too(app: Flask) -> None:
         date(2026, 1, 1),
         date(2026, 2, 2),
     ]
+
+
+def test_a_failed_calendar_check_falls_through_to_the_literal_probe(
+    app: Flask,
+) -> None:
+    """
+    If the calendar-date check itself raises, the literal probe still runs.
+
+    Answering full resolution instead is the one answer that can make a
+    mirror narrower than the predicate: on an engine whose DATE literal
+    is a bare day, the probe reads day resolution on its own.
+    """
+    table = _mapped_date_table()
+    col = table.columns[-1]
+    with app.app_context():
+        with _rendering_dates_like_presto(table):
+            with patch.object(
+                table, "is_calendar_date_column", side_effect=RuntimeError("boom")
+            ):
+                resolution = table._engine_literal_resolution(  # pylint: disable=protected-access
+                    datetime(2026, 1, 1, 10), col
+                )
+    assert resolution is LiteralResolution.DAY
 
 
 def test_a_midnight_bound_on_a_date_column_is_probed_as_the_day(

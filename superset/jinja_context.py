@@ -65,7 +65,11 @@ from superset.utils.core import (
     get_username,
     merge_extra_filters,
 )
-from superset.utils.dates import normalize_time_bound, round_date_bounds_outward
+from superset.utils.dates import (
+    has_time_of_day,
+    normalize_time_bound,
+    round_date_bounds_outward,
+)
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable, TableColumn
@@ -775,10 +779,12 @@ class ExtraCache:
     ) -> bool:
         """Whether the rendered bounds compare as whole calendar days.
 
-        With a table this is the dataset's own check, so a DATE column and
-        a string column stored in a date-only format answer the same way
-        the chart query's time filter reads them. Without one, only the
-        requested target type is known, so it decides on its own.
+        With a table this is the dataset's own check, the same one the
+        chart query's time filter uses. Without one, only the requested
+        target type is known, so it decides on its own. Rounding only
+        matters where the bounds render as date-typed literals -- a DATE
+        column or ``target_type="DATE"``; a date-only string column
+        renders through `strftime` instead, which skips rounding.
         """
         if self.table:
             return self.table.is_calendar_date_column(time_col, target_type=target_type)
@@ -798,9 +804,11 @@ class ExtraCache:
     ) -> tuple[datetime | None, datetime | None]:
         """Normalize explicit offsets while retaining the macro's naive bounds.
 
-        Calendar-date bounds round outward to whole days, matching the
-        chart query's time filter, so the rendered literal stays
-        date-typed and keeps every day the range touches. A custom
+        Calendar-date bounds that carried a time of day round outward to
+        whole days, matching the chart query's time filter, so the
+        rendered literal stays date-typed and keeps every day the range
+        touches; a midnight bound is left as given, exactly as the chart
+        filter leaves one the dataset shift moved off midnight. A custom
         ``strftime`` format is the caller's own rendering of the bounds
         (and already ignores ``target_type``), so bounds rendered through
         one are left exactly as given.
@@ -839,7 +847,12 @@ class ExtraCache:
                 normalize_time_bound(end, is_date=is_date) if end is not None else None
             )
         if is_date and not strftime:
-            return round_date_bounds_outward(start_bound, end_bound)
+            return round_date_bounds_outward(
+                start_bound,
+                end_bound,
+                round_start=has_time_of_day(start),
+                round_end=has_time_of_day(end),
+            )
         return start_bound, end_bound
 
     def get_time_filter(
@@ -865,9 +878,11 @@ class ExtraCache:
             `TimeFilter` object.
         :param strftime: format using the `strftime` method of `datetime`. When defined
             `target_type` will be ignored, and calendar-date bounds are not
-            rounded outward to whole days; the bounds render exactly as given.
-            Without it, `from_expr` is inclusive and `to_expr` is exclusive:
-            compare with ``>=`` and ``<``.
+            rounded outward to whole days; the bounds render exactly as given,
+            so a date-only format compared with ``<`` drops the end day --
+            pass ``target_type="DATE"`` without `strftime` for whole-day
+            bounds. Without `strftime`, `from_expr` is inclusive and
+            `to_expr` is exclusive: compare with ``>=`` and ``<``.
         :param remove_filter: When set to true, mark the filter as processed,
             removing it from the outer query. Useful when a filter should
             only apply to the inner query.

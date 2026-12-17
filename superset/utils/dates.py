@@ -87,13 +87,35 @@ def round_date_bound(value: datetime, *, is_end: bool) -> datetime:
     return midnight
 
 
+def has_time_of_day(value: datetime | None) -> bool:
+    """Whether a bound carries a time of day rather than sitting at midnight."""
+    return value is not None and bool(
+        value.hour or value.minute or value.second or value.microsecond
+    )
+
+
 def round_date_bounds_outward(
-    start: datetime | None, end: datetime | None
+    start: datetime | None,
+    end: datetime | None,
+    *,
+    round_start: bool = True,
+    round_end: bool = True,
 ) -> tuple[datetime | None, datetime | None]:
-    """Round a start/end pair outward to whole days, keeping ``None`` bounds."""
+    """Round a start/end pair outward to whole days, keeping ``None`` bounds.
+
+    A bound whose ``round_*`` flag is false passes through unchanged. The
+    chart and Jinja filters clear the flag for a bound that sat at midnight
+    before the dataset timezone or Hour Offset shifted it: that shift alone
+    must not widen a midnight range by a day, so such a bound renders
+    exactly as it did before whole-day rounding existed. The partition
+    mirror leaves both flags set, since rounding the adjusted bounds keeps
+    it at least as wide as the predicate it stands in for.
+    """
     return (
-        round_date_bound(start, is_end=False) if start is not None else None,
-        round_date_bound(end, is_end=True) if end is not None else None,
+        round_date_bound(start, is_end=False)
+        if start is not None and round_start
+        else start,
+        round_date_bound(end, is_end=True) if end is not None and round_end else end,
     )
 
 

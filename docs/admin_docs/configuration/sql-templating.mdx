@@ -527,7 +527,8 @@ The macro takes the following parameters:
 - `strftime`: format using the `strftime` method of `datetime` for custom time formatting.
   ([see docs for valid format codes](https://docs.python.org/3/library/datetime.html#strftime-and-strptime-format-codes)).
   When defined `target_type` will be ignored, and calendar-date bounds are not rounded outward
-  to whole days; the bounds render exactly as given.
+  to whole days; the bounds render exactly as given, so a date-only format compared with `<`
+  drops the end day. For whole-day bounds, pass `target_type="DATE"` without `strftime` instead.
 - `remove_filter`: When set to true, mark the filter as processed, removing it from the outer query. Useful when a
   filter should only apply to the inner query.
 
@@ -537,8 +538,11 @@ The return type has the following properties:
 - `to_expr`: the end of the time filter (if any), exclusive — compare with `<`
 - `time_range`: The applied time range
 
-For a calendar-date column (`DATE`, or a string column stored in a date-only format), bounds
-with a time of day round outward to whole days, so every day the range touches is included.
+The `>=` / `<` comparison above holds without `strftime`. For a `DATE` column, or with
+`target_type="DATE"`, bounds with a time of day round outward to whole days, so every day the
+range touches is included and `to_expr` is the exclusive next midnight. A string column stored
+in a date-only format is not rounded by the macro: without `strftime` it has no date-typed
+rendering, and with `strftime` the bounds render exactly as given.
 
 Here's a concrete example using the `logs` table from the Superset metastore:
 
