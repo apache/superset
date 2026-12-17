@@ -24,7 +24,7 @@ import {
   useState,
 } from 'react';
 import { t } from '@apache-superset/core/translation';
-import { css, useTheme } from '@apache-superset/core/theme';
+import { css, type SupersetTheme, useTheme } from '@apache-superset/core/theme';
 import {
   Button,
   Checkbox,
@@ -121,6 +121,16 @@ const predicate = css`
     margin: 0;
     overflow-wrap: anywhere;
   }
+`;
+
+/**
+ * One height for every line of the example, so items on different lines --
+ * and the label column beside them -- share their centres.
+ */
+const exampleLine = (theme: SupersetTheme) => css`
+  display: flex;
+  align-items: center;
+  min-height: ${theme.controlHeightSM}px;
 `;
 
 /** A link inside a line of text: no button padding or height of its own. */
@@ -724,10 +734,13 @@ const PartitionFilterFields = forwardRef<
               display: contents;
             `}
           >
+            {/* Two columns: the label and timezone, then the filter and
+              what it becomes. "→ output" follows the input on its line
+              when both fit; otherwise it moves under it with the arrow
+              hanging to the left, so the two predicates share a left edge. */}
             {example && (
               <Flex
-                wrap
-                align="center"
+                align="flex-start"
                 gap={theme.sizeUnit * 2}
                 data-test="partition-filter-example"
                 aria-busy={loading}
@@ -747,73 +760,115 @@ const PartitionFilterFields = forwardRef<
                   }
                 `}
               >
-                <Typography.Text
-                  css={css`
-                    color: ${theme.colorTextSecondary};
-                  `}
-                >
-                  {t('Example')}
-                </Typography.Text>
-                {isTemporalSource && (
-                  <Tooltip
-                    title={
-                      datasetTimezone
-                        ? t(
-                            'Values are read in the dataset timezone (%(tz)s) and converted to UTC first.',
-                            { tz: datasetTimezone },
-                          )
-                        : t(
-                            'Values are read as UTC. If the data is stored in another timezone, set the dataset timezone.',
-                          )
-                    }
-                  >
-                    <Label
-                      icon={<Icons.ClockCircleOutlined iconSize="s" />}
-                      tabIndex={0}
-                      css={focusRing(theme)}
-                    >
-                      {datasetTimezone ?? t('UTC')}
-                    </Label>
-                  </Tooltip>
-                )}
-                <Typography.Text code css={predicate}>
-                  {example.sample_input}
-                </Typography.Text>
-                {/* The arrow wraps with what it points at, so a wrap never
-                  leaves it at the end of a line. */}
                 <Flex
-                  align="center"
                   gap={theme.sizeUnit * 2}
                   css={css`
-                    min-width: 0;
+                    ${exampleLine(theme)};
+                    flex: none;
                   `}
                 >
-                  <Icons.ArrowRightOutlined
-                    aria-hidden
-                    iconColor={theme.colorTextTertiary}
-                  />
-                  <Typography.Text code css={predicate}>
-                    {example.emitted_predicate}
+                  <Typography.Text
+                    css={css`
+                      color: ${theme.colorTextSecondary};
+                    `}
+                  >
+                    {t('Example')}
                   </Typography.Text>
+                  {isTemporalSource && (
+                    <Tooltip
+                      title={
+                        datasetTimezone
+                          ? t(
+                              'Values are read in the dataset timezone (%(tz)s) and converted to UTC first.',
+                              { tz: datasetTimezone },
+                            )
+                          : t(
+                              'Values are read as UTC. If the data is stored in another timezone, set the dataset timezone.',
+                            )
+                      }
+                    >
+                      <Label
+                        icon={<Icons.ClockCircleOutlined iconSize="s" />}
+                        tabIndex={0}
+                        css={focusRing(theme)}
+                      >
+                        {datasetTimezone ?? t('UTC')}
+                      </Label>
+                    </Tooltip>
+                  )}
                 </Flex>
-                {/* No success token reads at 4.5:1 on this background, so
+                <div
+                  css={css`
+                    flex: 1;
+                    min-width: 0;
+                    display: flex;
+                    flex-wrap: wrap;
+                    align-items: center;
+                    row-gap: ${theme.sizeUnit * 2}px;
+                    /* The arrow and a gap either side of it: the arrow's
+                       group pulls back by the arrow and one gap, so on one
+                       line the input, arrow and output are a gap apart, and
+                       on its own line the arrow hangs left of the input's
+                       edge. */
+                    column-gap: ${theme.sizeUnit * 4 + theme.fontSize}px;
+                  `}
+                >
+                  <Typography.Text
+                    code
+                    css={css`
+                      ${predicate};
+                      ${exampleLine(theme)};
+                    `}
+                  >
+                    {example.sample_input}
+                  </Typography.Text>
+                  <Flex
+                    wrap
+                    align="center"
+                    gap={theme.sizeUnit * 2}
+                    css={css`
+                      flex: 1 1 auto;
+                      min-width: 0;
+                      margin-left: -${theme.sizeUnit * 2 + theme.fontSize}px;
+                    `}
+                  >
+                    {/* The arrow wraps with what it points at, so a wrap
+                      never leaves it at the end of a line. */}
+                    <Flex
+                      gap={theme.sizeUnit * 2}
+                      css={css`
+                        ${exampleLine(theme)};
+                        min-width: 0;
+                      `}
+                    >
+                      <Icons.ArrowRightOutlined
+                        aria-hidden
+                        iconColor={theme.colorTextTertiary}
+                      />
+                      <Typography.Text code css={predicate}>
+                        {example.emitted_predicate}
+                      </Typography.Text>
+                    </Flex>
+                    {/* No success token reads at 4.5:1 on this background, so
                   the text takes the secondary text colour and the check
                   carries the green, at a shade graphics can use (3:1). */}
-                <Typography.Text
-                  css={css`
-                    margin-left: auto;
-                    color: ${theme.colorTextSecondary};
-                  `}
-                >
-                  <Icons.CheckOutlined
-                    iconSize="s"
-                    iconColor={theme.colorSuccessTextActive}
-                    aria-hidden
-                  />{' '}
-                  {t('Works on %(engine)s', {
-                    engine: datasource.engine_name || t('this database'),
-                  })}
-                </Typography.Text>
+                    <Typography.Text
+                      css={css`
+                        margin-left: auto;
+                        color: ${theme.colorTextSecondary};
+                      `}
+                    >
+                      <Icons.CheckOutlined
+                        iconSize="s"
+                        iconColor={theme.colorSuccessTextActive}
+                        aria-hidden
+                      />{' '}
+                      {t('Works on %(engine)s', {
+                        engine: datasource.engine_name || t('this database'),
+                      })}
+                    </Typography.Text>
+                  </Flex>
+                </div>
               </Flex>
             )}
           </output>
