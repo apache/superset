@@ -7902,6 +7902,7 @@ def test_remove_quotes() -> None:
     assert remove_quotes("'foo'") == "foo"
     assert remove_quotes("`foo`") == "foo"
     assert remove_quotes("'foo`") == "'foo`"
+    assert remove_quotes("") == ""
 
 
 @pytest.mark.parametrize(
@@ -10706,7 +10707,9 @@ def test_partition_macro_table(name: str, expected: Table) -> None:
     assert partition_macro_table(name) == expected
 
 
-@pytest.mark.parametrize("name", ["", "a.b.c.d", "s.", ".t", "s..t"])
+@pytest.mark.parametrize(
+    "name", ["", "a.b.c.d", "s.", ".t", "s..t", '""', 'x.""', '"".t']
+)
 def test_partition_macro_table_rejects_a_malformed_name(name: str) -> None:
     """
     A malformed partition macro table name is a parse error, not a raw

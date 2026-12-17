@@ -4867,8 +4867,8 @@ def remove_quotes(val: T) -> T:
     """
     Helper that removes surrounding quotes from strings.
     """
-    if val is None:
-        return None
+    if not val:
+        return val
 
     if val[0] in {'"', "'", "`"} and val[0] == val[-1]:
         val = val[1:-1]
@@ -4889,7 +4889,7 @@ def partition_macro_table(name: str) -> Table:
     :raises SupersetParseError: If the name has more than three parts or an
         empty part
     """
-    parts = [part.strip() for part in str(name).split(".")]
+    parts = [remove_quotes(part.strip()) for part in str(name).split(".")]
     if len(parts) > 3 or not all(parts):
         raise SupersetParseError(
             str(name),
@@ -4898,7 +4898,7 @@ def partition_macro_table(name: str) -> Table:
                 "`[[catalog.]schema.]table`"
             ),
         )
-    return Table(*[remove_quotes(part) for part in parts[::-1]])
+    return Table(*parts[::-1])
 
 
 # Jinja macros that execute statements against the analytical database when

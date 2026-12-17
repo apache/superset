@@ -432,27 +432,6 @@ def test_render_and_authorize_sql_templating_off(app_context: None) -> None:
     assert security_manager.raise_for_access.call_args.kwargs["rendered_sql"] == sql
 
 
-def test_render_and_authorize_sql_rejects_a_parameter_named_sql() -> None:
-    """
-    A template parameter named ``sql`` is refused as a template error instead
-    of colliding with the template text argument.
-    """
-    from superset.exceptions import SupersetTemplateException
-
-    database = mock.MagicMock()
-    with (
-        mock.patch("superset.security_manager") as security_manager,
-        mock.patch("superset.jinja_context.get_template_processor") as get_processor,
-        pytest.raises(SupersetTemplateException, match="reserved name"),
-    ):
-        render_and_authorize_sql(
-            database, "SELECT '{{ sql }}'", {"sql": "x"}, catalog=None, schema="main"
-        )
-
-    get_processor.return_value.process_template.assert_not_called()
-    security_manager.raise_for_access.assert_not_called()
-
-
 @pytest.mark.parametrize("name", ["a.b.c.d", ""])
 def test_render_and_authorize_sql_rejects_a_malformed_partition_table(
     name: str, app_context: None

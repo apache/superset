@@ -1030,7 +1030,7 @@ def to_datetime(
     :returns: the parsed datetime object.
     :raises ValueError: If the value is not a string or does not match the format
     """
-    if not value:
+    if value is None or value == "":
         return None
 
     if not isinstance(value, str):
@@ -1310,7 +1310,7 @@ class BaseTemplateProcessor:
         """
         return self._context.copy()
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         """
         Build the validated context used to render a template.
 
@@ -1322,7 +1322,7 @@ class BaseTemplateProcessor:
         kwargs.update(self._context)
         return validate_template_context(self.engine, kwargs)
 
-    def process_template(self, sql: str, **kwargs: Any) -> str:
+    def process_template(self, sql: str, /, **kwargs: Any) -> str:
         """Processes a sql template
 
         >>> sql = "SELECT '{{ datetime(2017, 1, 1).isoformat() }}'"
@@ -1438,7 +1438,10 @@ class BaseTemplateProcessor:
                     "error_type": "CLIENT_TEMPLATE_ERROR",
                     "exception_type": exception_type,
                 },
-                exc_info=False,
+                # ``LookupError`` can also come from a macro's or a driver's
+                # own lookups (a server bug, not the template's), so keep the
+                # traceback to tell the two apart.
+                exc_info=isinstance(ex, LookupError),
             )
 
             raise SupersetTemplateException(message) from ex
@@ -1596,7 +1599,7 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
 
 
 class NoOpTemplateProcessor(BaseTemplateProcessor):
-    def process_template(self, sql: str, **kwargs: Any) -> str:
+    def process_template(self, sql: str, /, **kwargs: Any) -> str:
         """
         Makes processing a template a noop
         """
@@ -1635,7 +1638,9 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         macro argument, and that same table is both checked and read. Parts
         the name leaves out resolve to the processor's catalog and schema.
 
-        :raises ValueError: If the name is not ``schema.table`` or ``table``
+        :raises SupersetParseError: If the name has more than three parts or an
+            empty part, or names a table outside the allowed set
+        :raises ValueError: If the name has a catalog part
         """
         table = partition_macro_table(table_name)
         if table.catalog is not None:
@@ -1721,7 +1726,7 @@ class HiveTemplateProcessor(PrestoTemplateProcessor):
 class SparkTemplateProcessor(HiveTemplateProcessor):
     engine = "spark"
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         context = super().get_template_context(**kwargs)
         # Backwards compatibility if migrating from Hive.
         context["hive"] = context["spark"]
@@ -1731,7 +1736,7 @@ class SparkTemplateProcessor(HiveTemplateProcessor):
 class TrinoTemplateProcessor(PrestoTemplateProcessor):
     engine = "trino"
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         context = super().get_template_context(**kwargs)
         # Backwards compatibility if migrating from Presto.
         context["presto"] = context["trino"]

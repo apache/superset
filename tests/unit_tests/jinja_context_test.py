@@ -1410,6 +1410,7 @@ def test_where_in_postgres_backslash_preserved() -> None:
     [
         ("2025-03-20 15:55:00", None, datetime(2025, 3, 20, 15, 55)),
         (None, None, None),
+        ("", None, None),
         ("2025-03-20", "%Y-%m-%d", datetime(2025, 3, 20)),
         ("'2025-03-20'", "%Y-%m-%d", datetime(2025, 3, 20)),
     ],
@@ -1441,6 +1442,7 @@ def test_to_datetime(
             "unconverted data remains:  15:55:00",
         ),
         (5, None, "to_datetime expects a string, got int"),
+        (0, None, "to_datetime expects a string, got int"),
     ],
 )
 def test_to_datetime_raises(value: Any, format: str | None, match: str) -> None:
@@ -1914,6 +1916,7 @@ def test_metric_macro_recursive_infinite(mocker: MockerFixture) -> None:
         pytest.param(
             "{{ 5|to_datetime }}", ValueError, id="a-filter-given-a-non-string"
         ),
+        pytest.param("{{ 0|to_datetime }}", ValueError, id="a-filter-given-zero"),
         pytest.param('{{ "{a}".format() }}', KeyError, id="a-missing-format-key"),
         pytest.param('{{ {"a": 1}.pop("b") }}', KeyError, id="a-missing-dict-key"),
         pytest.param("{{ [].pop() }}", IndexError, id="an-empty-list"),
@@ -2029,6 +2032,24 @@ def test_process_template_still_re_raises_an_undefined_reference() -> None:
 
     with pytest.raises(UndefinedError):
         processor.process_template("SELECT {{ nope.column }}")
+
+
+@pytest.mark.parametrize("name", ["sql", "self"])
+def test_process_template_accepts_any_parameter_name(name: str) -> None:
+    """
+    A template parameter may share a name with ``process_template``'s own
+    arguments, because the template text is taken positionally.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    params = {name: "x", "other": "y"}
+
+    assert processor.process_template("SELECT '{{ other }}'", **params) == "SELECT 'y'"
+    assert (
+        NoOpTemplateProcessor(database=database).process_template("SELECT 1", **params)
+        == "SELECT 1"
+    )
 
 
 def test_metric_macro_with_dataset_id_invalid_key(mocker: MockerFixture) -> None:
@@ -4311,11 +4332,11 @@ def test_render_for_discovery_custom_processors(mocker: MockerFixture) -> None:
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
 
     class CustomProcessor(JinjaTemplateProcessor):
-        def process_template(self, sql: str, **kwargs: Any) -> str:
+        def process_template(self, sql: str, /, **kwargs: Any) -> str:
             return sql.replace("$X", "(SELECT 1 FROM t)")
 
     class CustomNoOp(NoOpTemplateProcessor):
-        def process_template(self, sql: str, **kwargs: Any) -> str:
+        def process_template(self, sql: str, /, **kwargs: Any) -> str:
             return sql.replace("$X", "(SELECT 1 FROM t)")
 
     for processor_class in (CustomProcessor, CustomNoOp):
