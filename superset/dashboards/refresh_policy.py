@@ -314,7 +314,6 @@ def _bounds_below_admin_minimum(policy: Any) -> list[RefreshPolicyError]:
 def check_refresh_policy(  # noqa: C901
     metadata: dict[str, Any],
     stored_policy: Any = None,
-    stored_frequency: Any = None,
 ) -> list[RefreshPolicyError]:
     """
     Check the final dashboard metadata against its ``auto_refresh_policy``.
@@ -444,9 +443,7 @@ def check_refresh_policy(  # noqa: C901
                 "custom_not_allowed",
                 __("Refresh frequency must be one of the standard intervals."),
             )
-        elif frequency < refresh_limit and (
-            changed_policy or not same_json_type_and_value(frequency, stored_frequency)
-        ):
+        elif frequency < refresh_limit:
             add(field, "below_minimum", limit_message)
         elif minimum is not None and frequency < minimum:
             add(

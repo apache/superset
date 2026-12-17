@@ -124,9 +124,8 @@ def test_administrator_minimum_when_toggling_auto_refresh(
         (300, 60, False, None, False),
         (60000, 30, True, None, True),
         (60000, 60, True, None, False),
-        (300, 60, True, ({}, 60), False),
-        (300, 60, True, ({}, 0), True),
-        (300, 60, True, ({"maximum_refresh_interval": 3600}, 60), True),
+        (300, 60, True, {}, True),
+        (300, 60, True, {"maximum_refresh_interval": 3600}, True),
     ],
 )
 def test_administrator_minimum_for_default_frequency(
@@ -134,7 +133,7 @@ def test_administrator_minimum_for_default_frequency(
     limit: int,
     frequency: int,
     enabled: bool,
-    stored: tuple[dict[str, Any], int] | None,
+    stored: dict[str, Any] | None,
     rejected: bool,
 ) -> None:
     """Check a policy default against the minimum when there are no bounds."""
@@ -144,10 +143,7 @@ def test_administrator_minimum_for_default_frequency(
     mocker.patch.dict(
         current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": limit}
     )
-    stored_policy, stored_frequency = stored or (None, None)
-    errors = check_refresh_policy(
-        {POLICY: {}, "refresh_frequency": frequency}, stored_policy, stored_frequency
-    )
+    errors = check_refresh_policy({POLICY: {}, "refresh_frequency": frequency}, stored)
     assert codes(errors) == (
         [("refresh_frequency", "below_minimum")] if rejected else []
     )
