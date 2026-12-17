@@ -3498,7 +3498,9 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
         access_token_expiration=datetime.now() - timedelta(seconds=1),
         refresh_token="refused-token",  # noqa: S106
     )
-    metadata_db.session.query().filter_by().order_by().limit().first.return_value = token
+    metadata_db.session.query().filter_by().order_by().limit().first.return_value = (
+        token
+    )
     # A coordination lock must not commit the caller's pending deletion.
     mocker.patch("superset.utils.oauth2.DistributedLock")
     isolated_session = mocker.patch("superset.utils.oauth2.Session")
