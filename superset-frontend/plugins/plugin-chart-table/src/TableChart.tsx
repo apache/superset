@@ -362,6 +362,10 @@ function getTimeRangeFromGranularity(
   switch (granularity) {
     case TimeGranularity.SECOND:
       return [startTime, new Date(time + MS_IN_SECOND)];
+    case TimeGranularity.FIVE_SECONDS:
+      return [startTime, new Date(time + MS_IN_SECOND * 5)];
+    case TimeGranularity.THIRTY_SECONDS:
+      return [startTime, new Date(time + MS_IN_SECOND * 30)];
     case TimeGranularity.MINUTE:
       return [startTime, new Date(time + MS_IN_MINUTE)];
     case TimeGranularity.FIVE_MINUTES:
@@ -370,8 +374,11 @@ function getTimeRangeFromGranularity(
       return [startTime, new Date(time + MS_IN_MINUTE * 10)];
     case TimeGranularity.FIFTEEN_MINUTES:
       return [startTime, new Date(time + MS_IN_MINUTE * 15)];
+    case TimeGranularity.HALF_HOUR:
     case TimeGranularity.THIRTY_MINUTES:
       return [startTime, new Date(time + MS_IN_MINUTE * 30)];
+    case TimeGranularity.SIX_HOURS:
+      return [startTime, new Date(time + MS_IN_HOUR * 6)];
     case TimeGranularity.HOUR:
       return [startTime, new Date(time + MS_IN_HOUR)];
     case TimeGranularity.DAY:
@@ -390,6 +397,7 @@ function getTimeRangeFromGranularity(
       ];
     case TimeGranularity.MONTH:
       return [startTime, new Date(Date.UTC(year, month + 1, 1))];
+    case TimeGranularity.QUARTER_YEAR:
     case TimeGranularity.QUARTER:
       return [
         startTime,
@@ -400,6 +408,28 @@ function getTimeRangeFromGranularity(
     default:
       return [startTime, new Date(Date.UTC(year, month, date + 1))];
   }
+}
+
+function SummaryValue({
+  column,
+  value,
+  allowRenderHtml,
+}: {
+  column: DataColumnMeta;
+  value: DataRecordValue;
+  allowRenderHtml: boolean;
+}) {
+  const [isHtml, text] = formatColumnValue(column, value);
+  if (isHtml && allowRenderHtml) {
+    return (
+      <strong
+        // Safe: HTML is sanitized via formatColumnValue
+        // eslint-disable-next-line react/no-danger
+        dangerouslySetInnerHTML={{ __html: text }}
+      />
+    );
+  }
+  return <strong>{text}</strong>;
 }
 
 export default function TableChart<D extends DataRecord = DataRecord>(
@@ -1559,9 +1589,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             </th>
           ) : (
             <td key={`footer-total-${i}`} style={sharedStyle}>
-              <strong>
-                {formatColumnValue(column, displayedTotals[key])[1]}
-              </strong>
+              <SummaryValue
+                column={column}
+                value={displayedTotals[key]}
+                allowRenderHtml={allowRenderHtml}
+              />
             </td>
           )
         ) : undefined,

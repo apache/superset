@@ -148,9 +148,10 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
 
     Rewrites ``meta.chartId`` in every ``CHART`` position node to a value derived
     from ``meta.uuid`` and remaps the legacy, integer-keyed metadata references
-    (filter scopes, default filters, expanded slices, native filter scopes, and
-    cross-filter/chart configuration) accordingly so the bundle stays internally
-    consistent and the import-side id remap resolves against the same IDs.
+    (filter scopes, default filters, expanded slices, native filter and display
+    control scopes, and cross-filter/chart configuration) accordingly so the bundle
+    stays internally consistent and the import-side id remap resolves against the
+    same IDs.
     Mappings are applied defensively — a reference whose source id is unknown is
     dropped rather than raising, and a node with a malformed ``meta.uuid`` is
     skipped — so a partially corrupt position never aborts the export. See
@@ -273,8 +274,9 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
     def remap_scope(container: Any) -> None:
         """Remap ``scope.excluded`` and ``chartsInScope`` of a filter container.
 
-        Shared by native filters and (global) cross-filter configuration, which
-        both denormalize the charts a filter applies to into these two lists.
+        Shared by native filters, display controls and (global) cross-filter
+        configuration, which all denormalize the charts they apply to into these
+        two lists.
         """
         if not isinstance(container, dict):
             return
@@ -284,9 +286,10 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
         if isinstance(container.get("chartsInScope"), list):
             container["chartsInScope"] = remap_ids(container["chartsInScope"])
 
-    if isinstance(metadata.get("native_filter_configuration"), list):
-        for native_filter in metadata["native_filter_configuration"]:
-            remap_scope(native_filter)
+    for key in ("native_filter_configuration", "chart_customization_config"):
+        if isinstance(metadata.get(key), list):
+            for container in metadata[key]:
+                remap_scope(container)
 
     if isinstance(metadata.get("global_chart_configuration"), dict):
         remap_scope(metadata["global_chart_configuration"])
@@ -349,8 +352,8 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
         # Extract all native filter datasets and replace native
         # filter dataset references with uuid
-        for native_filter in metadata.get("native_filter_configuration", []):
-            for target in native_filter.get("targets", []):
+        for native_filter in metadata.get("native_filter_configuration") or []:
+            for target in native_filter.get("targets") or []:
                 dataset_id = _coerce_dataset_id(target.pop("datasetId", None))
                 if dataset_id is not None and (
                     dataset := datasets_by_id.get(dataset_id)
@@ -476,8 +479,8 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
             # Extract all native filter datasets and export referenced datasets
             referenced_dataset_ids: set[int] = set()
-            for native_filter in metadata.get("native_filter_configuration", []):
-                for target in native_filter.get("targets", []):
+            for native_filter in metadata.get("native_filter_configuration") or []:
+                for target in native_filter.get("targets") or []:
                     dataset_id = _coerce_dataset_id(target.pop("datasetId", None))
                     if dataset_id is not None:
                         referenced_dataset_ids.add(dataset_id)
