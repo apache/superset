@@ -869,8 +869,9 @@ re-enabled, also when an API, JSON or import write sends only
 values, and only a bound sent as `null` is cleared.
 Turning auto-refresh off keeps the default refresh frequency; a
 positive default shows an error and blocks saving until “Don't refresh” is picked.
-Invalid saved defaults must be corrected before saving; submitted values are never
-silently reset or clamped. Changes apply to viewers on their next load.
+If only refresh settings have errors, **Apply** stays available and moves focus to
+the first invalid field without applying changes. Other errors can disable **Apply**.
+Superset never silently resets or clamps submitted values. Changes apply to viewers on their next load.
 
 A stored policy in a shape the server refuses turns auto-refresh off. That is a
 policy that isn't an object, has an unknown field, has a switch that isn't a
@@ -905,19 +906,19 @@ restore a dashboard; send `null` for a bound to clear it. An empty policy object
 allows auto-refresh with standard-only intervals and keeps any stored bounds. Switches must be booleans, and
 `auto_refresh_allowed` defaults to `true`. Each bound is optional or `null`.
 A set bound is a positive whole number of seconds. When a policy is enabled or
-changed, active bounds must match configured standard intervals. Unchanged stored
-bounds survive interval-list changes on the dashboard that stores them (not on a
-copy, see below), but positive frequencies must still be standard,
-within the bounds, and leave at least one permitted positive option. There is no
-separate numeric upper limit beyond the configured standard intervals for active
-new bounds. `refresh_frequency` is zero or a positive integer number of seconds.
-Prohibited auto-refresh requires zero.
+changed, active bounds must match configured standard intervals. If the administrator removes a stored
+bound from the list, you can still choose a standard default that fits the saved
+range and the administrator’s minimum. When no positive choice remains,
+viewers can still select **Don't refresh** and refresh manually. Editors see a
+warning and can save unrelated changes by omitting the refresh keys. Sending
+the empty range again fails even if the bounds are identical. Widen the range
+or clear a bound. To stop refresh without changing the saved bounds, send
+only `"refresh_frequency": 0`.
 
-`POST /api/v1/dashboard/`, `PUT /api/v1/dashboard/<id>` and dashboard copy validate
-the effective metadata before saving. V1 imports, legacy CLI imports, dashboard
-MCP writes and version restores also validate policies. REST PUT, Properties
-saves, MCP updates, and version restores validate refresh rules only when the policy or default
-frequency changes, with one exception: every save, including native filter, chart
+Dashboard creates, updates, copies, imports and MCP writes validate the
+resulting settings before saving. Version restore checks the snapshot, including
+any empty range it contains. The following limits apply even to unrelated edits.
+Every save, including native filter, chart
 customization and color saves and the MCP layout, owner, role and certification
 tools, is rejected with `auto_refresh_prohibited` while the resulting policy
 prohibits auto-refresh or is malformed and the default refresh frequency is anything
@@ -928,12 +929,14 @@ allows auto-refresh and the default is positive but below
 …”) until the default is “Don't refresh” or at least the minimum. The same
 applies to a shortest or longest interval below the minimum, rejected with
 `invalid_boundary` and the same message on that interval, until it is at least the
-minimum or “No limit”, whatever the default. Otherwise, setting the default to “Don't
-refresh” under the stored policy always saves, even when other stored policy values
-are invalid. Dashboard properties marks each of these values with the same
+minimum or “No limit”, even when the default is zero. Dashboard properties marks each of these values with the same
 message and keeps it until it is fixed; the stored value is not reset. Other
 unchanged invalid settings appear as
-warnings in Properties and do not block unrelated saves. Warnings without a dedicated control direct
+warnings in Properties and do not block unrelated saves. For example, a rename can
+preserve an old text or fractional default. A new default must be zero or a
+positive whole number of seconds from the allowed list. If another owner
+changed the policy, reload before submitting a change that would loosen it.
+If a policy blocks label color synchronization, correct the settings and retry. Warnings without a dedicated control direct
 editors to Advanced settings and show each validation message on its own line,
 with the policy key for field-specific problems. Existing dashboard
 permissions apply. Successful policy changes create an existing audit-log row
@@ -984,12 +987,11 @@ status.
 Rejected writes do not persist metadata or successful policy-history changes.
 
 With `AUTO_REFRESH_POLICY` disabled, the editor, timers and selectors retain their
-ordinary behavior and policy history is inactive. Writes check only the shape of a
-new or changed `auto_refresh_policy`, with the status and error fields above: an
-object with the switch and bounds described above, or `null`. Its bounds aren't
-checked against the standard intervals or each other, and `refresh_frequency` isn't checked
-against it. A stored policy is retained, and saves, copies and restores that leave
-it unchanged aren't checked; a boolean sent as a number counts as a change.
+ordinary behavior and policy history is inactive. Writes, copies and imports skip
+policy validation. On update, omitting `auto_refresh_policy` preserves it.
+A supplied object replaces it without merging bounds, and an explicit `null`
+is stored as `null`. Omit unchanged settings to avoid rounding large numbers
+in browser clients. Review stored policies before enabling the flag again.
 Turning the flag back on reapplies the stored policy and validates it on the next
 save that changes the refresh settings, or on a copy. With the flag back on, a dashboard whose stored policy
 prohibits auto-refresh or is malformed while its default refresh frequency isn't 0

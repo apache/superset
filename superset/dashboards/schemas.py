@@ -103,7 +103,14 @@ json_metadata_description = (
     "`replace_metadata` is true; send null to remove it. Bounds left out of a "
     "sent `auto_refresh_policy` keep their stored values; send null to clear one. "
     "A copy is a new dashboard: its policy and refresh frequency must fit the "
-    "administrator's current interval list and minimum."
+    "administrator's current interval list and minimum. Imports also check "
+    "submitted policies. Unrelated edits can omit stale settings, except that "
+    "prohibited or malformed policies require a zero default and active bounds "
+    "and positive defaults must meet the administrator's minimum. Submitting "
+    "an empty range fails even on an identical update or version restore. "
+    "With the flag disabled, policies are stored without policy validation. "
+    "On update, omission preserves the policy and a supplied value replaces "
+    "it, including null."
 )
 published_description = (
     "Determines whether or not this dashboard is visible in the list of all dashboards."
