@@ -961,7 +961,9 @@ def test_run_checks_failure_keeps_uncommitted_changes(
         db.session.flush()
         raise RuntimeError("boom")
 
-    _registry(mocker, checks.Check("broken", "Area", broken, needs="metadata_db"))
+    _registry(
+        mocker, checks.Check("broken", "Area", broken, needs=frozenset({"metadata_db"}))
+    )
     db.session.add(Database(database_name="caller", sqlalchemy_uri="sqlite://"))
 
     (result,) = checks.run_checks()
