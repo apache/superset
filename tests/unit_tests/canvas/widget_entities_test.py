@@ -1084,3 +1084,82 @@ def test_a_second_tab_resumes_the_draft_and_a_stale_one_is_rebased_not_lost(
     assert published.json["result"]["revision"] == 3
     assert "sales" in json.loads(canvas.definition)["nodes"]
     assert session.query(Widget).count() == 1
+
+
+@pytest.mark.parametrize("recover", ["rebase", "resume"])
+def test_a_widget_only_conflict_is_rebased_and_then_commits(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    recover: str,
+) -> None:
+    """A widget saved elsewhere leaves the canvas revision alone; rebasing,
+    or resuming the draft as MCP does, still reads their widget so the next
+    commit publishes the rest of the draft instead of refusing again."""
+    from superset.commands.canvas.draft import CreateCanvasDraftCommand
+
+    apply_ops(
+        1,
+        {"op": "add", "id": "sales", "widgetType": "chart"},
+        {"op": "add", "id": "notes", "widgetType": "markdown"},
+    )
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    token = client.post("/api/v1/canvas/100/draft").json["result"]["token"]
+    headers = {"X-Canvas-Draft": token}
+    for revision, op in enumerate(
+        [
+            {"op": "set_props", "id": "sales", "props": {"metric": "avg"}},
+            {
+                "op": "place",
+                "id": "notes",
+                "layout": {"col": 13, "row": 1, "colSpan": 12, "rowSpan": 2},
+            },
+        ]
+    ):
+        written = client.patch(
+            "/api/v1/canvas/draft",
+            json={"revision": revision, "ops": [op]},
+            headers=headers,
+        )
+        assert written.status_code == 200
+
+    theirs = saved_widget(session, widget_id)
+    theirs.revision += 1
+    theirs.props = {"metric": "theirs"}
+    session.commit()
+    canvas_revision = canvas.revision
+
+    refused = client.post(
+        "/api/v1/canvas/draft/commit", json={"revision": 2}, headers=headers
+    )
+    assert refused.status_code == 409
+    assert refused.json["canvasChanged"] is False
+
+    if recover == "rebase":
+        rebased = client.post(
+            "/api/v1/canvas/draft/rebase", json={"revision": 2}, headers=headers
+        )
+        assert rebased.status_code == 200
+        result = rebased.json["result"]
+        revision, dropped, unchecked = (
+            result["revision"],
+            result["dropped"],
+            result["unchecked"],
+        )
+    else:
+        draft = CreateCanvasDraftCommand(100).run()
+        assert draft.token == token
+        revision, dropped, unchecked = draft.revision, draft.dropped, draft.unchecked
+    assert revision == 3
+    assert [entry["op"] for entry in dropped] == ["edit"]
+    assert unchecked is False
+
+    published = client.post(
+        "/api/v1/canvas/draft/commit", json={"revision": revision}, headers=headers
+    )
+    assert published.status_code == 200
+    assert canvas.revision == canvas_revision + 1
+    assert saved_widget(session, widget_id).props == {"metric": "theirs"}
+    assert json.loads(canvas.definition)["nodes"]["notes"]["layout"]["col"] == 13

@@ -546,8 +546,11 @@ class CreateCanvasDraftCommand:
 
 
 def _resume(draft: CanvasDraft, canvas: Canvas) -> CanvasDraft:
-    """``draft`` resumed, rebased first if its canvas has moved on."""
-    if draft.base_revision != canvas.revision:
+    """
+    ``draft`` resumed, rebased first if its canvas has moved on or a widget it
+    changed was saved elsewhere.
+    """
+    if draft.base_revision != canvas.revision or saved_widget_rows(draft.widgets)[1]:
         try:
             draft = RebaseCanvasDraftCommand(draft.token, draft.revision).run()
         except DraftConflictError:
@@ -737,7 +740,9 @@ class RebaseCanvasDraftCommand:
         if self._revision != draft.revision:
             raise DraftConflictError(draft.revision, draft_revision=draft.revision)
         canvas = draft.canvas
-        if canvas.revision == draft.base_revision:
+        moved = canvas.revision != draft.base_revision
+        # A widget saved elsewhere leaves the canvas revision where it was.
+        if not moved and not saved_widget_rows(draft.widgets)[1]:
             return draft
 
         # Named as the draft showed them, since a dropped widget may be gone
@@ -746,7 +751,7 @@ class RebaseCanvasDraftCommand:
         # A draft with nothing to carry onto the canvas needs no log to do it.
         published = (
             _published_touches(canvas, draft.base_revision)
-            if any(draft.ops) or draft.widgets
+            if moved and (any(draft.ops) or draft.widgets)
             else []
         )
         unchecked = published is None
