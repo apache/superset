@@ -774,6 +774,107 @@ test('an editor renames the canvas from its title while editing', async () => {
   );
 });
 
+/** Holds each rename's PUT until released, keyed by the title it sends. */
+const holdRenames = (titles: string[]) => {
+  const replies = Object.fromEntries(
+    titles.map(title => [title, held<unknown>()]),
+  );
+  fetchMock.put(
+    metadataEndpoint,
+    ({ options }) =>
+      replies[JSON.parse(options.body as string).title as string].promise,
+  );
+  return replies;
+};
+
+const typeTitle = (value: string) => {
+  const input = screen.getByLabelText('Canvas title');
+  fireEvent.click(input);
+  fireEvent.change(input, { target: { value } });
+  fireEvent.blur(input);
+};
+
+test('quick renames end on the last one, whatever order they land in', async () => {
+  window.location.hash = '#draft=tok-a';
+  serveDrafts({ 'tok-a': [draftDefinition(0)] });
+  const replies = holdRenames(['Sales', 'Revenue']);
+
+  renderPage();
+  await screen.findByLabelText('Canvas title');
+
+  typeTitle('Sales');
+  await waitFor(() =>
+    expect(canvas.getActiveCanvas()).toMatchObject({ title: 'Sales' }),
+  );
+  typeTitle('Revenue');
+  await waitFor(() =>
+    expect(canvas.getActiveCanvas()).toMatchObject({ title: 'Revenue' }),
+  );
+  expect(
+    fetchMock.callHistory.calls(metadataEndpoint, { method: 'PUT' }),
+  ).toHaveLength(2);
+
+  replies.Revenue.release({ id: 7, result: {} });
+  await settle();
+  replies.Sales.release({ id: 7, result: {} });
+  await settle();
+
+  expect(canvas.getActiveCanvas()).toMatchObject({ title: 'Revenue' });
+});
+
+test('renaming back to the saved title while a rename is in flight saves it', async () => {
+  window.location.hash = '#draft=tok-a';
+  serveDrafts({ 'tok-a': [draftDefinition(0)] });
+  const replies = holdRenames(['Sales', TITLE]);
+
+  renderPage();
+  await screen.findByLabelText('Canvas title');
+
+  typeTitle('Sales');
+  await waitFor(() =>
+    expect(canvas.getActiveCanvas()).toMatchObject({ title: 'Sales' }),
+  );
+  typeTitle(TITLE);
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(metadataEndpoint, { method: 'PUT' }),
+    ).toHaveLength(2),
+  );
+
+  replies[TITLE].release({ id: 7, result: {} });
+  await settle();
+  replies.Sales.release({ id: 7, result: {} });
+  await settle();
+
+  expect(canvas.getActiveCanvas()).toMatchObject({ title: TITLE });
+});
+
+test('a failed last rename falls back to the one saved before it', async () => {
+  window.location.hash = '#draft=tok-a';
+  serveDrafts({ 'tok-a': [draftDefinition(0)] });
+  const replies = holdRenames(['Sales', 'Revenue']);
+
+  renderPage();
+  await screen.findByLabelText('Canvas title');
+
+  typeTitle('Sales');
+  typeTitle('Revenue');
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(metadataEndpoint, { method: 'PUT' }),
+    ).toHaveLength(2),
+  );
+
+  replies.Sales.release({ id: 7, result: {} });
+  await settle();
+  replies.Revenue.release({ status: 422, body: { message: 'Nope' } });
+
+  await waitFor(() =>
+    expect(screen.getByLabelText('Canvas title')).toHaveValue('Sales'),
+  );
+  expect(canvas.getActiveCanvas()).toMatchObject({ title: 'Sales' });
+});
+
 test('a title is saved whole up to the 500 characters a canvas takes', async () => {
   window.location.hash = '#draft=tok-a';
   serveDrafts({ 'tok-a': [draftDefinition(0)] });

@@ -139,3 +139,62 @@ test('deletes a canvas after confirmation', async () => {
     ).toHaveLength(1),
   );
 });
+
+const holdCreate = () => {
+  let release: (value: unknown) => void = () => {};
+  const reply = new Promise(resolve => {
+    release = resolve;
+  });
+  fetchMock.post('glob:*/api/v1/canvas/', () => reply);
+  return release;
+};
+
+test('a second submit while creating does not create another canvas', async () => {
+  const release = holdCreate();
+  renderList();
+
+  fireEvent.click(await screen.findByText('Canvas'));
+  const input = await screen.findByTestId('new-canvas-title');
+  fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
+  fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
+  fireEvent.click(screen.getByRole('button', { name: /Create/ }));
+
+  release({ id: 42, result: {} });
+  await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/canvas/42/'));
+  expect(
+    fetchMock.callHistory.calls('glob:*/api/v1/canvas/', { method: 'POST' }),
+  ).toHaveLength(1);
+});
+
+test('closing the modal while creating stays on the list', async () => {
+  const release = holdCreate();
+  renderList();
+
+  fireEvent.click(await screen.findByText('Canvas'));
+  fireEvent.click(await screen.findByRole('button', { name: /Create/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  release({ id: 42, result: {} });
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/canvas/?*', {
+        method: 'GET',
+      }).length,
+    ).toBeGreaterThan(1),
+  );
+  expect(mockPush).not.toHaveBeenCalled();
+});
+
+test('reopening the modal mounts a fresh title input, so it autofocuses again', async () => {
+  renderList();
+
+  fireEvent.click(await screen.findByText('Canvas'));
+  const first = await screen.findByTestId('new-canvas-title');
+  fireEvent.change(first, { target: { value: 'Draft name' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(first).not.toBeInTheDocument());
+
+  fireEvent.click(screen.getByText('Canvas'));
+  const second = await screen.findByTestId('new-canvas-title');
+  expect(second).toHaveValue('');
+});
