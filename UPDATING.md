@@ -24,6 +24,16 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Pivot Table rollups now honor the chart's row limit. A rollup (`GROUPING SETS`)
+  query previously ignored `row_limit`, so a pivot with many high-cardinality
+  dimensions and a non-additive metric (for example `AVG` or a custom SQL metric)
+  could return every row at every subtotal level and exhaust the server. The leaf
+  groups are now ranked and capped at `row_limit`, and every subtotal level is
+  computed over only those kept groups, bounding the result to `row_limit` times
+  the number of levels. Subtotals of non-additive metrics therefore reflect the
+  kept groups rather than the whole dataset, as in 6.1.0. This applies to engines
+  with native `GROUPING SETS` support and no explicit series limit; the per-level
+  fallback used by other engines is unchanged for now.
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and

@@ -9040,6 +9040,55 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 updated_orderby_exprs,
             )
 
+        # A GROUPING SETS rollup returns one row per group at every level, and the
+        # leaf level (every row/column dimension) is unbounded: a high-cardinality
+        # pivot can return enough rows to exhaust the server (#47655). Rank the leaf
+        # groups, keep the top `row_limit`, and join them back under every level. A
+        # subtotal level groups a subset of the leaf dimensions, so it can have no
+        # more groups than the leaf, capping the whole result at
+        # row_limit * number_of_levels. The join is NULL-safe so a group with a NULL
+        # dimension is kept rather than dropped (cf. #46703). Scoped to queries
+        # without an explicit series limit, whose own ranked join already bounds the
+        # series groups; combining the two limits is left to that mechanism.
+        if (
+            use_grouping_sets
+            and row_limit
+            and not series_limit
+            and groupby_all_columns
+            and db_engine_spec.allows_joins
+            and db_engine_spec.allows_subqueries
+        ):
+            inner_leaf_exprs = []
+            inner_leaf_select = []
+            for gby_name, gby_obj in groupby_all_columns.items():
+                inner = self.make_sqla_column_compatible(gby_obj, gby_name + "__")
+                inner_leaf_exprs.append(inner)
+                inner_leaf_select.append(inner)
+            inner_leaf_metric = self.make_sqla_column_compatible(
+                main_metric_expr, "mme_inner__"
+            )
+            inner_leaf_select.append(inner_leaf_metric)
+            leaf_subq = sa.select(*inner_leaf_select).select_from(tbl)
+            leaf_subq = leaf_subq.where(
+                and_(
+                    *(
+                        where_clause_and_without_mirrors
+                        + inner_partition_mirror_predicates
+                    )
+                )
+            )
+            leaf_subq = leaf_subq.group_by(
+                *self._groupby_clause_exprs(inner_leaf_exprs)
+            )
+            leaf_subq = leaf_subq.order_by(sa.desc(inner_leaf_metric)).limit(row_limit)
+            leaf_on = []
+            for gby_name, gby_obj in groupby_all_columns.items():
+                col_name = db_engine_spec.make_label_compatible(
+                    gby_name + "__", self.database
+                )
+                leaf_on.append(gby_obj.is_not_distinct_from(sa.column(col_name)))
+            tbl = tbl.join(leaf_subq.alias("row_limit_leaf"), and_(*leaf_on))
+
         if series_limit and groupby_series_columns:
             if db_engine_spec.allows_joins and db_engine_spec.allows_subqueries:
                 # some sql dialects require for order by expressions

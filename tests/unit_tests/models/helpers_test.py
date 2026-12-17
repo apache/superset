@@ -30,6 +30,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm.session import Session
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.sql.elements import Cast, ColumnElement
@@ -6003,6 +6004,108 @@ def test_get_sqla_query_grouping_sets_preserves_bigquery_mutated_label(
     # producing `GROUPING SETS ((), ())` -- a GROUP BY that doesn't cover the
     # selected, non-aggregated "some_column" expression.
     assert "GROUPING SETS((some_column), ())" in sql
+
+
+def test_get_sqla_query_grouping_sets_bounds_leaf_groups_to_row_limit() -> None:
+    """
+    A GROUPING SETS rollup with a row limit must bound the leaf groups (#47655).
+
+    The leaf level groups every row/column dimension and is otherwise unbounded,
+    so a high-cardinality pivot can return enough rows to exhaust the server. The
+    query ranks the leaf groups, keeps the top ``row_limit``, and joins them back
+    NULL-safe under every level, so each subtotal covers only the kept groups and
+    the whole result is capped at ``row_limit * number_of_levels``.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    pg_database = Database(database_name="pg", sqlalchemy_uri="postgresql://u:p@h/d")
+    table = SqlaTable(
+        database=pg_database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="region", type="TEXT"),
+            TableColumn(column_name="topic", type="TEXT"),
+            TableColumn(column_name="sales", type="FLOAT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "column": {"column_name": "sales"},
+        "aggregate": "SUM",
+        "label": "sum_sales",
+    }
+
+    sqlaq = table.get_sqla_query(
+        columns=["region", "topic"],
+        metrics=[metric],
+        extras={},
+        filter=[],
+        granularity=None,
+        is_timeseries=False,
+        grouping_sets=[["region", "topic"], ["region"], []],
+        row_limit=1000,
+    )
+    sql = str(
+        sqlaq.sqla_query.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "GROUPING SETS" in sql
+    # The leaf groups are ranked and capped at the chart's row limit ...
+    assert "LIMIT 1000" in sql
+    # ... and joined back NULL-safe so a NULL dimension is kept, not dropped.
+    assert "IS NOT DISTINCT FROM" in sql
+    assert "JOIN" in sql
+
+
+def test_get_sqla_query_grouping_sets_without_row_limit_is_unbounded() -> None:
+    """
+    With no row limit the rollup query keeps its original shape: no leaf-ranking
+    join is added, so an unlimited pivot is byte-identical to before (#47655).
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    pg_database = Database(database_name="pg", sqlalchemy_uri="postgresql://u:p@h/d")
+    table = SqlaTable(
+        database=pg_database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="region", type="TEXT"),
+            TableColumn(column_name="sales", type="FLOAT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "column": {"column_name": "sales"},
+        "aggregate": "SUM",
+        "label": "sum_sales",
+    }
+
+    sqlaq = table.get_sqla_query(
+        columns=["region"],
+        metrics=[metric],
+        extras={},
+        filter=[],
+        granularity=None,
+        is_timeseries=False,
+        grouping_sets=[["region"], []],
+    )
+    sql = str(
+        sqlaq.sqla_query.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "GROUPING SETS" in sql
+    assert "IS NOT DISTINCT FROM" not in sql
+    assert "LIMIT" not in sql
 
 
 def test_temporal_epoch_string_filter_is_coerced_for_bigquery() -> None:
