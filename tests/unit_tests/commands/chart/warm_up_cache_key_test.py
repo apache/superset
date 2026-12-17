@@ -30,6 +30,10 @@ def _query_context(
     datasource = MagicMock()
     datasource.database.extra = database_extra
     datasource.database.impersonate_user = False
+    datasource.database.db_engine_spec.has_fetch_memory_cap.return_value = False
+    datasource.database.get_embedded_fallback_credentials.return_value = None
+    datasource.database.embedded_fallback_applies.return_value = False
+    datasource.database.embedded_guest_missing_oauth2_client.return_value = False
     datasource.uid = "1__table"
     datasource.changed_on = None
     datasource.get_extra_cache_keys.return_value = []
