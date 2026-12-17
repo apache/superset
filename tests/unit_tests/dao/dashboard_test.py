@@ -2330,3 +2330,35 @@ def test_set_dash_metadata_does_not_double_remap_overlapping_ids(
 
     saved_legacy_custom = saved_metadata["chart_customization_config"][0]
     assert saved_legacy_custom["chartId"] == 2
+
+
+def _dashboard_with_null_native_filters(session: Session) -> Dashboard:
+    """A saved dashboard whose metadata holds an explicit null filter list."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard = Dashboard(
+        dashboard_title="null native filters",
+        slices=[],
+        json_metadata=json.dumps({"native_filter_configuration": None}),
+    )
+    session.add(dashboard)
+    session.flush()
+    return dashboard
+
+
+def test_get_native_filter_configuration_accepts_null(session: Session) -> None:
+    """A null filter list reads as a dashboard without native filters."""
+    dashboard = _dashboard_with_null_native_filters(session)
+
+    with patch.object(DashboardDAO, "get_by_id_or_slug", return_value=dashboard):
+        assert DashboardDAO.get_native_filter_configuration(str(dashboard.id)) == {}
+
+
+def test_update_native_filters_config_accepts_null(session: Session) -> None:
+    """The first filter can be added to a dashboard whose filter list is null."""
+    dashboard = _dashboard_with_null_native_filters(session)
+    new_filter = {"id": "NATIVE_FILTER-1", "name": "Region", "targets": []}
+
+    DashboardDAO.update_native_filters_config(dashboard, {"modified": [new_filter]})
+
+    stored = json.loads(dashboard.json_metadata)["native_filter_configuration"]
+    assert [conf["id"] for conf in stored] == ["NATIVE_FILTER-1"]

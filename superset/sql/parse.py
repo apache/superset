@@ -195,6 +195,7 @@ SQLGLOT_DIALECTS = {
     "databricks": Dialects.DATABRICKS,
     "db2": DB2,
     # "denodo": ???
+    "doris": Dialects.DORIS,
     "dremio": Dremio,
     "drill": Dialects.DRILL,
     "druid": Dialects.DRUID,
