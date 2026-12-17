@@ -99,12 +99,14 @@ Use commands for business logic:
 ```python
 from typing import Optional
 from superset.commands.base import BaseCommand
-from superset.dashboards.dao import DashboardDAO
+from superset.commands.utils import transaction
+from superset.daos.dashboard import DashboardDAO
 
 class CreateDashboardCommand(BaseCommand):
     def __init__(self, properties: Dict[str, Any]):
         self._properties = properties
 
+    @transaction()
     def run(self) -> Dashboard:
         self.validate()
         return DashboardDAO.create(self._properties)
@@ -113,6 +115,14 @@ class CreateDashboardCommand(BaseCommand):
         if not self._properties.get("dashboard_title"):
             raise ValidationError("Title is required")
 ```
+
+#### Where Validation Goes
+
+Following [SIP-99C](https://github.com/apache/superset/issues/25828), keep validation layered and predictable:
+
+1. **Database constraints first:** Enforce structural invariants (such as `NOT NULL`, foreign keys, and standard `UNIQUE` constraints) at the database layer.
+2. **DAO layer:** Handle data access and persistence. Soft-deletable entities (such as dashboards, charts, and datasets) keep an application-level uniqueness check that ignores deleted rows, since a plain `UNIQUE` constraint cannot do that portably across every supported database.
+3. **Command `validate()` for business rules:** Use `BaseCommand.validate()` for domain rules such as ownership, access checks, and cross-field rules. `validate()` should only check conditions and raise errors—never stash state on `self`. Commands own the transaction boundary via `@transaction()` (from SIP-99B).
 
 ### Data Access Objects (DAOs)
 
@@ -125,7 +135,7 @@ See: [DAO Style Guidelines and Best Practices](./backend/dao-style-guidelines.md
 ```python
 import pytest
 from unittest.mock import patch
-from superset.dashboards.commands.create import CreateDashboardCommand
+from superset.commands.dashboard.create import CreateDashboardCommand
 
 def test_create_dashboard_success():
     properties = {

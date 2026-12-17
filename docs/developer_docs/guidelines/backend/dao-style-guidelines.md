@@ -36,13 +36,13 @@ To ensure consistency the following rules should be adhered to:
 
 2. **A DAO should use `create`, `update`, `delete`, `upsert` terms**—typical database operations which ensure consistency with commands—rather than action based terms like `save`, `saveas`, `override`, etc.
 
-3. **Sessions should be managed via a [context manager](https://docs.sqlalchemy.org/en/20/orm/session_transaction.html#begin-once)** which auto-commits on success and rolls back on failure, i.e., there should be no explicit `db.session.commit` or `db.session.rollback` calls within the DAO.
+3. **Commands own the transaction boundary** via the `@transaction()` decorator (from SIP-99B); DAO methods should not open `with db.session.begin():` or call `db.session.commit` / `db.session.rollback` directly.
 
-4. **There should be a single atomic transaction representing the entirety of the operation**, i.e., when creating a dataset with associated columns and metrics either all the changes succeed when the transaction is committed, or all the changes are undone when the transaction is rolled back. SQLAlchemy supports [nested transactions](https://docs.sqlalchemy.org/en/20/orm/session_transaction.html#nested-transaction) via the `begin_nested` method which can be nested—inline with how DAOs are invoked.
+4. **There should be a single atomic transaction representing the entirety of the operation**, i.e., when creating a dataset with associated columns and metrics either all the changes succeed when the command transaction commits, or all the changes are undone when it rolls back.
 
-5. **The database layer should adopt a "shift left" mentality** i.e., uniqueness/foreign key constraints, relationships, cascades, etc. should all be defined in the database layer rather than being enforced in the application layer.
+5. **The database layer handles structural constraints first** i.e., `NOT NULL`, foreign key constraints, cascades, and standard `UNIQUE` constraints should be defined in the database layer. However, per [SIP-99C](https://github.com/apache/superset/issues/25828), **soft-deletable entities (dashboards, charts, datasets)** retain an application-level uniqueness check that ignores deleted rows, since a plain `UNIQUE` constraint cannot do that across every supported database.
 
-6. **Exception-based validation**: Ask for forgiveness rather than permission. Try to perform the operation and rely on database constraints to verify that the model is acceptable, rather than pre-validating conditions.
+6. **Exception-based validation where constraints apply**: Rely on database constraints for standard uniqueness/foreign-key enforcement and Command `validate()` for business rules (ownership, access), while keeping soft-delete-aware uniqueness checks in the application layer.
 
 7. **Bulk operations**: Provide bulk `create`, `update`, and `delete` methods where applicable for performance optimization.
 
@@ -78,25 +78,22 @@ class DashboardDAO:
     @classmethod
     def create(cls, properties: Dict[str, Any]) -> Dashboard:
         """Create a new dashboard"""
-        with db.session.begin():
-            dashboard = Dashboard(**properties)
-            db.session.add(dashboard)
-            db.session.flush()  # Get the ID
-            return dashboard
+        dashboard = Dashboard(**properties)
+        db.session.add(dashboard)
+        db.session.flush()  # Get the ID
+        return dashboard
 
     @classmethod
     def update(cls, dashboard: Dashboard, properties: Dict[str, Any]) -> Dashboard:
         """Update an existing dashboard"""
-        with db.session.begin():
-            for key, value in properties.items():
-                setattr(dashboard, key, value)
-            return dashboard
+        for key, value in properties.items():
+            setattr(dashboard, key, value)
+        return dashboard
 
     @classmethod
     def delete(cls, dashboard: Dashboard) -> None:
         """Delete a dashboard"""
-        with db.session.begin():
-            db.session.delete(dashboard)
+        db.session.delete(dashboard)
 ```
 
 ### Complex DAO Operations
@@ -112,35 +109,33 @@ class DatasetDAO:
         columns: List[Dict[str, Any]],
         metrics: List[Dict[str, Any]]
     ) -> Dataset:
-        """Create dataset with associated columns and metrics atomically"""
-        with db.session.begin():
-            # Create the dataset
-            dataset = Dataset(**dataset_properties)
-            db.session.add(dataset)
-            db.session.flush()  # Get the dataset ID
+        """Create dataset with associated columns and metrics within the command's transaction"""
+        # Create the dataset
+        dataset = Dataset(**dataset_properties)
+        db.session.add(dataset)
+        db.session.flush()  # Get the dataset ID
 
-            # Create columns
-            for column_props in columns:
-                column_props['dataset_id'] = dataset.id
-                column = TableColumn(**column_props)
-                db.session.add(column)
+        # Create columns
+        for column_props in columns:
+            column_props['dataset_id'] = dataset.id
+            column = TableColumn(**column_props)
+            db.session.add(column)
 
-            # Create metrics
-            for metric_props in metrics:
-                metric_props['dataset_id'] = dataset.id
-                metric = SqlMetric(**metric_props)
-                db.session.add(metric)
+        # Create metrics
+        for metric_props in metrics:
+            metric_props['dataset_id'] = dataset.id
+            metric = SqlMetric(**metric_props)
+            db.session.add(metric)
 
-            return dataset
+        return dataset
 
     @classmethod
     def bulk_delete(cls, dataset_ids: List[int]) -> int:
         """Delete multiple datasets and return count"""
-        with db.session.begin():
-            count = db.session.query(Dataset).filter(
-                Dataset.id.in_(dataset_ids)
-            ).delete(synchronize_session=False)
-            return count
+        count = db.session.query(Dataset).filter(
+            Dataset.id.in_(dataset_ids)
+        ).delete(synchronize_session=False)
+        return count
 ```
 
 ### Query Methods
@@ -188,11 +183,10 @@ class DashboardDAO:
     def create(cls, properties: Dict[str, Any]) -> Dashboard:
         """Create a new dashboard with error handling"""
         try:
-            with db.session.begin():
-                dashboard = Dashboard(**properties)
-                db.session.add(dashboard)
-                db.session.flush()
-                return dashboard
+            dashboard = Dashboard(**properties)
+            db.session.add(dashboard)
+            db.session.flush()
+            return dashboard
         except IntegrityError as ex:
             raise DAOCreateFailedError(str(ex)) from ex
 
@@ -200,8 +194,8 @@ class DashboardDAO:
     def delete(cls, dashboard: Dashboard) -> None:
         """Delete a dashboard with error handling"""
         try:
-            with db.session.begin():
-                db.session.delete(dashboard)
+            db.session.delete(dashboard)
+            db.session.flush()
         except IntegrityError as ex:
             raise DAODeleteFailedError(
                 f"Cannot delete dashboard {dashboard.id}: {str(ex)}"
@@ -227,20 +221,20 @@ class DashboardDAO:
         return db.session.query(Dashboard).filter_by(id=dashboard_id).first()
 ```
 
-### 2. Use Context Managers for Transactions
+### 2. Let Commands Own Transactions
 
-Always use context managers to ensure proper transaction handling:
+Do not open `with db.session.begin():` or call `db.session.commit()` / `db.session.rollback()` inside DAO methods; commands own the transaction via `@transaction()`:
 
 ```python
-# ✅ Good - automatic commit/rollback
+# ✅ Good - DAO participates in the command's transaction
 @classmethod
 def create(cls, properties: Dict[str, Any]) -> Dashboard:
-    with db.session.begin():
-        dashboard = Dashboard(**properties)
-        db.session.add(dashboard)
-        return dashboard
+    dashboard = Dashboard(**properties)
+    db.session.add(dashboard)
+    db.session.flush()
+    return dashboard
 
-# ❌ Avoid - manual commit/rollback
+# ❌ Avoid - opening transactions or committing inside DAOs
 @classmethod
 def create(cls, properties: Dict[str, Any]) -> Dashboard:
     try:
@@ -296,14 +290,13 @@ def bulk_update_published_status(
     published: bool
 ) -> int:
     """Update published status for multiple dashboards"""
-    with db.session.begin():
-        count = db.session.query(Dashboard).filter(
-            Dashboard.id.in_(dashboard_ids)
-        ).update(
-            {Dashboard.published: published},
-            synchronize_session=False
-        )
-        return count
+    count = db.session.query(Dashboard).filter(
+        Dashboard.id.in_(dashboard_ids)
+    ).update(
+        {Dashboard.published: published},
+        synchronize_session=False
+    )
+    return count
 ```
 
 ## Testing DAOs
@@ -312,7 +305,7 @@ def bulk_update_published_status(
 
 ```python
 import pytest
-from superset.dashboards.dao import DashboardDAO
+from superset.daos.dashboard import DashboardDAO
 from superset.models.dashboard import Dashboard
 
 def test_dashboard_create(session):
