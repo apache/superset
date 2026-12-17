@@ -42,6 +42,7 @@ from superset import db
 from superset.commands.base import BaseCommand
 from superset.errors import SupersetError, SupersetErrorType
 from superset.utils.csv import escape_value, format_decimal
+from superset.utils.error_sanitization import sanitize_superset_error
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,10 @@ def _classify_stream_error(e: Exception, database: Any) -> str:
     failure is logged at error level with a traceback.
     """
     try:
+        # The body usually streams after the view returned, and the export's
+        # own session has been closed by now: reload what was detached.
+        database = _reload_if_detached(database)
+        _reload_detached_acting_user()
         superset_errors = database.db_engine_spec.extract_errors(
             e, database_name=database.database_name
         )
@@ -141,9 +146,10 @@ def _classify_stream_error(e: Exception, database: Any) -> str:
         and error.error_type != SupersetErrorType.GENERIC_DB_ENGINE_ERROR
     ]
     if known_customer_errors:
-        message = known_customer_errors[0].message
-        logger.warning("Error in streaming CSV generator: %s", message)
-        return message
+        error = known_customer_errors[0]
+        logger.warning("Error in streaming CSV generator: %s (%s)", error.message, e)
+        # Embedded guests get the same redaction as the chart-data response.
+        return sanitize_superset_error(error).message
 
     log = logger.warning if _is_customer_caused_db_error(e) else logger.error
     log("Error in streaming CSV generator: %s", e)
