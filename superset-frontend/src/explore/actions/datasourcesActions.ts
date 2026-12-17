@@ -58,8 +58,18 @@ export function changeDatasource(newDatasource: Dataset) {
     // logic in hydrateExplore. The raw API response does not carry this
     // derived field, so without this step any currency change made via
     // Edit Dataset would not be reflected in the chart preview.
+    // Dataset reloads (Edit Dataset, Change Dataset) come from the dataset
+    // API, which does not return declared operations. Keep the previous
+    // declaration for the same source rather than turning it into "unknown".
+    const sameSource =
+      prevDatasource?.id === newDatasource.id &&
+      prevDatasource?.type === newDatasource.type;
+    const capabilities =
+      newDatasource.capabilities ??
+      (sameSource ? prevDatasource?.capabilities : undefined);
     const datasourceWithCurrencyFormats: Dataset = {
       ...newDatasource,
+      ...(capabilities ? { capabilities } : {}),
       currency_formats: Object.fromEntries(
         (newDatasource.metrics ?? [])
           .filter(metric => !!metric.currency)

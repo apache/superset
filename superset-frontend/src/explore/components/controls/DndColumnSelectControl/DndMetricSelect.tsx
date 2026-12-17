@@ -41,6 +41,7 @@ import {
 } from 'src/explore/components/DatasourcePanel/types';
 import { DndItemType } from 'src/explore/components/DndItemType';
 import DndSelectLabel from 'src/explore/components/controls/DndColumnSelectControl/DndSelectLabel';
+import { allowsAdhocMetrics } from 'src/explore/components/controls/DndColumnSelectControl/utils/pickerCapabilities';
 import { savedMetricType } from 'src/explore/components/controls/MetricControl/types';
 import { AGGREGATES } from 'src/explore/constants';
 import { datasetLabelLower } from 'src/features/semanticLayers/label';
@@ -190,9 +191,8 @@ const DndMetricSelect = (props: any) => {
     return extra;
   }, [datasource?.extra]);
 
-  // Semantic views do not support arbitrary SQL expressions as metrics.
   const disallowAdhocMetrics =
-    extra.disallow_adhoc_metrics || datasource?.type === 'semantic_view';
+    extra.disallow_adhoc_metrics || !allowsAdhocMetrics(datasource);
 
   // AdhocMetricEditPopover reads `datasource.extra.disallow_adhoc_metrics`
   // directly, so we need to inject the flag there too — not just in canDrop.
@@ -288,7 +288,7 @@ const DndMetricSelect = (props: any) => {
           : false;
       return !isMetricAlreadyInValues && !isColumnAlreadyInValues;
     },
-    [value, extra, savedMetricSet],
+    [value, disallowAdhocMetrics, savedMetricSet],
   );
 
   const onNewMetric = useCallback(

@@ -111,6 +111,11 @@ export interface Dataset {
    * Only present for semantic views; absent elsewhere.
    */
   semantic_view_features?: string[];
+  /**
+   * Operations the source declares (SIP-246). Absent means unknown; an
+   * empty list declares none. Unrecognized names must be ignored.
+   */
+  capabilities?: { operations?: string[] };
 }
 
 export interface PartitionFilterMapping {

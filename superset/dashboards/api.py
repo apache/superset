@@ -404,6 +404,8 @@ DASHBOARD_DATASET_INACCESSIBLE_FIELDS = (
     "database",
     "parent",
     "semantic_view_features",
+    # Declared operations come from discovery, which placeholders never run.
+    "capabilities",
     "columns",
     "column_names",
     "column_types",
