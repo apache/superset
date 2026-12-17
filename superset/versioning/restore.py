@@ -286,9 +286,10 @@ def _clear_stale_query_context(
 
     Clearing fails closed: until the context is saved again, the data API
     returns an error asking for a re-save and warm-up skips the chart.
-    Regeneration is best-effort: Explore saves a missing context in the
-    background when an editor opens the chart, and report data exports try to
-    trigger that through a screenshot before running.
+    Regeneration is best-effort: when a user with access to the chart opens
+    it in Explore, Explore tries to save a missing context in the background,
+    and report data exports try to trigger that through a screenshot before
+    running.
     """
     if query_definition_before is None:
         return

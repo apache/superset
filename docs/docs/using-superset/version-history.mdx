@@ -339,8 +339,8 @@ worth knowing:
   the saved query is cleared rather than left describing the newer chart.
   Until it is saved again, the chart data API returns an error asking you to
   save the chart, and cache warm-up skips the chart. Opening the chart in
-  Explore as a user who can edit it saves it again in the background, and
-  CSV and Excel reports try to do the same before they run.
+  Explore tries to save it again in the background, and CSV and Excel reports
+  try to do the same before they run.
 
 Restoring is offered to the same users who may edit the entity, and is withheld
 from externally managed entities, whose source of truth lives outside Superset
