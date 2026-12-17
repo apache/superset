@@ -333,12 +333,88 @@ def test_the_row_stream_leaves_values_as_the_cursor_gave_them() -> None:
     assert tuple(streamed[1]) == (Decimal("-12.50"), 1.5)
 
 
+def test_the_cancel_handle_never_runs_on_the_streaming_cursor() -> None:
+    """``get_cancel_query_id`` executes a statement on the cursor it is given
+    (``SELECT CONNECTION_ID()`` on MySQL), so reading it from the export's own
+    cursor replaces the rows the export is there to fetch."""
+    proxy = _FakeResultProxy([(index,) for index in range(5)], ["n"])
+    database = MagicMock()
+    database.db_engine_spec.has_query_id_before_execute = True
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+    scratch = connection.connection.cursor.return_value
+
+    module = "superset.commands.streaming_export.base"
+    seen: list[Any] = []
+    order: list[str] = []
+
+    def _capture(_db: Any, cursor: Any) -> str:
+        seen.append(cursor)
+        order.append("capture")
+        return "handle-1"
+
+    def _execute(_sql: Any) -> Any:
+        order.append("execute")
+        return proxy
+
+    connection.execution_options.return_value.exec_driver_sql = _execute
+    with (
+        patch(f"{module}.db"),
+        patch(f"{module}.capture_cancel_query_id", side_effect=_capture),
+        patch(f"{module}.cancel_chart_query"),
+    ):
+        rows = list(
+            _Command(chunk_size=10)._execute_query_and_stream_rows(  # noqa: SLF001
+                "SELECT n FROM t", database, None
+            )
+        )
+
+    assert seen == [scratch]
+    assert seen[0] is not proxy.cursor
+    # ...and before the export's statement is submitted: on MySQL a second
+    # statement on the same connection while a streaming result is unread is
+    # "commands out of sync".
+    assert order == ["capture", "execute"]
+    # The export still read every row.
+    assert rows[0] == ["n"]
+    assert len(rows) == 6
+
+
+def test_an_engine_that_knows_its_id_only_after_execute_is_not_cancellable() -> None:
+    """Reading the handle afterwards would discard the export's rows, so those
+    engines stay non-cancellable instead."""
+    proxy = _FakeResultProxy([(1,)], ["n"])
+    database = MagicMock()
+    database.db_engine_spec.has_query_id_before_execute = False
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    module = "superset.commands.streaming_export.base"
+    with (
+        patch(f"{module}.db"),
+        patch(f"{module}.capture_cancel_query_id") as capture,
+        patch(f"{module}.cancel_chart_query") as cancel,
+    ):
+        stream = _Command(chunk_size=10)._execute_query_and_stream_rows(  # noqa: SLF001
+            "SELECT n FROM t", database, None
+        )
+        next(stream)
+        with pytest.raises(SoftTimeLimitExceeded):
+            stream.throw(SoftTimeLimitExceeded())
+
+    capture.assert_not_called()
+    cancel.assert_not_called()
+
+
 def test_a_timed_out_export_cancels_the_warehouse_query() -> None:
     """Closing the connection as the stack unwinds does not stop the query on
     every engine, so an export that runs out of time could leave it running
     for as long as the warehouse allows."""
     proxy = _FakeResultProxy([(index,) for index in range(5)], ["n"])
     database = MagicMock()
+    database.db_engine_spec.has_query_id_before_execute = True
     connection = database.get_sqla_engine.return_value.__enter__.return_value
     connection = connection.connect.return_value.__enter__.return_value
     connection.execution_options.return_value.exec_driver_sql.return_value = proxy
@@ -366,6 +442,7 @@ def test_an_engine_without_a_cancel_handle_still_times_out_cleanly() -> None:
     than failing it differently."""
     proxy = _FakeResultProxy([(1,)], ["n"])
     database = MagicMock()
+    database.db_engine_spec.has_query_id_before_execute = True
     connection = database.get_sqla_engine.return_value.__enter__.return_value
     connection = connection.connect.return_value.__enter__.return_value
     connection.execution_options.return_value.exec_driver_sql.return_value = proxy

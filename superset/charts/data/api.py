@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Callable, TYPE_CHECKING
 
@@ -665,23 +666,36 @@ class ChartDataRestApi(ChartRestApi):
             return None, self.response_400(
                 message=_("An uncapped export is not available for a semantic view.")
             )
+        return query_context, self._resolve_tree_parents(query_context)
+
+    def _resolve_tree_parents(self, query_context: QueryContext) -> Response | None:
+        """Constrain a Tree table's export to the parent IDs it resolves.
+
+        The normal export does this in ``_get_data_response``; without it the
+        file holds rows the chart would not show, and the leftover second
+        query makes the email claim a secondary query was dropped.
+
+        Returns the response to send instead, or ``None`` to go ahead.
+        """
+        rows = query_context.queries[0]
+        kept = len(rows.filter)
+        # Read before the resolution collapses the two queries into one. Only
+        # the server's cap makes a full parent list a problem: a parent limit
+        # the chart set for itself is kept, on screen and in the file alike,
+        # so reaching it is the chart working as configured
+        # (``apply_tree_export`` writes ``min(its limit, SQL_MAX_ROW)``).
+        parents_limit = (
+            query_context.queries[1].row_limit
+            if len(query_context.queries) > 1
+            else None
+        )
+        if parents_limit != app.config["SQL_MAX_ROW"]:
+            parents_limit = None
         try:
-            # A Tree table's export rows are constrained to the parent IDs this
-            # resolves, and it collapses the two queries into one. The normal
-            # export does it in _get_data_response; without it here the file
-            # holds rows the chart would not show, and the second query makes
-            # the email claim a secondary query was dropped.
-            rows = query_context.queries[0]
-            kept = len(rows.filter)
-            # Read before the resolution collapses the two queries into one.
-            parents_limit = (
-                query_context.queries[1].row_limit
-                if len(query_context.queries) > 1
-                else None
-            )
             resolve_tree_export_parents(query_context)
         except QueryObjectValidationError as error:
-            return None, self.response_400(message=error.message)
+            return self.response_400(message=error.message)
+
         # ``serialize_query`` sends the raw ``cache_values`` query, and
         # ``QueryObject`` only aliases that dict's filter list when it was
         # non-empty (``self.filter = filters or []``). So the parent-ID filter
@@ -689,13 +703,15 @@ class ChartDataRestApi(ChartRestApi):
         # it over explicitly.
         raw = query_context.cache_values["queries"][0]
         raw_filters = raw.get("filters") or []
-        added = [flt for flt in rows.filter[kept:] if flt not in raw_filters]
-        if self._parents_were_truncated(added, parents_limit):
-            # The parent query ran under its own cap, so an ``IN`` list that
-            # came back full may be missing parents -- and their whole
-            # subtrees would be absent from a file that says it holds every
-            # row. There is no reading of a truncated list that is safe here.
-            return None, self.response_400(
+        resolved = rows.filter[kept:]
+        # ``resolved``, not the list below: when the two are the same object
+        # the parent filter is already in ``raw_filters``, so the difference
+        # is empty and the check would never see it.
+        if self._parents_were_truncated(resolved, parents_limit):
+            # An ``IN`` list that came back at the cap may be missing parents,
+            # and their whole subtrees would be absent from a file that says
+            # it holds every row.
+            return self.response_400(
                 message=_(
                     "A full export is not available for this chart: it has "
                     "more parent rows than the server cap, so the export "
@@ -704,13 +720,13 @@ class ChartDataRestApi(ChartRestApi):
                     "option."
                 )
             )
-        if added:
+        if added := [flt for flt in resolved if flt not in raw_filters]:
             raw["filters"] = raw_filters + added
-        return query_context, None
+        return None
 
     @staticmethod
     def _parents_were_truncated(
-        added: list[dict[str, Any]], parents_limit: int | None
+        resolved: Sequence[Mapping[str, Any]], parents_limit: int | None
     ) -> bool:
         """Whether the resolved parent-ID list ran into the parent query's cap.
 
@@ -721,7 +737,7 @@ class ChartDataRestApi(ChartRestApi):
             return False
         return any(
             isinstance(flt.get("val"), list) and len(flt["val"]) >= parents_limit
-            for flt in added
+            for flt in resolved
         )
 
     @staticmethod

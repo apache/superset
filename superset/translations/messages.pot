@@ -16231,6 +16231,11 @@ msgstr ""
 msgid "The exponent to compute all sizes from. \"EXP\" only"
 msgstr ""
 
+msgid ""
+"The export took too long to finish and was stopped. Try narrowing the "
+"query, or ask an administrator to raise the export time limit."
+msgstr ""
+
 #, python-format
 msgid "The extension %(id)s could not be loaded."
 msgstr ""
