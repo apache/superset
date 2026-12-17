@@ -112,7 +112,7 @@ def test_rows_become_bands_with_explicit_positions() -> None:
     assert placed["markdown"]["props"] == {"content": "# Hello"}
     assert [issue.code for issue in result.report] == ["unreadable_chart"]
     assert result.report[0].source == "CHART-3"
-    assert result.chart_nodes == {1: "revenue-trend", 2: "orders"}
+    assert result.chart_nodes == {1: ["revenue-trend"], 2: ["orders"]}
 
 
 def test_headers_and_dividers_become_markdown() -> None:
@@ -335,14 +335,8 @@ def test_cross_filter_scopes_and_settings_carry_over() -> None:
     result = convert_dashboard(position, metadata, CHARTS)
     others = [op for op in result.ops if op["op"] != "add"]
 
+    # No canvas widget emits cross-filters: the narrowed scope is reported.
     assert others == [
-        {
-            "op": "set_scope",
-            "kind": "crossFilter",
-            "id": "revenue-trend",
-            # Chart 2 is excluded and a chart never filters itself.
-            "scope": {"mode": "custom", "targets": []},
-        },
         {
             "op": "set_settings",
             "key": "colors",
@@ -356,9 +350,10 @@ def test_cross_filter_scopes_and_settings_carry_over() -> None:
         {"op": "set_settings", "key": "display", "value": {"showTimestamps": True}},
         {"op": "set_settings", "key": "crossFilters", "value": {"enabled": False}},
     ]
-    assert [issue.source for issue in result.report] == [
-        "expanded_slices",
-        "default_filters",
+    assert [(issue.code, issue.source) for issue in result.report] == [
+        ("unsupported_setting", "chart_configuration"),
+        ("unsupported_setting", "expanded_slices"),
+        ("unsupported_setting", "default_filters"),
     ]
 
 
@@ -417,3 +412,122 @@ def test_tabs_directly_under_the_root_convert_like_grid_children() -> None:
 
     assert placed["tabs"]["parent"] == "root"
     assert placed["revenue-trend"]["parent"] == "tab-sales"
+
+
+def select_filter(fid: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "id": fid,
+        "name": fid,
+        "type": "NATIVE_FILTER",
+        "filterType": "filter_select",
+        "targets": [{"datasetId": 7, "column": {"name": "region"}}],
+        **extra,
+    }
+
+
+def test_a_filter_on_an_unreadable_dataset_is_reported_not_placed() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1"]),
+        **{"CHART-1": component("CHART", "CHART-1", chartId=1)},
+    )
+    metadata = {"native_filter_configuration": [select_filter("region")]}
+    result = convert_dashboard(position, metadata, CHARTS, readable_datasets=set())
+
+    assert "filters" not in adds(result.ops)
+    assert [(i.code, i.source) for i in result.report] == [
+        ("unreadable_dataset", "region")
+    ]
+    readable = convert_dashboard(position, metadata, CHARTS, readable_datasets={7})
+    assert "filter-region" in adds(readable.ops)
+
+
+def test_numeric_select_defaults_become_strings() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1"]),
+        **{"CHART-1": component("CHART", "CHART-1", chartId=1)},
+    )
+    metadata = {
+        "native_filter_configuration": [
+            select_filter("a", defaultDataMask={"filterState": {"value": [1, 2.0]}}),
+            select_filter("b", defaultDataMask={"filterState": {"value": 3}}),
+            select_filter("c", defaultDataMask={"filterState": {"value": [{"x": 1}]}}),
+        ]
+    }
+    result = convert_dashboard(position, metadata, CHARTS)
+    placed = adds(result.ops)
+
+    assert placed["filter-a"]["props"]["defaultSelection"] == ["1", "2"]
+    assert placed["filter-b"]["props"]["defaultSelection"] == ["3"]
+    assert "defaultSelection" not in placed["filter-c"]["props"]
+    assert [(i.code, i.source) for i in result.report] == [
+        ("unsupported_filter_default", "c")
+    ]
+
+
+def test_an_empty_root_path_scopes_a_filter_to_nothing() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1"]),
+        **{"CHART-1": component("CHART", "CHART-1", chartId=1)},
+    )
+    metadata = {
+        "native_filter_configuration": [
+            select_filter("none", scope={"rootPath": [], "excluded": []}),
+            select_filter("all", scope={"excluded": []}),
+        ]
+    }
+    scopes = [
+        op
+        for op in convert_dashboard(position, metadata, CHARTS).ops
+        if op["op"] == "set_scope"
+    ]
+
+    assert scopes == [
+        {
+            "op": "set_scope",
+            "kind": "filter",
+            "id": "filter-none",
+            "scope": {"mode": "custom", "targets": []},
+        }
+    ]
+
+
+def test_a_chart_placed_twice_keeps_every_placement_in_scopes_and_refresh() -> None:
+    position = dashboard(
+        component("TABS", "TABS-1", ["TAB-a", "TAB-b"]),
+        **{
+            "TAB-a": component("TAB", "TAB-a", ["ROW-1"], text="Sales"),
+            "TAB-b": component("TAB", "TAB-b", ["ROW-2"], text="Ops"),
+            "ROW-1": component("ROW", "ROW-1", ["CHART-1", "CHART-2"]),
+            "ROW-2": component("ROW", "ROW-2", ["CHART-1b"]),
+            "CHART-1": component("CHART", "CHART-1", chartId=1, width=6),
+            "CHART-2": component("CHART", "CHART-2", chartId=2, width=6),
+            "CHART-1b": component("CHART", "CHART-1b", chartId=1),
+        },
+    )
+    metadata = {
+        "native_filter_configuration": [
+            select_filter("region", scope={"rootPath": ["ROOT_ID"], "excluded": [2]}),
+        ],
+        "refresh_frequency": 60,
+        "timed_refresh_immune_slices": [1],
+    }
+    result = convert_dashboard(position, metadata, CHARTS)
+    others = [op for op in result.ops if op["op"] != "add"]
+
+    assert result.chart_nodes[1] == ["revenue-trend", "revenue-trend-2"]
+    assert others == [
+        {
+            "op": "set_scope",
+            "kind": "filter",
+            "id": "filter-region",
+            "scope": {
+                "mode": "custom",
+                "targets": ["revenue-trend", "revenue-trend-2"],
+            },
+        },
+        {
+            "op": "set_settings",
+            "key": "refresh",
+            "value": {"interval": 60, "exempt": ["revenue-trend", "revenue-trend-2"]},
+        },
+    ]
