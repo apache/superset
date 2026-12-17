@@ -58,6 +58,7 @@ from superset.sql.dialects import (
     Databend,
     DB2,
     Dremio,
+    Firebird,
     Firebolt,
     Hana,
     OpenSearch,
@@ -202,7 +203,7 @@ SQLGLOT_DIALECTS = {
     # "dynamodb": ???
     # "elasticsearch": ???
     # "exa": ???
-    # "firebird": ???
+    "firebird": Firebird,
     "firebolt": Firebolt,
     "gsheets": Dialects.SQLITE,
     "greenplum": Dialects.POSTGRES,
