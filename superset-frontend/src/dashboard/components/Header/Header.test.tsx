@@ -1445,8 +1445,14 @@ const headerActionsMenuVisibilityCases = [
         dash_edit_perm: true,
         dash_save_perm: true,
       },
+      user: {
+        ...initialState.user,
+        roles: { Admin: [['can_write', 'Canvas']] },
+      },
     },
-    featureFlags: { VERSION_HISTORY: true },
+    // The canvas flag and permission are on, so only edit mode hides the
+    // convert item.
+    featureFlags: { VERSION_HISTORY: true, CANVAS: true },
     // Edit properties and Save as are authoring actions available in edit
     // mode; Refresh dashboard, auto-refresh, and version history are
     // consumption-only actions hidden while editing.

@@ -415,7 +415,7 @@ export const useHeaderActionsMenu = ({
         label: t('View version history'),
       });
     }
-    if (userCanConvertToCanvas && !editMode) {
+    if (userCanConvertToCanvas && !editMode && !isMobile) {
       menuItems.push({
         key: MenuKeys.ConvertToCanvas,
         label: t('Create canvas from dashboard'),

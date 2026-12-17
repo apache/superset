@@ -140,6 +140,7 @@ export default function ConvertToCanvasModal({
             <Form.Item label={t('Canvas title')} required>
               <Input
                 value={title}
+                maxLength={500}
                 onChange={event => setTitle(event.target.value)}
                 data-test="convert-to-canvas-title"
               />
