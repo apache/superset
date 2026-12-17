@@ -2569,7 +2569,11 @@ test('Save as still sends the policy and frequency with the copy', async () => {
 test('a merging copy inherits unchanged policy data while the flag is off', async () => {
   disableConfirmDashboardDiff();
   try {
-    const { getState, dispatch, data } = setupPolicySave();
+    const legacy = { legacy: [Infinity, false] };
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: legacy,
+      baselinePolicy: legacy,
+    });
     postStub.mockRestore();
     postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
       json: { result: { ...mockDashboardData, id: 999 } },

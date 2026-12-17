@@ -61,6 +61,7 @@ import { shouldAutoRefreshSkipChart } from 'src/dashboard/util/charts/isChartLoa
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
 import getSaveRefusalReason from 'src/dashboard/util/getSaveRefusalReason';
 import getCopyRefreshAdjustment from 'src/dashboard/util/getCopyRefreshAdjustment';
+import { parseDashboardMetadata } from 'src/dashboard/util/dashboardMetadata';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CONFIRM_OVERWRITE_DASHBOARD_METADATA } from 'src/logger/LogUtils';
@@ -707,7 +708,7 @@ export function saveDashboardRequest(
           logging.error('Error fetching dashboard datasets:', error);
         });
       if (updatedDashboard.json_metadata) {
-        const parsedMetadata: JsonObject = JSON.parse(
+        const parsedMetadata: JsonObject = parseDashboardMetadata(
           updatedDashboard.json_metadata as string,
         );
         const { refreshSettingsBaseline } = getState().dashboardInfo;

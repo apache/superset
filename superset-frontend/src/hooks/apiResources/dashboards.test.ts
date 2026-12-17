@@ -171,3 +171,27 @@ test('keeps transformed datasets stable across unrelated rerenders', async () =>
 
   expect(result.current.result).toBe(datasets);
 });
+
+test('useDashboard preserves unchecked policy numbers for Advanced edits', async () => {
+  const flags = window.featureFlags;
+  window.featureFlags = { ...flags, AUTO_REFRESH_POLICY: false };
+  const policy = '{"legacy":[9007199254740993,1e400,false]}';
+  fetchMock.get('glob:*/api/v1/dashboard/81?q=*', {
+    result: {
+      id: 81,
+      json_metadata: `{"auto_refresh_policy":${policy},"refresh_frequency":300}`,
+      position_json: '{}',
+    },
+  });
+  try {
+    const { result } = renderHook(() => useDashboard(81));
+    await waitFor(() => expect(result.current.status).toBe('complete'));
+    expect(
+      JSON.stringify(result.current.result?.metadata.auto_refresh_policy),
+    ).toBe(policy);
+    expect(result.current.result?.metadata.refresh_frequency).toBe(300);
+  } finally {
+    window.featureFlags = flags;
+    fetchMock.clearHistory().removeRoutes();
+  }
+});

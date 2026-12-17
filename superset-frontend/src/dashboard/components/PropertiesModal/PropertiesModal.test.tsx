@@ -2683,7 +2683,7 @@ test('a rename names both stored unknown policy keys and sends the update', asyn
 const STALE_POLICY_ERROR =
   'Auto-refresh policy was changed by another owner. Reload to see the current setting.';
 
-const mockStoredPolicy = (policy: unknown) => {
+const mockStoredPolicy = (policy: unknown, rawMetadata?: string) => {
   const { SupersetClient } = SupersetCore;
   const originalGet = SupersetClient.get.bind(SupersetClient);
   return jest.spyOn(SupersetClient, 'get').mockImplementation(request =>
@@ -2692,10 +2692,12 @@ const mockStoredPolicy = (policy: unknown) => {
           json: {
             result: {
               ...dashboardInfo,
-              json_metadata: JSON.stringify({
-                auto_refresh_policy: policy,
-                refresh_frequency: 0,
-              }),
+              json_metadata:
+                rawMetadata ??
+                JSON.stringify({
+                  auto_refresh_policy: policy,
+                  refresh_frequency: 0,
+                }),
             },
           },
         } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>)
@@ -2994,3 +2996,73 @@ test.each([true, false])(
     }
   },
 );
+
+test('a disabled policy with overflow is omitted on an unrelated edit', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const metadata = JSON.parse(
+    '{"auto_refresh_policy":{"legacy":[1e400]},"refresh_frequency":60}',
+  );
+  await renderRefreshModal(metadata, { enabled: false });
+  expect(await save(put)).not.toHaveProperty('auto_refresh_policy');
+});
+
+test.each([true, false])(
+  'a disabled Advanced replacement preserves nested digits on Apply=%s',
+  async onlyApply => {
+    const put = mockPut().mockResolvedValue(new Response('{}'));
+    const { props } = await renderRefreshModal(
+      { auto_refresh_policy: { legacy: [false] } },
+      { enabled: false, onlyApply },
+    );
+    await typeJson(
+      '{"auto_refresh_policy":{"legacy":[0,9007199254740993,1e400]}}',
+    );
+    if (onlyApply) {
+      await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+      await waitFor(() => expect(props.onSubmit).toHaveBeenCalledTimes(1));
+    } else {
+      await save(put);
+    }
+    const text = onlyApply
+      ? props.onSubmit.mock.calls[0][0].jsonMetadata
+      : JSON.parse(String(put.mock.calls[0][0].body)).json_metadata;
+    expect(text.replace(/\s/g, '')).toContain(
+      '"legacy":[0,9007199254740993,1e400]',
+    );
+  },
+);
+
+test('a disabled Advanced edit can replace an object with null', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  await renderRefreshModal(
+    { auto_refresh_policy: { legacy: [false] } },
+    { enabled: false },
+  );
+  await typeJson({ auto_refresh_policy: null });
+  expect((await save(put)).auto_refresh_policy).toBeNull();
+});
+
+test('a disabled policy read from the API keeps exact digits when editing a sibling', async () => {
+  mockedIsFeatureEnabled.mockReturnValue(false);
+  const digits = `1${'0'.repeat(400)}`;
+  const get = mockStoredPolicy(
+    null,
+    `{"color_scheme":"supersetColors","auto_refresh_policy":{"legacy":[9007199254740993,${digits},false]}}`,
+  );
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  try {
+    render(<PropertiesModal {...createProps()} />, { useRedux: true });
+    await screen.findByTestId('dashboard-edit-properties-form');
+    const initial = (await jsonEditor()).value;
+    await typeJson(initial.replace('false', '0'));
+    await save(put);
+    expect(
+      JSON.parse(String(put.mock.calls[0][0].body)).json_metadata.replace(
+        /\s/g,
+        '',
+      ),
+    ).toContain(`"legacy":[9007199254740993,${digits},0]`);
+  } finally {
+    get.mockRestore();
+  }
+});

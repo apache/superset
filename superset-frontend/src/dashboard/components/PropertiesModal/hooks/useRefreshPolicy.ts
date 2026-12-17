@@ -21,6 +21,7 @@ import { useSelector } from 'react-redux';
 import { isEqual } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
 import type { RefSelectProps } from '@superset-ui/core/components';
+import { parseDashboardMetadata } from 'src/dashboard/util/dashboardMetadata';
 import { RootState } from 'src/dashboard/types';
 import {
   ALLOWED_KEY,
@@ -94,7 +95,7 @@ export const parseJsonObject = (
     return {};
   }
   try {
-    const parsed = JSON.parse(text);
+    const parsed = parseDashboardMetadata(text);
     return isPlainObject(parsed) ? parsed : undefined;
   } catch {
     return undefined;

@@ -46,6 +46,7 @@ import {
 } from '@superset-ui/core/components';
 import { findPermission } from 'src/utils/findPermission';
 import { useIsMobile } from 'src/hooks/useIsMobile';
+import { parseDashboardMetadata } from 'src/dashboard/util/dashboardMetadata';
 import { safeStringify } from 'src/utils/safeStringify';
 import Subject from 'src/types/Subject';
 import { DashboardLayout, RootState } from 'src/dashboard/types';
@@ -639,9 +640,16 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
 
   const handleOnPropertiesChange = useCallback(
     (updates: DashboardPropertiesUpdate) => {
-      const applied: RootState['dashboardInfo']['metadata'] = JSON.parse(
+      const applied = parseDashboardMetadata(
         updates.jsonMetadata || '{}',
-      );
+      ) as RootState['dashboardInfo']['metadata'];
+      if (
+        !isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) &&
+        !Object.hasOwn(applied, 'auto_refresh_policy')
+      ) {
+        applied.auto_refresh_policy =
+          dashboardInfo.metadata?.auto_refresh_policy;
+      }
       boundActionCreators.dashboardInfoChanged({
         slug: updates.slug,
         description: updates.description,

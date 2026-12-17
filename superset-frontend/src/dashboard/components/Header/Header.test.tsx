@@ -2446,3 +2446,18 @@ test('keyboard users can save the only available interval for the session', asyn
   );
   expect(setRefreshFrequency).toHaveBeenCalledWith(0, false);
 });
+
+test('disabled Apply keeps an omitted legacy policy in the draft', async () => {
+  window.featureFlags = {};
+  const legacy = { legacy: [Infinity] };
+  setup(
+    editStateWithMetadata(
+      { auto_refresh_policy: legacy, refresh_frequency: 300 },
+      300,
+    ),
+  );
+  await applyProperties({ refresh_frequency: 300 });
+  expect(
+    dashboardInfoChanged.mock.calls[0][0].metadata.auto_refresh_policy,
+  ).toEqual(legacy);
+});

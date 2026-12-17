@@ -17,8 +17,11 @@
  * under the License.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { omit } from 'lodash-es';
-import jsonStringify from 'json-stringify-pretty-compact';
+import { isEqual, omit } from 'lodash-es';
+import {
+  parseDashboardMetadata,
+  stringifyDashboardMetadata as jsonStringify,
+} from 'src/dashboard/util/dashboardMetadata';
 import {
   Form,
   Collapse,
@@ -339,7 +342,14 @@ const PropertiesModal = ({
         'async_mode',
       ]);
 
-      setJsonMetadata(metaDataCopy ? jsonStringify(metaDataCopy) : '');
+      const rendered = jsonStringify(metaDataCopy);
+      setJsonMetadata(rendered);
+      // A caller may only have a parsed legacy value (including Infinity).
+      // Compare disabled edits with the actual draft presented to the editor.
+      openedPolicy.current =
+        !refreshPolicyEnabled && metadata?.[POLICY_KEY] !== undefined
+          ? parseDashboardMetadata(rendered)[POLICY_KEY]
+          : metadata?.[POLICY_KEY];
       setRefreshFrequency(
         metadata?.refresh_frequency === undefined
           ? 0
@@ -349,14 +359,13 @@ const PropertiesModal = ({
         (metadata?.async_mode as AsyncModeOverride | undefined) || 'default',
       );
       loadRefreshPolicy(metadata);
-      openedPolicy.current = metadata?.[POLICY_KEY];
       setShowChartTimestamps(metadata?.show_chart_timestamps ?? false);
       originalDashboardMetadata.current = metadata;
       setCustomTimePresets(
         normalizeCustomPresets(metadata?.custom_time_presets),
       );
     },
-    [form, loadRefreshPolicy],
+    [form, loadRefreshPolicy, refreshPolicyEnabled],
   );
 
   const fetchDashboardDetails = useCallback(() => {
@@ -369,7 +378,7 @@ const PropertiesModal = ({
     }).then(response => {
       const dashboard = response.json.result;
       const jsonMetadataObj = dashboard.json_metadata?.length
-        ? JSON.parse(dashboard.json_metadata)
+        ? parseDashboardMetadata(dashboard.json_metadata)
         : {};
 
       handleDashboardData({
@@ -386,7 +395,7 @@ const PropertiesModal = ({
   // mid-edit with unparsable text" and avoid clobbering the latter.
   const parseJsonMetadata = () => {
     try {
-      return jsonMetadata?.length ? JSON.parse(jsonMetadata) : {};
+      return jsonMetadata?.length ? parseDashboardMetadata(jsonMetadata) : {};
     } catch (_) {
       return undefined;
     }
@@ -535,6 +544,12 @@ const PropertiesModal = ({
       updateMetadata: false,
     });
 
+    if (
+      !refreshPolicyEnabled &&
+      isEqual(jsonMetadataObj[POLICY_KEY], openedPolicy.current)
+    ) {
+      delete jsonMetadataObj[POLICY_KEY];
+    }
     currentJsonMetadata = jsonStringify(jsonMetadataObj);
 
     const moreOnSubmitProps: {
