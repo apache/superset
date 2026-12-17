@@ -226,7 +226,7 @@ def unsupported_semantic_views(view_ids: Iterable[int]) -> dict[int, str]:
     return {
         view.id: view.semantic_layer.type
         for view in db.session.query(SemanticView).filter(SemanticView.id.in_(wanted))
-        if view.semantic_layer is None or view.semantic_layer.type not in registry
+        if view.semantic_layer.type not in registry
     }
 
 
@@ -284,14 +284,18 @@ def current_selection_version(view_id: int) -> str | None:
     return version if isinstance(version, str) else None
 
 
-def with_selection_versions(props: dict[str, Any]) -> dict[str, Any]:
+def with_selection_versions(
+    props: dict[str, Any], previous: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """
     ``props`` with each versioned semantic view it binds without a selection
-    version stamped with the view's current one. A versioned view refuses a
-    query without the version its members were selected under, so a binding
-    written without one, by hand or by an agent, runs as one written with the
-    version ``list_metrics`` returned. A version that is set is kept: it says
-    which members the binding meant, which the host can't know better.
+    version stamped with a version. A versioned view refuses a query without
+    the version its members were selected under, so a binding written without
+    one, by hand or by an agent, runs as one written with the version
+    ``list_metrics`` returned. A version that is set is kept: it says which
+    members the binding meant, which the host can't know better. So is the one
+    ``previous`` held for the same view: a write that omits it must not mark
+    a binding made under an older version as current.
     """
     stamped = dict(props)
     for key in (None, "dataBinding"):
@@ -303,7 +307,14 @@ def with_selection_versions(props: dict[str, Any]) -> dict[str, Any]:
             continue
         if source.get("semanticSelectionVersion") is not None:
             continue
-        version = current_selection_version(view_id)
+        before = previous if key is None else (previous or {}).get(key)
+        version = (
+            before.get("semanticSelectionVersion")
+            if isinstance(before, dict) and before.get("semanticViewId") == view_id
+            else None
+        )
+        if version is None:
+            version = current_selection_version(view_id)
         if version is None:
             continue
         if key is None:
@@ -326,9 +337,7 @@ def newly_unreadable(
     bound doesn't need access to its dataset.
     """
     bound = bound_sources(props)
-    if not bound or (
-        previous is not None and _without_title(props) == _without_title(previous)
-    ):
+    if not bound or retitled_only(props, previous):
         return {}
     ids = {
         source_type: {source.id for source in bound if source.type == source_type}
@@ -346,6 +355,11 @@ def newly_unreadable(
 
 def _without_title(props: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in props.items() if key != "title"}
+
+
+def retitled_only(props: dict[str, Any], previous: dict[str, Any] | None) -> bool:
+    """Whether ``props`` differs from ``previous`` in its title alone."""
+    return previous is not None and _without_title(props) == _without_title(previous)
 
 
 class WidgetContentError(ValueError):
@@ -414,7 +428,9 @@ def entity_props(
                 for source, path in denied.items()
             },
         )
-    if unsupported := unsupported_bindings(upgraded):
+    if not retitled_only(upgraded, previous) and (
+        unsupported := unsupported_bindings(upgraded)
+    ):
         raise WidgetContentError(
             "props",
             {
@@ -422,7 +438,7 @@ def entity_props(
                 for path, message in unsupported.items()
             },
         )
-    return with_selection_versions(upgraded), widget.schema_version
+    return with_selection_versions(upgraded, previous), widget.schema_version
 
 
 def overlapping(earlier: Iterable[Touch], later: Iterable[Touch]) -> set[str]:
@@ -697,7 +713,7 @@ class _Applier:
             raise ValueError(f"{op.id!r} does not hold a registered widget")
         props = current_props(widget, op.props, op.schema_version)
         self.check_bindings(props, node.get("props"))
-        node["props"] = with_selection_versions(props)
+        node["props"] = with_selection_versions(props, node.get("props"))
         node["schemaVersion"] = widget.schema_version
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
 
@@ -717,7 +733,7 @@ class _Applier:
         self.check_bindings(props, stored.props)
         self.pending[widget_id] = dataclasses.replace(
             stored,
-            props=with_selection_versions(props),
+            props=with_selection_versions(props, stored.props),
             schema_version=widget.schema_version,
         )
         return AppliedOperation(
@@ -916,6 +932,8 @@ class _Applier:
             raise ValueError(
                 f"unknown {min(denied).label}, or no access to it",
             )
+        if retitled_only(props, previous):
+            return
         if unsupported := unsupported_bindings(props):
             raise ValueError(min(unsupported.values()))
 
