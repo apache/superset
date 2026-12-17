@@ -664,7 +664,7 @@ their legacy projection; explicitly empty sets refuse those axes independently
 of the operation list. A malformed declaration refuses only operations.
 
 This is metadata, not an access grant or a replacement for query validation.
-Source-owned authorization, RLS, saved charts, caches, chart pickers and SQL Lab
+Source-owned authorization, RLS, saved charts, caches, the chart-type picker and SQL Lab
 actions do not read it. A consumer that adopts it must treat an old server's
 missing list as unknown, not as an explicit refusal.
 
