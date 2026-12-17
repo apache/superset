@@ -529,9 +529,9 @@ def test_chart_all_text_table_name_without_table_join(
 ) -> None:
     """Match a dataset name on a query that does not join ``Slice.table``.
 
-    Pickers that select only chart columns never join the dataset, so the
-    dataset-name term must be self-contained rather than turn the query into
-    a cartesian product that returns every chart.
+    Requests that narrow ``select_columns`` to chart fields never join the
+    dataset, so the dataset-name term must be self-contained rather than turn
+    the query into a cartesian product that returns every chart.
     """
     # pylint: disable=import-outside-toplevel
     from superset.charts.filters import ChartAllTextFilter
@@ -550,7 +550,11 @@ def test_chart_all_text_table_name_without_table_join(
 def test_chart_all_text_skips_archived_dataset_name(
     chart_fixtures: SimpleNamespace,
 ) -> None:
-    """A soft-deleted dataset's name no longer matches its charts."""
+    """A soft-deleted dataset's name does not match its charts.
+
+    The soft-delete listener does not reach the ``has()`` subquery, so the
+    ``where_not_deleted()`` predicate must be explicit.
+    """
     # pylint: disable=import-outside-toplevel
     from datetime import datetime
 
