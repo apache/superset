@@ -306,6 +306,40 @@ def test_schema_only_role_keeps_access_after_upgrade(mocker, session) -> None:
     assert ("[my_db].[main].[public]", "schema_access") not in role_views()
 
 
+def test_configuration_method_follows_the_uri_scheme(engine) -> None:
+    """Converted rows open the dynamic form; downgrade restores the URI form."""
+    with Session(engine) as seed:
+        seed.add_all(
+            [
+                Database(
+                    id=1,
+                    sqlalchemy_uri=f"databricks+pyodbc://token:{MASK}@host:443/main",
+                    extra=EXTRA,
+                    configuration_method="sqlalchemy_form",
+                ),
+                Database(
+                    id=2,
+                    sqlalchemy_uri="postgresql://u:p@host/db",
+                    extra=None,
+                    configuration_method="sqlalchemy_form",
+                ),
+            ]
+        )
+        seed.commit()
+
+    with engine.begin() as conn:
+        _run(migration.upgrade, conn)
+    with Session(engine) as check:
+        assert check.get(Database, 1).configuration_method == "dynamic_form"
+        assert check.get(Database, 2).configuration_method == "sqlalchemy_form"
+
+    with engine.begin() as conn:
+        _run(migration.downgrade, conn)
+    with Session(engine) as check:
+        assert check.get(Database, 1).configuration_method == "sqlalchemy_form"
+        assert check.get(Database, 2).configuration_method == "sqlalchemy_form"
+
+
 def test_upgrade_is_idempotent(engine) -> None:
     with Session(engine) as seed:
         seed.add(

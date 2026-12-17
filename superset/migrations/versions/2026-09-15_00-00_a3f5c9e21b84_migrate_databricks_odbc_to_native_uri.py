@@ -57,9 +57,15 @@ connections and their schema permissions are still ``[db].[schema]``. The native
 spec reads the default catalog from the connection, which turns the same schema
 permissions into ``[db].[catalog].[schema]``. For converted rows that name a
 catalog (in the URI query or ``connect_args``) ``upgrade`` therefore runs the
-catalog permission upgrade, so roles holding only a schema grant keep access, and
+catalog permission upgrade (without connecting to the workspace to discover other
+catalogs), so roles holding only a schema grant keep access, and
 ``downgrade`` reverses it. Rows that name no catalog are left alone: resolving
 their default catalog needs a live connection to the workspace.
+
+The edit form opens in whichever ``configuration_method`` a connection was saved
+with, and ODBC connections were all saved as ``sqlalchemy_form``, which shows only
+the raw URI field even once the engine spec offers the dynamic form. ``upgrade``
+therefore sets ``dynamic_form`` on converted rows and ``downgrade`` sets it back.
 
 A row whose ``extra`` is not a valid JSON object is logged and skipped in both
 directions rather than aborting the run. ``paginated_update`` commits per
@@ -79,7 +85,7 @@ import logging
 from typing import Any
 
 from alembic import op
-from sqlalchemy import Column, Integer, Text
+from sqlalchemy import Column, Integer, String, Text
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import declarative_base, lazyload
@@ -96,6 +102,11 @@ logger = logging.getLogger("alembic.env")
 
 Base = declarative_base()
 
+# Values of ``Database.configuration_method``. ODBC connections only ever expose
+# the raw URI field, so they are always saved with the SQLAlchemy form method.
+SQLALCHEMY_FORM = "sqlalchemy_form"
+DYNAMIC_FORM = "dynamic_form"
+
 ODBC_SCHEME = "databricks+pyodbc"
 NATIVE_SCHEME = "databricks"
 
@@ -111,6 +122,7 @@ class Database(Base):  # type: ignore
     id = Column(Integer, primary_key=True)
     sqlalchemy_uri = Column(Text, nullable=False)
     extra = Column(Text)
+    configuration_method = Column(String(255))
 
 
 def _swap_scheme(uri: str, old: str, new: str) -> str | None:
@@ -197,7 +209,12 @@ def _apply_catalog_perms(session: Any, catalogs: dict[int, str], upgrade: bool) 
     for database in databases:
         try:
             if upgrade:
-                upgrade_database_catalogs(database, catalogs[database.id], session)
+                upgrade_database_catalogs(
+                    database,
+                    catalogs[database.id],
+                    session,
+                    discover_catalogs=False,
+                )
             else:
                 downgrade_database_catalogs(database, catalogs[database.id], session)
         except GenericDBException as ex:
@@ -226,6 +243,7 @@ def upgrade() -> None:
         extra[MIGRATION_MARKER] = _marker_value(database)
         database.sqlalchemy_uri = updated
         database.extra = json.dumps(extra)
+        database.configuration_method = DYNAMIC_FORM
         if catalog := _explicit_catalog(updated, extra):
             catalogs[database.id] = catalog
 
@@ -253,6 +271,7 @@ def downgrade() -> None:
         if reverted is None:
             continue
         database.sqlalchemy_uri = reverted
+        database.configuration_method = SQLALCHEMY_FORM
         if catalog := _explicit_catalog(reverted, extra):
             catalogs[database.id] = catalog
         extra.pop(MIGRATION_MARKER, None)
