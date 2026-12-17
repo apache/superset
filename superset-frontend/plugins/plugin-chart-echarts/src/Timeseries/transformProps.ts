@@ -102,6 +102,7 @@ import {
   getLegendScrollDataIndex,
   getMinAndMaxFromBounds,
   getTemporalAxisTickConfig,
+  measureTextWidth,
   resolveTemporalTickValues,
   XAxisSortSeries,
 } from '../utils/series';
@@ -121,10 +122,11 @@ import {
   reorderForecastSeries,
 } from '../utils/forecast';
 import { convertInteger } from '../utils/convertInteger';
-import { defaultGrid, defaultYAxis } from '../defaults';
+import { defaultGrid, defaultLegendPadding, defaultYAxis } from '../defaults';
 import {
   getBaselineSeriesForStream,
   getPadding,
+  getTimeseriesLegendMaxWidth,
   getViableTimeseriesEchartOptions,
   transformEventAnnotation,
   transformFormulaAnnotation,
@@ -2147,7 +2149,18 @@ export default function transformProps(
       type: legendType,
     });
   };
-  const initialLegendLayout = getLegendLayout(legendMargin);
+  // The fixed scroll legend allowance can exceed the entire card. Apply
+  // the same cap as the HTML legend unless the author supplied a margin.
+  const maxSideWidth = getTimeseriesLegendMaxWidth(width);
+  const rightLegendWidth =
+    nativeLegendVisible &&
+    !isHorizontal &&
+    legendOrientation === LegendOrientation.Right &&
+    typeof legendMargin !== 'number' &&
+    maxSideWidth < defaultLegendPadding[legendOrientation]
+      ? maxSideWidth
+      : undefined;
+  const initialLegendLayout = getLegendLayout(rightLegendWidth ?? legendMargin);
   const legendLayout =
     nativeLegendVisible &&
     isHorizontal &&
@@ -2261,9 +2274,20 @@ export default function transformProps(
   const parsedXAxisMinInterval = parseMinInterval(xAxisMinInterval);
   const parsedYAxisMinInterval = parseMinInterval(yAxisMinInterval);
 
+  // Keep the full names for tooltips when they don't fit on the canvas.
+  const titleOptions = {
+    nameTruncate: { maxWidth: plotWidth },
+    tooltip: { show: true },
+  };
+  const truncateXAxisTitle =
+    !isHorizontal &&
+    plotWidth > 0 &&
+    !!xAxisTitle &&
+    measureTextWidth(xAxisTitle, theme) > plotWidth;
   let xAxis: any = {
     type: xAxisType,
     name: xAxisTitle,
+    ...(truncateXAxisTitle && titleOptions),
     nameGap: convertInteger(xAxisTitleMargin),
     nameLocation: 'middle',
     ...((xAxisType === AxisType.Category || xAxisType === AxisType.Time) && {
@@ -2312,6 +2336,15 @@ export default function transformProps(
           Math.floor(height / TIMESERIES_CONSTANTS.yAxisPixelsPerTick),
         );
 
+  // A top title is centered over the Y axis. A long name can start
+  // outside the canvas even when the chart itself is wide.
+  const alignTopTitle =
+    !isHorizontal &&
+    !isSmallChart &&
+    plotWidth > 0 &&
+    yAxisTitlePosition === 'Top' &&
+    !!yAxisTitle &&
+    measureTextWidth(yAxisTitle, theme) > 2 * padding.left;
   let yAxis: any = {
     ...defaultYAxis,
     type: logAxis ? AxisType.Log : AxisType.Value,
@@ -2340,6 +2373,10 @@ export default function transformProps(
     axisTick: { show: isSmallChart ? false : axisTicks },
     scale: truncateYAxis,
     name: isSmallChart ? undefined : yAxisTitle,
+    ...(alignTopTitle && {
+      ...titleOptions,
+      nameTextStyle: { align: 'left' },
+    }),
     nameGap: convertInteger(yAxisTitleMargin),
     nameLocation: yAxisTitlePosition === 'Left' ? 'middle' : 'end',
   };
@@ -2351,6 +2388,10 @@ export default function transformProps(
     xAxisLabelRotation !== 0 &&
     !isHorizontal
   ) {
+    // Rotating the labels alone cannot separate them on a very narrow plot.
+    if (rightLegendWidth !== undefined && !showAllLabels) {
+      xAxis.axisLabel.hideOverlap = true;
+    }
     padding.right = Math.max(
       padding.right || 0,
       TIMESERIES_CONSTANTS.gridOffsetRight +
@@ -2358,6 +2399,15 @@ export default function transformProps(
           Math.abs(Math.sin((xAxisLabelRotation * Math.PI) / 180)) * 80,
         ),
     );
+  }
+
+  if (rightLegendWidth !== undefined) {
+    // ECharts stops moving the axis once the plot reaches its minimum
+    // width. Allow for the extra padding from rotated time labels, too.
+    const available = Math.max(0, width - padding.left - padding.right);
+    yAxis.axisLabel.width = Math.min(rightLegendWidth, available);
+    yAxis.axisLabel.overflow = 'truncate';
+    yAxis.tooltip = { show: true };
   }
 
   if (isHorizontal) {
@@ -2390,9 +2440,9 @@ export default function transformProps(
     grid: {
       ...defaultGrid,
       ...padding,
-      // Compact charts prioritize a viable coordinate system over keeping
-      // axis labels inside an already constrained grid rectangle.
-      containLabel: !usesCompactLayout,
+      // On constrained grids, let ECharts fit the axes to the canvas.
+      // Legacy containLabel subtracts ticks from the remaining plot.
+      containLabel: !usesCompactLayout && rightLegendWidth === undefined,
     },
     xAxis,
     yAxis,
@@ -2591,6 +2641,7 @@ export default function transformProps(
         zoomable,
         legendState,
         padding,
+        rightLegendWidth,
       ),
       scrollDataIndex: getLegendScrollDataIndex(
         legendIndex,
