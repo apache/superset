@@ -28,8 +28,10 @@ from superset.mcp_service.system.system_utils import (
     calculate_feature_availability,
 )
 from superset.views.base import BaseFilter
+from tests.unit_tests.conftest import with_feature_flags
 
 
+@with_feature_flags(SOFT_DELETE=True)
 def test_calculate_dashboard_breakdown_counts_only_accessible_dashboards(
     session: Session,
 ) -> None:
@@ -45,11 +47,15 @@ def test_calculate_dashboard_breakdown_counts_only_accessible_dashboards(
     Model.metadata.create_all(session.get_bind())
     charts = [
         Slice(slice_name=name, datasource_id=1, datasource_type="table")
-        for name in ("first", "second")
+        for name in ("first", "second", "trashed")
     ]
+    charts[2].soft_delete()
     session.add_all(
         [
-            Dashboard(dashboard_title="Two charts", published=True, slices=charts),
+            Dashboard(dashboard_title="Two charts", published=True, slices=charts[:2]),
+            Dashboard(
+                dashboard_title="Trashed chart", published=True, slices=charts[2:]
+            ),
             Dashboard(dashboard_title="Empty", published=True),
             Dashboard(dashboard_title="Hidden", published=False, slices=charts[:1]),
         ]
@@ -63,10 +69,10 @@ def test_calculate_dashboard_breakdown_counts_only_accessible_dashboards(
             {"dashboards": DashboardDAO},
         )
 
-    assert result.published == 2
+    assert result.published == 3
     assert result.unpublished == 0
     assert result.with_charts == 1
-    assert result.without_charts == 1
+    assert result.without_charts == 2
 
 
 def test_calculate_feature_availability_returns_menus():
