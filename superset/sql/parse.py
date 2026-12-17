@@ -195,6 +195,7 @@ SQLGLOT_DIALECTS = {
     "databricks": Dialects.DATABRICKS,
     "db2": DB2,
     # "denodo": ???
+    "doris": Dialects.DORIS,
     "dremio": Dremio,
     "drill": Dialects.DRILL,
     "druid": Dialects.DRUID,
@@ -437,6 +438,127 @@ def is_constant_expression(expression: str, engine: str = "base") -> bool:
     if isinstance(node, exp.Boolean):
         return dialect != Dialects.SQLITE
     return node.is_number or isinstance(node, (exp.Literal, exp.Null))
+
+
+def _parse_single_projection(expression: str, engine: str) -> exp.Expression | None:
+    """
+    Parse ``SELECT <expression>`` and return its only projection, or ``None``
+    when it doesn't parse, exceeds ``SQL_MAX_PARSE_LENGTH``, or carries more
+    than one projection or any other clause (``ds FROM t``).
+
+    The engine's dialect is tried first, then the permissive base dialect:
+    sqlglot doesn't model every engine function (e.g. MySQL's
+    ``DATE_ADD(ds, 1)``), and callers only need the shape of the expression.
+    """
+    sql = f"SELECT {expression}"
+    try:
+        _check_script_length(sql, engine)
+    except SupersetParseError:
+        return None
+    for dialect in dict.fromkeys((SQLGLOT_DIALECTS.get(engine), None)):
+        try:
+            parsed = sqlglot.parse_one(sql, dialect=dialect)
+        except Exception:  # pylint: disable=broad-except  # noqa: S112
+            continue
+        if (
+            isinstance(parsed, exp.Select)
+            and len(parsed.expressions) == 1
+            and not any(
+                value for key, value in parsed.args.items() if key != "expressions"
+            )
+        ):
+            return parsed.expressions[0]
+        return None
+    return None
+
+
+def _is_qualified_name(tokens: list[Token]) -> bool:
+    """``name`` or ``a.b.name``: names separated by single dots."""
+    if len(tokens) % 2 == 0:
+        return False
+    return all(
+        token.token_type == TokenType.DOT
+        if i % 2
+        else token.token_type == TokenType.IDENTIFIER
+        or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", token.text) is not None
+        for i, token in enumerate(tokens)
+    )
+
+
+def _closing_paren_index(tokens: list[Token], start: int) -> int | None:
+    """Index of the ``)`` matching the ``(`` at ``tokens[start]``."""
+    depth = 0
+    for i, token in enumerate(tokens[start:], start):
+        if token.token_type == TokenType.L_PAREN:
+            depth += 1
+        elif token.token_type == TokenType.R_PAREN:
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _is_call_or_parenthesized(expression: str, engine: str) -> bool:
+    """
+    Lexically, is ``expression`` one call (``name(...)``, optionally qualified
+    as ``a.b.name(...)``) or one pair of outer parentheses, with the closing
+    parenthesis of that call or pair as its last token?
+
+    This complements the AST check in ``is_atomic_expression``: sqlglot maps some
+    operators onto function nodes (ClickHouse's ``c ? a : f(b)`` parses as
+    ``exp.If``), which only the source tokens tell apart from a real call.
+    """
+    tokens = None
+    for dialect in dict.fromkeys((SQLGLOT_DIALECTS.get(engine), None)):
+        try:
+            tokens = Dialect.get_or_raise(dialect).tokenize(expression)
+            break
+        except Exception:  # pylint: disable=broad-except  # noqa: S112
+            continue
+    start = next(
+        (
+            i
+            for i, token in enumerate(tokens or [])
+            if token.token_type == TokenType.L_PAREN
+        ),
+        None,
+    )
+    if not tokens or start is None:
+        return False
+    if start and not _is_qualified_name(tokens[:start]):
+        return False
+    return _closing_paren_index(tokens, start) == len(tokens) - 1
+
+
+def is_atomic_expression(expression: str, engine: str = "base") -> bool:
+    """
+    Return True if the SQL expression is a single operand that needs no
+    parentheses to be embedded in a larger expression: a bare column, a single
+    function call (``DATE_ADD(ds, 1)``, or schema-qualified such as
+    ``analytics.to_date(ds)``), or an expression already wrapped in one pair of
+    outer parentheses.
+
+    Anything with a top-level operator (``a + b``, ``x OR y``, ``a || b``), a
+    ``CASE`` expression, an alias, a comment, or any other clause is not
+    atomic. Fails closed (returns False) when the expression doesn't parse, so
+    one that can't be proven atomic is parenthesized by the caller.
+    """
+    if any(marker in expression for marker in ("--", "#", "/*", "//")):
+        # A comment could swallow whatever SQL follows the expression.
+        return False
+    node = _parse_single_projection(expression, engine)
+    if isinstance(node, exp.Column):
+        return True
+    # A function call or outer parentheses span the whole expression; this also
+    # rules out ``CASE ... END``, postfix forms such as ``x::date`` and
+    # operators sqlglot models as functions.
+    if node is None or not _is_call_or_parenthesized(expression, engine):
+        return False
+    # The tokens are ``name(...)`` here, and whether sqlglot models the call as
+    # a function or an operator (MySQL's ``MOD(a, 2)`` is ``exp.Mod``) doesn't
+    # matter; only a prefix keyword operator such as ``NOT (x)`` looks the same
+    # and still binds loosely.
+    return isinstance(node, exp.Paren) or not isinstance(node, exp.Unary)
 
 
 class LimitMethod(enum.Enum):

@@ -678,6 +678,13 @@ def _box_temporalized_columns(
     temporal_lookup = form_data.get("temporal_columns_lookup")
     if not time_grain or not isinstance(temporal_lookup, Mapping):
         return columns
+    # A semantic view accepts only its own dimensions, so mark the grained
+    # column as a reference to one rather than custom SQL.
+    reference: dict[str, bool] = (
+        {"isColumnReference": True}
+        if str(form_data.get("datasource") or "").endswith("__semantic_view")
+        else {}
+    )
     return [
         {
             "timeGrain": time_grain,
@@ -685,6 +692,7 @@ def _box_temporalized_columns(
             "sqlExpression": column,
             "label": column,
             "expressionType": "SQL",
+            **reference,
         }
         if isinstance(column, str) and temporal_lookup.get(column) is True
         else column
@@ -945,11 +953,49 @@ def _pivot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
         query["grouping_sets"] = _pivot_grouping_sets(form_data, rows, columns)
 
 
+def waterfall_orderby(
+    form_data: Mapping[str, Any], columns: list[Any], metrics: list[Any]
+) -> list[list[Any]]:
+    """Mirror the Waterfall ``buildQuery`` ORDER BY clause.
+
+    The grouping columns are always tiebreakers (ascending) so each category's
+    rows stay contiguous. When ``x_axis_sort`` is set it leads: a key that is
+    already a grouping column or a selected metric is referenced by label,
+    while any other dataset column is wrapped in MIN() so an aggregated query
+    can order by it without widening the GROUP BY (#42372). A key that is
+    itself a grouping column is dropped from the tiebreakers, since repeating
+    a column in ORDER BY is rejected by some engines (e.g. SQL Server).
+    """
+    base = [[column, True] for column in columns]
+    sort_key = form_data.get("x_axis_sort")
+    if not sort_key:
+        return base
+    ascending = form_data.get("x_axis_sort_asc")
+    ascending = True if ascending is None else bool(ascending)
+    sort_by: Any
+    if any(_label(column) == sort_key for column in columns):
+        sort_by = sort_key
+        base = [entry for entry in base if _label(entry[0]) != sort_key]
+    elif any(_label(metric, metric=True) == sort_key for metric in metrics):
+        sort_by = sort_key
+    else:
+        sort_by = {
+            "expressionType": "SIMPLE",
+            "column": {"column_name": sort_key},
+            "aggregate": "MIN",
+            "label": sort_key,
+            "hasCustomLabel": True,
+        }
+    return [[sort_by, ascending], *base]
+
+
 def _waterfall_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     x_axis = form_data.get("x_axis") or form_data.get("granularity_sqla")
     columns = [*_as_list(x_axis), *_as_list(form_data.get("groupby"))]
     query["columns"] = _deduplicate_fields(columns)
-    query["orderby"] = [[column, True] for column in query["columns"]]
+    query["orderby"] = waterfall_orderby(
+        form_data, query["columns"], query.get("metrics") or []
+    )
 
 
 def _gantt_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
