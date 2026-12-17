@@ -1303,14 +1303,15 @@ RAW_TABLE_FORM_DATA = {
     [
         ("table", RAW_TABLE_FORM_DATA),
         ("ag-grid-table", RAW_TABLE_FORM_DATA),
+        ("handlebars", RAW_TABLE_FORM_DATA),
         ("histogram_v2", {"column": "name", "bins": 5, "row_limit": 100}),
     ],
 )
 def test_unaggregated_queries_omit_metrics(
     viz_type: str, form_data: dict[str, Any]
 ) -> None:
-    # The frontend buildQuery leaves ``metrics`` undefined for raw tables and
-    # histograms. An empty list is not equivalent: any non-None ``metrics``
+    # The frontend buildQuery leaves ``metrics`` undefined for raw-mode
+    # queries and histograms. An empty list is not equivalent: any non-None ``metrics``
     # makes ``get_sqla_query`` add a GROUP BY over the selected columns.
     query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type)[
         "queries"
@@ -1377,6 +1378,7 @@ def duplicate_rows_database(mocker: MockerFixture, session: Any) -> Any:
     [
         ("table", RAW_TABLE_FORM_DATA),
         ("ag-grid-table", RAW_TABLE_FORM_DATA),
+        ("handlebars", RAW_TABLE_FORM_DATA),
         ("histogram_v2", {"column": "name", "bins": 5, "row_limit": 100}),
     ],
 )
@@ -1385,7 +1387,14 @@ def test_server_built_unaggregated_query_keeps_duplicate_rows(
 ) -> None:
     # Raw tables must show every row and histograms must bin every value, so
     # the SQL compiled from a server-built query context must not GROUP BY.
-    from superset.common.query_object import QueryObject
+    # Load the built query the way a stored query context is replayed (chart
+    # data schema, then the query object factory), so a ``metrics`` default
+    # added on that path would fail here too.
+    from unittest.mock import Mock
+
+    from superset.charts.schemas import ChartDataQueryObjectSchema
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object_factory import QueryObjectFactory
     from superset.connectors.sqla.models import SqlaTable, TableColumn
 
     table = SqlaTable(
@@ -1397,14 +1406,14 @@ def test_server_built_unaggregated_query_keeps_duplicate_rows(
     query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type)[
         "queries"
     ][0]
-    query_obj = QueryObject(
-        datasource=table,
-        columns=query["columns"],
-        metrics=query.get("metrics"),
-        orderby=query["orderby"],
-        row_limit=query["row_limit"],
-        is_timeseries=False,
+    loaded = ChartDataQueryObjectSchema().load(query)
+    assert loaded.get("metrics") is None
+    query_obj = QueryObjectFactory({"ROW_LIMIT": 100}, Mock()).create(
+        ChartDataResultType.FULL,
+        datasource_model_instance=table,
+        **loaded,
     )
+    assert query_obj.metrics is None
 
     sql = table.get_query_str_extended(query_obj.to_dict()).sql
     assert "GROUP BY" not in sql.upper()

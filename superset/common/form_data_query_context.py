@@ -520,10 +520,11 @@ def _base_query_object(  # noqa: C901
 ) -> dict[str, Any]:
     """Build the shared frontend-equivalent portion of a QueryObject."""
     columns, metrics, orderby = query_fields_from_form_data(form_data)
-    query: dict[str, Any] = {
-        "columns": columns,
-        "metrics": metrics,
-    }
+    query: dict[str, Any] = {"columns": columns}
+    if form_data.get("query_mode") != "raw":
+        # Like ``extractQueryFields``: raw mode leaves metrics undefined. An
+        # empty list would make ``get_sqla_query`` GROUP BY the columns.
+        query["metrics"] = metrics
     if orderby:
         query["orderby"] = orderby
 
@@ -1539,9 +1540,6 @@ def _table_queries(  # noqa: C901
         query["columns"] = list(
             form_data.get("all_columns") or form_data.get("columns") or []
         )
-        # Leave metrics unset, like the frontend: an empty list would make
-        # ``get_sqla_query`` GROUP BY the selected columns and drop duplicates.
-        query.pop("metrics", None)
         if raw_orderby := orderby_from_form_data(form_data, [], "table"):
             query["orderby"] = raw_orderby
         else:
