@@ -16,13 +16,16 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { render, screen, userEvent } from 'spec/helpers/testing-library';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import FilterBarRenderer from './FilterBarRenderer';
 import { useFilterPublisher } from './filterBar';
 
-/** A filter as the bar sees one: a value, published through the hook. */
+/**
+ * A filter as the bar sees one: a value, published through the hook from an
+ * effect on mount and on every change, as the real filter renderers do.
+ */
 function FakeFilter({
   nodeId,
   setFilterValue,
@@ -34,14 +37,15 @@ function FakeFilter({
   const publish = useFilterPublisher(nodeId, setFilterValue, () =>
     setValue(''),
   );
+  useEffect(() => {
+    publish(value || null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
   return (
     <input
       aria-label={nodeId}
       value={value}
-      onChange={event => {
-        setValue(event.target.value);
-        publish(event.target.value || null);
-      }}
+      onChange={event => setValue(event.target.value)}
     />
   );
 }
