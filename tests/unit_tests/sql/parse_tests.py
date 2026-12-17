@@ -4067,6 +4067,10 @@ def test_cap_limit_preserves_tsql_restrictions(
         ("a.id AS n, b.id AS n", "b.id AS n_2"),
         ("a.id AS n", None),
         ("COUNT(*)", None),
+        ("*", None),
+        ("a.*", None),
+        ("*, 1 + 1", None),
+        ("1 + 1, 2 + 2", None),
     ],
 )
 def test_cap_limit_oracle_complex_fetch_wraps_with_unique_names(
@@ -4102,6 +4106,71 @@ def test_cap_limit_preserves_oracle_restrictions_it_cannot_wrap(
         f"SELECT {projection} FROM a JOIN b ON a.id = b.id ORDER BY 1 {fetch}",  # noqa: S608
         "oracle",
     )
+    original = statement.format()
+
+    statement.cap_limit_value(10, method)
+
+    assert statement.format() == original
+    assert statement.get_limit_value() is None
+
+
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize(
+    "sql, renamed",
+    [
+        # A set operation takes its output names from its leftmost query.
+        (
+            "SELECT a.id, b.id FROM a JOIN b ON a.id = b.id "
+            "UNION ALL SELECT a.id, b.id FROM a JOIN b ON a.id = b.id ORDER BY 1",
+            "b.id AS id_2",
+        ),
+        # Parentheses around the query are looked through.
+        (
+            "(SELECT a.id, b.id FROM a JOIN b ON a.id = b.id) ORDER BY 1",
+            "b.id AS id_2",
+        ),
+        # A parenthesised VALUES query has generated names, so it wraps.
+        ("(VALUES (1), (2))", None),
+    ],
+)
+def test_cap_limit_oracle_complex_fetch_wraps_compound_queries(
+    method: LimitMethod, fetch: str, sql: str, renamed: str | None
+) -> None:
+    """Oracle caps look through set operations and parentheses to rename."""
+    statement = SQLStatement(f"{sql} {fetch}", "oracle")  # noqa: S608
+    assert statement.get_limit_value() is None
+
+    statement.cap_limit_value(10, method)
+
+    rendered = statement.format(comments=False)
+    assert "__superset_limit" in rendered
+    assert fetch in rendered
+    assert statement.get_limit_value() == 10
+    if renamed:
+        assert renamed in rendered
+
+
+@pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT a.*, b.* FROM a JOIN b ON a.id = b.id "
+        "UNION ALL SELECT a.*, b.* FROM a JOIN b ON a.id = b.id",
+        "SELECT 1 + 1, 1 + 1 FROM a UNION ALL SELECT 1, 2 FROM b",
+        "(SELECT a.*, b.id FROM a JOIN b ON a.id = b.id)",
+    ],
+)
+def test_cap_limit_preserves_oracle_compound_restrictions_it_cannot_wrap(
+    method: LimitMethod, fetch: str, sql: str
+) -> None:
+    """Compound Oracle shapes that can't be made unique stay unwrapped."""
+    statement = SQLStatement(f"{sql} {fetch}", "oracle")  # noqa: S608
     original = statement.format()
 
     statement.cap_limit_value(10, method)
