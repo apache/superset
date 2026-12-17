@@ -338,9 +338,11 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         # Registered unconditionally so their permissions exist and roles can
         # be prepared before CANVAS is turned on; they answer 404 while it's off.
         from superset.canvas.api import CanvasRestApi
+        from superset.canvas_print.api import CanvasPrintRestApi
         from superset.widgets.types_api import WidgetControlsRestApi
 
         appbuilder.add_api(CanvasRestApi)
+        appbuilder.add_api(CanvasPrintRestApi)
         appbuilder.add_api(WidgetControlsRestApi)
         from superset.semantic_layers.api import (
             SemanticLayerRestApi,

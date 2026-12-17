@@ -23,6 +23,10 @@ import { cloneDeep, mergeWith } from 'lodash-es';
 import { FeatureFlag, isFeatureEnabled } from '../../utils';
 
 interface SafeMarkdownProps {
+  /** Called after Markdown content commits; images can still be loading. */
+  onReady?: () => void;
+  /** Called if the Markdown renderer cannot be loaded. */
+  onError?: () => void;
   source: string;
   htmlSanitization?: boolean;
   htmlSchemaOverrides?: typeof defaultSchema;
@@ -155,20 +159,31 @@ export function getOverrideHtmlSchema(
 
 export function SafeMarkdown({
   source,
+  onReady,
+  onError,
   htmlSanitization = true,
   htmlSchemaOverrides = {},
 }: SafeMarkdownProps) {
   const escapeHtml = isFeatureEnabled(FeatureFlag.EscapeMarkdownHtml);
   const [rehypeRawPlugin, setRehypeRawPlugin] = useState<any>(null);
   const [ReactMarkdown, setReactMarkdown] = useState<any>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => {
     Promise.all([import('rehype-raw'), import('react-markdown')]).then(
       ([rehypeRaw, ReactMarkdown]) => {
         setRehypeRawPlugin(() => rehypeRaw.default);
         setReactMarkdown(() => ReactMarkdown.default);
       },
+      () => setLoadFailed(true),
     );
   }, []);
+
+  useEffect(() => {
+    if (ReactMarkdown && rehypeRawPlugin) onReady?.();
+  }, [ReactMarkdown, rehypeRawPlugin, source, onReady]);
+  useEffect(() => {
+    if (loadFailed) onError?.();
+  }, [loadFailed, onError]);
 
   const rehypePlugins = useMemo(() => {
     const rehypePlugins: any = [];

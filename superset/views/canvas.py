@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from uuid import UUID
+
 from flask import abort, redirect, url_for
 from flask_appbuilder import expose, has_access
 from flask_appbuilder.security.decorators import permission_name
@@ -51,5 +53,17 @@ class CanvasView(BaseSupersetView):
     @permission_name("read")
     def show(self, id_or_slug: str) -> FlaskResponse:  # pylint: disable=unused-argument
         if not feature_flag_manager.is_feature_enabled("CANVAS"):
+            return abort(404)
+        return super().render_app_template()
+
+    @expose("/print/<uuid:key>/")
+    @has_access
+    @permission_name("read")
+    def print_view(self, key: UUID) -> FlaskResponse:  # pylint: disable=unused-argument
+        """Serve the print shell; the snapshot API checks job ownership."""
+        if not all(
+            feature_flag_manager.is_feature_enabled(flag)
+            for flag in ("CANVAS", "CANVAS_PDF_EXPORT")
+        ):
             return abort(404)
         return super().render_app_template()

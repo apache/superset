@@ -72,6 +72,7 @@ class KeyValueResource(StrEnum):
     ALERT_REPORT_CONFIG = "alert_report_config"
     DASHBOARD_PERMALINK = "dashboard_permalink"
     EXCEL_EXPORT_DOWNLOAD = "excel_export_download"
+    CANVAS_PRINT_JOB = "canvas_print_job"
     EXPLORE_PERMALINK = "explore_permalink"
     METASTORE_CACHE = "superset_metastore_cache"
     LOCK = "lock"

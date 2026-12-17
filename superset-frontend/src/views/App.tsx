@@ -16,13 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { Suspense, useEffect, useMemo } from 'react';
+import { lazy, Suspense, useEffect, useMemo } from 'react';
 import {
   BrowserRouter as Router,
   Switch,
   Route,
   Redirect,
   useLocation,
+  matchPath,
 } from 'react-router-dom';
 import {
   createHtmlPortalNode,
@@ -57,6 +58,11 @@ import { ChatFloatingHost, ChatPanelHost, useChat } from 'src/core/chat';
 import useStoredSidebarWidth from 'src/components/ResizableSidebar/useStoredSidebarWidth';
 import { RootContextProviders } from './RootContextProviders';
 import { ScrollToTop } from './ScrollToTop';
+import { RoutePaths } from './routePaths';
+
+const CanvasPrintPage = lazy(
+  () => import('src/features/canvas/printing/CanvasPrintPage'),
+);
 
 setupApp();
 setupPlugins();
@@ -298,7 +304,7 @@ const AppContent = ({
   );
 };
 
-const App = () => {
+const StandardAppLayout = () => {
   // OutPortal renders this node's bare DOM element in place of <RouteSwitch />.
   // Pages (e.g. SqlLab) rely on `flex: 1 1 auto` to stretch inside
   // Layout.Content, which only works if their direct parent is a flex
@@ -315,18 +321,43 @@ const App = () => {
   );
 
   return (
-    <Router basename={applicationRoot()}>
-      <ScrollToTop />
-      <LocationPathnameLogger />
-      <RootContextProviders>
-        <InPortal node={layoutPortalNode}>
-          <RouteSwitch />
-        </InPortal>
-        <AppContent layoutPortalNode={layoutPortalNode} />
-        <ToastContainer />
-      </RootContextProviders>
-    </Router>
+    <>
+      <InPortal node={layoutPortalNode}>
+        <RouteSwitch />
+      </InPortal>
+      <AppContent layoutPortalNode={layoutPortalNode} />
+      <ToastContainer />
+    </>
   );
 };
+
+/** Render PDF documents without navigation, chat or a scrolling app shell. */
+function AppLayout() {
+  const { pathname } = useLocation();
+  if (
+    isFeatureEnabled(FeatureFlag.Canvas) &&
+    isFeatureEnabled(FeatureFlag.CanvasPdfExport) &&
+    matchPath(pathname, { path: RoutePaths.CANVAS_PRINT, exact: true })
+  ) {
+    return (
+      <Suspense fallback={<Loading />}>
+        <Route path={RoutePaths.CANVAS_PRINT}>
+          <CanvasPrintPage />
+        </Route>
+      </Suspense>
+    );
+  }
+  return <StandardAppLayout />;
+}
+
+const App = () => (
+  <Router basename={applicationRoot()}>
+    <ScrollToTop />
+    <LocationPathnameLogger />
+    <RootContextProviders>
+      <AppLayout />
+    </RootContextProviders>
+  </Router>
+);
 
 export default App;
