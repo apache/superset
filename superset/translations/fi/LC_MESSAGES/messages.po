@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-17 06:01+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fi\n"
@@ -477,6 +477,10 @@ msgstr "Palautettu %(rows)d riviä"
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -511,6 +515,10 @@ msgid "%s %s"
 msgstr "%s%s"
 
 #, python-format
+msgid "%s (%s → %s)"
+msgstr ""
+
+#, python-format
 msgid "%s (Bot installation required)"
 msgstr ""
 
@@ -534,6 +542,14 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (kopio kohteesta %s)"
+
+#, python-format
+msgid "%s (missing)"
+msgstr ""
+
+#, python-format
+msgid "%s (now temporal)"
+msgstr ""
 
 #, python-format
 msgid "%s (semantic view, not selectable)"
@@ -661,6 +677,10 @@ msgstr[1] "%s vaikutuksen alaista kaaviota"
 #, fuzzy, python-format
 msgid "%s aggregates(s)"
 msgstr "%s aggregaattia"
+
+#, python-format
+msgid "%s bytes"
+msgstr ""
 
 #, python-format
 msgid "%s change(s)"
@@ -848,6 +868,10 @@ msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] "1 kuukausi sitten"
 msgstr[1] ""
+
+#, python-format
+msgid "%s ms"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
@@ -1399,12 +1423,6 @@ msgstr "2 vuotta sitten"
 #, fuzzy
 msgid "2/98 percentiles"
 msgstr "2/98 persentiilit"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
-#, fuzzy
-msgid "22"
-msgstr "22"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
 # ru, sk, uk]
@@ -2419,11 +2437,8 @@ msgstr "Käyttöoikeustunnus"
 msgid "Accessible"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
-# ru, uk]
-#, fuzzy
-msgid "Account"
-msgstr "Tili"
+msgid "Account identifier"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
@@ -2625,12 +2640,6 @@ msgstr "Lisää uusi välilehti"
 #, fuzzy
 msgid "Add a new tab to create SQL Query"
 msgstr "Lisää uusi välilehti SQL-kyselyn luomiseksi"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "Add additional custom parameters"
-msgstr "Lisää mukautettuja lisäparametrejä"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
 # ru, uk]
@@ -3016,17 +3025,9 @@ msgid_plural "Added to %s dashboards"
 msgstr[0] "Lisätty 1 kojelautaan"
 msgstr[1] "Lisätty %s kojelautoihin"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
-#, fuzzy
-msgid "Additional Parameters"
-msgstr "Lisäparametrit"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
-#, fuzzy
-msgid "Additional fields may be required"
-msgstr "Lisäkenttiä voidaan tarvita"
+#, python-format
+msgid "Added: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh,
@@ -3275,6 +3276,9 @@ msgstr "Hälytys"
 msgid "Alert \"%(alertName)s\" triggered successfully"
 msgstr ""
 
+msgid "Alert History Chart"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -3338,6 +3342,9 @@ msgstr "Hälytyksen vähimmäisväli"
 #, fuzzy
 msgid "Alert name"
 msgstr "Hälytyksen nimi"
+
+msgid "Alert name is required"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -3653,6 +3660,9 @@ msgstr ""
 "Salli DDL:n (tietomäärittelykieli: CREATE, DROP, TRUNCATE jne.) ja DML:n "
 "(tietojen muokkauskieli: INSERT, UPDATE, DELETE jne.) suorittaminen"
 
+msgid "Allow these addresses in your firewall or network policy."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -3786,6 +3796,10 @@ msgstr "Virhe on tapahtunut"
 #, fuzzy
 msgid "An error occurred"
 msgstr "Virhe tapahtui"
+
+#, python-format
+msgid "An error occurred (status %s)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
@@ -4587,6 +4601,9 @@ msgstr ""
 "Tälle tietojoukolle on meneillään toinen tallennus. Yritä samaa pyyntöä "
 "uudelleen."
 
+msgid "Another tab at this level already uses this URL name."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, fr, ja,
 # lv, ru, sk, uk]
 #, fuzzy
@@ -4631,23 +4648,8 @@ msgstr ""
 msgid "Any dashboards using this theme will be automatically dissociated from it."
 msgstr "Kaikki tätä teemaa käyttävät kojelaudat irrotetaan siitä automaattisesti."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "Any databases that allow connections via SQL Alchemy URIs can be added. "
+msgid "Any database with a SQLAlchemy URI can be added."
 msgstr ""
-"Kaikki tietokannat, jotka sallivat yhteydet SQL Alchemy URI:ien kautta, "
-"voidaan lisätä. "
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid ""
-"Any databases that allow connections via SQL Alchemy URIs can be added. "
-"Learn about how to connect a database driver "
-msgstr ""
-"Kaikki tietokannat, jotka sallivat yhteydet SQL Alchemy URI:ien kautta, "
-"voidaan lisätä. Lue lisää tietokanta-ajurin yhdistämisestä "
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4764,6 +4766,9 @@ msgstr "Käytä suodattimia"
 #, fuzzy
 msgid "Apply metrics on"
 msgstr "Käytä mittareita kohteeseen"
+
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
@@ -5082,9 +5087,6 @@ msgstr "Nuoli"
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
-msgid "Ask the chat to add widgets to it."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 #, fuzzy
@@ -5107,6 +5109,9 @@ msgstr "Liittyvät hälytykset ja raportit"
 #, fuzzy
 msgid "Asynchronous query execution"
 msgstr "Asynkroninen kyselyn suoritus"
+
+msgid "At least one editor is required"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -5179,6 +5184,9 @@ msgstr "Päivitystaajuuden on oltava vähintään %s sekuntia"
 msgid "Auto-detect"
 msgstr "Automaattinen tunnistus"
 
+msgid "Auto-select when only one value is available"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -5196,6 +5204,9 @@ msgstr "Automaattitäydennyksen suodattimet"
 #, fuzzy
 msgid "Autocomplete query predicate"
 msgstr "Automaattitäydennyksen kyselyn predikaatti"
+
+msgid "Automatic selection cleared: more than one option is available"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, fr, ja,
 # lv, ru, sk, uk]
@@ -5341,6 +5352,9 @@ msgid "Back to all"
 msgstr "Takaisin kaikkiin"
 
 msgid "Back to current"
+msgstr ""
+
+msgid "Back to execution log"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -5506,6 +5520,9 @@ msgstr "Ole varovainen."
 #, fuzzy
 msgid "Before"
 msgstr "Ennen"
+
+msgid "Before you save"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
@@ -6050,6 +6067,9 @@ msgstr ""
 "tämä on poistettu käytöstä, kaikille käyttäjille käytetään yhtä "
 "välimuistia."
 
+msgid "Cache hits"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -6301,6 +6321,12 @@ msgstr "Kansioita ei voi sijoittaa oletuskansioihin"
 #, fuzzy, python-format
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "Aikamerkkijonoa [%(human_readable)s] ei voi jäsentää"
+
+#, python-format
+msgid ""
+"Cannot sort by metric %(metric)s because it is not among the chart's "
+"metrics. Add it to the chart's metrics or change the sort."
+msgstr ""
 
 msgid "Canvas"
 msgstr ""
@@ -6614,6 +6640,16 @@ msgstr "Aikaväli muutettu"
 msgid "Changed time range to '%s'"
 msgstr "Aikaväliksi muutettu '%s'"
 
+#, python-format
+msgid "Changed: %s"
+msgstr ""
+
+msgid "Changes discarded"
+msgstr ""
+
+msgid "Changes saved"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -6918,6 +6954,9 @@ msgstr "Kaavion korkeus"
 msgid "Chart imported"
 msgstr "Kaavio tuotu"
 
+msgid "Chart load time"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
@@ -7150,6 +7189,9 @@ msgid "Choose a chart or dashboard not both"
 msgstr "Valitse kaavio tai kojelauta, ei molempia"
 
 msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
+
+msgid "Choose a database"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -8080,6 +8122,15 @@ msgstr "Sarakkeen nimi"
 msgid "Column name [%s] is duplicated"
 msgstr "Sarakkeen nimi [%s] on kaksoiskappale"
 
+msgid ""
+"Column or metric used to order the X-axis categories. Pick a dedicated "
+"sort column to control the category order — for example, to drive a "
+"waterfall movement narrative. A column that is not the X-axis or the "
+"breakdown is ordered by its lowest value within each category, so the "
+"sort never changes what the bars aggregate. Leave empty to sort by the "
+"X-axis value."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy, python-format
@@ -8770,6 +8821,10 @@ msgstr ""
 msgid "Copied"
 msgstr "Kopioitu"
 
+#, python-format
+msgid "Copied link to the \"%s\" tab"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -8787,6 +8842,9 @@ msgstr "Koodi kopioitu!"
 #, fuzzy
 msgid "Copy"
 msgstr "Kopioi"
+
+msgid "Copy IP addresses"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # fr, ja, lv, mi, pt_BR, ru, sk, uk]
@@ -8825,6 +8883,12 @@ msgstr "Kopioi koodi leikepöydälle"
 msgid "Copy column name"
 msgstr "Sarakkeen nimi"
 
+msgid "Copy link to this tab"
+msgstr ""
+
+msgid "Copy link with current filters"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -8862,6 +8926,9 @@ msgstr "Kopioi kyselyn URL"
 msgid "Copy query link to your clipboard"
 msgstr "Kopioi kyselyn linkki leikepöydälle"
 
+msgid "Copy the HTTP path of your cluster."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # fr, ja, lv, mi, pt_BR, ru, sk, uk]
 #, fuzzy
@@ -8873,18 +8940,6 @@ msgstr "Kopioi nykyiset tiedot"
 #, fuzzy
 msgid "Copy the identifier of the account you are trying to connect to."
 msgstr "Kopioi sen tilin tunniste, johon yrität muodostaa yhteyden."
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
-#, fuzzy
-msgid "Copy the name of the HTTP Path of your cluster."
-msgstr "Kopioi klusterisi HTTP-polun nimi."
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
-#, fuzzy
-msgid "Copy the name of the database you are trying to connect to."
-msgstr "Kopioi sen tietokannan nimi, johon yrität muodostaa yhteyden."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -9083,7 +9138,18 @@ msgid ""
 msgstr "Yhteensopivia dimensioita ei voitu tarkistaa. Kaikki dimensiot näytetään."
 
 #, python-format
+msgid "Couldn't connect to %(name)s: %(reason)s"
+msgstr ""
+
+#, python-format
+msgid "Couldn't connect to the database: %(reason)s"
+msgstr ""
+
+#, python-format
 msgid "Couldn't load %s —"
+msgstr ""
+
+msgid "Couldn't validate the selected fields. Check the selection and try again."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -9560,6 +9626,9 @@ msgstr "Mukautetut kentät eivät ole saatavilla aggregoiduissa lämpökartan so
 #, fuzzy
 msgid "Custom time filter plugin"
 msgstr "Mukautettu aikasuodatinlaajennus"
+
+msgid "Custom time presets"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
@@ -10175,6 +10244,9 @@ msgstr ""
 msgid "DataFrame include at least one series"
 msgstr "DataFramen täytyy sisältää vähintään yksi sarja"
 
+msgid "DataFrame must include at least one numeric series"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -10193,12 +10265,6 @@ msgstr "Tietokanta"
 #, fuzzy
 msgid "Database Connections"
 msgstr "Tietokantayhteydet"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
-#, fuzzy
-msgid "Database Creation Error"
-msgstr "Tietokannan luomisvirhe"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
@@ -11523,6 +11589,12 @@ msgstr "Poista kaikkien valinta"
 msgid "Deselect the items you cannot modify and try again."
 msgstr ""
 
+msgid "Deselected series"
+msgstr ""
+
+msgid "Deselected series opacity"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
 #, fuzzy
@@ -11752,6 +11824,13 @@ msgstr ""
 #, fuzzy
 msgid "Discard"
 msgstr "Hylkää"
+
+#, python-format
+msgid "Discard %s change(s)?"
+msgstr ""
+
+msgid "Discard changes?"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -12092,15 +12171,6 @@ msgid "Draft"
 msgstr "Luonnos"
 
 msgid "Draft dashboard access"
-msgstr ""
-
-msgid "Draft discarded"
-msgstr ""
-
-msgid "Draft published"
-msgstr ""
-
-msgid "Draft. Only you can see these changes."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -12502,12 +12572,6 @@ msgstr ""
 msgid "ERROR"
 msgstr "VIRHE"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
-# ja, pt, pt_BR, sl, zh]
-#, fuzzy, python-format
-msgid "ERROR: %s"
-msgstr "VIRHE: %s"
-
 msgid "Each level needs an id_column"
 msgstr ""
 
@@ -12649,9 +12713,6 @@ msgstr "Muokkaa merkintätasoa"
 msgid "Edit annotation layer properties"
 msgstr "Muokkaa merkintätason ominaisuuksia"
 
-msgid "Edit canvas"
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
@@ -12787,11 +12848,17 @@ msgstr[1] ""
 msgid "Edited widget content"
 msgstr ""
 
+msgid "Editing"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
 msgid "Editing 1 filter:"
 msgstr "Muokataan 1 suodatinta:"
+
+msgid "Editing could not be started."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
@@ -13107,6 +13174,9 @@ msgstr "Ota rivien laajennus skeemoissa käyttöön"
 msgid "Enable server side pagination of results (experimental feature)"
 msgstr "Ota palvelinpuolen tulosten sivutus käyttöön (kokeellinen ominaisuus)"
 
+msgid "Enable the Highlight button in the legend."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
 # pt_BR, ru, sk, uk]
 #, fuzzy
@@ -13125,12 +13195,6 @@ msgid "Encrypted extra field must be a mapping from string keys to values."
 msgstr ""
 "Salatun lisäkentän on oltava merkkijonoavaimien ja arvojen välinen "
 "vastaavuus."
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk]
-#, fuzzy
-msgid "Encrypted extra fields"
-msgstr "Jaetun kyselyn kentät"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -13265,6 +13329,12 @@ msgstr "Anna arvomuunnos ennen dataa vasten validointia."
 msgid "Enter alert name"
 msgstr "Syötä hälytyksen nimi"
 
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -13301,6 +13371,9 @@ msgstr "Syötä raportin nimi"
 #, fuzzy
 msgid "Enter stored epoch partition keys, not timestamps"
 msgstr "Anna tallennetut epoch-osioavaimet, älä aikaleimoja"
+
+msgid "Enter the database passwords to import them."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13344,12 +13417,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # fr, ja, lv, mi, pt_BR, ru, sk, uk]
 #, fuzzy
-msgid "Enter the unique project id for your database."
-msgstr "Syötä tietokantasi yksilöllinen projektin tunnus."
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
-# fr, ja, lv, mi, pt_BR, ru, sk, uk]
-#, fuzzy
 msgid "Enter the user's email"
 msgstr "Syötä käyttäjän sähköpostiosoite"
 
@@ -13377,6 +13444,9 @@ msgstr "Syötä käyttäjän salasana"
 msgid "Enter the user's username"
 msgstr "Syötä käyttäjän käyttäjänimi"
 
+msgid "Enter the values that were masked on export to import this database."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
 #, fuzzy
@@ -13387,6 +13457,10 @@ msgstr "Syötä teeman nimi"
 #, fuzzy
 msgid "Enter values"
 msgstr "Anna arvot"
+
+#, python-format
+msgid "Enter your %(dbModelName)s database connection details"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13951,6 +14025,9 @@ msgstr ""
 "Britannia. Tunnistamattomat tai monitulkintaiset arvot aiheuttavat "
 "virheen sen sijaan, että näytettäisiin tyhjiä alueita."
 
+msgid "Explicit grain required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -14223,6 +14300,10 @@ msgstr "Laajennukset"
 #, fuzzy
 msgid "Extensions are not enabled on this server"
 msgstr "Laajennukset eivät ole käytössä tällä palvelimella"
+
+#, python-format
+msgid "Extensions failed to load: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # fr, ja, lv, mi, ru, sk, uk]
@@ -14763,6 +14844,12 @@ msgid ""
 msgstr ""
 "Tiedostojen käsittely ei ole tuettu tässä selaimessa. Käytä nykyaikaista "
 "selainta, kuten Chromea tai Edgeä."
+
+msgid "File name"
+msgstr ""
+
+msgid "File name (optional)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # ja, lv, mi, ru, sk, uk]
@@ -15776,12 +15863,6 @@ msgid "Grace period"
 msgstr "Armonaika"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "Grain"
-msgstr "Aikayksikkö"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
 msgid "Graph Chart"
@@ -15897,6 +15978,11 @@ msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
 "semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
 "metric."
+msgstr ""
+
+msgid ""
+"Group remaining as \"Others\" is not supported on this semantic view. "
+"Turn it off to continue."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -16105,6 +16191,9 @@ msgstr "Ylin kurssi"
 msgid "Highest value for each period."
 msgstr "Ylin arvo kullekin jaksolle."
 
+msgid "Highlight"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -16255,6 +16344,12 @@ msgid "Huge"
 msgstr "Valtava"
 
 msgid "ID column"
+msgstr ""
+
+msgid "IP addresses"
+msgstr ""
+
+msgid "IP addresses to allow"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -17008,6 +17103,9 @@ msgstr "Virheellinen kumulatiivinen operaattori: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Virheellinen valuuttakoodi tallennetuissa mittareissa"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -17168,6 +17266,12 @@ msgstr "Virheelliset välilehtitunnukset: %(tab_ids)s"
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Virheellinen aikasuodattimen arvo sarakkeessa %(column)s"
 
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid time range boundary for resample: %(value)s"
@@ -17307,9 +17411,6 @@ msgstr "Ongelma 1000 – Tietojoukko on liian suuri kyselyä varten."
 #, fuzzy
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Ongelma 1001 – Tietokannalla on epätavallinen kuorma."
-
-msgid "It was published, discarded or expired, or it belongs to someone else."
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
 # ru, sk, uk]
@@ -17861,6 +17962,9 @@ msgstr "Kaavion asettelutyyppi"
 msgid "Layout type of tree"
 msgstr "Puun asettelutyyppi"
 
+msgid "Learn how to connect a database driver"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -18308,6 +18412,10 @@ msgid "Linked to %(parent)s by"
 msgstr ""
 
 msgid "Linked to parent by"
+msgstr ""
+
+#, python-format
+msgid "Links to this tab use ?active_tabs=%s"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
@@ -20095,6 +20203,12 @@ msgid ""
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Native"
+msgstr ""
+
+msgid "Native allowed"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
 #, fuzzy
@@ -20107,17 +20221,18 @@ msgstr "Natiivisuodattimen sarake on pakollinen"
 msgid "Native filter values has no values"
 msgstr "Natiivisuodattimella ei ole arvoja"
 
+msgid "Native grain"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
 msgid "Need help? Learn how to connect your database"
 msgstr "Tarvitsetko apua? Lue, kuinka yhdistät tietokantasi"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "Need help? Learn more about"
-msgstr "Tarvitsetko apua? Lue lisää aiheesta"
+#, python-format
+msgid "Need help? Read the %(dbModelName)s setup guide"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # ja, lv, mi, ru, sk, uk]
@@ -20557,6 +20672,11 @@ msgstr "Tähän kojetauluun ei ole tällä hetkellä lisätty suodattimia."
 msgid "No partition column is set."
 msgstr "Osiosaraketta ei ole asetettu."
 
+msgid ""
+"No past runs with a numeric value yet. The chart appears once the alert "
+"has run a few times."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No provider query is available for this run."
@@ -20569,11 +20689,17 @@ msgstr "Tälle ajolle ei ole saatavilla palveluntarjoajan kyselyä."
 msgid "No records found"
 msgstr "Tietueita ei löydy"
 
+msgid "No response data is available yet."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
 msgid "No results"
 msgstr "Ei tuloksia"
+
+msgid "No results for the current filters"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
@@ -20687,6 +20813,9 @@ msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
+msgstr ""
+
+msgid "No series available"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -20819,6 +20948,12 @@ msgstr "Ei mitään -> Nuoli"
 msgid "None -> None"
 msgstr "Ei mitään -> Ei mitään"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -20927,6 +21062,14 @@ msgid "Not available"
 msgstr "Ei saatavilla"
 
 msgid "Not available while editing. Save or discard your changes to export."
+msgstr ""
+
+msgid ""
+"Not available with \"Inverse selection\" or \"Select first filter value "
+"by default\"."
+msgstr ""
+
+msgid "Not available yet"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -21181,6 +21324,9 @@ msgstr ""
 msgid "Number of rows to skip at start of file."
 msgstr "Ohitettavien rivien määrä tiedoston alussa."
 
+msgid "Number of runs"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -21292,6 +21438,9 @@ msgstr ""
 "Vanhempaa historiaa on olemassa, mutta se ylittää sen, mitä tässä voidaan"
 " näyttää."
 
+msgid "Omitted grain"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -21303,6 +21452,9 @@ msgstr "Armoajalla"
 #, fuzzy
 msgid "On dashboards"
 msgstr "Koontinäytöissä"
+
+msgid "On semantic views you can sort only by metrics on the chart."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -21563,11 +21715,17 @@ msgstr ""
 "Kuplien peittävyys, 0 tarkoittaa täysin läpinäkyvää, 1 tarkoittaa "
 "läpinäkymätöntä"
 
+msgid "Opacity of deselected series."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 #, fuzzy
 msgid "Opacity, expects values between 0 and 100"
 msgstr "Peittävyys, odottaa arvoja välillä 0 ja 100"
+
+msgid "Open AI assistant"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh,
@@ -21721,6 +21879,12 @@ msgid ""
 "value, e.g. a per-region quota."
 msgstr ""
 
+msgid ""
+"Optional metric that scales each arc between the minimum and maximum "
+"width. Rows are grouped by start and end point, plus the dimension and "
+"tooltip columns."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -21781,11 +21945,8 @@ msgstr ""
 msgid "Options"
 msgstr "Vaihtoehdot"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "Or choose from a list of other databases we support:"
-msgstr "Tai valitse muiden tukemiemme tietokantojen luettelosta:"
+msgid "Or choose from all databases"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -22277,7 +22438,7 @@ msgstr "Liitä"
 msgid "Paste Private Key here"
 msgstr "Liitä yksityinen avain tähän"
 
-msgid "Paste a new token into Secure extra and click Finish."
+msgid "Paste a new token into Secure extra and click Save."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -22291,12 +22452,6 @@ msgstr "Liitä palvelun tunnistetietoja sisältävän JSON-tiedoston sisältö t
 #, fuzzy
 msgid "Paste the shareable Google Sheet URL here"
 msgstr "Liitä jaettavan Google Sheet -URL tähän"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
-#, fuzzy
-msgid "Paste your access token here"
-msgstr "Liitä käyttöoikeustunnus tähän"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
@@ -22536,12 +22691,6 @@ msgstr "Valitse dimensio, josta kategoriset värit määritetään"
 #, fuzzy
 msgid "Pick a name to help you identify this database."
 msgstr "Valitse nimi, joka auttaa tunnistamaan tämän tietokannan."
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
-#, fuzzy
-msgid "Pick a nickname for how the database will display in Superset."
-msgstr "Valitse lempinimi, jolla tietokanta näytetään Supersetissä."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -23451,6 +23600,9 @@ msgstr "Kysely tuotu"
 msgid "Query in a new tab"
 msgstr "Kysely uudessa välilehdessä"
 
+msgid "Query inspector"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -23651,7 +23803,13 @@ msgstr ""
 msgid "Raw records"
 msgstr "Raakatietueet"
 
+msgid "Re-enter the access token to test this connection"
+msgstr ""
+
 msgid "Re-enter the access token when changing the connection destination."
+msgstr ""
+
+msgid "Re-enter the password to test this connection"
 msgstr ""
 
 msgid ""
@@ -23668,6 +23826,13 @@ msgstr "Valitse kentät uudelleen"
 #, fuzzy
 msgid "Re-pick fields for this chart"
 msgstr "Valitse tämän kaavion kentät uudelleen"
+
+msgid "Re-select fields"
+msgstr ""
+
+#, python-format
+msgid "Re-select fields for %s"
+msgstr ""
 
 msgid "Read from the token's exp claim."
 msgstr ""
@@ -24144,6 +24309,10 @@ msgstr "Poistettu mittari"
 msgid "Removed filter on '%s'"
 msgstr "Poistettu suodatin kentältä '%s'"
 
+#, python-format
+msgid "Removed: %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -24157,6 +24326,11 @@ msgstr "Kaavio nimetty uudelleen"
 
 #, python-format
 msgid "Renamed to “%s”"
+msgstr ""
+
+msgid ""
+"Renaming the tab keeps its URL name. Links that use a previous URL name "
+"keep working."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
@@ -24387,6 +24561,9 @@ msgstr "Raportin vähimmäisväli"
 #, fuzzy
 msgid "Report name"
 msgstr "Raportin nimi"
+
+msgid "Report name is required"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -24680,6 +24857,12 @@ msgstr "Resurssia ei löydetty."
 msgid "Resource was removed before editorship could be verified"
 msgstr "Resurssi poistettiin ennen kuin muokkausoikeus voitiin tarkistaa"
 
+msgid "Response"
+msgstr ""
+
+msgid "Response size"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -24745,8 +24928,8 @@ msgid ""
 msgstr "Palauttaminen luo uuden version. Aiempi versiohistoriasi säilyy."
 
 msgid ""
-"Restoring saves a new version, so no history is lost. Drafts started "
-"before the restore can no longer be published."
+"Restoring saves a new version, so no history is lost. Unsaved changes "
+"made before the restore can no longer be saved."
 msgstr ""
 
 #, python-format
@@ -24839,6 +25022,9 @@ msgstr "Palaa tiettyyn päivämäärään ja kellonaikaan."
 msgid "Return to specific datetime."
 msgstr "Palaa tiettyyn päivämäärään ja kellonaikaan."
 
+msgid "Returned rows"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Reused by 1 other submission"
@@ -24857,6 +25043,9 @@ msgstr "Käännä lat. ja long."
 #, fuzzy
 msgid "Reverse lat/long "
 msgstr "Käännä lat./long. "
+
+msgid "Review the changes from the source before applying them"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -25265,6 +25454,9 @@ msgstr "Suorita kysely uudessa välilehdessä"
 msgid "Run selection"
 msgstr "Suorita valinta"
 
+msgid "Run the chart to load series"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -25302,6 +25494,9 @@ msgstr "SYYS"
 #, fuzzy
 msgid "SQL"
 msgstr "SQL"
+
+msgid "SQL Editor"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
@@ -25671,6 +25866,9 @@ msgstr "Tallenna koontinäyttö"
 #, fuzzy
 msgid "Save dataset"
 msgstr "Tallenna tietojoukko"
+
+msgid "Save fields"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -26625,18 +26823,6 @@ msgid "Select database"
 msgstr "Valitse tietokanta"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid ""
-"Select databases require additional fields to be completed in the "
-"Advanced tab to successfully connect the database. Learn what "
-"requirements your databases has "
-msgstr ""
-"Jotkin tietokannat edellyttävät lisäkenttien täyttämistä Lisäasetukset-"
-"välilehdellä, jotta tietokanta voidaan yhdistää onnistuneesti. Tutustu "
-"tietokantasi vaatimuksiin "
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
 msgid "Select dataset source"
@@ -26865,6 +27051,9 @@ msgstr "Valitse skeema"
 msgid "Select semantic views"
 msgstr "Valitse skeema"
 
+msgid "Select series"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # fr, ja, lv, mi, ru, sk, uk]
 #, fuzzy
@@ -26980,6 +27169,9 @@ msgstr "Valitse kiinteä väri"
 msgid "Select the geojson column"
 msgstr "Valitse geojson-sarake"
 
+msgid "Select the legend series to fade."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -27054,6 +27246,9 @@ msgstr ""
 msgid "Selected"
 msgstr "0 valittu"
 
+msgid "Selected automatically (only option)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ru, sk, sl, uk]
 #, fuzzy
@@ -27098,16 +27293,6 @@ msgstr "Semanttinen välimuisti"
 
 msgid "Semantic colors"
 msgstr ""
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"Semantic dimension '%(name)s' has ambiguous variants for grain "
-"'%(grain)s'. Use one dimension per name and grain."
-msgstr ""
-"Semanttisella dimensiolla '%(name)s' on moniselitteisiä variantteja "
-"granulariteetille '%(grain)s'. Käytä yhtä dimensiota nimeä ja "
-"granulariteettia kohden."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh,
@@ -27220,6 +27405,15 @@ msgstr "Tietojoukkoa ei voitu päivittää."
 #, fuzzy
 msgid "Semantic view does not exist"
 msgstr "Tietojoukkoa ei ole olemassa"
+
+msgid "Semantic view fields could not be updated"
+msgstr ""
+
+msgid "Semantic view fields could not be updated. Please try again."
+msgstr ""
+
+msgid "Semantic view fields updated"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -27677,11 +27871,6 @@ msgid_plural "Show %s more changes"
 msgstr[0] "Näytä %s lisämuutos"
 msgstr[1] "Näytä %s lisämuutosta"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Show All/Invert buttons in legend"
-msgstr "Näytä Näytä kaikki/Käänteinen valinta -painikkeet selitteessä"
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -27700,6 +27889,9 @@ msgstr "Näytä CREATE VIEW -lause"
 #, fuzzy
 msgid "Show Dashboard"
 msgstr "Näytä hallintapaneeli"
+
+msgid "Show Highlight button in legend"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -27841,6 +28033,9 @@ msgstr "Näytä kaikki"
 msgid "Show all columns"
 msgstr "Näytä kaikki sarakkeet"
 
+msgid "Show axis labels"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -27887,6 +28082,9 @@ msgstr "Näytä sarakkeiden yhteenvedot"
 #, fuzzy
 msgid "Show columns subtotal"
 msgstr "Näytä sarakkeiden välisumma"
+
+msgid "Show control buttons in legend"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -28066,6 +28264,9 @@ msgstr "Näytä jakoviivat"
 msgid "Show summary"
 msgstr "Näytä yhteenveto"
 
+msgid "Show the IP addresses to allow"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Show the main ticks on axes."
@@ -28076,7 +28277,7 @@ msgstr "Näytä akselien pääjakomerkit."
 msgid "Show the numbers along the value axis."
 msgstr "Näytä arvoakselin varrella olevat luvut."
 
-msgid "Show the published canvas"
+msgid "Show the saved canvas"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
@@ -28416,6 +28617,10 @@ msgstr ""
 "Jotkin olemassa olevat hälytykset/raportit ovat ristiriidassa uuden "
 "määrityksen kanssa. Päivitä ne ensin."
 
+#, python-format
+msgid "Some extensions failed to load: %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -28673,6 +28878,11 @@ msgstr "Lajittele tietojen mukaan"
 #, fuzzy
 msgid "Sort by metric"
 msgstr "Lajittele mittarin mukaan"
+
+msgid ""
+"Sort by must be one of the chart's metrics on this semantic view. Choose "
+"one or clear it."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -29055,6 +29265,9 @@ msgstr "Tila"
 #, fuzzy
 msgid "Statistical"
 msgstr "Tilastollinen"
+
+msgid "Stats"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
@@ -29458,11 +29671,8 @@ msgid ""
 "one."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "Supported databases"
-msgstr "Tuetut tietokannat"
+msgid "Supported grains"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, sl, sr, sr_Latn, zh]
@@ -29628,6 +29838,9 @@ msgstr "Välilehden nimi"
 #, fuzzy, python-format
 msgid "Tab schema is invalid, caused by: %(error)s"
 msgstr "Välilehden rakenne on virheellinen, syy: %(error)s"
+
+msgid "Tab settings"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -29950,6 +30163,9 @@ msgstr ""
 msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr ""
 
+msgid "Tell the AI assistant what you want to see."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ru, sk, sl, uk]
 #, fuzzy
@@ -30067,9 +30283,6 @@ msgid "That change could not be saved."
 msgstr ""
 
 msgid "That change could not be undone."
-msgstr ""
-
-msgid "That draft could not be started."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -30587,6 +30800,9 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr "Koontinäyttö on tallennettu"
 
+msgid "The dashboard layout (position_json) is not a JSON object"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -30798,17 +31014,17 @@ msgstr "Tietolähdettä ei voitu ladata"
 msgid "The datasource is too large to query."
 msgstr "Tietolähde on liian suuri kyselyä varten."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# es, fa, fr, ja, lv, mi, pl, pt_BR, ru, sk, sl, uk]
-#, fuzzy
-msgid "The default catalog that should be used for the connection."
-msgstr "Oletusluettelo, jota tulisi käyttää yhteydessä."
+#, python-format
+msgid ""
+"The default datetime column \"%s\" is not a column of this dataset. "
+"Choose another default datetime column."
+msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# es, fa, fr, ja, lv, mi, pl, pt_BR, ru, sk, sl, uk]
-#, fuzzy
-msgid "The default schema that should be used for the connection."
-msgstr "Oletusskeema, jota tulisi käyttää yhteydessä."
+#, python-format
+msgid ""
+"The default datetime column \"%s\" will be removed. Choose another "
+"default datetime column."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -30961,30 +31177,14 @@ msgstr ""
 "Seuraavat merkinnät `series_columns`-sarakkeessa puuttuvat "
 "`columns`-sarakkeesta: %(columns)s. "
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
-msgid ""
-"The following fields contain sensitive information that was masked during"
-" export. Please provide the values to import this database."
-msgstr ""
-"Seuraavat kentät sisältävät arkaluonteisia tietoja, jotka peitetiin "
-"viennin aikana. Anna arvot tämän tietokannan tuomiseksi."
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# es, fa, fr, ja, lv, mi, pl, ru, sk, sl, uk]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is "
-"preventing the dashboard\n"
+"                    or 'Auto-select when only one value is available' "
+"option checked and could not be loaded, which is preventing the dashboard"
+"\n"
 "                    from rendering: %s"
 msgstr ""
-"Seuraavilla suodattimilla on valittuna 'Valitse ensimmäinen suodatinarvo "
-"oletuksena'\n"
-"                    -vaihtoehto, eikä niitä voitu ladata, mikä estää "
-"koontinäyttöä\n"
-"                    renderöimästä: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -31164,6 +31364,11 @@ msgid ""
 msgstr ""
 "Extra-kentän metadata_params ei ole määritetty oikein. Avain %(key)s on "
 "virheellinen."
+
+msgid ""
+"The metadata_params in Extra field must be a mapping from string keys to "
+"values."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -31402,12 +31607,6 @@ msgid ""
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
 msgstr ""
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
-msgid "The passwords for the databases below are needed in order to import them."
-msgstr "Alla olevien tietokantojen salasanat tarvitaan niiden tuomiseksi."
 
 #. i18n: translate the whole sentence, including the link
 #. text; keep the [text](%(…)s) link syntax, the backticks
@@ -31712,6 +31911,12 @@ msgstr "Rooli on kopioitu onnistuneesti."
 msgid "The role has been updated successfully."
 msgstr "Rooli on päivitetty onnistuneesti."
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -31918,6 +32123,16 @@ msgstr "Lähetetyillä tiedoilla on väärä muoto."
 #, fuzzy
 msgid "The submitted payload has the incorrect schema."
 msgstr "Lähetetyillä tiedoilla on väärä skeema."
+
+msgid ""
+"The tab in this link no longer exists, so the dashboard opened on its "
+"first tab."
+msgstr ""
+
+msgid ""
+"The tab in this link no longer exists, so the dashboard opened on the "
+"closest available tab."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -32940,6 +33155,22 @@ msgstr ""
 msgid "These are the datasets this filter will be applied to."
 msgstr "Nämä ovat tietojoukot, joihin tätä suodatinta sovelletaan."
 
+msgid "These changes are no longer available"
+msgstr ""
+
+msgid ""
+"These changes are no longer available. They were saved, discarded or "
+"expired elsewhere."
+msgstr ""
+
+msgid ""
+"These databases already exist. Overwriting them may lose some of your "
+"work."
+msgstr ""
+
+msgid "They were saved, discarded or expired, or they belong to someone else."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -33115,10 +33346,12 @@ msgstr "Tätä ei voi perua."
 msgid "This canvas changed while you were editing, so your change was undone."
 msgstr ""
 
-msgid "This canvas does not exist, or you do not have access to it"
+msgid ""
+"This canvas changed while you were editing, so your changes couldn't be "
+"saved."
 msgstr ""
 
-msgid "This canvas is empty"
+msgid "This canvas does not exist, or you do not have access to it"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
@@ -33149,8 +33382,7 @@ msgid ""
 "up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
-#, python-format
-msgid "This chart could not be drawn: %s"
+msgid "This chart couldn't be drawn."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -33545,12 +33777,6 @@ msgstr ""
 "Tämä ulottuvuus ei ole yhteensopiva nykyisten valintojen kanssa. Valitse "
 "yhteensopiva ulottuvuus."
 
-msgid "This draft is no longer available"
-msgstr ""
-
-msgid "This draft was published, discarded or expired elsewhere."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
 # ru, uk]
 #, fuzzy
@@ -33639,6 +33865,12 @@ msgstr "Tätä suodatinta ei ole vielä otettu käyttöön missään kaaviossa"
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "Tämä suodatin ei välttämättä ole yhteensopiva nykyisen kohteen %s kanssa"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
 # ru, sk, uk]
@@ -33798,6 +34030,15 @@ msgstr ""
 msgid "This may be triggered by:"
 msgstr "Tämä voi johtua seuraavista:"
 
+msgid ""
+"This metric can only be filtered on whole time periods, such as whole "
+"days or months. Choose a time range that starts and ends on those period "
+"boundaries, for example a calendar range such as \"previous calendar "
+"month\" or \"previous calendar year\", or remove the time range. A filter"
+" with <= or > on a date or time must use >= and < on period starts "
+"instead, for example < 2024-02-01 rather than <= 2024-01-31."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -33886,6 +34127,11 @@ msgstr ""
 "ilmoitus tai tallenna kaavio."
 
 msgid "This placement has no data binding."
+msgstr ""
+
+msgid ""
+"This query asks for more rows than this semantic provider can return. "
+"Request fewer rows, add filters, or go back to an earlier page."
 msgstr ""
 
 #, python-format
@@ -34032,6 +34278,12 @@ msgid ""
 msgstr ""
 "Tämä semanttinen palveluntarjoaja ei tue tätä kyselyä. Poista "
 "tukemattomat suodattimet tai ryhmittelyt ja yritä uudelleen."
+
+msgid ""
+"This semantic view configuration version or its selected fields are no "
+"longer supported. Ask the semantic view's owner to open it, click Re-"
+"select fields and save."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -34181,6 +34433,9 @@ msgstr[1] "Tämä voi johtua seuraavista:"
 msgid "This widget is unavailable"
 msgstr ""
 
+msgid "This widget's data couldn't be loaded."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy, python-format
@@ -34257,12 +34512,18 @@ msgstr "Pikkukuvat"
 msgid "Thursday"
 msgstr "Torstai"
 
+msgid "Tidy up layout"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
 #, fuzzy
 msgid "Time"
 msgstr "Aika"
+
+msgid "Time (UTC)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -34417,6 +34678,11 @@ msgstr "Aikasuodatin"
 #, fuzzy
 msgid "Time format"
 msgstr "Aikamuoto"
+
+msgid ""
+"Time from chart update start until rendering completes; this is not query"
+" execution time."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -34631,21 +34897,6 @@ msgstr "Otsikko on pakollinen"
 msgid "Title or Slug"
 msgstr "Otsikko tai URL-tunniste"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
-# ru, sk, uk]
-#, fuzzy
-msgid ""
-"To begin using your Google Sheets, you need to create a database first. "
-"Databases are used as a way to identify your data so that it can be "
-"queried and visualized. This database will hold all of your individual "
-"Google Sheets you choose to connect here."
-msgstr ""
-"Aloittaaksesi Google Sheets -taulukoiden käytön sinun täytyy ensin luoda "
-"tietokanta. Tietokantoja käytetään tietojen tunnistamiseen, jotta niitä "
-"voidaan hakea ja visualisoida. Tämä tietokanta sisältää kaikki "
-"yksittäiset Google Sheets -taulukot, jotka valitset yhdistettäviksi "
-"tähän."
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # fr, ja, lv, mi, ru, sk, uk]
 #, fuzzy
@@ -34681,10 +34932,8 @@ msgid_plural "To request access, reach out to the chart owners: %s."
 msgstr[0] "Pyydä käyttöoikeutta ottamalla yhteyttä kaavion omistajaan: %s."
 msgstr[1] "Pyydä käyttöoikeutta ottamalla yhteyttä kaavion omistajiin: %s."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
-msgstr "Näytä tai piilota selitteen \"Kaikki/Käännä\"-painikkeet."
+msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
 # ru, sk, uk]
@@ -34693,6 +34942,9 @@ msgid "Token Request URI"
 msgstr "Tunnuspyyntö-URI"
 
 msgid "Tokens expired or expiring soon"
+msgstr ""
+
+msgid "Too many custom time presets"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -34718,6 +34970,10 @@ msgid ""
 msgstr ""
 "Liian monta aliviipaletta pyydetty. Suurin sallittu määrä on %(max)s, "
 "mutta pyydettiin %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -35221,6 +35477,9 @@ msgstr "URL-parametrit"
 #, fuzzy
 msgid "URL Slug"
 msgstr "URL-tunniste"
+
+msgid "URL name"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -36103,6 +36362,10 @@ msgstr "Käytä liukuväriä"
 msgid "Use instance default"
 msgstr ""
 
+#, python-format
+msgid "Use lowercase letters, numbers and single hyphens, up to %s characters."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Use metric definition"
@@ -36121,6 +36384,10 @@ msgid "Use only a single value."
 msgstr "Käytä vain yhtä arvoa."
 
 msgid "Use scheme colors"
+msgstr ""
+
+#, python-format
+msgid "Use suggested slug: %s"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -36146,6 +36413,9 @@ msgstr "Käytä tätä osiota, jos haluat tehdä kyselyn yksittäisille riveille
 #, fuzzy
 msgid "Use this to define a static color for all circles"
 msgstr "Käytä tätä määrittääksesi kiinteän värin kaikille ympyröille"
+
+msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -36318,6 +36588,9 @@ msgstr ""
 #, fuzzy
 msgid "Uses the first 25 values if the dimension has more."
 msgstr "Käyttää ensimmäisiä 25 arvoa, jos dimensiossa on enemmän."
+
+msgid "Using a firewall?"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
@@ -36929,12 +37202,6 @@ msgstr "Odotetaan %s edeltävän tehtävän valmistumista"
 msgid "Waiting on database..."
 msgstr "Odotetaan tietokantaa..."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "Want to add a new database?"
-msgstr "Haluatko lisätä uuden tietokannan?"
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
 # ru, sk, uk]
 #, fuzzy
@@ -36985,12 +37252,6 @@ msgstr "Kyselysi tarkistaminen epäonnistui"
 #, fuzzy
 msgid "Waterfall Chart"
 msgstr "Vesiputouskaavio"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
-# uk]
-#, fuzzy
-msgid "We are unable to connect to your database."
-msgstr "Emme pysty muodostamaan yhteyttä tietokantaasi."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
@@ -37276,6 +37537,13 @@ msgstr ""
 "suodatuksessa. Jos SQL-kyselyysi tehdään muutoksia, tietojoukon sarakkeet"
 " synkronoidaan tallennettaessa."
 
+msgid ""
+"When the filter has no value and its options narrow to a single value, "
+"for example after a parent filter changes or because of data access "
+"rules, that value is selected automatically. Saved, shared and default "
+"values are never replaced."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, cs, de,
 # es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -37368,6 +37636,11 @@ msgstr ""
 "Määrittää, mihin kolme pistettä sijoitetaan, kun työkaluvihjeen nimiö on "
 "liian pitkä. Valitse Pois, jos haluat aina näyttää koko nimiön, tai Alku,"
 " jos nimiöillä on yhteinen etuliite."
+
+msgid ""
+"Whether the X-axis categories are ordered ascending or descending by the "
+"selected sort field."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -37624,6 +37897,9 @@ msgstr "Täytetäänkö automaattisen täydennyksen suodatinvaihtoehdot"
 msgid "Whether to show as Nightingale chart."
 msgstr "Näytetäänkö Nightingale-kaaviona."
 
+msgid "Whether to show axis labels on the gauge"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # ja, lv, mi, ru, sk, sl, uk]
 #, fuzzy
@@ -37715,11 +37991,6 @@ msgstr "Viikset/poikkeavat arvot -asetukset"
 msgid "Why are you downloading this data?"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: lv, ru, uk]
-#, fuzzy
-msgid "Why do I need to create a database?"
-msgstr "Miksi minun täytyy luoda tietokanta?"
-
 msgid "Widget could not be created."
 msgstr ""
 
@@ -37735,12 +38006,26 @@ msgstr ""
 msgid "Widgets this draft changes were changed since; start a new draft."
 msgstr ""
 
+msgid "Widgets you changed say this about what they ask of viewers."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
 #, fuzzy
 msgid "Width"
 msgstr "Leveys"
+
+msgid "Width metric"
+msgstr ""
+
+msgid "Width of the arc with the highest width metric value, in pixels."
+msgstr ""
+
+msgid ""
+"Width of the arc with the lowest width metric value, in pixels. Arcs with"
+" no value use this width."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -38142,18 +38427,6 @@ msgstr ""
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
 msgid ""
-"You are importing one or more databases that already exist. Overwriting "
-"might cause you to lose some of your work. Are you sure you want to "
-"overwrite?"
-msgstr ""
-"Tuot yhden tai useamman tietokannan, joka on jo olemassa. Korvaaminen "
-"saattaa aiheuttaa joidenkin töidesi menettämisen. Haluatko varmasti "
-"korvata?"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid ""
 "You are importing one or more datasets that already exist. Overwriting "
 "might cause you to lose some of your work. Are you sure you want to "
 "overwrite?"
@@ -38309,6 +38582,9 @@ msgstr "Voit esikatsella koontinäyttöluetteloa kaavion asetusten pudotusvaliko
 #, fuzzy
 msgid "You can't apply cross-filter on this data point."
 msgstr "Et voi käyttää ristisuodatinta tässä datapisteessä."
+
+msgid "You can't undo this."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
@@ -38729,6 +39005,16 @@ msgstr ""
 "Sinut poistetaan tästä tehtävästä. Se jatkaa suoritusta %s muulle "
 "tilaajalle."
 
+msgid ""
+"You're editing. Only you can see changes until you save. You can also ask"
+" the AI assistant or use MCP to make changes."
+msgstr ""
+
+msgid ""
+"You're editing. Only you can see changes until you save. You can also use"
+" MCP to make changes."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 #, fuzzy
@@ -38743,7 +39029,13 @@ msgstr ""
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
+msgid "Your canvas is empty"
+msgstr ""
+
 msgid "Your changes were accepted but are not live yet."
+msgstr ""
+
+msgid "Your changes were saved, discarded or expired elsewhere."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
@@ -39392,12 +39684,6 @@ msgstr "värityyppi"
 msgid "column"
 msgstr "sarake"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
-#, fuzzy, python-format
-msgid "connecting to %(dbModelName)s"
-msgstr "yhdistetään kohteeseen %(dbModelName)s"
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, fr, ja,
 # lv, ru, sk, uk]
 #, fuzzy
@@ -39560,6 +39846,9 @@ msgstr "kuukauden päivä"
 msgid "day of the week"
 msgstr "viikonpäivä"
 
+msgid "days"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 #, fuzzy
@@ -39700,11 +39989,9 @@ msgstr "dokumentaatio"
 msgid "dttm"
 msgstr "dttm"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "e.g. ********"
-msgstr "esim. ********"
+#, python-format
+msgid "e.g. %(example)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -39713,6 +40000,9 @@ msgid "e.g. 127.0.0.1"
 msgstr "esim. 127.0.0.1"
 
 msgid "e.g. 1433"
+msgstr ""
+
+msgid "e.g. 22"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -39731,16 +40021,13 @@ msgid "e.g. AKIAIOSFODNN7EXAMPLE"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "e.g. AccountAdmin"
-msgstr "esim. AccountAdmin"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
 msgid "e.g. Analytics"
 msgstr "esim. Analytics"
+
+msgid "e.g. analyst"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -39766,6 +40053,9 @@ msgstr ""
 msgid "e.g. hive_metastore"
 msgstr "esim. hive_metastore"
 
+msgid "e.g. myorg-myaccount"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -39779,6 +40069,9 @@ msgid "e.g. quickstart"
 msgstr ""
 
 msgid "e.g. s3://my-bucket/athena-results/"
+msgstr ""
+
+msgid "e.g. schema1,schema2"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -39796,17 +40089,17 @@ msgstr ""
 msgid "e.g. world_population"
 msgstr "esim. world_population"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
-msgid "e.g. xy12345.us-east-2.aws"
-msgstr "esim. xy12345.us-east-2.aws"
+msgid "e.g. your-project-1234-a1"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "esim. CI/CD Pipeline, Analytics-skripti"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
@@ -39904,19 +40197,10 @@ msgstr "laajenna"
 msgid "extra.dashboard must be an object"
 msgstr "extra.dashboard täytyy olla objekti"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "extra.dashboard.position_json is not valid JSON"
-msgstr "extra.dashboard.position_json ei ole kelvollista JSONia"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
-"extra.nativeFilters could not be validated: dashboard metadata is not "
-"valid JSON"
+"extra.nativeFilters could not be validated: dashboard metadata is not a "
+"valid JSON object"
 msgstr ""
-"extra.nativeFilters-kenttää ei voitu validoida: kojelaudan metatiedot "
-"eivät ole kelvollista JSONia"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -40026,6 +40310,9 @@ msgstr "täällä"
 #, fuzzy
 msgid "hour"
 msgstr "tunti"
+
+msgid "hours"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
@@ -40251,6 +40538,9 @@ msgstr "minuuttia"
 msgid "month"
 msgstr "kuukausi"
 
+msgid "month to date"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 #, fuzzy, python-brace-format
@@ -40433,6 +40723,9 @@ msgstr "p95"
 msgid "p99"
 msgstr "p99"
 
+msgid "pages"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 #, fuzzy
@@ -40500,6 +40793,9 @@ msgstr "Valtuutus vaaditaan"
 #, fuzzy
 msgid "quarter"
 msgstr "vuosineljännes"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -40602,6 +40898,9 @@ msgstr "rivi"
 msgid "rowlevelsecurity"
 msgstr "rivitasonsuojaus"
 
+msgid "rows"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "run as"
@@ -40623,10 +40922,6 @@ msgstr "tallenna"
 #, fuzzy, python-format
 msgid "schedule \"%s\" runs more often than the minimum interval"
 msgstr "aikataulu \"%s\" suoritetaan useammin kuin vähimmäisväli sallii"
-
-#. do-not-translate
-msgid "schema1,schema2"
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
@@ -40962,6 +41257,9 @@ msgstr "viikko päättyy lauantaina"
 msgid "week starting Sunday"
 msgstr "viikko alkaa sunnuntaina"
 
+msgid "week to date"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, lv, mi, ru, sk, sl, uk]
 #, fuzzy
@@ -40999,11 +41297,10 @@ msgstr "y: arvot normalisoidaan kussakin rivissä"
 msgid "year"
 msgstr "vuosi"
 
-msgid "you do not have permission to edit this dashboard."
+msgid "year to date"
 msgstr ""
 
-#. do-not-translate
-msgid "your-project-1234-a1"
+msgid "you do not have permission to edit this dashboard."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
