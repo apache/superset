@@ -70,7 +70,9 @@ class ChartAllTextFilter(BaseFilter):  # pylint: disable=too-few-public-methods
                     )
                 ),
                 # Type-guarded through the relationship, so a semantic view's
-                # name never matches a same-id dataset's chart.
+                # name never matches a same-id dataset's chart. ``has()``
+                # renders an EXISTS the soft-delete listener does not reach,
+                # so filter archived views here.
                 Slice.semantic_view.has(
                     and_(
                         SemanticView.name.ilike(ilike_value),

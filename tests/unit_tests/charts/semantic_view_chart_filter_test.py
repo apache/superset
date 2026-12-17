@@ -580,3 +580,22 @@ def test_chart_all_text_skips_archived_dataset_name(
     session.flush()
 
     assert _search_chart_names(session, "archived_names") == set()
+
+
+def test_chart_all_text_skips_archived_semantic_view(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """An archived (soft-deleted) semantic view's name no longer matches its
+    charts, while a live view's name still does."""
+    # pylint: disable=import-outside-toplevel
+    from superset.semantic_layers.models import SemanticView
+
+    session: Session = chart_fixtures.session
+    assert _search_chart_names(session, "view_2") == {"semantic chart 2"}
+
+    view2: SemanticView = session.query(SemanticView).filter_by(id=2).one()
+    view2.soft_delete()
+    session.flush()
+
+    assert _search_chart_names(session, "view_2") == set()
+    assert _search_chart_names(session, "test_view") == {"semantic chart"}
