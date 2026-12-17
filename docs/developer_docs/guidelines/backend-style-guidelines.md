@@ -94,12 +94,19 @@ A list endpoint that backs a list view's global search registers a `BaseAllTextF
 
 ### Commands Pattern
 
-Use commands for business logic:
+Use commands for business logic. Validation belongs at the appropriate layer:
+
+- **Database constraints** enforce rules that can be represented consistently in the database, such as ordinary uniqueness and foreign-key integrity.
+- **DAOs** own persistence and data-access operations. Keep application-level uniqueness checks for soft-deletable entities such as dashboards, charts, and datasets when deleted rows must be ignored.
+- **Commands** validate business rules such as ownership and access. Keep `validate()` focused on checking conditions; it should not store loaded models or otherwise mutate command state.
+
+See [SIP-99C](https://github.com/apache/superset/issues/25828) for the validation and transaction guidance.
+
 
 ```python
 from typing import Optional
 from superset.commands.base import BaseCommand
-from superset.dashboards.dao import DashboardDAO
+from superset.daos.dashboard import DashboardDAO
 
 class CreateDashboardCommand(BaseCommand):
     def __init__(self, properties: Dict[str, Any]):
@@ -125,7 +132,7 @@ See: [DAO Style Guidelines and Best Practices](./backend/dao-style-guidelines.md
 ```python
 import pytest
 from unittest.mock import patch
-from superset.dashboards.commands.create import CreateDashboardCommand
+from superset.commands.dashboard.create import CreateDashboardCommand
 
 def test_create_dashboard_success():
     properties = {
