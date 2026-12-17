@@ -27,14 +27,40 @@ export SUPERSET_CONFIG=${SUPERSET_CONFIG:-tests.integration_tests.superset_test_
 export SUPERSET_TESTENV=true
 echo "Superset config module: $SUPERSET_CONFIG"
 
-# SUPERSET_TEST_XDIST_WORKERS=N runs the suite on N pytest-xdist workers, each
-# with its own metadata database cloned from a template (PostgreSQL only; see
-# scripts/integration_test_databases.py and
-# tests/integration_tests/xdist_isolation.py). Tests that can't run in
-# parallel yet are marked `serial` and run afterwards in a second, plain pass
-# against the base database.
-XDIST_WORKERS=${SUPERSET_TEST_XDIST_WORKERS:-}
+# Opt-in parallel run: PYTEST_XDIST_WORKERS=N runs the suite on N pytest-xdist
+# workers, each with its own metadata and examples DB, cache and Celery
+# worker/queue (tests/integration_tests/superset_test_config.py and the
+# xdist_celery_worker fixture in tests/integration_tests/conftest.py).
+# - SQLite: each worker copies the base DB this script initializes below.
+# - PostgreSQL: scripts/integration_test_databases.py clones one database per
+#   worker from an initialized template, and the
+#   tests.integration_tests.xdist_isolation plugin points each worker at its
+#   own. Tests marked `serial` (SERIAL_TEST_FILES in
+#   tests/integration_tests/conftest.py) then run in a second, plain pass.
+# Other backends run serially; leave PYTEST_XDIST_WORKERS unset for them.
+XDIST_WORKERS=${PYTEST_XDIST_WORKERS:-}
+XDIST_BACKEND=
 if [[ -n "$XDIST_WORKERS" ]]; then
+  case "${SUPERSET__SQLALCHEMY_DATABASE_URI:-sqlite://}" in
+    sqlite:*) XDIST_BACKEND=sqlite ;;
+    postgresql*) XDIST_BACKEND=postgresql ;;
+    *)
+      echo "PYTEST_XDIST_WORKERS needs a SQLite or PostgreSQL metadata DB; unset it for other backends." >&2
+      exit 1
+      ;;
+  esac
+  # The examples DB must be isolated per worker too: on SQLite a file of its
+  # own, on PostgreSQL the same server (it gets cloned per worker as well).
+  case "${SUPERSET__SQLALCHEMY_EXAMPLES_URI:-$XDIST_BACKEND:}" in
+    "$XDIST_BACKEND"*) ;;
+    *)
+      echo "PYTEST_XDIST_WORKERS needs the examples DB on the same backend as the metadata DB ($XDIST_BACKEND)." >&2
+      exit 1
+      ;;
+  esac
+fi
+
+if [[ "$XDIST_BACKEND" == postgresql ]]; then
   python scripts/integration_test_databases.py "$XDIST_WORKERS" &
   WORKER_DATABASES=$!
 fi
@@ -43,9 +69,16 @@ superset db upgrade
 superset init
 superset load-test-users
 
-if [[ -z "$XDIST_WORKERS" ]]; then
+if [[ -z "$XDIST_BACKEND" ]]; then
   echo "Running tests"
   pytest --durations-min=2 --cov-report= --cov=superset ./tests/integration_tests "$@"
+  exit
+fi
+
+if [[ "$XDIST_BACKEND" == sqlite ]]; then
+  echo "Running tests on $XDIST_WORKERS workers"
+  pytest -n "$XDIST_WORKERS" --dist "${PYTEST_XDIST_DIST:-loadfile}" \
+    --durations-min=2 --cov-report= --cov=superset ./tests/integration_tests "$@"
   exit
 fi
 
@@ -55,7 +88,7 @@ wait "$WORKER_DATABASES"
 # passes repeat it.
 echo "Running tests on $XDIST_WORKERS workers"
 set +e
-pytest -n "$XDIST_WORKERS" --dist loadfile \
+pytest -n "$XDIST_WORKERS" --dist "${PYTEST_XDIST_DIST:-loadfile}" \
   -p tests.integration_tests.xdist_isolation \
   -m "not testcontainers and not serial" \
   --durations-min=2 --cov-report= --cov=superset ./tests/integration_tests "$@"

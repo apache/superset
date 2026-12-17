@@ -18,7 +18,7 @@
 
 Load it explicitly, ahead of the conftest files, with
 ``-p tests.integration_tests.xdist_isolation`` (``scripts/python_tests.sh``
-does this when ``SUPERSET_TEST_XDIST_WORKERS`` is set). pytest imports ``-p``
+does this when ``PYTEST_XDIST_WORKERS`` is set on PostgreSQL). pytest imports ``-p``
 plugins before it loads any conftest, and xdist sets ``PYTEST_XDIST_WORKER``
 before that, so the environment is rewritten here before
 ``tests/integration_tests/test_app.py`` builds the app from it.
@@ -32,9 +32,11 @@ Each worker gets:
 - its own Redis cache database, so ``cache.clear()`` in one worker doesn't
   wipe another's entries.
 
-Celery is not isolated: there is one shared worker, bound to the base
-database. Tests that need it run in the serial pass instead (see
-``SERIAL_TEST_FILES`` in ``tests/integration_tests/conftest.py``).
+Celery: the ``xdist_celery_worker`` fixture in
+``tests/integration_tests/conftest.py`` starts a Celery worker per xdist
+worker on its own queue. It inherits the environment rewritten here, so it
+reads and writes the same per-worker database. The Celery worker CI starts
+serves the serial pass, against the base database.
 
 Outside an xdist worker (a plain ``pytest`` run, or the serial pass) this
 module changes nothing.
@@ -87,6 +89,9 @@ def isolate_worker(environ: MutableMapping[str, str]) -> None:
             "xdist workers."
         )
     environ["REDIS_CACHE_DB"] = str(cache_db)
+    # Tells superset_test_config.py the databases are already per worker, so
+    # it skips its SQLite-only copy step.
+    environ["SUPERSET_XDIST_DATABASES_ISOLATED"] = "1"
 
 
 isolate_worker(os.environ)
