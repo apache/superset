@@ -204,6 +204,25 @@ def test_partition_mirror_bounds_round_outward_on_sqlite_date(
     assert rounded == (datetime(2026, 9, 20), datetime(2026, 9, 23))
 
 
+def test_partition_mirror_bounds_round_outward_on_date_only_string(
+    app: Flask,
+) -> None:
+    """The mirror rounds a date-only string column's bounds to whole days.
+
+    The adjusted bounds it receives can sit mid-day even for a midnight
+    range the dataset timezone shifted, and the mirror rounds both: it
+    stays at least as wide as the predicate, which rounds only bounds
+    that carried a time of day before adjustment.
+    """
+    table, col = _dataset(column_type="VARCHAR", uri="postgresql://")
+    col.python_date_format = "%Y-%m-%d"
+    with app.app_context():
+        rounded = table._round_bounds_outward(  # pylint: disable=protected-access
+            datetime(2024, 5, 1, 7), datetime(2024, 6, 1, 7), col
+        )
+    assert rounded == (datetime(2024, 5, 1), datetime(2024, 6, 2))
+
+
 @pytest.mark.parametrize("fmt", ["%Y-%m-%d", "%Y%m%d"])
 def test_date_only_string_column_bounds_round_outward(app: Flask, fmt: str) -> None:
     """A string column stored as whole days rounds like a DATE column."""
@@ -269,6 +288,16 @@ def test_jinja_database_only_date_filter_bounds_round_outward(
         macro = ExtraCache(database=database).get_time_filter(target_type="DATE")
     assert macro.from_expr == "TO_DATE('2024-06-14', 'YYYY-MM-DD')"
     assert macro.to_expr == "TO_DATE('2024-06-16', 'YYYY-MM-DD')"
+
+
+def test_jinja_midnight_date_filter_bounds_are_unchanged(app: Flask) -> None:
+    """Midnight macro bounds stay put; only a time of day rounds outward."""
+    database = Database(database_name="test", sqlalchemy_uri="postgresql://")
+    time_range = "2024-06-14T00:00:00 : 2024-06-15T00:00:00"
+    with app.test_request_context(json={"queries": [{"time_range": time_range}]}):
+        macro = ExtraCache(database=database).get_time_filter(target_type="DATE")
+    assert macro.from_expr == "TO_DATE('2024-06-14', 'YYYY-MM-DD')"
+    assert macro.to_expr == "TO_DATE('2024-06-15', 'YYYY-MM-DD')"
 
 
 def test_jinja_strftime_bounds_are_not_rounded(app: Flask) -> None:
@@ -570,15 +599,32 @@ def test_review_native_timestamp_precedes_date_string_format(app: Flask) -> None
 
 
 @pytest.mark.parametrize("from_db_extra", [False, True])
-@pytest.mark.parametrize("timezone_setting,offset", [("Asia/Shanghai", 0), (None, 8)])
+@pytest.mark.parametrize(
+    "timezone_setting,offset,expected_start,expected_end",
+    [
+        # East of UTC the midnight bounds shift to the previous afternoon
+        # in the stored frame and render as that day, as before rounding.
+        ("Asia/Shanghai", 0, "2024-04-30", "2024-05-31"),
+        (None, 8, "2024-04-30", "2024-05-31"),
+        # West of UTC they shift into the same day; rounding the shifted
+        # end bound would widen the range by a day, so it must not round.
+        ("America/Los_Angeles", 0, "2024-05-01", "2024-06-01"),
+        (None, -8, "2024-05-01", "2024-06-01"),
+    ],
+)
 def test_review_naive_date_strings_keep_dataset_timezone(
-    app: Flask, from_db_extra: bool, timezone_setting: str | None, offset: int
+    app: Flask,
+    from_db_extra: bool,
+    timezone_setting: str | None,
+    offset: int,
+    expected_start: str,
+    expected_end: str,
 ) -> None:
     """Naive date strings use the same dataset adjustments as naive timestamps.
 
-    The shifted bounds land mid-day in the stored frame, and whole-day
-    rounding then keeps every day they touch: the end bound admits
-    31 May instead of truncating to it as an exclusive bound.
+    A midnight range renders exactly as it did before whole-day rounding,
+    on both sides of UTC: only a bound that carried a time of day before
+    the dataset shift rounds outward.
     """
     extra = '{"timezone": "' + timezone_setting + '"}' if timezone_setting else None
     table, col = _dataset(
@@ -594,8 +640,66 @@ def test_review_naive_date_strings_keep_dataset_timezone(
         sql = str(
             table.get_time_filter(col, datetime(2024, 5, 1), datetime(2024, 6, 1))
         )
-    assert "'2024-04-30'" in sql
-    assert "'2024-06-01'" in sql
+    assert f"'{expected_start}'" in sql
+    assert f"'{expected_end}'" in sql
+
+
+@pytest.mark.parametrize(
+    "timezone_setting,offset",
+    [("Asia/Shanghai", 0), ("America/Los_Angeles", 0), (None, 8), (None, -8)],
+)
+@pytest.mark.parametrize(
+    "start,end,expected_start,expected_end",
+    [
+        # Both bounds carry a time of day, so both round outward after
+        # the dataset shift, on either side of UTC.
+        (
+            datetime(2024, 6, 14, 12),
+            datetime(2024, 6, 15, 12),
+            "2024-06-14",
+            "2024-06-16",
+        ),
+        # The gate is per bound: a midnight bound renders as the shifted
+        # day it rendered as before rounding, while its intraday partner
+        # still rounds outward.
+        (
+            datetime(2024, 6, 14),
+            datetime(2024, 6, 15, 12),
+            None,  # shifted midnight start: 13th east of UTC, 14th west
+            "2024-06-16",
+        ),
+        (
+            datetime(2024, 6, 14, 12),
+            datetime(2024, 6, 15),
+            "2024-06-14",
+            None,  # shifted midnight end: 14th east of UTC, 15th west
+        ),
+    ],
+)
+def test_date_only_string_intraday_bounds_round_after_dataset_shift(
+    app: Flask,
+    timezone_setting: str | None,
+    offset: int,
+    start: datetime,
+    end: datetime,
+    expected_start: str | None,
+    expected_end: str | None,
+) -> None:
+    """Intraday date-string bounds round outward; midnight ones do not."""
+    extra = '{"timezone": "' + timezone_setting + '"}' if timezone_setting else None
+    table, col = _dataset(
+        extra, offset=offset, column_type="VARCHAR", uri="postgresql://"
+    )
+    col.python_date_format = "%Y-%m-%d"
+    east = timezone_setting == "Asia/Shanghai" or offset > 0
+    if expected_start is None:
+        expected_start = "2024-06-13" if east else "2024-06-14"
+    if expected_end is None:
+        expected_end = "2024-06-14" if east else "2024-06-15"
+    with app.app_context():
+        sql = str(table.get_time_filter(col, start, end))
+    assert f"'{expected_start}'" in sql
+    assert f"'{expected_end}'" in sql
 
 
 @pytest.mark.parametrize(

@@ -343,23 +343,32 @@ assists people when migrating to a new version.
   the query as `table` and the table as `query` without raising. A
   `set_context` override still takes only keyword arguments and just needs the
   `/` after `self` (`def set_context(self, /, **kwargs)`).
-- Time filters on calendar-date columns — `DATE` columns and string columns
-  stored in a date-only format — round their bounds outward to whole days:
-  a start bound with a time of day moves down to that day's midnight and an
-  end bound with a time of day moves up to the next midnight, so every day
-  the range touches is included. Previously most engines truncated both
-  bounds to midnight when rendered, which dropped the end bound's day (for
-  example a range ending at `2024-06-15T12:00:00` excluded 15 June), while
-  SQLite and D1 kept the time of day, which dropped the start bound's day.
-  This applies to every engine, including partition-filter mirroring and
-  the Jinja `get_time_filter` macro, whose rendered bounds remain
-  date-typed literals; compare `from_expr` with `>=` and `to_expr` with
-  `<`, as `to_expr` is exclusive. Bounds rendered through a custom Jinja
-  `strftime` format are not rounded. Because each period keeps every day
-  it touches, adjacent time-comparison periods whose bounds carry a time
-  of day can share the boundary day. Oracle `DATE` columns store a time of
-  day, but Superset renders their literals as whole days, so they round
-  outward like other `DATE` columns. Midnight bounds are unchanged, so
+- Time filters on calendar-date columns — `DATE` columns, and string
+  columns stored in a day-resolution date-only format such as `%Y-%m-%d` —
+  round bounds that carry a time of day outward to whole days: a start
+  bound moves down to that day's midnight and an end bound moves up to the
+  next midnight, so every day the range touches is included. Previously
+  most engines truncated both bounds to midnight when rendered, which
+  dropped the end bound's day (for example a range ending at
+  `2024-06-15T12:00:00` excluded 15 June), while SQLite and D1 kept the
+  time of day, which dropped the start bound's day. `DATE` columns round
+  on every engine, including partition-filter mirroring; date-only string
+  columns round except on SQLite and D1, where the engine's own literal
+  takes precedence and such a column is not treated as a calendar date.
+  Coarser formats such as `%Y-%m` still compare at their own resolution.
+  In the Jinja `get_time_filter` macro this applies where the bounds
+  render as date-typed literals — a `DATE` column or
+  `target_type="DATE"` — and without `strftime`, compare `from_expr` with
+  `>=` and `to_expr` with `<`, as `to_expr` is exclusive. Bounds rendered
+  through a custom Jinja `strftime` format are not rounded, so a date-only
+  format compared with `<` drops the end day; use `target_type="DATE"`
+  without `strftime` for whole-day bounds. Because each period keeps every
+  day it touches, adjacent time-comparison periods whose bounds carry a
+  time of day can share the boundary day. Oracle `DATE` columns store a
+  time of day, but Superset renders their literals as whole days, so they
+  round outward like other `DATE` columns. Midnight bounds are unchanged —
+  including on date-only string columns whose dataset timezone or Hour
+  Offset shifts them off midnight, which render exactly as before — so
   date-picker and "today"-anchored ranges behave exactly as before.
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are

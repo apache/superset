@@ -213,6 +213,7 @@ from superset.utils.date_parser import (
 from superset.utils.dates import (
     datetime_to_epoch,
     get_zone,
+    has_time_of_day,
     is_date_only_format,
     is_iso_python_date_format,
     normalize_time_bound,
@@ -6419,8 +6420,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         Calendar-date columns are the exception, and answer day resolution
         outright. Their literal is not the whole story: `get_time_filter`
-        rounds such bounds outward to whole days before rendering, on every
-        engine. SQLite and D1 keep the time of day in a DATE literal, so
+        rounds bounds that carried a time of day outward to whole days
+        before rendering. SQLite and D1 keep the time of day in a DATE
+        literal, so
         probing `convert_dttm` alone reads them as second-resolution and the
         mirror would probe an intraday instant for a predicate that compares
         whole days -- narrower than the filter on the start day. A string
@@ -6467,7 +6469,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 if self.is_calendar_date_column(col):
                     return LiteralResolution.DAY
             except Exception:  # pylint: disable=broad-except  # noqa: BLE001
-                return LiteralResolution.FULL
+                # Fall through to the literal probe below: answering full
+                # resolution here is the one answer that can make a mirror
+                # narrower than the predicate it stands in for.
+                logger.debug(
+                    "Calendar-date check failed; probing the literal instead",
+                    exc_info=True,
+                )
         if col is None or not col.type or col.type_generic != GenericDataType.TEMPORAL:
             return LiteralResolution.FULL
 
@@ -6519,9 +6527,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if LiteralResolution.DAY in resolutions:
             # The predicate compares whole days, so its lower bound is the
             # start of that day and its upper bound admits the whole of the
-            # day before. Anything finer excludes rows it keeps. The same
-            # rounding `get_time_filter` applies, through the same helper,
-            # so the mirror cannot drift from the predicate it stands in for.
+            # day before. Anything finer excludes rows it keeps. Both
+            # adjusted bounds round here, through the same helper
+            # `get_time_filter` uses: the filter itself rounds only bounds
+            # that carried a time of day before adjustment, so rounding both
+            # keeps the mirror at least as wide as the predicate.
             start_dttm, end_dttm = round_date_bounds_outward(start_dttm, end_dttm)
         elif LiteralResolution.SECOND in resolutions:
             if start_dttm is not None:
@@ -7235,6 +7245,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
         )
 
+        # Read before adjustment: whether each bound carried a time of day
+        # decides rounding below, and the dataset timezone or Hour Offset
+        # can move a midnight bound off midnight in between.
+        start_had_time = has_time_of_day(start_dttm)
+        end_had_time = has_time_of_day(end_dttm)
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
 
         if self.is_calendar_date_column(time_col):
@@ -7245,10 +7260,23 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # rendering, which render both bounds the same way and would
             # truncate the end bound's day away (or, on SQLite/D1, keep a
             # time of day that drops the start bound's day).
+            # Only a bound that already carried a time of day before
+            # adjustment rounds. A native DATE bound keeps its calendar
+            # date through the shift, but a date-only string column's naive
+            # bounds move with the dataset timezone or Hour Offset, and
+            # rounding a shifted midnight bound would widen a date-picker
+            # range by a day; leaving it unrounded renders it exactly as
+            # it rendered before whole-day rounding.
             # adjust_time_bounds stays exact for callers that compare
             # scopes against the unrounded instants; the partition mirror
-            # rounds through the same helper in _round_bounds_outward.
-            start_dttm, end_dttm = round_date_bounds_outward(start_dttm, end_dttm)
+            # rounds the adjusted bounds through the same helper in
+            # _round_bounds_outward, so it stays at least as wide.
+            start_dttm, end_dttm = round_date_bounds_outward(
+                start_dttm,
+                end_dttm,
+                round_start=start_had_time,
+                round_end=end_had_time,
+            )
 
         literal = self.dttm_sql_literal
         if string_to_timestamp := self.string_time_filter_template(time_col):
