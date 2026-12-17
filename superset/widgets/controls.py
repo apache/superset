@@ -298,9 +298,8 @@ class DataBinding(MetricControl):
             "this period: a monthly trend is `P1M` on a date dimension. "
             "`PT1H` hour, `P1D` day, `P1W` week, `P1M` month, `P3M` quarter, "
             "`P1Y` year; without `orderBy` the rows sort by period. Unset groups "
-            "by the raw values. New monthly category axes display `Jan 2003` "
-            "by default; values for templates, filters and orderBy remain "
-            "`YYYY-MM`. Do not add an axis formatter just to name months."
+            "by the raw values. Row values stay in the query's form: a monthly "
+            "period is `YYYY-MM` in templates, filters and orderBy."
         ),
     )
     filters: list[BindingFilter] = Field(
@@ -843,7 +842,13 @@ class EchartsControls(MetricFormatInheritanceControls):
     data_binding: DataBinding = Field(
         alias="dataBinding",
         title="Data",
-        description="The query whose rows the ECharts option's $bind markers read.",
+        description=(
+            "The query whose rows the ECharts option's $bind markers read. "
+            "With `timeGrain` `P1M`, new category axes display months as "
+            "`Jan 2003` by default, while values for templates, filters and "
+            "orderBy remain `YYYY-MM`. Do not add an axis formatter just to "
+            "name months."
+        ),
     )
     echarts_options: dict[str, Any] = Field(
         default_factory=dict,

@@ -233,14 +233,20 @@ def test_new_instances_receive_no_legacy_monthly_pin() -> None:
     assert registry["metric-tile"].schema_version == 4
 
 
-def test_time_grain_schema_explains_the_monthly_default() -> None:
-    """Agent-visible guidance prevents redundant or wrong-dialect formatters."""
-    controls = registry["echarts"].controls_class
-    assert controls is not None
-    schema = controls.model_json_schema(by_alias=True)
-    description = schema["$defs"]["DataBinding"]["properties"]["timeGrain"][
-        "description"
-    ]
-    assert "Jan 2003" in description
-    assert "YYYY-MM" in description
-    assert "Do not add an axis formatter" in description
+@pytest.mark.parametrize("widget_type", ["echarts", "metric-tile", "ag-grid-table"])
+def test_time_grain_schema_explains_the_monthly_default(widget_type: str) -> None:
+    """Axis guidance is served only by the widget that draws the axis."""
+    schema = registry[widget_type].get_control_schema(for_mcp=True)
+    time_grain = schema["$defs"]["DataBinding"]["properties"]["timeGrain"]
+    binding = schema["properties"]["dataBinding"]["description"]
+    # The shared binding describes row values, true for every widget.
+    assert "YYYY-MM" in time_grain["description"]
+    assert "axis" not in time_grain["description"]
+    assert "Jan 2003" not in time_grain["description"]
+    if widget_type == "echarts":
+        assert "Jan 2003" in binding
+        assert "YYYY-MM" in binding
+        assert "Do not add an axis formatter" in binding
+    else:
+        assert "Jan 2003" not in binding
+        assert "axis" not in binding
