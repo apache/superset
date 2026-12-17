@@ -2001,6 +2001,51 @@ def test_merge_extra_form_data_removes_extra_form_data():
     assert form_data["time_range"] == "Last week"
 
 
+def test_merge_extra_form_data_merges_append_dict_and_list_keys():
+    """
+    Test that append keys in extra_form_data (custom_form_data, interactive_groupby,
+    interactive_highlight, interactive_drilldown) merge into form_data rather than
+    being dropped or written to the literal "key" field.
+    """
+    existing_custom = {"existing_opt": True}
+    extra_custom = {"added_opt": "yes"}
+    form_data = {
+        "custom_form_data": existing_custom,
+        "interactive_groupby": ["region"],
+        "extra_form_data": {
+            "custom_form_data": extra_custom,
+            "interactive_groupby": ["country"],
+            "interactive_highlight": {"selected": "US"},
+            "interactive_drilldown": ["state"],
+        },
+    }
+
+    merge_extra_form_data(form_data)
+
+    assert "key" not in form_data
+    assert form_data["custom_form_data"] == {"existing_opt": True, "added_opt": "yes"}
+    assert form_data["interactive_groupby"] == ["region", "country"]
+    assert form_data["interactive_highlight"] == {"selected": "US"}
+    assert form_data["interactive_drilldown"] == ["state"]
+    assert existing_custom == {"existing_opt": True}
+    assert extra_custom == {"added_opt": "yes"}
+
+
+def test_merge_extra_form_data_preserves_existing_append_keys_when_empty():
+    """Test that empty extra_form_data keeps existing append keys intact."""
+    form_data = {
+        "custom_form_data": {"alpha": 1},
+        "interactive_groupby": ["col_a"],
+        "extra_form_data": {},
+    }
+
+    merge_extra_form_data(form_data)
+
+    assert "key" not in form_data
+    assert form_data["custom_form_data"] == {"alpha": 1}
+    assert form_data["interactive_groupby"] == ["col_a"]
+
+
 def test_merge_extra_form_data_creates_temporal_filter_when_none_exists():
     """
     Test that when granularity_sqla_override and time_range are provided

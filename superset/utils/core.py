@@ -1212,11 +1212,20 @@ def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
 
     # merge append extras
     for key in [key for key in EXTRA_FORM_DATA_APPEND_KEYS if key not in filter_keys]:
-        extra_value = getattr(extra_form_data, key, {})
-        form_value = getattr(form_data, key, {})
-        form_value.update(extra_value)
-        if form_value:
-            form_data["key"] = extra_value
+        extra_value = extra_form_data.get(key)
+        if not extra_value:
+            continue
+        form_value = form_data.get(key)
+        if isinstance(form_value, dict) and isinstance(extra_value, dict):
+            form_data[key] = {**form_value, **extra_value}
+        elif isinstance(extra_value, dict):
+            form_data[key] = dict(extra_value)
+        elif isinstance(form_value, list) and isinstance(extra_value, list):
+            form_data[key] = [*form_value, *extra_value]
+        elif isinstance(extra_value, list):
+            form_data[key] = list(extra_value)
+        else:
+            form_data[key] = extra_value
 
     # map regular extras that apply to form data properties
     for src_key, target_key in EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS.items():
