@@ -184,9 +184,13 @@ export const saveChartConfiguration =
             globalChartConfiguration ?? metadata.global_chart_configuration,
         }),
       });
+      if (getState().dashboardInfo.id !== id) return;
       dispatch(
         dashboardInfoChanged({
-          metadata: JSON.parse(response.result.json_metadata || '{}'),
+          metadata: {
+            ...getState().dashboardInfo.metadata,
+            ...JSON.parse(response.result.json_metadata || '{}'),
+          },
         }),
       );
       dispatch({
@@ -226,6 +230,16 @@ export function setCrossFiltersEnabled(crossFiltersEnabled: boolean) {
   return { type: SET_CROSS_FILTERS_ENABLED, crossFiltersEnabled };
 }
 
+/** A settings PUT cannot acknowledge a pending dashboard draft. */
+function settingsSaved(
+  { dashboardInfo, dashboardState }: RootState,
+  lastModifiedTime: number,
+) {
+  return dashboardState.editMode || dashboardState.hasUnsavedChanges
+    ? dashboardSaveSucceeded(dashboardInfo.id)
+    : onSave(lastModifiedTime);
+}
+
 export function saveFilterBarOrientation(orientation: FilterBarOrientation) {
   return async (dispatch: Dispatch, getState: () => RootState) => {
     const { id } = getState().dashboardInfo;
@@ -236,6 +250,7 @@ export function saveFilterBarOrientation(orientation: FilterBarOrientation) {
           filter_bar_orientation: orientation,
         }),
       });
+      if (getState().dashboardInfo.id !== id) return;
       const updatedDashboard = response.result;
       const lastModifiedTime = response.last_modified_time;
       if (updatedDashboard.json_metadata) {
@@ -245,7 +260,7 @@ export function saveFilterBarOrientation(orientation: FilterBarOrientation) {
         }
       }
       if (lastModifiedTime) {
-        dispatch(onSave(lastModifiedTime));
+        dispatch(settingsSaved(getState(), lastModifiedTime));
       }
     } catch (errorObject) {
       const error =
@@ -284,23 +299,24 @@ export function saveCrossFiltersSetting(crossFiltersEnabled: boolean) {
         }),
       });
 
+      if (getState().dashboardInfo.id !== id) return response;
       const updatedDashboard = response.result;
       const lastModifiedTime = response.last_modified_time;
 
       if (updatedDashboard.json_metadata) {
         const metadata = JSON.parse(updatedDashboard.json_metadata);
         dispatch(setCrossFiltersEnabled(metadata.cross_filters_enabled));
+        dispatch(
+          dashboardInfoChanged({
+            metadata: { ...getState().dashboardInfo.metadata, ...metadata },
+          }),
+        );
       }
 
       if (lastModifiedTime) {
-        dispatch(onSave(lastModifiedTime));
+        dispatch(settingsSaved(getState(), lastModifiedTime));
       }
 
-      dispatch(
-        dashboardInfoChanged({
-          metadata: JSON.parse(response.result.json_metadata || '{}'),
-        }),
-      );
       return response;
     } catch (err) {
       dispatch(setCrossFiltersEnabled(previousCrossFiltersEnabled));

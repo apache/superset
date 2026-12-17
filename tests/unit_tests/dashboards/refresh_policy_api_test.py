@@ -2398,3 +2398,42 @@ def test_version_fork_copies_with_the_adjusted_settings(
     assert new.params_dict["auto_refresh_policy"] == {"auto_refresh_allowed": True}
     assert new.params_dict["color_scheme"] == "supersetColors"
     assert stored(dashboard) == {"refresh_frequency": 0}
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"chart_configuration": {}},
+        {"filter_bar_orientation": "horizontal"},
+        {"cross_filters_enabled": False},
+    ],
+)
+def test_settings_put_echo_preserves_unrelated_metadata(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    enabled: bool,
+    update: dict[str, Any],
+) -> None:
+    """A settings PUT echoes only its input and merges under the row lock."""
+    from superset.extensions import feature_flag_manager
+
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
+    )
+    saved = {
+        "auto_refresh_policy": PROHIBITED,
+        "refresh_frequency": 0,
+        "color_namespace": "sales",
+        "shared_label_colors": ["A"],
+        "map_label_colors": {"A": "#abcdef"},
+        "color_scheme_domain": ["#abcdef"],
+        "timed_refresh_immune_slices": [1],
+    }
+    dashboard = make_dashboard(saved)
+    response = put(client, dashboard, update)
+    assert response.status_code == 200
+    assert json.loads(response.json["result"]["json_metadata"]) == update
+    assert stored(dashboard) == {**saved, **update}

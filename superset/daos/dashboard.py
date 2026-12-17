@@ -1083,6 +1083,18 @@ class DashboardDAO(BaseDAO[Dashboard]):
         new_filter_scopes = {}
         md = dashboard.params_dict
 
+        # Scoping and filter toggles are partial writes. They do not carry the
+        # color inputs or layout that trigger a Properties save's resets.
+        if data and data.keys() <= {
+            "chart_configuration",
+            "global_chart_configuration",
+            "filter_bar_orientation",
+            "cross_filters_enabled",
+        }:
+            md.update(data)
+            dashboard.json_metadata = json.dumps(md)
+            return
+
         # Merge every incoming metadata key that isn't given dedicated
         # handling below straight through (e.g. show_chart_timestamps,
         # stagger_refresh, timed_refresh_immune_slices). Without this, only

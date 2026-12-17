@@ -18,6 +18,9 @@
  */
 import { SupersetClient } from '@superset-ui/core';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
+import dashboardStateReducer from '../reducers/dashboardState';
+import dashboardInfoReducer from '../reducers/dashboardInfo';
+import { getAllowedRefreshOptions } from '../components/RefreshFrequency';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import {
   dashboardSaveSucceeded,
@@ -172,38 +175,71 @@ test('refused filter bar orientation save shows the server reason, not the statu
   );
 });
 
-test('chart and filter settings omit both refresh keys from merging writes', async () => {
-  const request = jest.spyOn(SupersetClient, 'request').mockImplementation(
-    async () =>
-      new Response(JSON.stringify({ result: { json_metadata: '{}' } }), {
-        status: 200,
-      }),
-  );
-  const dispatch = jest.fn();
-  const state = () =>
-    ({
-      dashboardInfo: {
-        id: 1,
-        metadata: {
-          auto_refresh_policy: { minimum_refresh_interval: 60 },
-          refresh_frequency: 300,
-        },
+test('partial settings echoes keep the latest colors and viewer policy', async () => {
+  const state = settingsState();
+  state.dashboardState = {
+    ...state.dashboardState,
+    editMode: true,
+    hasUnsavedChanges: true,
+  };
+  const saved = {
+    auto_refresh_policy: { auto_refresh_allowed: false },
+    refresh_frequency: 0,
+    timed_refresh_immune_slices: [1],
+  };
+  const updates: unknown[] = [];
+  jest
+    .spyOn(SupersetClient, 'request')
+    .mockImplementation(async ({ jsonPayload }) => {
+      if (!jsonPayload || typeof jsonPayload === 'string') {
+        throw new Error('Expected dashboard metadata in the PUT payload');
+      }
+      updates.push(JSON.parse(String(jsonPayload.json_metadata)));
+      state.dashboardInfo.metadata = {
+        ...state.dashboardInfo.metadata,
+        ...saved,
+        map_label_colors: { A: '#abcdef' },
+      };
+      return new Response(
+        JSON.stringify({ result: jsonPayload, last_modified_time: 123 }),
+        { status: 200 },
+      );
+    });
+  const dispatch = jest.fn(action => {
+    state.dashboardState = dashboardStateReducer(
+      {
+        editMode: state.dashboardState.editMode,
+        hasUnsavedChanges: state.dashboardState.hasUnsavedChanges,
       },
-    }) as unknown as RootState;
-
-  await saveChartConfiguration({ chartConfiguration: {} })(dispatch, state);
-  await saveFilterBarOrientation(FilterBarOrientation.Horizontal)(
-    dispatch,
-    state,
-  );
-  await saveCrossFiltersSetting(false)(dispatch, state);
-  expect(request).toHaveBeenCalledTimes(3);
-  const updates = request.mock.calls.map(([{ jsonPayload }]) => {
-    if (!jsonPayload || typeof jsonPayload === 'string') {
-      throw new Error('Expected dashboard metadata in the PUT payload');
-    }
-    return JSON.parse(String(jsonPayload.json_metadata));
+      action,
+    ) as RootState['dashboardState'];
+    state.dashboardInfo = dashboardInfoReducer(
+      state.dashboardInfo,
+      action,
+    ) as RootState['dashboardInfo'];
+    return action;
   });
+  for (const save of [
+    saveChartConfiguration({ chartConfiguration: {} }),
+    saveFilterBarOrientation(FilterBarOrientation.Horizontal),
+    saveCrossFiltersSetting(false),
+  ]) {
+    state.dashboardInfo.metadata = {
+      ...state.dashboardInfo.metadata,
+      ...saved,
+    };
+    await save(dispatch, () => state);
+    expect(state.dashboardInfo.metadata).toMatchObject({
+      ...saved,
+      map_label_colors: { A: '#abcdef' },
+    });
+    expect(state.dashboardState.hasUnsavedChanges).toBe(true);
+    expect(
+      getAllowedRefreshOptions(
+        state.dashboardInfo.metadata.auto_refresh_policy,
+      ),
+    ).toEqual([]);
+  }
   expect(updates).toEqual([
     { chart_configuration: {} },
     { filter_bar_orientation: FilterBarOrientation.Horizontal },
