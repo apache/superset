@@ -2452,6 +2452,19 @@ test('without a natural size a widget keeps its height in pixels across row unit
   ).toEqual({ col: 1, row: 1, colSpan: 24, rowSpan: 3 });
 });
 
+test("a widget's pixel height across row units stays within its span limits", () => {
+  const placement = { col: 1, row: 1, colSpan: 24, rowSpan: 6 };
+  // Six 56px rows would be eight 40px rows, past the widget's maximum.
+  expect(
+    crossGridSpans(
+      placement,
+      { stacked: true, gap: 16, rowUnit: 56, rowSpan: 6 },
+      { stacked: false, columns: 24, gap: 16, rowUnit: 40 },
+      { maxRowSpan: 5, maxColSpan: 12 },
+    ),
+  ).toEqual({ col: 1, row: 1, colSpan: 12, rowSpan: 5 });
+});
+
 test('a move between like grids leaves the placement alone', () => {
   const placement = { col: 2, row: 3, colSpan: 6, rowSpan: 4 };
   expect(

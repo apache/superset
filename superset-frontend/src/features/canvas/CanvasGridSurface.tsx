@@ -83,7 +83,13 @@ import {
   resizedPlacement,
   samePlacement,
 } from './gridGeometry';
-import { insertIndex, previewGrid, resolveGrid, withRoom } from './resolveGrid';
+import {
+  clampRows,
+  insertIndex,
+  previewGrid,
+  resolveGrid,
+  withRoom,
+} from './resolveGrid';
 import {
   type Aim,
   changesAnything,
@@ -734,12 +740,15 @@ export function crossGridSpans(
   }
   if (!from.stacked && from.rowUnit === to.rowUnit) return placement;
   const pixels = from.rowSpan * (from.rowUnit + from.gap) - from.gap;
-  const rowSpan =
+  const rowSpan = clampRows(
     natural?.defaultRowSpan ??
-    Math.max(1, Math.ceil((pixels + to.gap) / (to.rowUnit + to.gap)));
-  const colSpan = Math.min(
-    to.columns,
-    natural?.defaultColSpan ?? placement.colSpan,
+      Math.max(1, Math.ceil((pixels + to.gap) / (to.rowUnit + to.gap))),
+    natural,
+  );
+  const maxColSpan = Math.min(to.columns, natural?.maxColSpan ?? to.columns);
+  const colSpan = Math.max(
+    Math.min(natural?.defaultColSpan ?? placement.colSpan, maxColSpan),
+    Math.min(natural?.minColSpan ?? 1, maxColSpan),
   );
   return {
     ...placement,
