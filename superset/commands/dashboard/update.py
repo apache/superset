@@ -595,13 +595,10 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
 
         Compared by effective state, not raw metadata bytes: an absent
         key, an explicit null, and an empty value ("" / {}) all encode
-        the same authoritative color state — none. The background colors
-        sync always sends ``label_colors`` (as ``{}`` when nothing is
-        set) while a dashboard is merely VIEWED, so refusing
-        empty-vs-absent would 403 every view of a managed dashboard
-        whose metadata lacks the key. The DAO may still write the empty
-        key into stored metadata — that changes export bytes, not color
-        state, and the next external sync owns the bytes anyway.
+        the same authoritative color state — none. Background sync sends only derived
+        colors. Older clients may include an empty ``label_colors`` map
+        when viewing a dashboard without custom colors. Treating that as
+        a change would reject their sync on managed dashboards.
         """
         assert self._model
         metadata = json.loads(self._model.json_metadata or "{}")
