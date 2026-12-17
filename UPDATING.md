@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Datasource-info responses add optional `capabilities.operations` metadata.
+  An absent list preserves legacy behavior; an empty list explicitly declares
+  no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
+  are projected from the same declaration wherever those keys are returned in
+  authorized metadata. This metadata does not grant access or change query
+  validation.
+
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and
