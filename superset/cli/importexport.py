@@ -281,19 +281,16 @@ def import_datasources(
         else:
             with open(path) as file:
                 contents = {path: file.read()}
-        command = ImportDatasetsCommand(
-            contents, overwrite=True, ignore_unknown_fields=ignore_unknown_fields
-        )
         try:
-            command.run()
-        except Exception as ex:  # pylint: disable=broad-except
-            if not _echo_refusal(ex):
-                logger.exception(
-                    "There was an error when importing the dataset(s), please check "
-                    "the exception traceback in the log"
-                )
+            ImportDatasetsCommand(
+                contents, overwrite=True, ignore_unknown_fields=ignore_unknown_fields
+            ).run()
+        except Exception:  # pylint: disable=broad-except
+            logger.exception(
+                "There was an error when importing the dataset(s), please check "
+                "the exception traceback in the log"
+            )
             sys.exit(1)
-        _echo_import_warnings(command.warnings)
 
 
 @click.command()
