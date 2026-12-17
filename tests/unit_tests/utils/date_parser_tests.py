@@ -326,10 +326,12 @@ def test_get_since_until_malformed_time_range_raises_clean_error() -> None:
     # A malformed custom/relative date expression (e.g. a hyphen where the
     # grammar expects a comma) must surface as a clean validation error
     # instead of letting the raw pyparsing ValueError escape to the caller.
-    with pytest.raises(TimeRangeParseFailError):
+    with pytest.raises(TimeRangeParseFailError) as exc_info:
         get_since_until(
             time_range="DATEADD(DATETIME('today') - 5, DAYS) : now",
         )
+    # Callers that catch the parser's ValueError must keep working.
+    assert isinstance(exc_info.value, ValueError)
 
 
 @with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
