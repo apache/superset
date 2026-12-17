@@ -125,6 +125,28 @@ def test_converts_the_dashboard_as_the_user_sees_it(
     assert [op.id for op in ops] == ["revenue"]
 
 
+def test_filters_on_datasets_the_user_cannot_read_are_passed_as_unreadable(
+    app_context: None, mocker: MockerFixture, dashboard: MagicMock, canvas: MagicMock
+) -> None:
+    dashboard.json_metadata = json.dumps(
+        {
+            "native_filter_configuration": [
+                {"id": "a", "targets": [{"datasetId": 7}]},
+                {"id": "b", "targets": [{"datasetId": 8}]},
+            ]
+        }
+    )
+    unreadable = mocker.patch(f"{MODULE}.unreadable_datasets", return_value={7})
+    convert = mocker.patch(f"{MODULE}.convert_dashboard", return_value=Conversion())
+    create = mocker.patch(f"{MODULE}.CreateCanvasCommand")
+    create.return_value.run.return_value = canvas
+
+    ConvertDashboardToCanvasCommand(7).run()
+
+    unreadable.assert_called_once_with({7, 8})
+    assert convert.call_args.kwargs["readable_datasets"] == {8}
+
+
 def test_a_given_title_wins_and_an_empty_conversion_applies_nothing(
     app_context: None, mocker: MockerFixture, dashboard: MagicMock, canvas: MagicMock
 ) -> None:
