@@ -166,3 +166,47 @@ def test_put_refuses_a_frequency_against_a_concurrent_prohibit(
         command.run()
 
     assert _stored(session_with_data) == PROHIBITED
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("with_metadata", [True, False])
+def test_metadata_locks_on_save(
+    session_with_data: Session, enabled: bool, with_metadata: bool
+) -> None:
+    """Only enabled metadata writes add a validation lock before the merge."""
+    from superset.commands.dashboard.update import UpdateDashboardCommand
+    from superset.daos.dashboard import DashboardDAO
+    from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
+    from superset.mcp_service.dashboard.tool.update_dashboard import (
+        _apply_field_updates,
+        _validate_update_request_on_locked_row,
+    )
+
+    dashboard = _stale_dashboard(session_with_data, ALLOWED)
+    metadata = {"refresh_frequency": 60} if with_metadata else {}
+    properties = {"dashboard_title": "Renamed"}
+    if with_metadata:
+        properties["json_metadata"] = json.dumps(metadata)
+
+    with (
+        patch.dict(
+            feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
+        ),
+        patch("superset.commands.dashboard.update.security_manager"),
+        patch("superset.commands.dashboard.update.compute_subjects"),
+        patch.object(DashboardDAO, "find_by_id", return_value=dashboard),
+        patch.object(
+            DashboardDAO, "lock_metadata", wraps=DashboardDAO.lock_metadata
+        ) as lock,
+    ):
+        UpdateDashboardCommand(100, properties).run()
+        assert lock.call_count == int(with_metadata) + int(enabled and with_metadata)
+        lock.reset_mock()
+        request = UpdateDashboardRequest(
+            identifier=100, dashboard_title="Changed", json_metadata_overrides=metadata
+        )
+        assert _validate_update_request_on_locked_row(dashboard, request) is None
+        assert lock.call_count == int(enabled and with_metadata)
+        _apply_field_updates(dashboard, request)
+        session_with_data.commit()
+        assert lock.call_count == int(with_metadata) + int(enabled and with_metadata)
