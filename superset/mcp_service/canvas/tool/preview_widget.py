@@ -34,6 +34,7 @@ from superset.canvas.data import run_binding, RuntimeFilter
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
+from superset.canvas.field_metadata import FieldMetadata
 from superset.commands.canvas.draft import CanvasDraft, load_draft
 from superset.commands.canvas.exceptions import (
     CanvasDraftNotFoundError,
@@ -90,6 +91,8 @@ def _render(
     definition: dict[str, Any],
     size: tuple[int, int],
     dark: bool,
+    fields: dict[str, FieldMetadata],
+    coltypes: dict[str, int],
 ) -> dict[str, Any]:
     theme = current_app.config["THEME_DARK"] if dark else None
     theme = theme or current_app.config["THEME_DEFAULT"]
@@ -99,6 +102,8 @@ def _render(
         json={
             "props": props,
             "rows": rows,
+            "fields": fields,
+            "coltypes": coltypes,
             "theme": theme,
             "scheme": colors.get("scheme"),
             "labelColors": colors.get("labelColors", {}),
@@ -124,6 +129,8 @@ def _with_rows(
         return []
     data = run_binding(binding, runtime_filters)
     rows = data.rows
+    result["fields"] = data.fields
+    result["coltypes"] = data.coltypes
     result["row_count"] = len(rows)
     result["columns"] = list(rows[0]) if rows else []
     result["sample_rows"] = rows[:SAMPLE_ROWS]
@@ -147,7 +154,16 @@ def _with_render(
     """Render the widget, record the option and warnings, return the PNG."""
     warnings = result.setdefault("warnings", [])
     try:
-        rendered = _render(url, props, rows, definition, size, dark)
+        rendered = _render(
+            url,
+            props,
+            rows,
+            definition,
+            size,
+            dark,
+            fields=result.get("fields", {}),
+            coltypes=result.get("coltypes", {}),
+        )
     except (requests.RequestException, ValueError) as ex:
         # Renderer URLs, response bodies and exception strings are not public.
         logger.warning("Canvas widget renderer failed (%s)", type(ex).__name__)

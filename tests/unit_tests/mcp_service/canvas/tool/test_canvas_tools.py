@@ -910,3 +910,52 @@ def test_preview_shows_driver_errors_only_to_who_can_view_the_query(
         if view_query
         else "The widget's query failed."
     )
+
+
+@pytest.mark.parametrize("rows", [[], [{"amount": 10032628.85}]])
+def test_preview_sends_field_metadata_to_the_renderer_and_agent(
+    rows: list[dict[str, Any]],
+) -> None:
+    from superset.canvas.field_metadata import FieldMetadata
+    from superset.mcp_service.canvas.schemas import PreviewWidgetResponse
+    from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
+
+    fields: dict[str, FieldMetadata] = {
+        "amount": {
+            "role": "metric",
+            "verbose_name": "Amount",
+            "d3format": ",.2f",
+            "currency": {"symbol": "USD"},
+        }
+    }
+    data = PlacementData(
+        rows=rows, query=None, language=None, coltypes={"amount": 0}, fields=fields
+    )
+    node = {
+        "widgetType": "echarts",
+        "props": {
+            "dataBinding": {"datasetId": 13, "metrics": ["amount"]},
+            "chartType": "bar",
+        },
+    }
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.run_binding", return_value=data),
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(f"{PREVIEW}.requests.post") as post,
+    ):
+        dao.load.return_value = _preview_canvas(node)
+        app.config = {
+            "CANVAS_WIDGET_RENDERER_URL": "http://renderer",
+            "THEME_DEFAULT": {},
+        }
+        post.return_value.json.return_value = {"option": {}}
+        result, _ = _preview_widget_impl(1, "chart", False)
+    payload = post.call_args.kwargs["json"]
+    response = PreviewWidgetResponse.model_validate(result).model_dump(
+        exclude_none=True
+    )
+    assert payload["fields"] == response["fields"] == fields
+    assert payload["coltypes"] == response["coltypes"] == data.coltypes
+    assert payload["rows"] == rows
+    assert payload["props"] == node["props"]

@@ -344,6 +344,53 @@ Delayed responses cannot restore the previous source's state. Unavailable
 canvases and drafts do not return identifying URLs. Canvas tools remain subject
 to the `CANVAS` feature flag and their existing permission checks.
 
+### Canvas placement display metadata
+
+With `CANVAS` enabled, the placement-data REST response includes an additive
+`fields` map alongside `inline_data` and `coltypes` in each dataset. The same map
+is returned by `preview_widget` and sent as top-level `fields` to the configured
+`CANVAS_WIDGET_RENDERER_URL` renderer; `coltypes` is sent alongside it.
+
+```json
+{
+  "fields": {
+    "region": {"role": "dimension", "verbose_name": "Region"},
+    "total_amount": {
+      "role": "metric",
+      "verbose_name": "Total amount",
+      "d3format": ",.2f",
+      "currency": {"symbol": "EUR", "symbolPosition": "suffix"}
+    }
+  }
+}
+```
+
+Keys are actual result-column names, restricted to plain-string saved metric and
+dimension bindings on the table dataset already authorized by the query pipeline.
+Semantic-view hints are unsupported: reading their members can call a provider.
+Metadata is best-effort; an unavailable hint never fails a successful query.
+Ad-hoc metrics do not inherit metadata merely because their labels match saved
+metric names. Names selected as both a metric and a dimension, and duplicate
+result names, have no entry. Only selected fields are returned, including for empty
+results when the query supplies column names. Expressions and the rest of the dataset catalog
+are not included. `coltypes` remains the source of type information.
+
+Each entry requires `role` (`metric` or `dimension`); `verbose_name`, `d3format`
+and `currency` are optional. Format and currency hints apply only to metrics.
+Absent or empty currency metadata is omitted. A currency symbol is passed through
+as saved (ISO code, `AUTO`, or custom text), never inferred; `symbolPosition` is
+optional. There is no default currency and no lookup of currency values for `AUTO`.
+Canvas does not resolve `AUTO`: without detected row currency, the classic currency
+formatter falls back to a plain number, with no symbol.
+The client retains metadata with its corresponding rows and clears or replaces
+both together on binding/context changes, errors and refresh responses.
+
+This transport does not itself change formatting, names, row values, query order
+or stored widget props. No widget schema migration is needed. Older servers may
+omit `fields`; consumers must treat absence as no display hints. External preview
+renderers must explicitly adopt this additive contract before using these hints;
+adding the payload does not by itself implement formatting in those renderers.
+
 ### Response Format
 
 Use consistent response structures:
