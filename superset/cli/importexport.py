@@ -281,16 +281,18 @@ def import_datasources(
         else:
             with open(path) as file:
                 contents = {path: file.read()}
+        command = ImportDatasetsCommand(
+            contents, overwrite=True, ignore_unknown_fields=ignore_unknown_fields
+        )
         try:
-            ImportDatasetsCommand(
-                contents, overwrite=True, ignore_unknown_fields=ignore_unknown_fields
-            ).run()
+            command.run()
         except Exception:  # pylint: disable=broad-except
             logger.exception(
-                "There was an error when importing the dataset(s), please check "
-                "the exception traceback in the log"
+                "There was an error when importing the dataset(s), please check the "
+                "exception traceback in the log"
             )
             sys.exit(1)
+        _echo_import_warnings(command.warnings)
 
 
 @click.command()
@@ -475,9 +477,8 @@ def legacy_import_datasources(path: str, sync: str, recursive: bool) -> None:
         ImportDatasetsCommand(
             contents, sync_columns=sync_columns, sync_metrics=sync_metrics
         ).run()
-    except Exception as ex:  # pylint: disable=broad-except
-        if not _echo_refusal(ex):
-            logger.exception("Error when importing dataset")
+    except Exception:  # pylint: disable=broad-except
+        logger.exception("Error when importing dataset")
         sys.exit(1)
 
 
