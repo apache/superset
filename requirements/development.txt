@@ -192,8 +192,10 @@ contourpy==1.0.7
     # via matplotlib
 coverage==7.6.8
     # via pytest-cov
-crate==2.2.1
-    # via sqlalchemy-cratedb
+crate==2.5.0
+    # via
+    #   -c requirements/base-constraint.txt
+    #   sqlalchemy-cratedb
 cron-descriptor==1.4.5
     # via
     #   -c requirements/base-constraint.txt
@@ -628,12 +630,7 @@ mdurl==0.1.2
 meteorjson==3.13.0
     # via
     #   -c requirements/base-constraint.txt
-    #   apache-superset
-    #   meteorjson-orjson
-meteorjson-orjson==0.1.0
-    # via
-    #   -c requirements/base-constraint.txt
-    #   meteorjson
+    #   crate
 microsoft-teams-api==2.1.1
     # via microsoft-teams-apps
 microsoft-teams-apps==2.1.1
@@ -1122,7 +1119,7 @@ sqlalchemy-continuum==2.0.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
-sqlalchemy-cratedb==0.43.1
+sqlalchemy-cratedb==0.46.0
     # via
     #   apache-superset
     #   testcontainers
@@ -1181,7 +1178,7 @@ tqdm==4.67.1
     # via
     #   cmdstanpy
     #   prophet
-trino==0.340.0
+trino==0.341.0
     # via
     #   apache-superset
     #   testcontainers
@@ -1262,8 +1259,9 @@ uvicorn==0.37.0
     #   fastmcp-slim
     #   mcp
     #   microsoft-teams-apps
-verlib2==0.3.2
+verlib2==26.2
     # via
+    #   -c requirements/base-constraint.txt
     #   crate
     #   sqlalchemy-cratedb
 vine==5.1.0

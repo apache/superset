@@ -126,7 +126,6 @@ dependencies = [
     "wtforms>=3.3.0, <4",
     "wtforms-json",
     "xlsxwriter>=3.3.3, <3.4",
-    "meteorjson[orjson]>=3.13.0,<4",
 ]
 
 [project.optional-dependencies]
@@ -156,7 +155,7 @@ clickhouse = ["clickhouse-connect>=1.13.0, <2.0"]
 # require picking one), so pull in the same psycopg2-binary pin as the
 # `postgres` extra -- CockroachDB speaks the Postgres wire protocol.
 cockroachdb = ["sqlalchemy-cockroachdb>=2.0.0, <3", "psycopg2-binary==2.9.13"]
-crate = ["sqlalchemy-cratedb>=0.43.1, <1"]
+crate = ["sqlalchemy-cratedb>=0.46.0, <1"]
 # sqlalchemy-d1 0.2.0 is its first SQLAlchemy 2.0 release (2.0-only, no
 # dual-compat release). superset-engine-d1 and dbapi-d1 are retired: the
 # engine spec lives in superset/db_engine_specs/d1.py, and sqlalchemy-d1
@@ -287,7 +286,7 @@ playwright = ["playwright>=1.65.2, <2"]
 postgres = ["psycopg2-binary==2.9.13"]
 presto = ["pyhive[presto]>=0.7.0"]
 teams = ["microsoft-teams-apps==2.1.1"]
-trino = ["trino>=0.340.0"]
+trino = ["trino>=0.341.0"]
 prophet = [
     "prophet>=1.5.0, <2",
     # Security: fonttools (pulled in transitively via matplotlib) < 4.62.0
