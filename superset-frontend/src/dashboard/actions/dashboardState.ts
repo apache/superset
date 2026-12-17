@@ -93,7 +93,7 @@ import getOverwriteItems from '../util/getOverwriteItems';
 import {
   getRefreshSettingsBaseline,
   getStaleRefreshPolicyMessage,
-  isSameRefreshPolicy,
+  omitUnchangedRefreshSettings,
   isStaleLooserRefreshPolicy,
   POLICY_KEY,
 } from '../components/RefreshFrequency/refreshPolicy';
@@ -605,7 +605,7 @@ export function saveDashboardRequest(
         label_colors: customLabelsColor,
         shared_label_colors: getFreshSharedLabels(sharedLabelsColor),
         map_label_colors: getFreshLabelsColorMapEntries(customLabelsColor),
-        refresh_frequency: data.metadata?.refresh_frequency || 0,
+        refresh_frequency: data.metadata?.refresh_frequency ?? 0,
         timed_refresh_immune_slices:
           data.metadata?.timed_refresh_immune_slices || [],
         // cross-filters should be enabled by default
@@ -722,7 +722,7 @@ export function saveDashboardRequest(
               : parsedMetadata,
           ),
         );
-        if (refreshPolicyEnabled) {
+        if (refreshPolicyEnabled || Object.hasOwn(parsedMetadata, POLICY_KEY)) {
           dispatch(
             dashboardInfoChanged({
               refreshSettingsBaseline:
@@ -779,27 +779,13 @@ export function saveDashboardRequest(
         dashboardInfo: { refreshSettingsBaseline: baseline },
         dashboardState: { shouldPersistRefreshFrequency },
       } = getState();
-      const overwriteMetadata: JsonObject = {
-        ...(cleanedData?.metadata as JsonObject),
-      };
-      // Keys the edit session didn't change are left out so the server keeps
-      // the stored values instead of reverting another owner's change.
-      if (policyGuard && baseline) {
-        if (
-          isSameRefreshPolicy(
-            overwriteMetadata[POLICY_KEY],
-            baseline.auto_refresh_policy,
+      const overwriteMetadata = baseline
+        ? omitUnchangedRefreshSettings(
+            cleanedData.metadata as JsonObject,
+            baseline,
+            shouldPersistRefreshFrequency,
           )
-        ) {
-          delete overwriteMetadata[POLICY_KEY];
-        }
-        if (
-          !shouldPersistRefreshFrequency &&
-          overwriteMetadata.refresh_frequency === baseline.refresh_frequency
-        ) {
-          delete overwriteMetadata.refresh_frequency;
-        }
-      }
+        : (cleanedData.metadata as JsonObject);
       const updatedDashboard: JsonObject =
         saveType === SAVE_TYPE_OVERWRITE_CONFIRMED
           ? data
@@ -945,11 +931,22 @@ export function saveDashboardRequest(
       chartConfiguration;
     (cleanedData.metadata as JsonObject).global_chart_configuration =
       globalChartConfiguration;
+    const { refreshSettingsBaseline: baseline } = getState().dashboardInfo;
+    // With enforcement disabled, let merging copies inherit untouched raw
+    // values. A browser may have rounded numbers in a legacy policy.
+    const copyMetadata =
+      !isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) && baseline
+        ? omitUnchangedRefreshSettings(
+            cleanedData.metadata as JsonObject,
+            baseline,
+            getState().dashboardState.shouldPersistRefreshFrequency,
+          )
+        : cleanedData.metadata;
     const copyPayload = {
       dashboard_title: cleanedData.dashboard_title,
       css: cleanedData.css,
       duplicate_slices: cleanedData.duplicate_slices,
-      json_metadata: JSON.stringify(cleanedData.metadata),
+      json_metadata: JSON.stringify(copyMetadata),
     };
 
     return SupersetClient.post({

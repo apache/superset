@@ -1273,7 +1273,7 @@ test("saving only Don't refresh over a malformed stored policy warns that the po
 
   const body = await save(put);
 
-  expect(body.auto_refresh_policy.auto_refresh_allowed).toBe('false');
+  expect(body).not.toHaveProperty('auto_refresh_policy');
   await waitFor(() =>
     expect(toastsOfType(store, 'WARNING_TOAST')).toEqual([
       'The dashboard has been saved, but the auto-refresh policy is still invalid, so auto-refresh stays off. Fix it in Advanced settings, or turn "Allow auto-refresh" on and off again to save a valid value.',
@@ -1322,14 +1322,14 @@ test('the invalid-settings banner drops "You can still Save" while a blocking er
   ).toBeInTheDocument();
 });
 
-test('no policy with a Custom 45 saves exactly as in existing', async () => {
+test('a rename preserves a custom 45-second default without resubmitting it', async () => {
   const put = mockPut().mockResolvedValue(new Response('{}'));
   await renderRefreshModal({ refresh_frequency: 45 });
 
   const body = await save(put);
 
   expect(body).not.toHaveProperty('auto_refresh_policy');
-  expect(body.refresh_frequency).toBe(45);
+  expect(body).not.toHaveProperty('refresh_frequency');
 });
 
 test('no policy, a non-number refresh_frequency typed in the JSON is not an error and the control is sent', async () => {
@@ -1432,7 +1432,7 @@ test('turning the policy on then off on a dashboard that never had one sends no 
   expect(body).not.toHaveProperty('auto_refresh_policy');
 });
 
-test('the policy is sent even when its key is deleted in Advanced JSON', async () => {
+test('deleting an unchanged policy key in Advanced JSON leaves it out of the PUT', async () => {
   const put = mockPut().mockResolvedValue(new Response('{}'));
   const policy = {
     auto_refresh_allowed: true,
@@ -1446,7 +1446,7 @@ test('the policy is sent even when its key is deleted in Advanced JSON', async (
   await typeJson({ color_scheme: 'supersetColors', refresh_frequency: 0 });
 
   const body = await save(put);
-  expect(body.auto_refresh_policy).toEqual(policy);
+  expect(body).not.toHaveProperty('auto_refresh_policy');
 });
 
 test('a control change rewrites both refresh keys in the JSON text', async () => {
@@ -1773,7 +1773,7 @@ test("a saved default below the administrator minimum shows the minimum on the d
   );
   const body = await save(put);
   expect(body.refresh_frequency).toBe(0);
-  expect(body.auto_refresh_policy).toEqual(ALLOWED);
+  expect(body).not.toHaveProperty('auto_refresh_policy');
 });
 
 const openDropdown = async (name: string) => {
@@ -1825,7 +1825,7 @@ test('a saved shortest interval below the administrator minimum shows the minimu
     ...ALLOWED,
     minimum_refresh_interval: null,
   });
-  expect(body.refresh_frequency).toBe(300);
+  expect(body).not.toHaveProperty('refresh_frequency');
 });
 
 test("a saved longest interval below the administrator minimum blocks Save even with Don't refresh until a longer one is picked", async () => {
@@ -2396,8 +2396,8 @@ test('flag off retains a stored policy and keeps the standard Properties editor'
   ).not.toBeInTheDocument();
   expect(screen.getByRole('radio', { name: /Custom/ })).toBeInTheDocument();
   const body = await save(put);
-  expect(body.auto_refresh_policy).toEqual(stored);
-  expect(body.refresh_frequency).toBe(30);
+  expect(body).not.toHaveProperty('auto_refresh_policy');
+  expect(body).not.toHaveProperty('refresh_frequency');
 });
 
 test('an empty policy without whole-second choices blocks Save and shows an accessible error', async () => {
@@ -2453,7 +2453,7 @@ test('a stored prohibited policy with a positive frequency is an error on Defaul
   await userEvent.click(screen.getByRole('radio', { name: "Don't refresh" }));
   const body = await save(put);
   expect(body.refresh_frequency).toBe(0);
-  expect(body.auto_refresh_policy).toEqual({ auto_refresh_allowed: false });
+  expect(body).not.toHaveProperty('auto_refresh_policy');
 });
 
 test.each([
@@ -2476,8 +2476,8 @@ test.each([
       screen.queryByText(PROHIBITED_DEFAULT_ERROR),
     ).not.toBeInTheDocument();
     const body = await save(put);
-    expect(body.refresh_frequency).toBe(300);
-    expect(body.auto_refresh_policy).toEqual(metadata.auto_refresh_policy);
+    expect(body).not.toHaveProperty('refresh_frequency');
+    expect(body).not.toHaveProperty('auto_refresh_policy');
   },
 );
 
@@ -2504,8 +2504,8 @@ test.each([
       },
     );
     const body = await save(put);
-    expect(body.refresh_frequency).toBe(0);
-    expect(body.auto_refresh_policy).toEqual(metadata.auto_refresh_policy);
+    expect(body).not.toHaveProperty('refresh_frequency');
+    expect(body).not.toHaveProperty('auto_refresh_policy');
   },
 );
 
@@ -2542,7 +2542,7 @@ test('a rename preserves an unchanged default removed from the interval list', a
     ),
   ).toBeInTheDocument();
   const body = await save(put);
-  expect(body.refresh_frequency).toBe(60);
+  expect(body).not.toHaveProperty('refresh_frequency');
   expect(JSON.parse(String(put.mock.calls[0][0].body)).dashboard_title).toBe(
     'Renamed dashboard',
   );
@@ -2627,7 +2627,7 @@ test.each([
     ).toHaveAttribute('aria-describedby', alert?.id);
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     const body = await save(put);
-    expect(body.auto_refresh_policy).toEqual(policy);
+    expect(body).not.toHaveProperty('auto_refresh_policy');
   },
 );
 
@@ -2674,7 +2674,7 @@ test('a rename names both stored unknown policy keys and sends the update', asyn
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   const body = await save(put);
   expect(put).toHaveBeenCalledTimes(1);
-  expect(body.auto_refresh_policy).toEqual(policy);
+  expect(body).not.toHaveProperty('auto_refresh_policy');
   expect(JSON.parse(String(put.mock.calls[0][0].body)).dashboard_title).toBe(
     'Renamed dashboard',
   );
@@ -2715,6 +2715,10 @@ test('list Save refuses a looser policy when another owner changed it after the 
     const { store } = await renderRefreshModal({
       refresh_frequency: 0,
       auto_refresh_policy: { ...ALLOWED, minimum_refresh_interval: 300 },
+    });
+    await typeJson({
+      refresh_frequency: 0,
+      auto_refresh_policy: { ...ALLOWED, minimum_refresh_interval: null },
     });
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(),
@@ -2830,7 +2834,7 @@ test.each(STORED_ODD_FREQUENCIES)(
     expect(JSON.parse(String(put.mock.calls[0][0].body)).dashboard_title).toBe(
       'Renamed dashboard',
     );
-    expect(body.refresh_frequency).toBe(frequency);
+    expect(body).not.toHaveProperty('refresh_frequency');
   },
 );
 
@@ -2897,3 +2901,56 @@ test.each([
     ).toEqual(["Don't refresh"]);
   },
 );
+
+test('an unrelated Advanced edit omits a stored empty range and its default', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const metadata = {
+    refresh_frequency: 0,
+    auto_refresh_policy: {
+      minimum_refresh_interval: 60,
+      maximum_refresh_interval: 60,
+    },
+  };
+  await renderRefreshModal(metadata, {
+    intervals: [
+      [0, "Don't refresh"],
+      [300, '5 minutes'],
+    ],
+  });
+  await typeJson({
+    ...metadata,
+    color_scheme: 'supersetColors',
+    stagger_refresh: true,
+  });
+  await openRefresh();
+  expect(
+    (await screen.findAllByText(/Widen the range/)).length,
+  ).toBeGreaterThan(0);
+  const body = await save(put);
+  expect(body.stagger_refresh).toBe(true);
+  expect(body).not.toHaveProperty('auto_refresh_policy');
+  expect(body).not.toHaveProperty('refresh_frequency');
+});
+
+test('Apply focuses a refresh-only error without applying or saving the draft', async () => {
+  const put = mockPut();
+  const { props } = await renderRefreshModal(
+    { refresh_frequency: 300, auto_refresh_policy: ALLOWED },
+    { onlyApply: true },
+  );
+  await openRefresh();
+  await pickOption('Longest interval', '1 minute');
+  await waitFor(() =>
+    expect(defaultGroup()).toHaveAttribute('aria-invalid', 'true'),
+  );
+  const apply = screen.getByRole('button', { name: 'Apply' });
+  expect(apply).toBeEnabled();
+  await userEvent.click(apply);
+  await waitFor(() =>
+    expect(defaultGroup()).toContainElement(
+      document.activeElement as HTMLElement,
+    ),
+  );
+  expect(props.onSubmit).not.toHaveBeenCalled();
+  expect(put).not.toHaveBeenCalled();
+});

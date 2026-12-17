@@ -17,6 +17,7 @@
  * under the License.
  */
 import { isEqual } from 'lodash-es';
+import type { RefreshSettingsBaseline } from 'src/dashboard/types';
 import { t, tn } from '@apache-superset/core/translation';
 import {
   CUSTOM_REFRESH_FREQUENCY,
@@ -340,13 +341,29 @@ export const getRefreshPolicyErrors = (
  */
 export const getRefreshSettingsBaseline = (
   metadata?: Record<string, unknown> | null,
-): { auto_refresh_policy?: unknown; refresh_frequency: number } => ({
+): RefreshSettingsBaseline => ({
   auto_refresh_policy: metadata?.[POLICY_KEY],
-  refresh_frequency:
-    typeof metadata?.refresh_frequency === 'number'
-      ? metadata.refresh_frequency
-      : 0,
+  refresh_frequency: metadata?.refresh_frequency ?? 0,
 });
+
+/** A merge must not write stale session values over another owner's changes. */
+export const omitUnchangedRefreshSettings = (
+  metadata: Record<string, unknown>,
+  baseline: RefreshSettingsBaseline,
+  persistFrequency = false,
+) => {
+  const update = { ...metadata };
+  if (isEqual(update[POLICY_KEY], baseline.auto_refresh_policy)) {
+    delete update[POLICY_KEY];
+  }
+  if (
+    !persistFrequency &&
+    isEqual(update.refresh_frequency, baseline.refresh_frequency)
+  ) {
+    delete update.refresh_frequency;
+  }
+  return update;
+};
 
 /** Compare two policies, treating a missing policy as no policy. */
 export const isSameRefreshPolicy = (left: unknown, right: unknown): boolean =>

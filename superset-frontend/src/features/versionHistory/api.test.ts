@@ -117,7 +117,11 @@ test('createDashboardFromSnapshot copies via the source dashboard with snapshot 
 
   const newId = await createDashboardFromSnapshot(
     'dash-uuid',
-    snapshot,
+    {
+      ...snapshot,
+      json_metadata:
+        '{"color_scheme":"supersetColors","auto_refresh_policy":{"legacy":9007199254740993},"refresh_frequency":60}',
+    },
     'Sales overview (copy from Dec 5)',
   );
 
@@ -128,6 +132,10 @@ test('createDashboardFromSnapshot copies via the source dashboard with snapshot 
   expect(payload.dashboard_title).toBe('Sales overview (copy from Dec 5)');
   expect(payload.css).toBe('.dashboard { color: red; }');
   expect(payload.replace_metadata).toBe(true);
+  expect(payload.json_metadata).toContain(
+    '"auto_refresh_policy":{"legacy":9007199254740993}',
+  );
+  expect(payload.json_metadata).toContain('"refresh_frequency":60');
   // The copy endpoint derives the new dashboard's chart associations
   // from the `positions` key of json_metadata; the snapshot layout must
   // be embedded there so the fork references the snapshot's charts.

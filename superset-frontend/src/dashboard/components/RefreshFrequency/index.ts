@@ -42,6 +42,7 @@ export {
   getStandardSeconds,
   getRefreshPolicyErrors,
   getRefreshSettingsBaseline,
+  omitUnchangedRefreshSettings,
   isSameRefreshPolicy,
   isLooserRefreshPolicy,
   isStaleLooserRefreshPolicy,

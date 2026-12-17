@@ -72,6 +72,8 @@ import {
   isPlainObject,
   isStaleLooserRefreshPolicy,
   getStaleRefreshPolicyMessage,
+  getRefreshSettingsBaseline,
+  omitUnchangedRefreshSettings,
 } from '../RefreshFrequency';
 import {
   FREQUENCY_FIELD,
@@ -338,7 +340,7 @@ const PropertiesModal = ({
       ]);
 
       setJsonMetadata(metaDataCopy ? jsonStringify(metaDataCopy) : '');
-      setRefreshFrequency(metadata?.refresh_frequency || 0);
+      setRefreshFrequency(metadata?.refresh_frequency ?? 0);
       setAsyncMode(
         (metadata?.async_mode as AsyncModeOverride | undefined) || 'default',
       );
@@ -576,11 +578,17 @@ const PropertiesModal = ({
         setIsApplying(false);
       }
     } else {
+      // Keep the full draft for Apply and local state. Only the PUT merges
+      // against the latest stored metadata.
+      const submitted = omitUnchangedRefreshSettings(
+        jsonMetadataObj,
+        getRefreshSettingsBaseline(originalDashboardMetadata.current),
+      );
       const saveData = {
         dashboard_title: title,
         description: description || null,
         slug: slug || null,
-        json_metadata: currentJsonMetadata || null,
+        json_metadata: jsonStringify(submitted),
         editors: mapSubjectValuesToIds(editors || []),
         certified_by: certifiedBy || null,
         certification_details:
@@ -594,7 +602,7 @@ const PropertiesModal = ({
         refreshPolicyEnabled &&
         isMalformedRefreshPolicy(jsonMetadataObj[POLICY_KEY]);
       const sendsPolicy =
-        refreshPolicyEnabled && Object.hasOwn(jsonMetadataObj, POLICY_KEY);
+        refreshPolicyEnabled && Object.hasOwn(submitted, POLICY_KEY);
       const putDashboard = () => {
         putChangeCount.current = refreshPolicy.changeCount.current;
         return SupersetClient.put({

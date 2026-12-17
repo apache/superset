@@ -193,7 +193,7 @@ export type DashboardState = {
 };
 export type RefreshSettingsBaseline = {
   auto_refresh_policy?: unknown;
-  refresh_frequency: number;
+  refresh_frequency: unknown;
 };
 
 export type DashboardInfo = {

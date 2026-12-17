@@ -178,7 +178,6 @@ export const saveChartConfiguration =
     try {
       const response = await updateDashboard({
         json_metadata: JSON.stringify({
-          ...metadata,
           chart_configuration:
             chartConfiguration ?? metadata.chart_configuration,
           global_chart_configuration:
@@ -229,12 +228,11 @@ export function setCrossFiltersEnabled(crossFiltersEnabled: boolean) {
 
 export function saveFilterBarOrientation(orientation: FilterBarOrientation) {
   return async (dispatch: Dispatch, getState: () => RootState) => {
-    const { id, metadata } = getState().dashboardInfo;
+    const { id } = getState().dashboardInfo;
     const updateDashboard = createUpdateDashboardApi(id);
     try {
       const response = await updateDashboard({
         json_metadata: JSON.stringify({
-          ...metadata,
           filter_bar_orientation: orientation,
         }),
       });
@@ -271,7 +269,7 @@ export function saveCrossFiltersSetting(crossFiltersEnabled: boolean) {
     dispatch: Dispatch,
     getState: () => RootState,
   ) {
-    const { id, metadata } = getState().dashboardInfo;
+    const { id } = getState().dashboardInfo;
 
     const previousCrossFiltersEnabled =
       getState().dashboardInfo.crossFiltersEnabled;
@@ -282,7 +280,6 @@ export function saveCrossFiltersSetting(crossFiltersEnabled: boolean) {
     try {
       const response = await updateDashboard({
         json_metadata: JSON.stringify({
-          ...metadata,
           cross_filters_enabled: crossFiltersEnabled,
         }),
       });

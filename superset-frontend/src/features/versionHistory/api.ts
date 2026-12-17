@@ -319,8 +319,22 @@ export async function createDashboardFromSnapshot(
   if (sourceId === null) {
     throw new Error(`No dashboard found for uuid ${sourceUuid}`);
   }
+  // Replacement copies cannot omit untouched keys. Keep the original JSON
+  // digits for integers that would lose precision on a browser round trip.
+  const { rawJSON } = JSON as JSON & { rawJSON?: (source: string) => unknown };
   const metadata: JsonObject = {
-    ...(snapshot.json_metadata ? JSON.parse(snapshot.json_metadata) : {}),
+    ...(snapshot.json_metadata
+      ? JSON.parse(
+          snapshot.json_metadata,
+          (_key, value: unknown, context?: { source?: string }) =>
+            rawJSON &&
+            context?.source &&
+            typeof value === 'number' &&
+            Math.abs(value) > Number.MAX_SAFE_INTEGER
+              ? rawJSON(context.source)
+              : value,
+        )
+      : {}),
     ...refreshSettings,
   };
   // Always send `positions`, even empty. The copy endpoint rebuilds the new

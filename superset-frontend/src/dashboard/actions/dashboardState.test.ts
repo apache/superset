@@ -2499,7 +2499,30 @@ test('Save as still sends the policy and frequency with the copy', async () => {
   }
 });
 
-test('with the policy flag off an overwrite sends the policy and frequency as before', async () => {
+test('a merging copy inherits unchanged policy data while the flag is off', async () => {
+  disableConfirmDashboardDiff();
+  try {
+    const { getState, dispatch, data } = setupPolicySave();
+    postStub.mockRestore();
+    postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+      json: { result: { ...mockDashboardData, id: 999 } },
+    } as unknown as JsonResponse);
+    await saveDashboardRequest(
+      data,
+      192,
+      SAVE_TYPE_NEWDASHBOARD,
+    )(dispatch, getState);
+    const copied = JSON.parse(
+      postStub.mock.calls[0][0].jsonPayload.json_metadata,
+    );
+    expect(copied).not.toHaveProperty('auto_refresh_policy');
+    expect(copied).not.toHaveProperty('refresh_frequency');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('with the flag off an overwrite omits untouched refresh keys without a precheck', async () => {
   disableConfirmDashboardDiff();
   try {
     const { getState, dispatch, data } = setupPolicySave({
@@ -2522,8 +2545,8 @@ test('with the policy flag off an overwrite sends the policy and frequency as be
       SAVE_TYPE_OVERWRITE,
     )(dispatch, getState);
     await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
-    expect(sentMetadata().auto_refresh_policy).toEqual(sessionPolicy);
-    expect(sentMetadata().refresh_frequency).toBe(300);
+    expect(sentMetadata()).not.toHaveProperty('auto_refresh_policy');
+    expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
     expect(policyPrecheckCalls()).toHaveLength(0);
     expect(
       dispatch.mock.calls.some(
@@ -2531,7 +2554,7 @@ test('with the policy flag off an overwrite sends the policy and frequency as be
           action?.type === DASHBOARD_INFO_UPDATED &&
           Object.hasOwn(action.newInfo ?? {}, 'refreshSettingsBaseline'),
       ),
-    ).toBe(false);
+    ).toBe(true);
   } finally {
     restoreFeatureFlagMock();
   }

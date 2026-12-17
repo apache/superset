@@ -171,3 +171,42 @@ test('refused filter bar orientation save shows the server reason, not the statu
     toast(`Sorry, there was an error saving this dashboard: ${PROHIBITED}`),
   );
 });
+
+test('chart and filter settings omit both refresh keys from merging writes', async () => {
+  const request = jest.spyOn(SupersetClient, 'request').mockImplementation(
+    async () =>
+      new Response(JSON.stringify({ result: { json_metadata: '{}' } }), {
+        status: 200,
+      }),
+  );
+  const dispatch = jest.fn();
+  const state = () =>
+    ({
+      dashboardInfo: {
+        id: 1,
+        metadata: {
+          auto_refresh_policy: { minimum_refresh_interval: 60 },
+          refresh_frequency: 300,
+        },
+      },
+    }) as unknown as RootState;
+
+  await saveChartConfiguration({ chartConfiguration: {} })(dispatch, state);
+  await saveFilterBarOrientation(FilterBarOrientation.Horizontal)(
+    dispatch,
+    state,
+  );
+  await saveCrossFiltersSetting(false)(dispatch, state);
+  expect(request).toHaveBeenCalledTimes(3);
+  const updates = request.mock.calls.map(([{ jsonPayload }]) => {
+    if (!jsonPayload || typeof jsonPayload === 'string') {
+      throw new Error('Expected dashboard metadata in the PUT payload');
+    }
+    return JSON.parse(String(jsonPayload.json_metadata));
+  });
+  expect(updates).toEqual([
+    { chart_configuration: {} },
+    { filter_bar_orientation: FilterBarOrientation.Horizontal },
+    { cross_filters_enabled: false },
+  ]);
+});

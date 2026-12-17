@@ -767,7 +767,7 @@ test('hydrate stores an empty baseline for a dashboard without policy and freque
   });
 });
 
-test('flag off hydrates no save baseline', () => {
+test('flag off keeps a baseline for omitting untouched policy data', () => {
   expect(
     hydratedDashboardInfo(
       {
@@ -776,7 +776,10 @@ test('flag off hydrates no save baseline', () => {
       },
       false,
     ),
-  ).not.toHaveProperty('refreshSettingsBaseline');
+  ).toHaveProperty('refreshSettingsBaseline', {
+    refresh_frequency: 1800,
+    auto_refresh_policy: { auto_refresh_allowed: true },
+  });
 });
 
 test.each([
