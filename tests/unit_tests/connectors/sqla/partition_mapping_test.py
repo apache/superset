@@ -3652,7 +3652,7 @@ def test_a_long_list_still_has_its_refused_text_form_checked_at_the_hour(
         )
 
     assert predicates == []
-    assert "written as text (2026-01-01 06:00:00)" in shape_errors[0]
+    assert "as text (2026-01-01 06:00:00)" in shape_errors[0]
 
 
 @pytest.mark.parametrize(
@@ -3744,7 +3744,7 @@ def test_the_preview_says_the_hour_text_reads_differently(app: Flask) -> None:
         )
 
     assert "timestamp (2026-01-12 00:00:00)" in shape_errors[0]
-    assert "written as text (2026-01-12 06:00:00)" in shape_errors[0]
+    assert "as text (2026-01-12 06:00:00)" in shape_errors[0]
 
 
 def test_the_preview_says_the_text_form_was_refused(app: Flask) -> None:
@@ -3768,7 +3768,7 @@ def test_the_preview_says_the_text_form_was_refused(app: Flask) -> None:
         )
 
     assert predicates == []
-    assert "2026-01-12 06:30:00 written as text" in shape_errors[0]
+    assert "can't read 2026-01-12 06:30:00 as text" in shape_errors[0]
     assert "within a year" in shape_errors[0]
 
 
@@ -4609,7 +4609,7 @@ def test_a_transform_that_changes_data_is_refused(app: Flask, transform: str) ->
             app.config["DISALLOWED_SQL_FUNCTIONS"] = original
 
     assert reason is not None
-    assert "cannot change data" in reason
+    assert "can't change data" in reason
 
 
 @pytest.mark.parametrize(
@@ -4647,9 +4647,9 @@ def test_a_transform_reading_a_sequence_is_refused(
 
     assert reason is not None
     # Either gate is a pass: on PostgreSQL `is_mutating` already walks
-    # function names and answers first with "cannot change data". What matters
+    # function names and answers first with "can't change data". What matters
     # is that no spelling reaches the probe.
-    assert "cannot read a sequence" in reason or "cannot change data" in reason
+    assert "can't read a sequence" in reason or "can't change data" in reason
 
 
 def test_a_column_merely_named_like_a_sequence_is_not_refused(app: Flask) -> None:

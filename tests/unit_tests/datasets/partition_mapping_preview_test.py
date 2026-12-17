@@ -133,7 +133,7 @@ def test_preview_returns_the_emitted_predicate(
     assert response.json["result"] == {
         "data_validation": {"status": "not_checked"},
         "valid": True,
-        "sample_input": "event_time == '2026-01-15 00:00:00'",
+        "sample_input": "event_time = '2026-01-15 00:00:00'",
         "emitted_predicate": "dt_epoch = 1768435200 OR dt_epoch IS NULL",
     }
 
@@ -218,7 +218,7 @@ def test_preview_refuses_a_range_when_the_transform_is_not_monotonic(
 
     result = response.json["result"]
     assert result["valid"] is False
-    assert "preserves ordering" in result["error"]
+    assert "keeps date order" in result["error"]
 
 
 def test_preview_names_the_comparison_when_text_equality_cannot_mirror(
@@ -248,7 +248,7 @@ def test_preview_names_the_comparison_when_text_equality_cannot_mirror(
     result = response.json["result"]
     assert result["valid"] is False
     assert result["reason"] == "operator"
-    assert "preserves ordering" not in result["error"]
+    assert "keeps date order" not in result["error"]
     assert "case or trailing spaces" in result["error"]
 
 
@@ -387,7 +387,7 @@ def test_preview_refuses_a_transform_whose_result_the_key_cannot_hold(
     assert result["reason"] == "type"
     assert "dt_epoch" in result["error"]
     assert "CAST" in result["error"]
-    assert result["sample_input"] == "event_time == '2026-01-15 00:00:00'"
+    assert result["sample_input"] == "event_time = '2026-01-15 00:00:00'"
 
 
 def test_preview_refuses_a_number_against_a_text_partition_key(
@@ -716,7 +716,7 @@ def test_a_probed_string_is_quoted_and_escaped_by_the_dialect(
     assert result["emitted_predicate"] == "region_key = 'o''hara' OR region_key IS NULL"
     # The sample input is display-only but still reads as SQL, so the value it
     # echoes back is quoted and escaped the same way.
-    assert result["sample_input"] == "country == 'O''Hara'"
+    assert result["sample_input"] == "country = 'O''Hara'"
 
 
 def test_an_over_long_transform_is_rejected_before_the_engine(
@@ -912,9 +912,7 @@ def test_preview_declines_on_an_engine_without_partition_filter_mapping(
     assert response.status_code == 200
     assert response.json["result"]["valid"] is False
     assert response.json["result"]["reason"] == "engine"
-    assert (
-        "doesn't support partition filter mapping" in (response.json["result"]["error"])
-    )
+    assert "doesn't support partition filters" in (response.json["result"]["error"])
     assert "emitted_predicate" not in response.json["result"]
 
 

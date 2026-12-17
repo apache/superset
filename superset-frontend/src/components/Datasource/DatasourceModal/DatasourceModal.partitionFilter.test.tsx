@@ -189,7 +189,9 @@ test('a partition field the server refuses is shown at the field, not in a dialo
     status: 422,
     body: {
       message: {
-        partition_value_transform: ['The value transform calls NOW.'],
+        partition_value_transform: [
+          "Can't use NOW: it changes between runs. Use :value instead.",
+        ],
       },
     },
   });
@@ -199,7 +201,9 @@ test('a partition field the server refuses is shown at the field, not in a dialo
 
   const card = await screen.findByTestId('partition-filter');
   expect(
-    await within(card).findByText('The value transform calls NOW.'),
+    await within(card).findByText(
+      "Can't use NOW: it changes between runs. Use :value instead.",
+    ),
   ).toBeInTheDocument();
   expect(screen.queryByText('Error saving dataset')).not.toBeInTheDocument();
   expect(
