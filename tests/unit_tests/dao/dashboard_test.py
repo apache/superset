@@ -2433,3 +2433,122 @@ def test_update_native_filters_config_accepts_null(session: Session) -> None:
 
     stored = json.loads(dashboard.json_metadata)["native_filter_configuration"]
     assert [conf["id"] for conf in stored] == ["NATIVE_FILTER-1"]
+
+
+def _saved_dashboard(session: Session, title: str = "embed me") -> Dashboard:
+    """A flushed dashboard with no embedded config."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard = Dashboard(dashboard_title=title, slices=[])
+    session.add(dashboard)
+    session.flush()
+    return dashboard
+
+
+def test_embedded_upsert_creates_the_config(session: Session) -> None:
+    """The first call makes the dashboard embeddable."""
+    from superset.daos.dashboard import EmbeddedDashboardDAO
+
+    dashboard = _saved_dashboard(session)
+
+    embedded = EmbeddedDashboardDAO.upsert(dashboard, ["a.example", "b.example"])
+    session.flush()
+
+    assert dashboard.embedded == [embedded]
+    assert embedded.dashboard_id == dashboard.id
+    assert embedded.uuid is not None
+    assert embedded.allowed_domains == ["a.example", "b.example"]
+
+
+def test_embedded_upsert_keeps_the_uuid(session: Session) -> None:
+    """Setting the domains again updates the same row, so the uuid survives."""
+    from superset.daos.dashboard import EmbeddedDashboardDAO
+    from superset.models.embedded_dashboard import EmbeddedDashboard
+
+    dashboard = _saved_dashboard(session)
+    first = EmbeddedDashboardDAO.upsert(dashboard, ["a.example"])
+    session.flush()
+    uuid = first.uuid
+
+    second = EmbeddedDashboardDAO.upsert(dashboard, [])
+    session.flush()
+
+    assert second is first
+    assert second.uuid == uuid
+    assert second.allowed_domains == []
+    assert session.query(EmbeddedDashboard).count() == 1
+
+
+def test_embedded_upsert_on_an_unsaved_dashboard(session: Session) -> None:
+    """A dashboard that is not flushed yet gets its config on the same flush."""
+    from superset.daos.dashboard import EmbeddedDashboardDAO
+
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard = Dashboard(dashboard_title="new", slices=[])
+    session.add(dashboard)
+
+    embedded = EmbeddedDashboardDAO.upsert(dashboard, ["a.example"])
+    session.flush()
+
+    assert embedded.dashboard_id == dashboard.id
+    assert embedded.uuid is not None
+
+
+def test_embedded_upsert_leaves_the_session_to_the_dashboard(
+    session: Session,
+) -> None:
+    """The config is saved by the dashboard's cascade, whenever that is added."""
+    from superset.daos.dashboard import EmbeddedDashboardDAO
+
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard = Dashboard(dashboard_title="new", slices=[])
+
+    embedded = EmbeddedDashboardDAO.upsert(dashboard, ["a.example"])
+    assert embedded not in session
+    session.flush()
+
+    session.add(dashboard)
+    session.flush()
+    assert embedded.dashboard_id == dashboard.id
+
+
+def test_embedded_upsert_updates_an_unsaved_config(session: Session) -> None:
+    """A config that is not stored yet is updated in place."""
+    from superset.daos.dashboard import EmbeddedDashboardDAO
+    from superset.models.embedded_dashboard import EmbeddedDashboard
+
+    dashboard = Dashboard(dashboard_title="new", slices=[])
+    config = EmbeddedDashboard(allow_domain_list="a.example")
+    dashboard.embedded = [config]
+
+    embedded = EmbeddedDashboardDAO.upsert(dashboard, ["b.example"])
+
+    assert embedded is config
+    assert embedded.allowed_domains == ["b.example"]
+
+
+def test_embedded_upsert_drops_extra_configs(session: Session) -> None:
+    """Only the first of several stored configs is kept, with its uuid."""
+    from superset.daos.dashboard import EmbeddedDashboardDAO
+    from superset.models.embedded_dashboard import EmbeddedDashboard
+
+    dashboard = _saved_dashboard(session)
+    kept = EmbeddedDashboard(allow_domain_list="a.example")
+    dropped = EmbeddedDashboard(allow_domain_list="b.example")
+    dashboard.embedded = [kept, dropped]
+    session.flush()
+    kept_uuid = kept.uuid
+
+    embedded = EmbeddedDashboardDAO.upsert(dashboard, ["c.example"])
+    session.flush()
+
+    assert embedded.uuid == kept_uuid
+    assert embedded.allowed_domains == ["c.example"]
+    assert [row.uuid for row in session.query(EmbeddedDashboard)] == [kept_uuid]
+
+
+def test_embedded_create_is_blocked() -> None:
+    """Configs are only made through upsert, one per dashboard."""
+    from superset.daos.dashboard import EmbeddedDashboardDAO
+
+    with pytest.raises(NotImplementedError):
+        EmbeddedDashboardDAO.create(attributes={"allow_domain_list": ""})

@@ -626,6 +626,17 @@ def test_dao_create_raises_not_implemented(app: Flask) -> None:
         ExtensionStorageDAO.create()
 
 
+@patch("superset.daos.base.db")
+def test_dao_upsert_raises_not_implemented(mock_db: MagicMock, app: Flask) -> None:
+    """upsert() would look the row up without base_filter and write it outside
+    set()'s scoping, quota check and locking, so it must raise like create(),
+    before touching the session."""
+    with app.app_context(), pytest.raises(NotImplementedError):
+        ExtensionStorageDAO.upsert(attributes={"id": 1, "value": b"x"})
+
+    assert not mock_db.mock_calls
+
+
 @patch("superset.extensions.storage.persistent_dao.db")
 def test_dao_delete_by_key_returns_true_when_entry_exists(
     mock_db: MagicMock, app: Flask

@@ -565,6 +565,79 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         return item  # type: ignore
 
     @classmethod
+    def upsert(
+        cls,
+        item: T | None = None,
+        attributes: dict[str, Any] | None = None,
+        *,
+        lookup_columns: Sequence[str] | None = None,
+    ) -> T:
+        """
+        Update the matching object if it exists, otherwise create it.
+
+        An ``item`` that is already in the session is updated directly. Otherwise
+        the row is looked up by ``id_column_name``, or by ``lookup_columns`` when
+        given (a natural key, which the table should enforce as unique). Lookup
+        values are read from ``attributes`` first, then from ``item``. A matching
+        row goes through ``update`` and a missing one through ``create``, except a
+        detached ``item`` whose row is gone, which ``update`` merges back in.
+
+        Like ``create`` and ``update``, this does not commit: the calling
+        Command's ``@transaction()`` owns the commit. The lookup query autoflushes
+        pending changes, skips ``base_filter`` (as ``create`` and ``update`` do)
+        and does not match soft-deleted rows. It is not atomic: when two
+        transactions upsert the same new key, the table's unique constraint
+        rejects the second insert.
+
+        :param item: The object to update or create
+        :param attributes: The attributes to set on the object
+        :param lookup_columns: The columns that identify the row, used instead of
+            ``id_column_name``
+        :raises ValueError: If ``lookup_columns`` is empty or a string, if a lookup
+            column has no value, or if ``item`` is not in the session and
+            ``lookup_columns`` match a stored row
+        :raises sqlalchemy.orm.exc.MultipleResultsFound: If several rows match
+        """
+        if lookup_columns is not None and (
+            isinstance(lookup_columns, str) or not lookup_columns
+        ):
+            raise ValueError("lookup_columns must be a non-empty list of column names")
+
+        if item is not None and item in db.session:
+            return cls.update(item, attributes)
+
+        values = attributes or {}
+        columns = [cls.id_column_name] if lookup_columns is None else lookup_columns
+        criteria = {
+            column: values[column] if column in values else getattr(item, column, None)
+            for column in columns
+        }
+        if missing := [column for column, value in criteria.items() if value is None]:
+            if lookup_columns is not None:
+                raise ValueError(f"No value for lookup column(s): {', '.join(missing)}")
+            # Nothing to look up by: the object is new.
+            existing = None
+        else:
+            existing = cls.find_one_or_none(skip_base_filter=True, **criteria)
+
+        if existing is None:
+            if item is not None and inspect(item).detached:
+                # ``create`` would re-attach a detached ``item`` as stored, so it
+                # would never be inserted: ``update`` merges it back as a new row.
+                return cls.update(item, attributes)
+            return cls.create(item, attributes)
+        if item is None:
+            return cls.update(existing, attributes)
+        if lookup_columns is not None:
+            # ``update`` would merge ``item`` by primary key, not by these columns.
+            raise ValueError(
+                f"A row matching {criteria} already exists: pass the changes as "
+                "attributes to update it"
+            )
+        # ``item`` carries the id of a stored row: ``update`` merges it onto it.
+        return cls.update(item, attributes)
+
+    @classmethod
     def soft_delete(cls, items: list[T]) -> None:
         """Mark items as soft-deleted by setting ``deleted_at``.
 
