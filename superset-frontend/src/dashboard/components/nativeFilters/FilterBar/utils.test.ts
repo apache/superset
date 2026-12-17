@@ -1061,7 +1061,7 @@ test('clearedCustomizationTarget preserves the datasourceType of a semantic view
 
   // The selected column is dropped, but the binding (id + type) survives —
   // dropping datasourceType would rebind the view to the colliding regular
-  // dataset on the next resolution (sc-111089).
+  // dataset on the next resolution.
   expect(cleared).toEqual({
     datasetId: 306,
     datasourceType: DatasourceType.SemanticView,

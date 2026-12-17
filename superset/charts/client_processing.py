@@ -178,9 +178,7 @@ def split_grouping_sets_levels(
     return leaf, levels
 
 
-def get_metric_rollup_reducers(
-    metrics: list[Any], verbose_map: Optional[dict[str, Any]] = None
-) -> dict[str, str]:
+def get_metric_rollup_reducers(metrics: list[Any]) -> dict[str, str]:
     """Map each metric's label to the reducer that rolls its cells up."""
     reducers: dict[str, str] = {}
     for metric in metrics:
@@ -189,7 +187,7 @@ def get_metric_rollup_reducers(
             reducer = _ROLLUP_REDUCERS.get(
                 metric.get("aggregate") or "", DEFAULT_ROLLUP_REDUCER
             )
-        reducers[get_metric_name(metric, verbose_map)] = reducer
+        reducers[get_metric_name(metric)] = reducer
     return reducers
 
 
@@ -1442,7 +1440,19 @@ def pivot_table_v2(
     Pivot table v2.
     """
     verbose_map = datasource.data["verbose_map"] if datasource else None
-    metrics = get_metric_names(form_data["metrics"], verbose_map)
+
+    def frame_label(raw_name: str) -> str:
+        """Return the name ``raw_name`` has in ``df``.
+
+        Every result column is renamed through ``verbose_map`` before it gets
+        here (by ``apply_client_processing`` for JSON, by
+        ``QueryContextProcessor.get_data`` for CSV/XLSX), an adhoc metric's or
+        column's own label included. Callers pass raw (unmapped) names so each
+        is mapped exactly once, the way the frame was.
+        """
+        return verbose_map.get(raw_name, raw_name) if verbose_map else raw_name
+
+    metrics = [frame_label(name) for name in get_metric_names(form_data["metrics"])]
     # A non-additive metric makes the chart query every rollup level at once:
     # the leaf rows describe the table, the rest are its database-computed
     # totals.
@@ -1459,8 +1469,13 @@ def pivot_table_v2(
     if aggregate_function not in pivot_v2_aggfunc_map:
         aggregate_function = "Sum"
     pivot_options: dict[str, Any] = {
-        "rows": get_column_names(form_data.get("groupbyRows"), verbose_map),
-        "columns": get_column_names(form_data.get("groupbyColumns"), verbose_map),
+        "rows": [
+            frame_label(name) for name in get_column_names(form_data.get("groupbyRows"))
+        ],
+        "columns": [
+            frame_label(name)
+            for name in get_column_names(form_data.get("groupbyColumns"))
+        ],
         "metrics": metrics,
         "aggfunc": aggregate_function,
         "transpose_pivot": bool(form_data.get("transposePivot")),
@@ -1469,10 +1484,18 @@ def pivot_table_v2(
         "show_columns_total": bool(form_data.get("colTotals")),
         "apply_metrics_on_rows": form_data.get("metricsLayout") == "ROWS",
         "show_values_as": percent_mode,
-        "metric_rollup_reducers": get_metric_rollup_reducers(
-            form_data["metrics"], verbose_map
-        ),
-        "rollup_levels": rollup_levels,
+        "metric_rollup_reducers": {
+            frame_label(name): reducer
+            for name, reducer in get_metric_rollup_reducers(
+                form_data["metrics"]
+            ).items()
+        },
+        # The GROUPING() markers keep the raw labels (``verbose_map`` never
+        # renames them), so key each level by the frame names its rows use.
+        "rollup_levels": {
+            frozenset(frame_label(name) for name in grouped): level
+            for grouped, level in rollup_levels.items()
+        },
     }
 
     pivoted = pivot_df(df, **pivot_options)

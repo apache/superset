@@ -24,12 +24,12 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 292,
-      "description_chars": 2137,
+      "description_chars": 2324,
       "entry_bytes": {
-        "structured": 11290,
-        "text_only": 7486
+        "structured": 11754,
+        "text_only": 7950
       },
-      "input_schema_bytes": 5030,
+      "input_schema_bytes": 5300,
       "output_schema_bytes": 3788
     },
     "apply_dashboard_filters": {
@@ -74,10 +74,10 @@
       "compact_description_chars": 170,
       "description_chars": 652,
       "entry_bytes": {
-        "structured": 7693,
-        "text_only": 6057
+        "structured": 7963,
+        "text_only": 6327
       },
-      "input_schema_bytes": 5140,
+      "input_schema_bytes": 5410,
       "output_schema_bytes": 1620
     },
     "create_canvas_draft": {
@@ -511,6 +511,22 @@
       },
       "input_schema_bytes": 2522,
       "output_schema_bytes": 9665
+    },
+    "get_chart_performance": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": null,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "compact_description_chars": 290,
+      "description_chars": 323,
+      "entry_bytes": {
+        "structured": 2370,
+        "text_only": 918
+      },
+      "input_schema_bytes": 335,
+      "output_schema_bytes": 1436
     },
     "get_chart_preview": {
       "annotations": {
@@ -1667,12 +1683,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 700738,
-      "text_only": 290657
+      "structured": 703843,
+      "text_only": 292310
     },
     "compact_catalog_bytes": {
-      "structured": 626294,
-      "text_only": 216213
+      "structured": 629171,
+      "text_only": 217638
     },
     "largest_entry": {
       "structured": {
@@ -1684,6 +1700,6 @@
         "name": "manage_native_filters"
       }
     },
-    "tool_count": 104
+    "tool_count": 105
   }
 }
