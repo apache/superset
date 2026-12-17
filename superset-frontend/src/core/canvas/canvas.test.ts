@@ -163,3 +163,23 @@ test('the widgets on the open canvas are read by id and reported as they change'
   expect(listener.mock.calls).toEqual([[[kpi]], [[]]]);
   subscription.dispose();
 });
+
+test('widgets rebuilt with the same content are not reported again', () => {
+  const listener = jest.fn();
+  const subscription = canvas.onDidChangeWidgets(listener);
+  const kpi = () => ({
+    canvasId: 1,
+    nodeId: 'kpi',
+    widgetType: 'extensions.acme.kpi.kpi',
+    props: { metric: 'count' },
+    filters: [{ filterNodeId: 'country', value: ['FR'] }],
+    crossFilters: [],
+  });
+
+  setWidgets([kpi()]);
+  setWidgets([kpi()]);
+  setWidgets([{ ...kpi(), props: { metric: 'sum' } }]);
+
+  expect(listener).toHaveBeenCalledTimes(2);
+  subscription.dispose();
+});

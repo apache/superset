@@ -38,7 +38,11 @@ import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
 import { setWidgets } from 'src/core/canvas';
-import { HostedWidgetMenu, useMenuContexts } from './WidgetMenu';
+import {
+  HostedWidgetMenu,
+  MenuContextScope,
+  useMenuContexts,
+} from './WidgetMenu';
 import { CARD_PADDING_UNITS } from './widgetChrome';
 import WidgetTitleRow from './WidgetTitleRow';
 
@@ -560,55 +564,59 @@ export default function CanvasGrid({
           container={Array.isArray(node.children)}
           contextKeys={menuContexts.keysOf(nodeId, widgetType)}
         >
-          <Renderer
-            canvasId={canvasId}
-            nodeId={nodeId}
-            widgetType={widgetType}
-            widgetId={node.widgetId}
-            props={contentOf(nodeId)?.props}
-            schemaVersion={contentOf(nodeId)?.schemaVersion}
-            title={title}
-            filters={filtersByNode[nodeId] ?? NO_VALUES}
-            crossFilters={crossFiltersByNode[nodeId] ?? NO_VALUES}
-            customizations={customizationsByNode[nodeId] ?? NO_VALUES}
-            setFilterValue={value => onValueChange('filter', nodeId, value)}
-            setCrossFilter={value => {
-              if (crossFilters.enabled) {
-                onValueChange('crossFilter', nodeId, value);
-              }
-            }}
-            crossFiltersEnabled={crossFilters.enabled}
-            setCustomizationValue={value =>
-              onValueChange('customization', nodeId, value)
-            }
-            events={publishedByNode[nodeId] ?? NO_EVENTS}
-            publish={(kind, value) => {
-              if (!SCOPE_KINDS.has(kind)) onPublish?.(kind, nodeId, value);
-            }}
-            colors={sharedColors}
-            showTimestamp={display.showTimestamps}
-            refreshKey={refreshKeys[nodeId] ?? 0}
+          <MenuContextScope
             setMenuContext={menuContexts.setterOf(nodeId, widgetType)}
-            childNodes={childNodes}
-            renderGrid={options =>
-              childGridColumns !== undefined ? (
-                renderGrid(
-                  nodeId,
-                  childIds,
-                  childGridColumns,
-                  childId => renderNode(childId, depth + 1),
-                  depth + 1,
-                  options?.chromeAbove,
+          >
+            <Renderer
+              canvasId={canvasId}
+              nodeId={nodeId}
+              widgetType={widgetType}
+              widgetId={node.widgetId}
+              props={contentOf(nodeId)?.props}
+              schemaVersion={contentOf(nodeId)?.schemaVersion}
+              title={title}
+              filters={filtersByNode[nodeId] ?? NO_VALUES}
+              crossFilters={crossFiltersByNode[nodeId] ?? NO_VALUES}
+              customizations={customizationsByNode[nodeId] ?? NO_VALUES}
+              setFilterValue={value => onValueChange('filter', nodeId, value)}
+              setCrossFilter={value => {
+                if (crossFilters.enabled) {
+                  onValueChange('crossFilter', nodeId, value);
+                }
+              }}
+              crossFiltersEnabled={crossFilters.enabled}
+              setCustomizationValue={value =>
+                onValueChange('customization', nodeId, value)
+              }
+              events={publishedByNode[nodeId] ?? NO_EVENTS}
+              publish={(kind, value) => {
+                if (!SCOPE_KINDS.has(kind)) onPublish?.(kind, nodeId, value);
+              }}
+              colors={sharedColors}
+              showTimestamp={display.showTimestamps}
+              refreshKey={refreshKeys[nodeId] ?? 0}
+              setMenuContext={menuContexts.setterOf(nodeId, widgetType)}
+              childNodes={childNodes}
+              renderGrid={options =>
+                childGridColumns !== undefined ? (
+                  renderGrid(
+                    nodeId,
+                    childIds,
+                    childGridColumns,
+                    childId => renderNode(childId, depth + 1),
+                    depth + 1,
+                    options?.chromeAbove,
+                  )
+                ) : (
+                  <Stack>
+                    {childNodes.map(child => (
+                      <div key={child.nodeId}>{child.element}</div>
+                    ))}
+                  </Stack>
                 )
-              ) : (
-                <Stack>
-                  {childNodes.map(child => (
-                    <div key={child.nodeId}>{child.element}</div>
-                  ))}
-                </Stack>
-              )
-            }
-          />
+              }
+            />
+          </MenuContextScope>
         </HostedWidgetMenu>
       </ErrorBoundary>
     );

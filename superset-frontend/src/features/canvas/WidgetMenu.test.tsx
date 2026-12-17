@@ -20,7 +20,11 @@ import { renderHook } from '@testing-library/react';
 import { act, render, screen, userEvent } from 'spec/helpers/testing-library';
 import { commands, menus, WIDGET_MENU_LOCATION } from 'src/core';
 import type { Disposable } from 'src/core/models';
-import { HostedWidgetMenu, useMenuContexts } from './WidgetMenu';
+import {
+  HostedWidgetMenu,
+  MenuContextScope,
+  useMenuContexts,
+} from './WidgetMenu';
 import WithQuery from './WithQuery';
 
 const widget = { canvasId: 7, nodeId: 'kpi' };
@@ -217,4 +221,41 @@ test("a widget's context keys are kept for its type, and dropped once it leaves 
   rerender({ widgetTypes: { other: 'echarts' } });
   rerender({ widgetTypes: { kpi: widgetType, other: 'echarts' } });
   expect(result.current.keysOf('kpi', widgetType)).toEqual([]);
+});
+
+test("a renderer's context keys leave when it unmounts", () => {
+  const { result } = renderHook(() =>
+    useMenuContexts({ kpi: widgetType } as Record<string, string>),
+  );
+  const setKeys = result.current.setterOf('kpi', widgetType);
+  const { unmount } = render(
+    <MenuContextScope setMenuContext={setKeys}>
+      <div>kpi</div>
+    </MenuContextScope>,
+  );
+  act(() => setKeys(['acme.kpi.hasValue']));
+  expect(result.current.keysOf('kpi', widgetType)).toEqual([
+    'acme.kpi.hasValue',
+  ]);
+
+  act(() => unmount());
+  expect(result.current.keysOf('kpi', widgetType)).toEqual([]);
+});
+
+test('clearing a placement keeps the keys of the type that took it over', () => {
+  const { result, rerender } = renderHook(
+    ({ widgetTypes }) => useMenuContexts(widgetTypes),
+    {
+      initialProps: {
+        widgetTypes: { kpi: widgetType } as Record<string, string>,
+      },
+    },
+  );
+  const clearOld = result.current.setterOf('kpi', widgetType);
+  rerender({ widgetTypes: { kpi: 'echarts' } });
+  act(() => result.current.setterOf('kpi', 'echarts')(['acme.chart.hasValue']));
+  act(() => clearOld([]));
+  expect(result.current.keysOf('kpi', 'echarts')).toEqual([
+    'acme.chart.hasValue',
+  ]);
 });

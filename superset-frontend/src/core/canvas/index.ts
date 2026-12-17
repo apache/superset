@@ -24,6 +24,7 @@
  */
 
 import { ComponentType, useSyncExternalStore } from 'react';
+import { isEqual } from 'lodash-es';
 import type { canvas as canvasApi } from '@apache-superset/core';
 import { logging } from '@apache-superset/core/utils';
 import { Disposable } from '../models';
@@ -120,6 +121,8 @@ const widgets =
  * them, and the grid's own objects would otherwise be theirs to change.
  */
 export const setWidgets = (value: readonly canvasApi.Widget[]) => {
+  // A definition refetch rebuilds equal widgets; extensions hear only changes.
+  if (isEqual(widgets.getCurrent(), value)) return;
   widgets.fire(
     value.length === 0
       ? NO_WIDGETS

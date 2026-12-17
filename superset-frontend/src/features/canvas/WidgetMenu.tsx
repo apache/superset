@@ -155,9 +155,12 @@ export function useMenuContexts(
     const setter = (keys: readonly string[]) =>
       setContexts(previous => {
         const current = previous[nodeId];
+        // Clearing never claims the id: a renderer of the type that took the
+        // placement over may already have set its keys.
         if (
-          current?.widgetType === widgetType &&
-          sameKeys(current.keys, keys)
+          current?.widgetType === widgetType
+            ? sameKeys(current.keys, keys)
+            : keys.length === 0
         ) {
           return previous;
         }
@@ -177,6 +180,21 @@ export function useMenuContexts(
     [contexts],
   );
   return { keysOf, setterOf };
+}
+
+/**
+ * Wraps a widget's renderer so the context keys it set leave with it: a
+ * renderer that is unmounted, by an error boundary say, sets none itself.
+ */
+export function MenuContextScope({
+  setMenuContext,
+  children,
+}: {
+  setMenuContext: (keys: readonly string[]) => void;
+  children: ReactNode;
+}) {
+  useEffect(() => () => setMenuContext([]), [setMenuContext]);
+  return <>{children}</>;
 }
 
 export interface WidgetMenuProps {
