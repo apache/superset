@@ -168,6 +168,11 @@ assists people when migrating to a new version.
   `THUMBNAIL_EXECUTORS` or `CACHE_WARMUP_EXECUTORS`, or as
   `SUPERSET_CACHE_WARMUP_USER`.
 
+- [47734](https://github.com/apache/superset/pull/47734): `POST /api/v1/security/guest_token/`
+  now returns 400 when an `rls` entry has an empty or whitespace-only `clause`.
+  Earlier versions accepted these, so drop or fill in any blank clauses before
+  upgrading.
+
 - [47078](https://github.com/apache/superset/pull/47078): `THEME_DARK = None`,
   or an empty dict, now disables dark mode even when a theme has been
   designated as the system dark theme through the UI; previously that database
