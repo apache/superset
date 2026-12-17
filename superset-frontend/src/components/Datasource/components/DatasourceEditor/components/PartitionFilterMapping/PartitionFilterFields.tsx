@@ -111,12 +111,14 @@ interface PartitionFilterNotice {
 
 /**
  * A predicate in the example. One longer than the line wraps inside its own
- * box, rather than the box splitting across lines.
+ * box, rather than the box splitting across lines; the line's gap spaces it,
+ * without antd's inline margin on top.
  */
 const predicate = css`
   min-width: 0;
   & > code {
     display: block;
+    margin: 0;
     overflow-wrap: anywhere;
   }
 `;
@@ -737,6 +739,12 @@ const PartitionFilterFields = forwardRef<
                   padding: ${theme.sizeUnit * 2}px ${theme.sizeUnit * 3}px;
                   opacity: ${loading ? 0.5 : 1};
                   transition: opacity ${theme.motionDurationMid};
+                  /* The timezone tag is centred on the line like the rest:
+                     the gap spaces it, not the table tags' top margin from
+                     the editor nor antd 5's trailing one (both reach it). */
+                  && .ant-tag {
+                    margin: 0;
+                  }
                 `}
               >
                 <Typography.Text
