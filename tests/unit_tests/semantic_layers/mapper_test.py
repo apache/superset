@@ -1826,7 +1826,13 @@ def test_map_query_object_rejects_unsupported_grain_without_native_default(
         extras={"time_grain_sqla": "P1M"},  # MONTH — not in variants
     )
 
-    with pytest.raises(QueryObjectValidationError, match="not supported"):
+    with pytest.raises(
+        QueryObjectValidationError,
+        match=(
+            "The time grain 'Month' isn't available for 'order_date'. "
+            "Choose one of: Hour, Day."
+        ),
+    ):
         map_query_object(query_object)
 
 
@@ -1866,7 +1872,13 @@ def test_map_query_object_rejects_unsupported_grain_with_native_default(
         extras={"time_grain_sqla": "P1D"},  # DAY — not in variants
     )
 
-    with pytest.raises(QueryObjectValidationError, match="not supported"):
+    with pytest.raises(
+        QueryObjectValidationError,
+        match=(
+            "The time grain 'Day' isn't available for 'order_date'. "
+            "Choose one of: Hour."
+        ),
+    ):
         map_query_object(query_object)
 
 
@@ -6211,7 +6223,13 @@ def test_semantic_drill_rejects_unsupported_filter_grain(mocker: MockerFixture) 
             {"col": "order_date", "op": "==", "val": "2026-08-01", "grain": "P1M"}
         ],
     )
-    with pytest.raises(QueryObjectValidationError, match="not supported"):
+    with pytest.raises(
+        QueryObjectValidationError,
+        match=(
+            "The time grain 'Month' isn't available for 'order_date'. "
+            "Remove the time grain."
+        ),
+    ):
         map_query_object(query)
 
 
@@ -6841,7 +6859,10 @@ def test_no_filter_range_on_context_excluded_column(
     )
 
     if val not in (NO_TIME_RANGE, None):
-        with pytest.raises(SemanticQueryInputError, match="not supported"):
+        with pytest.raises(
+            SemanticQueryInputError,
+            match="The filter on 'event_time' can't be combined .* Remove the filter",
+        ):
             map_query_object(query)
         return
     result: SemanticQuery

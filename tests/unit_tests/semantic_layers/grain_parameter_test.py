@@ -24,6 +24,7 @@ from unittest.mock import MagicMock
 
 import pyarrow as pa
 import pytest
+from superset_core.semantic_layers.errors import SemanticQueryErrorCode
 from superset_core.semantic_layers.types import (
     Dimension,
     DimensionSelection,
@@ -40,6 +41,7 @@ from superset_core.semantic_layers.view import SemanticView, SemanticViewFeature
 
 from superset.exceptions import QueryObjectValidationError
 from superset.semantic_layers import dimension_resolution as resolution
+from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
 from superset.semantic_layers.mapper import (
     _map_query_object,
     _ViewMetadata,
@@ -60,6 +62,7 @@ class GrainView(SemanticView):
     def __init__(self, dimension: Dimension) -> None:
         self.catalog: set[Dimension] = {dimension}
         self.contextual: set[Dimension] = self.catalog
+        self.metrics: set[Metric] = set()
         self.calls: int = 0
 
     def uid(self) -> str:
@@ -69,7 +72,7 @@ class GrainView(SemanticView):
         return self.catalog
 
     def get_metrics(self) -> set[Metric]:
-        return set()
+        return self.metrics
 
     def get_compatible_dimensions(
         self,
@@ -451,7 +454,10 @@ def test_context_refuses_dashboard_time_range() -> None:
     view: GrainView = GrainView(time_dimension())
     view.catalog = {category, time_dimension()}
     view.contextual = {category}
-    with pytest.raises(SemanticQueryInputError, match="event_time.*not supported"):
+    with pytest.raises(
+        SemanticQueryInputError,
+        match="The filter on 'event_time' can't be combined .* Remove the filter",
+    ):
         map_query_object(
             ValidatedQueryObject(
                 datasource=datasource(view),
@@ -503,14 +509,137 @@ def test_context_narrowing_skips_only_dashboard_filters(dashboard: bool) -> None
         filters=[{"col": "region", "op": "IN", "val": ["EMEA"], "isExtra": dashboard}],
     )
     if not dashboard:
-        with pytest.raises(SemanticQueryInputError, match="region.*not supported"):
+        with pytest.raises(SemanticQueryInputError) as excinfo:
             map_query_object(query)
+        assert str(excinfo.value) == (
+            "The filter on 'region' can't be combined with the selected metrics "
+            "and dimensions. Remove the filter, or filter on a dimension they share."
+        )
         return
     queries: list[SemanticQuery]
     skipped: frozenset[str]
     queries, skipped = _map_query_object(query, _ViewMetadata((), tuple(view.catalog)))
     assert skipped == {"region"}
     assert not queries[0].filters
+
+
+def _unrelated_view() -> GrainView:
+    """A catalog whose metric context keeps ``category`` and drops ``region``."""
+    category: Dimension = Dimension("category", "category", pa.string())
+    region: Dimension = Dimension("region", "region", pa.string())
+    view: GrainView = GrainView(category)
+    view.catalog = {category, region}
+    view.contextual = {category}
+    view.metrics = {Metric("revenue-private", "revenue", pa.float64(), "SUM(x)")}
+    return view
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"columns": ["category", "region"]},
+        {"columns": ["category"], "orderby": [("region", True)]},
+        {
+            "columns": ["category"],
+            "series_columns": ["region"],
+            "series_limit": 2,
+        },
+        # An ad hoc sort entry is not a field name; it must not break the check.
+        {
+            "columns": ["category", "region"],
+            "orderby": [({"expressionType": "SQL", "sqlExpression": "1"}, True)],
+        },
+    ],
+)
+def test_context_excluded_dimension_says_what_to_change(
+    selection: dict[str, Any],
+) -> None:
+    """A dimension the metrics can't reach is named, with the remedy and a code.
+
+    The provider narrows the catalog for the query's metrics instead of
+    refusing, so the host owns the wording a user or an agent acts on.
+    """
+    with pytest.raises(SemanticLayerQueryRejectedError) as excinfo:
+        map_query_object(
+            ValidatedQueryObject(
+                datasource=datasource(_unrelated_view()),
+                metrics=["revenue"],
+                **selection,
+            )
+        )
+    assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS
+    assert excinfo.value.error.message == (
+        "'region' can't be reached from the selected metrics. "
+        "Remove it, or choose a dimension these metrics share."
+    )
+
+
+def test_context_excluded_dimensions_are_all_named() -> None:
+    """Every unreachable dimension is listed, so one edit fixes the query."""
+    view: GrainView = _unrelated_view()
+    view.catalog = view.catalog | {Dimension("city", "city", pa.string())}
+    with pytest.raises(SemanticLayerQueryRejectedError) as excinfo:
+        map_query_object(
+            ValidatedQueryObject(
+                datasource=datasource(view),
+                columns=["region", "category", "city"],
+                metrics=["revenue"],
+            )
+        )
+    assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS
+    assert excinfo.value.error.message == (
+        "'region', 'city' can't be reached from the selected metrics. "
+        "Remove them, or choose dimensions these metrics share."
+    )
+
+
+def test_context_excluded_dimension_without_metrics() -> None:
+    """With no metric selected, the remedy does not mention metrics."""
+    view: GrainView = _unrelated_view()
+    with pytest.raises(SemanticLayerQueryRejectedError) as excinfo:
+        map_query_object(
+            ValidatedQueryObject(
+                datasource=datasource(view),
+                columns=["category", "region"],
+                metrics=[],
+            )
+        )
+    assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS
+    assert excinfo.value.error.message == (
+        "'region' can't be combined with the other selected fields. "
+        "Remove it, or choose fields the semantic view relates."
+    )
+
+
+def test_unknown_dimension_is_not_reported_as_unrelated() -> None:
+    """A name the catalog lacks is a different problem from an unreachable one."""
+    with pytest.raises(QueryObjectValidationError, match="'missing' is not supported"):
+        map_query_object(
+            ValidatedQueryObject(
+                datasource=datasource(_unrelated_view()),
+                columns=["category", "missing"],
+                metrics=["revenue"],
+            )
+        )
+
+
+def test_context_narrowed_grain_names_the_remaining_grains() -> None:
+    """A grain the metrics can't answer lists the grains they can."""
+    dimension: Dimension = time_dimension()
+    view: GrainView = GrainView(dimension)
+    view.contextual = {replace(dimension, grains=frozenset({Grains.MONTH}))}
+    with pytest.raises(resolution.GrainSelectionError) as excinfo:
+        map_query_object(
+            ValidatedQueryObject(
+                datasource=datasource(view),
+                columns=["event_time"],
+                metrics=[],
+                extras={"time_grain_sqla": "P1D"},
+            )
+        )
+    assert str(excinfo.value) == (
+        "The time grain 'Day' isn't available for 'event_time'. Choose one of: Month."
+    )
 
 
 @pytest.mark.parametrize("grain", ["1969-12-28T00:00:00Z/P1W", "", "nonsense"])
@@ -620,7 +749,12 @@ def test_explicit_dimension_grains_validate_contextual_native_support() -> None:
             ungrained_filter=Grains.DAY,
         )
     }
-    with pytest.raises(QueryObjectValidationError, match="grain is not supported"):
+    with pytest.raises(
+        QueryObjectValidationError,
+        match=(
+            "'event_time' needs a time grain in this query. Choose one of: Day, Month."
+        ),
+    ):
         map_query_object(
             ValidatedQueryObject(
                 datasource=datasource(view),

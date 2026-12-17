@@ -36,6 +36,7 @@ import isodate
 import numpy as np
 import pyarrow as pa
 from flask_babel import gettext as _
+from superset_core.semantic_layers.errors import SemanticQueryErrorCode
 from superset_core.semantic_layers.types import (
     AdhocExpression,
     Dimension,
@@ -618,6 +619,59 @@ def _normalize_column(column: str | AdhocColumn, dimension_names: set[str]) -> s
     )
 
 
+def _refuse_unreachable_dimensions(
+    names: Sequence[object],
+    catalog: dict[str, Dimension],
+    contextual: dict[str, Dimension],
+    *,
+    has_metrics: bool,
+) -> None:
+    """Refuse fields the query's context excludes, saying what to change.
+
+    A provider narrows the catalog for the query's metrics instead of refusing,
+    so its own wording is never reached and the host names the fields. A name
+    the catalog lacks is a different problem, left to dimension resolution.
+    """
+    unreachable: list[str] = list(
+        dict.fromkeys(
+            name
+            for name in names
+            if isinstance(name, str) and name in catalog and name not in contextual
+        )
+    )
+    if not unreachable:
+        return
+    fields: str = ", ".join(f"'{name}'" for name in unreachable)
+    message: str
+    if has_metrics and len(unreachable) > 1:
+        message = _(
+            "%(fields)s can't be reached from the selected metrics. "
+            "Remove them, or choose dimensions these metrics share.",
+            fields=fields,
+        )
+    elif has_metrics:
+        message = _(
+            "%(fields)s can't be reached from the selected metrics. "
+            "Remove it, or choose a dimension these metrics share.",
+            fields=fields,
+        )
+    elif len(unreachable) > 1:
+        message = _(
+            "%(fields)s can't be combined with the other selected fields. "
+            "Remove them, or choose fields the semantic view relates.",
+            fields=fields,
+        )
+    else:
+        message = _(
+            "%(fields)s can't be combined with the other selected fields. "
+            "Remove it, or choose fields the semantic view relates.",
+            fields=fields,
+        )
+    raise SemanticLayerQueryRejectedError(
+        SemanticQueryErrorCode.UNRELATED_FIELDS, message=message
+    )
+
+
 def map_query_object(query_object: ValidatedQueryObject) -> list[SemanticQuery]:
     """Map a query using a fresh observation of the provider's metadata."""
     metadata: _ViewMetadata = _ViewMetadata.from_view(
@@ -714,8 +768,9 @@ def _map_query_object(
                 skipped_filter_columns.add(filter_["col"])
                 continue
             raise SemanticQueryInputError(
-                f"The filter dimension '{filter_['col']}' "
-                "is not supported in this query."
+                f"The filter on '{filter_['col']}' can't be combined with the "
+                "selected metrics and dimensions. Remove the filter, or filter "
+                "on a dimension they share."
             )
     # Range operands compare raw values, so they bind against the catalog's
     # definition of each field the context keeps, not its narrowed grains.
@@ -723,6 +778,7 @@ def _map_query_object(
         name: all_dimensions.get(name, dimension)
         for name, dimension in contextual_dimensions.items()
     }
+    catalog_dimensions: dict[str, Dimension] = all_dimensions
     all_dimensions = contextual_dimensions
     # Time bounds on an excluded time column refuse, whoever supplied them.
     if (
@@ -742,6 +798,25 @@ def _map_query_object(
             "The time column is not supported in this query."
         )
     validate_filter_columns(query_object.filter, all_dimensions, all_metrics)
+    order_names: set[str] = {
+        element
+        for element, _ascending in query_object.orderby
+        if isinstance(element, str) and element not in all_metrics
+    }
+    _refuse_unreachable_dimensions(
+        [
+            *normalized_column_order,
+            *(
+                element
+                for element, _ascending in query_object.orderby
+                if isinstance(element, str) and element in order_names
+            ),
+            *(query_object.series_columns if query_object.series_limit else []),
+        ],
+        catalog_dimensions,
+        contextual_dimensions,
+        has_metrics=bool(metrics),
+    )
     grouping_dimensions = resolve_dimensions(
         view_dimensions,
         usage=DimensionUsage.GROUP,
@@ -749,11 +824,6 @@ def _map_query_object(
         names=normalized_column_order,
     )
     dimensions: list[DimensionSelection] = list(grouping_dimensions.values())
-    order_names: set[str] = {
-        element
-        for element, _ascending in query_object.orderby
-        if isinstance(element, str) and element not in all_metrics
-    }
     order: list[OrderTuple] = _get_order_from_query_object(
         query_object,
         all_metrics,

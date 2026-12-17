@@ -18,9 +18,11 @@
 """Resolve catalog capabilities into explicit query operands."""
 
 from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import TypedDict
 
+import isodate
 from superset_core.semantic_layers.types import (
     Dimension,
     DimensionSelection,
@@ -64,13 +66,36 @@ def dimensions_by_name(dimensions: Iterable[Dimension]) -> dict[str, Dimension]:
     return result
 
 
+def _grain_order(grain: Grain) -> tuple[timedelta, str]:
+    """Order grains from finest to coarsest for display."""
+    duration: timedelta | isodate.Duration = isodate.parse_duration(
+        grain.representation
+    )
+    if isinstance(duration, isodate.Duration):
+        duration = duration.totimedelta(start=datetime(2001, 1, 1))
+    return duration, grain.representation
+
+
+def _grain_remedy(dimension: Dimension) -> str:
+    """Say what to change: the grains this dimension supports in this query."""
+    names: list[str] = [
+        grain.name for grain in sorted(dimension.grains, key=_grain_order)
+    ]
+    if names:
+        return f"Choose one of: {', '.join(names)}."
+    if dimension.allows_default_grain:
+        return "Remove the time grain."
+    return f"Remove '{dimension.name}' from the query."
+
+
 def select_dimension(
     dimension: Dimension, grain: Grain | GrainDefault | None
 ) -> DimensionSelection:
     """Resolve a declared default or validate an explicit grain, including raw."""
     if grain is GrainDefault.REJECT:
         raise GrainSelectionError(
-            f"An explicit time grain is required for '{dimension.name}'."
+            f"An explicit time grain is required for '{dimension.name}'. "
+            f"{_grain_remedy(dimension)}"
         )
     if isinstance(grain, Grain):
         # Use the provider's declared label as well as its duration in operands.
@@ -82,9 +107,14 @@ def select_dimension(
             dimension, None if grain is GrainDefault.NATIVE else grain
         )
     except SemanticQueryRejectedError as ex:
-        raise GrainSelectionError(
-            f"The time grain is not supported for '{dimension.name}'."
-        ) from ex
+        # The catalog is a union: a dimension can support fewer grains for the
+        # query's metrics, so the refusal names the ones that remain.
+        problem: str = (
+            f"The time grain '{grain.name}' isn't available for '{dimension.name}'"
+            if isinstance(grain, Grain)
+            else f"'{dimension.name}' needs a time grain in this query"
+        )
+        raise GrainSelectionError(f"{problem}. {_grain_remedy(dimension)}") from ex
 
 
 def resolve_dimensions(

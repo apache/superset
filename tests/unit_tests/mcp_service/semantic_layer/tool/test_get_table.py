@@ -71,6 +71,7 @@ from superset.mcp_service.semantic_layer.schemas import (
     SemanticLayerError,
 )
 from superset.security.guest_token import GuestToken, GuestTokenRlsRule, GuestUser
+from superset.semantic_layers.dimension_resolution import GrainSelectionError
 from superset.semantic_layers.exceptions import (
     execute_semantic_query,
     provider_code,
@@ -306,6 +307,30 @@ async def test_get_table_dataset_error_uses_http_guest_rule_without_context_leak
             "INVALID_QUERY",
             "ValidationError",
             "The selected column is invalid.",
+        ),
+        (
+            # The host's grain refusal reaches MCP with its remedy.
+            GrainSelectionError(
+                "The time grain 'Day' isn't available for 'metric_time'. "
+                "Choose one of: Month, Year."
+            ),
+            "INVALID_QUERY",
+            "ValidationError",
+            "The time grain 'Day' isn't available for 'metric_time'. "
+            "Choose one of: Month, Year.",
+        ),
+        (
+            # The host's own unreachable-dimension refusal keeps its code; MCP
+            # reports a rejection by code, with the fixed guidance for it.
+            SemanticLayerQueryRejectedError(
+                SemanticQueryErrorCode.UNRELATED_FIELDS,
+                message="'region' can't be reached from the selected metrics.",
+            ),
+            "UNRELATED_FIELDS",
+            "QueryValidationError",
+            "The selected metrics, dimensions and filters can't be combined in one "
+            "query because the semantic view doesn't relate them. Remove a field "
+            "or filter, or chart the metrics separately, then try again.",
         ),
     ],
 )
@@ -1586,6 +1611,8 @@ async def test_get_table_incompatible_view_dimensions(mcp_server: FastMCP) -> No
         data: dict[str, Any] = json.loads(result.content[0].text)
     assert data["success"] is False
     assert data["error_type"] == "ValidationError"
+    # The same code the query path reports, so an agent can branch on it.
+    assert data["error_code"] == "UNRELATED_FIELDS"
     assert data["error"] == (
         "Dimension(s) ['category', 'product__product_name'] are not compatible "
         "with the selected metric(s) ['bookings', 'orders'] for view 'view_5'. "
@@ -3508,6 +3535,57 @@ async def test_selected_metric_grain_intersection_rejects_before_execution(
     assert result["success"] is False
     assert result["error_type"] == "ValidationError"
     assert "P1M" in result["error"]
+    execute.assert_not_called()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.parametrize(
+    ("grain", "problem"),
+    [
+        ("P1D", "Unsupported grain 'P1D' for 'metric_time'."),
+        (None, "'metric_time' needs a grain with the selected metrics."),
+    ],
+)
+@pytest.mark.asyncio
+async def test_explicit_grain_refusal_lists_the_queryable_grains(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+    grain: str | None,
+    problem: str,
+) -> None:
+    """A per-dimension grain refusal says which grains to ask for instead."""
+    temporal_view.get_compatible_dimension_metadata.side_effect = None
+    temporal_view.get_compatible_dimension_metadata.return_value = {
+        Dimension(
+            "metric_time",
+            "metric_time",
+            pa.timestamp("us"),
+            grains=frozenset({Grains.YEAR, Grains.MONTH}),
+            allows_default_grain=False,
+            omitted_grain=Grains.MONTH,
+            ungrained_filter=Grains.MONTH,
+        )
+    }
+    execute: MagicMock
+    client: Client
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["metric_time"],
+                        "dimension_grains": {"metric_time": grain},
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["success"] is False
+    assert result["error_type"] == "ValidationError"
+    assert result["error_code"] == "INVALID_QUERY"
+    assert result["error"] == (f"{problem} Queryable grains: P1M (Month), P1Y (Year).")
     execute.assert_not_called()
 
 

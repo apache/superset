@@ -33,7 +33,9 @@ from superset.exceptions import QueryObjectValidationError
 from superset.semantic_layers.dimension_resolution import (
     dimensions_by_name,
     DimensionUsage,
+    GrainSelectionError,
     resolve_dimensions,
+    select_dimension,
 )
 
 
@@ -126,3 +128,63 @@ def test_missing_field_and_unsupported_grain_are_not_silently_dropped() -> None:
             usage=DimensionUsage.GROUP,
             grouping_grains={"category": Grains.DAY},
         )
+
+
+def _metric_time() -> Dimension:
+    return Dimension(
+        "private",
+        "metric_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.YEAR, Grains.DAY, Grains.MONTH}),
+    )
+
+
+def test_unsupported_grain_names_the_grain_and_the_supported_choices() -> None:
+    """A grain refusal says what to change: the grains that are available."""
+    with pytest.raises(GrainSelectionError) as excinfo:
+        select_dimension(_metric_time(), Grains.HOUR)
+    assert str(excinfo.value) == (
+        "The time grain 'Hour' isn't available for 'metric_time'. "
+        "Choose one of: Day, Month, Year."
+    )
+
+
+def test_native_refusal_names_the_supported_choices() -> None:
+    """A dimension that needs a bucket lists the buckets it accepts."""
+    dimension: Dimension = replace(
+        _metric_time(),
+        allows_default_grain=False,
+        omitted_grain=Grains.DAY,
+        ungrained_filter=Grains.DAY,
+    )
+    with pytest.raises(GrainSelectionError) as excinfo:
+        select_dimension(dimension, None)
+    assert str(excinfo.value) == (
+        "'metric_time' needs a time grain in this query. "
+        "Choose one of: Day, Month, Year."
+    )
+
+
+def test_required_grain_names_the_supported_choices() -> None:
+    """A dimension with no default bucket lists the buckets to choose from."""
+    dimension: Dimension = replace(
+        _metric_time(),
+        omitted_grain=GrainDefault.REJECT,
+        ungrained_filter=GrainDefault.REJECT,
+    )
+    with pytest.raises(GrainSelectionError) as excinfo:
+        select_dimension(dimension, GrainDefault.REJECT)
+    assert str(excinfo.value) == (
+        "An explicit time grain is required for 'metric_time'. "
+        "Choose one of: Day, Month, Year."
+    )
+
+
+def test_grain_refusal_without_choices_says_to_remove_the_grain() -> None:
+    """With no grain to offer, the remedy is to drop the grain."""
+    category: Dimension = Dimension("a", "category", pa.string())
+    with pytest.raises(GrainSelectionError) as excinfo:
+        select_dimension(category, Grains.DAY)
+    assert str(excinfo.value) == (
+        "The time grain 'Day' isn't available for 'category'. Remove the time grain."
+    )

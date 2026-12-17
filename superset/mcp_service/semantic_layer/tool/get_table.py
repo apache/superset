@@ -288,9 +288,27 @@ def _validate_explicit_grains(
             if grain is None
             else grain not in {value.representation for value in dimension.grains}
         ):
+            if dimension is None:
+                return SemanticLayerError.create(
+                    error=f"Unsupported grain selection for '{name}'.",
+                    error_type="ValidationError",
+                )
+            # Say what to ask for instead, as the time_grain refusal does.
+            choices: str = ", ".join(
+                f"{value.representation} ({value.name})"
+                for value in sorted(
+                    dimension.grains, key=lambda value: value.representation
+                )
+            )
+            problem: str = (
+                f"'{name}' needs a grain with the selected metrics."
+                if grain is None
+                else f"Unsupported grain '{grain}' for '{name}'."
+            )
             return SemanticLayerError.create(
-                error=f"Unsupported grain selection for '{name}'.",
+                error=f"{problem} Queryable grains: {choices or 'none'}.",
                 error_type="ValidationError",
+                error_code=SemanticQueryErrorCode.INVALID_QUERY.value,
             )
     return None
 
@@ -610,6 +628,8 @@ async def _run_get_table_query(
                     "Call get_compatible_dimensions for the valid combinations."
                 ),
                 error_type="ValidationError",
+                # The code the query path reports for the same refusal.
+                error_code=SemanticQueryErrorCode.UNRELATED_FIELDS.value,
             )
 
     await ctx.report_progress(3, 5, "Building query")
