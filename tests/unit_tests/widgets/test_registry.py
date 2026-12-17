@@ -210,6 +210,29 @@ def test_data_binding_filters_are_in_the_schema_and_validated() -> None:
     ]
 
 
+def test_semantic_view_binding_refuses_sql_filters() -> None:
+    widget = _block(WIDGET_TYPE)
+
+    def binding(*filters: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "dataBinding": {
+                "semanticViewId": 4,
+                "metrics": ["count"],
+                "filters": filters,
+            }
+        }
+
+    assert (
+        widget.validate_control_values(
+            binding({"column": "country", "op": "=", "value": "FR"})
+        )
+        == []
+    )
+    errors = widget.validate_control_values(binding({"sql": "a > 1"}))
+    assert [error["loc"] for error in errors] == [["dataBinding"]]
+    assert "column filters only" in errors[0]["message"]
+
+
 def test_color_dimension_declares_column_control() -> None:
     schema = _block(WIDGET_TYPE).get_control_schema(None, None)
     assert schema["properties"]["colorDimension"]["x-control"] == "column"

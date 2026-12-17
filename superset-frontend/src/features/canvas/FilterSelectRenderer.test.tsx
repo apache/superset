@@ -42,16 +42,19 @@ jest.mock('@superset-ui/core/components', () => ({
     value,
     onChange,
     placeholder,
+    disabled,
   }: {
     options: { value: string; label: string }[];
     value: string[];
     onChange: (value: string[]) => void;
     placeholder: string;
+    disabled?: boolean;
   }) => (
     <>
       <select
         aria-label="values"
         multiple
+        disabled={disabled}
         value={value}
         onChange={event =>
           onChange(
@@ -197,7 +200,7 @@ test('lists and publishes the values of a semantic view dimension', async () => 
   });
 });
 
-test('says why an outdated semantic view selection has no options', async () => {
+test('applies no selection and says why when the semantic view selection is outdated', async () => {
   jest.spyOn(SupersetClient, 'get').mockResolvedValue({
     response: new Response(),
     json: { result: [], suggestions_status: 'unavailable_versioned_view' },
@@ -205,15 +208,23 @@ test('says why an outdated semantic view selection has no options', async () => 
   render(
     <FilterSelectRenderer
       {...widget}
-      props={{ semanticViewId: 4, column: 'region' }}
+      props={{
+        semanticViewId: 4,
+        semanticSelectionVersion: 'v1',
+        column: 'region',
+        defaultSelection: ['north'],
+      }}
     />,
   );
 
-  await waitFor(() =>
-    expect(screen.getByTestId('placeholder')).toHaveTextContent(
+  expect(
+    await screen.findByText(
       "This filter's semantic view changed; an editor has to update the filter.",
     ),
-  );
+  ).toBeInTheDocument();
+  expect(screen.getByRole('listbox')).toBeDisabled();
+  expect(screen.getByTestId('selection')).toHaveTextContent('[]');
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith(null);
 });
 
 test('preserves selection on prop edits and applies defaults on a new source', () => {
