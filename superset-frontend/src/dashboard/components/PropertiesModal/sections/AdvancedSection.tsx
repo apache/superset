@@ -16,7 +16,6 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import type { editors } from '@apache-superset/core';
@@ -70,38 +69,9 @@ const AdvancedSection = ({
   customTimePresetsError,
   extraErrors = [],
 }: AdvancedSectionProps) => {
-  const [editorReady, setEditorReady] = useState(0);
   const errorIds = extraErrors
     .map((_, index) => `dashboard-json-metadata-error-${index}`)
     .join(' ');
-
-  // The editor loads asynchronously and renders its textarea later, so the
-  // attributes are applied again on onReady; the retry is only a fallback.
-  useEffect(() => {
-    let tries = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const apply = () => {
-      const textarea = document.querySelector<HTMLElement>(
-        '#dashboard-json-metadata textarea',
-      );
-      if (!textarea) {
-        if (tries < 10) {
-          tries += 1;
-          timer = setTimeout(apply, 0);
-        }
-        return;
-      }
-      if (errorIds) {
-        textarea.setAttribute('aria-describedby', errorIds);
-        textarea.setAttribute('aria-invalid', 'true');
-      } else {
-        textarea.removeAttribute('aria-describedby');
-        textarea.removeAttribute('aria-invalid');
-      }
-    };
-    apply();
-    return () => clearTimeout(timer);
-  }, [errorIds, editorReady]);
 
   return (
     <>
@@ -152,7 +122,7 @@ const AdvancedSection = ({
           width="100%"
           height="60vh"
           annotations={toEditorAnnotations(jsonAnnotations)}
-          onReady={() => setEditorReady(ready => ready + 1)}
+          inputErrorIds={errorIds}
         />
       </ModalFormField>
       <div aria-live="polite">

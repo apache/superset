@@ -187,3 +187,26 @@ test('errors present before the editor mounts are linked once it is ready', asyn
   );
   expect(editorTextarea()).toHaveAttribute('aria-invalid', 'true');
 });
+
+test('preserves descriptions and invalid state supplied by the editor', async () => {
+  const { rerender } = render(<AdvancedSection {...defaultProps} />);
+  await waitFor(() => expect(editorTextarea()).toBeInTheDocument());
+  const input = editorTextarea()!;
+  input.setAttribute('aria-describedby', 'editor-help');
+  input.setAttribute('aria-invalid', 'grammar');
+  rerender(
+    <AdvancedSection {...defaultProps} extraErrors={['first', 'second']} />,
+  );
+  await waitFor(() =>
+    expect(input).toHaveAttribute(
+      'aria-describedby',
+      `editor-help ${ERROR_IDS}`,
+    ),
+  );
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  rerender(<AdvancedSection {...defaultProps} />);
+  await waitFor(() =>
+    expect(input).toHaveAttribute('aria-describedby', 'editor-help'),
+  );
+  expect(input).toHaveAttribute('aria-invalid', 'grammar');
+});
