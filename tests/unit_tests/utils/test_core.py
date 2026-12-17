@@ -2007,8 +2007,8 @@ def test_merge_extra_form_data_merges_append_dict_and_list_keys():
     interactive_highlight, interactive_drilldown) merge into form_data rather than
     being dropped or written to the literal "key" field.
     """
-    existing_custom = {"existing_opt": True}
-    extra_custom = {"added_opt": "yes"}
+    existing_custom = {"existing_opt": True, "filters": ["f1"]}
+    extra_custom = {"added_opt": "yes", "filters": ["f2"]}
     form_data = {
         "custom_form_data": existing_custom,
         "interactive_groupby": ["region"],
@@ -2023,12 +2023,16 @@ def test_merge_extra_form_data_merges_append_dict_and_list_keys():
     merge_extra_form_data(form_data)
 
     assert "key" not in form_data
-    assert form_data["custom_form_data"] == {"existing_opt": True, "added_opt": "yes"}
+    assert form_data["custom_form_data"] == {
+        "existing_opt": True,
+        "added_opt": "yes",
+        "filters": ["f1", "f2"],
+    }
     assert form_data["interactive_groupby"] == ["region", "country"]
     assert form_data["interactive_highlight"] == {"selected": "US"}
     assert form_data["interactive_drilldown"] == ["state"]
-    assert existing_custom == {"existing_opt": True}
-    assert extra_custom == {"added_opt": "yes"}
+    assert existing_custom == {"existing_opt": True, "filters": ["f1"]}
+    assert extra_custom == {"added_opt": "yes", "filters": ["f2"]}
 
 
 def test_merge_extra_form_data_preserves_existing_append_keys_when_empty():

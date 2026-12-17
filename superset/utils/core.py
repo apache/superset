@@ -1217,7 +1217,14 @@ def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
             continue
         form_value = form_data.get(key)
         if isinstance(form_value, dict) and isinstance(extra_value, dict):
-            form_data[key] = {**form_value, **extra_value}
+            merged = dict(form_value)
+            for sub_key, sub_value in extra_value.items():
+                existing = merged.get(sub_key)
+                if isinstance(existing, list) and isinstance(sub_value, list):
+                    merged[sub_key] = [*existing, *sub_value]
+                else:
+                    merged[sub_key] = sub_value
+            form_data[key] = merged
         elif isinstance(extra_value, dict):
             form_data[key] = dict(extra_value)
         elif isinstance(form_value, list) and isinstance(extra_value, list):
