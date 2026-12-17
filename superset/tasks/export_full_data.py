@@ -45,6 +45,8 @@ from typing import Any
 
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app, has_request_context
+from flask_babel import lazy_gettext as _
+from flask_babel.speaklater import LazyString
 
 from superset import security_manager
 from superset.commands.distributed_lock.release import ReleaseDistributedLock
@@ -74,11 +76,14 @@ DEFAULT_HARD_TIME_LIMIT = 3660
 # unlike a plain cache, which is a no-op under the default ``NullCache``.
 EXPORT_LOCK_NAMESPACE = "full_data_export"
 
-_GENERIC_FAILURE_MESSAGE = (
+# Lazy: these reach the requester's failure email and the polling toast, and
+# an eager constant is resolved at import time and frozen in whatever locale
+# the worker booted in. Coerced with ``str()`` where they are used.
+_GENERIC_FAILURE_MESSAGE: LazyString = _(
     "An error occurred while generating the file. Please try again, or "
     "contact your administrator if the problem persists."
 )
-_TIMEOUT_FAILURE_MESSAGE = (
+_TIMEOUT_FAILURE_MESSAGE: LazyString = _(
     "The export took too long to finish and was stopped. Try narrowing the "
     "query, or ask an administrator to raise the export time limit."
 )
@@ -427,13 +432,17 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
         logger.warning(
             "Full data export %s timed out after %s rows", job_id, rows_written
         )
-        settle_failure("timeout", _TIMEOUT_FAILURE_MESSAGE, _TIMEOUT_FAILURE_MESSAGE)
+        settle_failure(
+            "timeout",
+            str(_TIMEOUT_FAILURE_MESSAGE),
+            str(_TIMEOUT_FAILURE_MESSAGE),
+        )
         raise
     except Exception as ex:
         logger.exception("Full data export %s failed", job_id)
         settle_failure(
             "error",
-            _GENERIC_FAILURE_MESSAGE,
+            str(_GENERIC_FAILURE_MESSAGE),
             _actionable_reason(ex),
             error_type=type(ex).__name__,
         )

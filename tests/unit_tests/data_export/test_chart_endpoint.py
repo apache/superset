@@ -638,7 +638,8 @@ def test_a_tree_export_is_refused_when_its_parent_list_hit_the_cap(
     """The parent query runs under its own cap, so a list that came back full
     may be missing parents — and their whole subtrees would be absent from a
     file that says it holds every row."""
-    _tree_context_with_parents(queued, mocker, parents_limit=3, ids=[1, 2, 3])
+    cap = current_app.config["SQL_MAX_ROW"]
+    _tree_context_with_parents(queued, mocker, parents_limit=cap, ids=list(range(cap)))
 
     response = _post(client, TREE_CONTEXT)
 
@@ -655,7 +656,8 @@ def test_a_tree_export_runs_when_its_parent_list_fits(
     mocker: MockerFixture,
 ) -> None:
     """Short of the cap the list is known complete, so the export proceeds."""
-    _tree_context_with_parents(queued, mocker, parents_limit=3, ids=[1, 2])
+    cap = current_app.config["SQL_MAX_ROW"]
+    _tree_context_with_parents(queued, mocker, parents_limit=cap, ids=[1, 2])
 
     assert _post(client, TREE_CONTEXT).status_code == 202
     queued.assert_called_once()
@@ -690,3 +692,55 @@ def test_a_server_paginated_tree_export_is_still_uncapped(
     _post(client, body)
 
     assert _queued_query(queued)["query"]["row_limit"] is None
+
+
+def test_a_parent_limit_the_chart_set_itself_does_not_refuse(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """A parent limit the chart configured is kept, on screen and in the file
+    alike, so reaching it is the chart working as set rather than a list the
+    server cut short."""
+    _tree_context_with_parents(queued, mocker, parents_limit=3, ids=[1, 2, 3])
+
+    assert _post(client, TREE_CONTEXT).status_code == 202
+    queued.assert_called_once()
+
+
+def test_the_parent_filter_is_carried_over_when_the_lists_are_shared(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """``QueryObject`` aliases the raw dict's filter list when it was already
+    non-empty, so the resolved parent filter is in both and the difference
+    between them is empty."""
+    cap = current_app.config["SQL_MAX_ROW"]
+    existing = {"col": "ds", "op": "TEMPORAL_RANGE", "val": "Last week"}
+    parent_filter = {"col": "id", "op": "IN", "val": list(range(cap))}
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    rows = _only_query()
+    rows.row_limit = cap
+    shared = [existing]
+    rows.filter = shared
+    parents = _only_query()
+    parents.row_limit = cap
+    context.queries = [rows, parents]
+    # The raw dict holds the very same list, as QueryObject leaves it.
+    context.cache_values = {"queries": [{"columns": ["a"], "filters": shared}]}
+    mocker.patch(
+        f"{MODULE}.resolve_tree_export_parents",
+        side_effect=lambda ctx: ctx.queries[0].filter.append(parent_filter),
+    )
+
+    response = _post(client, TREE_CONTEXT)
+
+    assert response.status_code == 400
+    assert "more parent rows" in json.loads(response.data)["message"]
