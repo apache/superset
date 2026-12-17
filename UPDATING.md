@@ -430,8 +430,9 @@ assists people when migrating to a new version.
 - Some semantic view refusals now say what to change. A query that groups,
   orders or ranks by a dimension its metrics can't be combined with names that
   dimension. A time grain that the view offers but the query's metrics don't
-  support lists the grains they do; a grain the view doesn't offer at all
-  keeps its existing text. Four refusal texts changed for these cases:
+  support lists the grains they do, as does a grain requested per dimension
+  (`dimension_grains`) or on a filter; a chart-level time grain the view
+  doesn't offer at all keeps its existing text. Four refusal texts changed:
   `"Semantic dimension '...' is not supported in this query."` (still used
   for a name the view lacks), `"The time grain is not supported for '...'."`,
   `"The filter dimension '...' is not supported in this query."` and
