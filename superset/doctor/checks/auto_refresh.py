@@ -89,9 +89,10 @@ def _refreshing_dashboards() -> list[tuple[int, str, int]]:
 
 def _effective_timeouts() -> dict[int, list[tuple[int, str, int]]]:
     """
-    Chart cache timeouts per auto-refreshing dashboard: chart, then dataset,
-    then database, then DATA_CACHE_CONFIG, then CACHE_DEFAULT_TIMEOUT, the same
-    order ``QueryContextProcessor`` resolves for a saved chart.
+    Chart cache timeouts per auto-refreshing dashboard: chart, then dataset (and
+    its database) or semantic view, then DATA_CACHE_CONFIG, then
+    CACHE_DEFAULT_TIMEOUT, the same order ``QueryContextProcessor`` resolves for
+    a saved chart.
     """
     from sqlalchemy import and_, func
 
@@ -99,6 +100,7 @@ def _effective_timeouts() -> dict[int, list[tuple[int, str, int]]]:
     from superset.models.core import Database
     from superset.models.dashboard import Dashboard, dashboard_slices
     from superset.models.slice import Slice
+    from superset.semantic_layers.models import SemanticView
 
     default = current_app.config["DATA_CACHE_CONFIG"].get("CACHE_DEFAULT_TIMEOUT")
     if default is None:
@@ -116,6 +118,7 @@ def _effective_timeouts() -> dict[int, list[tuple[int, str, int]]]:
                 Slice.cache_timeout,
                 SqlaTable._cache_timeout,  # noqa: SLF001
                 Database.cache_timeout,
+                SemanticView.cache_timeout,
             ),
         )
         .join(Dashboard, Dashboard.id == dashboard_slices.c.dashboard_id)
@@ -125,6 +128,13 @@ def _effective_timeouts() -> dict[int, list[tuple[int, str, int]]]:
             and_(Slice.datasource_type == "table", Slice.datasource_id == SqlaTable.id),
         )
         .outerjoin(Database, SqlaTable.database)
+        .outerjoin(
+            SemanticView,
+            and_(
+                Slice.datasource_type == "semantic_view",
+                Slice.datasource_id == SemanticView.id,
+            ),
+        )
         .filter(*_refresh_filters())
         .yield_per(500)
     )

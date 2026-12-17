@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import importlib
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from typing import Any, Callable, get_args, Iterable, Literal
 
@@ -225,9 +226,10 @@ def _estimate_rows(table: str) -> int | None:
     if query is None:
         return None
     try:
-        rows = db.session.execute(text(query), {"table": table}).scalar()
+        # A savepoint, so a failure rolls back only this query.
+        with db.session.begin_nested():
+            rows = db.session.execute(text(query), {"table": table}).scalar()
     except Exception:  # pylint: disable=broad-except
-        db.session.rollback()  # pylint: disable=consider-using-transaction
         return None
     # Postgres reports -1 for a table that was never analyzed.
     return int(rows) if rows is not None and rows >= 0 else None
@@ -317,11 +319,16 @@ def run_checks(
                 )
             ]
         else:
+            # A check that reads the metadata database runs in a savepoint, so
+            # its failure rolls back only its own work: the session stays usable
+            # for the checks that follow and the caller's uncommitted changes
+            # are kept. Write checks may commit, which would close a savepoint,
+            # and the others must not need the database to run.
+            reads_db = "metadata_db" in check.needs and "write" not in check.needs
             try:
-                check_results = check.run()
+                with db.session.begin_nested() if reads_db else nullcontext():
+                    check_results = check.run()
             except Exception as ex:  # pylint: disable=broad-except
-                # Leave the session usable for the checks that follow.
-                db.session.rollback()  # pylint: disable=consider-using-transaction
                 reason = (str(ex).splitlines() or [type(ex).__name__])[0]
                 check_results = [
                     Result(

@@ -750,6 +750,54 @@ def test_auto_refresh_fetch_mode_database_timeout(
     assert not any("inherits" in d for d in result.details)
 
 
+def test_auto_refresh_fetch_mode_semantic_view_timeout(
+    mocker: MockerFixture, objects: dict[str, Any]
+) -> None:
+    import uuid
+
+    from superset import db
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+    from superset.semantic_layers.models import SemanticLayer, SemanticView
+
+    Dashboard.metadata.create_all(db.session.get_bind())
+    layer = SemanticLayer(
+        uuid=uuid.uuid4(), name="layer", type="test", configuration="{}"
+    )
+    db.session.add(layer)
+    db.session.flush()
+    view = SemanticView(
+        uuid=uuid.uuid4(),
+        name="orders",
+        semantic_layer_uuid=layer.uuid,
+        configuration="{}",
+        cache_timeout=0,
+    )
+    db.session.add(view)
+    db.session.flush()
+    chart = Slice(
+        slice_name="semantic",
+        datasource_id=view.id,
+        datasource_type="semantic_view",
+    )
+    db.session.add(
+        Dashboard(
+            dashboard_title="Semantic",
+            json_metadata='{"refresh_frequency": 30}',
+            slices=[chart],
+        )
+    )
+    db.session.flush()
+    _fetch_mode(mocker)
+    (result,) = auto_refresh.check_auto_refresh()
+
+    # The chart inherits the semantic view's 0 (never expires), not 3600.
+    assert any(
+        ": Semantic (every 30s)" in d and "semantic (cache_timeout 0)" in d
+        for d in result.details
+    )
+
+
 def test_auto_refresh_fetch_mode_null_cache(
     mocker: MockerFixture, objects: dict[str, Any]
 ) -> None:
@@ -846,7 +894,8 @@ def test_row_estimate_error_is_unknown(mocker: MockerFixture) -> None:
     session.execute.side_effect = RuntimeError("permission denied")
 
     assert checks._about_rows("key_value") == ""  # noqa: SLF001
-    session.rollback.assert_called_once()
+    session.begin_nested.assert_called_once()
+    session.rollback.assert_not_called()
 
 
 @pytest.mark.parametrize("enabled, status", [(True, INFO), (False, OK)])
@@ -889,7 +938,6 @@ def test_run_checks(mocker: MockerFixture) -> None:
         raise RuntimeError("redis://:pw@r/0 refused\nDETAIL: long driver text")
 
     _registry(mocker, checks.Check("broken", "Area", broken), _check("fine"))
-    rollback = mocker.patch.object(checks.db.session, "rollback")
 
     results = checks.run_checks()
     assert [(r.check, r.area, r.status) for r in results] == [
@@ -897,8 +945,45 @@ def test_run_checks(mocker: MockerFixture) -> None:
         ("fine", "Area", OK),
     ]
     assert results[0].message == "Check could not run: redis://***@r/0 refused"
-    rollback.assert_called_once()
     assert [r.check for r in checks.run_checks(("fine",))] == ["fine"]
+
+
+def test_run_checks_failure_keeps_uncommitted_changes(
+    mocker: MockerFixture, session: Session
+) -> None:
+    from superset import db
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())
+
+    def broken() -> list[checks.Result]:
+        db.session.add(Database(database_name="check", sqlalchemy_uri="sqlite://"))
+        db.session.flush()
+        raise RuntimeError("boom")
+
+    _registry(mocker, checks.Check("broken", "Area", broken, needs="metadata_db"))
+    db.session.add(Database(database_name="caller", sqlalchemy_uri="sqlite://"))
+
+    (result,) = checks.run_checks()
+    # The failed check's row is rolled back; the caller's is not.
+    assert result.status == FAIL
+    assert [d.database_name for d in db.session.query(Database)] == ["caller"]
+
+
+def test_estimate_rows_failure_keeps_uncommitted_changes(
+    mocker: MockerFixture, session: Session
+) -> None:
+    from superset import db
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())
+    db.session.add(Database(database_name="caller", sqlalchemy_uri="sqlite://"))
+    db.session.flush()
+    # The Postgres query is not valid on SQLite, so it fails.
+    mocker.patch.object(db.session.get_bind().dialect, "name", "postgresql")
+
+    assert checks._estimate_rows("logs") is None  # noqa: SLF001
+    assert db.session.query(Database).count() == 1
 
 
 def test_run_checks_unknown_id(mocker: MockerFixture) -> None:
