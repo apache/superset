@@ -38,8 +38,7 @@ def test_dashboard_import_dispatcher_logs_bundle_error_without_traceback(
     mocker,
 ) -> None:
     """An expected client-caused 4xx (e.g. a bundle missing a required
-    asset) must be logged without a traceback, so Sentry's logging
-    integration doesn't turn a normal user error into an incident."""
+    asset) must be logged as a warning, without a traceback."""
     from superset.commands.dashboard.importers import dispatcher, v1
     from superset.commands.importers.v1.errors import ImportBundleError
 
