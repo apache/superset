@@ -1732,6 +1732,10 @@ twice. That recompute happens inside the web request itself, so a very slow, ver
 large query is subject to the web server's request timeout. For an async chart
 that shows contributions (percent of total), if the totals result is too large to
 cache, the follow-up request computes the totals and the chart in the same way.
+Deployments with `GLOBAL_ASYNC_QUERIES` enabled should note that a result over the
+limit is recomputed synchronously on the follow-up request, subject to the web
+server's request timeout; if that is a concern for your largest charts, raise
+`DATA_CACHE_MAX_VALUE_SIZE`.
 
 The limit applies to every writer to the data cache: chart results, SQL query
 results from the SQL executor, filter dropdown column values, and compatible
