@@ -71,38 +71,61 @@ def _is_sqlite_file(uri: str) -> bool:
     )
 
 
-def _xdist_sqlite_uri(uri: str) -> str:
-    if not XDIST_WORKER or not _is_sqlite_file(uri):
-        return uri
+def _xdist_sqlite_uri(uri: str, worker: str) -> str:
     url = make_url(uri)
     root, ext = os.path.splitext(url.database)  # noqa: F405
-    return url.set(database=f"{root}_{XDIST_WORKER}{ext}").render_as_string(
+    return url.set(database=f"{root}_{worker}{ext}").render_as_string(
         hide_password=False
     )
 
 
+def xdist_worker_uris(
+    metadata_uri: str, examples_uri: str, worker: str
+) -> tuple[str, str]:
+    """
+    Return the metadata and examples URIs for one xdist worker.
+
+    Only file-based SQLite DBs can be copied per worker. Workers sharing a
+    MySQL or PostgreSQL DB would race over the same rows, and a shared
+    examples DB lets one worker drop tables (``birth_names`` at fixture
+    teardown, for instance) another worker is still reading, so both URIs
+    must be SQLite files.
+
+    The paths must also be absolute. A relative SQLite path means different
+    files to different code: Flask-SQLAlchemy resolves it under the app's
+    instance folder, while the migrations and the examples engine resolve it
+    against the CWD, so the copy would not be the DB the workers open.
+    """
+    for name, uri in (("metadata", metadata_uri), ("examples", examples_uri)):
+        if not _is_sqlite_file(uri):
+            raise RuntimeError(
+                f"pytest-xdist integration runs need file-based SQLite {name} "
+                f"DB; got {make_url(uri).get_backend_name()!r}. Run without -n "
+                "for other backends."
+            )
+        if not os.path.isabs(make_url(uri).database):  # noqa: F405
+            raise RuntimeError(
+                f"pytest-xdist integration runs need an absolute path for the "
+                f"SQLite {name} DB; got {make_url(uri).database!r}."
+            )
+    return (
+        _xdist_sqlite_uri(metadata_uri, worker),
+        _xdist_sqlite_uri(examples_uri, worker),
+    )
+
+
 if XDIST_WORKER:
-    # Only SQLite files get a per-worker copy. Workers sharing a MySQL or
-    # PostgreSQL metadata DB would race over the same rows, so refuse.
-    if not _is_sqlite_file(SQLALCHEMY_DATABASE_URI):
-        raise RuntimeError(
-            "pytest-xdist integration runs need a file-based SQLite metadata DB; "
-            f"got {make_url(SQLALCHEMY_DATABASE_URI).get_backend_name()!r}. "
-            "Run without -n for other backends."
-        )
     _base_db = make_url(SQLALCHEMY_DATABASE_URI).database
-    # A non-SQLite examples DB is left as is: its `database` is a server-side
-    # name, not a local file to copy or remove.
-    _examples_is_sqlite_file = _is_sqlite_file(SQLALCHEMY_EXAMPLES_URI)
-    SQLALCHEMY_DATABASE_URI = _xdist_sqlite_uri(SQLALCHEMY_DATABASE_URI)
-    SQLALCHEMY_EXAMPLES_URI = _xdist_sqlite_uri(SQLALCHEMY_EXAMPLES_URI)
+    SQLALCHEMY_DATABASE_URI, SQLALCHEMY_EXAMPLES_URI = xdist_worker_uris(
+        SQLALCHEMY_DATABASE_URI, SQLALCHEMY_EXAMPLES_URI, XDIST_WORKER
+    )
     if not os.environ.get("SUPERSET_XDIST_DB_READY"):  # noqa: F405
         import shutil
 
         _worker_db = make_url(SQLALCHEMY_DATABASE_URI).database
         shutil.copyfile(_base_db, _worker_db)
         _examples_db = make_url(SQLALCHEMY_EXAMPLES_URI).database
-        if _examples_is_sqlite_file and _examples_db != _worker_db:
+        if _examples_db != _worker_db:
             with contextlib.suppress(FileNotFoundError):
                 os.remove(_examples_db)  # noqa: F405
         os.environ["SUPERSET_XDIST_DB_READY"] = "1"  # noqa: F405

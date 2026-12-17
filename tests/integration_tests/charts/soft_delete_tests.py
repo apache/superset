@@ -77,12 +77,16 @@ def soft_delete_dataset() -> Any:
 
     yield
 
+    # Delete through the ORM, dataset first, so the after_delete hooks drop
+    # the permissions the dataset and database registered; a bulk
+    # query().delete() skips them and leaves those rows for later tests.
     with app.app_context():
-        db.session.query(SqlaTable).filter(
-            SqlaTable.id == _SOFT_DELETE_DATASET.pop("id")
-        ).delete()
-        db.session.query(Database).filter(Database.id == database_id).delete()
-        db.session.commit()
+        if table := db.session.get(SqlaTable, _SOFT_DELETE_DATASET.pop("id")):
+            db.session.delete(table)
+            db.session.commit()
+        if database := db.session.get(Database, database_id):
+            db.session.delete(database)
+            db.session.commit()
 
 
 def _hard_delete_chart(chart_id: int) -> None:

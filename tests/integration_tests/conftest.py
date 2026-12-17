@@ -147,6 +147,23 @@ def xdist_celery_worker() -> Any:
         pr_set_pdeathsig = 1
         ctypes.CDLL("libc.so.6", use_errno=True).prctl(pr_set_pdeathsig, signal.SIGTERM)
 
+    # The child builds its app with a bare create_app(), which reads the
+    # config module from SUPERSET_CONFIG and falls back to superset.config.
+    # test_app.py defaults to the integration-test config when that is unset,
+    # so pass the same choice down (and make `tests` importable) to keep the
+    # Celery worker on this xdist worker's DB and broker.
+    repo_root = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    )
+    env = {
+        **os.environ,
+        "SUPERSET_CONFIG": os.environ.get(
+            "SUPERSET_CONFIG", "tests.integration_tests.superset_test_config"
+        ),
+        "PYTHONPATH": os.pathsep.join(
+            filter(None, [repo_root, os.environ.get("PYTHONPATH")])
+        ),
+    }
     log_path = os.path.join(tempfile.gettempdir(), f"celery_{worker_id}.log")
     with open(log_path, "w") as log_file:
         proc = subprocess.Popen(  # noqa: S603
@@ -163,7 +180,7 @@ def xdist_celery_worker() -> Any:
             ],
             stdout=log_file,
             stderr=subprocess.STDOUT,
-            env=os.environ.copy(),
+            env=env,
             preexec_fn=_die_with_parent if sys.platform == "linux" else None,  # noqa: PLW1509
         )
 
