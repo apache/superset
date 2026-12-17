@@ -164,6 +164,8 @@ def test_render_and_authorize_sql_checks_the_text_it_returns() -> None:
         schema="main",
         template_params={"x": 2},
         force_dataset_match=True,
+        allow_editorship=False,
+        reject_unscoped_sql=True,
         rendered_sql="SELECT 2",
     )
 

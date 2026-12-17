@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any, TYPE_CHECKING
 
 import pyarrow as pa
+from flask import current_app
 from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
 
@@ -51,6 +52,23 @@ DATABASE_KEYS = [
     "allow_multi_catalog",
     "engine_information",
 ]
+
+
+def requires_dataset_match() -> bool:
+    """
+    Whether SQL Lab must match every referenced table to a dataset.
+
+    Reads ``SQLLAB_REQUIRE_DATASET_MATCH`` (default True). When True, SQL Lab
+    execution and the paths that return its row data require
+    ``datasource_access`` on a registered dataset for every table.
+    ``schema_access`` and ``catalog_access`` alone are not enough.
+
+    When False, ``schema_access`` authorizes every table in that schema and
+    ``catalog_access`` authorizes every table in the catalog.
+
+    :returns: Whether the dataset-match requirement is enabled
+    """
+    return bool(current_app.config.get("SQLLAB_REQUIRE_DATASET_MATCH", True))
 
 
 def apply_display_max_row_configuration_if_require(  # pylint: disable=invalid-name
@@ -216,6 +234,10 @@ def render_and_authorize_sql(
     rendering, and the render refuses a partition macro call on any table that
     check did not cover.
 
+    Dataset matching follows ``SQLLAB_REQUIRE_DATASET_MATCH``. Editorship of a
+    dataset does not authorize the SQL, and unscoped SQL stays denied, in
+    either setting.
+
     :param database: The database the SQL runs against
     :param sql: The SQL, possibly templated
     :param template_params: Parameters to render the template with
@@ -236,7 +258,9 @@ def render_and_authorize_sql(
         "catalog": catalog,
         "schema": schema,
         "template_params": template_params,
-        "force_dataset_match": True,
+        "force_dataset_match": requires_dataset_match(),
+        "allow_editorship": False,
+        "reject_unscoped_sql": True,
     }
     if has_partition_macros(sql, database):
         security_manager.raise_for_access(**access_kwargs, rendered_sql="")
