@@ -961,3 +961,76 @@ test('folder drop is a no-op when no item is accepted', () => {
 
   expect(onChange).not.toHaveBeenCalled();
 });
+
+const dropColumnOn = (datasource: Record<string, unknown>) => {
+  const onChange = jest.fn();
+  render(
+    <DndMetricSelect
+      {...defaultProps}
+      columns={droppableColumns}
+      value={[]}
+      onChange={onChange}
+      multi
+      datasource={datasource}
+    />,
+    { useDndKit: true, useRedux: true },
+  );
+  act(() => {
+    simulateDrop(captured, {
+      type: DndItemType.Column,
+      value: droppableColumns[0],
+    });
+  });
+  return onChange;
+};
+
+test.each([
+  [
+    'a dataset declaring ADHOC_METRICS',
+    { type: 'table', capabilities: { operations: ['ADHOC_METRICS'] } },
+  ],
+  ['a dataset from a server without operations', { type: 'table' }],
+  [
+    'unknown operation names next to ADHOC_METRICS',
+    {
+      type: 'table',
+      capabilities: { operations: ['FUTURE_OP', 'ADHOC_METRICS'] },
+    },
+  ],
+])('offers an adhoc metric for %s', async (_label, datasource) => {
+  dropColumnOn(datasource);
+  expect(await getColumnField()).toHaveTextContent('Revenue');
+});
+
+test.each([
+  [
+    'a semantic view declaring no operations',
+    { type: 'semantic_view', capabilities: { operations: [] } },
+  ],
+  [
+    'a dataset declaring no operations',
+    { type: 'table', capabilities: { operations: [] } },
+  ],
+  [
+    'a source declaring only unknown operations',
+    { type: 'table', capabilities: { operations: ['FUTURE_OP'] } },
+  ],
+  [
+    'a semantic view from a server without operations',
+    { type: 'semantic_view' },
+  ],
+  [
+    'a dataset that sets disallow_adhoc_metrics',
+    {
+      type: 'table',
+      extra: '{ "disallow_adhoc_metrics": true }',
+      capabilities: { operations: ['ADHOC_METRICS'] },
+    },
+  ],
+])('does not offer an adhoc metric for %s', (_label, datasource) => {
+  const onChange = dropColumnOn(datasource);
+  expect(
+    screen.queryByRole('combobox', { name: 'Select column' }),
+  ).not.toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+});

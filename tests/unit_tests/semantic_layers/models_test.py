@@ -3464,3 +3464,15 @@ def test_temporal_preference_survives_catalog_order(
         ("order_date", "order_date"),
         ("ship_date", "ship_date"),
     ]
+
+
+def test_semantic_view_data_declares_no_operations(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+) -> None:
+    """Explore receives the explicit empty declaration, not a missing list."""
+    mock_implementation.features = frozenset({SemanticViewFeature.GROUP_LIMIT})
+
+    data: ExplorableData = semantic_view.data
+
+    assert data["capabilities"] == {"operations": []}

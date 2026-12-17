@@ -622,7 +622,8 @@ their expression modes.
 ### Host operation metadata
 
 The authorized datasource-info endpoint (`GET /api/v1/datasource/<type>/<id>`)
-also exposes an optional `capabilities.operations` list. An operation is
+also exposes an optional `capabilities.operations` list. Explore's datasource
+payload and dashboard dataset metadata carry the same list. An operation is
 something a source can do; each name describes the source's ability, not the
 screen that uses it. These host operations are distinct from SDK `features`:
 
@@ -657,15 +658,19 @@ authorized datasource-info, Explore and dashboard metadata. Payloads that did
 not carry a key do not gain it. Inaccessible dashboard placeholders expose only
 their existing host-safe flags and never bind a provider to discover capabilities.
 Declarations must also agree with the source's execution guards: metadata is not
-a replacement for those guards. The existing column-picker adapter exposes the
-optional operation list without changing picker modes or migrating consumers.
+a replacement for those guards. The column-picker adapter exposes the optional
+operation list without changing picker modes. Explore's metric picker offers
+ad-hoc metrics only when the list includes `ADHOC_METRICS`; without a list it
+falls back to the source kind, and a dataset's `disallow_adhoc_metrics` setting
+still applies.
 Omitted `supported_operators` and `features` on the host declaration preserve
 their legacy projection; explicitly empty sets refuse those axes independently
 of the operation list. A malformed declaration refuses only operations.
 
 This is metadata, not an access grant or a replacement for query validation.
 Source-owned authorization, RLS, saved charts, caches, the chart-type picker and SQL Lab
-actions do not read it. A consumer that adopts it must treat an old server's
+actions do not read it. The Samples tab and drill-to-detail menu read the
+projected legacy flags rather than the list. A consumer that adopts it must treat an old server's
 missing list as unknown, not as an explicit refusal.
 
 ## Server pagination

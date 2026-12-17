@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from superset.superset_typing import ExplorableCapabilityData
 from superset.utils.core import FilterOperator
 
 
@@ -109,6 +110,15 @@ def project_operation_flags(
     for key, operation in operations.items():
         if key in payload:
             payload[key] = operation in declaration.supported
+
+
+def operations_payload(
+    declaration: ExplorableCapabilities | None,
+) -> ExplorableCapabilityData | None:
+    """Wire form of a declaration, or None so absence stays off the wire."""
+    if declaration is None:
+        return None
+    return {"operations": declaration.names}
 
 
 def sql_capabilities(*, samples: bool, drill_to_detail: bool) -> ExplorableCapabilities:

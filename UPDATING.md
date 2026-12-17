@@ -29,7 +29,9 @@ assists people when migrating to a new version.
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
   are projected from the same declaration wherever those keys are returned in
   authorized metadata. This metadata does not grant access or change query
-  validation.
+  validation. Explore and dashboard dataset payloads carry the same list, and
+  Explore's metric picker offers ad-hoc metrics only when it includes
+  `ADHOC_METRICS` (falling back to the source kind when the list is absent).
 
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are

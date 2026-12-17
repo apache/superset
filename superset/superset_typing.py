@@ -388,6 +388,15 @@ class ExplorableData(TypedDict, total=False):
     supports_samples: bool
     # Set by datasources that cannot answer drill-to-detail requests.
     supports_drill_to_detail: bool
+    # Declared host operations (SIP-246). Absent when the source declares
+    # nothing, which clients treat as unknown rather than as a refusal.
+    capabilities: "ExplorableCapabilityData"
+
+
+class ExplorableCapabilityData(TypedDict):
+    """Declared host operations sent with an explorable's frontend payload."""
+
+    operations: list[str]
 
 
 VizData: TypeAlias = list[Any] | dict[Any, Any] | None
