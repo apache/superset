@@ -991,3 +991,47 @@ def test_check_failure_limit_shares_the_sign_in_lock(
     assert check_failure_limit(user.id, valid) is None
     assert called == []
     assert second_factor.claim_failure(user.id) is None
+
+
+def test_claim_once_is_single_use_per_user_key_and_extension(
+    app: Flask, user: User, clock: Clock
+) -> None:
+    from types import SimpleNamespace
+
+    from superset_core.authentication import limits
+
+    from superset.core.api.core_api_injection import (
+        inject_second_factor_implementations,
+    )
+    from superset.extensions.context import use_context
+
+    inject_second_factor_implementations()
+    claim_once = limits.claim_once
+    assert claim_once is second_factor.claim_once
+
+    def extension(name: str) -> Any:
+        return SimpleNamespace(extension=SimpleNamespace(id=f"acme.{name}"))
+
+    with use_context(extension("totp")):
+        assert claim_once(user.id, "step:1", 90) is True
+        assert claim_once(user.id, "step:1", 90) is False
+        assert claim_once(user.id, "step:2", 90) is True
+        assert claim_once(user.id + 1, "step:1", 90) is True
+    # Another extension, and the host, have keys of their own.
+    with use_context(extension("other")):
+        assert claim_once(user.id, "step:1", 90) is True
+    assert claim_once(user.id, "step:1", 90) is True
+    assert claim_once(user.id, "step:1", 90) is False
+
+    # The claim holds for the TTL it was given.
+    newest = (
+        db.session.query(KeyValueEntry)
+        .filter(KeyValueEntry.resource == KeyValueResource.SECOND_FACTOR_THROTTLE.value)
+        .order_by(KeyValueEntry.id.desc())
+        .first()
+    )
+    assert newest is not None
+    assert newest.expires_on.timestamp() == pytest.approx(clock.now + 90)
+
+    with pytest.raises(ValueError, match="ttl_seconds"):
+        claim_once(user.id, "step:3", 0)

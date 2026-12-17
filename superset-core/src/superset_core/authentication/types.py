@@ -98,7 +98,8 @@ class SecondFactor(ABC):
         """Return whether ``code`` is valid for ``user_id``.
 
         The host limits attempts per pending sign-in and invalid codes per
-        user; the provider owns replay protection. Codes the provider checks
-        itself, outside sign-in, can share the per-user limit through
-        :func:`superset_core.authentication.limits.check_failure_limit`.
+        user; the provider owns replay protection, and can accept a code once
+        with :func:`superset_core.authentication.limits.claim_once`. Codes the
+        provider checks itself, outside sign-in, can share the per-user limit
+        through :func:`superset_core.authentication.limits.check_failure_limit`.
         """

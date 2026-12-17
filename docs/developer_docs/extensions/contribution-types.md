@@ -763,7 +763,7 @@ The contract:
 - Superset creates one instance per class and calls every method as the pending user (`g.user`), inside the extension's context, so user-scoped storage works. The user is not signed in during these calls.
 - `requirement` returns `NONE`, `VERIFY` or `ENROLL` (or their string values). `ENROLL` alone does not hold the sign-in, and any other value refuses it.
 - `begin` runs when the sign-in becomes pending, and again on "send a new code" if the prompt sets `can_resend`. Superset allows three resends per pending sign-in, 30 seconds apart, and sends at most ten codes per user in 15 minutes, counting the first code of each sign-in.
-- `verify` returns whether the code is valid. Superset allows five attempts per pending sign-in, expires it after five minutes, and voids its unused attempts once a code passes. Ten invalid codes in 15 minutes, across sign-ins, lock the user's sign-in until the current 15-minute window ends, and thirty in a UTC day lock it until that day ends (00:00 UTC); the lock is written to the audit log as `UserSecondFactorLocked`. Replay protection of the code itself is the provider's job.
+- `verify` returns whether the code is valid. Superset allows five attempts per pending sign-in, expires it after five minutes, and voids its unused attempts once a code passes. Ten invalid codes in 15 minutes, across sign-ins, lock the user's sign-in until the current 15-minute window ends, and thirty in a UTC day lock it until that day ends (00:00 UTC); the lock is written to the audit log as `UserSecondFactorLocked`. Replay protection of the code itself is the provider's job; `claim_once`, below, does the atomic part.
 - If any method raises, the sign-in is refused.
 - `enroll_page` is the path where a signed-in user enrolls. When a member of an enforced role answers `ENROLL`, the refusal message names it.
 
@@ -780,6 +780,18 @@ elif not passed:
 ```
 
 The failure is counted before the check runs and given back only when the check returns `True`; anything else, or an exception, stays counted and is written to the audit log as `UserSecondFactorFailed`. Treat any result other than `True` as a refusal. Counting commits the current database transaction, so call it before staging other writes; what a failed check staged is rolled back. Import it from `superset_core.authentication.limits`, where Superset installs it at startup.
+
+To accept a code only once, claim it after it checks out:
+
+```python
+from superset_core.authentication.limits import claim_once
+
+def verify(self, user_id: int, code: str) -> bool:
+    step = matching_time_step(user_id, code)
+    return step is not None and claim_once(user_id, f"step:{step}", ttl_seconds=90)
+```
+
+The first `claim_once` for a key returns `True`; every later one, from any process, returns `False` until `ttl_seconds` pass, so two requests with the same code cannot both succeed. Use a TTL at least as long as the code stays valid. Keys are scoped to the calling extension, so call it inside the extension's context, as provider methods are. Like `check_failure_limit`, it commits the current database transaction, and it lives in the same module.
 
 Storage: the generic extension storage REST API lets a signed-in user read and change their own user-scoped keys.
 

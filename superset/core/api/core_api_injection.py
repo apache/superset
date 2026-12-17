@@ -336,19 +336,21 @@ def inject_semantic_layer_implementations() -> None:
 def inject_second_factor_implementations() -> None:
     """
     Replace the abstract decorator in superset_core.authentication.decorators
-    and the failure limit in superset_core.authentication.limits with the
-    host's implementations.
+    and the failure limit and single-use claim in
+    superset_core.authentication.limits with the host's implementations.
     """
     import superset_core.authentication.decorators as core_auth_module
     import superset_core.authentication.limits as core_limits_module
 
     from superset.security.second_factor import (
         check_failure_limit,
+        claim_once,
         second_factor_impl,
     )
 
     core_auth_module.second_factor = second_factor_impl  # type: ignore[assignment]
     core_limits_module.check_failure_limit = check_failure_limit
+    core_limits_module.claim_once = claim_once
 
 
 def inject_widget_implementations() -> None:

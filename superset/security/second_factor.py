@@ -405,6 +405,18 @@ def check_failure_limit(user_id: int, check: Callable[[], bool]) -> Optional[boo
     return passed
 
 
+def claim_once(user_id: int, key: str, ttl_seconds: int) -> bool:
+    """Host implementation of ``superset_core``'s ``claim_once``."""
+    if ttl_seconds <= 0:
+        raise ValueError("ttl_seconds must be positive")
+    # Same scope as ``second_factor_impl`` gives a provider's key.
+    context = get_current_extension_context()
+    scope = f"extensions.{context.extension.id}" if context else ""
+    name = repr(("once", scope, user_id, key))
+    expires_on = datetime.fromtimestamp(time.time() + ttl_seconds)
+    return _claim(_THROTTLE, [uuid5(_USER_NAMESPACE, name)], expires_on) is not None
+
+
 def claim_send(user_id: int) -> bool:
     """Count one code sent to the user; ``False`` once the window's are used."""
     keys, expires_on = _user_slots("send", user_id, MAX_USER_SENDS)

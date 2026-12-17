@@ -16,16 +16,20 @@
 # under the License.
 
 """
-The host's per-user limit on invalid second-factor codes.
+The host's per-user limit on invalid second-factor codes, and single-use
+claims for accepting a code once.
 
 Usage:
-    from superset_core.authentication.limits import check_failure_limit
+    from superset_core.authentication.limits import check_failure_limit, claim_once
 
     passed = check_failure_limit(user_id, lambda: disable_factor(code))
     if passed is None:
         ...  # locked: too many invalid codes
     elif not passed:
         ...  # invalid code, counted against the limit
+
+    if not claim_once(user_id, f"step:{step}", ttl_seconds=90):
+        ...  # this code was already used
 """
 
 from __future__ import annotations
@@ -61,6 +65,42 @@ def check_failure_limit(user_id: int, check: Callable[[], bool]) -> bool | None:
     Returns:
         ``None`` without calling ``check`` when the user is locked, otherwise
         what ``check`` returned.
+
+    Raises:
+        NotImplementedError: If called before host implementation is
+            initialized.
+    """
+    raise NotImplementedError("Function will be replaced during initialization")
+
+
+def claim_once(user_id: int, key: str, ttl_seconds: int) -> bool:
+    """
+    Claim ``key`` for the user, once.
+
+    The first call for a ``key`` returns ``True``; every later call, from any
+    process, returns ``False`` until ``ttl_seconds`` have passed. Use it to
+    accept a code only once, as a TOTP code for its time step or a recovery
+    code, after the code has checked out. Keys are scoped to the calling
+    extension, so two extensions cannot claim each other's keys; call it
+    inside the extension's context, as provider methods are.
+
+    Import it from this module, not from ``superset_core.authentication``:
+    the host replaces it here during initialization.
+
+    Claiming commits the current database transaction, so call it before
+    staging other writes.
+
+    Host implementations will replace this function during initialization
+    with a concrete implementation providing actual functionality.
+
+    Args:
+        user_id: The user the key belongs to.
+        key: What to claim, such as ``"step:57483920"``.
+        ttl_seconds: How long the claim holds; at least as long as the code
+            stays valid.
+
+    Returns:
+        Whether this call claimed the key.
 
     Raises:
         NotImplementedError: If called before host implementation is
