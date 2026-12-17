@@ -476,3 +476,21 @@ test('drops only the second condition when its column leaves the column options'
   await waitFor(() => expect(lastChange(onChange)).toEqual([greaterThanA]));
   expect(screen.getByText('col_a > 1')).toBeInTheDocument();
 });
+
+test('starts from a clean form each time the add popover is reopened', async () => {
+  renderCrud({ showFormattingIcon: true });
+
+  await userEvent.click(screen.getByText('Add new color formatter'));
+  const noColor = await screen.findByLabelText('No color');
+  await userEvent.click(noColor);
+  expect(noColor).toBeChecked();
+
+  // close the popover without applying, then open it again
+  await userEvent.click(screen.getByText('Add new color formatter'));
+  await waitFor(() =>
+    expect(screen.queryByText('Add new formatter')).not.toBeInTheDocument(),
+  );
+  await userEvent.click(screen.getByText('Add new color formatter'));
+
+  expect(await screen.findByLabelText('No color')).not.toBeChecked();
+});

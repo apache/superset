@@ -27,6 +27,8 @@ import {
   ObjectFormattingEnum,
   BoundUnit,
   PercentDenominator,
+  FormattingIcon,
+  FormattingIconAlign,
 } from '@superset-ui/chart-controls';
 import { GenericDataType } from '@apache-superset/core/common';
 import { type RGBColor } from '@superset-ui/core/components';
@@ -53,6 +55,8 @@ export type ConditionalFormattingConfig = {
   percentDenominator?: PercentDenominator;
   additionalCondition?: FormattingCondition;
   conditionJoin?: ConditionJoin;
+  icon?: FormattingIcon;
+  iconAlign?: FormattingIconAlign;
 };
 
 export type ConditionalFormattingControlProps = ControlComponentProps<
@@ -73,6 +77,11 @@ export type ConditionalFormattingControlProps = ControlComponentProps<
   serverPagination?: boolean;
   // Show the second condition UI; only Table sets this
   allowAdditionalCondition?: boolean;
+  /**
+   * Show the icon fields so a rule can display an icon next to the cell
+   * value. Only set by charts that render icons.
+   */
+  showFormattingIcon?: boolean;
 };
 
 export type FormattingPopoverProps = PopoverProps & {
@@ -91,6 +100,11 @@ export type FormattingPopoverProps = PopoverProps & {
   serverPagination?: boolean;
   // Show the second condition UI; only Table sets this
   allowAdditionalCondition?: boolean;
+  /**
+   * Show the icon fields so a rule can display an icon next to the cell
+   * value. Only set by charts that render icons.
+   */
+  showFormattingIcon?: boolean;
 };
 
 export interface ColumnOption {

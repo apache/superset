@@ -79,6 +79,7 @@ import { isEmpty, debounce, isEqual } from 'lodash-es';
 import {
   ColorFormatters,
   getTextColorForBackground,
+  RenderFormattingIcon,
   ObjectFormattingEnum,
   ColorSchemeEnum,
 } from '@superset-ui/chart-controls';
@@ -261,6 +262,12 @@ function SortIcon<D extends object>({ column }: { column: ColumnInstance<D> }) {
 /**
  * Label that is visually hidden but accessible
  */
+const FormattingIconWrapper = styled.span`
+  display: inline-flex;
+  vertical-align: middle;
+  margin: 0 ${({ theme }) => theme.sizeUnit}px;
+`;
+
 const VisuallyHidden = styled.label`
   position: absolute;
   width: 1px;
@@ -460,6 +467,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     filters,
     sticky = true, // whether to use sticky header
     columnColorFormatters,
+    columnIconFormatters,
     allowRearrangeColumns = false,
     allowRenderHtml = true,
     onContextMenu,
@@ -1334,6 +1342,40 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                     ?.mainArrow ?? arrow)
                 : '';
           }
+          // Icon conditional formatting: icons for the rules that target this
+          // column, placed before or after the value. Like the color path, an
+          // entire-row rule shows its icon in every cell of the row.
+          const renderIcons = (align: 'prefix' | 'suffix') =>
+            (columnIconFormatters ?? [])
+              .filter(formatter => {
+                if (formatter.iconAlign !== align) return false;
+                if (
+                  formatter.columnFormatting === ObjectFormattingEnum.ENTIRE_ROW
+                ) {
+                  return true;
+                }
+                return (
+                  (formatter.columnFormatting ?? formatter.column) ===
+                  column.key
+                );
+              })
+              .map((formatter, index) => {
+                const icon = formatter.getIconFromRow
+                  ? formatter.getIconFromRow(row.original)
+                  : formatter.getIconFromValue(
+                      (formatter.columnFormatting
+                        ? row.original[formatter.column]
+                        : value) as number | string | boolean | null,
+                    );
+                return icon ? (
+                  <FormattingIconWrapper key={`${align}-${index}`}>
+                    <RenderFormattingIcon icon={icon} />
+                  </FormattingIconWrapper>
+                ) : null;
+              });
+          const prefixIcons = renderIcons('prefix');
+          const suffixIcons = renderIcons('suffix');
+          const hasIcons = [...prefixIcons, ...suffixIcons].some(Boolean);
           const rowSurfaceColor =
             row.index % 2 === 0 ? theme.colorBgLayout : theme.colorBgBase;
           const resolvedTextColor = getTextColorForBackground(
@@ -1465,13 +1507,41 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             if (truncateLongCells) {
               return (
                 <StyledCell {...cellProps}>
-                  <div
-                    className="dt-truncate-cell"
-                    style={columnWidth ? { width: columnWidth } : undefined}
+                  {hasIcons ? (
+                    <div
+                      className="dt-truncate-cell"
+                      style={columnWidth ? { width: columnWidth } : undefined}
+                    >
+                      {prefixIcons}
+                      <span
+                        // Safe: HTML is sanitized via formatColumnValue
+                        // eslint-disable-next-line react/no-danger
+                        dangerouslySetInnerHTML={html}
+                      />
+                      {suffixIcons}
+                    </div>
+                  ) : (
+                    <div
+                      className="dt-truncate-cell"
+                      style={columnWidth ? { width: columnWidth } : undefined}
+                      // Safe: HTML is sanitized via formatColumnValue
+                      // eslint-disable-next-line react/no-danger
+                      dangerouslySetInnerHTML={html}
+                    />
+                  )}
+                </StyledCell>
+              );
+            }
+            if (hasIcons) {
+              return (
+                <StyledCell {...cellProps}>
+                  {prefixIcons}
+                  <span
                     // Safe: HTML is sanitized via formatColumnValue
                     // eslint-disable-next-line react/no-danger
                     dangerouslySetInnerHTML={html}
                   />
+                  {suffixIcons}
                 </StyledCell>
               );
             }
@@ -1502,12 +1572,16 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                   style={columnWidth ? { width: columnWidth } : undefined}
                 >
                   {arrow && <span style={arrowStyles}>{arrow}</span>}
+                  {prefixIcons}
                   {text}
+                  {suffixIcons}
                 </div>
               ) : (
                 <>
                   {arrow && <span style={arrowStyles}>{arrow}</span>}
+                  {prefixIcons}
                   {text}
+                  {suffixIcons}
                 </>
               )}
             </StyledCell>
@@ -1611,6 +1685,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       defaultAlignPN,
       defaultColorPN,
       columnColorFormatters,
+      columnIconFormatters,
       isUsingTimeComparison,
       basicColorFormatters,
       showCellBars,
