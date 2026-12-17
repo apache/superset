@@ -1439,6 +1439,8 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
     __tablename__ = "table_columns"
     __table_args__ = (
         UniqueConstraint("table_id", "column_name"),
+        # The migrated unique constraint is (column_name, table_id), which
+        # can't serve lookups on table_id alone.
         Index("ix_table_columns_table_id", "table_id"),
     )
     # SPIKE (full-Continuum): Continuum-versioned
@@ -1834,6 +1836,8 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
     __tablename__ = "sql_metrics"
     __table_args__ = (
         UniqueConstraint("table_id", "metric_name"),
+        # The migrated unique constraint is (metric_name, table_id), which
+        # can't serve lookups on table_id alone.
         Index("ix_sql_metrics_table_id", "table_id"),
     )
     # SPIKE: same audit-field exclusions as TableColumn (see above).
