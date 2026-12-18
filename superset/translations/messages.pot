@@ -61,7 +61,17 @@ msgstr ""
 msgid "Save the dashboard to persist these changes."
 msgstr ""
 
+msgid "Showing access as it was last loaded"
+msgstr ""
+
 msgid "The base title is shown when a referenced filter has no value or no longer affects this chart."
+msgstr ""
+
+msgid "The canvas' current access could not be read, so this may be out of date. Reopen to try again."
+msgstr ""
+
+#, python-format
+msgid "There was an issue loading access for %s: %s"
 msgstr ""
 
 msgid "Title template"

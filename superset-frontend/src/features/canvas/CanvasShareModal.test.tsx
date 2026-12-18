@@ -193,3 +193,35 @@ test('saves what the canvas holds now, not what the caller last saw', async () =
     viewers: [9],
   });
 });
+
+test('stays usable when the canvas cannot be read', async () => {
+  // A failed read must not strand the form: it falls back to what the
+  // caller had, says so, and still saves the editors.
+  fetchMock.removeRoutes({ names: ['canvas-3'] });
+  fetchMock.get('glob:*/api/v1/canvas/3', 500, { name: 'canvas-3' });
+
+  render(
+    <CanvasShareModal
+      {...defaultProps}
+      editors={[{ id: 7, label: 'Alice', type: SubjectType.User }]}
+    />,
+    { useRedux: true },
+  );
+
+  expect(await screen.findByTestId('canvas-share-stale')).toBeInTheDocument();
+  const save = await screen.findByTestId('modal-confirm-button');
+  await waitFor(() => expect(save).toBeEnabled());
+
+  fireEvent.click(save);
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/canvas/3', { method: 'PUT' }),
+    ).toHaveLength(1),
+  );
+  const [call] = fetchMock.callHistory.calls('glob:*/api/v1/canvas/3', {
+    method: 'PUT',
+  });
+  // Viewers were never read, so they must not be written back.
+  expect(JSON.parse(call.options.body as string)).toEqual({ editors: [7] });
+});

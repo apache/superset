@@ -24,6 +24,7 @@ import {
   SupersetClient,
 } from '@superset-ui/core';
 import { Modal } from '@superset-ui/core/components';
+import { Alert } from '@apache-superset/core/components';
 import { ModalFormField } from 'src/components/Modal';
 import { createErrorHandler } from 'src/views/CRUD/utils';
 import type Subject from 'src/types/Subject';
@@ -81,7 +82,17 @@ export default function CanvasShareModal({
   // well enough to write them back: saving a set it never held would undo
   // whatever changed in the meantime.
   const [loaded, setLoaded] = useState(false);
+  // A canvas that could not be read leaves the form on the caller's copy
+  // rather than stranded: it says what it is showing, and still writes the
+  // fields it does know.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Ready to be used at all -- either the canvas was read, or reading it
+  // failed and the caller's copy is what there is.
+  const ready = loaded || loadFailed;
+  // Viewers are only safe to write back when their current value is known:
+  // from the canvas itself, or from a caller that carried them.
+  const viewersKnown = loaded || viewers !== undefined;
 
   const addDangerViewersToast = (errMsg: string) =>
     addDangerToast(
@@ -99,6 +110,7 @@ export default function CanvasShareModal({
       },
       createErrorHandler(errMsg => {
         if (!current) return;
+        setLoadFailed(true);
         addDangerViewersToast(errMsg);
       }),
     );
@@ -117,7 +129,7 @@ export default function CanvasShareModal({
         // Left out entirely while viewers are hidden: the update preserves
         // any field the payload omits, so omitting is how saving avoids
         // clearing a set this form never showed.
-        ...(enableViewers
+        ...(enableViewers && viewersKnown
           ? { viewers: mapSubjectPickerValuesToIds(viewerValues) }
           : {}),
       },
@@ -148,11 +160,22 @@ export default function CanvasShareModal({
       onHandledPrimaryAction={onSave}
       primaryButtonName={t('Save')}
       primaryButtonLoading={saving}
-      disablePrimaryButton={!loaded}
+      disablePrimaryButton={!ready}
       title={t('Share canvas')}
       name={t('Share canvas')}
       responsive
     >
+      {loadFailed && (
+        <Alert
+          type="warning"
+          showIcon
+          data-test="canvas-share-stale"
+          message={t('Showing access as it was last loaded')}
+          description={t(
+            "The canvas' current access could not be read, so this may be out of date. Reopen to try again.",
+          )}
+        />
+      )}
       <ModalFormField
         label={t('Editors')}
         testId="canvas-editors-field"
@@ -165,13 +188,13 @@ export default function CanvasShareModal({
           dataTest="canvas-editors-select"
           allowClear
           ariaLabel={t('Editors')}
-          disabled={saving || !loaded}
+          disabled={saving || !ready}
           onChange={setEditorValues}
           value={editorValues}
           placeholder={t('Search editors')}
         />
       </ModalFormField>
-      {enableViewers && (
+      {enableViewers && viewersKnown && (
         <ModalFormField
           label={t('Viewers')}
           testId="canvas-viewers-field"
@@ -185,7 +208,7 @@ export default function CanvasShareModal({
             dataTest="canvas-viewers-select"
             allowClear
             ariaLabel={t('Viewers')}
-            disabled={saving || !loaded}
+            disabled={saving || !ready}
             onChange={setViewerValues}
             value={viewerValues}
             placeholder={t('Search viewers')}
