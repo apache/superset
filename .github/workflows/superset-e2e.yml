@@ -29,6 +29,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  DEVELOCITY_PROJECT_ID: superset
+  DEVELOCITY_TAG_CI: "true"
+  DEVELOCITY_VALUE_CI_commit_sha: ${{ github.sha }}
+  DEVELOCITY_VALUE_CI_run: ${{ github.run_id }}
+
 permissions:
   contents: read
 
@@ -167,6 +173,9 @@ jobs:
         # dimension, so it runs on every event.
         app_root: ["", "/app/prefix"]
     env:
+      # A dispatch can check out a fork PR or an arbitrary ref while keeping
+      # repository secrets, so never expose the Develocity key to that code
+      DEVELOCITY_ENABLED: ${{ github.repository == 'apache/superset' && github.event_name != 'workflow_dispatch' && secrets.DEVELOCITY_ACCESS_KEY != '' }}
       SUPERSET_ENV: development
       SUPERSET_CONFIG: tests.integration_tests.superset_test_config
       SUPERSET__SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://superset:superset@127.0.0.1:15432/superset
@@ -212,6 +221,8 @@ jobs:
       # -------------------------------------------------------
       - name: Setup Python
         uses: $/.github/actions/setup-backend/
+        with:
+          develocity-access-key: ${{ env.DEVELOCITY_ENABLED == 'true' && secrets.DEVELOCITY_ACCESS_KEY || '' }}
       - name: Setup postgres
         # cached-dependencies is a submodule (not a plain directory), and
         # the $/ self-repository syntax resolves action files directly from
@@ -260,6 +271,14 @@ jobs:
           node-version-file: "./superset-frontend/.nvmrc"
           cache: "npm"
           cache-dependency-path: "superset-frontend/package-lock.json"
+      - name: Setup Develocity for npm
+        # check the event here too: code checked out on dispatch can
+        # rewrite DEVELOCITY_ENABLED through $GITHUB_ENV
+        if: github.event_name != 'workflow_dispatch' && env.DEVELOCITY_ENABLED == 'true'
+        continue-on-error: true
+        uses: $/.github/actions/setup-develocity-npm
+        with:
+          develocity-access-key: ${{ secrets.DEVELOCITY_ACCESS_KEY }}
       # The instrumented production assets, keyed on the frontend sources and
       # lockfile. `build-instrumented-assets` skips the webpack build when the
       # manifest is already there. (The cached-dependencies helpers that used
@@ -493,6 +512,9 @@ jobs:
         browser: ["chromium"]
         app_root: ["", "/app/prefix"]
     env:
+      # A dispatch can check out a fork PR or an arbitrary ref while keeping
+      # repository secrets, so never expose the Develocity key to that code
+      DEVELOCITY_ENABLED: ${{ github.repository == 'apache/superset' && github.event_name != 'workflow_dispatch' && secrets.DEVELOCITY_ACCESS_KEY != '' }}
       SUPERSET_ENV: development
       SUPERSET_CONFIG: tests.integration_tests.superset_test_config_gaq
       SUPERSET__SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://superset:superset@127.0.0.1:15432/superset
@@ -538,6 +560,8 @@ jobs:
       # -------------------------------------------------------
       - name: Setup Python
         uses: $/.github/actions/setup-backend/
+        with:
+          develocity-access-key: ${{ env.DEVELOCITY_ENABLED == 'true' && secrets.DEVELOCITY_ACCESS_KEY || '' }}
       - name: Setup postgres
         # cached-dependencies is a submodule (not a plain directory), and
         # the $/ self-repository syntax resolves action files directly from
@@ -586,6 +610,14 @@ jobs:
           node-version-file: "./superset-frontend/.nvmrc"
           cache: "npm"
           cache-dependency-path: "superset-frontend/package-lock.json"
+      - name: Setup Develocity for npm
+        # check the event here too: code checked out on dispatch can
+        # rewrite DEVELOCITY_ENABLED through $GITHUB_ENV
+        if: github.event_name != 'workflow_dispatch' && env.DEVELOCITY_ENABLED == 'true'
+        continue-on-error: true
+        uses: $/.github/actions/setup-develocity-npm
+        with:
+          develocity-access-key: ${{ secrets.DEVELOCITY_ACCESS_KEY }}
       # The instrumented production assets, keyed on the frontend sources and
       # lockfile. `build-instrumented-assets` skips the webpack build when the
       # manifest is already there. (The cached-dependencies helpers that used

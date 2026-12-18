@@ -22,6 +22,16 @@ concurrency:
 
 env:
   TAG: apache/superset:GHA-${{ github.run_id }}
+  DEVELOCITY_PROJECT_ID: superset
+  DEVELOCITY_TAG_CI: "true"
+  DEVELOCITY_VALUE_CI_commit_sha: ${{ github.sha }}
+  DEVELOCITY_VALUE_CI_run: ${{ github.run_id }}
+  DEVELOCITY_DOCKER_ARGS: >-
+    -v /tmp/develocity-npm:/opt/develocity-npm:ro
+    -e NODE_PATH=/opt/develocity-npm -e NODE_OPTIONS=--require=@gradle-tech/develocity-agent/preload
+    -e DEVELOCITY_URL -e DEVELOCITY_ACCESS_KEY -e DEVELOCITY_VALUE_CIAutoInjection
+    -e DEVELOCITY_INTERNAL_ENABLE_JEST_REPORTER_INJECTION=true -e DEVELOCITY_PACKAGE_JSON_SEARCH_BOUNDARY=/app
+    -e DEVELOCITY_PROJECT_ID -e DEVELOCITY_TAG_CI -e DEVELOCITY_VALUE_CI_commit_sha -e DEVELOCITY_VALUE_CI_run
 
 permissions:
   contents: read
@@ -42,6 +52,8 @@ jobs:
       # Set once the image artifact is uploaded, so the jobs that load it can
       # still run when a later check in this job fails.
       image-uploaded: ${{ steps.uploaded.outputs.image }}
+    env:
+      DEVELOCITY_ENABLED: ${{ github.repository == 'apache/superset' && secrets.DEVELOCITY_ACCESS_KEY != '' }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,6 +70,13 @@ jobs:
           # Covers pushes whose queued runs were replaced (see concurrency).
           since-last-run: true
 
+      - name: Setup Develocity for Docker
+        if: steps.check.outputs.frontend && env.DEVELOCITY_ENABLED == 'true'
+        continue-on-error: true
+        uses: $/.github/actions/setup-develocity-docker
+        with:
+          develocity-access-key: ${{ secrets.DEVELOCITY_ACCESS_KEY }}
+
       - name: Build Docker Image
         if: steps.check.outputs.frontend
         shell: bash
@@ -70,6 +89,7 @@ jobs:
           git show -s --format=raw HEAD
           docker buildx build \
             -t "$TAG" \
+            --build-arg DEVELOCITY_VALUE_CI_commit_sha="$GITHUB_SHA" \
             --cache-from=type=registry,ref=apache/superset-cache:3.12-slim-trixie \
             --target superset-node-ci \
             .
@@ -90,6 +110,14 @@ jobs:
         id: uploaded
         if: steps.check.outputs.frontend
         run: echo "image=true" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Develocity for npm
+        id: develocity-npm
+        if: steps.uploaded.outputs.image == 'true' && env.DEVELOCITY_ENABLED == 'true'
+        continue-on-error: true
+        uses: $/.github/actions/setup-develocity-npm
+        with:
+          develocity-access-key: ${{ secrets.DEVELOCITY_ACCESS_KEY }}
 
       # These checks used to be a separate lint-frontend job, which spent a
       # runner slot and a queue wait to download and load the image this job
@@ -127,25 +155,33 @@ jobs:
 
       - name: Lint (whole tree)
         if: steps.lint-config.outputs.changed == 'true'
+        env:
+          DEVELOCITY_DOCKER_ENV: ${{ steps.develocity-npm.outputs.agent-installed == 'true' && env.DEVELOCITY_DOCKER_ARGS || '' }}
         run: |
-          docker run --rm "$TAG" bash -c "npm run lint"
+          docker run --rm $DEVELOCITY_DOCKER_ENV "$TAG" bash -c "npm run lint"
 
       - name: Validate dependency tree
         if: ${{ !cancelled() && steps.uploaded.outputs.image == 'true' }}
+        env:
+          DEVELOCITY_DOCKER_ENV: ${{ steps.develocity-npm.outputs.agent-installed == 'true' && env.DEVELOCITY_DOCKER_ARGS || '' }}
         run: |
-          docker run --rm "$TAG" bash -c \
+          docker run --rm $DEVELOCITY_DOCKER_ENV "$TAG" bash -c \
           "npm ls --all --package-lock-only --depth=0 --json > /dev/null"
 
       - name: Test custom lint rules
         if: ${{ !cancelled() && steps.uploaded.outputs.image == 'true' }}
+        env:
+          DEVELOCITY_DOCKER_ENV: ${{ steps.develocity-npm.outputs.agent-installed == 'true' && env.DEVELOCITY_DOCKER_ARGS || '' }}
         run: |
-          docker run --rm "$TAG" bash -c \
+          docker run --rm $DEVELOCITY_DOCKER_ENV "$TAG" bash -c \
           "node --import tsx --test custom-lint-rules/**/*.test.ts"
 
       - name: Build plugins and typecheck
         if: ${{ !cancelled() && steps.uploaded.outputs.image == 'true' }}
+        env:
+          DEVELOCITY_DOCKER_ENV: ${{ steps.develocity-npm.outputs.agent-installed == 'true' && env.DEVELOCITY_DOCKER_ARGS || '' }}
         run: |
-          docker run --rm "$TAG" bash -c \
+          docker run --rm $DEVELOCITY_DOCKER_ENV "$TAG" bash -c \
           "npm run plugins:build -- --skip-lib && npm run type"
 
   sharded-frontend-tests:
@@ -164,6 +200,8 @@ jobs:
       fail-fast: false
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    env:
+      DEVELOCITY_ENABLED: ${{ github.repository == 'apache/superset' && secrets.DEVELOCITY_ACCESS_KEY != '' }}
     steps:
       - name: Download Docker Image Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -174,10 +212,21 @@ jobs:
         run: |
           docker load --input docker-image.tar.zst
 
+      - name: Setup Develocity for npm
+        id: develocity-npm
+        if: env.DEVELOCITY_ENABLED == 'true'
+        continue-on-error: true
+        uses: $/.github/actions/setup-develocity-npm
+        with:
+          develocity-access-key: ${{ secrets.DEVELOCITY_ACCESS_KEY }}
+
       - name: npm run test with coverage
+        env:
+          DEVELOCITY_DOCKER_ENV: ${{ steps.develocity-npm.outputs.agent-installed == 'true' && env.DEVELOCITY_DOCKER_ARGS || '' }}
         run: |
           mkdir -p ${{ github.workspace }}/superset-frontend/coverage
           docker run \
+          $DEVELOCITY_DOCKER_ENV \
           -v ${{ github.workspace }}/superset-frontend/coverage:/app/superset-frontend/coverage \
           -e CI=true \
           --rm "$TAG" \
@@ -257,6 +306,8 @@ jobs:
     if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 25
+    env:
+      DEVELOCITY_ENABLED: ${{ github.repository == 'apache/superset' && secrets.DEVELOCITY_ACCESS_KEY != '' }}
     steps:
       - name: Download Docker Image Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -267,9 +318,19 @@ jobs:
         run: |
           docker load --input docker-image.tar.zst
 
+      - name: Setup Develocity for npm
+        id: develocity-npm
+        if: env.DEVELOCITY_ENABLED == 'true'
+        continue-on-error: true
+        uses: $/.github/actions/setup-develocity-npm
+        with:
+          develocity-access-key: ${{ secrets.DEVELOCITY_ACCESS_KEY }}
+
       - name: Build Storybook and Run Tests
+        env:
+          DEVELOCITY_DOCKER_ENV: ${{ steps.develocity-npm.outputs.agent-installed == 'true' && env.DEVELOCITY_DOCKER_ARGS || '' }}
         run: |
-          docker run --rm -e CI=true "$TAG" bash -c \
+          docker run --rm $DEVELOCITY_DOCKER_ENV -e CI=true "$TAG" bash -c \
           "npx playwright install --with-deps --only-shell chromium && npm run test-storybook"
 
   # Compares a PR's own bundle size against the last nightly-recorded
@@ -283,6 +344,8 @@ jobs:
     if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' && github.event_name == 'pull_request' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    env:
+      DEVELOCITY_ENABLED: ${{ github.repository == 'apache/superset' && secrets.DEVELOCITY_ACCESS_KEY != '' }}
     permissions:
       contents: read
       pull-requests: write
@@ -301,6 +364,14 @@ jobs:
       - name: Load Docker Image
         run: |
           docker load --input docker-image.tar.zst
+
+      - name: Setup Develocity for npm
+        id: develocity-npm
+        if: env.DEVELOCITY_ENABLED == 'true'
+        continue-on-error: true
+        uses: $/.github/actions/setup-develocity-npm
+        with:
+          develocity-access-key: ${{ secrets.DEVELOCITY_ACCESS_KEY }}
 
       # webpack's persistent filesystem cache (superset-frontend/webpack.config.js)
       # turns a warm production build into ~20s instead of several minutes,
@@ -336,10 +407,13 @@ jobs:
             bundle-size-history-
 
       - name: Build production bundle with stats
+        env:
+          DEVELOCITY_DOCKER_ENV: ${{ steps.develocity-npm.outputs.agent-installed == 'true' && env.DEVELOCITY_DOCKER_ARGS || '' }}
         run: |
           mkdir -p ${{ github.workspace }}/superset-frontend/bundle-stats
           mkdir -p ${{ github.workspace }}/superset-frontend/.temp_cache
           docker run \
+          $DEVELOCITY_DOCKER_ENV \
           -v ${{ github.workspace }}/superset-frontend/bundle-stats:/app/superset-frontend/bundle-stats \
           -v ${{ github.workspace }}/superset-frontend/.temp_cache:/app/superset-frontend/.temp_cache \
           --rm "$TAG" \
