@@ -167,4 +167,4 @@ github:
               - context: test-sqlite
               - context: unit-tests-required
               - context: frontend-tests-required
-              - context: asf-allowlist-check-required
+              - context: asf-allowlist-check
