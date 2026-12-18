@@ -1149,6 +1149,7 @@ APP_ROOT_CASES = [
     ("superset-frontend/playwright/tests/explore/chart.spec.ts", True),
     ("superset-frontend/src/explore/exploreUtils/index.ts", True),
     ("tests/integration_tests/superset_test_config.py", True),
+    ("superset-frontend/src/SqlLab/components/ResultSet/index.tsx", True),
     ("superset/tasks/async_queries.py", False),
     ("superset/extensions/metastore_cache.py", False),
     ("superset-frontend/src/dashboard/components/Header/index.tsx", False),

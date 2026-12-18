@@ -240,6 +240,7 @@ PATTERNS = {
         r"^superset-frontend/src/pages/Login/",
         r"^superset-frontend/src/utils/navigationUtils\.ts$",
         r"^superset-frontend/src/explore/exploreUtils/",
+        r"^superset-frontend/src/SqlLab/components/ResultSet/index\.tsx$",
         r"^superset-frontend/src/utils/(pathUtils|getBootstrapData)\.ts$",
         r"^superset-frontend/packages/superset-ui-core/src/connection/",
     ],
