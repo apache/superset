@@ -165,21 +165,37 @@ def process_html_links(html_content: str) -> str:
 # encoded TAB only disappears after the browser parses the URL.
 _URL_STRIPPED_CONTROL_CHARS = re.compile(r"[\t\n\r]|%09|%0[ADad]")
 
+# Leading/trailing C0 controls and space, which the WHATWG URL parser also
+# removes before parsing. ``str.strip()`` alone leaves most C0 controls in
+# place, so a href like ``\x01//host`` would not read as protocol-relative
+# here even though the recipient's browser navigates to ``//host``; and
+# urllib, which does skip leading C0 controls when reading the scheme,
+# would report ``https`` for ``\x01https://host`` while the string still
+# carries the control character.
+_URL_EDGE_CONTROL_CHARS = re.compile(r"^[\s\x00-\x1f]+|[\s\x00-\x1f]+$")
+
 
 def normalize_redirect_url(url: str) -> str:
     """
     Return *url* in the form a browser will parse it, so the safety check and
     the value that is ultimately emitted agree on a single string.
 
-    Browsers (per the WHATWG URL spec) drop the TAB/LF/CR characters that the
-    URL parser removes (plus their percent-encoded forms, which some browsers
-    also strip when following a ``Location`` header) and treat backslashes as
-    forward slashes in special schemes, while urllib does neither. Applying
-    both transformations up front means :func:`is_safe_redirect_url` inspects
-    the same string a caller should emit, rather than a stricter normalized
-    form diverging from a looser original.
+    Browsers (per the WHATWG URL spec) remove leading/trailing C0 controls
+    and space, drop the TAB/LF/CR characters that the URL parser removes
+    (plus their percent-encoded forms, which some browsers also strip when
+    following a ``Location`` header), and treat backslashes as forward
+    slashes in special schemes, while urllib does neither consistently.
+    Applying these transformations up front means
+    :func:`is_safe_redirect_url` inspects the same string a caller should
+    emit, rather than a stricter normalized form diverging from a looser
+    original.
     """
-    stripped = _URL_STRIPPED_CONTROL_CHARS.sub("", url.strip())
+    # Strip the edges again after removing TAB/LF/CR: deleting a
+    # percent-encoded TAB at the edge can expose a C0 control behind it
+    # (``%09\x01//host``), which the browser would then also remove.
+    stripped = _URL_EDGE_CONTROL_CHARS.sub("", url)
+    stripped = _URL_STRIPPED_CONTROL_CHARS.sub("", stripped)
+    stripped = _URL_EDGE_CONTROL_CHARS.sub("", stripped)
     return stripped.replace("\\", "/")
 
 

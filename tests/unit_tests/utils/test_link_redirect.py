@@ -135,6 +135,15 @@ def test_html_without_links(app: Flask) -> None:
         ("https:evil.example/page", "https://evil.example/page"),
         ("https:/evil.example/page", "https://evil.example/page"),
         ("https:\\\\evil.example/page", "https://evil.example/page"),
+        # Leading C0 controls: the WHATWG URL parser removes them (and any
+        # leading space) before parsing, so these navigate exactly like
+        # the spellings without them. Keeping the control character would
+        # either miss the protocol-relative form entirely or build a
+        # malformed ``https://://`` target from the absolute form.
+        ("\x01//evil.example/page", "https://evil.example/page"),
+        ("\x01https://evil.example/page", "https://evil.example/page"),
+        (" \x01\x02https://evil.example/page", "https://evil.example/page"),
+        ("&#x01;//evil.example/page", "https://evil.example/page"),
     ],
 )
 def test_external_link_spellings_are_rewritten(
@@ -154,6 +163,10 @@ def test_external_link_spellings_are_rewritten(
         "//superset.example.com/dashboard/1",
         "\\\\superset.example.com/dashboard/1",
         "https:superset.example.com/dashboard/1",
+        # Leading C0 controls do not make an internal link external.
+        "\x01https://superset.example.com/dashboard/1",
+        "\x01//superset.example.com/dashboard/1",
+        "\x01/dashboard/1",
         # Already pointing at this deployment's redirect page.
         "https://superset.example.com/redirect/?url=https%3A%2F%2Fevil.example",
         "/redirect/?url=https%3A%2F%2Fevil.example",
@@ -268,6 +281,28 @@ def test_normalize_rewrites_backslashes(app: Flask) -> None:
 
 def test_normalize_strips_control_chars(app: Flask) -> None:
     assert normalize_redirect_url("/a%09b\tc") == "/abc"
+
+
+def test_normalize_strips_leading_and_trailing_c0_controls(app: Flask) -> None:
+    """The WHATWG URL parser removes leading/trailing C0 controls and
+    space before parsing, so normalization must too; a C0 control inside
+    the URL is not removed and stays."""
+    assert normalize_redirect_url("\x01//evil.example/page") == "//evil.example/page"
+    assert (
+        normalize_redirect_url(" \x01\x1fhttps://evil.example/page\x02")
+        == "https://evil.example/page"
+    )
+    assert normalize_redirect_url("%09\x01//evil.example") == "//evil.example"
+    assert (
+        normalize_redirect_url("https://evil.example/pa\x01th")
+        == "https://evil.example/pa\x01th"
+    )
+
+
+def test_leading_c0_controls_do_not_change_safety(app: Flask) -> None:
+    assert not is_safe_redirect_url("\x01//evil.example/x")
+    assert not is_safe_redirect_url("\x01https://evil.example/x")
+    assert is_safe_redirect_url("\x01https://superset.example.com/dashboard/1")
 
 
 def test_validated_and_normalized_target_share_host(app: Flask) -> None:
