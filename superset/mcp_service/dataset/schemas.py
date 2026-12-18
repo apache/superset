@@ -346,12 +346,13 @@ class ListDatasetsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) datasets: 'only' returns just "
-                "trashed datasets, 'include' returns live and trashed datasets "
-                "together. Omit for live datasets only (default). Trashed rows "
-                "carry a non-null deleted_at and are limited to datasets the "
-                "caller owns (admins see all); requires the SOFT_DELETE "
-                "feature flag to have produced trashed rows."
+                "Find soft-deleted datasets in Recently archived (trash). "
+                "Use 'only' for archived datasets or 'include' for live and "
+                "archived datasets. Omit for live datasets only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "datasets the caller can edit (admins see all). Some restorable "
+                "datasets may be missing. Only datasets deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]

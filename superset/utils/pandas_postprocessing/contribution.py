@@ -74,12 +74,17 @@ def _coerce_object_columns_numeric(df: DataFrame) -> DataFrame:
     lets through to a numeric dtype.
 
     They don't get silently upcast to one by ``fillna()`` the way pandas <3
-    used to; left as object, a 0/0 cell divides as plain Python ints and
-    raises ``ZeroDivisionError`` instead of producing float ``nan``.
+    used to; left as object, a 0/0 cell divides as plain Python ints (or
+    ``Decimal`` values) and raises ``ZeroDivisionError`` or
+    ``decimal.InvalidOperation`` instead of producing float ``nan``.
     """
     object_cols = df.select_dtypes(include="object").columns
     if len(object_cols):
-        df[object_cols] = df[object_cols].astype(float)
+        # Replace pd.NA/None with NaN before casting because ROW mode does not
+        # fillna(0) and astype(float) raises TypeError on pandas.NA.
+        df[object_cols] = (
+            df[object_cols].where(df[object_cols].notna(), float("nan")).astype(float)
+        )
     return df
 
 
@@ -179,11 +184,11 @@ def contribution(
             )
         )
     contribution_df = df.copy()
-    # Filled out of place: the selection is a slice of `contribution_df`, and
-    # an in-place fill on a slice warns under pandas 2 and is dropped outright
-    # under copy-on-write.
+    # Coerce object columns on a copy before COLUMN fills NaNs with 0, so ROW
+    # reuses the same coerced numeric frame while keeping NaN cells (and
+    # modifying the selection does not warn under pandas 2 or copy-on-write).
     numeric_df = _coerce_object_columns_numeric(
-        _select_arithmetic_columns(contribution_df).fillna(0)
+        _select_arithmetic_columns(contribution_df).copy()
     )
     # verify column selections
     if columns:
@@ -201,6 +206,8 @@ def contribution(
     numeric_df_view = numeric_df[actual_columns]
 
     if orientation == PostProcessingContributionOrientation.COLUMN:
+        # Filled out of place: `numeric_df_view` is a slice of `numeric_df`.
+        numeric_df_view = numeric_df_view.fillna(0)
         if contribution_totals:
             for i, col in enumerate(numeric_df_view.columns):
                 total = contribution_totals.get(col)
@@ -220,10 +227,18 @@ def contribution(
 
     result = get_column_groups(numeric_df_view, time_shifts, rename_columns)
     calculate_row_contribution(
-        contribution_df, result["non_time_shift"][0], result["non_time_shift"][1]
+        contribution_df,
+        result["non_time_shift"][0],
+        result["non_time_shift"][1],
+        values_df=numeric_df_view,
     )
     for time_shift in result["time_shifts"].items():
-        calculate_row_contribution(contribution_df, time_shift[1][0], time_shift[1][1])
+        calculate_row_contribution(
+            contribution_df,
+            time_shift[1][0],
+            time_shift[1][1],
+            values_df=numeric_df_view,
+        )
     return contribution_df
 
 
@@ -265,7 +280,10 @@ def get_column_groups(
 
 
 def calculate_row_contribution(
-    df: DataFrame, columns: list[str], rename_columns: list[str]
+    df: DataFrame,
+    columns: list[str],
+    rename_columns: list[str],
+    values_df: DataFrame | None = None,
 ) -> None:
     """
     Calculate the contribution of each column to the row total and update the DataFrame.
@@ -276,9 +294,16 @@ def calculate_row_contribution(
     :param df: The DataFrame to calculate contributions for.
     :param columns: A list of column names to calculate contributions for.
     :param rename_columns: A list of new column names for the contribution columns.
+    :param values_df: Optional coerced DataFrame used to read values without mutating ``df``.
     """  # noqa: E501
+    source = (
+        values_df.loc[:, columns]
+        if values_df is not None
+        else _coerce_object_columns_numeric(df.loc[:, columns].copy())
+    )
+
     # calculate the row sum considering only the selected columns
-    row_sum_except_selected = df.loc[:, columns].sum(axis=1)
+    row_sum_except_selected = source.sum(axis=1)
 
     # update the dataframe cells with the row contribution percentage
-    df[rename_columns] = df.loc[:, columns].div(row_sum_except_selected, axis=0)
+    df[rename_columns] = source.div(row_sum_except_selected, axis=0)
