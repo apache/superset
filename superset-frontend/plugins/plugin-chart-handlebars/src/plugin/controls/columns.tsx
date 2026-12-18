@@ -44,6 +44,7 @@ const dndAllColumns: typeof sharedControls.groupby = {
   },
   visibility: isRawMode,
   resetOnHide: false,
+  rerender: ['order_by_cols'],
 };
 
 export const allColumnsControlSetItem: ControlSetItem = {

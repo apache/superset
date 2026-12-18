@@ -1301,6 +1301,10 @@ DEFINITION_CHANGING_TOOLS = (
     "update_dataset_metric",
     "restore_chart",
     "restore_dataset",
+    # Restoring a version can re-point a chart at another dataset or query,
+    # or change which charts sit on a dashboard.
+    "restore_chart_version",
+    "restore_dashboard_version",
 )
 
 
@@ -1359,6 +1363,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "generate_explore_link",
         "get_annotation_layer_info",
         "get_catalog",
+        "get_chart_performance",
         "get_chart_type_schema",
         "get_compatible_dimensions",
         "get_compatible_metrics",
@@ -1382,7 +1387,9 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "get_widget_info",
         "health_check",
         "list_annotation_layers",
+        "list_chart_versions",
         "list_charts",
+        "list_dashboard_versions",
         "list_dashboards",
         "list_databases",
         "list_datasets",
@@ -1401,6 +1408,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "list_widgets",
         "manage_dashboard_certification",
         "manage_dashboard_markdown",
+        "move_dashboard_component",
         "manage_dashboard_owners",
         "manage_dashboard_roles",
         "manage_native_filters",
