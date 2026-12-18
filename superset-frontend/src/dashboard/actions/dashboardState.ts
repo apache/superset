@@ -816,6 +816,7 @@ export function saveDashboardRequest(
             cleanedData.metadata as JsonObject,
             baseline,
             shouldPersistRefreshFrequency,
+            policyGuard ? selectAdminRefreshLimit(getState()) : undefined,
           )
         : (cleanedData.metadata as JsonObject);
       const updatedDashboard: JsonObject =

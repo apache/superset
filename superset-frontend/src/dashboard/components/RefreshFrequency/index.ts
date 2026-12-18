@@ -40,6 +40,7 @@ export {
   mergeStoredPolicy,
   formatBound,
   getStandardSeconds,
+  getInheritedLowIntervals,
   getRefreshPolicyErrors,
   getRefreshSettingsBaseline,
   omitUnchangedRefreshSettings,

@@ -27,6 +27,8 @@ import {
   ALLOWED_KEY,
   formatBound,
   getRefreshFrequencyOptions,
+  getInheritedLowIntervals,
+  normalizeRefreshLimitSeconds,
   getRefreshPolicyErrors,
   isPlainObject,
   MAXIMUM_KEY,
@@ -319,8 +321,9 @@ export function useRefreshPolicy({
     ).forEach(([field, { code, message }]) => {
       const belowAdminMinimum =
         code === 'below_minimum' &&
-        isEqual(policy, readPolicy) &&
-        refreshFrequency === readFrequency;
+        typeof refreshFrequency === 'number' &&
+        refreshFrequency < (normalizeRefreshLimitSeconds(refreshLimit) ?? 0) &&
+        refreshFrequency > 0;
       result[field] =
         (field === FREQUENCY_FIELD &&
           typeof refreshFrequency === 'number' &&
@@ -341,31 +344,56 @@ export function useRefreshPolicy({
   ]);
 
   const warnings = useMemo(() => {
-    if (
-      !enabled ||
-      !isEqual(policy, readPolicy) ||
-      refreshFrequency !== readFrequency
-    ) {
-      return {};
-    }
-    return Object.fromEntries(
+    if (!enabled) return {};
+    const minimum = normalizeRefreshLimitSeconds(refreshLimit);
+    const result: Record<string, string> = {};
+    if (minimum) {
       Object.entries(
-        getRefreshPolicyErrors(
-          { [FREQUENCY_FIELD]: refreshFrequency, [POLICY_KEY]: policy },
+        getInheritedLowIntervals(
+          policy,
+          refreshFrequency,
           readPolicy,
-          adminList,
+          readFrequency,
+          refreshLimit,
         ),
-      )
-        .filter(([, { code }]) => code !== 'auto_refresh_prohibited')
-        .map(([field, { code, message }]) => [
-          field,
+      ).forEach(([field, value]) => {
+        result[field] = t(
+          "The saved interval (%(value)s) is below the administrator's minimum of %(minimum)s. You can still save other changes.",
+          {
+            value: formatBound(value),
+            minimum: formatBound(Math.ceil(minimum)),
+          },
+        );
+      });
+    }
+    if (!isEqual(policy, readPolicy) || refreshFrequency !== readFrequency) {
+      return result;
+    }
+    Object.entries(
+      getRefreshPolicyErrors(
+        { [FREQUENCY_FIELD]: refreshFrequency, [POLICY_KEY]: policy },
+        readPolicy,
+        adminList,
+      ),
+    ).forEach(([field, { code, message }]) => {
+      if (code !== 'auto_refresh_prohibited' && !result[field]) {
+        result[field] =
           (field === FREQUENCY_FIELD &&
             typeof refreshFrequency === 'number' &&
             getDefaultFrequencyMessage(code, refreshFrequency, adminList)) ||
-            message,
-        ]),
-    );
-  }, [enabled, policy, readPolicy, refreshFrequency, readFrequency, adminList]);
+          message;
+      }
+    });
+    return result;
+  }, [
+    enabled,
+    policy,
+    readPolicy,
+    refreshFrequency,
+    readFrequency,
+    adminList,
+    refreshLimit,
+  ]);
 
   const sectionFields = useMemo(
     () => getRefreshSectionFields(policy),

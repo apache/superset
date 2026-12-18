@@ -960,18 +960,17 @@ Operators can enable `AUTO_REFRESH_POLICY` in `FEATURE_FLAGS`; it defaults to
 `False`. With the flag enabled, dashboard editors can use **Dashboard properties
 → Refresh settings → Use a refresh policy** to allow or prohibit auto-refresh and
 select optional shortest and longest intervals from `DASHBOARD_AUTO_REFRESH_INTERVALS`.
-When `SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` is positive, both bounds
-must meet that minimum while the policy allows auto-refresh. The
-default refresh frequency must also meet it when you change the policy or the
-default, even when both bounds are “No limit”. A saved positive default below the
-minimum, for example from before the administrator raised it, blocks every save
-until the default is “Don't refresh” or at least the minimum, and viewers never
-run it: under a policy, intervals below the minimum aren't offered and such a
-default doesn't run, in embedded dashboards too. Likewise, a saved shortest or
-longest interval below the minimum is marked in Dashboard properties and blocks
-every save until it is at least the minimum or “No limit”, or auto-refresh is
-turned off. The saved values themselves are not
-changed. Dashboards without a policy keep the existing behavior.
+When auto-refresh is allowed, new positive defaults and bounds must meet
+`SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT`. If an administrator raises the
+minimum, **Refresh settings** shows a warning mark and identifies each saved
+value below the minimum, even when both bounds are low and the default is zero.
+You can still rename the dashboard, change access or edit the layout and filters.
+Those edits keep the saved values. Viewers cannot select or run an interval below
+the minimum, including on embedded dashboards. A low default starts no timer.
+To resolve a warning, choose a standard interval at or above the minimum,
+select “Don't refresh” for the default or clear a bound with “No limit”.
+Turning **Allow auto-refresh** back on checks both bounds again.
+Dashboards without a policy keep the existing behavior.
 The limit is read in seconds, with values of at least 1000 that are divisible
 by 1000 interpreted as milliseconds.
 The shortest interval must not exceed the longest. “Don't refresh” remains
@@ -1034,21 +1033,20 @@ only `"refresh_frequency": 0`.
 
 Dashboard creates, updates, copies, imports and MCP writes validate the
 resulting settings before saving. Version restore checks the snapshot, including
-any empty range it contains. The following limits apply even to unrelated edits.
-Every save, including native filter, chart
-customization and color saves and the MCP layout, owner, role and certification
-tools, is rejected with `auto_refresh_prohibited` while the resulting policy
-prohibits auto-refresh or is malformed and the default refresh frequency is anything
-but 0, until the default is set to “Don't refresh”. Likewise, while the policy
-allows auto-refresh and the default is positive but below
-`SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT`, every save is rejected with
-`below_minimum` (“The interval must be at least the administrator's minimum of
-…”) until the default is “Don't refresh” or at least the minimum. The same
-applies to a shortest or longest interval below the minimum, rejected with
-`invalid_boundary` and the same message on that interval, until it is at least the
-minimum or “No limit”, even when the default is zero. Dashboard properties marks each of these values with the same
-message and keeps it until it is fixed; the stored value is not reset. Other
-unchanged invalid settings appear as
+any empty range it contains. One rule applies even to unrelated edits.
+Every save, including native filter, chart customization and color saves and
+the MCP layout, owner, role and certification tools, is rejected with
+`auto_refresh_prohibited` if the resulting policy prohibits auto-refresh or
+is malformed and the default is anything but numeric zero. Set the default
+to “Don't refresh”.
+
+For an allowed policy, omit each saved value below the administrator's minimum
+on updates. You can change one bound and omit the other. The resulting range
+and default must still satisfy the dashboard's own rules when you change
+refresh settings. Explicitly submitting a low value, even an exact copy of
+the saved value, returns HTTP 422 with `below_minimum` for a positive default
+or `invalid_boundary` for each low bound. A version restore submits the values
+in the snapshot. Other unchanged invalid settings appear as
 warnings in Properties and do not block unrelated saves. For example, a rename can
 preserve an old text or fractional default. A new default must be zero or a
 positive whole number of seconds from the allowed list. If another owner
@@ -1117,9 +1115,6 @@ in browser clients. Review stored policies before enabling the flag again.
 Turning the flag back on reapplies the stored policy and validates it on the next
 save that changes the refresh settings, or on a copy. With the flag back on, a dashboard whose stored policy
 prohibits auto-refresh or is malformed while its default refresh frequency isn't 0
-can't be saved at all until the default is set to “Don't refresh”, and one whose
-policy allows auto-refresh with a positive default below
-`SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` can't be saved until the default is
-“Don't refresh” or at least the minimum, or with a shortest or longest interval
-below that limit until the interval is at least the minimum or “No limit”. No
+requires “Don't refresh” before any save. Saved intervals below the
+administrator's minimum show warnings again. No
 database migration is required.

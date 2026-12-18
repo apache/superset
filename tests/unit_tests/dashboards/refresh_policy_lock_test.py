@@ -210,3 +210,74 @@ def test_metadata_locks_on_save(
         _apply_field_updates(dashboard, request)
         session_with_data.commit()
         assert lock.call_count == int(with_metadata) + int(enabled and with_metadata)
+
+
+def test_mcp_repairs_one_bound_on_locked_row(session_with_data: Session) -> None:
+    """The submitted bound is checked separately from concurrent low values."""
+    from flask import current_app
+
+    from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
+    from superset.mcp_service.dashboard.tool.update_dashboard import (
+        _apply_field_updates,
+        _validate_update_request_on_locked_row,
+    )
+
+    stale = _stale_dashboard(session_with_data, ALLOWED)
+    bounds = {"minimum_refresh_interval": 10, "maximum_refresh_interval": 30}
+    concurrent = {"auto_refresh_policy": bounds, "refresh_frequency": 30}
+    _commit_concurrently(session_with_data, concurrent)
+    with patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 60}
+    ):
+        request = UpdateDashboardRequest(
+            identifier=100,
+            json_metadata_overrides={
+                "auto_refresh_policy": {"maximum_refresh_interval": 300}
+            },
+        )
+        assert _validate_update_request_on_locked_row(stale, request) is None
+        _apply_field_updates(stale, request)
+        session_with_data.commit()
+        assert _stored(session_with_data) == {
+            **concurrent,
+            "auto_refresh_policy": {**bounds, "maximum_refresh_interval": 300},
+        }
+        echo = UpdateDashboardRequest(
+            identifier=100,
+            refresh_frequency=30,
+            json_metadata_overrides={
+                "auto_refresh_policy": {"minimum_refresh_interval": 10}
+            },
+        )
+        error = _validate_update_request_on_locked_row(stale, echo)
+        assert error is not None
+        assert "minimum_refresh_interval" in error.error
+        assert "refresh_frequency" in error.error
+
+
+def test_put_preserves_low_bound_from_locked_row(session_with_data: Session) -> None:
+    """A missing bound comes from the lock, not the initial dashboard read."""
+    from flask import current_app
+
+    from superset.commands.dashboard.update import UpdateDashboardCommand
+    from superset.daos.dashboard import DashboardDAO
+
+    stale = _stale_dashboard(session_with_data, ALLOWED)
+    bounds = {"minimum_refresh_interval": 30}
+    _commit_concurrently(
+        session_with_data, {"auto_refresh_policy": bounds, "refresh_frequency": 0}
+    )
+    metadata = {"auto_refresh_policy": {"maximum_refresh_interval": 300}}
+    with (
+        patch.dict(
+            current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 60}
+        ),
+        patch("superset.commands.dashboard.update.security_manager"),
+        patch("superset.commands.dashboard.update.compute_subjects"),
+        patch.object(DashboardDAO, "find_by_id", return_value=stale),
+    ):
+        UpdateDashboardCommand(100, {"json_metadata": json.dumps(metadata)}).run()
+    assert _stored(session_with_data)["auto_refresh_policy"] == {
+        **bounds,
+        "maximum_refresh_interval": 300,
+    }

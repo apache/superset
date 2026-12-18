@@ -254,7 +254,7 @@ ADMIN_MINIMUM_ERROR = {
     ],
 )
 @pytest.mark.parametrize("method", ["put", "copy"])
-def test_api_refuses_a_stored_default_below_administrator_minimum(
+def test_api_preserves_only_omitted_default_below_administrator_minimum(
     make_dashboard: Callable[..., Any],
     client: Any,
     full_api_access: None,
@@ -262,9 +262,7 @@ def test_api_refuses_a_stored_default_below_administrator_minimum(
     method: str,
     saved: dict[str, Any],
 ) -> None:
-    """Under a policy, a stored default below the administrator's minimum fails
-    every save until it is "Don't refresh" or at least the minimum; a copy is
-    a new dashboard and is refused with the default it could use instead."""
+    """A low default survives omission, but a copy or echo must meet the limit."""
     from superset.extensions import feature_flag_manager
 
     saved = {**saved, "refresh_frequency": 60}
@@ -290,17 +288,19 @@ def test_api_refuses_a_stored_default_below_administrator_minimum(
     response = client.put(
         f"/api/v1/dashboard/{dashboard.id}", json={"dashboard_title": "renamed"}
     )
+    assert response.status_code == 200
+    assert dashboard.dashboard_title == "renamed"
+    assert {key: stored(dashboard)[key] for key in saved} == saved
+    response = put(client, dashboard, {"refresh_frequency": 60})
     assert response.status_code == 422
     assert response.json["errors"] == [ADMIN_MINIMUM_ERROR]
-    assert dashboard.dashboard_title == "my dashboard"
     response = put(
         client,
         dashboard,
         {"auto_refresh_policy": {"maximum_refresh_interval": 3600}},
     )
-    assert response.status_code == 422
-    assert error_codes(response) == [(FREQ, "below_minimum")]
-    assert {key: stored(dashboard)[key] for key in saved} == saved
+    assert response.status_code == 200
+    assert stored(dashboard)["refresh_frequency"] == 60
 
 
 @pytest.mark.parametrize("frequency", [0, 300])
@@ -388,7 +388,7 @@ BOUND_MINIMUM_MESSAGE = (
     ],
 )
 @pytest.mark.parametrize("frequency", [0, 300])
-def test_api_refuses_stored_bounds_below_administrator_minimum(
+def test_api_preserves_only_omitted_bounds_below_administrator_minimum(
     make_dashboard: Callable[..., Any],
     client: Any,
     full_api_access: None,
@@ -396,9 +396,7 @@ def test_api_refuses_stored_bounds_below_administrator_minimum(
     bounds: dict[str, int],
     frequency: int,
 ) -> None:
-    """Under a policy that allows auto-refresh, a stored bound below the
-    administrator's minimum fails every save, "Don't refresh" included, until
-    it is at least the minimum or has no limit; the stored value is kept."""
+    """Omitted low bounds still constrain a new default, even at zero."""
     from superset.extensions import feature_flag_manager
 
     fields = [f"json_metadata.auto_refresh_policy.{key}" for key in bounds]
@@ -421,16 +419,71 @@ def test_api_refuses_stored_bounds_below_administrator_minimum(
     response = client.put(
         f"/api/v1/dashboard/{dashboard.id}", json={"dashboard_title": "renamed"}
     )
-    assert response.status_code == 422
-    assert response.json["errors"] == expected
+    assert response.status_code == 200
+    assert dashboard.dashboard_title == "renamed"
+    assert stored(dashboard) == saved
     response = put(client, dashboard, saved)
     assert response.status_code == 422
     assert response.json["errors"] == expected
+    for key, error in zip(bounds, expected, strict=True):
+        response = put(
+            client,
+            dashboard,
+            {"auto_refresh_policy": {"auto_refresh_allowed": True, key: 30}},
+        )
+        assert response.status_code == 422
+        assert response.json["errors"] == [error]
     response = put(client, dashboard, {"refresh_frequency": 0 if frequency else 300})
+    if not frequency and "maximum_refresh_interval" in bounds:
+        assert response.status_code == 422
+        assert error_codes(response) == [(FREQ, "above_maximum")]
+    else:
+        assert response.status_code == 200
+        assert stored(dashboard)["refresh_frequency"] == (0 if frequency else 300)
+    assert stored(dashboard)["auto_refresh_policy"] == saved["auto_refresh_policy"]
+
+
+def test_api_repairs_individual_low_settings(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A partial repair inherits low active values, but reactivation checks both."""
+    from superset.extensions import feature_flag_manager
+
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 60}
+    )
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": True}
+    )
+    bounds = {"minimum_refresh_interval": 10, "maximum_refresh_interval": 30}
+    dashboard = make_dashboard({"auto_refresh_policy": bounds, "refresh_frequency": 30})
+    response = put(
+        client, dashboard, {"auto_refresh_policy": {"maximum_refresh_interval": 300}}
+    )
+    assert response.status_code == 200
+    assert stored(dashboard)["auto_refresh_policy"] == {
+        **bounds,
+        "maximum_refresh_interval": 300,
+    }
+    assert stored(dashboard)["refresh_frequency"] == 30
+    response = put(client, dashboard, {"refresh_frequency": 60})
+    assert response.status_code == 200
+    assert stored(dashboard)["auto_refresh_policy"]["minimum_refresh_interval"] == 10
+    response = put(
+        client,
+        dashboard,
+        {
+            "auto_refresh_policy": {"auto_refresh_allowed": False},
+            "refresh_frequency": 0,
+        },
+    )
+    assert response.status_code == 200
+    response = put(client, dashboard, {"auto_refresh_policy": {}})
     assert response.status_code == 422
-    assert response.json["errors"] == expected
-    assert dashboard.dashboard_title == "my dashboard"
-    assert stored(dashboard) == saved
+    assert error_codes(response) == [(MIN, "invalid_boundary")]
 
 
 @pytest.mark.parametrize("fixed", [None, 60])
@@ -1107,6 +1160,36 @@ LAYOUT_POSITIONS = {
         "parents": ["ROOT_ID"],
     },
 }
+
+
+def test_layout_and_filter_saves_keep_low_refresh_settings(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Changing the layout or filters keeps all omitted refresh fields."""
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 60}
+    )
+    saved = {
+        "auto_refresh_policy": {
+            "minimum_refresh_interval": 10,
+            "maximum_refresh_interval": 30,
+        },
+        "refresh_frequency": 30,
+    }
+    dashboard = make_dashboard(saved)
+    response = put(client, dashboard, {"positions": LAYOUT_POSITIONS})
+    assert response.status_code == 200
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard.id}/filters",
+        json={"modified": [], "deleted": [], "reordered": []},
+    )
+    assert response.status_code == 200
+    metadata = stored(dashboard)
+    assert {key: metadata[key] for key in saved} == saved
+    assert history() == []
 
 
 def test_layout_save_without_refresh_keys_keeps_a_co_owner_prohibit(

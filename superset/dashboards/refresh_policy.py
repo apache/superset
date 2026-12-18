@@ -290,30 +290,20 @@ def _admin_minimum() -> tuple[float, str]:
     )
 
 
-def _bounds_below_admin_minimum(policy: Any) -> list[RefreshPolicyError]:
-    """
-    One error per bound of a well-formed policy that allows auto-refresh and
-    keeps a bound under the administrator's minimum, with the feature flag on.
-    """
-    if (
-        not is_feature_enabled("AUTO_REFRESH_POLICY")
-        or not isinstance(policy, dict)
-        or is_malformed_policy(policy)
-        or policy.get("auto_refresh_allowed") is False
-    ):
-        return []
-    refresh_limit, limit_message = _admin_minimum()
-    return [
-        RefreshPolicyError(f"{POLICY_KEY}.{key}", "invalid_boundary", limit_message)
-        for key in BOUND_KEYS
-        if (seconds := _bound_seconds(policy.get(key))) is not None
-        and seconds < refresh_limit
-    ]
+def _submitted_refresh_fields(submitted: dict[str, Any]) -> set[str]:
+    """Return the default and individual bounds present before merging."""
+    policy = submitted.get(POLICY_KEY)
+    fields = set(policy) if isinstance(policy, dict) else set()
+    if "refresh_frequency" in submitted:
+        fields.add("refresh_frequency")
+    return fields
 
 
 def check_refresh_policy(  # noqa: C901
     metadata: dict[str, Any],
     stored_policy: Any = None,
+    *,
+    submitted_fields: set[str] | None = None,
 ) -> list[RefreshPolicyError]:
     """
     Check the final dashboard metadata against its ``auto_refresh_policy``.
@@ -321,7 +311,8 @@ def check_refresh_policy(  # noqa: C901
     Returns one error per field (the first failing rule wins); an empty list
     means valid. Skip all checks without a policy or when the flag is off.
     An unchanged bound may have left the standard list, but still limits
-    the default frequency.
+    the default frequency. Only updates to an already active policy may
+    restrict the administrator minimum check to submitted fields.
     """
     if not is_feature_enabled("AUTO_REFRESH_POLICY"):
         return []
@@ -372,7 +363,11 @@ def check_refresh_policy(  # noqa: C901
                 "invalid_boundary",
                 __("Use a whole number of seconds."),
             )
-        elif allowed and seconds < refresh_limit:
+        elif (
+            allowed
+            and seconds < refresh_limit
+            and (submitted_fields is None or key in submitted_fields)
+        ):
             add(field, "invalid_boundary", limit_message)
         elif check_list and seconds not in standard:
             add(
@@ -443,7 +438,9 @@ def check_refresh_policy(  # noqa: C901
                 "custom_not_allowed",
                 __("Refresh frequency must be one of the standard intervals."),
             )
-        elif frequency < refresh_limit:
+        elif frequency < refresh_limit and (
+            submitted_fields is None or field in submitted_fields
+        ):
             add(field, "below_minimum", limit_message)
         elif minimum is not None and frequency < minimum:
             add(
@@ -472,8 +469,8 @@ def check_refresh_policy_on_save(
     """Validate the effective pair, distinguishing submitted keys from inherited ones.
 
     An unrelated update may keep stale settings except for a prohibited or
-    malformed policy with a nonzero default, or an active administrator minimum
-    violation. Explicitly sending an empty range is invalid even on an echo.
+    malformed policy with a nonzero default. Explicitly sending a low active
+    value or an empty range is invalid even on an echo.
     """
     policy = metadata.get(POLICY_KEY)
     if not is_feature_enabled("AUTO_REFRESH_POLICY") or policy is None:
@@ -481,28 +478,42 @@ def check_refresh_policy_on_save(
     frequency = metadata.get("refresh_frequency", 0)
     no_refresh = _is_number(frequency) and frequency == 0
     stored_policy = stored.get(POLICY_KEY)
+    fields = _submitted_refresh_fields(submitted)
     if not (
         no_refresh and same_json_type_and_value(policy, stored_policy)
     ) and refresh_settings_changed(metadata, stored):
-        return check_refresh_policy(metadata, stored_policy)
+        was_active = (
+            isinstance(stored_policy, dict)
+            and not is_malformed_policy(stored_policy)
+            and stored_policy.get("auto_refresh_allowed") is not False
+        )
+        return check_refresh_policy(
+            metadata, stored_policy, submitted_fields=fields if was_active else None
+        )
     if is_malformed_policy(policy) or policy.get("auto_refresh_allowed") is False:
         return [] if no_refresh else [_prohibited_error()]
 
-    errors = _bounds_below_admin_minimum(policy)
     refresh_limit, limit_message = _admin_minimum()
-    if _is_number(frequency) and 0 < frequency < refresh_limit:
+    errors = [
+        RefreshPolicyError(f"{POLICY_KEY}.{key}", "invalid_boundary", limit_message)
+        for key in BOUND_KEYS
+        if key in fields
+        and (seconds := _bound_seconds(policy.get(key))) is not None
+        and seconds < refresh_limit
+    ]
+    positive_default = (
+        "refresh_frequency" in fields and _is_number(frequency) and frequency > 0
+    )
+    if positive_default and frequency < refresh_limit:
         errors.append(
             RefreshPolicyError("refresh_frequency", "below_minimum", limit_message)
         )
-    if not errors and (
-        POLICY_KEY in submitted
-        or (
-            "refresh_frequency" in submitted and _is_number(frequency) and frequency > 0
-        )
-    ):
+    if not errors and (POLICY_KEY in submitted or positive_default):
         errors.extend(
             error
-            for error in check_refresh_policy(metadata, stored_policy)
+            for error in check_refresh_policy(
+                metadata, stored_policy, submitted_fields=fields
+            )
             if error.code == "no_standard_interval"
         )
     return errors

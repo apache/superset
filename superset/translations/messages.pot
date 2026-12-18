@@ -16672,6 +16672,10 @@ msgid "The saved default (%s) isn't one of the standard intervals. Pick another.
 msgstr ""
 
 #, python-format
+msgid "The saved interval (%(value)s) is below the administrator's minimum of %(minimum)s. You can still save other changes."
+msgstr ""
+
+#, python-format
 msgid "The schema \"%(schema)s\" does not exist. A valid schema must be used to run this query."
 msgstr ""
 

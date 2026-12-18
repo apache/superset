@@ -1331,7 +1331,9 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
             "cross_filters_enabled). "
             "With AUTO_REFRESH_POLICY on, use whole positive seconds for "
             "minimum_refresh_interval and maximum_refresh_interval. Omitted "
-            "bounds persist. Null clears a bound. With it off, a supplied "
+            "bounds persist. Null clears a bound. For an allowed policy, omit "
+            "each bound or positive default below the administrator's minimum. "
+            "Resubmitting it fails. With the flag off, a supplied "
             "auto_refresh_policy replaces the stored value."
         ),
     )

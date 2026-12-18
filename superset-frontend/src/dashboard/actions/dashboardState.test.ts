@@ -2530,6 +2530,35 @@ test('an overwrite sends a policy changed in this session', async () => {
   }
 });
 
+test('an overwrite omits a low sibling and default when repairing the longest interval', async () => {
+  enableRefreshPolicy();
+  try {
+    const baseline = {
+      minimum_refresh_interval: 10,
+      maximum_refresh_interval: 30,
+    };
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: { ...baseline, maximum_refresh_interval: 300 },
+      frequency: 30,
+      baselinePolicy: baseline,
+      baselineFrequency: 30,
+      storedPolicy: baseline,
+    });
+    getState().dashboardInfo.common = {
+      conf: { SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT: 60 },
+    };
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().auto_refresh_policy).toEqual({
+      maximum_refresh_interval: 300,
+    });
+    expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+    expect(policyPrecheckCalls()).toHaveLength(1);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
 test('an overwrite sends a frequency changed in this session', async () => {
   enableRefreshPolicy();
   try {

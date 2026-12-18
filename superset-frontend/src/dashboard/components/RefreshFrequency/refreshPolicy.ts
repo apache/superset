@@ -103,40 +103,42 @@ const getAdminMinimumMessage = (refreshLimit: number): string =>
     { interval: formatBound(Math.ceil(refreshLimit)) },
   );
 
-/** Refuse a default under the administrator's minimum, as the server does. */
-const getAdminMinimumError = (refreshLimit: number): RefreshPolicyError => ({
-  code: 'below_minimum',
-  message: getAdminMinimumMessage(refreshLimit),
-});
-
-/**
- * Refuse each bound of an allowing policy under the administrator's minimum,
- * changed or not, as the server does.
- */
-const getBoundsBelowAdminMinimum = (
+/** Only unchanged values of an already active policy can be omitted. */
+export const getInheritedLowIntervals = (
   policy: unknown,
-  adminMinimum?: number,
-): Record<string, RefreshPolicyError> => {
+  frequency: unknown,
+  readPolicy: unknown,
+  readFrequency: unknown,
+  refreshLimit?: number,
+): Record<string, number> => {
+  const minimum = normalizeRefreshLimitSeconds(refreshLimit);
   if (
-    adminMinimum === undefined ||
+    !minimum ||
+    !isPlainObject(readPolicy) ||
+    isMalformedRefreshPolicy(readPolicy) ||
+    readPolicy[ALLOWED_KEY] === false ||
     !isPlainObject(policy) ||
     isMalformedRefreshPolicy(policy) ||
     policy[ALLOWED_KEY] === false
   ) {
     return {};
   }
-  return Object.fromEntries(
-    BOUND_KEYS.filter(key => {
-      const seconds = getBoundSeconds(policy[key]);
-      return seconds !== null && seconds < adminMinimum;
-    }).map(key => [
-      `${POLICY_KEY}.${key}`,
-      {
-        code: 'invalid_boundary',
-        message: getAdminMinimumMessage(adminMinimum),
-      },
-    ]),
-  );
+  const inherited: Record<string, number> = {};
+  BOUND_KEYS.forEach(key => {
+    const seconds = getBoundSeconds(policy[key]);
+    if (seconds !== null && seconds < minimum && seconds === readPolicy[key]) {
+      inherited[`${POLICY_KEY}.${key}`] = seconds;
+    }
+  });
+  if (
+    typeof frequency === 'number' &&
+    frequency > 0 &&
+    frequency < minimum &&
+    frequency === readFrequency
+  ) {
+    inherited.refresh_frequency = frequency;
+  }
+  return inherited;
 };
 
 /** Validate policy fields and their effective default frequency. */
@@ -152,34 +154,14 @@ export const getRefreshPolicyErrors = (
   const frequency = Object.hasOwn(metadata, 'refresh_frequency')
     ? metadata.refresh_frequency
     : 0;
-  if (
-    readFrequency !== undefined &&
-    isEqual(policy, readPolicy) &&
-    frequency === 0
-  ) {
-    return getBoundsBelowAdminMinimum(policy, adminMinimum);
-  }
-  if (
-    readFrequency !== undefined &&
-    isEqual(policy, readPolicy) &&
-    isEqual(frequency, readFrequency)
-  ) {
-    const refused =
-      isMalformedRefreshPolicy(policy) ||
-      (isPlainObject(policy) && policy[ALLOWED_KEY] === false);
-    if (refused) {
-      return { refresh_frequency: getProhibitedError() };
+  if (readFrequency !== undefined && isEqual(policy, readPolicy)) {
+    if (frequency === 0) return {};
+    if (isEqual(frequency, readFrequency)) {
+      const refused =
+        isMalformedRefreshPolicy(policy) ||
+        (isPlainObject(policy) && policy[ALLOWED_KEY] === false);
+      return refused ? { refresh_frequency: getProhibitedError() } : {};
     }
-    return {
-      ...getBoundsBelowAdminMinimum(policy, adminMinimum),
-      ...(isPlainObject(policy) &&
-        adminMinimum !== undefined &&
-        typeof frequency === 'number' &&
-        frequency > 0 &&
-        frequency < adminMinimum && {
-          refresh_frequency: getAdminMinimumError(adminMinimum),
-        }),
-    };
   }
   if (policy === undefined || policy === null) {
     return {};
@@ -223,6 +205,13 @@ export const getRefreshPolicyErrors = (
   const standard = getStandardSeconds(adminList);
   const checkList = allowed && !isEqual(readPolicy, policy);
 
+  const inherited = getInheritedLowIntervals(
+    policy,
+    frequency,
+    readPolicy,
+    readFrequency,
+    refreshLimit,
+  );
   const valid: Partial<Record<RefreshBoundKey, number>> = {};
   const setBounds = BOUND_KEYS.filter(
     key => policy[key] !== undefined && policy[key] !== null,
@@ -235,7 +224,8 @@ export const getRefreshPolicyErrors = (
     } else if (
       allowed &&
       adminMinimum !== undefined &&
-      seconds < adminMinimum
+      seconds < adminMinimum &&
+      !inherited[field]
     ) {
       add(field, 'invalid_boundary', getAdminMinimumMessage(adminMinimum));
     } else if (checkList && !standard.includes(seconds)) {
@@ -313,6 +303,12 @@ export const getRefreshPolicyErrors = (
         'custom_not_allowed',
         t('Refresh frequency must be one of the standard intervals.'),
       );
+    } else if (
+      adminMinimum !== undefined &&
+      frequency < adminMinimum &&
+      !inherited[field]
+    ) {
+      add(field, 'below_minimum', getAdminMinimumMessage(adminMinimum));
     } else if (minimum !== undefined && frequency < minimum) {
       add(
         field,
@@ -351,10 +347,25 @@ export const omitUnchangedRefreshSettings = (
   metadata: Record<string, unknown>,
   baseline: RefreshSettingsBaseline,
   persistFrequency = false,
+  refreshLimit?: number,
 ) => {
   const update = { ...metadata };
-  if (isEqual(update[POLICY_KEY], baseline.auto_refresh_policy)) {
+  const policy = update[POLICY_KEY];
+  if (isEqual(policy, baseline.auto_refresh_policy)) {
     delete update[POLICY_KEY];
+  } else if (refreshLimit && isPlainObject(policy)) {
+    const inherited = getInheritedLowIntervals(
+      policy,
+      update.refresh_frequency,
+      baseline.auto_refresh_policy,
+      baseline.refresh_frequency,
+      refreshLimit,
+    );
+    const submitted = { ...policy };
+    BOUND_KEYS.forEach(key => {
+      if (inherited[`${POLICY_KEY}.${key}`]) delete submitted[key];
+    });
+    update[POLICY_KEY] = submitted;
   }
   if (
     !persistFrequency &&

@@ -862,13 +862,13 @@ assists people when migrating to a new version.
 - `AUTO_REFRESH_POLICY` (default `False`) enables per-dashboard auto-refresh
   policies in Dashboard properties, JSON, API writes and imports. Policy bounds
   are positive whole seconds or null. Policy dashboards
-  use configured standard intervals only; invalid defaults must be corrected when
-  changing refresh settings. Unrelated saves preserve outdated settings, except
-  that no save is accepted while the policy prohibits auto-refresh or is malformed
-  and the default refresh frequency is not 0, or while the policy allows
-  auto-refresh and a positive default or a shortest or longest interval is below
-  `SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` (raising that limit can block
-  saves of existing policy dashboards). If the interval list changes and no
+  use configured standard intervals only. Prohibited or malformed policies
+  require a numeric zero default on every save. Raising
+  `SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` marks low positive defaults and
+  active bounds with warnings in Refresh settings. Viewers cannot select or run
+  low intervals. Omit each low value on updates to keep it. Submitting it again
+  fails validation, including on restore. Re-enabling auto-refresh checks both
+  bounds. If the interval list changes and no
   positive option remains, omit the refresh keys on unrelated updates. Sending
   the empty range again fails, including on version restore. Widen it or clear
   the bounds. Imports check submitted policies against the current configuration.

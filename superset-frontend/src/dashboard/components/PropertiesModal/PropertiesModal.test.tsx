@@ -1751,10 +1751,10 @@ test("Allow off with a positive default focuses the default on Save until Don't 
   });
 });
 
-test("a saved default below the administrator minimum shows the minimum on the default and focuses it on Save until Don't refresh is picked", async () => {
+test("a saved default below the administrator minimum warns until Don't refresh is picked", async () => {
   const put = mockPut().mockResolvedValue(new Response('{}'));
   const error =
-    "The interval must be at least the administrator's minimum of 5 minutes.";
+    "The saved interval (1 minute) is below the administrator's minimum of 5 minutes. You can still save other changes.";
   await renderRefreshModal(
     { refresh_frequency: 60, auto_refresh_policy: ALLOWED },
     { refreshLimit: 300 },
@@ -1765,7 +1765,10 @@ test("a saved default below the administrator minimum shows the minimum on the d
   expect(
     screen.queryByText(/Refresh frequency must be at least/),
   ).not.toBeInTheDocument();
-  await saveFocusesInvalidField(put, defaultGroup);
+  expect(defaultGroup()).toHaveAttribute(
+    'aria-describedby',
+    'dashboard-refresh-warning-refresh_frequency',
+  );
 
   await userEvent.click(screen.getByRole('radio', { name: "Don't refresh" }));
   await waitFor(() =>
@@ -1788,10 +1791,10 @@ const openDropdown = async (name: string) => {
   });
 };
 
-test('a saved shortest interval below the administrator minimum shows the minimum on it and focuses it on Save until No limit is picked', async () => {
+test('a saved shortest interval below the administrator minimum warns until No limit is picked', async () => {
   const put = mockPut().mockResolvedValue(new Response('{}'));
   const error =
-    "The interval must be at least the administrator's minimum of 1 minute.";
+    "The saved interval (30 seconds) is below the administrator's minimum of 1 minute. You can still save other changes.";
   const policy = { ...ALLOWED, minimum_refresh_interval: 30 };
   await renderRefreshModal(
     { refresh_frequency: 300, auto_refresh_policy: policy },
@@ -1803,9 +1806,8 @@ test('a saved shortest interval below the administrator minimum shows the minimu
   await openRefresh();
 
   expect(await screen.findByText(error)).toBeInTheDocument();
-  expect(shortestSelect()).toHaveAttribute('aria-invalid', 'true');
+  expect(shortestSelect()).not.toHaveAttribute('aria-invalid', 'true');
   expect(selectValue('Shortest interval')).toBe('30 seconds');
-  await saveFocusesInvalidField(put, shortestSelect);
 
   const dropdown = await openDropdown('Shortest interval');
   const options = Array.from(
@@ -1828,10 +1830,10 @@ test('a saved shortest interval below the administrator minimum shows the minimu
   expect(body).not.toHaveProperty('refresh_frequency');
 });
 
-test("a saved longest interval below the administrator minimum blocks Save even with Don't refresh until a longer one is picked", async () => {
+test("a saved longest interval below the administrator minimum warns even with Don't refresh until a longer one is picked", async () => {
   const put = mockPut().mockResolvedValue(new Response('{}'));
   const error =
-    "The interval must be at least the administrator's minimum of 1 minute.";
+    "The saved interval (30 seconds) is below the administrator's minimum of 1 minute. You can still save other changes.";
   const policy = { ...ALLOWED, maximum_refresh_interval: 30 };
   await renderRefreshModal(
     { refresh_frequency: 0, auto_refresh_policy: policy },
@@ -1841,9 +1843,6 @@ test("a saved longest interval below the administrator minimum blocks Save even 
 
   expect(await screen.findByText(error)).toBeInTheDocument();
   expect(selectValue('Longest interval')).toBe('30 seconds');
-  await saveFocusesInvalidField(put, () =>
-    screen.getByRole('combobox', { name: 'Longest interval' }),
-  );
 
   await pickOption('Longest interval', '5 minutes');
   await waitFor(() =>
@@ -1862,7 +1861,7 @@ test('a saved default below the administrator minimum without a policy shows no 
 
   expect(
     screen.queryByText(
-      "The interval must be at least the administrator's minimum of 5 minutes.",
+      "The saved interval (1 minute) is below the administrator's minimum of 5 minutes. You can still save other changes.",
     ),
   ).not.toBeInTheDocument();
 });
@@ -3065,4 +3064,87 @@ test('a disabled policy read from the API keeps exact digits when editing a sibl
   } finally {
     get.mockRestore();
   }
+});
+
+test.each([0, 30])(
+  'low bounds and default %s mark Refresh settings and allow an unrelated Advanced save',
+  async frequency => {
+    const put = mockPut().mockResolvedValue(new Response('{}'));
+    const metadata = {
+      refresh_frequency: frequency,
+      auto_refresh_policy: {
+        minimum_refresh_interval: 10,
+        maximum_refresh_interval: 30,
+      },
+    };
+    await renderRefreshModal(metadata, { refreshLimit: 60 });
+    await typeJson({
+      ...metadata,
+      color_scheme: 'supersetColors',
+      stagger_refresh: true,
+    });
+    await openRefresh();
+    expect(
+      await screen.findAllByText(/administrator's minimum of 1 minute/),
+    ).toHaveLength(frequency ? 3 : 2);
+    expect(sectionMark('refresh-section')).toBe('exclamation');
+    expect(sectionMark('advanced-section')).toBe('check');
+    const body = await save(put);
+    expect(body.stagger_refresh).toBe(true);
+    expect(body).not.toHaveProperty('refresh_frequency');
+    expect(body).not.toHaveProperty('auto_refresh_policy');
+  },
+);
+
+test.each([false, true])(
+  'repair only the longest low interval with other warnings on Apply=%s',
+  async onlyApply => {
+    const put = mockPut().mockResolvedValue(new Response('{}'));
+    const policy = {
+      ...ALLOWED,
+      minimum_refresh_interval: 10,
+      maximum_refresh_interval: 30,
+    };
+    const { props } = await renderRefreshModal(
+      { refresh_frequency: 30, auto_refresh_policy: policy },
+      { refreshLimit: 60, onlyApply },
+    );
+    await openRefresh();
+    await pickOption('Longest interval', '5 minutes');
+    expect(
+      await screen.findAllByText(/administrator's minimum of 1 minute/),
+    ).toHaveLength(2);
+    if (onlyApply) {
+      await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+      expect(
+        JSON.parse(props.onSubmit.mock.calls[0][0].jsonMetadata),
+      ).toMatchObject({
+        refresh_frequency: 30,
+        auto_refresh_policy: { ...policy, maximum_refresh_interval: 300 },
+      });
+    } else {
+      const body = await save(put);
+      expect(body.auto_refresh_policy).toEqual({
+        ...ALLOWED,
+        maximum_refresh_interval: 300,
+      });
+      expect(body).not.toHaveProperty('refresh_frequency');
+    }
+  },
+);
+
+test('Advanced refuses a new low default and permits a standard repair under a low shortest interval', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const policy = { minimum_refresh_interval: 10 };
+  await renderRefreshModal(
+    { auto_refresh_policy: policy, refresh_frequency: 10 },
+    { refreshLimit: 60 },
+  );
+  await typeJson({ auto_refresh_policy: policy, refresh_frequency: 30 });
+  await openRefresh();
+  await saveFocusesInvalidField(put, defaultGroup);
+  await userEvent.click(screen.getByRole('radio', { name: '1 minute' }));
+  const body = await save(put);
+  expect(body.refresh_frequency).toBe(60);
+  expect(body).not.toHaveProperty('auto_refresh_policy');
 });

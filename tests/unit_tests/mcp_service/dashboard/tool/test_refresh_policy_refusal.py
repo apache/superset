@@ -120,11 +120,31 @@ async def test_direct_write_tool_refuses_prohibited_dashboard_with_interval(
     session.commit.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("enabled", "metadata"),
+    [
+        (False, REFUSED_METADATA),
+        (
+            True,
+            {
+                "auto_refresh_policy": {
+                    "minimum_refresh_interval": 10,
+                    "maximum_refresh_interval": 30,
+                },
+                "refresh_frequency": 30,
+            },
+        ),
+    ],
+)
 @pytest.mark.asyncio
-async def test_certification_saves_on_prohibited_dashboard_with_flag_off() -> None:
-    dashboard = _dashboard(REFUSED_METADATA)
+async def test_certification_preserves_refresh_settings(
+    app: Any, enabled: bool, metadata: dict[str, Any]
+) -> None:
+    """Certification omits refresh settings even when stored values are low."""
+    dashboard = _dashboard(metadata)
     with (
-        patch(FLAG, return_value=False),
+        patch.dict(app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 60}),
+        patch(FLAG, return_value=enabled),
         patch(
             "superset.daos.dashboard.DashboardDAO.get_by_id_or_slug",
             return_value=dashboard,
@@ -144,6 +164,7 @@ async def test_certification_saves_on_prohibited_dashboard_with_flag_off() -> No
     assert response["error"] is None
     assert response["certified_by"] == "QA"
     session.commit.assert_called_once()
+    assert json.loads(dashboard.json_metadata) == metadata
 
 
 @pytest.mark.parametrize(
@@ -197,7 +218,7 @@ def test_refresh_policy_refusal(
                 "refresh_frequency": 60,
                 "auto_refresh_policy": {"auto_refresh_allowed": True},
             },
-            "The interval must be at least the administrator's minimum of 5 minutes.",
+            None,
         ),
         (
             False,

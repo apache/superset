@@ -62,10 +62,11 @@ def test_mcp_update_rejects_bound_below_administrator_minimum(
     assert error.error.startswith("auto_refresh_policy.maximum_refresh_interval:")
 
 
+@pytest.mark.parametrize("echo", [False, True])
 def test_restore_rejects_bound_below_administrator_minimum(
-    mocker: MockerFixture,
+    mocker: MockerFixture, echo: bool
 ) -> None:
-    """Restore rejects a new below-minimum bound before reverting."""
+    """Restore submits the entire snapshot, including unchanged low bounds."""
     from superset.commands.dashboard.exceptions import (
         DashboardRefreshPolicyInvalidError,
     )
@@ -80,6 +81,8 @@ def test_restore_rejects_bound_below_administrator_minimum(
             {"auto_refresh_policy": {"minimum_refresh_interval": 60}}
         )
     )
+    if echo:
+        dashboard.json_metadata = target.json_metadata
     mocker.patch(
         "superset.versioning.restore._find_target_version", return_value=target
     )

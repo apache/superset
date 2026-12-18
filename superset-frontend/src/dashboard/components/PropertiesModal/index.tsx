@@ -79,7 +79,6 @@ import {
   omitUnchangedRefreshSettings,
 } from '../RefreshFrequency';
 import {
-  FREQUENCY_FIELD,
   getRefreshSectionFields,
   isPolicyOn,
   parseJsonObject,
@@ -602,6 +601,8 @@ const PropertiesModal = ({
       const submitted = omitUnchangedRefreshSettings(
         jsonMetadataObj,
         getRefreshSettingsBaseline(originalDashboardMetadata.current),
+        false,
+        refreshPolicyEnabled ? adminRefreshLimit : undefined,
       );
       const saveData = {
         dashboard_title: title,
@@ -638,7 +639,7 @@ const PropertiesModal = ({
               parseJsonObject(response.json.result?.json_metadata ?? '') ?? {};
             if (
               isStaleLooserRefreshPolicy(
-                jsonMetadataObj[POLICY_KEY],
+                submitted[POLICY_KEY],
                 stored[POLICY_KEY],
                 openedPolicy.current,
                 adminRefreshIntervals,
@@ -912,15 +913,10 @@ const PropertiesModal = ({
               ?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT;
           const policyOn =
             refreshPolicyEnabled && isPolicyOn(refreshPolicy.policy);
-          if (policyOn && refreshPolicy.errors[FREQUENCY_FIELD]) {
-            return refreshSectionErrors;
-          }
-          // A refresh_frequency edited directly in the Advanced JSON editor
-          // takes precedence over the dropdown when saving (see onFinish),
-          // so validate that effective value rather than the dropdown state.
-          const effectiveRefreshFrequency = policyOn
-            ? refreshFrequency
-            : (getJsonMetadata()?.refresh_frequency ?? refreshFrequency);
+          if (policyOn) return refreshSectionErrors;
+          // Without a policy the Advanced JSON value takes precedence.
+          const effectiveRefreshFrequency =
+            getJsonMetadata()?.refresh_frequency ?? refreshFrequency;
           return [
             ...validateRefreshFrequency(
               effectiveRefreshFrequency ?? 0,

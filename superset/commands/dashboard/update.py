@@ -239,11 +239,14 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         metadata = stored.copy()
         if incoming:
             submitted = json.loads(incoming)
-            if isinstance(submitted, dict) and merge_stored_policy(
-                submitted, stored.get(POLICY_KEY)
-            ):
-                self._properties["json_metadata"] = json.dumps(submitted)
+            # Keep the original keys for validation, including explicit echoes.
             metadata.update(submitted)
+            if POLICY_KEY in submitted and merge_stored_policy(
+                metadata, stored.get(POLICY_KEY)
+            ):
+                self._properties["json_metadata"] = json.dumps(
+                    {**submitted, POLICY_KEY: metadata[POLICY_KEY]}
+                )
         if errors := check_refresh_policy_on_save(metadata, stored, submitted):
             raise DashboardRefreshPolicyInvalidError(exceptions, errors)
 

@@ -1146,7 +1146,7 @@ test.each([
   ['an allowing policy', { auto_refresh_allowed: true }],
   ['an empty policy', {}],
 ])(
-  'getRefreshPolicyErrors: unchanged settings under %s refuse a default below the administrator minimum like the server',
+  'getRefreshPolicyErrors: unchanged settings under %s keep a default below the administrator minimum like the server',
   (_, policy) => {
     const unchanged = (frequency: number, limit?: number) =>
       getRefreshPolicyErrors(
@@ -1156,7 +1156,16 @@ test.each([
         frequency,
         limit,
       );
-    expect(unchanged(60, 300)).toEqual({
+    expect(unchanged(60, 300)).toEqual({});
+    expect(
+      getRefreshPolicyErrors(
+        { refresh_frequency: 60, auto_refresh_policy: policy },
+        policy,
+        DEFAULT_LIST,
+        300,
+        300,
+      ),
+    ).toEqual({
       refresh_frequency: {
         code: 'below_minimum',
         message:
@@ -1214,7 +1223,7 @@ const MINIMUM_ERROR = {
 };
 
 test.each([0, 300])(
-  'getRefreshPolicyErrors: unchanged bounds below the administrator minimum fail with a default of %s',
+  'getRefreshPolicyErrors: unchanged bounds below the administrator minimum pass with a default of %s',
   frequency => {
     const policy = {
       auto_refresh_allowed: true,
@@ -1228,51 +1237,32 @@ test.each([0, 300])(
       frequency,
       60,
     );
-    expect(errors['auto_refresh_policy.minimum_refresh_interval']).toEqual(
-      MINIMUM_ERROR,
-    );
-    expect(errors['auto_refresh_policy.maximum_refresh_interval']).toEqual(
-      MINIMUM_ERROR,
-    );
+    expect(errors).toEqual({});
   },
 );
 
-test('getRefreshPolicyErrors: unchanged bounds and default below the administrator minimum fail on each field', () => {
-  const policy = { minimum_refresh_interval: 30 };
-  expect(
-    getRefreshPolicyErrors(
-      { refresh_frequency: 10, auto_refresh_policy: policy },
-      policy,
-      DEFAULT_LIST,
-      10,
-      60,
-    ),
-  ).toEqual({
-    'auto_refresh_policy.minimum_refresh_interval': MINIMUM_ERROR,
-    refresh_frequency: {
-      code: 'below_minimum',
-      message:
-        "The interval must be at least the administrator's minimum of 1 minute.",
-    },
-  });
-});
-
-test('getRefreshPolicyErrors: a kept bound below the administrator minimum fails when the policy or default changes', () => {
+test('a kept low bound allows an in-range repair while a reactivated one fails', () => {
   const stored = { minimum_refresh_interval: 30 };
+  const metadata = { refresh_frequency: 300, auto_refresh_policy: stored };
+  expect(
+    getRefreshPolicyErrors(metadata, stored, DEFAULT_LIST, 10, 60),
+  ).toEqual({});
   expect(
     getRefreshPolicyErrors(
-      { refresh_frequency: 300, auto_refresh_policy: stored },
+      {
+        ...metadata,
+        auto_refresh_policy: { ...stored, maximum_refresh_interval: 3600 },
+      },
       stored,
       DEFAULT_LIST,
-      0,
+      300,
       60,
     ),
-  ).toEqual({ 'auto_refresh_policy.minimum_refresh_interval': MINIMUM_ERROR });
-  const changed = { ...stored, maximum_refresh_interval: 3600 };
+  ).toEqual({});
   expect(
     getRefreshPolicyErrors(
-      { refresh_frequency: 0, auto_refresh_policy: changed },
-      stored,
+      metadata,
+      { ...stored, auto_refresh_allowed: false },
       DEFAULT_LIST,
       0,
       60,
