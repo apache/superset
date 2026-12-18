@@ -1052,6 +1052,30 @@ def test_bulk_create_datasets_propagates_oauth2_redirect(
     assert errors[0]["extra"]["tab_id"] == "tab-123"
 
 
+def test_bulk_create_datasets_timeout_returns_408(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """POST /api/v1/dataset/bulk keeps the single create's 408 for timeouts."""
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+
+    mock_cmd = mocker.patch("superset.datasets.api.BulkCreateDatasetsCommand")
+    mock_cmd.return_value.run.side_effect = SupersetTimeoutException(
+        error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+        message="timed out",
+        level=ErrorLevel.ERROR,
+    )
+
+    response = client.post(
+        "/api/v1/dataset/bulk",
+        json={"database": 1, "tables": [{"table_name": "orders"}]},
+    )
+
+    assert response.status_code == 408
+
+
 def test_bulk_create_datasets_unexpected_error_returns_500(
     client: Any,
     full_api_access: None,

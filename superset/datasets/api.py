@@ -767,6 +767,12 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             results = BulkCreateDatasetsCommand(data).run()
         except OAuth2RedirectError:
             raise
+        except SupersetTimeoutException as ex:
+            # Same mapping as the single create: the timeout keeps its 408,
+            # while ``SupersetDBAPIError`` subclasses fall through to the
+            # generic 500 below so driver text isn't echoed to the client.
+            logger.warning("Error creating datasets: %s", ex, exc_info=True)
+            return self.response(ex.status, message=str(ex))
         except Exception:  # pylint: disable=broad-except
             logger.exception("Unexpected error in DatasetRestApi.bulk_create")
             return self.response_500(message="Fatal error")

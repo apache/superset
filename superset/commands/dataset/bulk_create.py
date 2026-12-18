@@ -28,7 +28,12 @@ from superset.commands.dataset.exceptions import (
     DatasetSoftDeletedTwinExistsError,
 )
 from superset.datasets.schemas import DatasetBulkCreateSchema
-from superset.exceptions import OAuth2RedirectError
+from superset.db_engine_specs.exceptions import (
+    SupersetDBAPIConnectionError,
+    SupersetDBAPIDatabaseError,
+    SupersetDBAPIOperationalError,
+)
+from superset.exceptions import OAuth2RedirectError, SupersetTimeoutException
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +104,16 @@ class BulkCreateDatasetsCommand(BaseCommand):
             except OAuth2RedirectError:
                 # Propagate OAuth2RedirectError with its url and tab_id so the
                 # client can initiate the OAuth2 authentication flow.
+                raise
+            except (
+                SupersetTimeoutException,
+                SupersetDBAPIConnectionError,
+                SupersetDBAPIOperationalError,
+                SupersetDBAPIDatabaseError,
+            ):
+                # The database itself is unreachable or timing out, so every
+                # remaining table would fail the same way (one timeout each).
+                # Stop the batch; tables already created stay committed.
                 raise
             except Exception:  # pylint: disable=broad-except
                 # Preserve partial results without exposing driver/connection errors.

@@ -29,6 +29,13 @@ from superset.commands.dataset.exceptions import (
     TableNotFoundValidationError,
 )
 from superset.datasets.schemas import DatasetBulkCreateSchema
+from superset.db_engine_specs.exceptions import (
+    SupersetDBAPIConnectionError,
+    SupersetDBAPIDatabaseError,
+    SupersetDBAPIOperationalError,
+)
+from superset.errors import ErrorLevel, SupersetErrorType
+from superset.exceptions import SupersetTimeoutException
 from superset.sql.parse import Table
 
 
@@ -195,3 +202,32 @@ def test_bulk_registration_surfaces_soft_deleted_twin_message() -> None:
             "message": str(twin_error.message),
         }
     ]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="timed out",
+            level=ErrorLevel.ERROR,
+        ),
+        SupersetDBAPIConnectionError("unreachable"),
+        SupersetDBAPIOperationalError("operational"),
+        SupersetDBAPIDatabaseError("database"),
+    ],
+)
+def test_bulk_registration_stops_on_database_errors(error: Exception) -> None:
+    """Stop the batch on timeouts and connection errors instead of retrying."""
+    with patch("superset.commands.dataset.bulk_create.CreateDatasetCommand") as create:
+        create.return_value.run.side_effect = [error, Mock(uuid=uuid4())]
+        with pytest.raises(type(error)) as exc_info:
+            BulkCreateDatasetsCommand(
+                {
+                    "database": 1,
+                    "tables": [{"table_name": "first"}, {"table_name": "second"}],
+                }
+            ).run()
+
+    assert exc_info.value is error
+    assert create.return_value.run.call_count == 1
