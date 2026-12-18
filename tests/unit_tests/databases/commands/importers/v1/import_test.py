@@ -1180,12 +1180,14 @@ def test_import_database_accepts_oauth2_endpoint_change_with_new_secret(
 
 
 def _databricks_uri(token: str, host: str) -> str:
+    """A Databricks SQLAlchemy URI for ``host`` with ``token`` as its password."""
     return f"databricks+connector://token:{token}@{host}:443/default"
 
 
 def _import_databricks_with_secure_extra(
     mocker: MockerFixture, secure_extra: dict[str, Any] | None
 ) -> "Database":
+    """Import a Databricks connection on the first host with ``secure_extra``."""
     from superset import security_manager
     from superset.commands.database.importers.v1.utils import import_database
     from superset.models.core import Database
@@ -1205,6 +1207,7 @@ def _import_databricks_with_secure_extra(
 
 
 def _databricks_overwrite_config(host: str) -> dict[str, Any]:
+    """An overwrite of that connection on ``host``, with no Secure Extra."""
     from tests.integration_tests.fixtures.importexport import database_config
 
     config = copy.deepcopy(database_config)
@@ -1273,6 +1276,22 @@ def test_import_database_accepts_host_change_with_new_secure_extra(
 
     assert "workspace2.example.com" in database.sqlalchemy_uri
     assert json.loads(database.encrypted_extra) == new_secure_extra
+
+
+def test_import_database_accepts_host_change_with_plain_encrypted_extra(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An overwrite that changes the host and carries plain ``encrypted_extra``."""
+    from superset.commands.database.importers.v1.utils import import_database
+
+    _import_databricks_with_secure_extra(mocker, _DERIVED_OAUTH2_SECURE_EXTRA)
+
+    config = _databricks_overwrite_config(host="workspace2.example.com")
+    config["encrypted_extra"] = None
+    database = import_database(config, overwrite=True)
+
+    assert "workspace2.example.com" in database.sqlalchemy_uri
+    assert database.encrypted_extra is None
 
 
 @pytest.mark.parametrize("secure_extra", [None, {}])

@@ -100,7 +100,8 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
                 f"Import would change the connection of database "
                 f"'{existing.database_name}' while keeping its stored Secure "
                 "Extra. Include the Secure Extra for the new connection in the "
-                "file to confirm the change."
+                "file, or update the database connection first, to confirm the "
+                "change."
             )
 
     if ssh_tunnel_rebind_unsafe(existing.ssh_tunnel, config.get("ssh_tunnel")):
