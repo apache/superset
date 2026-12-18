@@ -29,6 +29,8 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 ### Added
 
+- `CompatibilityEvidence` and `SemanticView.get_compatibility_evidence()` for
+  optional, cache-only finite evidence that bounds Explore compatibility guidance.
 - Semantic-layer provider contracts for execution context
   (`superset_core.semantic_layers.context`), cache identity and result-cache
   versioning, provider HTTP transport (`superset_core.semantic_layers.transport`),

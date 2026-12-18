@@ -18,34 +18,9 @@
  */
 
 /**
- * E2E migration of the Cypress "Dashboard top-level controls" suite
- * (dashboard/controls.test.ts).
- *
- * The genuine end-to-end behaviour is the dashboard-level force refresh: every
- * chart on the dashboard must re-query the backend with `force=true`. This can
- * only be verified against a real backend, so it is migrated here.
- *
- * Scope note on cache bypass: the original Cypress test ran against the
- * pre-seeded World Health dashboard and asserted `is_cached === false` on the
- * refreshed responses, proving force-refresh busted a populated cache. This
- * migration asserts the observable network contract instead — every chart
- * re-queries with `force=true` and each response is accepted (200) — and does
- * not assert `is_cached`. Tying the assertion to cache state would mean
- * reasoning about whatever the initial dashboard load left in the DATA_CACHE and
- * racing its 30s TTL, reintroducing the flakiness this migration exists to
- * remove. `force=true` is itself the server-side instruction to bypass the
- * cache, so asserting it fires on every distinct chart — and each request is
- * accepted (200) — is a direct, deterministic check of the force-refresh
- * behaviour.
- *
- * The other case ("should allow chart level refresh") only asserted the menu
- * item's `ant-dropdown-menu-item-disabled` class — a DOM/state assertion with no
- * backend round-trip, and one the original itself flagged as flaky. It belongs
- * in component/RTL coverage and is intentionally not migrated.
- *
- * CI green => force refresh re-queries every distinct chart with force=true and
- *             each request returns 200.
- * CI red   => force refresh did not re-query every chart, or a request failed.
+ * Assert force=true on each chart request. Checking response cache state
+ * would make the result depend on whether the initial cache entry has
+ * expired.
  */
 import { testWithAssets, expect } from '../../helpers/fixtures';
 import { TIMEOUT } from '../../utils/constants';
