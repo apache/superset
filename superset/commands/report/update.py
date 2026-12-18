@@ -151,13 +151,30 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
     @transaction(on_error=partial(on_error, reraise=ReportScheduleUpdateFailedError))
     def run(self) -> Model:
         self.validate()
+        assert self._model
+        # Resolve before the flush: a failed flush expires the model, so reading
+        # its attributes afterwards raises PendingRollbackError.
+        report_type = self._properties.get("type", self._model.type)
+        name = self._properties.get("name", self._model.name)
         try:
             report_schedule = ReportScheduleDAO.update(self._model, self._properties)
             db.session.flush()
         except IntegrityError as ex:
-            raise ReportScheduleNameUniquenessValidationError(
-                report_type=self._properties.get("type", self._model.type),
-                name=self._properties.get("name", self._model.name),
+            # The flush failed, so the session must be rolled back before it can
+            # be queried again. Only report a name conflict when the name/type is
+            # actually taken; other constraint failures keep their generic error.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            if ReportScheduleDAO.validate_update_uniqueness(
+                name, report_type, expect_id=self._model_id
+            ):
+                raise
+            raise ReportScheduleInvalidError(
+                exceptions=[
+                    ReportScheduleNameUniquenessValidationError(
+                        report_type=report_type,
+                        name=name,
+                    )
+                ]
             ) from ex
         return report_schedule
 

@@ -22,13 +22,13 @@ from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import pytest
-from marshmallow import ValidationError
 from pytest_mock import MockerFixture
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, PendingRollbackError
 
 from superset.commands.report.exceptions import (
     ReportScheduleForbiddenError,
     ReportScheduleInvalidError,
+    ReportScheduleUpdateFailedError,
 )
 from superset.commands.report.update import UpdateReportScheduleCommand
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -644,15 +644,60 @@ def test_run_translates_concurrent_duplicate_name_to_validation_error(
     command._model = model
     mocker.patch.object(command, "validate")
     mocker.patch("superset.commands.report.update.ReportScheduleDAO.update")
-    mocker.patch(
-        "superset.commands.report.update.db.session.flush",
-        side_effect=IntegrityError("stmt", {}, Exception("duplicate name")),
-    )
+    flushed = False
 
-    with pytest.raises(ValidationError) as exc:
-        command.run.__wrapped__(command)
+    def failing_flush() -> None:
+        nonlocal flushed
+        flushed = True
+        raise IntegrityError("stmt", {}, Exception("duplicate name"))
+
+    def model_type() -> ReportScheduleType:
+        # A failed flush expires the model; touching it afterwards raises.
+        if flushed:
+            raise PendingRollbackError("expired after failed flush")
+        return ReportScheduleType.ALERT
+
+    type(model).type = mocker.PropertyMock(side_effect=model_type)
+    mocker.patch(
+        "superset.commands.report.update.db.session.flush", side_effect=failing_flush
+    )
+    mocker.patch(
+        "superset.commands.report.update.ReportScheduleDAO.validate_update_uniqueness",
+        return_value=False,
+    )
+    rollback = mocker.patch("superset.db.session.rollback")
+
+    # Run through the @transaction wrapper: the API only maps
+    # ReportScheduleInvalidError to a 422, so the error must leave run() as one.
+    with pytest.raises(ReportScheduleInvalidError) as exc:
+        command.run()
 
     errors = cast(dict[str, list[Any]], exc.value.normalized_messages())
     assert [str(message) for message in errors["name"]] == [
         'An alert named "dup" already exists'
     ]
+    rollback.assert_called()
+
+
+def test_run_reraises_integrity_error_that_is_not_a_duplicate_name(
+    mocker: MockerFixture,
+) -> None:
+    """A constraint failure unrelated to name/type must not be reported as a
+    duplicate name."""
+    model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
+    command = UpdateReportScheduleCommand(model_id=1, data={"name": "unique"})
+    command._model = model
+    mocker.patch.object(command, "validate")
+    mocker.patch("superset.commands.report.update.ReportScheduleDAO.update")
+    mocker.patch(
+        "superset.commands.report.update.db.session.flush",
+        side_effect=IntegrityError("stmt", {}, Exception("other constraint")),
+    )
+    mocker.patch(
+        "superset.commands.report.update.ReportScheduleDAO.validate_update_uniqueness",
+        return_value=True,
+    )
+    mocker.patch("superset.db.session.rollback")
+
+    with pytest.raises(ReportScheduleUpdateFailedError):
+        command.run()

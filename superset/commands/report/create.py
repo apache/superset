@@ -57,13 +57,25 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
     @transaction(on_error=partial(on_error, reraise=ReportScheduleCreateFailedError))
     def run(self) -> ReportSchedule:
         self.validate()
+        report_type = self._properties["type"]
+        name = self._properties["name"]
         try:
             report_schedule = ReportScheduleDAO.create(attributes=self._properties)
             db.session.flush()
         except IntegrityError as ex:
-            raise ReportScheduleNameUniquenessValidationError(
-                report_type=self._properties["type"],
-                name=self._properties["name"],
+            # The flush failed, so the session must be rolled back before it can
+            # be queried again. Only report a name conflict when the name/type is
+            # actually taken; other constraint failures keep their generic error.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            if ReportScheduleDAO.validate_update_uniqueness(name, report_type):
+                raise
+            raise ReportScheduleInvalidError(
+                exceptions=[
+                    ReportScheduleNameUniquenessValidationError(
+                        report_type=report_type,
+                        name=name,
+                    )
+                ]
             ) from ex
         return report_schedule
 
