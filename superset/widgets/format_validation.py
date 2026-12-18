@@ -32,16 +32,15 @@ from pydantic import ValidationError, ValidationInfo
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from superset.utils.number_format import D3_FORMAT_RE, is_valid_d3_format
+from superset.utils.time_format import (
+    is_valid_d3_time_format,
+    TIME_DIRECTIVE as D3_TIME_DIRECTIVE,
+)
 
 if TYPE_CHECKING:
     from superset_core.widgets import Widget
 
-# Registered by src/setup/setupFormatters.ts, not ECharts' native date tokens.
-NAMED_TIME_FORMATS = frozenset(
-    {"smart_date", "smart_date_verbose", "smart_date_detailed"}
-)
-TIME_DIRECTIVE = re.compile(r"%[-_0]?[aAbBcdefgGHIjLmMpqQsSuUVwWxXyYZ%]")
-TIME_TOKENS = re.compile(r"%[-_0]?(.)")
+TIME_DIRECTIVE = re.compile(D3_TIME_DIRECTIVE)
 COMMENT_END = re.compile(r"--~?\}\}")
 RAW_OPEN = re.compile(r"\{\{\{\{([^\s{}]+)\}\}\}\}")
 EXPRESSION = re.compile(
@@ -208,17 +207,6 @@ def _error(path: tuple[str | int, ...], message: str) -> InitErrorDetails:
     return {"type": PydanticCustomError("widget_format", message), "loc": path}
 
 
-def _valid_time_format(spec: str) -> bool:
-    """Accept time formats the registry resolves, without literal-only text."""
-    # The registry resolves an exact "" to its default (smart_date), as when
-    # the argument is omitted; whitespace alone is not trimmed to the default.
-    if spec == "":
-        return True
-    return bool(
-        TIME_DIRECTIVE.search(spec) or spec.strip() in NAMED_TIME_FORMATS
-    ) and not any(directive in "DFh" for directive in TIME_TOKENS.findall(spec))
-
-
 def validate_template_formats(
     value: str | dict[str, Any], previous: object = MISSING
 ) -> None:
@@ -246,7 +234,7 @@ def validate_template_formats(
                         "named format.",
                     )
                 )
-            elif argument.helper == "formatDate" and not _valid_time_format(spec):
+            elif argument.helper == "formatDate" and not is_valid_d3_time_format(spec):
                 errors.append(
                     _error(
                         path,
