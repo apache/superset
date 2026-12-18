@@ -52,9 +52,9 @@ const { outline, checks } = await canvas.inspectWidget('revenue-by-region');
 ```
 
 The outline follows the YAML shape of
-[Playwright's aria snapshots](https://playwright.dev/docs/aria-snapshots), so an
-outline taken in the browser reads like one Superset's server takes with
-Playwright. Elements that take input carry a ref:
+[Playwright's aria snapshots](https://playwright.dev/docs/aria-snapshots), so it
+reads like Playwright's snapshot of the same widget. Elements that take input
+carry a ref:
 
 ```yaml
 - heading "Revenue by region" [level=3]

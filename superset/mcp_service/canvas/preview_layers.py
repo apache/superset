@@ -19,9 +19,9 @@
 
 A preview can say what a drawn widget shows: ``outline``, the widget as text
 in the YAML shape of Playwright's aria snapshots, and ``checks``, the problems
-the inspect kit (``canvas.inspectWidget``) finds. Whoever drew the widget, a
-widget renderer or a browser, these helpers accept only those shapes and keep
-them small enough for an agent to read.
+the inspect kit (``canvas.inspectWidget``) finds. Whatever a widget renderer
+sends, these helpers accept only those shapes and keep them small enough for
+an agent to read.
 """
 
 from __future__ import annotations

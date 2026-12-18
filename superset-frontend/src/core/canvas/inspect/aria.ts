@@ -21,8 +21,8 @@
  * @fileoverview Roles, accessible names and states of elements, as assistive
  * technology reads them: a compact take on WAI-ARIA, HTML-AAM and the
  * accessible name computation, following the choices Playwright's aria
- * snapshots make, so an outline taken here reads like one taken by a
- * headless browser.
+ * snapshots make, so an outline taken here reads like Playwright's snapshot
+ * of the same element.
  */
 
 const TEXT_INPUT_TYPES = new Set(['email', 'search', 'tel', 'text', 'url', '']);

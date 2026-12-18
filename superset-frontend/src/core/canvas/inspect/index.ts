@@ -23,8 +23,9 @@
  * drew it. It reads the page's structure, never what its text says, so it
  * works in every language.
  *
- * It backs `canvas.inspectWidget` and `canvas.actOnWidget`, and the checks
- * `preview_widget` runs in the canvas page through core's headless browser.
+ * It backs `canvas.inspectWidget` and `canvas.actOnWidget`. A widget
+ * renderer that draws widgets with this frontend can run it in its own page
+ * to answer `preview_widget` with an outline and checks.
  */
 
 import type { canvas as canvasApi } from '@apache-superset/core';

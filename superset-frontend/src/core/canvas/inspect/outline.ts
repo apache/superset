@@ -21,9 +21,9 @@
  * @fileoverview An element's outline: the tree assistive technology reads,
  * written in the YAML shape of Playwright's aria snapshots
  * (`- role "name" [state]: text`). The rules for which elements appear, how
- * text merges and how strings are quoted follow Playwright's, so an outline
- * taken in the page and one taken by a headless browser read alike; this one
- * adds refs for the elements that take input.
+ * text merges and how strings are quoted follow Playwright's, so this outline
+ * and Playwright's snapshot of the same element read alike; this one adds refs
+ * for the elements that take input.
  */
 
 import {
