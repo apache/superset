@@ -418,11 +418,17 @@ export const selectIsChartVersionPreviewActive = (
   return entityType === 'chart' && preview !== null;
 };
 
+/** Restore clears the selection before the displayed snapshot is safe to edit. */
 export const selectIsDashboardVersionPreviewActive = (
-  state: VersionHistoryRootState,
+  state: VersionHistoryRootState & {
+    dashboardInfo?: { restorePending?: boolean };
+  },
 ) => {
   const { entityType, preview } = selectVersionHistory(state);
-  return entityType === 'dashboard' && preview !== null;
+  return (
+    !!state.dashboardInfo?.restorePending ||
+    (entityType === 'dashboard' && preview !== null)
+  );
 };
 
 export const selectVersionRestoreCount = (state: VersionHistoryRootState) =>

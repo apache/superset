@@ -1045,7 +1045,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         menuDropdownProps={{
           open: isDropdownVisible,
           onOpenChange: setIsDropdownVisible,
-          disabled: isVersionPreviewActive,
+          disabled: isVersionPreviewActive && !dashboardInfo.restorePending,
         }}
         additionalActionsMenu={menu}
         actionsTriggerId={VERSION_HISTORY_TRIGGER_IDS.dashboard}

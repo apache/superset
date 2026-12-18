@@ -1458,6 +1458,19 @@ test('share URL should use browser-absolute pathname to preserve subdirectory pr
   }
 });
 
+test('only history can reopen while restored data is unavailable', async () => {
+  window.featureFlags = { VERSION_HISTORY: true };
+  setup({
+    dashboardInfo: { ...editableState.dashboardInfo, restorePending: true },
+  });
+  expect(screen.queryByTestId('edit-dashboard-button')).not.toBeInTheDocument();
+  await openActionsDropdown();
+  expect(screen.getByText('View version history')).toBeInTheDocument();
+  expect(screen.queryByText('Save as')).not.toBeInTheDocument();
+  expect(screen.queryByText('Edit properties')).not.toBeInTheDocument();
+  expect(screen.queryByText('Refresh dashboard')).not.toBeInTheDocument();
+});
+
 const headerActionsMenuVisibilityCases = [
   {
     name: 'view mode with no edit or save permission',

@@ -41,6 +41,7 @@ import { getUrlParam } from 'src/utils/urlUtils';
 import { MenuKeys, RootState } from 'src/dashboard/types';
 import { HeaderDropdownProps } from 'src/dashboard/components/Header/types';
 import { usePermissions } from 'src/hooks/usePermissions';
+import { selectCanRestoreDashboard } from 'src/features/versionHistory/canRestoreDashboard';
 import { openVersionHistoryPanel } from 'src/features/versionHistory/reducer';
 import getUserName from 'src/utils/getUserName';
 
@@ -232,6 +233,7 @@ export const useHeaderActionsMenu = ({
   // Subscribed, not read in the memo: an extension may register later.
   const contributedItems = useViews(ViewLocations.dashboard.headerActions);
 
+  const canRestore = useSelector(selectCanRestoreDashboard);
   const menu = useMemo(() => {
     const isEmbedded = !dashboardInfo?.userId;
 
@@ -404,7 +406,7 @@ export const useHeaderActionsMenu = ({
 
     if (
       isFeatureEnabled(FeatureFlag.VersionHistory) &&
-      userCanEdit &&
+      (dashboardInfo.restorePending ? canRestore : userCanEdit) &&
       !editMode
     ) {
       menuItems.push({
@@ -430,11 +432,18 @@ export const useHeaderActionsMenu = ({
         selectable={false}
         data-test="header-actions-menu"
         onClick={handleMenuClick}
-        items={menuItems}
+        // Keep history reachable after a failed reload without offering
+        // actions on the snapshot still displayed underneath.
+        items={
+          dashboardInfo.restorePending
+            ? menuItems.filter(item => item?.key === MenuKeys.VersionHistory)
+            : menuItems
+        }
       />
     );
   }, [
     contributedItems,
+    canRestore,
     addDangerToast,
     addSuccessToast,
     autoRefreshAllowed,
