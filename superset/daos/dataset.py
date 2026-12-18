@@ -24,6 +24,7 @@ import dateutil.parser
 from sqlalchemy import or_, select
 from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset.connectors.sqla.models import (
     RLSFilterTables,
@@ -72,7 +73,23 @@ PARTITION_MAPPING_ATTRIBUTES = frozenset(
 DATASET_CUSTOM_FIELDS: dict[str, list[str]] = {
     "database_name": ["eq", "like", "ilike"],
     "editor": ["eq", "in"],
+    "certified": ["eq"],
 }
+
+
+def _certified_clause(c: ColumnOperator) -> ColumnElement[bool]:
+    """Predicate for the boolean certification flag.
+
+    Shares ``dataset_certified_clause`` with the REST dataset list so the two
+    surfaces cannot disagree on what "certified" means.
+    """
+    from superset.datasets.filters import dataset_certified_clause
+
+    if c.opr != "eq":
+        raise ValueError(f"certified only supports 'eq'; got '{c.opr}'")
+    if not isinstance(c.value, bool):
+        raise ValueError("certified requires a boolean value")
+    return dataset_certified_clause(c.value)
 
 
 class DatasetDAO(BaseDAO[SqlaTable]):
@@ -151,6 +168,8 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                         SqlaTable.id.in_(editor_subq),  # type: ignore[attr-defined,unused-ignore]
                     )
                 )
+            elif c.col == "certified":
+                query = query.filter(_certified_clause(c))
             else:
                 remaining_operators.append(c)
 
