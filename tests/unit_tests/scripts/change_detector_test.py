@@ -428,6 +428,7 @@ def test_grype_config_changes_trigger_docker_build() -> None:
         "pyproject.toml",
         "setup.py",
         "superset-core/pyproject.toml",
+        "superset-extensions-cli/pyproject.toml",
         "superset-frontend/package.json",
         "superset-frontend/package-lock.json",
         "superset-frontend/packages/superset-ui-core/package.json",

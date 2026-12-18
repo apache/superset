@@ -146,6 +146,7 @@ PATTERNS = {
         r"^setup\.py$",
         r"^MANIFEST\.in$",
         r"^superset-core/pyproject\.toml$",
+        r"^superset-extensions-cli/pyproject\.toml$",
         r"^superset-frontend/(.+/)?package(-lock)?\.json$",
         r"^superset-frontend/\.npmrc$",
         r"^superset-websocket/package(-lock)?\.json$",
