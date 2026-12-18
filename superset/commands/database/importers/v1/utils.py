@@ -26,6 +26,7 @@ from superset.commands.database.exceptions import DatabaseInvalidError
 from superset.commands.database.utils import (
     add_permissions,
     import_connection_identity_changed,
+    oauth2_endpoint_rebind_unsafe,
     rename_database_in_permissions,
     ssh_tunnel_rebind_unsafe,
 )
@@ -89,6 +90,17 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
             f"'{existing.database_name}' without providing new tunnel "
             "credentials. Re-enter the SSH tunnel credentials to "
             "confirm the change."
+        )
+
+    # Same rule as the update command: an OAuth2 endpoint change needs a newly
+    # supplied client secret rather than the stored one.
+    if oauth2_endpoint_rebind_unsafe(
+        existing.encrypted_extra, config.get("masked_encrypted_extra")
+    ):
+        raise ImportFailedError(
+            f"Import would change the OAuth2 endpoints of database "
+            f"'{existing.database_name}' without providing a new client "
+            "secret. Re-enter the OAuth2 client secret to confirm the change."
         )
 
 
