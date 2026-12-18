@@ -24,6 +24,56 @@ assists people when migrating to a new version.
 
 ## Next
 
+- MCP `get_dashboard_layout` chart positions include `component_id` for moves.
+  Optional chart-position and component-placement fields with no value are
+  omitted rather than serialized as null. Opt-in component text and
+  `move_dashboard_component` receipts contain at most 200 characters, with
+  `text_truncated=true` for longer content; stored markdown/header text is
+  unchanged. Clients should treat omitted optional fields as absent and not
+  use these previews as full source for updates. With `include_components=true`,
+  component placements are paginated within the selected scope (default and
+  maximum `components_limit=100`). Follow `components_next_offset` with
+  `components_offset` until null; `components_total` counts the scoped placements.
+  Chart positions are not paginated by these controls.
+- A `time_shift` that cannot be parsed (for example `"not a shift"`) now raises
+  a validation error instead of being silently ignored. API callers that were
+  sending an unparseable shift and receiving unshifted data will now get an
+  error; fix the shift phrase (for example `"1 month ago"`) or omit it. An
+  empty `time_shift` remains a no-op. Month, quarter and year shifts are also
+  applied as calendar arithmetic per row rather than as a fixed day count
+  measured against the current date, so shifted timestamps around month and
+  leap boundaries may differ from before (2024-01-31 shifted by `"1 month"`
+  is 2024-02-29, not 2024-03-02).
+
+- Time comparison with the "Percentage change" calculation type divides by the
+  absolute value of the earlier period, as Big Number with Time Comparison and
+  the Table charts already do. Timeseries charts whose earlier period is negative
+  show the opposite sign from before (previous -100, current -50 is +50%, not
+  -50%). Positive earlier values give the same results as before, and a zero
+  earlier value still gives an infinite or empty result.
+
+- Chart-data responses (`/api/v1/chart/data`, `/datasource/samples`,
+  `POST /api/v1/datasource/<type>/<id>/query` and the legacy `/api/v1/query/`)
+  include the generated SQL under `query` only when the requesting role has
+  the `can view query on Dashboard` permission. This was previously enforced
+  for embedded guest tokens only; it now applies to every role, including
+  Public. Admin, Alpha and Gamma hold the permission by default, as does a
+  Public role copied from Gamma through `PUBLIC_ROLE_LIKE = "Gamma"`, so they
+  see no change. Custom roles, and a Public role assembled by hand with
+  `PUBLIC_ROLE_LIKE` unset, that lack the permission receive chart data
+  without the SQL, and the "View query" and "Run in SQL Lab" menu items are
+  hidden for them. To keep the previous behavior for such a role, grant it
+  `can view query on Dashboard`.
+- The built-in Public role (`PUBLIC_ROLE_LIKE = "Public"`) does not carry
+  `can view query on Dashboard`, so anonymous viewers no longer receive the
+  generated SQL. Granting the permission to that role by hand does not last:
+  `superset init` resets the built-in Public role to its defaults and removes
+  it. To keep the SQL for anonymous viewers, create a custom role with the
+  Public role's permissions plus `can view query on Dashboard` and set
+  `PUBLIC_ROLE_LIKE` to that role's name. `superset init` then copies the
+  custom role onto Public (keeping dataset grants already on Public) instead
+  of resetting it; permissions added to the built-in Public defaults in later
+  releases need to be added to the custom role by hand.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
@@ -39,12 +89,129 @@ assists people when migrating to a new version.
 
 - [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
 
+- [47234](https://github.com/apache/superset/pull/47234): The MCP service's rendered PNG chart preview (`get_chart_preview` with
+  `format="png"`) is now off by default. Set `MCP_PNG_PREVIEW_ENABLED = True` in
+  `superset_config.py` to keep using it. It also gains a hard capture timeout
+  (`MCP_PNG_PREVIEW_TIMEOUT_SECONDS`), a concurrency cap
+  (`MCP_PNG_PREVIEW_MAX_CONCURRENT`) and a per-user rate limit
+  (`MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER`). Each user may hold only one capture
+  slot per MCP process. Only boolean `True` enables PNG; string values fail
+  closed. Invalid numeric limits return `ConfigurationError`; see the MCP
+  service README.
+
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
   is now gated by its own `can_export_as_example on Dashboard` permission
   instead of `can_export on Dashboard`. The permission is granted only to the
   `Admin` role by default, so Alpha, Gamma and other roles that could export a
   dashboard as YAML can no longer export it as an example. Run `superset init`
   to create the permission, and grant it to additional roles if needed.
+
+- Semantic-layer providers may now refuse a grained query they cannot answer
+  exactly instead of approximating it: for example an equality or membership
+  filter the backend cannot compare by bucket, a time range that does not start
+  and end on the metric's period boundaries (`UNALIGNED_TIME_RANGE`), or a grain
+  the provider no longer offers. Charts saved on such a query show an error and
+  must be edited. Each refusal the provider returns while running a chart
+  query is logged at WARNING as
+  `Semantic query rejected: code=<code> view=<name> provider=<type>`, with no
+  filter values, so operators can list them by code.
+- The semantic provider SDK replaces per-grain `Dimension` variants with one
+  catalog dimension declaring `grains` and explicit omission defaults. Query
+  operands use composed `DimensionSelection(dimension, grain)` values, including
+  filters, order/group limits, value lookups and compatibility inputs. This is a
+  breaking SDK contract: every provider, including one whose catalog declares no
+  grains, must be rebuilt against the new SDK and upgraded together with the
+  host, and providers must require the first `apache-superset-core` release
+  after 0.2.0 (see
+  `superset-core/CHANGELOG.md`). A provider that saved per-grain field IDs in a
+  semantic view's configuration must refuse or convert them; for example, a view
+  saved with a curated list of per-grain fields must be re-saved (edit and
+  re-select fields), while views with no field list keep working. Semantic
+  result caches rebuild on first use with no action. Range filters, such as
+  dashboard time ranges, compare raw values even on a field that offers only
+  grains.
+- Semantic-layer API changes for API and MCP clients:
+  - `GET /api/v1/semantic_view/<pk>/structure` no longer returns
+    `dimensions[].grain` (one entry per grain variant). Each dimension appears
+    once with its support fields (`grains`, `allows_default_grain`,
+    `omitted_grain`, `ungrained_filter`), and the response adds `time_grains`.
+    A view whose saved configuration no longer loads returns HTTP 422 with
+    `error_type` `SemanticViewConfigurationError`.
+  - `POST /api/v1/datasource/<type>/<id>/compatible` accepts
+    `dimension_grains` and, for semantic views, returns `dimension_support`.
+  - Chart data requests accept `extras.dimension_grains` (dimension name to
+    grain, or null for the native value). A filter's `grain` may be null to
+    compare the native value; omitting it uses the dimension's default.
+  - Semantic-view column metadata (`columns[].extra`) replaces `grain` with
+    `grains` and `allows_default_grain`.
+  - The MCP `get_table` tool refuses a grain on a filter whose operator is `>`,
+    `>=`, `<`, `<=` or `TEMPORAL_RANGE`, because range filters compare raw
+    values; use an equality or membership filter on the grained value, or drop
+    the grain.
+- Semantic-view charts now check each query against the provider's
+  `get_compatible_dimensions` answer for the chart's metrics and dimensions. A
+  chart that groups, orders or filters on a view dimension missing from that
+  answer is refused (HTTP 400) instead of being passed to the provider; edit the
+  chart. Dashboard column filters and cross-filters on such a dimension are
+  skipped for that chart and shown with an **Incompatible** indicator, as for
+  dashboard filters on fields absent from the view. A dashboard time range on
+  such a time column still refuses the chart, because the time-range indicator
+  cannot show it as incompatible.
+- [46860](https://github.com/apache/superset/pull/46860): Semantic-view charts
+  that sort by a metric the query does not select are now refused before any
+  provider call, with `Cannot sort by metric <name> because it is not among the
+  chart's metrics. Add it to the chart's metrics or change the sort.`, instead
+  of reaching the provider. Saved charts that sort by a metric not on the chart
+  fail with this error after upgrade; edit the chart to change the sort or add
+  the metric. A Box Plot's "Series limit by" metric is not affected.
+
+- [47190](https://github.com/apache/superset/pull/47190): Exported dataset YAML
+  carries `rls_filters`, the names of the row level security rules linked to the
+  dataset (the rules themselves are not exported). Chart, dashboard, database and
+  full-asset exports embed the same dataset YAML, so they carry the names too, and
+  anyone who can export sees them. On import the dataset is added to each named
+  rule it is not linked to yet. This also applies when a chart, database or
+  dashboard import reuses an existing dataset unchanged.
+  - Names are resolved on the target instance, and its definition of each rule
+    is the one that applies.
+  - An import fails (HTTP 400) when a named rule does not exist on the target,
+    for example when copying a production dashboard into a development
+    instance. Create rules with those names first, or remove the names from
+    `rls_filters`. A rule needs a dataset when it is created, and its clause
+    applies to that dataset right away. If none of the bundle's datasets exist
+    yet, create the rule with a placeholder virtual dataset on any database
+    (for example `SELECT 1`), import the bundle, then remove the placeholder
+    from the rule.
+  - Adding a link requires `can_write` on Row Level Security (Admin only by
+    default) and access to the dataset and to the rule's other datasets.
+    Re-importing a dataset that is already linked needs neither, as long as
+    the user can access it or can manage RLS rules. A user without `can_write`
+    on Row Level Security gets the same refusal (HTTP 403) for a named rule
+    that does not exist as for one that has to be linked; the 400 above is for
+    users who can manage rules. For such a user, the links of a matched dataset
+    they cannot access count as missing, so these imports, which used to
+    return that dataset unchanged, get that 403: a dataset re-import without
+    `overwrite`, and a chart, dashboard, database or assets re-import, whose
+    already-linked dataset they cannot access; and an `overwrite=True` import
+    of such a dataset by a user without `can_write` on Dataset, matched by
+    UUID. An `overwrite=True` import of such a dataset by a user with
+    `can_write` on Dataset, and a re-import that would restore such a
+    soft-deleted dataset, were already refused with a 403; only the message
+    changes. Rule names cannot be probed through imports, except that a user
+    who can access a dataset can, by design, confirm the names of the rules it
+    is linked to by re-importing it.
+  - When adding a link, the import also fails if the named rule is a Regular
+    rule without subjects, or if the dataset is already linked to a rule with
+    the same group key that the bundle does not name, since rules in one group
+    are ORed. Re-importing a dataset that is already linked skips these checks.
+  - Older Superset versions that do not recognize `rls_filters` reject the
+    entire bundle if even one dataset YAML file contains the field. This also
+    affects database exports. Releases predating [#46876](https://github.com/apache/superset/pull/46876)
+    do not support `ignore_unknown_fields`. To import a bundle on those
+    releases, manually remove `rls_filters` from every affected file under
+    `datasets/` first. On versions that support `ignore_unknown_fields`,
+    enabling it drops the unrecognized field. In either case, recreate the
+    RLS links by hand before granting access to the imported datasets.
 
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
@@ -73,6 +240,31 @@ assists people when migrating to a new version.
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
 
+- The database connection modal reads `DB_CONNECTION_ALERTS` in `superset_text.yml` differently.
+  `DEFAULT` now renders as one line on the connection step, whose link opens the addresses from
+  `REGIONAL_IPS` with a copy button. New optional keys `lead`, `link`, `popover_title` and
+  `popover_description` set that copy; `message` and `description` still work as the popover's
+  title and text, and as the line itself when no addresses are configured. `REGIONAL_IPS` values
+  are split into separate addresses on ` / `, commas or new lines (CIDR ranges stay whole).
+  Values may also be YAML lists. Pattern matching is unchanged: every key, `default` included, is a hostname pattern, the last match wins, and `default` applies when nothing matches.
+  `REGIONAL_IPS` is displayed only when `DEFAULT` is configured.
+  Without addresses, the notice displays only the first available value from `lead`, `description`, or `message`, in that order.
+  When `ADD_DATABASE` is configured, the built-in "Any databases that allow connections via SQL Alchemy URIs can be added." sentence is omitted.
+  `ADD_DATABASE.message` is no longer an alert title: it is shown inline before the contact link.
+  The built-in "Additional fields may be required" and Google Sheets notices were removed.
+  Reworded text (help, notices and the Snowflake `Account identifier` label) stays untranslated
+  until the catalogs catch up; other field labels and the step indicator keep their existing text.
+
+- [47041](https://github.com/apache/superset/pull/47041): Columns of type `TIME` (time of
+  day with no date part, including `TIME WITH TIME ZONE`) are no longer classified as
+  temporal. New datasets and newly synced columns of that type are not marked
+  "Is temporal" and are not offered as time columns, since a date range filter on them
+  can never match. Existing dataset columns keep their stored `is_dttm` flag, so a
+  `TIME` column already marked temporal stays that way until it is unchecked in the
+  dataset editor. Query-time behavior changes for existing `TIME` columns too, since it
+  follows the column type rather than the stored flag: a custom SQL x-axis on a `TIME`
+  expression no longer gets a time grain. LIKE/ILIKE filters still cast them to a string.
+  `TIMESTAMP`, `DATETIME` and `DATE` columns are unaffected.
 - [47004](https://github.com/apache/superset/pull/47004): SQL Lab, the query cost
   estimate and MCP `execute_sql` always pass the `rendered_sql` keyword to
   `security_manager.raise_for_access`. Custom security managers that override
@@ -313,6 +505,17 @@ assists people when migrating to a new version.
   run keeps the permissions admin-only rather than handing them back to the
   stock roles.
 
+- `SemanticProviderConformance` adds three checks that run on the fixtures a
+  provider already supplies, so a provider that passes today can fail them:
+  `get_row_count` must return one integer `rowcount` column equal to the
+  expected result's rows (refusing with `UNSUPPORTED_QUERY` skips); the
+  `grain` case's member must decode one distinct bucket column that keeps
+  additive totals at every grain its query context declares; and a declared
+  `selection_identity_version` must refuse other versions. Fixtures that read
+  `request.node.callspec` must tolerate the new unparametrized grain test. Three further
+  checks run only when their new fixtures are supplied. See the
+  [provider testing guide](docs/developer_docs/semantic-layer-provider-testing.md).
+
 - Provider tests inheriting `SemanticProviderConformance` must supply four
   additional `semantic_query_cases`: `or_not_in`, `or_not_equals`, `or_not_like`,
   and `or_not_ilike`. These check the existing normalized exclusion-filter
@@ -373,6 +576,29 @@ assists people when migrating to a new version.
   while their provider session is active. Set `LOGOUT_REDIRECT_URL` (or override
   `logout` in a custom OAuth view) to send users elsewhere or end the provider
   session.
+
+- Extension shared storage (Tiers 2 and 3) is now backend-only by default.
+  The storage REST routes (`/api/v1/extensions/<publisher>/<name>/storage/...`),
+  which the frontend `ctx.storage.ephemeral.shared` and
+  `ctx.storage.persistent.shared` accessors call, serve a shared entry the
+  backend wrote only when the backend marked it frontend-readable or
+  frontend-writable: `frontend_access="read"` or `"readwrite"` on
+  `PersistentSetOptions` / `EphemeralSetOptions`. The default is `"none"`,
+  and only the backend can set or widen the level; REST writes can keep or
+  narrow it. A key the backend has never written can still be created over
+  REST, and is then `"readwrite"` (or the narrower `frontendAccess` in the
+  request) until the backend writes it. That includes keys whose backend
+  entry has expired or been removed, so backend code should treat values
+  it reads from shared storage as possibly frontend-supplied. Entries marked `"read"` or
+  `"readwrite"` can be read, or also changed, by any user who holds the
+  generic `ExtensionStorageRestApi` storage permissions. Data that should be
+  gated by the extension's own permissions should stay backend-only and be
+  served through the extension's own API, which checks those permissions.
+  A migration adds `extension_storage.frontend_access` with a default of
+  `none`, so shared rows written before this change stay with the backend
+  until it writes them again with a wider level. User-scoped storage and
+  backend `get_context().storage.*.shared` access are unchanged. See
+  [Shared Storage from the Frontend](docs/developer_docs/extensions/storage.md#shared-storage-from-the-frontend).
 
 - `list` and `pages` are now reserved extension publisher names. An
   extension already published under either will fail manifest validation
@@ -674,6 +900,13 @@ assists people when migrating to a new version.
   `'WW'` aligned weeks to the weekday of January 1. Existing Week-grain charts
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
+
+- The `Week starting Sunday` and `Week starting Monday` time grains for Amazon
+  DynamoDB and MongoDB now keep the first day of a week in that week. SQLite's
+  `'weekday N'` modifier leaves a date that is already weekday `N` unchanged, so
+  `'weekday N', '-7 days'` put every Sunday (or Monday) in the week before.
+  Existing charts using these grains will regroup, and cached results may show
+  the old buckets until they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
@@ -2091,7 +2324,9 @@ still freed, but the query runs to completion.
 
 - Calculated (expression) dataset columns are now wrapped in parentheses when
   compiled to SQL (`(<expression>)`), in `SELECT`, `GROUP BY`, `ORDER BY`,
-  `COUNT(DISTINCT ...)`, and the series-limit (top-N) prequery/JOIN paths. This
+  `COUNT(DISTINCT ...)`, the series-limit (top-N) prequery/JOIN paths, and
+  the time-grain path used when a calculated column is the temporal
+  (time/x-axis) dimension, including time-range and time-grain filters. This
   fixes a correctness bug where a bare boolean operator (e.g. `OR`) inside a
   calculated column used as a series dimension leaked into the surrounding
   operator precedence (`state = 'CA' OR state = 'NY' = 1` mis-parsing as
@@ -2099,8 +2334,10 @@ still freed, but the query runs to completion.
   but the generated SQL text for calculated-column queries differs; deployments
   that key on the exact compiled SQL (custom result-cache keys, logging, or SQL
   diffing) may observe the added parentheses. Physical columns are unaffected,
-  as are calculated columns used as a temporal (time/x-axis) dimension, which
-  resolve through a separate time-grain path (`get_timestamp_expression`).
+  and on the time-grain path a calculated column that is already a single
+  operand (a bare column, one function call such as `DATE_ADD(ds, 1)`, or an
+  already parenthesized expression, with no comment marker such as `--` or
+  `#` in its text) is embedded as before, without extra parentheses.
 
 - **[BREAKING] `SemanticLayer` and `SemanticView` are now classified in the
   Flask-AppBuilder role sets**, so `sync_role_definitions` (run on
@@ -3530,6 +3767,17 @@ Charts and dashboards using these anchors will compute a different (correct) tim
   `DBEventLogger` and `StdOutEventLogger`, receive the redacted payloads too;
   neither reads `events` from `curated_payload`, so the removal of that key does
   not affect them.
+
+### MCP event-log redaction
+
+MCP tool-call event logs now redact `params` with the same redaction as the
+request event log, in place of the MCP-specific key list. Masked values read
+`XXXXXXXXXX` instead of `[REDACTED]`, and empty values are no longer masked.
+Newly covered are connection-URI credentials, the JSON fields (such as `extra`
+and `encrypted_extra`) and the keys on the shared list that the MCP list lacked.
+`authorization`, `cookie` and `draft_token` join the shared sensitive keys, so
+they are masked wherever the shared event-log redaction applies: request payload
+logging and MCP.
 
 ## 6.1.0
 

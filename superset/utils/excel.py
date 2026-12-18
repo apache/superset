@@ -16,6 +16,7 @@
 # under the License.
 import io
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Mapping, Optional
 
 import numpy as np
@@ -299,9 +300,34 @@ def _large_number_as_text(value: Any) -> Any:
 
     NumPy integers are boxed to Python integers first: ``abs`` of the NumPy
     minimum would overflow and ``str`` of a rounded float would lose digits.
+    Decimals are rendered from their exact digits for the same reason:
+    ``str`` of the float64 rounding of a Decimal is already corrupted
+    (9007199254740993 becomes "9007199254740992.0").
     """
     if isinstance(value, np.integer):
         value = int(value)
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            # NaN stays a blank cell; infinities become text, matching the
+            # float path below.
+            return format(value, "f") if value.is_infinite() else value
+        # Excel stores 15 significant digits: a Decimal beyond that, or
+        # beyond the 10**15 magnitude bound used for integers, keeps its
+        # exact digits as fixed-point text. The rest become numeric cells.
+        # Count normalized digits so insignificant trailing zeros added
+        # by a column's scale (e.g. DECIMAL(18, 6)) do not tip an exactly
+        # representable value into text.
+        if abs(value) > 10**15 or len(value.normalize().as_tuple().digits) > 15:
+            return format(value, "f")
+        as_float = float(value)
+        # Magnitudes below the float64 normal range underflow to 0.0 or
+        # lose significant digits as subnormals; a numeric cell would
+        # silently change the value, so keep those exact as text too.
+        if value != 0 and (
+            as_float == 0.0 or Decimal(format(as_float, ".15g")) != value
+        ):
+            return format(value, "f")
+        return as_float
     if isinstance(value, (int, float)) and abs(value) > 10**15:
         return str(value)
     return value
@@ -333,9 +359,14 @@ def apply_column_types(
                 # Object columns of integers already hold exact Python (or NumPy)
                 # integers, including values beyond int64 that ``to_numeric``
                 # would round to float64 when the column has nulls: leave them.
+                # Decimal columns (NUMERIC/DECIMAL query results) are exact
+                # for the same reason: ``to_numeric`` would round them to
+                # float64 before ``_large_number_as_text`` can preserve the
+                # digits Excel cannot hold.
                 if not (
                     series.dtype == object
-                    and pd.api.types.infer_dtype(series, skipna=True) == "integer"
+                    and pd.api.types.infer_dtype(series, skipna=True)
+                    in ("integer", "decimal")
                 ):
                     # Nullable integers retain exact values alongside blank
                     # totals. Convert to object before apply, which would
@@ -347,7 +378,9 @@ def apply_column_types(
                 # if the number is too large, convert it to a string
                 # Excel does not support numbers larger than 10^15
                 series = series.apply(_large_number_as_text)
-            except ValueError:
+            except (TypeError, ValueError):
+                # ``to_numeric`` raises TypeError for values it cannot
+                # interpret at all (e.g. lists); fall back to text either way.
                 series = series.astype(str)
         elif isinstance(series.dtype, pd.DatetimeTZDtype):
             # Excel has no timezone type. Keep the wall-clock components so
