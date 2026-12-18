@@ -28,6 +28,39 @@ from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
 
 
+@pytest.mark.parametrize("minutes", [5, 10, 15, 30])
+def test_minute_time_grains(minutes: int) -> None:
+    """Minute grains bucket timestamps down to the start of the interval."""
+    from sqlalchemy import create_engine, text
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    grain = f"PT{minutes}M"
+    assert grain in {item.duration for item in DuckDBEngineSpec.get_time_grains()}
+    expression = DuckDBEngineSpec.get_time_grain_expressions()[grain]
+
+    engine = create_engine("duckdb:///:memory:")
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT "  # noqa: S608
+                f"{expression.format(col='ts')} "
+                "FROM (VALUES "
+                "(TIMESTAMP '2024-03-15 10:37:42'), "
+                "(TIMESTAMP '2024-03-15 10:30:00'), "
+                "(NULL)"
+                ") AS t(ts)"
+            )
+        ).fetchall()
+
+    bucket = 37 - (37 % minutes)
+    assert rows == [
+        (datetime(2024, 3, 15, 10, bucket),),
+        (datetime(2024, 3, 15, 10, 30 - (30 % minutes)),),
+        (None,),
+    ]
+
+
 @pytest.mark.parametrize(
     "target_type,expected_result",
     [
@@ -44,6 +77,39 @@ def test_convert_dttm(
     from superset.db_engine_specs.duckdb import DuckDBEngineSpec as spec  # noqa: N813
 
     assert_convert_dttm(spec, target_type, expected_result, dttm)
+
+
+@pytest.mark.parametrize(
+    "method,value,expected",
+    [
+        ("epoch_to_dttm", "1700000000", datetime(2023, 11, 14, 22, 13, 20)),
+        ("epoch_to_dttm", "1700000000.5", datetime(2023, 11, 14, 22, 13, 20, 500000)),
+        ("epoch_to_dttm", "1700003600 - 3600", datetime(2023, 11, 14, 22, 13, 20)),
+        # Past INT32, early 2038.
+        ("epoch_to_dttm", "2147483648", datetime(2038, 1, 19, 3, 14, 8)),
+        (
+            "epoch_ms_to_dttm",
+            "1700000000123",
+            datetime(2023, 11, 14, 22, 13, 20, 123000),
+        ),
+        (
+            "epoch_us_to_dttm",
+            "1700000000123456",
+            datetime(2023, 11, 14, 22, 13, 20, 123456),
+        ),
+    ],
+)
+def test_epoch_to_dttm(method: str, value: str, expected: datetime) -> None:
+    """Epoch expressions run on DuckDB and give UTC in any session time zone."""
+    from sqlalchemy import create_engine, text
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    expression = getattr(DuckDBEngineSpec, method)().format(col=value)
+    engine = create_engine("duckdb:///:memory:")
+    with engine.connect() as conn:
+        conn.execute(text("SET TimeZone = 'Asia/Kolkata'"))
+        assert conn.execute(text(f"SELECT {expression}")).scalar() == expected
 
 
 @with_config({"VERSION_STRING": "1.0.0"})

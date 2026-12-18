@@ -75,9 +75,11 @@ def date_view(mocker: MockerFixture) -> MagicMock:
             id="orders.ORDER_DATE",
             name="ORDER_DATE",
             type=pa.date32(),
-            grain=None,
         )
     }
+    provider.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: provider.get_dimensions()
+    )
     provider.get_metrics.return_value = {
         Metric(
             id="orders.ORDER_COUNT",
@@ -205,6 +207,9 @@ def test_malformed_provider_timezone_remains_500(
     date_view.get_dimensions.return_value = {
         Dimension("order_date", "ORDER_DATE", pa.timestamp("us", tz="/abs"))
     }
+    date_view.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: date_view.get_dimensions()
+    )
     response: TestResponse = client.post(
         "/api/v1/chart/data",
         json={
@@ -346,6 +351,9 @@ def provider_class(app_context: None, mocker: MockerFixture) -> MagicMock:
         provider.from_configuration.return_value.get_semantic_view.return_value
     )
     provider_view.get_dimensions.return_value = set()
+    provider_view.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: provider_view.get_dimensions()
+    )
     provider_view.get_metrics.return_value = set()
     mocker.patch.dict("superset.semantic_layers.models.registry", {"fixture": provider})
     return provider
@@ -363,6 +371,74 @@ def bound_view(provider_class: MagicMock) -> SemanticView:
             uuid=LAYER_UUID, type="fixture", configuration="{}"
         ),
     )
+
+
+@pytest.mark.parametrize("fault_type", [RuntimeError, ValueError])
+def test_evidence_read_recovers_after_provider_fault(
+    bound_view: SemanticView,
+    provider_class: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    fault_type: type[Exception],
+) -> None:
+    """A failed read is advisory and does not poison later evidence or legacy reads."""
+    from superset_core.semantic_layers.view import CompatibilityEvidence
+
+    provider_view: MagicMock = (
+        provider_class.from_configuration.return_value.get_semantic_view.return_value
+    )
+    provider_view.get_compatibility_evidence.side_effect = fault_type(
+        "private-evidence-failure"
+    )
+    assert bound_view.get_compatibility_evidence() == CompatibilityEvidence(
+        "unknown", 0
+    )
+    assert "private-evidence-failure" not in caplog.text
+    assert "view_id=7" in caplog.text
+    assert f"layer_uuid={LAYER_UUID}" in caplog.text
+    assert f"error={fault_type.__name__}" in caplog.text
+
+    evidence: CompatibilityEvidence = CompatibilityEvidence("known", 2_000)
+    provider_view.get_compatibility_evidence.side_effect = None
+    provider_view.get_compatibility_evidence.return_value = evidence
+    assert bound_view.get_compatibility_evidence() is evidence
+    provider_view.get_compatibility_evidence.return_value = None
+    assert bound_view.get_compatibility_evidence() is None
+
+
+@pytest.mark.parametrize("kind", ["oauth", "cancel", "worker_timeout", "security"])
+def test_evidence_read_preserves_host_signals(
+    bound_view: SemanticView, provider_class: MagicMock, kind: str
+) -> None:
+    """Advisory evidence must not swallow authorization or execution control."""
+    from billiard.exceptions import SoftTimeLimitExceeded
+
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import (
+        OAuth2TokenRefreshError,
+        SupersetCancelQueryException,
+        SupersetSecurityException,
+    )
+
+    control: Exception = {
+        "security": SupersetSecurityException(
+            SupersetError(
+                message="Denied",
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                level=ErrorLevel.WARNING,
+            )
+        ),
+        "oauth": OAuth2TokenRefreshError(),
+        "cancel": SupersetCancelQueryException(),
+        "worker_timeout": SoftTimeLimitExceeded(),
+    }[kind]
+    provider_view: MagicMock = (
+        provider_class.from_configuration.return_value.get_semantic_view.return_value
+    )
+    provider_view.get_compatibility_evidence.side_effect = control
+    captured: pytest.ExceptionInfo[Exception]
+    with pytest.raises(type(control)) as captured:
+        bound_view.get_compatibility_evidence()
+    assert captured.value is control
 
 
 @pytest.mark.parametrize("operation", ["get_metrics", "get_dimensions"])
@@ -802,6 +878,8 @@ def test_provider_execution_error_http(
         "UNRELATED_FIELDS",
         "TIME_RANGE_REQUIRED",
         "TIME_DIMENSION_REQUIRED",
+        "UNALIGNED_TIME_RANGE",
+        "RESULT_LIMIT_EXCEEDED",
         "private-unknown-code",
     ],
 )
@@ -841,6 +919,38 @@ def test_time_refusals_give_actionable_client_messages(
         execute_semantic_query(provider)
     assert captured.value.status == 400
     assert guidance in str(captured.value.to_dict())
+    provider.assert_called_once_with()
+
+
+def test_result_limit_refusal_is_an_expected_command_error(
+    app_context: None,
+) -> None:
+    """A query past the provider's result limit is a user warning, not a fault."""
+    from superset_core.semantic_layers.errors import SemanticQueryErrorCode
+
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.semantic_layers.exceptions import (
+        execute_semantic_query,
+        SemanticLayerQueryRejectedError,
+    )
+
+    error: SemanticQueryRejectedError = SemanticQueryRejectedError(
+        "RESULT_LIMIT_EXCEEDED"
+    )
+    assert error.code == SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED
+    provider: MagicMock = MagicMock(side_effect=error)
+    captured: pytest.ExceptionInfo[SemanticLayerQueryRejectedError]
+    with pytest.raises(SemanticLayerQueryRejectedError) as captured:
+        execute_semantic_query(provider)
+    assert captured.value.status == 400
+    assert captured.value.error.error_type == SupersetErrorType.GENERIC_COMMAND_ERROR
+    assert captured.value.error.level == ErrorLevel.WARNING
+    # The refusal also fires for a first page or a page-less request (MCP
+    # get_table), so the guidance must not assume the user is paging.
+    assert "more rows than" in captured.value.message
+    assert "fewer rows" in captured.value.message
+    # Host-owned text cannot know the provider's configured ceiling.
+    assert not any(char.isdigit() for char in captured.value.message)
     provider.assert_called_once_with()
 
 
@@ -1264,6 +1374,26 @@ def test_async_completeness_does_not_publish_success(
             ),
         ),
         (
+            "UNALIGNED_TIME_RANGE",
+            (
+                "This metric can only be filtered on whole time periods, such as "
+                "whole days or months. Choose a time range that starts and ends on "
+                "those period boundaries, for example a calendar range such as "
+                '"previous calendar month" or "previous calendar year", or remove '
+                "the time range. A filter with <= or > on a date or time must use "
+                ">= and < on period starts instead, for example < 2024-02-01 "
+                "rather than <= 2024-01-31."
+            ),
+        ),
+        (
+            "RESULT_LIMIT_EXCEEDED",
+            (
+                "This query asks for more rows than this semantic provider can "
+                "return. Request fewer rows, add filters, or go back to an "
+                "earlier page."
+            ),
+        ),
+        (
             "private-unknown-code",
             (
                 "The semantic query is invalid. "
@@ -1382,6 +1512,7 @@ def test_unknown_rejection_code_is_logged_before_normalizing(
         "INVALID_FILTER",
         "INVALID_QUERY",
         "UNRELATED_FIELDS",
+        "RESULT_LIMIT_EXCEEDED",
         "unknown-private-code",
         None,
     ],
@@ -1597,6 +1728,38 @@ def test_transport_failure_during_chart_preparation_returns_400(
     assert response.status_code == 400
     assert str(error) in response.get_data(as_text=True)
     assert "private-preparation" not in response.get_data(as_text=True)
+    date_view.get_table.assert_not_called()
+
+
+def test_old_configuration_discovery_is_actionable_not_backend_failure() -> None:
+    from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+
+    from superset.semantic_layers.exceptions import discover_dimensions, DiscoveryTarget
+
+    bind: MagicMock = MagicMock(side_effect=SemanticViewConfigurationError())
+    with pytest.raises(QueryObjectValidationError, match="Re-select fields"):
+        discover_dimensions(bind, DiscoveryTarget(view_id=7, layer_uuid=None))
+
+
+def test_old_configuration_chart_request_returns_recovery_without_execution(
+    client: FlaskClient, full_api_access: None, date_view: MagicMock
+) -> None:
+    from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+
+    date_view.get_dimensions.side_effect = SemanticViewConfigurationError()
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json={
+            "datasource": {"id": 7, "type": "semantic_view"},
+            "queries": [{"columns": ["ORDER_DATE"], "metrics": ["ORDER_COUNT"]}],
+            "result_format": "json",
+            "result_type": "full",
+            "force": True,
+        },
+    )
+    assert response.status_code == 400
+    assert "Re-select fields" in response.get_data(as_text=True)
+    assert "re-add" not in response.get_data(as_text=True)
     date_view.get_table.assert_not_called()
 
 

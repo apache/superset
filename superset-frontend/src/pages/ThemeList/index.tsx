@@ -579,7 +579,7 @@ function ThemesList({
                   label: 'export-action',
                   tooltip: t('Export'),
                   placement: 'bottom',
-                  icon: 'UploadOutlined',
+                  icon: 'DownloadOutlined',
                   onClick: handleExport,
                 }
               : null,
@@ -685,7 +685,7 @@ function ThemesList({
           title={t('Import themes')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined
+          <Icons.Import
             iconSize="l"
             data-test="import-button"
             aria-label={t('Import themes')}

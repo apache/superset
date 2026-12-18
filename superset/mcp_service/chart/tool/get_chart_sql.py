@@ -568,7 +568,8 @@ async def get_chart_sql(
 
     Note: The returned SQL is RLS-scoped to the caller and contains
     table/schema names. Same disclosure surface as the Superset UI
-    "View Query" modal. Consumers should not log or share the output
+    "View Query" modal, and like it requires the "can view query on
+    Dashboard" permission. Consumers should not log or share the output
     without considering data-access implications.
 
     Supports:
@@ -616,10 +617,8 @@ async def get_chart_sql(
     return response_json_failure(response) or response
 
 
-async def _handle_chart_sql_request(
-    request: GetChartSqlRequest, ctx: Context
-) -> ChartSql | ChartError:
-    """Core logic for get_chart_sql, extracted for complexity."""
+def _chart_sql_access_error() -> ChartError | None:
+    """The refusal for a caller who may not see chart SQL, or None."""
     from superset import security_manager
 
     # A chart's SQL exposes tables/columns/joins; deny guests (like get_dataset_info)
@@ -629,6 +628,23 @@ async def _handle_chart_sql_request(
             error="Chart SQL is not available to embedded guests.",
             error_type="Forbidden",
         )
+
+    # The chart-data API and the "View query" action return a chart's generated
+    # SQL only to roles with "can view query on Dashboard"; apply the same rule.
+    if not security_manager.can_access("can_view_query", "Dashboard"):
+        return ChartError(
+            error="Chart SQL requires the 'can view query on Dashboard' permission.",
+            error_type="Forbidden",
+        )
+    return None
+
+
+async def _handle_chart_sql_request(
+    request: GetChartSqlRequest, ctx: Context
+) -> ChartSql | ChartError:
+    """Core logic for get_chart_sql, extracted for complexity."""
+    if access_error := _chart_sql_access_error():
+        return access_error
 
     # Handle unsaved chart (form_data_key only, no identifier)
     if not request.identifier and request.form_data_key:
