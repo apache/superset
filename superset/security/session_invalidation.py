@@ -150,7 +150,11 @@ def is_credential_invalidated(user: Any, issued_at: Any) -> bool:
     non-numeric ``issued_at`` is treated like a session with no ``_login_at``.
     Users with no epoch are never affected.
     """
-    if isinstance(issued_at, bool) or not isinstance(issued_at, (int, float)):
+    if (
+        isinstance(issued_at, bool)
+        or not isinstance(issued_at, (int, float))
+        or not math.isfinite(issued_at)
+    ):
         issued_at = None
     return is_session_invalidated(issued_at, _get_user_invalidated_at(user))
 

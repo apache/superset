@@ -39,6 +39,7 @@ from superset.mcp_service.auth import (
 )
 from superset.mcp_service.composite_token_verifier import CompositeTokenVerifier
 from superset.models.user_attributes import UserAttribute
+from superset.security.session_invalidation import is_credential_invalidated
 
 # All within the access token lifetime, so only the sign-out time decides.
 ISSUED = datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc)
@@ -261,6 +262,20 @@ def test_mcp_jwt_issued_before_disable_is_rejected_after_reenable(
         _resolve_mcp_jwt_user(user, ISSUED)
 
 
+def test_mcp_jwt_without_iat_is_rejected_after_reenable(user: User) -> None:
+    _disable_and_reenable(user)
+    token = _mcp_access_token({"sub": user.username})
+    with (
+        patch("fastmcp.server.dependencies.get_access_token", return_value=token),
+        patch(
+            "superset.mcp_service.auth.load_user_with_relationships",
+            return_value=user,
+        ),
+    ):
+        with pytest.raises(ValueError, match="no iat claim"):
+            _resolve_user_from_jwt_context(current_app)
+
+
 def test_mcp_jwt_issued_after_reenable_is_accepted(user: User) -> None:
     _disable_and_reenable(user)
 
@@ -291,3 +306,37 @@ def test_mcp_api_key_created_after_reenable_is_accepted(user: User) -> None:
 
     assert verifier._validate_api_key_sync(key) == (user.username, [])
     assert _validate_api_key_fallback(current_app, key) == user
+
+
+@pytest.mark.usefixtures("api_keys_enabled")
+def test_rejected_api_key_restores_the_previous_request_user(user: User) -> None:
+    key = _old_api_key(user)
+    g.user = "previous user"
+    g._api_key_user = True
+
+    assert security_manager.validate_api_key(key) is None
+    assert g.user == "previous user"
+    assert g._api_key_user is True
+
+
+# -- Issue time handling --
+
+
+@pytest.mark.parametrize(
+    "issued_at",
+    [None, "1767261600", True, float("nan"), float("inf")],
+)
+def test_unknown_issue_time_is_invalidated_when_a_sign_out_time_exists(
+    user: User, issued_at: Any
+) -> None:
+    assert is_credential_invalidated(user, issued_at) is False
+    _disable_and_reenable(user)
+    assert is_credential_invalidated(user, issued_at) is True
+
+
+def test_issue_time_equal_to_sign_out_time_is_accepted(user: User) -> None:
+    _disable_and_reenable(user)
+    epoch = DISABLED.timestamp()
+
+    assert is_credential_invalidated(user, epoch - 1) is True
+    assert is_credential_invalidated(user, int(epoch)) is False

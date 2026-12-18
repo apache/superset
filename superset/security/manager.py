@@ -7884,17 +7884,31 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         # pylint: disable=import-outside-toplevel
         from superset.security.session_invalidation import is_credential_invalidated
 
-        had_user = "user" in g
-        previous_user = g.get("user")
+        previous = self._snapshot_request_user()
         user = super().load_user_jwt(_jwt_header, jwt_data)
-        if user is not None and is_credential_invalidated(user, jwt_data.get("iat")):
-            # FAB already set ``g.user``; put back what was there before.
-            if had_user:
-                g.user = previous_user
+        try:
+            if user is None or not is_credential_invalidated(user, jwt_data.get("iat")):
+                return user
+        except Exception:
+            self._restore_request_user(previous)
+            raise
+        # FAB already set ``g.user``; put back what was there before.
+        self._restore_request_user(previous)
+        return None
+
+    @staticmethod
+    def _snapshot_request_user() -> dict[str, Any]:
+        """Record the request-user globals FAB sets while validating a credential."""
+        return {key: g.get(key) for key in ("user", "_api_key_user") if key in g}
+
+    @staticmethod
+    def _restore_request_user(previous: dict[str, Any]) -> None:
+        """Undo the request user FAB set for a credential that is not accepted."""
+        for key in ("user", "_api_key_user"):
+            if key in previous:
+                setattr(g, key, previous[key])
             else:
-                g.pop("user", None)
-            return None
-        return user
+                g.pop(key, None)
 
     def _find_api_key(self, api_key_string: str) -> Any:
         """Return the ``ApiKey`` row matching ``api_key_string``, if any.
@@ -7923,27 +7937,24 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             is_credential_invalidated,
         )
 
-        had_user = "user" in g
-        previous_user = g.get("user")
+        previous = self._snapshot_request_user()
         user = super().validate_api_key(api_key_string)  # type: ignore[misc]
-        if user is None or not has_sign_out_time(user):
-            return user
-
-        api_key = self._find_api_key(api_key_string)
-        created_on = getattr(api_key, "created_on", None)
-        # FAB stamps ``created_on`` with a naive local ``datetime.now()``, and
-        # ``timestamp()`` reads a naive value as local time, so this is the
-        # key's creation instant in epoch seconds.
-        issued_at = created_on.timestamp() if created_on is not None else None
-        if not is_credential_invalidated(user, issued_at):
-            return user
-
+        try:
+            if user is None or not has_sign_out_time(user):
+                return user
+            api_key = self._find_api_key(api_key_string)
+            created_on = getattr(api_key, "created_on", None)
+            # FAB stamps ``created_on`` with a naive local ``datetime.now()``,
+            # and ``timestamp()`` reads a naive value as local time, so this is
+            # the key's creation instant in epoch seconds.
+            issued_at = created_on.timestamp() if created_on is not None else None
+            if not is_credential_invalidated(user, issued_at):
+                return user
+        except Exception:
+            self._restore_request_user(previous)
+            raise
         # FAB already marked the request as authenticated by this key; undo it.
-        g.pop("_api_key_user", None)
-        if had_user:
-            g.user = previous_user
-        else:
-            g.pop("user", None)
+        self._restore_request_user(previous)
         logger.info("API key was created before the user's sign-out time")
         return None
 

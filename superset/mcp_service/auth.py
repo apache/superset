@@ -793,6 +793,13 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
     # before the user's invalidation epoch is not accepted.
     issued_at = claims.get("iat") if isinstance(claims, dict) else None
     if is_credential_invalidated(user, issued_at):
+        if issued_at is None:
+            # Without an ``iat`` claim the issue time is unknown, so the token
+            # is handled like a session with no recorded login time.
+            raise MCPValidationError(
+                "JWT has no iat claim, which is required for users with a "
+                "recorded sign-out. Configure the issuer to include iat."
+            )
         raise MCPValidationError(
             "JWT was issued before the user's most recent sign-out. Obtain a new token."
         )
