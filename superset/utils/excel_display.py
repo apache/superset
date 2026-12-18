@@ -145,7 +145,7 @@ def detected_currency_from_frame(
     raw = form_data.get("currency_code_column")
     if not isinstance(raw, str) or not raw:
         return None
-    names = [raw, *_header_aliases(raw, verbose_map)]
+    names = _sheet_headers_for_column(raw, verbose_map)
     column = next((name for name in names if name in df.columns), None)
     if column is None:
         return None
@@ -247,6 +247,33 @@ def _header_aliases(header: str, verbose_map: Mapping[str, Any] | None) -> list[
     if verbose is not None and str(verbose) not in aliases:
         aliases.append(str(verbose))
     return aliases
+
+
+def _sheet_headers_for_column(
+    column: str, verbose_map: Mapping[str, Any] | None
+) -> list[str]:
+    """Exported headers whose source column is ``column``.
+
+    ``_header_aliases`` maps a header back to its source. A verbose label that
+    equals another column's raw name belongs to that other column, so it is
+    not listed here.
+    """
+    if not verbose_map:
+        return [column]
+    candidates = [column]
+    verbose = verbose_map.get(column)
+    if verbose is not None and str(verbose) not in candidates:
+        candidates.append(str(verbose))
+    for raw, label in verbose_map.items():
+        for name in (str(raw), str(label)):
+            if name not in candidates:
+                candidates.append(name)
+    owned = [
+        name
+        for name in candidates
+        if _header_aliases(name, verbose_map)[:1] == [column]
+    ]
+    return owned or [column]
 
 
 def _first_mapped_value(mapping: Mapping[str, Any], aliases: list[str]) -> Any | None:

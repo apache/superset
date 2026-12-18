@@ -18,6 +18,7 @@
 import io
 from datetime import datetime
 
+import pandas as pd
 from openpyxl import load_workbook, Workbook
 
 from superset.utils.excel_display import (
@@ -25,6 +26,7 @@ from superset.utils.excel_display import (
     attach_datasource_formats,
     d3_number_to_excel,
     d3_time_to_excel,
+    detected_currency_from_frame,
     ExcelColumnDisplay,
     styles_from_pivot_form_data,
     styles_from_table_form_data,
@@ -200,6 +202,17 @@ def test_styles_from_table_form_data_resolves_auto_currency() -> None:
         },
     )
     assert plain["revenue"].number_format == "#,##0.00"
+
+
+def test_detected_currency_uses_renamed_column_not_colliding_label() -> None:
+    """A verbose label equal to the currency column's raw name is not that column."""
+    frame = pd.DataFrame({"currency": ["not-a-code"], "Money": ["USD"]})
+    code = detected_currency_from_frame(
+        frame,
+        {"currency_code_column": "currency"},
+        verbose_map={"fx": "currency", "currency": "Money"},
+    )
+    assert code == "USD"
 
 
 def test_apply_column_display_on_generated_workbook() -> None:

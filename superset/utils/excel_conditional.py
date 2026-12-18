@@ -49,6 +49,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from superset.constants import SHOW_VALUES_AS_PERCENT_MODES
 from superset.utils.excel_display import (
     _header_aliases,
+    _sheet_headers_for_column,
     detected_currency_from_frame,
     ExcelColumnDisplay,
     refresh_sheet_bounds,
@@ -249,28 +250,8 @@ def _header_matches(sheet_header: str, column: str) -> bool:
 def _rule_column_aliases(
     column: str, verbose_map: Optional[Mapping[str, Any]]
 ) -> list[str]:
-    """Sheet headers owned by a rule column, using the same alias order as formats.
-
-    ``_header_aliases`` maps an exported header back to its source column. A
-    verbose label that equals another column's raw name belongs to that source,
-    so a rule on the raw name must not also claim the label.
-    """
-    if not verbose_map:
-        return [column]
-    candidates = [column]
-    verbose = verbose_map.get(column)
-    if verbose is not None and str(verbose) not in candidates:
-        candidates.append(str(verbose))
-    for raw, label in verbose_map.items():
-        for name in (str(raw), str(label)):
-            if name not in candidates:
-                candidates.append(name)
-    owned = [
-        name
-        for name in candidates
-        if _header_aliases(name, verbose_map)[:1] == [column]
-    ]
-    return owned or [column]
+    """Sheet headers owned by a rule column, using the same alias order as formats."""
+    return _sheet_headers_for_column(column, verbose_map)
 
 
 def _header_at(sheet: Worksheet, header_row: int, col_idx: int) -> str:
