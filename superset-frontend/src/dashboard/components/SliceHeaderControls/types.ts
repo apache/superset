@@ -17,6 +17,7 @@
  * under the License.
  */
 import { JsonObject, QueryData, QueryFormData } from '@superset-ui/core';
+import type { FullDataExportFormat } from 'src/components/FullDataExport';
 
 export interface SliceHeaderControlsProps {
   slice: {
@@ -57,6 +58,7 @@ export interface SliceHeaderControlsProps {
   exportFullCSV?: (sliceId: number, filename?: string) => void;
   exportXLSX?: (sliceId: number, filename?: string) => void;
   exportFullXLSX?: (sliceId: number, filename?: string) => void;
+  exportFullData?: (sliceId: number, format: FullDataExportFormat) => void;
   handleToggleFullSize: () => void;
 
   addDangerToast: (message: string) => void;

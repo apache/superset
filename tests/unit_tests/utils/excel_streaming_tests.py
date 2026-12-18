@@ -16,9 +16,11 @@
 # under the License.
 from __future__ import annotations
 
-from datetime import date, datetime
+import os
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -148,11 +150,25 @@ def test_sheet_name_utf16_dedupe_and_workbook_acceptance(tmp_path: Path) -> None
         (5, 5),
         (1.5, 1.5),
         (Decimal("2.5"), 2.5),
-        (datetime(2020, 1, 2, 3, 4, 5), "2020-01-02T03:04:05"),
-        (date(2020, 1, 2), "2020-01-02"),
     ],
 )
 def test_sanitize_cell(value: object, expected: object) -> None:
+    assert _sanitize_cell(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (datetime(2020, 1, 2, 3, 4, 5), "2020-01-02T03:04:05"),
+        (date(2020, 1, 2), "2020-01-02"),
+        (time(3, 4, 5), "03:04:05"),
+    ],
+)
+def test_sanitize_cell_falls_back_to_iso_for_temporals(
+    value: object, expected: object
+) -> None:
+    """Only for a caller writing outside ``_write_cell``; the export itself
+    writes real dates, which ``test_writer_writes_real_dates`` covers."""
     assert _sanitize_cell(value) == expected
 
 
@@ -244,6 +260,78 @@ def test_writer_keeps_url_like_strings_verbatim(tmp_path: Path) -> None:
 
     sheets = _read_workbook(path)
     assert [row[0] for row in sheets["data"][1:]] == values
+
+
+def test_writer_writes_real_dates(tmp_path: Path) -> None:
+    """Written as text, a column of timestamps cannot be sorted or filtered in
+    Excel, and the file disagrees with the buffered export of the same data."""
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet(
+        "data",
+        ["ts", "d", "t"],
+        [[datetime(2020, 1, 2, 3, 4, 5), date(2020, 1, 2), time(3, 4, 5)]],
+    )
+    writer.close()
+
+    row = _read_workbook(path)["data"][1]
+    assert row[0] == datetime(2020, 1, 2, 3, 4, 5)
+    assert row[1] == datetime(2020, 1, 2, 0, 0)
+    assert row[2] == time(3, 4, 5)
+
+
+def test_writer_keeps_pre_1900_dates_as_text(tmp_path: Path) -> None:
+    """Excel counts days from 1900-01-01. Written as a date, 1800-01-01 comes
+    back 1799-12-31 -- silently a day out -- and a 0001-01-01 sentinel becomes
+    a negative serial shown as #VALUE!. Text is accurate where a date is not."""
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet(
+        "data",
+        ["a", "b", "c", "d", "e"],
+        [
+            [
+                datetime(1800, 1, 2),
+                datetime(1, 1, 1),
+                date(1899, 12, 31),
+                date(1900, 1, 1),
+                datetime(1900, 1, 1),
+            ]
+        ],
+    )
+    writer.close()
+
+    row = _read_workbook(path)["data"][1]
+    assert row[0] == "1800-01-02T00:00:00"
+    assert row[1] == "0001-01-01T00:00:00"
+    assert row[2] == "1899-12-31"
+    # A plain date on the epoch is representable and stays a real date.
+    assert row[3] == datetime(1900, 1, 1, 0, 0)
+    # A *datetime* there is not: xlsxwriter would write serial 0 ("1900-01-00").
+    assert row[4] == "1900-01-01T00:00:00"
+
+
+def test_writer_drops_the_timezone_of_an_aware_timestamp(tmp_path: Path) -> None:
+    """xlsx has nowhere to put an offset. Dropping it keeps the cell a real
+    date, which is what the buffered export does with its frame too."""
+    path = str(tmp_path / "out.xlsx")
+    aware = datetime(2020, 1, 2, 3, 4, 5, tzinfo=timezone(timedelta(hours=2)))
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet("data", ["ts"], [[aware]])
+    writer.close()
+
+    assert _read_workbook(path)["data"][1][0] == datetime(2020, 1, 2, 3, 4, 5)
+
+
+def test_writer_keeps_booleans_out_of_the_date_path(tmp_path: Path) -> None:
+    """``bool`` is an ``int``, not a ``date``, but the ordering of those checks
+    is exactly the kind of thing that breaks silently."""
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet("data", ["flag"], [[True]])
+    writer.close()
+
+    assert _read_workbook(path)["data"][1][0] is True
 
 
 def test_writer_quotes_formula_cells(tmp_path: Path) -> None:
@@ -382,3 +470,176 @@ def test_add_image_sheet_dedupes_and_composes_with_data_sheets(
     # The image sheet name is de-duplicated against the existing data sheet.
     assert list(sheets.keys()) == ["10 - Chart", "10 - Chart~2"]
     assert _read_media(path) == ["xl/media/image1.png"]
+
+
+# --- add_rolling_sheets ---
+
+
+@pytest.fixture
+def small_sheets(monkeypatch: pytest.MonkeyPatch) -> int:
+    """Shrink the per-sheet limit so roll-over is testable in milliseconds."""
+    monkeypatch.setattr(excel_streaming, "MAX_DATA_ROWS_PER_SHEET", 3)
+    return 3
+
+
+def _rolling(path: str, rows: list[list[object]], name: str = "Data") -> int:
+    writer = StreamingXlsxWriter(path)
+    try:
+        return writer.add_rolling_sheets(name, ["n"], rows)
+    finally:
+        writer.close()
+
+
+def test_rolling_sheets_keeps_every_row(tmp_path: Path, small_sheets: int) -> None:
+    """The point of the export: a result larger than one worksheet is spread
+    across several rather than cut off at the limit."""
+    path = str(tmp_path / "out.xlsx")
+
+    assert _rolling(path, [[n] for n in range(7)]) == 7
+
+    sheets = _read_workbook(path)
+    assert list(sheets) == ["Data", "Data~2", "Data~3"]
+    # Every sheet repeats the header, and no row is missing or duplicated.
+    assert [row for rows in sheets.values() for row in rows[1:]] == [
+        [n] for n in range(7)
+    ]
+    assert all(rows[0] == ["n"] for rows in sheets.values())
+
+
+def test_rolling_sheets_adds_no_truncation_notice(
+    tmp_path: Path, small_sheets: int
+) -> None:
+    """``add_sheet`` cuts off and says so; this one has nothing to confess."""
+    path = str(tmp_path / "out.xlsx")
+
+    _rolling(path, [[n] for n in range(7)])
+
+    cells = [
+        str(cell)
+        for rows in _read_workbook(path).values()
+        for row in rows
+        for cell in row
+    ]
+    assert not any("Truncated" in cell for cell in cells)
+
+
+def test_rolling_sheets_fills_one_sheet_exactly(
+    tmp_path: Path, small_sheets: int
+) -> None:
+    """A count that lands on the limit must not leave a header-only sheet
+    behind it."""
+    path = str(tmp_path / "out.xlsx")
+
+    assert _rolling(path, [[n] for n in range(3)]) == 3
+
+    sheets = _read_workbook(path)
+    assert list(sheets) == ["Data"]
+    assert sheets["Data"] == [["n"], [0], [1], [2]]
+
+
+def test_rolling_sheets_fills_several_sheets_exactly(
+    tmp_path: Path, small_sheets: int
+) -> None:
+    path = str(tmp_path / "out.xlsx")
+
+    assert _rolling(path, [[n] for n in range(6)]) == 6
+
+    assert list(_read_workbook(path)) == ["Data", "Data~2"]
+
+
+def test_rolling_sheets_writes_a_header_for_an_empty_result(
+    tmp_path: Path, small_sheets: int
+) -> None:
+    """A workbook with no sheets at all is not a readable file, and "no rows"
+    is a legitimate answer."""
+    path = str(tmp_path / "out.xlsx")
+
+    assert _rolling(path, []) == 0
+
+    assert _read_workbook(path) == {"Data": [["n"]]}
+
+
+def test_rolling_sheets_streams_rather_than_buffering(
+    tmp_path: Path, small_sheets: int
+) -> None:
+    """Rows are pulled one at a time, so an uncapped export's memory does not
+    grow with the size of the result.
+
+    Checking only that the rows were all read passes just as happily against
+    a writer that buffers them with ``list()`` first, so assert each row is on
+    a sheet before the next is pulled."""
+    pulled = 0
+    written = 0
+
+    path = str(tmp_path / "out.xlsx")
+
+    class _Counting(StreamingXlsxWriter):
+        def _write_cell(self, worksheet: Any, row: int, col: int, value: Any) -> None:
+            nonlocal written
+            if col == 0:
+                written += 1
+            super()._write_cell(worksheet, row, col, value)
+
+    def rows():
+        nonlocal pulled
+        for n in range(7):
+            # Every row already on a sheet (headers go through write_row, so
+            # they are not counted). A buffering writer would sit at 0 while
+            # this climbed.
+            assert written >= pulled, f"row {n} pulled with {written} written"
+            pulled += 1
+            yield [n]
+
+    writer = _Counting(path)
+    try:
+        generator = rows()
+        assert pulled == 0
+        assert writer.add_rolling_sheets("Data", ["n"], generator) == 7
+    finally:
+        writer.close()
+
+
+def test_add_sheet_still_truncates(tmp_path: Path, small_sheets: int) -> None:
+    """The dashboard Excel export's behaviour is unchanged: one sheet, cut off
+    with a visible notice."""
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    try:
+        # One row of the cap is reserved for the notice.
+        assert writer.add_sheet("Data", ["n"], [[n] for n in range(7)]) == 2
+    finally:
+        writer.close()
+
+    sheets = _read_workbook(path)
+    assert list(sheets) == ["Data"]
+    assert sheets["Data"][-1] == ["[Truncated: only first 2 rows exported]"]
+
+
+def test_the_workbook_allows_zip64(tmp_path: Path) -> None:
+    """A full sheet of a few dozen columns puts its XML past the 2 GiB a plain
+    zip entry holds, and xlsxwriter fails at close() -- after the export has
+    already done all of its work."""
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    try:
+        assert writer._workbook.allow_zip64 is True  # noqa: SLF001
+    finally:
+        writer.close()
+
+
+def test_discard_releases_the_workbooks_temp_files(tmp_path: Path) -> None:
+    """Abandoning a workbook leaks xlsxwriter's per-worksheet row-data file --
+    it survives garbage collection -- so the timeout path has to let go of it
+    explicitly rather than just dropping the writer."""
+    writer = StreamingXlsxWriter(str(tmp_path / "out.xlsx"))
+    writer.add_rolling_sheets("Data", ["n"], [[n] for n in range(5)])
+    names = [
+        worksheet.row_data_filename  # noqa: SLF001
+        for worksheet in writer._workbook.worksheets()  # noqa: SLF001
+    ]
+    assert names
+    assert all(os.path.exists(name) for name in names)
+
+    writer.discard()
+
+    assert not any(os.path.exists(name) for name in names)
