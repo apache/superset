@@ -475,3 +475,25 @@ def test_extension_overrides_with_the_older_signature_keep_working() -> None:
     assert checked_props(Legacy, props, None, previous) == props
     assert control_value_errors(Forwarding, props, previous) == []
     assert calls == [{"values": props}, {"previous_values": previous}]
+
+
+def test_an_unchanged_template_that_moved_is_still_grandfathered() -> None:
+    """Inserting a series shifts saved templates without changing them."""
+    legacy = '{{formatDate value "MMM YYYY"}}'
+    previous = chart_props(legacy)
+    next_props = deepcopy(previous)
+    series = next_props["echartsOptions"]["series"]
+    series.insert(0, {"label": {"formatter": {"$template": "{{value}}"}}})
+    assert (
+        registry["echarts"].validate_control_values(
+            next_props, previous_values=previous
+        )
+        == []
+    )
+    series[0]["label"]["formatter"]["$template"] = '{{formatDate value "%F"}}'
+    errors = registry["echarts"].validate_control_values(
+        next_props, previous_values=previous
+    )
+    assert [error["loc"] for error in errors] == [
+        ["echartsOptions", "series", "0", "label", "formatter", "$template"]
+    ]

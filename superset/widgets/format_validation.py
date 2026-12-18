@@ -229,9 +229,11 @@ def validate_template_formats(
         if isinstance(previous, str)
         else dict(template_strings(previous))
     )
+    # A saved source is unchanged wherever it moved, e.g. after a series insert.
+    unchanged = {source for source in old.values() if isinstance(source, str)}
     errors: list[InitErrorDetails] = []
     for path, source in templates:
-        if old.get(path, MISSING) == source:
+        if source in unchanged:
             continue
         for argument in format_arguments(source):
             spec = argument.format
