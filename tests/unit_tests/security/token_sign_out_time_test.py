@@ -319,6 +319,29 @@ def test_rejected_api_key_restores_the_previous_request_user(user: User) -> None
     assert g._api_key_user is True
 
 
+def test_rejected_jwt_leaves_no_request_user(user: User) -> None:
+    _disable_and_reenable(user)
+    g.pop("user", None)
+    jwt_data = {"sub": str(user.id), "iat": int(ISSUED.timestamp())}
+
+    assert security_manager.load_user_jwt({}, jwt_data) is None
+    assert "user" not in g
+
+
+def test_failed_check_restores_the_request_user(user: User, mocker: Any) -> None:
+    _disable_and_reenable(user)
+    g.user = "previous user"
+    mocker.patch(
+        "superset.security.session_invalidation.is_credential_invalidated",
+        side_effect=RuntimeError("lookup failed"),
+    )
+    jwt_data = {"sub": str(user.id), "iat": int(LATER.timestamp())}
+
+    with pytest.raises(RuntimeError, match="lookup failed"):
+        security_manager.load_user_jwt({}, jwt_data)
+    assert g.user == "previous user"
+
+
 # -- Issue time handling --
 
 
@@ -340,3 +363,4 @@ def test_issue_time_equal_to_sign_out_time_is_accepted(user: User) -> None:
 
     assert is_credential_invalidated(user, epoch - 1) is True
     assert is_credential_invalidated(user, int(epoch)) is False
+    assert is_credential_invalidated(user, 10**400) is False

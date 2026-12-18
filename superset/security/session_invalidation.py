@@ -153,7 +153,7 @@ def is_credential_invalidated(user: Any, issued_at: Any) -> bool:
     if (
         isinstance(issued_at, bool)
         or not isinstance(issued_at, (int, float))
-        or not math.isfinite(issued_at)
+        or (isinstance(issued_at, float) and not math.isfinite(issued_at))
     ):
         issued_at = None
     return is_session_invalidated(issued_at, _get_user_invalidated_at(user))
