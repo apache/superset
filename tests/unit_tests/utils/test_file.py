@@ -247,3 +247,33 @@ def test_chart_export_path_fits_windows_max_path() -> None:
 )
 def test_sanitize_title(raw: str, expected: str) -> None:
     assert sanitize_title(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "model_name,expected_filename",
+    [
+        ("CON", "_CON"),
+        ("con", "_con"),
+        ("PRN", "_PRN"),
+        ("AUX", "_AUX"),
+        ("NUL", "_NUL"),
+        ("COM1", "_COM1"),
+        ("lpt9", "_lpt9"),
+        # The extension the export code appends does not unreserve the name.
+        ("CON.yaml", "_CON.yaml"),
+        # Names that merely start with a reserved word are fine as they are.
+        ("Console", "Console"),
+        ("COM10", "COM10"),
+        ("contact", "contact"),
+    ],
+)
+def test_get_filename_escapes_windows_reserved_names(
+    model_name: str, expected_filename: str
+) -> None:
+    """Reserved device names cannot be extracted on Windows, extension or not."""
+    assert get_filename(model_name, 132, skip_id=True) == expected_filename
+
+
+def test_get_filename_reserved_name_with_id_suffix_is_unchanged() -> None:
+    """The id suffix already moves the name clear of the reserved word."""
+    assert get_filename("CON", 132) == "CON_132"
