@@ -352,9 +352,10 @@ def test_restore_rejects_policy_before_reverting(mocker: MockerFixture) -> None:
     command.return_value.run.side_effect = lambda: restore_version(
         Dashboard, dashboard.uuid, 1, entity=dashboard
     )
-    response = restore_version_endpoint(
-        api, Dashboard, command, str(dashboard.uuid), str(uuid4())
-    )
+    with current_app.test_request_context(method="POST"):
+        response = restore_version_endpoint(
+            api, Dashboard, command, str(dashboard.uuid), str(uuid4())
+        )
     assert response == "response-422"
     assert api.response.call_args.args == (422,)
     assert api.response.call_args.kwargs["errors"]
