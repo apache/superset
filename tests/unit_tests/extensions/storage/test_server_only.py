@@ -129,10 +129,18 @@ def test_rest_api_regular_key_unchanged(app: Flask, db_session: Session) -> None
 
 
 def test_rest_api_hides_shared_server_only_key(app: Flask, db_session: Session) -> None:
-    """`?shared=true` gets the same treatment."""
+    """`?shared=true` gets the same treatment, even with frontend access."""
     shared = {"shared": "true"}
     with app.app_context():
-        ExtensionStorageDAO.set(EXT, "cfg", b'"x"', user_fk=None, server_only=True)
+        # readwrite, so only the server-only scope keeps REST away from it.
+        ExtensionStorageDAO.set(
+            EXT,
+            "cfg",
+            b'"x"',
+            user_fk=None,
+            server_only=True,
+            frontend_access="readwrite",
+        )
         body, _ = _call(app, "GET", "", query_string=shared)
         assert body["count"] == 0
         body, _ = _call(app, "GET", "/cfg", query_string=shared)
@@ -143,6 +151,9 @@ def test_rest_api_hides_shared_server_only_key(app: Flask, db_session: Session) 
         row = _row("cfg", user_fk=None, server_only=True)
         assert row is not None
         assert row.value == b'"x"'
+        regular = _row("cfg", user_fk=None)
+        assert regular is not None
+        assert regular.value == b"1"
 
 
 def test_backend_server_only_and_regular_entries_are_separate(
