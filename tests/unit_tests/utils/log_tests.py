@@ -1258,6 +1258,9 @@ def test_redact_request_payload_masks_sensitive_keys_at_any_depth() -> None:
         "sas_token",
         "private_key_pwd",
         "passwd",
+        "authorization",
+        "cookie",
+        "draft_token",
     ]
     nested = {
         "outer": [{"keep": "visible", name: f"CANARY-name-{name}"} for name in names],
@@ -2571,3 +2574,57 @@ def test_webhook_rule_applies_to_top_level_recipients_only() -> None:
         {"recipients": [masked]},
         {"extra": {"recipients": [kept]}},
     ]
+
+
+@pytest.mark.parametrize("key", ["encrypted_extra", "masked_encrypted_extra"])
+def test_redact_request_payload_masks_sensitive_keys_whole_in_encrypted_fields(
+    key: str,
+) -> None:
+    """Inside a leaf-masking container a sensitive key's whole value is masked, so
+    the names of the fields nested under it are not logged."""
+    value = {
+        "Credentials": {"INNER-FIELD-NAME": "v", "nested": ["x", {"deep-name": "y"}]},
+        "private_key": {"inner-key-name": "v"},
+        "project_id": "p",
+        "empty": {},
+        "token": "",
+    }
+    expected = {
+        "Credentials": _M,
+        "private_key": _M,
+        "project_id": _M,
+        "empty": {},
+        "token": "",
+    }
+    from_dict = log_module.redact_request_payload({key: value})
+    assert from_dict[key] == expected
+    from_string = log_module.redact_request_payload({key: json.dumps(value)})
+    assert json.loads(from_string[key]) == expected
+
+
+def test_redact_request_payload_masks_sensitive_keys_whole_in_connect_args() -> None:
+    redacted = log_module.redact_request_payload(
+        {"connect_args": {"credentials": {"inner-key-name": "v"}, "sslmode": "x"}}
+    )
+    assert redacted == {"connect_args": {"credentials": _M, "sslmode": _M}}
+
+
+def test_redaction_failure_warning_does_not_echo_the_exception_text(
+    app_context: None, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    marker = "CANARY-exception-text-5c1d"
+    mocker.patch(
+        "superset.utils.log.redact_request_payload",
+        side_effect=RuntimeError(f"cannot redact {marker}"),
+    )
+    _capture_rows(mocker)
+    with (
+        caplog.at_level("DEBUG"),
+        current_app.test_request_context(
+            "/api/v1/database/", method="POST", json={"password": marker}
+        ),
+    ):
+        DBEventLogger().log_with_context(action="probe", object_ref="Invented.post")
+    assert "could not be redacted" in caplog.text
+    assert marker not in caplog.text
+    assert not any(record.exc_info for record in caplog.records)

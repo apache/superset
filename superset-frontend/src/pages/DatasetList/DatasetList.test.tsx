@@ -860,6 +860,46 @@ test('semantic-view creation link opens the semantic-view modal', async () => {
   }
 });
 
+test('semantic-view creation link selects the layer it names', async () => {
+  const previousFlags = window.featureFlags;
+  window.featureFlags = {
+    ...previousFlags,
+    [FeatureFlag.SemanticLayers]: true,
+  };
+  try {
+    // The semantic view dialog lists layers without a query string.
+    fetchMock.get('glob:*/api/v1/semantic_layer/', {
+      result: [{ uuid: 'layer-1', name: 'New layer' }],
+    });
+    fetchMock.post('glob:*/api/v1/semantic_layer/layer-1/schema/runtime', {
+      result: { properties: {} },
+    });
+    fetchMock.post('glob:*/api/v1/semantic_layer/layer-1/views', {
+      result: [],
+    });
+    renderDatasetList(
+      mockAdminUser,
+      {},
+      {},
+      '/tablemodelview/list/?create=semantic_view&semantic_layer=layer-1',
+      <LocationSearch />,
+    );
+    const select = await screen.findByRole('combobox', {
+      name: 'Semantic layer',
+    });
+    await waitFor(() =>
+      expect(select.closest('.ant-select')).toHaveTextContent('New layer'),
+    );
+    const search = new URLSearchParams(
+      screen.getByTestId('location-search').textContent ?? '',
+    );
+    expect(search.has('create')).toBe(false);
+    expect(search.has('semantic_layer')).toBe(false);
+  } finally {
+    window.featureFlags = previousFlags;
+  }
+});
+
 test.each([
   ['Semantic Layers disabled', false, ['can_read', 'can_write']],
   ['dataset write denied', true, ['can_read']],

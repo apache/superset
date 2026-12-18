@@ -776,10 +776,8 @@ def test_values_for_column_double_percents(
 
     result = table.values_for_column("starts_with_A")
 
-    # Verify the result
     assert result == ["yes", "nope"]
 
-    # Verify read_sql_query was called
     read_sql_mock.assert_called_once()
 
     # Get the SQL that was passed to read_sql_query
@@ -1313,7 +1311,6 @@ def test_process_orderby_expression_with_template_processor(
         table_name="t",
     )
 
-    # Create a mock template processor
     template_processor = Mock()
 
     # Mock the _process_sql_expression to verify it receives the prefixed expression
@@ -1866,7 +1863,6 @@ def test_process_select_expression_with_template_processor(
         table_name="t",
     )
 
-    # Create a mock template processor
     template_processor = Mock()
 
     # Mock the _process_sql_expression to verify it receives the prefixed expression
@@ -2151,11 +2147,9 @@ def test_reapply_query_filters_with_fetch_values_predicate(database: Database) -
         columns=[TableColumn(column_name="value", type="INTEGER")],
     )
 
-    # Mock fetch_values_predicate
     fetch_predicate = sa.column("value").in_([1, 2, 3])
     table.fetch_values_predicate = True
 
-    # Mock get_fetch_values_predicate method
     mock_template_processor = Mock()
     with patch.object(
         table, "get_fetch_values_predicate", return_value=fetch_predicate
@@ -2163,7 +2157,6 @@ def test_reapply_query_filters_with_fetch_values_predicate(database: Database) -
         # Create a simple query
         qry = sa.select(sa.column("value"))
 
-        # Call the method with apply_fetch_values_predicate=True
         result_qry = table._reapply_query_filters(
             qry=qry,
             apply_fetch_values_predicate=True,
@@ -2450,7 +2443,6 @@ def test_get_temporal_column_for_filter() -> None:
     from superset.connectors.sqla.models import SqlaTable
     from superset.utils.core import FilterOperator
 
-    # Create a mock SqlaTable with columns
     table = SqlaTable()
     # Test Strategy 1: Use column from existing TEMPORAL_RANGE filter
     query_object = QueryObject(
