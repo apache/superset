@@ -448,10 +448,11 @@ export const hydrateDashboard =
             : metadata,
           userId: user.userId ? String(user.userId) : null, // legacy, please use state.user instead
           dash_edit_perm: canEdit,
-          ...(isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) ||
-          metadata?.auto_refresh_policy !== undefined
-            ? { refreshSettingsBaseline: getRefreshSettingsBaseline(metadata) }
-            : {}),
+          refreshSettingsBaseline:
+            isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) ||
+            metadata?.auto_refresh_policy !== undefined
+              ? getRefreshSettingsBaseline(metadata)
+              : undefined,
           dash_save_perm: canUserSaveAsDashboard(dashboard, user),
           dash_share_perm: findPermission(
             'can_share_dashboard',

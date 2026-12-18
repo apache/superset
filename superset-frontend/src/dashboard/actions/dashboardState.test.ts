@@ -25,6 +25,11 @@ import {
   getLabelsColorMap,
   isFeatureEnabled,
 } from '@superset-ui/core';
+import { createMemoryHistory } from 'history';
+import {
+  hydrateDashboard,
+  HydrateDashboardData,
+} from 'src/dashboard/actions/hydrate';
 import { createStore, applyMiddleware } from 'redux';
 import thunk from 'redux-thunk';
 import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
@@ -3206,3 +3211,75 @@ test('deferred chart color calculations cannot cross into or out of a snapshot',
     jest.useRealTimers();
   }
 });
+
+test.each(['switch', 'exit'])(
+  'a flag-off copy of a legacy null uses zero after %s',
+  async which => {
+    disableConfirmDashboardDiff();
+    try {
+      const { getState, dispatch, data } = setupPolicySave();
+      postStub.mockResolvedValue({ json: { result: { id: 123 } } });
+      const state = getState();
+      state.user = { userId: 1, roles: {} };
+      const load = (
+        id: number,
+        metadata: Record<string, unknown>,
+        versionPreview?: 'snapshot' | 'exit',
+      ) => {
+        const action = hydrateDashboard({
+          history: createMemoryHistory(),
+          activeTabs: null,
+          chartStates: null,
+          charts: [],
+          dataMask: {},
+          versionPreview,
+          dashboard: {
+            id,
+            dashboard_title: 'Example',
+            owners: [],
+            metadata,
+            position_data: {},
+          } as unknown as HydrateDashboardData,
+        })(
+          jest.fn(action => action),
+          getState,
+        );
+        state.dashboardInfo = dashboardInfoReducer(state.dashboardInfo, action);
+        state.dashboardState = dashboardStateReducer(
+          state.dashboardState,
+          action,
+        );
+      };
+      if (which === 'exit') load(192, { refresh_frequency: null });
+      load(
+        which === 'exit' ? 192 : 191,
+        { refresh_frequency: 0, auto_refresh_policy: {} },
+        which === 'exit' ? 'snapshot' : undefined,
+      );
+      load(
+        192,
+        { refresh_frequency: null },
+        which === 'exit' ? 'exit' : undefined,
+      );
+      expect(state.dashboardInfo.metadata.refresh_frequency).toBeNull();
+      await saveDashboardRequest(
+        {
+          ...data,
+          metadata: {
+            ...state.dashboardInfo.metadata,
+            positions: data.metadata.positions,
+          },
+        },
+        192,
+        SAVE_TYPE_NEWDASHBOARD,
+      )(dispatch, getState);
+      const sent = JSON.parse(
+        postStub.mock.calls[0][0].jsonPayload.json_metadata,
+      );
+      expect(sent.refresh_frequency).toBe(0);
+      expect(state.dashboardInfo.refreshSettingsBaseline).toBeUndefined();
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
