@@ -650,7 +650,7 @@ def test_preview_resolves_the_drafts_authorized_canvas_once() -> None:
     draft = MagicMock(canvas=Canvas(id=7, slug="authorized"), token="tok")  # noqa: S106
     draft.definition = _preview_canvas({"widgetId": "saved"})
     draft.resolver.return_value.widgets.return_value = {
-        "saved": MagicMock(widget_type="markdown", props={})
+        "saved": MagicMock(widget_type="markdown", props={}, schema_version=1)
     }
     with (
         patch(f"{PREVIEW}.load_draft", return_value=draft) as load,
@@ -959,3 +959,39 @@ def test_preview_sends_field_metadata_to_the_renderer_and_agent(
     assert payload["coltypes"] == response["coltypes"] == data.coltypes
     assert payload["rows"] == rows
     assert payload["props"] == node["props"]
+
+
+@pytest.mark.parametrize("version", [2, 99])
+def test_preview_renders_stored_widgets_as_the_canvas_page_does(version: int) -> None:
+    """Older props are upgraded before the renderer sees them; newer stay as stored."""
+    from superset_core.canvas import StoredWidget
+
+    from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
+    from superset.widgets.registry import registry
+
+    stored = {
+        "dataBinding": {"datasetId": 13, "metrics": ["amount"]},
+        "chartType": "bar",
+    }
+    resolver = MagicMock()
+    resolver.widgets.return_value = {
+        "w1": StoredWidget("echarts", version, "Revenue", dict(stored))
+    }
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.get_widget_resolver", return_value=resolver),
+        patch(f"{PREVIEW}.run_binding", return_value=PlacementData([], None, None)),
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(f"{PREVIEW}._render", return_value={"option": {}}) as render,
+    ):
+        dao.load.return_value = _preview_canvas({"widgetId": "w1"})
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": "http://renderer"}
+        _preview_widget_impl(1, "chart", dark=False)
+
+    props = render.call_args.args[1]
+    if version > registry["echarts"].schema_version:
+        assert props == stored
+    else:
+        # The v2-to-v3 migrator pins legacy number displays, as the page sees.
+        assert props["inheritMetricFormats"] is False
+        assert props["dataBinding"]["datasetId"] == 13
