@@ -43,11 +43,17 @@ from uuid import UUID
 import sqlalchemy as sa
 from flask import Response
 from flask_appbuilder import Model
+from flask_babel import gettext as _
 from sqlalchemy.orm import scoped_session, Session
 
 from superset.daos.version import VersionDAO
 from superset.extensions import db, security_manager
-from superset.versioning.etag import set_version_etag_by_uuid
+from superset.versioning.etag import (
+    is_conditional_write,
+    set_version_etag,
+    set_version_etag_by_uuid,
+    StaleEntityError,
+)
 from superset.versioning.schemas import VersionListItemSchema
 
 #: Serializer for version rows (list items and the ``_version`` block of a
@@ -498,6 +504,49 @@ def get_version_endpoint(
     return response
 
 
+def _stale_restore_message(model_cls: type[Model]) -> str:
+    """User-facing 412 text for a restore refused by a stale ``If-Match``.
+
+    Whole sentences per entity, rather than one template with the noun
+    interpolated, so each translates naturally.
+    """
+    messages: dict[str, str] = {
+        "Slice": _(
+            "The chart was changed by another user or browser tab after you "
+            "opened it. Reopen it to pick up the latest version, then choose "
+            "the version to restore again."
+        ),
+        "Dashboard": _(
+            "The dashboard was changed by another user or browser tab after "
+            "you opened it. Reopen it to pick up the latest version, then "
+            "choose the version to restore again."
+        ),
+        "SqlaTable": _(
+            "The dataset was changed by another user or browser tab after you "
+            "opened it. Reopen it to pick up the latest version, then choose "
+            "the version to restore again."
+        ),
+    }
+    return messages.get(
+        model_cls.__name__,
+        _(
+            "This item was changed by another user or browser tab after you "
+            "opened it. Reopen it to pick up the latest version, then choose "
+            "the version to restore again."
+        ),
+    )
+
+
+def _restore_success_message(skipped_slice_ids: list[int]) -> str:
+    """Report any snapshot charts that could not be reattached."""
+    if not skipped_slice_ids:
+        return "OK"
+    return (
+        f"OK; {len(skipped_slice_ids)} chart(s) referenced by "
+        "the snapshot are no longer available and were not reattached"
+    )
+
+
 def restore_version_endpoint(
     api: Any,
     model_cls: type[Model],
@@ -538,7 +587,24 @@ def restore_version_endpoint(
     )
 
     try:
-        result = command_cls(entity_uuid, version_uuid).run()
+        result = command_cls(
+            entity_uuid,
+            version_uuid,
+            # Optional: a request without If-Match restores unconditionally,
+            # so existing clients are unaffected.
+            enforce_if_match=is_conditional_write(),
+        ).run()
+    except StaleEntityError as ex:
+        # Same contract as the dataset PUT's stale If-Match: 412, nothing
+        # written, and the live ETag so the client can refetch and decide
+        # again. (The chart and dashboard PUTs don't check If-Match yet.)
+        return set_version_etag(
+            api.response(
+                412,
+                message=_stale_restore_message(model_cls),
+            ),
+            ex.current_version_uuid,
+        )
     except DashboardRefreshPolicyInvalidError as ex:
         return api.response(422, message=ex.normalized_messages(), errors=ex.errors)
     except command_cls.not_found_exc:
@@ -569,12 +635,7 @@ def restore_version_endpoint(
         logger.exception("Error restoring %s version", model_cls.__name__)
         return api.response_422(message=str(ex))
 
-    message = "OK"
-    if result.skipped_slice_ids:
-        message = (
-            f"OK; {len(result.skipped_slice_ids)} chart(s) referenced by "
-            "the snapshot are no longer available and were not reattached"
-        )
+    message = _restore_success_message(result.skipped_slice_ids)
     return set_version_etag_by_uuid(
         api.response(200, message=message),
         model_cls,

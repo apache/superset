@@ -159,6 +159,8 @@ def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
         value_obj = json.loads(value)
     except json.JSONDecodeError as ex:
         raise ValidationError("JSON not valid") from ex
+    if not isinstance(value_obj, dict):
+        raise ValidationError("JSON metadata must be an object")
     errors = DashboardJSONMetadataSchema().validate(value_obj, partial=False)
     if errors:
         raise ValidationError(errors)
@@ -719,6 +721,15 @@ class DashboardScreenshotPostSchema(Schema):
         ),
         metadata={"description": "A list of tuples, each containing two strings."},
     )
+    chartStates = fields.Dict(  # noqa: N815
+        allow_none=True,
+        metadata={
+            "description": (
+                "An object mapping chart ids to their client-side state, such as "
+                "table sort order, so the rendered screenshot matches the dashboard."
+            )
+        },
+    )
 
 
 class ChartFavStarResponseResult(Schema):
@@ -813,6 +824,7 @@ class CacheScreenshotSchema(Schema):
         fields.List(fields.Str(), validate=lambda x: len(x) == 2), required=False
     )
     permalinkKey = fields.Str(required=False)  # noqa: N815
+    chartStates = fields.Dict(required=False, allow_none=True)  # noqa: N815
 
 
 class DashboardExportXlsxPostSchema(Schema):

@@ -112,8 +112,8 @@ def find_chart_uuids(position: dict[str, Any]) -> set[str]:
 
 def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
     uuids: set[str] = set()
-    for native_filter in metadata.get("native_filter_configuration", []):
-        targets = native_filter.get("targets", [])
+    for native_filter in metadata.get("native_filter_configuration") or []:
+        targets = native_filter.get("targets") or []
         for target in targets:
             dataset_uuid = target.get("datasetUuid")
             if dataset_uuid:
@@ -132,7 +132,8 @@ def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
         for child in position.values()
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
         )
     }
@@ -225,7 +226,8 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     for child in position.values():
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
             and child["meta"]["uuid"] in chart_ids
         ):

@@ -1578,7 +1578,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
         metadata = derive_metadata_scopes(
             dashboard, json.loads(dashboard.json_metadata or "{}")
         )
-        native_filter_configuration = metadata.get("native_filter_configuration", [])
+        native_filter_configuration = metadata.get("native_filter_configuration") or []
 
         tab_filters = defaultdict(list)
         for filter in native_filter_configuration:
@@ -1604,8 +1604,8 @@ class DashboardDAO(BaseDAO[Dashboard]):
             except (json.JSONDecodeError, TypeError):
                 _parsed = {}
             metadata = _parsed if isinstance(_parsed, dict) else {}
-            native_filter_configuration = metadata.get(
-                "native_filter_configuration", []
+            native_filter_configuration = (
+                metadata.get("native_filter_configuration") or []
             )
             reordered_filter_ids: list[int] = attributes.get("reordered", [])
             deleted_ids = set(attributes.get("deleted", []))

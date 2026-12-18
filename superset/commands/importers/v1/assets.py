@@ -46,6 +46,7 @@ from superset.commands.importers.v1.utils import (
     import_tag,
     load_configs,
     load_metadata,
+    summarize_validation_errors,
     validate_metadata_type,
 )
 from superset.commands.query.importers.v1.utils import import_saved_query
@@ -508,6 +509,5 @@ class ImportAssetsCommand(BaseCommand):
 
         if exceptions:
             raise CommandInvalidError(
-                "Error importing assets",
-                exceptions,
+                summarize_validation_errors("assets", exceptions), exceptions
             )
