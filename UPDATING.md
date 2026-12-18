@@ -89,6 +89,16 @@ assists people when migrating to a new version.
 
 - [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
 
+- [47234](https://github.com/apache/superset/pull/47234): The MCP service's rendered PNG chart preview (`get_chart_preview` with
+  `format="png"`) is now off by default. Set `MCP_PNG_PREVIEW_ENABLED = True` in
+  `superset_config.py` to keep using it. It also gains a hard capture timeout
+  (`MCP_PNG_PREVIEW_TIMEOUT_SECONDS`), a concurrency cap
+  (`MCP_PNG_PREVIEW_MAX_CONCURRENT`) and a per-user rate limit
+  (`MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER`). Each user may hold only one capture
+  slot per MCP process. Only boolean `True` enables PNG; string values fail
+  closed. Invalid numeric limits return `ConfigurationError`; see the MCP
+  service README.
+
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
   is now gated by its own `can_export_as_example on Dashboard` permission
   instead of `can_export on Dashboard`. The permission is granted only to the
@@ -154,6 +164,55 @@ assists people when migrating to a new version.
   of reaching the provider. Saved charts that sort by a metric not on the chart
   fail with this error after upgrade; edit the chart to change the sort or add
   the metric. A Box Plot's "Series limit by" metric is not affected.
+
+- [47190](https://github.com/apache/superset/pull/47190): Exported dataset YAML
+  carries `rls_filters`, the names of the row level security rules linked to the
+  dataset (the rules themselves are not exported). Chart, dashboard, database and
+  full-asset exports embed the same dataset YAML, so they carry the names too, and
+  anyone who can export sees them. On import the dataset is added to each named
+  rule it is not linked to yet. This also applies when a chart, database or
+  dashboard import reuses an existing dataset unchanged.
+  - Names are resolved on the target instance, and its definition of each rule
+    is the one that applies.
+  - An import fails (HTTP 400) when a named rule does not exist on the target,
+    for example when copying a production dashboard into a development
+    instance. Create rules with those names first, or remove the names from
+    `rls_filters`. A rule needs a dataset when it is created, and its clause
+    applies to that dataset right away. If none of the bundle's datasets exist
+    yet, create the rule with a placeholder virtual dataset on any database
+    (for example `SELECT 1`), import the bundle, then remove the placeholder
+    from the rule.
+  - Adding a link requires `can_write` on Row Level Security (Admin only by
+    default) and access to the dataset and to the rule's other datasets.
+    Re-importing a dataset that is already linked needs neither, as long as
+    the user can access it or can manage RLS rules. A user without `can_write`
+    on Row Level Security gets the same refusal (HTTP 403) for a named rule
+    that does not exist as for one that has to be linked; the 400 above is for
+    users who can manage rules. For such a user, the links of a matched dataset
+    they cannot access count as missing, so these imports, which used to
+    return that dataset unchanged, get that 403: a dataset re-import without
+    `overwrite`, and a chart, dashboard, database or assets re-import, whose
+    already-linked dataset they cannot access; and an `overwrite=True` import
+    of such a dataset by a user without `can_write` on Dataset, matched by
+    UUID. An `overwrite=True` import of such a dataset by a user with
+    `can_write` on Dataset, and a re-import that would restore such a
+    soft-deleted dataset, were already refused with a 403; only the message
+    changes. Rule names cannot be probed through imports, except that a user
+    who can access a dataset can, by design, confirm the names of the rules it
+    is linked to by re-importing it.
+  - When adding a link, the import also fails if the named rule is a Regular
+    rule without subjects, or if the dataset is already linked to a rule with
+    the same group key that the bundle does not name, since rules in one group
+    are ORed. Re-importing a dataset that is already linked skips these checks.
+  - Older Superset versions that do not recognize `rls_filters` reject the
+    entire bundle if even one dataset YAML file contains the field. This also
+    affects database exports. Releases predating [#46876](https://github.com/apache/superset/pull/46876)
+    do not support `ignore_unknown_fields`. To import a bundle on those
+    releases, manually remove `rls_filters` from every affected file under
+    `datasets/` first. On versions that support `ignore_unknown_fields`,
+    enabling it drops the unrecognized field. In either case, recreate the
+    RLS links by hand before granting access to the imported datasets.
+
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
   Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
@@ -3685,6 +3744,17 @@ Charts and dashboards using these anchors will compute a different (correct) tim
   `DBEventLogger` and `StdOutEventLogger`, receive the redacted payloads too;
   neither reads `events` from `curated_payload`, so the removal of that key does
   not affect them.
+
+### MCP event-log redaction
+
+MCP tool-call event logs now redact `params` with the same redaction as the
+request event log, in place of the MCP-specific key list. Masked values read
+`XXXXXXXXXX` instead of `[REDACTED]`, and empty values are no longer masked.
+Newly covered are connection-URI credentials, the JSON fields (such as `extra`
+and `encrypted_extra`) and the keys on the shared list that the MCP list lacked.
+`authorization`, `cookie` and `draft_token` join the shared sensitive keys, so
+they are masked wherever the shared event-log redaction applies: request payload
+logging and MCP.
 
 ## 6.1.0
 
