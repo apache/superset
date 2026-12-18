@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import io
+import re
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -986,3 +987,64 @@ def test_main_push_since_last_run_assumes_all_changed_without_a_covering_run(
     )
     for group in change_detector.PATTERNS:
         assert f"{group}=true" in output
+
+
+APP_ROOT_CASES = [
+    (".github/workflows/bashlib.sh", True),
+    (".github/actions/change-detector/action.yml", True),
+    ("scripts/change_detector.py", True),
+    ("requirements/base.txt", True),
+    ("pyproject.toml", True),
+    ("superset/app.py", True),
+    ("superset/config.py", True),
+    ("superset/initialization/__init__.py", True),
+    ("superset/middleware/legacy_prefix_redirect.py", True),
+    ("superset/templates/superset/spa.html", True),
+    ("superset/extensions/__init__.py", True),
+    ("superset/utils/urls.py", True),
+    ("superset/views/base.py", True),
+    ("superset/views/pwa_manifest.py", True),
+    ("superset-frontend/package.json", True),
+    ("superset-frontend/package-lock.json", True),
+    ("superset-frontend/webpack.config.js", True),
+    ("superset-frontend/playwright.config.ts", True),
+    ("superset-frontend/src/preamble.ts", True),
+    ("superset-frontend/src/setup/setupClient.ts", True),
+    ("superset-frontend/src/views/routes.tsx", True),
+    ("superset-frontend/src/embedded/index.tsx", True),
+    ("superset-frontend/src/pages/Login/index.tsx", True),
+    ("superset-frontend/src/utils/navigationUtils.ts", True),
+    ("superset-frontend/src/utils/pathUtils.ts", True),
+    ("superset-frontend/src/utils/getBootstrapData.ts", True),
+    (
+        "superset-frontend/packages/superset-ui-core/src/connection/SupersetClientClass.ts",
+        True,
+    ),
+    (".github/workflows/superset-e2e.yml", True),
+    ("superset-frontend/playwright/pages/DashboardPage.ts", True),
+    ("superset-frontend/playwright/components/core/Modal.ts", True),
+    ("superset-frontend/playwright/tests/explore/chart.spec.ts", True),
+    ("superset/tasks/async_queries.py", False),
+    ("superset/extensions/metastore_cache.py", False),
+    ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
+    ("superset/mcp_service/chart/tool/get_chart_info.py", False),
+]
+
+
+@pytest.mark.parametrize(("path", "expected"), APP_ROOT_CASES)
+def test_e2e_app_root_group(path: str, expected: bool) -> None:
+    """On pull requests, E2E runs its `/app/prefix` leg only for the paths it
+    guards; everything else waits for the master push."""
+    assert (
+        change_detector.detect_changes([path], change_detector.PATTERNS["e2e-app-root"])
+        is expected
+    )
+
+
+def test_e2e_app_root_group_patterns_each_have_a_case() -> None:
+    """A deleted or mistyped pattern fails here instead of leaving the group
+    test green."""
+    for pattern in change_detector.PATTERNS["e2e-app-root"]:
+        assert any(
+            expected and re.match(pattern, path) for path, expected in APP_ROOT_CASES
+        ), pattern
