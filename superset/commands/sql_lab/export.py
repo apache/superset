@@ -115,7 +115,7 @@ class SqlResultExportCommand(BaseCommand):
     def run(
         self,
     ) -> SqlExportResult:
-        query = self.validate()
+        query = self._load_query()
         blob = None
         if (
             results_backend
