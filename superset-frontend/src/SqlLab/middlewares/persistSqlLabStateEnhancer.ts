@@ -91,6 +91,12 @@ const sqlLabPersistStateConfig = {
               queryEditors,
               unsavedQueryEditor,
               editorTabLastUpdatedAt,
+            ).map(queryEditor =>
+              // A local-only entry is posted as a new tab on the next load,
+              // so one with a server id must never be cached as one.
+              queryEditor.tabViewId
+                ? { ...queryEditor, inLocalStorage: false }
+                : queryEditor,
             );
             const hasUnsavedActiveTabState =
               tabHistory.slice(-1)[0] !== lastUpdatedActiveTab;
