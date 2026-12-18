@@ -9040,16 +9040,75 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 updated_orderby_exprs,
             )
 
-        # A GROUPING SETS rollup returns one row per group at every level, and the
-        # leaf level (every row/column dimension) is unbounded: a high-cardinality
-        # pivot can return enough rows to exhaust the server (#47655). Rank the leaf
-        # groups, keep the top `row_limit`, and join them back under every level. A
-        # subtotal level groups a subset of the leaf dimensions, so it can have no
-        # more groups than the leaf, capping the whole result at
-        # row_limit * number_of_levels. The join is NULL-safe so a group with a NULL
-        # dimension is kept rather than dropped (cf. #46703). Scoped to queries
-        # without an explicit series limit, whose own ranked join already bounds the
-        # series groups; combining the two limits is left to that mechanism.
+        # Bound a GROUPING SETS rollup to the chart's row limit (#47655): rank the
+        # leaf groups and join the top `row_limit` back under every level, capping
+        # the result at row_limit * number_of_levels (see UPDATING.md).
+        def _ranked_limit_subquery(
+            groupby_columns: dict[str, Any],
+            limit: int,
+            order_expr: Optional[ColumnElement] = None,
+            null_safe: bool = False,
+        ) -> tuple[Select, list[ColumnElement]]:
+            """Build a subquery keeping the top ``limit`` groups ranked by metric,
+            plus the predicate joining it back to the source. Shared by the
+            series-limit and rollup row-limit paths so the time filter, ranking
+            direction and inner aliases stay in sync.
+            """
+            # Some dialects require ORDER BY expressions to also be selected;
+            # others (e.g. Vertica) require a unique inner alias.
+            inner_metric = self.make_sqla_column_compatible(
+                main_metric_expr, "mme_inner__"
+            )
+            inner_groupby_exprs = []
+            inner_select_exprs = []
+            for gby_name, gby_obj in groupby_columns.items():
+                inner = self.make_sqla_column_compatible(gby_obj, gby_name + "__")
+                inner_groupby_exprs.append(inner)
+                inner_select_exprs.append(inner)
+            inner_select_exprs.append(inner_metric)
+            subq = sa.select(*inner_select_exprs).select_from(tbl)
+            inner_time_filter = []
+            if dttm_col and not db_engine_spec.time_groupby_inline:
+                _inner_filter = self.get_time_filter(
+                    time_col=dttm_col,
+                    start_dttm=inner_from_dttm or from_dttm,
+                    end_dttm=inner_to_dttm or to_dttm,
+                    template_processor=template_processor,
+                )
+                if _inner_filter is not None:
+                    inner_time_filter = [_inner_filter]
+            # The mirrors swapped for the inner window's own, since the time filter
+            # just built describes that window: an outer-window mirror here would
+            # demand partition keys from a period this subquery excludes, and the
+            # empty ranking would drop the comparison series from the join below.
+            subq = subq.where(
+                and_(
+                    *(
+                        where_clause_and_without_mirrors
+                        + inner_partition_mirror_predicates
+                        + inner_time_filter
+                    )
+                )
+            )
+            subq = subq.group_by(*self._groupby_clause_exprs(inner_groupby_exprs))
+            ob = inner_metric if order_expr is None else order_expr
+            direction = sa.desc if order_desc else sa.asc
+            subq = subq.order_by(direction(ob)).limit(limit)
+            on_clause = []
+            for gby_name, gby_obj in groupby_columns.items():
+                # The column name, not the alias, is conditionally mutated: it
+                # refers to the column alias in the inner query.
+                col_name = db_engine_spec.make_label_compatible(
+                    gby_name + "__", self.database
+                )
+                inner_col = sa.column(col_name)
+                on_clause.append(
+                    gby_obj.is_not_distinct_from(inner_col)
+                    if null_safe
+                    else gby_obj == inner_col
+                )
+            return subq, on_clause
+
         if (
             use_grouping_sets
             and row_limit
@@ -9058,82 +9117,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             and db_engine_spec.allows_joins
             and db_engine_spec.allows_subqueries
         ):
-            inner_leaf_exprs = []
-            inner_leaf_select = []
-            for gby_name, gby_obj in groupby_all_columns.items():
-                inner = self.make_sqla_column_compatible(gby_obj, gby_name + "__")
-                inner_leaf_exprs.append(inner)
-                inner_leaf_select.append(inner)
-            inner_leaf_metric = self.make_sqla_column_compatible(
-                main_metric_expr, "mme_inner__"
+            leaf_subq, leaf_on = _ranked_limit_subquery(
+                groupby_all_columns, row_limit, null_safe=True
             )
-            inner_leaf_select.append(inner_leaf_metric)
-            leaf_subq = sa.select(*inner_leaf_select).select_from(tbl)
-            leaf_subq = leaf_subq.where(
-                and_(
-                    *(
-                        where_clause_and_without_mirrors
-                        + inner_partition_mirror_predicates
-                    )
-                )
-            )
-            leaf_subq = leaf_subq.group_by(
-                *self._groupby_clause_exprs(inner_leaf_exprs)
-            )
-            leaf_subq = leaf_subq.order_by(sa.desc(inner_leaf_metric)).limit(row_limit)
-            leaf_on = []
-            for gby_name, gby_obj in groupby_all_columns.items():
-                col_name = db_engine_spec.make_label_compatible(
-                    gby_name + "__", self.database
-                )
-                leaf_on.append(gby_obj.is_not_distinct_from(sa.column(col_name)))
             tbl = tbl.join(leaf_subq.alias("row_limit_leaf"), and_(*leaf_on))
 
         if series_limit and groupby_series_columns:
             if db_engine_spec.allows_joins and db_engine_spec.allows_subqueries:
-                # some sql dialects require for order by expressions
-                # to also be in the select clause -- others, e.g. vertica,
-                # require a unique inner alias
-                inner_main_metric_expr = self.make_sqla_column_compatible(
-                    main_metric_expr, "mme_inner__"
-                )
-                inner_groupby_exprs = []
-                inner_select_exprs = []
-                for gby_name, gby_obj in groupby_series_columns.items():
-                    inner = self.make_sqla_column_compatible(gby_obj, gby_name + "__")
-                    inner_groupby_exprs.append(inner)
-                    inner_select_exprs.append(inner)
-
-                inner_select_exprs += [inner_main_metric_expr]
-                subq = sa.select(*inner_select_exprs).select_from(tbl)
-                inner_time_filter = []
-
-                if dttm_col and not db_engine_spec.time_groupby_inline:
-                    _inner_filter = self.get_time_filter(
-                        time_col=dttm_col,
-                        start_dttm=inner_from_dttm or from_dttm,
-                        end_dttm=inner_to_dttm or to_dttm,
-                        template_processor=template_processor,
-                    )
-                    if _inner_filter is not None:
-                        inner_time_filter = [_inner_filter]
-                # The mirrors swapped for the inner window's own, since the
-                # time filter just built describes that window: an outer-window
-                # mirror here would demand partition keys from a period this
-                # subquery excludes, and the empty ranking would drop the
-                # comparison series from the join below.
-                subq = subq.where(
-                    and_(
-                        *(
-                            where_clause_and_without_mirrors
-                            + inner_partition_mirror_predicates
-                            + inner_time_filter
-                        )
-                    )
-                )
-                subq = subq.group_by(*self._groupby_clause_exprs(inner_groupby_exprs))
-
-                ob = inner_main_metric_expr
+                ob = None
                 if series_limit_metric:
                     ob = self._get_series_orderby(
                         series_limit_metric=series_limit_metric,
@@ -9141,19 +9132,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         columns_by_name=columns_by_name,
                         template_processor=template_processor,
                     )
-                direction = sa.desc if order_desc else sa.asc
-                subq = subq.order_by(direction(ob))
-                subq = subq.limit(series_limit)
-
-                on_clause = []
-                for gby_name, gby_obj in groupby_series_columns.items():
-                    # in this case the column name, not the alias, needs to be
-                    # conditionally mutated, as it refers to the column alias in
-                    # the inner query
-                    col_name = db_engine_spec.make_label_compatible(
-                        gby_name + "__", self.database
-                    )
-                    on_clause.append(gby_obj == sa.column(col_name))
+                subq, on_clause = _ranked_limit_subquery(
+                    groupby_series_columns, series_limit, order_expr=ob
+                )
 
                 # Use LEFT JOIN when grouping others, INNER JOIN otherwise
                 if group_others_when_limit_reached:
