@@ -1783,7 +1783,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         with self._timed_raw_connection(
             engine_suffix, catalog=catalog, schema=schema
         ) as conn:
-            cursor = conn.cursor()
+            cursor = self.db_engine_spec.get_chart_cursor(conn, self)
             rows = None
             description = None
 

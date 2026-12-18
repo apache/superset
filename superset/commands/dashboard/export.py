@@ -354,8 +354,8 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
         # Extract all native filter datasets and replace native
         # filter dataset references with uuid
-        for native_filter in metadata.get("native_filter_configuration", []):
-            for target in native_filter.get("targets", []):
+        for native_filter in metadata.get("native_filter_configuration") or []:
+            for target in native_filter.get("targets") or []:
                 dataset_id = _coerce_dataset_id(target.pop("datasetId", None))
                 if dataset_id is not None and (
                     dataset := datasets_by_id.get(dataset_id)
@@ -481,8 +481,8 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
             # Extract all native filter datasets and export referenced datasets
             referenced_dataset_ids: set[int] = set()
-            for native_filter in metadata.get("native_filter_configuration", []):
-                for target in native_filter.get("targets", []):
+            for native_filter in metadata.get("native_filter_configuration") or []:
+                for target in native_filter.get("targets") or []:
                     dataset_id = _coerce_dataset_id(target.pop("datasetId", None))
                     if dataset_id is not None:
                         referenced_dataset_ids.add(dataset_id)

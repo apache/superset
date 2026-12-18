@@ -31,6 +31,7 @@ const theme = {
   colorSplit: '#333',
   colorPrimary: '#20a7c9',
   fontFamily: 'Inter',
+  sizeUnit: 4,
 } as unknown as SupersetTheme;
 
 test('styles text and only the components the option uses', () => {
@@ -106,6 +107,7 @@ test('colors labels outside shapes with the theme text color', () => {
     {
       type: 'pie',
       label: { show: true, color: '#eee', textBorderColor: '#141414' },
+      center: ['50%', '44%'],
     },
   ]);
 });
@@ -126,4 +128,114 @@ test('the option wins over theme defaults, and theme overrides win last', () => 
     fontFamily: 'Inter',
     fontSize: 14,
   });
+});
+
+test('a cartesian chart gets a tight grid, its labels flush with the title', () => {
+  const { grid } = themedOption(
+    { xAxis: { type: 'category' }, yAxis: {}, legend: { show: false } },
+    theme,
+    [],
+  );
+
+  expect(grid).toEqual({
+    top: 20,
+    right: 20,
+    bottom: 20,
+    left: 0,
+    outerBoundsMode: 'same',
+    outerBoundsContain: 'axisLabel',
+  });
+});
+
+test('the grid leaves room for a legend and a slider zoom', () => {
+  const { grid } = themedOption(
+    {
+      xAxis: {},
+      yAxis: {},
+      legend: { top: 0 },
+      dataZoom: [{ type: 'slider' }],
+    },
+    theme,
+    [],
+  );
+
+  expect(grid).toMatchObject({ top: 40, bottom: 60 });
+});
+
+test('an unplaced legend gets its room at the bottom, where ECharts 6 draws it', () => {
+  const { grid } = themedOption({ xAxis: {}, yAxis: {} }, theme, []);
+
+  expect(grid).toMatchObject({ top: 20, bottom: 60 });
+});
+
+test('a legend placed at the bottom gets its room there', () => {
+  const { grid } = themedOption(
+    { xAxis: {}, yAxis: {}, legend: { top: 'bottom', left: 'center' } },
+    theme,
+    [],
+  );
+
+  expect(grid).toMatchObject({ top: 20, bottom: 60 });
+});
+
+test('a legend the theme places at the top gets its room there', () => {
+  const { grid } = themedOption(
+    { xAxis: {}, yAxis: {} },
+    { ...theme, echartsOptionsOverrides: { legend: { top: 0 } } },
+    [],
+  );
+
+  expect(grid).toMatchObject({ top: 40, bottom: 20 });
+});
+
+test("the option's own grid wins over the default", () => {
+  const { grid } = themedOption(
+    { xAxis: {}, yAxis: {}, grid: { left: 80 } },
+    theme,
+    [],
+  );
+
+  expect(grid).toMatchObject({ left: 80, right: 20 });
+});
+
+test('a chart without axes gets no grid', () => {
+  expect(
+    themedOption({ series: [{ type: 'pie' }] }, theme, []),
+  ).not.toHaveProperty('grid');
+});
+
+test('defaults to a scrolling legend', () => {
+  expect(themedOption({}, theme, []).legend).toMatchObject({ type: 'scroll' });
+  expect(
+    themedOption({ legend: { type: 'plain' } }, theme, []).legend,
+  ).toMatchObject({ type: 'plain' });
+});
+
+test('moves a pie away from its legend unless the option places it', () => {
+  const pie = (legend: Record<string, unknown>, series = {}) =>
+    (
+      themedOption({ legend, series: [{ type: 'pie', ...series }] }, theme, [])
+        .series as Record<string, unknown>[]
+    )[0];
+
+  expect(pie({})).toMatchObject({ center: ['50%', '44%'] });
+  expect(pie({})).not.toHaveProperty('radius');
+  expect(pie({ top: 'bottom' })).toMatchObject({ center: ['50%', '44%'] });
+  expect(pie({ top: 'top' })).toMatchObject({ center: ['50%', '56%'] });
+  expect(pie({ top: 0 })).toMatchObject({ center: ['50%', '56%'] });
+  expect(pie({ orient: 'vertical', left: 'left' })).toMatchObject({
+    center: ['58%', '50%'],
+  });
+  expect(pie({ top: 'middle', left: 'right' })).toMatchObject({
+    center: ['42%', '50%'],
+  });
+  expect(pie({ show: false })).not.toHaveProperty('center');
+  expect(pie({}, { radius: ['40%', '70%'] })).toMatchObject({
+    radius: ['40%', '70%'],
+  });
+  expect(pie({}, { radius: ['40%', '70%'] })).not.toHaveProperty('center');
+  expect(pie({}, { center: ['30%', '50%'] })).toMatchObject({
+    center: ['30%', '50%'],
+  });
+  expect(pie({}, { center: ['30%', '50%'] })).not.toHaveProperty('radius');
 });
