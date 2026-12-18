@@ -107,6 +107,7 @@ from superset.utils.core import (
     get_user_id,
     is_adhoc_column,
     is_adhoc_metric,
+    QueryObjectFilterClause,
 )
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
@@ -456,16 +457,148 @@ def _apply_time_grain(query_context: QueryContext, time_grain: str) -> None:
                 column["timeGrain"] = time_grain
 
 
+def _inherits_host_filters(annotation_layer: dict[str, Any]) -> bool:
+    """Whether an annotation layer opted in to the host chart's dashboard filters.
+
+    The layer popover stores the opt-in as a ``filters`` override set to
+    ``None``, the same "inherit from the host chart" marker the time overrides
+    use.
+    """
+    overrides = annotation_layer.get("overrides") or {}
+    return "filters" in overrides and overrides["filters"] is None
+
+
+def _host_dashboard_filters(
+    host_query: QueryObject | None,
+) -> list[QueryObjectFilterClause]:
+    """Return the dashboard filters that reached the host chart.
+
+    Dashboard native filters and cross-filters are the clauses tagged
+    ``isExtra``, already narrowed to the ones scoped to the host chart. The
+    time range is excluded because the ``time_range`` override carries it, and
+    so are filters on SQL-expression columns, whose expression is written
+    against the host dataset.
+    """
+    if host_query is None:
+        return []
+    return [
+        flt
+        for flt in host_query.filter
+        if flt.get("isExtra")
+        and str(flt.get("op")).upper() != FilterOperator.TEMPORAL_RANGE
+        and isinstance(flt.get("col"), str)
+    ]
+
+
+def _apply_host_filters(
+    query_context: QueryContext, host_query: QueryObject | None
+) -> list[str]:
+    """Add the host chart's dashboard filters to an annotation source chart.
+
+    Only filters on a column of the source dataset are added, matched on the
+    exact column name. Leaving the others to the source query would let one
+    resolve to a metric or a column label that happens to share its name.
+    Returns the columns of the filters left out.
+    """
+    column_names = set(query_context.datasource.column_names)
+    applicable: list[QueryObjectFilterClause] = []
+    rejected: list[str] = []
+    for flt in _host_dashboard_filters(host_query):
+        column = cast(str, flt["col"])
+        if column in column_names:
+            applicable.append(flt)
+        elif column not in rejected:
+            rejected.append(column)
+    for query_object in query_context.queries:
+        query_object.filter.extend(copy.deepcopy(applicable))
+    return rejected
+
+
+# The filter operators an annotation's ``dimensions`` can be matched against.
+_DIMENSION_INCLUDE_OPERATORS = {FilterOperator.EQUALS, FilterOperator.IN}
+_DIMENSION_EXCLUDE_OPERATORS = {FilterOperator.NOT_EQUALS, FilterOperator.NOT_IN}
+
+
+def _split_dimension_filters(
+    filters: list[QueryObjectFilterClause],
+) -> tuple[list[QueryObjectFilterClause], list[str]]:
+    """Split dashboard filters into those annotations can be matched against.
+
+    Returns the ``IN``, ``NOT IN``, ``==`` and ``!=`` filters, and the columns
+    of the remaining ones, which are skipped.
+    """
+    supported: list[QueryObjectFilterClause] = []
+    skipped: list[str] = []
+    for flt in filters:
+        operator = str(flt.get("op")).upper()
+        if operator in _DIMENSION_INCLUDE_OPERATORS | _DIMENSION_EXCLUDE_OPERATORS:
+            supported.append(flt)
+        elif (column := cast(str, flt["col"])) not in skipped:
+            skipped.append(column)
+    return supported, skipped
+
+
+def _dimension_key(value: Any) -> str:
+    """The string a dimension value is compared as.
+
+    A whole float is written without its fraction, so a tag of ``2004`` matches
+    a filter value of ``2004.0`` from a float column.
+    """
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _matches_dimensions(
+    dimensions: Any, filters: list[QueryObjectFilterClause]
+) -> bool:
+    """Whether an annotation tagged with ``dimensions`` passes every filter.
+
+    ``dimensions`` maps column names to the values the annotation applies to.
+    A filter passes when the annotation has no values for the filter's column,
+    or when at least one of its values does. Columns are matched on their exact
+    name and values as strings, so a tag of ``2004`` passes a filter on
+    ``"2004"`` or on ``2004.0``.
+    """
+    if not isinstance(dimensions, dict):
+        return True
+    for flt in filters:
+        tagged = dimensions.get(flt["col"])
+        if not isinstance(tagged, list) or not tagged:
+            continue
+        values = {_dimension_key(value) for value in tagged}
+        filter_value = flt.get("val")
+        selected = {
+            _dimension_key(value)
+            for value in (
+                filter_value
+                if isinstance(filter_value, (list, tuple))
+                else [filter_value]
+            )
+        }
+        if str(flt.get("op")).upper() in _DIMENSION_EXCLUDE_OPERATORS:
+            if values <= selected:
+                return False
+        elif not values & selected:
+            return False
+    return True
+
+
 def _apply_annotation_overrides(
     query_context: QueryContext,
     annotation_layer: dict[str, Any],
     host_query: QueryObject | None,
-) -> None:
+) -> list[str] | None:
     """Apply an annotation layer's ``overrides`` to its source chart queries.
 
     Each override key is either absent (the source chart's own setting is
     kept), ``None`` (the host chart's setting is inherited; the layer popover
     checkboxes store this) or an explicit value (applied as given).
+
+    The ``filters`` key only has the inherit form: the host chart's dashboard
+    filters are added to the source chart's own filters. Returns the columns
+    of the dashboard filters the source dataset has no column for, or ``None``
+    when the layer does not inherit the filters.
     """
     overrides = annotation_layer.get("overrides") or {}
     time_range = _resolve_override(
@@ -481,6 +614,9 @@ def _apply_annotation_overrides(
     )
     if isinstance(time_grain, str) and time_grain:
         _apply_time_grain(query_context, time_grain)
+    if not _inherits_host_filters(annotation_layer):
+        return None
+    return _apply_host_filters(query_context, host_query)
 
 
 class QueryContextProcessor:
@@ -1708,6 +1844,13 @@ class QueryContextProcessor:
 
     @staticmethod
     def get_native_annotation_data(query_obj: QueryObject) -> dict[str, Any]:
+        """Return the annotations of the query's Superset annotation layers.
+
+        A layer whose ``overrides`` inherit the dashboard filters only returns
+        the annotations whose ``dimensions`` pass the dashboard filters of
+        ``query_obj``, and lists the columns of the filters it could not
+        evaluate as ``rejected_filter_columns``.
+        """
         annotation_data = {}
         annotation_layers = [
             layer
@@ -1724,6 +1867,10 @@ class QueryContextProcessor:
             layer_object.id: layer_object
             for layer_object in AnnotationLayerDAO.find_by_ids(layer_ids)
         }
+
+        dimension_filters, skipped_filter_columns = _split_dimension_filters(
+            _host_dashboard_filters(query_obj)
+        )
 
         # annotations
         for layer in annotation_layers:
@@ -1745,11 +1892,19 @@ class QueryContextProcessor:
                 "long_descr",
                 "json_metadata",
             ]
-            records = [
+            annotations = layer_object.annotation
+            result: dict[str, Any] = {"columns": columns}
+            if _inherits_host_filters(layer):
+                annotations = [
+                    annotation
+                    for annotation in annotations
+                    if _matches_dimensions(annotation.dimensions, dimension_filters)
+                ]
+                result["rejected_filter_columns"] = skipped_filter_columns
+            result["records"] = [
                 {column: getattr(annotation, column) for column in columns}
-                for annotation in layer_object.annotation
+                for annotation in annotations
             ]
-            result = {"columns": columns, "records": records}
             annotation_data[layer_name] = result
         return annotation_data
 
@@ -1762,7 +1917,10 @@ class QueryContextProcessor:
         """Run the chart an annotation layer is sourced from and return its rows.
 
         ``host_query`` is the query of the chart drawing the layer; the layer's
-        ``overrides`` may inherit its time range and time grain.
+        ``overrides`` may inherit its time range, time grain and dashboard
+        filters. A layer that inherits the filters also reports the columns of
+        the filters its source dataset has no column for as
+        ``rejected_filter_columns``.
         """
         # pylint: disable=import-outside-toplevel
         from superset.commands.chart.data.get_data_command import ChartDataCommand
@@ -1797,13 +1955,18 @@ class QueryContextProcessor:
             for query_object in query_context.queries:
                 query_object.annotation_layers = []
 
-            _apply_annotation_overrides(query_context, annotation_layer, host_query)
+            rejected_filter_columns = _apply_annotation_overrides(
+                query_context, annotation_layer, host_query
+            )
 
             query_context.force = force
             command = ChartDataCommand(query_context)
             command.validate()
             payload = command.run()
-            return {"records": payload["queries"][0]["data"]}
+            result: dict[str, Any] = {"records": payload["queries"][0]["data"]}
+            if rejected_filter_columns is not None:
+                result["rejected_filter_columns"] = rejected_filter_columns
+            return result
         except (
             SemanticLayerQueryRejectedError,
             SemanticLayerExecutionError,

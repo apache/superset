@@ -66,6 +66,7 @@ def _create_annotation(
     start_dttm: datetime | None = None,
     end_dttm: datetime | None = None,
     json_metadata: str | None = None,
+    dimensions: dict[str, list[Any]] | None = None,
 ) -> Annotation:
     """Create and persist an annotation attached to a layer."""
     annotation = Annotation(
@@ -75,6 +76,7 @@ def _create_annotation(
         start_dttm=start_dttm,
         end_dttm=end_dttm,
         json_metadata=json_metadata,
+        dimensions=dimensions,
     )
     db.session.add(annotation)
     db.session.commit()
@@ -408,8 +410,10 @@ class TestImportAnnotationLayersCommand(SupersetTestCase):
                 start_dttm=datetime(2024, 1, 1, 0, 0, 0),
                 end_dttm=datetime(2024, 1, 1, 1, 0, 0),
                 json_metadata='{"foo": "bar"}',
+                dimensions={"country": ["USA", "Canada"]},
             )
-            _create_annotation(source_layer, short_descr="rt-2")
+            untagged_annotation = _create_annotation(source_layer, short_descr="rt-2")
+            untagged_uuid = str(untagged_annotation.uuid)
 
             exported = _materialize_export(
                 ExportAnnotationLayersCommand([source_layer.id]).run()
@@ -438,6 +442,14 @@ class TestImportAnnotationLayersCommand(SupersetTestCase):
             assert json.loads(imported_annotation.json_metadata or "{}") == {
                 "foo": "bar"
             }
+            assert imported_annotation.dimensions == {"country": ["USA", "Canada"]}
+            assert (
+                db.session.query(Annotation)
+                .filter_by(layer_id=imported_layer.id, uuid=untagged_uuid)
+                .one()
+                .dimensions
+                is None
+            )
             assert imported_annotation.layer_id == imported_layer.id
         finally:
             _purge_layer_by_uuid(source_layer_uuid)

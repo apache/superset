@@ -78,6 +78,7 @@ class AnnotationRestApi(BaseSupersetModelRestApi):
         "start_dttm",
         "end_dttm",
         "json_metadata",
+        "dimensions",
         "layer.id",
         "layer.name",
     ]
@@ -88,6 +89,7 @@ class AnnotationRestApi(BaseSupersetModelRestApi):
         "changed_on_delta_humanized",
         "created_by.first_name",
         "created_by.id",
+        "dimensions",
         "end_dttm",
         "long_descr",
         "short_descr",
@@ -99,6 +101,7 @@ class AnnotationRestApi(BaseSupersetModelRestApi):
         "start_dttm",
         "end_dttm",
         "json_metadata",
+        "dimensions",
     ]
     add_model_schema = AnnotationPostSchema()
     edit_model_schema = AnnotationPutSchema()
