@@ -1324,8 +1324,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 database, table, partition
             )
         except NoSuchTableError as ex:
-            # same response as the access-denied branch above, so a missing
-            # table is indistinguishable from one the caller cannot access
+            # a missing table gets the same 404 as the access-denied branch above
             raise TableNotFoundException("No such table") from ex
         except _reflection_errors(database) as ex:
             # ``OperationalError`` also wraps query-level failures, so only a
