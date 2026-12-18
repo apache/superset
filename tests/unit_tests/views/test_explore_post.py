@@ -431,3 +431,90 @@ def test_post_explore_scopes_the_time_range_with_the_datasource(
     datasource = views_core.DatasourceDAO.get_datasource.return_value  # type: ignore[attr-defined]
     assert merge.call_count == 1
     assert merge.call_args.args[1:] == (datasource,)
+
+
+def _semantic_view_post_filters(
+    mocker: MockerFixture, data: dict[str, Any] | Exception
+) -> tuple[list[tuple[str, str]], PropertyMock]:
+    """POST a semantic-view chart with a dashboard range to the legacy view.
+
+    Return the cached time filters and the mock of the view's datasource data;
+    reading the view's columns from the provider fails the test.
+    """
+    mocker.patch(
+        "superset.views.core.DatasourceDAO.get_datasource",
+        return_value=SemanticView(id=7, name="orders_view"),
+    )
+    behavior: dict[str, Any] = (
+        {"side_effect": data} if isinstance(data, Exception) else {"return_value": data}
+    )
+    data_property = mocker.patch.object(
+        SemanticView, "data", new_callable=PropertyMock, **behavior
+    )
+    for name in ("columns", "main_dttm_col"):
+        mocker.patch.object(
+            SemanticView,
+            name,
+            new_callable=PropertyMock,
+            side_effect=AssertionError(f"{name} read"),
+        )
+    form_data = {
+        "datasource": "7__semantic_view",
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "created_at",
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "expressionType": "SIMPLE",
+                "operator": "TEMPORAL_RANGE",
+                "subject": subject,
+                "comparator": comparator,
+            }
+            for subject, comparator in (
+                ("ds", "No filter"),
+                ("updated_at", "2000-01-01 : 2001-01-01"),
+            )
+        ],
+        "extra_form_data": {"time_range": "Last week"},
+    }
+    with current_app.test_request_context(
+        "/explore/", method="POST", data={"form_data": json.dumps(form_data)}
+    ):
+        response = inspect.unwrap(Superset.explore)(Superset())
+        assert response.status_code == 303
+        key = parse_qs(urlsplit(response.location).query)["form_data_key"][0]
+        cached = GetFormDataCommand(CommandParameters(key=key)).run()
+    assert cached is not None
+    return [
+        (flt["subject"], flt["comparator"])
+        for flt in json.loads(cached)["adhoc_filters"]
+    ], data_property
+
+
+def test_post_explore_scopes_a_semantic_view_range_from_its_datasource_data(
+    mocker: MockerFixture,
+) -> None:
+    """The view's dimensions come from its datasource data, read once."""
+    filters, data_property = _semantic_view_post_filters(
+        mocker,
+        {
+            "columns": [
+                {"column_name": name, "is_dttm": True}
+                for name in ("ds", "created_at", "updated_at")
+            ],
+            "main_dttm_col": "ds",
+        },
+    )
+    assert filters == [("ds", "Last week"), ("updated_at", "2000-01-01 : 2001-01-01")]
+    assert data_property.call_count == 1
+
+
+def test_post_explore_survives_a_semantic_view_provider_fault(
+    mocker: MockerFixture,
+) -> None:
+    """A provider fault leaves the time columns unknown, as before this change:
+    the range lands on every time filter and the request still succeeds."""
+    from superset.semantic_layers.exceptions import SemanticLayerExecutionError
+
+    filters, _ = _semantic_view_post_filters(mocker, SemanticLayerExecutionError())
+    assert filters == [("ds", "Last week"), ("updated_at", "Last week")]

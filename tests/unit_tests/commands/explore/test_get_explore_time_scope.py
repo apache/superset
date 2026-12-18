@@ -83,23 +83,32 @@ def test_explore_returns_the_chart_time_scope(mocker: MockerFixture) -> None:
 
 
 def _explore_semantic_view(
-    mocker: MockerFixture, form_data: dict[str, Any], data: dict[str, Any]
+    mocker: MockerFixture,
+    form_data: dict[str, Any],
+    data: dict[str, Any] | Exception,
+    merge: bool = False,
 ) -> dict[str, Any] | None:
-    """Run Explore on a semantic view whose datasource data is ``data``."""
+    """Run Explore on a semantic view whose datasource data is ``data``.
+
+    ``data`` may be the provider fault reading it raises. With ``merge``, the
+    dashboard context in ``form_data`` is merged as Explore does.
+    """
     from superset.semantic_layers.models import SemanticView
 
     view: SemanticView = SemanticView(id=42, name="orders_view")
-    mocker.patch.object(
-        SemanticView, "data", new_callable=PropertyMock, return_value=data
+    behavior: dict[str, Any] = (
+        {"side_effect": data} if isinstance(data, Exception) else {"return_value": data}
     )
+    mocker.patch.object(SemanticView, "data", new_callable=PropertyMock, **behavior)
     # The scope comes from the dimensions in the datasource data: reading the
     # view's columns again would query the semantic layer a second time.
-    mocker.patch.object(
-        SemanticView,
-        "columns",
-        new_callable=PropertyMock,
-        side_effect=AssertionError("columns read"),
-    )
+    for name in ("columns", "main_dttm_col"):
+        mocker.patch.object(
+            SemanticView,
+            name,
+            new_callable=PropertyMock,
+            side_effect=AssertionError(f"{name} read"),
+        )
     mocker.patch(
         "superset.commands.explore.get.get_form_data", return_value=(form_data, None)
     )
@@ -110,7 +119,8 @@ def _explore_semantic_view(
     mocker.patch(
         "superset.commands.explore.get.utils.convert_legacy_filters_into_adhoc"
     )
-    mocker.patch("superset.commands.explore.get.utils.merge_extra_filters")
+    if not merge:
+        mocker.patch("superset.commands.explore.get.utils.merge_extra_filters")
     mocker.patch("superset.commands.explore.get.utils.merge_request_params")
     mocker.patch("superset.commands.explore.get.request", new=MagicMock())
     mocker.patch(
@@ -168,3 +178,81 @@ def test_explore_semantic_view_without_dimensions_has_an_unknown_scope(
     )
     assert result is not None
     assert result["time_scope"]["known"] is False
+
+
+_VIEW_DATA: dict[str, Any] = {
+    "name": "orders_view",
+    "columns": [
+        {"column_name": "ds", "is_dttm": True},
+        {"column_name": "created_at", "is_dttm": True},
+        {"column_name": "updated_at", "is_dttm": True},
+    ],
+    "main_dttm_col": "ds",
+    "always_filter_main_dttm": False,
+}
+
+
+def _dashboard_form_data() -> dict[str, Any]:
+    return {
+        "x_axis": "created_at",
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "expressionType": "SIMPLE",
+                "operator": "TEMPORAL_RANGE",
+                "subject": subject,
+                "comparator": comparator,
+            }
+            for subject, comparator in (
+                ("ds", "No filter"),
+                ("updated_at", "2000-01-01 : 2001-01-01"),
+            )
+        ],
+        "extra_form_data": {"time_range": "Last week"},
+    }
+
+
+def _comparators(result: dict[str, Any] | None) -> list[tuple[str, str]]:
+    assert result is not None
+    return [
+        (flt["subject"], flt["comparator"])
+        for flt in result["form_data"]["adhoc_filters"]
+    ]
+
+
+def test_explore_merges_a_semantic_view_range_from_its_datasource_data(
+    mocker: MockerFixture,
+) -> None:
+    """The dashboard range merge reads the view's dimensions from its datasource
+    data, loaded once, not from the semantic layer again."""
+    from superset.semantic_layers.models import SemanticView
+
+    result = _explore_semantic_view(
+        mocker, _dashboard_form_data(), dict(_VIEW_DATA), merge=True
+    )
+    assert _comparators(result) == [
+        ("ds", "Last week"),
+        ("updated_at", "2000-01-01 : 2001-01-01"),
+    ]
+    assert result is not None
+    assert result["time_scope"]["known"] is True
+    assert SemanticView.__dict__["data"].call_count == 1
+
+
+def test_explore_semantic_view_provider_fault_has_no_time_scope(
+    mocker: MockerFixture,
+) -> None:
+    """A provider fault reading the view leaves its time columns unknown: the
+    request succeeds without a time scope, and the range lands on every time
+    filter, as before."""
+    from superset.semantic_layers.exceptions import SemanticLayerExecutionError
+
+    result = _explore_semantic_view(
+        mocker, _dashboard_form_data(), SemanticLayerExecutionError(), merge=True
+    )
+    assert result is not None
+    assert "time_scope" not in result
+    assert _comparators(result) == [
+        ("ds", "Last week"),
+        ("updated_at", "Last week"),
+    ]

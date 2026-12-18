@@ -17,7 +17,6 @@
 import contextlib
 import logging
 from abc import ABC
-from types import SimpleNamespace
 from typing import Any, cast, Optional, TYPE_CHECKING
 
 from flask import request
@@ -31,7 +30,10 @@ from superset.commands.explore.form_data.parameters import (
 )
 from superset.commands.explore.parameters import CommandParameters
 from superset.commands.explore.permalink.get import GetExplorePermalinkCommand
-from superset.common.utils.time_range_utils import get_explore_time_scope
+from superset.common.utils.time_range_utils import (
+    datasource_data_time_columns,
+    get_explore_time_scope,
+)
 from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.daos.dataset import DatasetDAO
 from superset.daos.datasource import DatasourceDAO
@@ -195,11 +197,6 @@ class GetExploreCommand(BaseCommand, ABC):
             str(self._datasource_id) + "__" + cast(str, self._datasource_type)
         )
 
-        # On explore, merge legacy/extra filters and URL params into the form data
-        utils.convert_legacy_filters_into_adhoc(form_data)
-        utils.merge_extra_filters(form_data, datasource)
-        utils.merge_request_params(form_data, request.args)
-
         datasource_data: ExplorableData = {
             "type": self._datasource_type or "unknown",
             "name": datasource_name,
@@ -207,13 +204,30 @@ class GetExploreCommand(BaseCommand, ABC):
             "metrics": [],
             "database": {"id": 0, "backend": ""},
         }
+        data_loaded = False
         try:
             if datasource:
                 datasource_data = datasource.data
+                data_loaded = True
         except SupersetException as ex:
             message = ex.message
         except SQLAlchemyError:
             message = "SQLAlchemy error"
+
+        # The chart's time columns, which a dashboard time range lands on. A
+        # semantic view's are its dimensions in the datasource data loaded
+        # above, so the provider is not read again; when it could not be
+        # loaded they are unknown, and the range lands on every time filter.
+        time_scope_source: object | None = datasource
+        if datasource and datasource.type == utils.DatasourceType.SEMANTIC_VIEW:
+            time_scope_source = (
+                datasource_data_time_columns(datasource_data) if data_loaded else None
+            )
+
+        # On explore, merge legacy/extra filters and URL params into the form data
+        utils.convert_legacy_filters_into_adhoc(form_data)
+        utils.merge_extra_filters(form_data, time_scope_source)
+        utils.merge_request_params(form_data, request.args)
 
         if isinstance(datasource, SqlaTable) and self._datasource_id is not None:
             try:
@@ -261,23 +275,18 @@ class GetExploreCommand(BaseCommand, ABC):
         }
         if permalink_chart_state:
             result["chartState"] = permalink_chart_state
-        if datasource and datasource.type == utils.DatasourceType.TABLE:
+        if (
+            datasource
+            and time_scope_source
+            and datasource.type
+            in (
+                utils.DatasourceType.TABLE,
+                utils.DatasourceType.SEMANTIC_VIEW,
+            )
+        ):
             # Explore opened from a dashboard applies the dashboard time range
             # to the chart's time columns, as the query does.
-            result["time_scope"] = get_explore_time_scope(form_data, datasource)
-        elif datasource and datasource.type == utils.DatasourceType.SEMANTIC_VIEW:
-            # The same rules over the semantic view's dimensions, read from its
-            # datasource data rather than from the semantic layer a second time.
-            result["time_scope"] = get_explore_time_scope(
-                form_data,
-                SimpleNamespace(
-                    columns=datasource_data.get("columns") or [],
-                    main_dttm_col=datasource_data.get("main_dttm_col"),
-                    always_filter_main_dttm=bool(
-                        datasource_data.get("always_filter_main_dttm")
-                    ),
-                ),
-            )
+            result["time_scope"] = get_explore_time_scope(form_data, time_scope_source)
         return result
 
     def validate(self) -> None:

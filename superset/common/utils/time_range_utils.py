@@ -21,6 +21,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial
+from types import SimpleNamespace
 from typing import Any, cast
 
 from flask import current_app
@@ -518,6 +519,38 @@ def get_chart_time_scope(
             for identifier in get_column_identifiers(filter_.get("col"))
         },
         filter_columns,
+    )
+
+
+def get_time_scope_source(datasource: object) -> object | None:
+    """Return what a chart's time columns are read from, for Explore.
+
+    A SQL dataset is read directly. A semantic view's columns come from its
+    provider, so they are read from its datasource data, loaded once
+    (``datasource.data``); a provider fault leaves them unknown (None), and a
+    dashboard time range then lands on every time filter, as before.
+    """
+    # pylint: disable=import-outside-toplevel
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.exceptions import SupersetException
+    from superset.utils.core import DatasourceType
+
+    if getattr(datasource, "type", None) != DatasourceType.SEMANTIC_VIEW:
+        return datasource
+    try:
+        data: Mapping[str, Any] = cast(Any, datasource).data
+    except (SupersetException, SQLAlchemyError):
+        return None
+    return datasource_data_time_columns(data)
+
+
+def datasource_data_time_columns(data: Mapping[str, Any]) -> SimpleNamespace:
+    """Return the time columns of a datasource as its serialized data has them."""
+    return SimpleNamespace(
+        columns=data.get("columns") or [],
+        main_dttm_col=data.get("main_dttm_col"),
+        always_filter_main_dttm=bool(data.get("always_filter_main_dttm")),
     )
 
 
