@@ -28,7 +28,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useDispatch, useSelector, shallowEqual } from 'react-redux';
+import { useDispatch, useSelector, useStore, shallowEqual } from 'react-redux';
 import type { AppDispatch } from 'src/views/store';
 import { createSelector } from '@reduxjs/toolkit';
 import { isEqual } from 'lodash-es';
@@ -62,12 +62,13 @@ import {
   applyDashboardLabelsColorOnLoad,
   updateDashboardLabelsColor,
   canSyncDashboardColors,
+  isDashboardColorSyncPaused,
   resumeDeferredColorRetry,
   persistDashboardLabelsColor,
   ensureSyncedSharedLabelsColors,
   ensureSyncedLabelsColorMap,
 } from 'src/dashboard/actions/dashboardState';
-import { getColorNamespace, resetColors } from 'src/utils/colorScheme';
+import { applyColors, resetColors } from 'src/utils/colorScheme';
 import { calculateScopes } from 'src/dashboard/util/calculateScopes';
 import { createChartLayoutItemMap } from 'src/dashboard/util/getChartIdsInFilterScope';
 import {
@@ -198,13 +199,22 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     hasActiveFiltersSelector,
   );
 
-  const [colorInitializedDashboardId, setColorInitializedDashboardId] =
-    useState<number | null>(null);
+  const store = useStore<RootState>();
+  const { id, dashboardLoad } = dashboardInfo;
+  const [initialized, setInitialized] =
+    useState<Pick<DashboardInfo, 'id' | 'dashboardLoad'>>();
+  const dashboardLabelsColorInitiated =
+    !!id &&
+    initialized?.id === id &&
+    initialized.dashboardLoad === dashboardLoad;
   const isSnapshot = useSelector((state: RootState) =>
     Boolean(state.dashboardState.versionPreview),
   );
-  const dashboardLabelsColorInitiated =
-    !isSnapshot && colorInitializedDashboardId === dashboardInfo?.id;
+  const syncPaused = useSelector(isDashboardColorSyncPaused);
+  const isCurrentLoad = useCallback(() => {
+    const current = store.getState().dashboardInfo;
+    return current.id === id && current.dashboardLoad === dashboardLoad;
+  }, [store, id, dashboardLoad]);
   const prevRenderedChartIds = useRef<number[]>([]);
   const prevTabIndexRef = useRef<number>();
   const prevFilterScopesRef = useRef<FilterScopeData[]>([]);
@@ -227,17 +237,11 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     prevTabIndexRef.current = nextTabIndex;
     return nextTabIndex;
   }, [dashboardLayout, directPathToChild, activeTabs, topLevelTabs]);
-  // when all charts have rendered, enforce fresh shared labels
-  const shouldForceFreshSharedLabelsColors =
-    dashboardLabelsColorInitiated &&
-    renderedChartIds.length > 0 &&
-    chartIds.length === renderedChartIds.length &&
-    prevRenderedChartIds.current.length < renderedChartIds.length;
-
   const canSyncColors = useSelector(canSyncDashboardColors);
   useEffect(() => {
-    if (canSyncColors) dispatch(resumeDeferredColorRetry());
-  }, [canSyncColors, dispatch]);
+    if (canSyncColors && dashboardLabelsColorInitiated && isCurrentLoad())
+      dispatch(resumeDeferredColorRetry());
+  }, [canSyncColors, dispatch, dashboardLabelsColorInitiated, isCurrentLoad]);
 
   // Surface policy refusals while the editor can still act. A refusal
   // leaves the pending flag set, so it cannot schedule its own retry.
@@ -257,16 +261,14 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     )
       return undefined;
     const timer = setTimeout(() => {
-      dispatch(persistDashboardLabelsColor());
+      if (isCurrentLoad()) dispatch(persistDashboardLabelsColor());
     }, 1000);
     return () => clearTimeout(timer);
-  }, [canSyncColors, dashboardInfo.id, dispatch, pendingPolicyColors]);
+  }, [canSyncColors, isCurrentLoad, dispatch, pendingPolicyColors]);
 
   const onBeforeUnload = useCallback(() => {
-    dispatch(persistDashboardLabelsColor());
-    resetColors(getColorNamespace(dashboardInfo?.metadata?.color_namespace));
-    prevRenderedChartIds.current = [];
-  }, [dashboardInfo?.metadata?.color_namespace, dispatch]);
+    if (isCurrentLoad()) dispatch(persistDashboardLabelsColor());
+  }, [isCurrentLoad, dispatch]);
 
   const chartLayoutItemMap = useMemo(
     () => createChartLayoutItemMap(Object.values(dashboardLayout)),
@@ -368,72 +370,66 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
   const activeKey = min === 0 ? DASHBOARD_GRID_ID : min.toString();
 
   useEffect(() => {
-    if (shouldForceFreshSharedLabelsColors) {
-      // all available charts have rendered, enforce freshest shared label colors
-      dispatch(ensureSyncedSharedLabelsColors(dashboardInfo.metadata, true));
-    }
-  }, [dashboardInfo.metadata, dispatch, shouldForceFreshSharedLabelsColors]);
-
-  useEffect(() => {
-    // verify freshness of color map
-    // when charts render to catch new labels
-    const numRenderedCharts = renderedChartIds.length;
-
-    if (
-      dashboardLabelsColorInitiated &&
-      numRenderedCharts > 0 &&
-      prevRenderedChartIds.current.length < numRenderedCharts
-    ) {
-      const newRenderedChartIds = renderedChartIds.filter(
-        id => !prevRenderedChartIds.current.includes(id),
-      );
-      prevRenderedChartIds.current = renderedChartIds;
-      dispatch(updateDashboardLabelsColor(newRenderedChartIds));
-      // new data may have appeared in the map (data changes)
-      // or new slices may have appeared while changing tabs.
-      // once all charts have rendered, drop labels no chart renders anymore,
-      // unless a filter is applied: filtered-out labels are still in use
-      dispatch(
-        ensureSyncedLabelsColorMap(
-          dashboardInfo.metadata,
-          shouldForceFreshSharedLabelsColors && !hasActiveFilters,
-        ),
-      );
-
-      if (!shouldForceFreshSharedLabelsColors) {
-        dispatch(ensureSyncedSharedLabelsColors(dashboardInfo.metadata));
-      }
-    }
+    if (!id || !isCurrentLoad()) return undefined;
+    getLabelsColorMap().source = LabelsColorMapSource.Dashboard;
+    const { metadata } = store.getState().dashboardInfo;
+    // Historical palettes are display-only. Live initialization also repairs
+    // obsolete metadata and can mark the derived colors for persistence.
+    if (isSnapshot) applyColors(metadata);
+    else dispatch(applyDashboardLabelsColorOnLoad(metadata));
+    setInitialized({ id, dashboardLoad });
+    return () => {
+      onBeforeUnload();
+      resetColors(metadata?.color_namespace);
+      prevRenderedChartIds.current = [];
+    };
   }, [
-    renderedChartIds,
+    dashboardLoad,
+    id,
     dispatch,
-    dashboardLabelsColorInitiated,
-    dashboardInfo.metadata,
-    shouldForceFreshSharedLabelsColors,
-    hasActiveFilters,
+    isSnapshot,
+    isCurrentLoad,
+    onBeforeUnload,
+    store,
   ]);
 
   useEffect(() => {
-    const labelsColorMap = getLabelsColorMap();
-    labelsColorMap.source = LabelsColorMapSource.Dashboard;
-
-    if (isSnapshot) {
-      setColorInitializedDashboardId(null);
-      return () =>
-        resetColors(getColorNamespace(dashboardInfo.metadata?.color_namespace));
-    }
-    if (dashboardInfo?.id && !dashboardLabelsColorInitiated) {
-      dispatch(applyDashboardLabelsColorOnLoad(dashboardInfo.metadata));
-      // apply labels color as dictated by stored metadata (if any)
-      setColorInitializedDashboardId(dashboardInfo.id);
-    }
-
+    if (
+      !dashboardLabelsColorInitiated ||
+      syncPaused ||
+      !isCurrentLoad() ||
+      !renderedChartIds.length
+    )
+      return undefined;
+    const newRenderedChartIds = renderedChartIds.filter(
+      chartId => !prevRenderedChartIds.current.includes(chartId),
+    );
+    prevRenderedChartIds.current = renderedChartIds;
+    if (newRenderedChartIds.length)
+      dispatch(updateDashboardLabelsColor(newRenderedChartIds));
+    // Only a complete, unfiltered render can identify obsolete labels.
+    const allRendered = chartIds.length === renderedChartIds.length;
+    const { metadata } = store.getState().dashboardInfo;
+    const cancelMap = dispatch(
+      ensureSyncedLabelsColorMap(metadata, allRendered && !hasActiveFilters),
+    );
+    const cancelShared = dispatch(
+      ensureSyncedSharedLabelsColors(metadata, allRendered),
+    );
     return () => {
-      onBeforeUnload();
+      cancelMap?.();
+      cancelShared?.();
     };
-
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dashboardInfo?.id, dispatch, isSnapshot]);
+  }, [
+    renderedChartIds,
+    chartIds.length,
+    dispatch,
+    dashboardLabelsColorInitiated,
+    store,
+    isCurrentLoad,
+    syncPaused,
+    hasActiveFilters,
+  ]);
 
   useEffect(() => {
     window.addEventListener('beforeunload', onBeforeUnload);

@@ -200,6 +200,9 @@ export type RefreshSettingsBaseline = {
 };
 
 export type DashboardInfo = {
+  // Each hydration has its own palette. Only preview and exit share a live revision.
+  dashboardLoad?: { liveRevision: number };
+  restorePending?: boolean;
   id: number;
   uuid?: string;
   common: {

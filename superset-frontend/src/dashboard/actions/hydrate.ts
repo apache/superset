@@ -412,11 +412,14 @@ export const hydrateDashboard =
     // predates any unsent color changes. Carry them across snapshot switches
     // only for an ordinary exit, never for a restore or a fresh page load.
     const sameDashboard = dashboardInfo?.id === dashboard.id;
-    const previousPreview = sameDashboard
+    const continuingLiveLoad =
+      sameDashboard && versionPreview && !dashboardInfo.restorePending;
+    const liveRevision = dashboardInfo?.dashboardLoad?.liveRevision ?? 0;
+    const previousPreview = continuingLiveLoad
       ? dashboardState?.versionPreview
       : undefined;
     const pending =
-      sameDashboard &&
+      continuingLiveLoad &&
       (dashboardState?.labelsColorMapMustSync ||
         dashboardState?.sharedLabelsColorsMustSync);
     const preview =
@@ -443,6 +446,10 @@ export const hydrateDashboard =
         // read-only data
         dashboardInfo: {
           ...dashboard,
+          dashboardLoad: {
+            liveRevision: continuingLiveLoad ? liveRevision : liveRevision + 1,
+          },
+          restorePending: false,
           metadata: returningColors
             ? { ...metadata, ...returningColors }
             : metadata,
@@ -485,7 +492,7 @@ export const hydrateDashboard =
         dashboardState: {
           ...AUTO_REFRESH_STATE_DEFAULTS,
           versionPreview: preview,
-          ...((!sameDashboard || (previousPreview && !versionPreview)) && {
+          ...(!continuingLiveLoad && {
             labelsColorMapMustSync: false,
             sharedLabelsColorsMustSync: false,
           }),

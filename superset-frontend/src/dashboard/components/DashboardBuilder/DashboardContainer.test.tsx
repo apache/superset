@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { createMemoryHistory } from 'history';
 import { StrictMode, useState } from 'react';
 import {
   act,
@@ -24,6 +25,7 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
+import type { AppDispatch } from 'src/views/store';
 import type { LayoutItem } from 'src/dashboard/types';
 import fetchMock from 'fetch-mock';
 import { storeWithState } from 'spec/fixtures/mockStore';
@@ -31,6 +33,7 @@ import mockState from 'spec/fixtures/mockState';
 import { sliceId } from 'spec/fixtures/mockChartQueries';
 import {
   SupersetClient,
+  JsonResponse,
   ChartCustomizationType,
   NativeFilterType,
   CategoricalColorNamespace,
@@ -38,6 +41,10 @@ import {
 import DashboardGrid from 'src/dashboard/containers/DashboardGrid';
 import { ChartCustomizationPlugins } from 'src/constants';
 import {
+  ensureSyncedLabelsColorMap,
+  ensureSyncedSharedLabelsColors,
+  updateDashboardLabelsColor,
+  setDashboardLabelsColorMapSync,
   applyDashboardLabelsColorOnLoad,
   persistDashboardLabelsColor,
   setEditMode,
@@ -49,8 +56,13 @@ import {
   openVersionHistoryPanel,
   setVersionPreview,
   clearVersionPreview,
+  versionRestored,
 } from 'src/features/versionHistory/reducer';
-import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
+import {
+  HYDRATE_DASHBOARD,
+  hydrateDashboard,
+  HydrateDashboardData,
+} from 'src/dashboard/actions/hydrate';
 import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
 import { CHART_TYPE } from '../../util/componentTypes';
 import DashboardContainer, {
@@ -1694,102 +1706,416 @@ test('Apply cancels pending color sync through a refused save and discard', asyn
   }
 });
 
-test('the color timer and unload wait for live hydration through preview loading, display and exit', async () => {
+/** Exercise hydration, the color registry and timers together with a cached chart. */
+function mountColorDashboard(
+  enabled = true,
+  pending = false,
+  rendered = false,
+) {
+  jest.useFakeTimers();
   const flags = window.featureFlags;
   window.featureFlags = {
     ...flags,
-    AUTO_REFRESH_POLICY: true,
+    AUTO_REFRESH_POLICY: enabled,
     VERSION_HISTORY: true,
   };
-  jest.useFakeTimers();
-  const persist = jest.mocked(persistDashboardLabelsColor);
-  persist.mockImplementation(
-    jest.requireActual('src/dashboard/actions/dashboardState')
-      .persistDashboardLabelsColor,
-  );
-  const put = jest.spyOn(SupersetClient, 'put');
-  const live = {
-    ...mockState.dashboardInfo.metadata,
+  const real = jest.requireActual<
+    typeof import('src/dashboard/actions/dashboardState')
+  >('src/dashboard/actions/dashboardState');
+  jest
+    .mocked(persistDashboardLabelsColor)
+    .mockImplementation(real.persistDashboardLabelsColor);
+  jest
+    .mocked(applyDashboardLabelsColorOnLoad)
+    .mockImplementation(real.applyDashboardLabelsColorOnLoad);
+  jest
+    .mocked(ensureSyncedLabelsColorMap)
+    .mockClear()
+    .mockImplementation(real.ensureSyncedLabelsColorMap);
+  jest
+    .mocked(ensureSyncedSharedLabelsColors)
+    .mockClear()
+    .mockImplementation(real.ensureSyncedSharedLabelsColors);
+  jest
+    .mocked(updateDashboardLabelsColor)
+    .mockImplementation(real.updateDashboardLabelsColor);
+  const put = jest
+    .spyOn(SupersetClient, 'put')
+    .mockResolvedValue({} as JsonResponse);
+  const namespace = 'version-colors';
+  jest.mocked(DashboardGrid).mockImplementation(function CachedChart() {
+    const [color] = useState(() =>
+      CategoricalColorNamespace.getScale(undefined, namespace).getColor(
+        'Region',
+      ),
+    );
+    return <div data-test="cached-chart" data-color={color} />;
+  });
+  const metadata = (color: string) => ({
+    color_namespace: namespace,
     auto_refresh_policy: {},
-    map_label_colors: { Live: '#123456' },
-  };
+    map_label_colors: { Region: color },
+    shared_label_colors: ['Region'],
+  });
   const { store, unmount } = setupWithStore({
+    user: {
+      userId: 1,
+      username: 'editor',
+      permissions: {},
+      roles: { Admin: [['can_write', 'Dashboard']] },
+    },
     dashboardInfo: {
       ...mockState.dashboardInfo,
       id: 42,
+      uuid: 'dash',
       dash_edit_perm: true,
-      metadata: live,
+      metadata: metadata('#111111'),
     },
+    charts: rendered
+      ? { 7: { id: 7, chartStatus: 'rendered', form_data: { slice_id: 7 } } }
+      : {},
+    dataMask: {},
     dashboardState: {
       ...mockState.dashboardState,
+      sliceIds: [7],
       editMode: false,
       hasUnsavedChanges: false,
-      labelsColorMapMustSync: true,
+      labelsColorMapMustSync: pending,
     },
   });
-  const hydrate = (snapshot: boolean) => {
-    const previous = store.getState();
-    store.dispatch({
-      type: HYDRATE_DASHBOARD,
-      data: {
-        ...previous,
-        dashboardState: {
-          editMode: false,
-          hasUnsavedChanges: false,
-          dashboardIsSaving: false,
-          versionPreview: snapshot ? { pendingColors: live } : undefined,
-        },
-        dashboardInfo: {
-          ...previous.dashboardInfo,
-          metadata: snapshot
-            ? { ...live, map_label_colors: { History: '#112244' } }
-            : live,
-        },
-      },
-    });
+  const select = (versionUuid: string) => {
+    store.dispatch(openVersionHistoryPanel('dashboard'));
+    store.dispatch(
+      setVersionPreview({
+        entityUuid: 'dash',
+        versionUuid,
+        transactionId: 1,
+        headline: 'Older',
+        issuedAt: '2025-12-01',
+      }),
+    );
   };
-  const checkBlocked = async () => {
-    await act(async () => {
-      jest.advanceTimersByTime(1100);
-      window.dispatchEvent(new Event('beforeunload'));
-    });
-    expect(put).not.toHaveBeenCalled();
-    expect(store.getState().dashboardState.labelsColorMapMustSync).toBe(true);
-  };
-  try {
+  const dispatch = store.dispatch as AppDispatch;
+  const load = (
+    color: string,
+    mode: 'snapshot' | 'exit' | 'fresh' = 'fresh',
+    id = 42,
+  ) =>
     act(() => {
-      store.dispatch(openVersionHistoryPanel('dashboard'));
-      store.dispatch(
-        setVersionPreview({
-          entityUuid: 'dash',
-          versionUuid: 'old',
-          transactionId: 1,
-          headline: 'Older',
-          issuedAt: '2025-12-01',
+      if (mode === 'snapshot') select(color);
+      else store.dispatch(clearVersionPreview('dash'));
+      dispatch(
+        hydrateDashboard({
+          history: createMemoryHistory(),
+          activeTabs: null,
+          chartStates: null,
+          charts: [
+            {
+              slice_id: 9,
+              slice_name: 'Other',
+              form_data: { slice_id: 9 },
+              slice_url: '',
+              description: '',
+              description_markeddown: '',
+              editors: [],
+              modified: '',
+              changed_on: '2025-12-01',
+            },
+          ],
+          dataMask: {},
+          editMode: false,
+          versionPreview: mode === 'fresh' ? undefined : mode,
+          dashboard: {
+            id,
+            uuid: id === 42 ? 'dash' : 'other',
+            dashboard_title: color,
+            owners: [],
+            metadata: {
+              ...metadata(color),
+              // A live load would repair this mismatch and mark its map dirty.
+              color_scheme_domain: mode === 'snapshot' ? ['#abcdef'] : [],
+            },
+            position_data: {},
+          } as unknown as HydrateDashboardData,
         }),
       );
     });
-    await checkBlocked();
-    act(() => hydrate(true));
-    await checkBlocked();
+  return {
+    store,
+    load,
+    select,
+    put,
+    tick: (ms = 1100) =>
+      act(async () => {
+        jest.advanceTimersByTime(ms);
+      }),
+    close: () => {
+      unmount();
+      put.mockRestore();
+      jest
+        .mocked(persistDashboardLabelsColor)
+        .mockImplementation(() => async () => undefined);
+      jest
+        .mocked(ensureSyncedLabelsColorMap)
+        .mockImplementation(() => () => undefined);
+      jest
+        .mocked(ensureSyncedSharedLabelsColors)
+        .mockImplementation(() => () => undefined);
+      jest
+        .mocked(updateDashboardLabelsColor)
+        .mockImplementation(() => () => undefined);
+      window.featureFlags = flags;
+      jest.useRealTimers();
+    },
+  };
+}
+
+test.each([true, false])(
+  'the color timer and unload wait for live hydration through preview loading, display and exit (enforcement=%s)',
+  async enabled => {
+    const { store, select, load, put, tick, close } = mountColorDashboard(
+      enabled,
+      true,
+    );
+    const checkBlocked = async () => {
+      await tick();
+      act(() => {
+        window.dispatchEvent(new Event('beforeunload'));
+      });
+      expect(put).not.toHaveBeenCalled();
+      expect(store.getState().dashboardState.labelsColorMapMustSync).toBe(true);
+    };
+    try {
+      act(() => select('#222222'));
+      await checkBlocked();
+      load('#222222', 'snapshot');
+      await checkBlocked();
+      act(() => {
+        store.dispatch(clearVersionPreview('dash'));
+      });
+      await checkBlocked();
+      load('#333333', 'exit');
+      await tick();
+      if (!enabled) {
+        expect(put).not.toHaveBeenCalled();
+        await act(async () => {
+          window.dispatchEvent(new Event('beforeunload'));
+        });
+      }
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(
+        JSON.parse(String(put.mock.calls[0][0].body)).map_label_colors,
+      ).toEqual({ Region: '#111111' });
+      expect(store.getState().dashboardState.labelsColorMapMustSync).toBe(
+        false,
+      );
+    } finally {
+      close();
+    }
+  },
+);
+
+test.each([true, false])(
+  'cached charts mount with each hydrated palette with enforcement=%s',
+  async enabled => {
+    const { store, load, put, tick, close } = mountColorDashboard(enabled);
+    const check = async (color: string) => {
+      expect(screen.getByTestId('cached-chart')).toHaveAttribute(
+        'data-color',
+        color,
+      );
+      await tick();
+      expect(
+        store.getState().dashboardState.labelsColorMapMustSync,
+      ).toBeFalsy();
+      expect(put).not.toHaveBeenCalled();
+    };
+    try {
+      await check('#111111');
+      load('#222222', 'snapshot');
+      await check('#222222');
+      load('#333333', 'snapshot');
+      await check('#333333');
+      load('#111111', 'exit');
+      await check('#111111');
+      load('#444444', 'snapshot');
+      await check('#444444');
+      act(() => {
+        store.dispatch(versionRestored('dash'));
+      });
+      load('#555555');
+      await check('#555555');
+      load('#666666', 'fresh', 43);
+      await check('#666666');
+    } finally {
+      close();
+    }
+  },
+);
+
+test.each(['switch', 'exit', 'restore', 'reload'])(
+  'a rendered chart cannot prune colors after %s',
+  async transition => {
+    const { store, load, put, tick, close } = mountColorDashboard(
+      true,
+      false,
+      true,
+    );
+    try {
+      expect(ensureSyncedLabelsColorMap).toHaveBeenCalledWith(
+        expect.anything(),
+        true,
+      );
+      expect(ensureSyncedSharedLabelsColors).toHaveBeenCalledWith(
+        expect.anything(),
+        true,
+      );
+      if (transition === 'exit' || transition === 'restore')
+        load('#222222', 'snapshot');
+      load(
+        '#333333',
+        transition === 'exit' ? 'exit' : 'fresh',
+        transition === 'switch' ? 43 : 42,
+      );
+      await tick(600);
+      await tick();
+      expect(store.getState().dashboardInfo.metadata).toMatchObject({
+        map_label_colors: { Region: '#333333' },
+        shared_label_colors: ['Region'],
+      });
+      expect(put).not.toHaveBeenCalled();
+    } finally {
+      close();
+    }
+  },
+);
+
+test('direct restore fences pending colors until the restored dashboard loads', async () => {
+  const { store, load, put, tick, close } = mountColorDashboard(true, true);
+  try {
     act(() => {
-      store.dispatch(clearVersionPreview('dash'));
+      store.dispatch(versionRestored('dash'));
     });
-    await checkBlocked();
-    act(() => hydrate(false));
-    await act(async () => {
-      jest.advanceTimersByTime(1100);
+    await tick();
+    act(() => {
+      window.dispatchEvent(new Event('beforeunload'));
     });
+    load('#333333');
+    await tick();
+    expect(put).not.toHaveBeenCalled();
+    act(() => {
+      store.dispatch(setDashboardLabelsColorMapSync());
+    });
+    await tick();
     expect(put).toHaveBeenCalledTimes(1);
     expect(
       JSON.parse(String(put.mock.calls[0][0].body)).map_label_colors,
-    ).toEqual(live.map_label_colors);
-    expect(store.getState().dashboardState.labelsColorMapMustSync).toBe(false);
+    ).toEqual({ Region: '#333333' });
   } finally {
-    unmount();
-    put.mockRestore();
-    persist.mockImplementation(() => async () => undefined);
-    jest.useRealTimers();
-    window.featureFlags = flags;
+    close();
   }
 });
+
+test.each([true, false])(
+  'a fresh live load can sync after refusal with intervening navigation=%s',
+  async navigate => {
+    const { store, load, put, tick, close } = mountColorDashboard(true, true);
+    try {
+      put.mockRejectedValueOnce(new Error('offline'));
+      await tick();
+      expect(put).toHaveBeenCalledTimes(1);
+      if (navigate) load('#222222', 'fresh', 43);
+      load('#333333');
+      act(() => {
+        store.dispatch(setDashboardLabelsColorMapSync());
+      });
+      await tick();
+      expect(
+        put.mock.calls.map(
+          ([r]) => JSON.parse(String(r.body)).map_label_colors,
+        ),
+      ).toEqual([{ Region: '#111111' }, { Region: '#333333' }]);
+    } finally {
+      close();
+    }
+  },
+);
+
+test.each([true, false])(
+  'a stale color response cannot acknowledge or warn a new same-ID load (success=%s)',
+  async success => {
+    const { store, load, put, tick, close } = mountColorDashboard(true, true);
+    try {
+      let finish = () => {};
+      put.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () =>
+              success
+                ? resolve({} as JsonResponse)
+                : reject(new Error('offline'));
+          }),
+      );
+      await tick();
+      const before = store.getState().messageToasts;
+      load('#333333');
+      act(() => {
+        store.dispatch(setDashboardLabelsColorMapSync());
+      });
+      await act(async () => {
+        finish();
+      });
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(store.getState().messageToasts).toEqual(before);
+      expect(store.getState().dashboardState.labelsColorMapMustSync).toBe(true);
+      await tick();
+      expect(put).toHaveBeenCalledTimes(2);
+      expect(store.getState().dashboardState.labelsColorMapMustSync).toBe(
+        false,
+      );
+    } finally {
+      close();
+    }
+  },
+);
+
+test.each(['exit', 'reload', 'restore'])(
+  'an old Retry resumes pending live colors only on ordinary exit (%s)',
+  async transition => {
+    const { store, load, put, tick, close } = mountColorDashboard(true, true);
+    try {
+      put.mockRejectedValueOnce(new Error('offline'));
+      await tick();
+      const retry = store.getState().messageToasts[0].action;
+      expect(retry?.label).toBe('Retry');
+      load('#222222', 'snapshot');
+      if (transition === 'restore')
+        act(() => {
+          store.dispatch(versionRestored('dash'));
+        });
+      act(() => {
+        retry?.onClick();
+      });
+      await tick();
+      expect(put).toHaveBeenCalledTimes(1);
+      load('#333333', transition === 'exit' ? 'exit' : 'fresh');
+      if (transition !== 'exit')
+        act(() => {
+          store.dispatch(setDashboardLabelsColorMapSync());
+          retry?.onClick();
+        });
+      expect(put).toHaveBeenCalledTimes(transition === 'exit' ? 2 : 1);
+      await tick();
+      expect(
+        put.mock.calls.map(
+          ([r]) => JSON.parse(String(r.body)).map_label_colors,
+        ),
+      ).toEqual([
+        { Region: '#111111' },
+        { Region: transition === 'exit' ? '#111111' : '#333333' },
+      ]);
+    } finally {
+      close();
+    }
+  },
+);

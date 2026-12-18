@@ -17,7 +17,7 @@
  * under the License.
  */
 import { ReactElement, useCallback, useEffect, useState } from 'react';
-import { useSelector } from 'react-redux';
+import { batch, useSelector } from 'react-redux';
 import { useAppDispatch } from 'src/views/store';
 import { t } from '@apache-superset/core/translation';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
@@ -220,6 +220,12 @@ export function useVersionActions(
         uuid,
         restoreTarget.versionUuid,
       );
+      // Stop live color writes as soon as the restore succeeds. The activity
+      // read below only determines which confirmation to show.
+      batch(() => {
+        dispatch(clearVersionPreview(uuid));
+        dispatch(versionRestored(uuid));
+      });
       const afterTransactionId = await latestTransactionId();
       if (
         beforeTransactionId !== null &&
@@ -238,8 +244,6 @@ export function useVersionActions(
         addWarningToast(message);
       }
       setRestoreTarget(null);
-      dispatch(clearVersionPreview(uuid));
-      dispatch(versionRestored(uuid));
     } catch (error) {
       const { error: errMsg } = await getClientErrorObject(error);
       addDangerToast(

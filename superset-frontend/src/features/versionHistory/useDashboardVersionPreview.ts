@@ -203,6 +203,18 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
   const dashboardId = useSelector<RootState, number | undefined>(
     state => state.dashboardInfo?.id,
   );
+  const liveRevision = useSelector(
+    (state: RootState) => state.dashboardInfo?.dashboardLoad?.liveRevision ?? 0,
+  );
+  const restorePending = useSelector(
+    (state: RootState) => state.dashboardInfo?.restorePending,
+  );
+  const previousLoad = useRef({
+    dashboardId,
+    liveRevision,
+    preview,
+    restorePending,
+  });
   const liveDataRef = useRef<DashboardHydrationData | null>(null);
   // The user's filter selections at the moment they entered preview, restored
   // when the preview closes. Captured once per live -> preview transition so
@@ -243,7 +255,8 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
     [],
   );
 
-  const versionUuid = preview?.versionUuid;
+  const versionUuid =
+    preview?.entityUuid === uuid ? preview?.versionUuid : undefined;
 
   // A save that lands while no preview is applied makes the cached live
   // copy stale — exiting a later preview would rehydrate the pre-save
@@ -264,6 +277,36 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
   }, [saveSignal]);
 
   useEffect(() => {
+    const previous = previousLoad.current;
+    previousLoad.current = {
+      dashboardId,
+      liveRevision,
+      preview,
+      restorePending,
+    };
+    if (
+      previous.dashboardId !== dashboardId ||
+      previous.liveRevision !== liveRevision
+    ) {
+      // A fresh live load supersedes both outstanding fetches and the cached
+      // exit target, even when navigation returns to the same dashboard.
+      fetchIdRef.current += 1;
+      liveDataRef.current = null;
+      liveDataMaskRef.current = null;
+      appliedVersionRef.current = null;
+      if (preview && previous.preview === preview && !previous.restorePending) {
+        dispatch(clearVersionPreview(preview.entityUuid));
+        return;
+      }
+    }
+    const isCurrent = (fetchId: number) => {
+      const { dashboardInfo } = store.getState();
+      return (
+        fetchId === fetchIdRef.current &&
+        dashboardInfo.id === dashboardId &&
+        (dashboardInfo.dashboardLoad?.liveRevision ?? 0) === liveRevision
+      );
+    };
     const hydrateWith = (
       dashboard: HydrateDashboardData,
       charts: HydrateChartData[],
@@ -313,7 +356,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
       const fetchId = fetchIdRef.current;
       fetchDashboardHydrationData(dashboardId)
         .then(data => {
-          if (fetchId !== fetchIdRef.current) {
+          if (!isCurrent(fetchId)) {
             return;
           }
           liveDataRef.current = data;
@@ -325,12 +368,15 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           hydrateWith(data.dashboard, data.charts, {});
         })
         .catch(() => {
-          if (fetchId === fetchIdRef.current) {
+          if (isCurrent(fetchId)) {
             addDangerToast(t('Failed to reload the restored version'));
           }
         });
       return;
     }
+
+    // A preview requested during restore needs the restored live data for exit.
+    if (restorePending) return;
 
     if (versionUuid && uuid && dashboardId) {
       if (appliedVersionRef.current === versionUuid) {
@@ -338,6 +384,14 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
       }
       fetchIdRef.current += 1;
       const fetchId = fetchIdRef.current;
+      const isSelected = () => {
+        const state = store.getState();
+        return (
+          isCurrent(fetchId) &&
+          !state.dashboardInfo.restorePending &&
+          state.versionHistory?.preview === preview
+        );
+      };
       // A save resolving while this apply is in flight (e.g. a properties
       // save confirmed just before the preview opened) moves the save signal
       // and outdates the copy being fetched below; capture the generation so
@@ -376,7 +430,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           snapshot.theme_id,
           liveData.dashboard.theme ?? null,
         );
-        if (fetchId !== fetchIdRef.current) {
+        if (!isSelected()) {
           return;
         }
         if (lastSaveSignalRef.current !== saveSignalAtStart) {
@@ -384,7 +438,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           // caching it would let exit-preview resurrect pre-save state (and
           // a later edit-mode save persist it). Fetch a fresh copy instead.
           liveData = await fetchDashboardHydrationData(dashboardId);
-          if (fetchId !== fetchIdRef.current) {
+          if (!isSelected()) {
             return;
           }
         }
@@ -438,12 +492,12 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           // Only the request that is still current may announce completion;
           // a superseded one resolving later must not clear the flag for the
           // preview that replaced it.
-          if (fetchId === fetchIdRef.current) {
+          if (isSelected()) {
             dispatch(versionPreviewApplied());
           }
         })
         .catch(() => {
-          if (fetchId === fetchIdRef.current) {
+          if (isSelected()) {
             addDangerToast(t('Failed to load version preview'));
             dispatch(clearVersionPreview(uuid));
           }
@@ -483,6 +537,9 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
     dispatch,
     history,
     lastRestoredUuid,
+    liveRevision,
+    preview,
+    restorePending,
     restoreCount,
     store,
     uuid,

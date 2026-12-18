@@ -28,7 +28,6 @@ import {
   getErrorText,
   getClientErrorObject,
   getCategoricalSchemeRegistry,
-  promiseTimeout,
   JsonObject,
   DatasourceType,
 } from '@superset-ui/core';
@@ -1504,7 +1503,13 @@ export function setDatasetsStatus(
 // refusal notifications to the store that owns the dashboard.
 const colorWrites = new WeakMap<
   AppDispatch,
-  { id: number; pending: boolean; warned: boolean; retryOnExit?: boolean }
+  {
+    id: number;
+    liveRevision: number;
+    pending: boolean;
+    warned: boolean;
+    retryOnExit?: boolean;
+  }
 >();
 
 // The colors endpoint merges only submitted keys. Scheme and custom labels
@@ -1516,16 +1521,24 @@ const derivedColors = (metadata: JsonObject) => ({
 });
 
 /** Selection blocks writes during loading. Hydration keeps them blocked through exit. */
-const previewingColors = ({ dashboardState, versionHistory }: RootState) =>
+export const isDashboardColorSyncPaused = ({
+  dashboardInfo,
+  dashboardState,
+  versionHistory,
+}: RootState) =>
   Boolean(
+    dashboardInfo?.restorePending ||
     dashboardState.versionPreview ||
     (versionHistory &&
-      selectIsDashboardVersionPreviewActive({ versionHistory })),
+      selectIsDashboardVersionPreviewActive({ versionHistory }) &&
+      (!dashboardInfo?.uuid ||
+        !versionHistory.preview?.entityUuid ||
+        versionHistory.preview.entityUuid === dashboardInfo.uuid)),
   );
 
 /** A timer, Retry or unload can run after a draft or preview has started. */
 export const canSyncDashboardColors = (state: RootState) =>
-  !previewingColors(state) &&
+  !isDashboardColorSyncPaused(state) &&
   !state.dashboardState.editMode &&
   !state.dashboardState.hasUnsavedChanges &&
   !state.dashboardState.dashboardIsSaving;
@@ -1535,7 +1548,7 @@ export const persistDashboardLabelsColor =
   (retry = false) =>
   async (dispatch: AppDispatch, getState: GetState): Promise<void> => {
     const {
-      dashboardInfo: { id, dash_edit_perm: canEdit },
+      dashboardInfo: { id, dash_edit_perm: canEdit, dashboardLoad },
       dashboardState,
     } = getState();
     if (
@@ -1543,22 +1556,30 @@ export const persistDashboardLabelsColor =
       !dashboardState.sharedLabelsColorsMustSync
     )
       return;
-    if (previewingColors(getState())) {
-      const blocked = colorWrites.get(dispatch);
-      if (retry && blocked?.id === id) blocked.retryOnExit = true;
+    const liveRevision = dashboardLoad?.liveRevision ?? 0;
+    let write = colorWrites.get(dispatch);
+    if (write?.id !== id || write.liveRevision !== liveRevision)
+      write = undefined;
+    if (isDashboardColorSyncPaused(getState())) {
+      if (retry && write) write.retryOnExit = true;
       return;
     }
     if (canEdit) {
-      let write = colorWrites.get(dispatch);
-      if (write?.id !== id) {
-        write = { id, pending: false, warned: false };
+      if (!write) {
+        write = { id, liveRevision, pending: false, warned: false };
         colorWrites.set(dispatch, write);
       }
       if (write.pending || (write.warned && !retry)) return;
       write.retryOnExit = false;
-      const isCurrent = () =>
-        getState().dashboardInfo.id === id &&
-        colorWrites.get(dispatch) === write;
+      const isCurrent = () => {
+        const { dashboardInfo } = getState();
+        return (
+          dashboardInfo.id === id &&
+          !dashboardInfo.restorePending &&
+          (dashboardInfo.dashboardLoad?.liveRevision ?? 0) === liveRevision &&
+          colorWrites.get(dispatch) === write
+        );
+      };
       write.pending = true;
       write.warned = false;
       try {
@@ -1622,7 +1643,12 @@ export const persistDashboardLabelsColor =
 export const resumeDeferredColorRetry =
   () => (dispatch: AppDispatch, getState: GetState) => {
     const write = colorWrites.get(dispatch);
-    if (write?.retryOnExit && write.id === getState().dashboardInfo.id) {
+    const { dashboardInfo } = getState();
+    if (
+      write?.retryOnExit &&
+      write.id === dashboardInfo.id &&
+      write.liveRevision === (dashboardInfo.dashboardLoad?.liveRevision ?? 0)
+    ) {
       dispatch(persistDashboardLabelsColor(true));
     }
   };
@@ -1722,6 +1748,23 @@ export const applyDashboardLabelsColorOnLoad =
     }
   };
 
+/** A full-render decision belongs to one chart registry, even on a same-ID reload. */
+function scheduleColorSync(getState: GetState, sync: () => void) {
+  const state = getState();
+  if (isDashboardColorSyncPaused(state)) return undefined;
+  const { id, dashboardLoad } = state.dashboardInfo;
+  const timer = setTimeout(() => {
+    const current = getState();
+    if (
+      current.dashboardInfo.id === id &&
+      current.dashboardInfo.dashboardLoad === dashboardLoad &&
+      !isDashboardColorSyncPaused(current)
+    )
+      sync();
+  }, 500);
+  return () => clearTimeout(timer);
+}
+
 /**
  *
  * Ensure that the stored color map matches fresh map.
@@ -1730,14 +1773,12 @@ export const applyDashboardLabelsColorOnLoad =
  * @param forceFresh - when true (all charts have rendered and no filter is
  * applied) the stored map is replaced by the fresh one, dropping labels no
  * chart renders anymore
- * @returns void
+ * @returns A cleanup function when a calculation was scheduled.
  */
 export const ensureSyncedLabelsColorMap =
   (metadata: JsonObject, forceFresh = false) =>
-  (dispatch: AppDispatch, getState: GetState): void => {
-    if (getState().dashboardState.versionPreview) return;
-    const syncLabelsColorMap = (): void => {
-      if (getState().dashboardState.versionPreview) return;
+  (dispatch: AppDispatch, getState: GetState) =>
+    scheduleColorSync(getState, () => {
       const {
         dashboardInfo,
         dashboardState: { labelsColorMapMustSync },
@@ -1782,9 +1823,7 @@ export const ensureSyncedLabelsColorMap =
         // prepare to persist the just applied labels color map
         dispatch(setDashboardLabelsColorMapSync());
       }
-    };
-    promiseTimeout(syncLabelsColorMap, 500);
-  };
+    });
 
 /**
  *
@@ -1792,25 +1831,24 @@ export const ensureSyncedLabelsColorMap =
  *
  * @param metadata - the dashboard metadata
  * @param forceFresh - when true it will use the fresh shared labels ignoring stored ones
- * @returns void
+ * @returns A cleanup function when a calculation was scheduled.
  */
 export const ensureSyncedSharedLabelsColors =
   (metadata: JsonObject, forceFresh = false) =>
-  (dispatch: AppDispatch, getState: GetState): void => {
-    if (getState().dashboardState.versionPreview) return;
-    const syncSharedLabelsColors = (): void => {
-      if (getState().dashboardState.versionPreview) return;
+  (dispatch: AppDispatch, getState: GetState) =>
+    scheduleColorSync(getState, () => {
       const {
+        dashboardInfo,
         dashboardState: { sharedLabelsColorsMustSync },
       } = getState();
       const sharedLabelsColors = enforceSharedLabelsColorsArray(
-        metadata.shared_label_colors,
+        (dashboardInfo.metadata ?? metadata).shared_label_colors,
       );
       const freshLabelsColors = getFreshSharedLabels(
         forceFresh ? [] : sharedLabelsColors,
       );
       const isSharedLabelsColorsSynced = isEqual(
-        sharedLabelsColors.sort(),
+        [...sharedLabelsColors].sort(),
         freshLabelsColors.sort(),
       );
       const mustSync = !isSharedLabelsColorsSynced;
@@ -1827,9 +1865,7 @@ export const ensureSyncedSharedLabelsColors =
         // prepare to persist the shared labels colors
         dispatch(setDashboardSharedLabelsColorsSync());
       }
-    };
-    promiseTimeout(syncSharedLabelsColors, 500);
-  };
+    });
 
 /**
  *

@@ -329,7 +329,12 @@ const previewOf = (versionUuid: string) => ({
 
 interface TestState {
   versionHistory: VersionHistoryState;
-  dashboardInfo: { id: number; last_modified_time?: number };
+  dashboardInfo: {
+    id: number;
+    last_modified_time?: number;
+    dashboardLoad?: { liveRevision: number };
+    restorePending?: boolean;
+  };
   dataMask: DataMaskStateWithId;
 }
 
@@ -802,4 +807,88 @@ test('a preview drops the live translation, which belongs to the live title', as
   const previewed = mockedHydrateDashboard.mock.calls[0][0].dashboard;
   expect(previewed.dashboard_title).toBe('Snapshot title');
   expect(previewed.localized_title).toBeUndefined();
+});
+
+test.each(['preview', 'restore', 'exit'])(
+  'a fresh same-ID load supersedes pending %s hydration',
+  async transition => {
+    const store = makePreviewStore();
+    renderPreviewHook(store);
+    let finish = () => {};
+    if (transition !== 'exit') {
+      mockedFetchHydration.mockReturnValueOnce(
+        new Promise(resolve => {
+          finish = () => resolve({ dashboard: liveDashboard, charts: [] });
+        }),
+      );
+    }
+    const history = versionHistoryState(
+      transition === 'restore'
+        ? { restoreCount: 1, lastRestoredEntityUuid: 'dash-uuid' }
+        : { preview: previewOf('v1') },
+    );
+    act(() => {
+      store.setState({ versionHistory: history });
+    });
+    await waitFor(() => expect(mockedFetchHydration).toHaveBeenCalledTimes(1));
+    if (transition === 'exit')
+      await waitFor(() =>
+        expect(mockedHydrateDashboard).toHaveBeenCalledTimes(1),
+      );
+    mockedHydrateDashboard.mockClear();
+    act(() => {
+      store.setState({
+        dashboardInfo: { id: 6, dashboardLoad: { liveRevision: 1 } },
+      });
+    });
+    await act(async () => {
+      finish();
+    });
+    if (transition === 'exit')
+      act(() => {
+        store.setState({ versionHistory: versionHistoryState() });
+      });
+    expect(mockedHydrateDashboard).not.toHaveBeenCalled();
+  },
+);
+
+test('restore supersedes the old cache before applying a newly requested preview', async () => {
+  const store = makePreviewStore();
+  renderPreviewHook(store);
+  let finish = () => {};
+  mockedFetchHydration.mockReturnValueOnce(
+    new Promise(resolve => {
+      finish = () => resolve({ dashboard: liveDashboard, charts: [] });
+    }),
+  );
+  const restored = versionHistoryState({
+    restoreCount: 1,
+    lastRestoredEntityUuid: 'dash-uuid',
+  });
+  act(() => {
+    store.setState({
+      dashboardInfo: { id: 6, restorePending: true },
+      versionHistory: restored,
+    });
+  });
+  act(() => {
+    store.setState({
+      versionHistory: { ...restored, preview: previewOf('v2') },
+    });
+  });
+  expect(mockedFetchHydration).toHaveBeenCalledTimes(1);
+  expect(mockedFetchSnapshot).not.toHaveBeenCalled();
+  await act(async () => {
+    finish();
+  });
+  expect(mockedHydrateDashboard.mock.calls[0][0].dashboard).toBe(liveDashboard);
+  act(() => {
+    store.setState({
+      dashboardInfo: { id: 6, dashboardLoad: { liveRevision: 1 } },
+    });
+  });
+  await waitFor(() => expect(mockedHydrateDashboard).toHaveBeenCalledTimes(2));
+  expect(mockedHydrateDashboard.mock.calls[1][0].versionPreview).toBe(
+    'snapshot',
+  );
 });

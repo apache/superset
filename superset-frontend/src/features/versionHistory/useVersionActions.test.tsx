@@ -485,3 +485,18 @@ test('a dashboard fork refused without adjustments shows the reason', async () =
     'Failed to create a new dashboard from this version: Not allowed.',
   );
 });
+
+test('direct restore fences writes before waiting for the confirmation text', async () => {
+  const result = await restoreOnce();
+  let notified = false;
+  (fetchActivity as jest.Mock).mockImplementationOnce(async () => {
+    notified = mockDispatch.mock.calls.some(
+      ([action]) => action.type === 'VERSION_RESTORED',
+    );
+    return { result: [] };
+  });
+  await act(async () => {
+    await result.current.restoreModal?.props.onConfirm();
+  });
+  expect(notified).toBe(true);
+});
