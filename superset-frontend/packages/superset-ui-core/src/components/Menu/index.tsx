@@ -16,71 +16,21 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { styled, css } from '@apache-superset/core/theme';
-import { ReactElement } from 'react';
+import { css, styled } from '@apache-superset/core/theme';
 import { Menu as AntdMenu } from 'antd';
-import { MenuProps as AntdMenuProps } from 'antd/es/menu';
+import { Menu } from '@apache-superset/core/components';
 
-export type MenuProps = AntdMenuProps;
-export type { ItemType, MenuItemType } from 'antd/es/menu/interface';
-
-export enum MenuItemKeyEnum {
-  MenuItem = 'menu-item',
-  SubMenu = 'submenu',
-  SubMenuItem = 'submenu-item',
-}
-
-export type AntdMenuTypeRef = {
-  current: { props: { parentMenu: typeof AntdMenu } };
-};
-
-export type AntdMenuItemType = ReactElement & {
-  ref: AntdMenuTypeRef;
-  type: { displayName: string; isSubMenu: number };
-};
-
-export type MenuItemChildType = AntdMenuItemType;
-
-const StyledMenuItem = styled(AntdMenu.Item)`
-  ${({ theme }) => css`
-    a {
-      text-decoration: none;
-    }
-    &.ant-menu-item {
-      div {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-      }
-      a {
-        transition: background-color ${theme.motionDurationMid};
-        &:after {
-          content: '';
-          position: absolute;
-          bottom: -2px;
-          left: 50%;
-          width: 0;
-          height: 3px;
-          opacity: 0;
-          transform: translateX(-50%);
-          transition: translate ${theme.motionDurationMid};
-        }
-        &:focus {
-          @media (max-width: 767px) {
-            background-color: ${theme.colorPrimaryBgHover};
-          }
-        }
-      }
-    }
-  `}
-`;
-
-const StyledMenu = styled(AntdMenu)`
-  &.ant-menu-horizontal {
-    background-color: inherit;
-    border-bottom: 1px solid transparent;
-  }
-`;
+export { Menu, MenuItemKeyEnum } from '@apache-superset/core/components';
+export type {
+  AntdMenuItemType,
+  AntdMenuTypeRef,
+  ItemType,
+  MenuItem,
+  MenuItemChildType,
+  MenuItemType,
+  MenuMode,
+  MenuProps,
+} from '@apache-superset/core/components';
 
 const StyledNav = styled(AntdMenu)`
   ${({ theme }) => css`
@@ -127,48 +77,10 @@ const StyledNav = styled(AntdMenu)`
   `}
 `;
 
-const StyledSubMenu = styled(AntdMenu.SubMenu)`
-  ${({ theme }) => css`
-    .ant-menu-submenu-open,
-    .ant-menu-submenu-active {
-      .ant-menu-submenu-title {
-        &:after {
-          opacity: 1;
-          width: calc(100% - 1);
-        }
-      }
-    }
-    .ant-menu-submenu-title {
-      display: flex;
-      flex-direction: row-reverse;
-      &:after {
-        content: '';
-        position: absolute;
-        bottom: -3px;
-        left: 50%;
-        width: 0;
-        height: 3px;
-        opacity: 0;
-        transform: translateX(-50%);
-        transition: all ${theme.motionDurationMid};
-      }
-    }
-  `}
-`;
-
-export type MenuMode = AntdMenuProps['mode'];
-export type MenuItem = Required<AntdMenuProps>['items'][number];
-
-export const Menu = Object.assign(StyledMenu, {
-  Item: StyledMenuItem,
-  SubMenu: StyledSubMenu,
-  Divider: AntdMenu.Divider,
-  ItemGroup: AntdMenu.ItemGroup,
-});
-
+// The navbar's menu, on the same items as the menu extensions get.
 export const MainNav = Object.assign(StyledNav, {
-  Item: StyledMenuItem,
-  SubMenu: StyledSubMenu,
+  Item: Menu.Item,
+  SubMenu: Menu.SubMenu,
   Divider: AntdMenu.Divider,
   ItemGroup: AntdMenu.ItemGroup,
 });

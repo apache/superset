@@ -26,6 +26,30 @@ export type * from './Button/types';
 export * from './Tooltip';
 // The Superset modal, and the styled antd modal under it, which a page
 // restyles through `styled(StyledModal)`.
+// The dropdown and menu Superset's own menus are made of, the three-dot
+// trigger among them, so an extension's menu looks and behaves like theirs.
+export {
+  Dropdown,
+  IconOrientation,
+  MenuDotsDropdown,
+  NoAnimationDropdown,
+} from './Dropdown';
+export type {
+  DropdownProps,
+  MenuDotsDropdownProps,
+  NoAnimationDropdownProps,
+} from './Dropdown';
+export { Menu, MenuItemKeyEnum } from './Menu';
+export type {
+  AntdMenuItemType,
+  AntdMenuTypeRef,
+  ItemType,
+  MenuItem,
+  MenuItemChildType,
+  MenuItemType,
+  MenuMode,
+  MenuProps,
+} from './Menu';
 export { Modal, StyledModal } from './Modal';
 export type { ModalFuncProps, ModalProps } from './Modal';
 export { Tabs } from './Tabs';
