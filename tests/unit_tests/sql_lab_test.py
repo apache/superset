@@ -3286,6 +3286,41 @@ def test_handle_query_error_keeps_active_session_untouched(
     engine.dispose()
 
 
+def test_execute_query_recovers_from_dropped_connection(
+    mocker: MockerFixture, app: SupersetApp, app_context: None, tmp_path: Any
+) -> None:
+    from superset import sql_lab
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.sql_lab import Query
+
+    engine, session = _handle_query_error_session(mocker, app, tmp_path)
+    mocker.patch.object(sql_lab, "warm_and_release_connection")
+    mocker.patch.dict(app.config, {"QUERY_LOGGER": None})
+
+    def drop_connection(*args: Any, **kwargs: Any) -> None:
+        session.connection().invalidate()
+        raise Exception("boom")
+
+    mocker.patch.object(
+        SqliteEngineSpec, "execute_with_cursor", side_effect=drop_connection
+    )
+    query = Query(
+        id=4,
+        client_id="e",
+        database_id=1,
+        sql="SELECT 1",
+        executed_sql="SELECT 1",
+        status=QueryStatus.RUNNING,
+    )
+    session.add(query)
+    session.commit()
+
+    with pytest.raises(sql_lab.SqlLabException, match="boom"):
+        sql_lab._execute_query(query, MagicMock())
+    session.close()
+    engine.dispose()
+
+
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
 def test_execute_sql_statements_rejects_search_path_set_by_template_param(
     mocker: MockerFixture, app: SupersetApp

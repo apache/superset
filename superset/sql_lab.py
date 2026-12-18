@@ -457,7 +457,7 @@ def _execute_query(
     except Exception as ex:
         # query is stopped in another thread/worker
         # stopping raises expected exceptions which we should skip
-        db.session.refresh(query)
+        refresh_query_recovering_session(query)
         if query.status == QueryStatus.STOPPED:
             raise SqlLabQueryStoppedException() from ex
 
