@@ -688,18 +688,20 @@ def test_get_table_metadata_foreign_keys(tmp_path: Path) -> None:
     ] == [(["customer_id"], "customers", ["id"], "fk")]
 
 
-def test_pk_with_listed_schema(tmp_path: Path) -> None:
+@pytest.mark.parametrize("filename", ["keys.duckdb", "Keys.duckdb"])
+def test_pk_with_listed_schema(tmp_path: Path, filename: str) -> None:
     """
     ``get_pk_constraint`` returns the primary key when given a schema from
-    ``get_schema_names()``, which duckdb-engine names ``catalog.schema``.
+    ``get_schema_names()``, which duckdb-engine names ``catalog.schema``,
+    quoting either part when it needs it (``"Keys".main``).
     """
     from superset.db_engine_specs.duckdb import DuckDBEngineSpec, get_pk_constraint
     from superset.sql.parse import Table
 
-    database = _keyed_duckdb_database(tmp_path / "keys.duckdb")
+    database = _keyed_duckdb_database(tmp_path / filename)
     with database.get_inspector() as inspector:
         schemas = DuckDBEngineSpec.get_schema_names(inspector)
-    schema = next(s for s in schemas if s.startswith("keys."))
+    schema = next(s for s in schemas if s.strip('"').lower().startswith("keys"))
 
     primary_key = get_pk_constraint(database, Table("orders", schema))
 
