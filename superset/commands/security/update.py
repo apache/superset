@@ -25,7 +25,6 @@ from superset.commands.security.utils import (
     handle_rls_name_integrity_error,
     raise_for_datasource_access,
 )
-from superset.commands.utils import populate_subject_list
 from superset.connectors.sqla.models import RowLevelSecurityFilter
 from superset.daos.security import RLSDAO
 from superset.extensions import db
@@ -62,7 +61,4 @@ class UpdateRLSRuleCommand(BaseRLSRuleCommand):
         # included, and the new ones when ``tables`` is present.
         current_tables = RLSDAO.get_tables(self._model)
         raise_for_datasource_access(current_tables)
-        self._validate_rls_rule(
-            rule_id=self._model.id,
-            populate_fn=populate_subject_list,
-        )
+        self._validate_rls_rule(rule_id=self._model.id)

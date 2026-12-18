@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from abc import ABC
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any, Optional, TYPE_CHECKING
 
@@ -101,13 +101,10 @@ class BaseRLSRuleCommand(BaseCommand, ABC):
                 {"name": [_("A rule with this name already exists.")]}
             )
 
-    def _resolve_subjects(
-        self,
-        populate_fn: Callable[..., list[Any]] = populate_subject_list,
-    ) -> list[Any]:
+    def _resolve_subjects(self) -> list[Any]:
         if "subjects" in self._properties:
             subjects = (
-                populate_fn(self._subjects, default_to_user=False)
+                populate_subject_list(self._subjects, default_to_user=False)
                 if self._subjects
                 else []
             )
@@ -135,7 +132,6 @@ class BaseRLSRuleCommand(BaseCommand, ABC):
         self,
         *,
         rule_id: Optional[int] = None,
-        populate_fn: Callable[..., list[Any]] = populate_subject_list,
     ) -> None:
         # Datasource existence/access is validated before revealing whether
         # the requested name is already in use, so an unauthorized caller
@@ -143,5 +139,5 @@ class BaseRLSRuleCommand(BaseCommand, ABC):
         if self._model is None or "tables" in self._properties:
             self._resolve_and_authorize_tables()
         self._validate_name_uniqueness(rule_id=rule_id)
-        subjects = self._resolve_subjects(populate_fn=populate_fn)
+        subjects = self._resolve_subjects()
         self._validate_regular_subjects(subjects)
