@@ -1360,6 +1360,83 @@ def _strip_db_link(name: str) -> str:
     return name.split("@", 1)[0]
 
 
+# The arguments of a FROM item that is only a name with an optional alias.
+_NAME_ARGS: frozenset[str] = frozenset({"this", "alias"})
+
+
+def _is_snowflake_qualified_nextval(column: exp.Column) -> bool:
+    """Whether a column is a qualified, unquoted ``NEXTVAL``."""
+    return bool(
+        column.table
+        and column.name.upper() == "NEXTVAL"
+        and not column.this.args.get("quoted")
+    )
+
+
+def _is_snowflake_nextval_column(column: exp.Column, scope: Scope | None) -> bool:
+    """
+    Whether ``<qualifier>.nextval`` is a column of a subquery or CTE.
+
+    That holds when the qualifier is a single name that the column's own query
+    selects from, and that source is a plain subquery or CTE whose select list
+    returns a column named NEXTVAL. Anything else -- a longer qualifier, a
+    table, a source whose columns are renamed, pivoted, pattern-matched or
+    come from ``*``, a reference to an outer query -- is left as a sequence
+    reference.
+
+    Names are compared as written, so the statement's identifiers have to be
+    normalized the way Snowflake resolves them first.
+
+    :param column: An unquoted, qualified column named NEXTVAL
+    :param scope: The scope of the query the column is written in, if known
+    :return: True if the column is known to be an ordinary column
+    """
+    if (
+        scope is None
+        or len(column.parts) != 2
+        or scope.expression.args.get("match")
+        or column.table not in scope.selected_sources
+    ):
+        return False
+
+    # The node is the table reference for a CTE, and the inner query for a
+    # subquery, whose alias is on the parent.
+    node, source = scope.selected_sources[column.table]
+    holder = node if isinstance(node, exp.Table) else node.parent
+    if (
+        not isinstance(source, Scope)
+        or not isinstance(holder, (exp.Table, exp.Subquery))
+        # Only a name and an alias: `t(a)`, PIVOT, UNPIVOT, a sample or a
+        # longer name can change which columns the source returns.
+        or any(value for key, value in holder.args.items() if key not in _NAME_ARGS)
+        or holder.alias_column_names
+    ):
+        return False
+
+    definition = source.expression.parent
+    if isinstance(holder, exp.Subquery):
+        if definition is not holder:
+            return False
+    elif not (
+        # A CTE defined once, without a column list, that the reference names
+        # with a plain name; a recursive CTE's reference to itself is left
+        # alone.
+        isinstance(definition, exp.CTE)
+        and isinstance(holder.this, exp.Identifier)
+        and not definition.alias_column_names
+        and holder.name == definition.alias
+        and isinstance(definition.parent, exp.With)
+        and [cte.alias for cte in definition.parent.expressions].count(holder.name) == 1
+    ):
+        return False
+
+    return any(
+        isinstance(select, (exp.Alias, exp.Column))
+        and select.alias_or_name == "NEXTVAL"
+        for select in source.expression.selects
+    )
+
+
 def _is_dotted_call(function: exp.Expression) -> bool:
     """Whether ``function`` is the call at the right end of an ``exp.Dot`` chain."""
     parent = function.parent
@@ -2352,6 +2429,46 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             return None
         return tail.strip()
 
+    def _has_snowflake_sequence_advance(self) -> bool:
+        """
+        Check for a Snowflake ``seq.nextval``, which advances the sequence.
+
+        It parses as a qualified column reference named NEXTVAL (unquoted; a
+        quoted "nextval" is an ordinary column). The same text is an ordinary
+        column where the qualifier is a subquery or CTE that the query selects
+        from and that returns a column of that name, as in
+        ``SELECT t.nextval FROM (SELECT 1 AS nextval) t``.
+
+        :return: True if the statement advances a sequence
+        """
+        if self._dialect != Dialects.SNOWFLAKE or not any(
+            _is_snowflake_qualified_nextval(column)
+            for column in self._parsed.find_all(exp.Column)
+        ):
+            return False
+
+        try:
+            # Resolve names the way Snowflake does (unquoted names are
+            # upper-cased) so that they can be compared as written.
+            normalized = self._parsed.copy()
+            for identifier in normalized.find_all(exp.Identifier):
+                if not identifier.args.get("quoted"):
+                    identifier.set("this", identifier.name.upper())
+            # The query a column is written in is the first one the traversal
+            # reports it for; outer queries report it again when correlated.
+            scopes: dict[int, Scope] = {}
+            for scope in traverse_scope(normalized):
+                for column in scope.columns:
+                    scopes.setdefault(id(column), scope)
+            return not all(
+                _is_snowflake_nextval_column(column, scopes.get(id(column)))
+                for column in normalized.find_all(exp.Column)
+                if _is_snowflake_qualified_nextval(column)
+            )
+        except SqlglotError:
+            # Names sqlglot cannot resolve are left as sequence references.
+            return True
+
     def _classify_explain_analyze_body(
         self, classify: Callable[[SQLStatement], bool]
     ) -> bool | None:
@@ -2583,15 +2700,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
-        # Snowflake `seq.nextval` advances the sequence. It parses as a
-        # qualified column reference named NEXTVAL (unquoted; a quoted
-        # "nextval" is an ordinary column).
-        if self._dialect == Dialects.SNOWFLAKE and any(
-            column.table
-            and column.name.upper() == "NEXTVAL"
-            and not column.this.args.get("quoted")
-            for column in self._parsed.find_all(exp.Column)
-        ):
+        if self._has_snowflake_sequence_advance():
             return True
 
         # Function calls that mutate server-side state without an enclosing

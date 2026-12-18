@@ -3083,6 +3083,87 @@ def test_is_mutating_function_names_scoped_to_postgres(engine: str, sql: str) ->
         ("snowflake", "SELECT db.sch.s.nextval"),
         ("snowflake", "INSERT INTO t SELECT s.nextval"),
         ("snowflake", "SELECT * FROM TABLE(GETNEXTVAL(seq1)) s"),
+        # A sequence next to a subquery, CTE or table of another name, or one
+        # whose columns do not include that name.
+        ("snowflake", "SELECT s.nextval FROM (SELECT 1 AS nextval) t"),
+        ("snowflake", "WITH t AS (SELECT 1 AS nextval) SELECT s.nextval FROM t"),
+        ("snowflake", "WITH t AS (SELECT 1 AS nextval) SELECT t.nextval FROM t AS u"),
+        ("snowflake", "SELECT t.nextval FROM (SELECT 1 AS a) t"),
+        ("snowflake", "SELECT t.nextval FROM (SELECT 1 AS nextval) t(a)"),
+        ("snowflake", "WITH t(a) AS (SELECT 1 AS nextval) SELECT t.nextval FROM t"),
+        ("snowflake", 'SELECT t.nextval FROM (SELECT 1 AS "nextval") t'),
+        ("snowflake", "SELECT * FROM a, LATERAL (SELECT s.nextval) q"),
+        (
+            "snowflake",
+            'WITH "t" AS (SELECT 1 AS nextval), T AS (SELECT 2 AS a) '
+            "SELECT s.nextval FROM t AS s",
+        ),
+        (
+            "snowflake",
+            "WITH RECURSIVE q(a, n) AS (SELECT 1 AS nextval, 1 UNION ALL "
+            "SELECT s.nextval, n + 1 FROM q AS s WHERE n < 2) SELECT * FROM q",
+        ),
+        (
+            "snowflake",
+            "WITH q AS (SELECT 1 AS nextval) "
+            "SELECT s.nextval FROM q AS s UNPIVOT (v FOR n IN (nextval))",
+        ),
+        (
+            "snowflake",
+            "WITH q AS (SELECT 1 AS nextval, 2 AS k) "
+            "SELECT s.nextval FROM q AS s PIVOT (SUM(nextval) FOR k IN (2))",
+        ),
+        (
+            "snowflake",
+            "SELECT t.nextval FROM (SELECT 1 AS a) t "
+            'CROSS JOIN (SELECT 2 AS nextval) "t"',
+        ),
+        (
+            "snowflake",
+            "SELECT t.nextval FROM (SELECT 1 AS nextval) t "
+            "CROSS JOIN (SELECT 2 AS a) T",
+        ),
+        (
+            "snowflake",
+            "WITH t AS (SELECT 1 AS nextval) "
+            "SELECT (WITH T AS (SELECT 1 AS a) SELECT s.nextval FROM t s)",
+        ),
+        (
+            "snowflake",
+            "WITH t AS (SELECT 1 AS nextval) SELECT s.nextval FROM db..t AS s",
+        ),
+        (
+            "snowflake",
+            "WITH t AS (SELECT 1 AS nextval) SELECT s.nextval FROM db.sch.t AS s",
+        ),
+        (
+            "snowflake",
+            "SELECT t.nextval FROM (SELECT 1 AS nextval) t MATCH_RECOGNIZE ("
+            "MEASURES MATCH_NUMBER() AS n ONE ROW PER MATCH "
+            "PATTERN (A) DEFINE A AS TRUE)",
+        ),
+        (
+            "snowflake",
+            "WITH t AS (SELECT 1 AS a), t AS (SELECT 2 AS nextval) "
+            "SELECT t.nextval FROM t",
+        ),
+        (
+            "snowflake",
+            "SELECT t.nextval /* sqlglot.meta case_sensitive */ "
+            'FROM (SELECT 1 AS nextval) "t"',
+        ),
+        (
+            "snowflake",
+            "WITH t AS (SELECT 1 AS nextval) SELECT s.nextval FROM IDENTIFIER($t) AS s",
+        ),
+        (
+            "snowflake",
+            'WITH "@T" AS (SELECT 1 AS nextval) SELECT s.nextval FROM @t AS s',
+        ),
+        ("snowflake", "SELECT t.nextval FROM (SELECT * FROM x) t"),
+        ("snowflake", "SELECT t.nextval FROM (SELECT s.nextval) t"),
+        ("snowflake", "SELECT db.sch.t.nextval FROM (SELECT 1 AS nextval) t"),
+        ("snowflake", "SELECT (SELECT s.nextval) FROM (SELECT 1 AS nextval) t"),
         # Role switches.
         ("snowflake", "USE ROLE admin"),
         ("snowflake", "USE SECONDARY ROLES ALL"),
@@ -3138,6 +3219,34 @@ def test_is_mutating_server_and_session_command_reads(engine: str, sql: str) -> 
     non-mutating.
     """
     assert SQLScript(sql, engine).has_mutation() is False
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT t.NEXTVAL FROM (SELECT 1 AS NEXTVAL) t",
+        "SELECT t.nextval FROM (SELECT 1 AS nextval) t",
+        "SELECT t.nextval FROM (SELECT 1 AS nextval) AS t",
+        "WITH t AS (SELECT 1 AS NEXTVAL) SELECT t.NEXTVAL FROM t",
+        "WITH t AS (SELECT 1 AS nextval) SELECT u.nextval FROM t AS u",
+        'SELECT t.nextval FROM (SELECT 1 AS "NEXTVAL") t',
+        'SELECT "T".nextval FROM (SELECT a AS nextval FROM x) t',
+        "SELECT t.nextval, t.a FROM (SELECT nextval, a FROM x) t JOIN y ON y.a = t.a",
+        "SELECT t.nextval FROM (SELECT 1 AS nextval UNION ALL SELECT 2) t",
+        "WITH t AS (SELECT 1 AS nextval UNION ALL SELECT 2) SELECT t.nextval FROM t",
+        "WITH t AS (SELECT 1 AS nextval) SELECT T.nextval FROM T",
+        "WITH t AS (SELECT 1 AS nextval, 2 AS a) "
+        "SELECT t.nextval FROM t JOIN y ON y.a = t.a WHERE t.nextval > 0",
+        'WITH "t" AS (SELECT 1 AS nextval) SELECT "t".nextval FROM "t"',
+        'SELECT t.nextval FROM (SELECT 1 AS nextval) t CROSS JOIN (SELECT 2 AS a) "t"',
+    ],
+)
+def test_is_mutating_snowflake_nextval_column_of_subquery(sql: str) -> None:
+    """
+    A column named NEXTVAL that a subquery or CTE returns is an ordinary
+    column when it is read through that source's name.
+    """
+    assert SQLScript(sql, "snowflake").has_mutation() is False
 
 
 @pytest.mark.parametrize(
