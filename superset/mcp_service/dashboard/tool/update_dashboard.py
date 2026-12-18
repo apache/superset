@@ -126,7 +126,8 @@ def _find_and_authorize_dashboard(
 
 
 def _merge_json_metadata(dashboard: Any, overrides: dict[str, Any]) -> str:
-    """Shallow-merge ``overrides`` onto the dashboard's existing metadata.
+    """Shallow-merge ``overrides`` onto the dashboard's existing metadata;
+    an ``auto_refresh_policy`` override keeps the stored fields it leaves out.
 
     Parses defensively: a row may carry malformed JSON or a non-object
     payload (e.g. ``"[]"``) from an older migration or manual edit. Either
@@ -140,6 +141,10 @@ def _merge_json_metadata(dashboard: Any, overrides: dict[str, Any]) -> str:
                 existing = parsed
         except (ValueError, TypeError):
             pass
+    from superset.dashboards.refresh_policy import merge_stored_policy, POLICY_KEY
+
+    overrides = dict(overrides)
+    merge_stored_policy(overrides, existing.get(POLICY_KEY))
     existing.update(overrides)
     return json.dumps(existing)
 
@@ -189,6 +194,14 @@ def _apply_field_updates(dashboard: Any, request: UpdateDashboardRequest) -> lis
     dashboard's custom tags. Inputs are assumed pre-validated by
     ``_validate_update_request``.
     """
+    from superset import is_feature_enabled
+    from superset.dashboards.refresh_policy import (
+        log_refresh_policy_change,
+        POLICY_KEY,
+        stored_metadata,
+    )
+
+    old_policy = stored_metadata(dashboard.json_metadata).get(POLICY_KEY)
     changed: list[str] = []
 
     if request.dashboard_title is not None:
@@ -223,7 +236,13 @@ def _apply_field_updates(dashboard: Any, request: UpdateDashboardRequest) -> lis
         from superset.daos.dashboard import DashboardDAO
 
         DashboardDAO.lock_metadata(dashboard)
-        dashboard.json_metadata = _merge_json_metadata(dashboard, metadata_overrides)
+        metadata = json.loads(_merge_json_metadata(dashboard, metadata_overrides))
+        if (
+            is_feature_enabled("AUTO_REFRESH_POLICY")
+            and metadata.get(POLICY_KEY) is None
+        ):
+            metadata.pop(POLICY_KEY, None)
+        dashboard.json_metadata = json.dumps(metadata)
         changed.append("json_metadata")
 
     if request.css is not None:
@@ -239,10 +258,16 @@ def _apply_field_updates(dashboard: Any, request: UpdateDashboardRequest) -> lis
         update_tags(ObjectType.dashboard, dashboard.id, dashboard.tags, request.tags)
         changed.append("tags")
 
+    log_refresh_policy_change(
+        dashboard.id,
+        old_policy,
+        stored_metadata(dashboard.json_metadata).get(POLICY_KEY),
+        "mcp_update",
+    )
     return changed
 
 
-def _validate_update_request(
+def _validate_update_request(  # noqa: C901
     dashboard: Any, request: UpdateDashboardRequest
 ) -> DashboardError | None:
     """Pre-flight validation mirroring the REST update path.
@@ -254,11 +279,17 @@ def _validate_update_request(
     """
     from marshmallow import ValidationError as MarshmallowValidationError
 
+    from superset import is_feature_enabled
     from superset.commands.exceptions import (
         TagForbiddenError,
         TagNotFoundValidationError,
     )
     from superset.commands.utils import validate_tags
+    from superset.daos.dashboard import DashboardDAO
+    from superset.dashboards.refresh_policy import (
+        check_refresh_policy_on_save,
+        stored_metadata,
+    )
     from superset.dashboards.schemas import validate_css
     from superset.tags.models import ObjectType
 
@@ -286,9 +317,19 @@ def _validate_update_request(
             )
 
     try:
-        _collect_metadata_overrides(request)
+        overrides = _collect_metadata_overrides(request)
     except ValueError as ex:
         return DashboardError(error=str(ex), error_type="InvalidRequest")
+
+    if overrides and is_feature_enabled("AUTO_REFRESH_POLICY"):
+        DashboardDAO.refresh_metadata_for_validation(dashboard)
+    metadata = json.loads(_merge_json_metadata(dashboard, overrides))
+    stored = stored_metadata(dashboard.json_metadata)
+    if errors := check_refresh_policy_on_save(metadata, stored, overrides):
+        return DashboardError(
+            error="; ".join(f"{error.field}: {error.message}" for error in errors),
+            error_type="InvalidRefreshPolicy",
+        )
 
     if request.tags is not None:
         try:
@@ -365,16 +406,13 @@ async def update_dashboard(
     if refusal is not None:
         return UpdateDashboardResponse(managed_externally=True, error=refusal)
 
-    validation_error: DashboardError | None = _validate_update_request(
-        dashboard, request
-    )
-    if validation_error is not None:
-        return validation_error
-
     changed_fields: list[str] = []
     warnings: list[str] = list(request.sanitization_warnings)
 
     try:
+        if validation_error := _validate_update_request(dashboard, request):
+            return validation_error
+
         with event_logger.log_context(action="mcp.update_dashboard.apply"):
             changed_fields = _apply_field_updates(dashboard, request)
 

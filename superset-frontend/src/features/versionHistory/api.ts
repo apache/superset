@@ -23,6 +23,10 @@ import {
   SupersetClient,
 } from '@superset-ui/core';
 import rison from 'rison';
+import {
+  parseDashboardMetadata,
+  parsePreservingNumbers,
+} from 'src/dashboard/util/dashboardMetadata';
 import { t } from '@apache-superset/core/translation';
 import { DASHBOARD_GET_COLUMNS } from 'src/hooks/apiResources/dashboards';
 import { CHART_TYPE, MARKDOWN_TYPE } from 'src/dashboard/util/componentTypes';
@@ -305,20 +309,26 @@ async function fetchReachableChartIds(
  * exactly the charts present in the snapshot's layout. Slots whose chart
  * no longer resolves are swapped for the same markdown placeholder the
  * preview renders — the copy endpoint would silently skip their chart
- * associations, leaving dead slots in the forked layout.
+ * associations, leaving dead slots in the forked layout. `refreshSettings`
+ * replaces the snapshot's refresh settings, e.g. with the adjusted ones the
+ * copy endpoint proposed when the snapshot's break the admin's limits.
  */
 export async function createDashboardFromSnapshot(
   sourceUuid: string,
   snapshot: DashboardVersionSnapshot,
   name: string,
+  refreshSettings?: JsonObject,
 ): Promise<number> {
   const sourceId = await resolveEntityId('dashboard', sourceUuid);
   if (sourceId === null) {
     throw new Error(`No dashboard found for uuid ${sourceUuid}`);
   }
-  const metadata: JsonObject = snapshot.json_metadata
-    ? JSON.parse(snapshot.json_metadata)
-    : {};
+  const metadata: JsonObject = {
+    ...(snapshot.json_metadata
+      ? parsePreservingNumbers(snapshot.json_metadata)
+      : {}),
+    ...refreshSettings,
+  };
   // Always send `positions`, even empty. The copy endpoint rebuilds the new
   // dashboard's layout and chart associations from this key; omitting it
   // leaves the copy with the *source's current* charts, so forking a version
@@ -406,7 +416,7 @@ export async function fetchDashboardHydrationData(
     dashboard: {
       ...dashboard,
       metadata: dashboard.json_metadata
-        ? JSON.parse(dashboard.json_metadata as string)
+        ? parseDashboardMetadata(dashboard.json_metadata as string)
         : {},
       position_data: dashboard.position_json
         ? JSON.parse(dashboard.position_json as string)

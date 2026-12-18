@@ -18,6 +18,7 @@
  */
 
 import rison from 'rison';
+import { parseDashboardMetadata } from 'src/dashboard/util/dashboardMetadata';
 import { Dashboard, Datasource, EmbeddedDashboard } from 'src/dashboard/types';
 import { Chart } from 'src/types/Chart';
 import { Currency } from '@superset-ui/core';
@@ -59,7 +60,9 @@ export const useDashboard = (idOrSlug: string | number) => {
       ...dashboard,
       // TODO: load these at the API level
       metadata:
-        (dashboard.json_metadata && JSON.parse(dashboard.json_metadata)) || {},
+        (dashboard.json_metadata &&
+          parseDashboardMetadata(dashboard.json_metadata)) ||
+        {},
       position_data:
         dashboard.position_json && JSON.parse(dashboard.position_json),
       editors: dashboard.editors || [],

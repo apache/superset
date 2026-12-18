@@ -38,6 +38,7 @@ import { UrlParamEntries } from 'src/utils/urlUtils';
 import { AsyncModeOverride } from 'src/utils/asyncMode';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import type { VersionHistoryState } from 'src/features/versionHistory/types';
 import User from 'src/types/User';
 import Subject from 'src/types/Subject';
 import { TagType } from 'src/components/Tag/TagType';
@@ -45,6 +46,12 @@ import { ChartState } from '../explore/types';
 import { AutoRefreshStatus } from './types/autoRefresh';
 
 export type { Dashboard } from 'src/types/Dashboard';
+
+export type RefreshPolicyAdjustment = {
+  field: string;
+  old: number;
+  new: number;
+};
 
 export interface ExtendedNativeFilterScope extends NativeFilterScope {
   selectedLayers?: string[];
@@ -146,6 +153,13 @@ export type DashboardState = {
     dashboardId: number;
     data: JsonObject;
   };
+  copyRefreshAdjustMetadata?: {
+    dashboardId: number;
+    data: JsonObject;
+    adjustments: RefreshPolicyAdjustment[];
+    settings: JsonObject;
+    changed: boolean;
+  };
   chartStates?: Record<string, JsonObject>;
   autoRefreshStatus?: AutoRefreshStatus;
   autoRefreshPaused?: boolean;
@@ -156,6 +170,8 @@ export type DashboardState = {
   refreshErrorCount?: number;
   autoRefreshFetchStartTime?: number | null;
   autoRefreshPauseOnInactiveTab?: boolean;
+  // Snapshot metadata can outlive the preview selection during exit.
+  versionPreview?: { pendingColors?: JsonObject };
   labelsColorMapMustSync?: boolean;
   sharedLabelsColorsMustSync?: boolean;
   maxUndoHistoryExceeded?: boolean;
@@ -178,7 +194,15 @@ export type DashboardState = {
   lastRefreshTime?: number;
   tabActivationTimes?: Record<string, number>;
 };
+export type RefreshSettingsBaseline = {
+  auto_refresh_policy?: unknown;
+  refresh_frequency: unknown;
+};
+
 export type DashboardInfo = {
+  // Each hydration has its own palette. Only preview and exit share a live revision.
+  dashboardLoad?: { liveRevision: number };
+  restorePending?: boolean;
   id: number;
   uuid?: string;
   common: {
@@ -197,6 +221,7 @@ export type DashboardInfo = {
     label_colors: JsonObject;
     shared_label_colors: string[];
     map_label_colors: JsonObject;
+    filter_bar_orientation?: FilterBarOrientation;
     cross_filters_enabled: boolean;
     chart_customization_config?: (
       | ChartCustomization
@@ -204,6 +229,7 @@ export type DashboardInfo = {
     )[];
     timed_refresh_immune_slices?: number[];
     refresh_frequency?: number;
+    auto_refresh_policy?: unknown;
     show_chart_timestamps?: boolean;
     positions?: JsonObject;
     filter_scopes?: JsonObject;
@@ -212,6 +238,7 @@ export type DashboardInfo = {
   };
   crossFiltersEnabled: boolean;
   filterBarOrientation: FilterBarOrientation;
+  refreshSettingsBaseline?: RefreshSettingsBaseline;
   created_on_delta_humanized: string;
   changed_on_delta_humanized: string;
   changed_by?: User;
@@ -276,6 +303,7 @@ export type DatasourcesState = {
 export type GetState = () => RootState;
 
 export type RootState = {
+  versionHistory?: VersionHistoryState;
   datasources: DatasourcesState;
   sliceEntities: SliceEntitiesState;
   charts: ChartsState;

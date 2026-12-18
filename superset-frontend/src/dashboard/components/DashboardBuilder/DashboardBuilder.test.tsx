@@ -39,6 +39,7 @@ import DashboardBuilder from 'src/dashboard/components/DashboardBuilder/Dashboar
 import { useIsMobile } from 'src/hooks/useIsMobile';
 import useStoredSidebarWidth from 'src/components/ResizableSidebar/useStoredSidebarWidth';
 import {
+  onRefresh,
   fetchFaveStar,
   setActiveTab,
   setEditMode,
@@ -71,6 +72,7 @@ import {
   openVersionHistoryPanel,
   versionRestored,
 } from 'src/features/versionHistory/reducer';
+import { UiConfigContext } from 'src/components/UiConfigContext';
 import * as useNativeFiltersModule from './state';
 import * as UiConfigContextModule from 'src/components/UiConfigContext';
 
@@ -84,6 +86,7 @@ jest.mock('antd', () => mockAntdWithDesktopBreakpoint());
 
 jest.mock('src/dashboard/actions/dashboardState', () => ({
   ...jest.requireActual('src/dashboard/actions/dashboardState'),
+  onRefresh: jest.fn(() => ({ type: 'mock-refresh' })),
   fetchFaveStar: jest.fn(),
   setActiveTab: jest.fn(),
   setDirectPathToChild: jest.fn(),
@@ -197,8 +200,13 @@ jest.mock('src/dashboard/actions/hydrate', () => ({
 }));
 
 jest.mock('src/dashboard/components/Header/HeadlessAutoRefresh', () => {
+  const RealHeadless = jest.requireActual(
+    'src/dashboard/components/Header/HeadlessAutoRefresh',
+  ).default;
   const MockHeadlessAutoRefresh = () => (
-    <div data-test="mock-headless-auto-refresh" />
+    <div data-test="mock-headless-auto-refresh">
+      <RealHeadless />
+    </div>
   );
   MockHeadlessAutoRefresh.displayName = 'MockHeadlessAutoRefresh';
   return MockHeadlessAutoRefresh;
@@ -1914,6 +1922,73 @@ test('restored dashboard hydration survives entering edit mode', async () => {
       ));
   }
 });
+test.each([true, false])(
+  'embedded hideTitle runs the timer only when refresh is allowed (%s)',
+  async allowed => {
+    const flags = window.featureFlags;
+    window.featureFlags = { ...flags, [FeatureFlag.AutoRefreshPolicy]: true };
+    jest.useFakeTimers();
+    jest.mocked(onRefresh).mockClear();
+    const restoreDashboardStubs = installDashboardBuilderStubs();
+    try {
+      render(
+        <UiConfigContext.Provider
+          value={{
+            hideTitle: true,
+            hideTab: false,
+            hideNav: false,
+            hideChartControls: false,
+            emitDataMasks: false,
+            emitLoadEvents: false,
+            showRowLimitWarning: false,
+          }}
+        >
+          <DashboardBuilder />
+        </UiConfigContext.Provider>,
+        {
+          useRedux: true,
+          useRouter: true,
+          store: storeWithState({
+            ...mockState,
+            dashboardState: {
+              ...mockState.dashboardState,
+              sliceIds: [1],
+              refreshFrequency: 60,
+            },
+            dashboardInfo: {
+              ...mockState.dashboardInfo,
+              metadata: {
+                auto_refresh_policy: { auto_refresh_allowed: allowed },
+              },
+            },
+            charts: {
+              1: {
+                id: 1,
+                chartStatus: 'rendered',
+                latestQueryFormData: { datasource: '1__table' },
+              },
+            },
+            dashboardLayout: undoableDashboardLayout,
+          }),
+          useDnd: true,
+          useTheme: true,
+        },
+      );
+
+      expect(
+        screen.getByTestId('mock-headless-auto-refresh'),
+      ).toBeInTheDocument();
+      await act(async () => {
+        jest.advanceTimersByTime(60000);
+      });
+      expect(onRefresh).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    } finally {
+      restoreDashboardStubs();
+      jest.useRealTimers();
+      window.featureFlags = flags;
+    }
+  },
+);
 
 const renderWithFilterBar = (orientation: FilterBarOrientation) => {
   const nativeFiltersSpy = jest

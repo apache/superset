@@ -1017,6 +1017,22 @@ class DashboardDAO(BaseDAO[Dashboard]):
         )
 
     @staticmethod
+    def refresh_metadata_for_validation(dashboard: Dashboard) -> None:
+        """Read clean metadata for validation and audit without locking the row.
+
+        A prior lookup may have populated the identity map before another
+        save committed. Preserve pending edits owned by this transaction.
+        """
+        state: InstanceState[Dashboard] | None = sa_inspect(dashboard, raiseerr=False)
+        if (
+            state is not None
+            and state.persistent
+            and not state.attrs.json_metadata.history.has_changes()
+        ):
+            with db.session.no_autoflush:
+                db.session.refresh(dashboard, attribute_names=["json_metadata"])
+
+    @staticmethod
     def lock_metadata(dashboard: Dashboard) -> None:
         """Lock a saved dashboard and refresh the state used by metadata merges.
 
@@ -1082,6 +1098,18 @@ class DashboardDAO(BaseDAO[Dashboard]):
         DashboardDAO.lock_metadata(dashboard)
         new_filter_scopes = {}
         md = dashboard.params_dict
+
+        # Scoping and filter toggles are partial writes. They do not carry the
+        # color inputs or layout that trigger a Properties save's resets.
+        if data and data.keys() <= {
+            "chart_configuration",
+            "global_chart_configuration",
+            "filter_bar_orientation",
+            "cross_filters_enabled",
+        }:
+            md.update(data)
+            dashboard.json_metadata = json.dumps(md)
+            return
 
         # Merge every incoming metadata key that isn't given dedicated
         # handling below straight through (e.g. show_chart_timestamps,

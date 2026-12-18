@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-12 11:14-0800\n"
+"POT-Creation-Date: 2026-12-15 09:29+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -248,6 +248,10 @@ msgstr ""
 #. parameter name except the last one, which is %(lastSuggestion)s.
 #, python-format
 msgid "%(firstSuggestions)s or %(lastSuggestion)s instead of \"%(undefinedParameter)s\"?"
+msgstr ""
+
+#, python-format
+msgid "%(interval)s isn't a standard interval. Select one from the list."
 msgstr ""
 
 #, python-format
@@ -581,6 +585,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s hour"
+msgid_plural "%s hours"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%s hr ago"
 msgid_plural "%s hr ago"
 msgstr[0] ""
@@ -588,6 +598,10 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s imported"
+msgstr ""
+
+#, python-format
+msgid "%s is no longer in the admin's list. Viewers get the intervals inside it."
 msgstr ""
 
 #, python-format
@@ -635,6 +649,12 @@ msgstr[1] ""
 #, python-format
 msgid "%s min ago"
 msgid_plural "%s min ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s minute"
+msgid_plural "%s minutes"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -1158,6 +1178,10 @@ msgid "A database with the same name already exists."
 msgstr ""
 
 msgid "A date is required when using custom date shift"
+msgstr ""
+
+#, python-format
+msgid "A default of %s is set, but auto-refresh is off. Pick \"Don't refresh\"."
 msgstr ""
 
 msgid "A description for your dashboard"
@@ -1764,10 +1788,16 @@ msgstr ""
 msgid "Adhoc metric aggregate is invalid"
 msgstr ""
 
+msgid "Adjust and copy"
+msgstr ""
+
 msgid "Adjust how this database will interact with SQL Lab."
 msgstr ""
 
 msgid "Adjust performance settings of this database."
+msgstr ""
+
+msgid "Adjust refresh settings?"
 msgstr ""
 
 msgid "Advanced"
@@ -2007,6 +2037,9 @@ msgid "Allow CREATE VIEW AS"
 msgstr ""
 
 msgid "Allow DDL and DML"
+msgstr ""
+
+msgid "Allow auto-refresh"
 msgstr ""
 
 msgid "Allow changing catalogs"
@@ -2833,6 +2866,15 @@ msgid "Auto refresh set to %s seconds"
 msgstr ""
 
 msgid "Auto-detect"
+msgstr ""
+
+msgid "Auto-refresh isn't allowed on this dashboard. Set refresh frequency to \"Don't refresh\"."
+msgstr ""
+
+msgid "Auto-refresh policy must be an object with auto_refresh_allowed, minimum_refresh_interval and maximum_refresh_interval."
+msgstr ""
+
+msgid "Auto-refresh policy was changed by another owner. Reload to see the current setting."
 msgstr ""
 
 msgid "Auto-select when only one value is available"
@@ -3819,6 +3861,10 @@ msgid "Chart updated: %s"
 msgstr ""
 
 msgid "Chart was saved but could not be added to the selected tab."
+msgstr ""
+
+#, python-format
+msgid "Chart was saved but could not be added to the selected tab. %s"
 msgstr ""
 
 msgid "Chart width"
@@ -5341,6 +5387,10 @@ msgstr ""
 msgid "Dashboard imported"
 msgstr ""
 
+#, python-format
+msgid "Dashboard label colors could not be saved. %s"
+msgstr ""
+
 msgid "Dashboard name and URL configuration"
 msgstr ""
 
@@ -5757,6 +5807,9 @@ msgid "Default message"
 msgstr ""
 
 msgid "Default minimal column width in pixels, actual width may still be larger than this if other columns don't need much space"
+msgstr ""
+
+msgid "Default refresh frequency"
 msgstr ""
 
 msgid "Default row expansion depth"
@@ -8989,6 +9042,9 @@ msgstr ""
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
 
+msgid "Invalid dashboard metadata."
+msgstr ""
+
 msgid "Invalid date/timestamp format"
 msgstr ""
 
@@ -9820,6 +9876,9 @@ msgstr ""
 msgid "Long dashed"
 msgstr ""
 
+msgid "Longest interval"
+msgstr ""
+
 msgid "Longitude"
 msgstr ""
 
@@ -10518,6 +10577,9 @@ msgstr ""
 msgid "Must be one of: {choices}."
 msgstr ""
 
+msgid "Must be true or false."
+msgstr ""
+
 msgid "Must be unique"
 msgstr ""
 
@@ -10837,6 +10899,9 @@ msgstr ""
 msgid "No items"
 msgstr ""
 
+msgid "No limit"
+msgstr ""
+
 msgid "No mapping"
 msgstr ""
 
@@ -10929,6 +10994,14 @@ msgid "No series available"
 msgstr ""
 
 msgid "No sort (original order)"
+msgstr ""
+
+msgid "No standard interval fits between the shortest and longest interval. Widen the range."
+msgstr ""
+
+msgid ""
+"No standard interval meets the refresh limits for this dashboard. You can"
+" still refresh manually."
 msgstr ""
 
 msgid "No stored results found, you need to re-run your query"
@@ -11328,6 +11401,9 @@ msgid "Only e-mail addresses of existing active users can be used as recipients.
 msgstr ""
 
 msgid "Only exact match is available for non-string columns."
+msgstr ""
+
+msgid "Only intervals between the shortest and longest are offered."
 msgstr ""
 
 msgid "Only needed when the server uses a private CA or a self-signed certificate. Paste the CA_BUNDLE contents."
@@ -12537,7 +12613,21 @@ msgid "Refresh frequency"
 msgstr ""
 
 #, python-format
+msgid "Refresh frequency must be %(maximum)s or less."
+msgstr ""
+
+#, python-format
+msgid "Refresh frequency must be %(minimum)s or greater."
+msgstr ""
+
+msgid "Refresh frequency must be 0 or a whole number of seconds."
+msgstr ""
+
+#, python-format
 msgid "Refresh frequency must be at least %s seconds"
+msgstr ""
+
+msgid "Refresh frequency must be one of the standard intervals."
 msgstr ""
 
 msgid "Refresh interval"
@@ -14461,6 +14551,22 @@ msgstr ""
 msgid "Set refresh frequency for current session only."
 msgstr ""
 
+#, python-format
+msgid "Set refresh frequency for current session only. This dashboard allows %(first)s to %(last)s."
+msgstr ""
+
+#, python-format
+msgid "Set refresh frequency for current session only. This dashboard allows %s or longer."
+msgstr ""
+
+#, python-format
+msgid "Set refresh frequency for current session only. This dashboard allows %s."
+msgstr ""
+
+#, python-format
+msgid "Set refresh frequency for current session only. This dashboard allows up to %s."
+msgstr ""
+
 msgid "Set the automatic refresh frequency for this dashboard."
 msgstr ""
 
@@ -14518,6 +14624,12 @@ msgid "Shift start date"
 msgstr ""
 
 msgid "Short description must be unique for this layer"
+msgstr ""
+
+msgid "Shortest interval"
+msgstr ""
+
+msgid "Shortest interval must be shorter than or equal to the longest interval."
 msgstr ""
 
 msgid "Should daily seasonality be applied. An integer value will specify Fourier order of seasonality."
@@ -15852,6 +15964,10 @@ msgstr ""
 msgid "The `%(operation)s` post-processing operation references a column or level that is not in the query result: %(name)s"
 msgstr ""
 
+#, python-format
+msgid "The administrator sets a minimum refresh interval of %s."
+msgstr ""
+
 msgid "The affected charts or dashboards changed. Review the updated impact and type DELETE again to continue."
 msgstr ""
 
@@ -15865,6 +15981,9 @@ msgid "The annotation has been updated"
 msgstr ""
 
 msgid "The asset configuration is invalid. Review this file's fields and references. Re-export the assets from a compatible Superset version, then retry with the new file."
+msgstr ""
+
+msgid "The auto-refresh policy is invalid, so auto-refresh is off. Fix it in Dashboard properties."
 msgstr ""
 
 msgid "The background color of the charts."
@@ -15892,6 +16011,9 @@ msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 msgid "The category of source nodes used to assign colors. If a node is associated with more than one category, only the first will be used."
+msgstr ""
+
+msgid "The changes needed changed since you reviewed them. Review the new list."
 msgstr ""
 
 msgid "The chart could not be loaded."
@@ -15977,6 +16099,9 @@ msgstr ""
 msgid "The configuration for the map layers"
 msgstr ""
 
+msgid "The copy's refresh settings don't fit the admin's current refresh limits. Saving the copy makes these changes:"
+msgstr ""
+
 msgid "The corner radius of the chart background"
 msgstr ""
 
@@ -15991,6 +16116,9 @@ msgid "The custom SQL expression %(expression)s could not be run against this da
 msgstr ""
 
 msgid "The dashboard has been saved"
+msgstr ""
+
+msgid "The dashboard has been saved, but the auto-refresh policy is still invalid, so auto-refresh stays off. Fix it in Advanced settings, or turn \"Allow auto-refresh\" on and off again to save a valid value."
 msgstr ""
 
 msgid "The dashboard layout (position_json) is not a JSON object"
@@ -16237,6 +16365,10 @@ msgstr ""
 msgid "The initial level (depth) of the tree. If set as -1 all nodes are expanded."
 msgstr ""
 
+#, python-format
+msgid "The interval must be at least the administrator's minimum of %(interval)s."
+msgstr ""
+
 msgid "The layer attribution"
 msgstr ""
 
@@ -16344,6 +16476,9 @@ msgid "The number of seconds before expiring the cache"
 msgstr ""
 
 msgid "The object does not exist in the given database."
+msgstr ""
+
+msgid "The original dashboard is not changed. Adjust and copy to save the copy with these changes, or cancel to copy nothing."
 msgstr ""
 
 #, python-format
@@ -16529,6 +16664,22 @@ msgstr ""
 
 #, python-format
 msgid "The sample row limit was reached. This %s may contain more rows."
+msgstr ""
+
+#, python-format
+msgid "The saved default (%s) is longer than the longest interval. Pick another."
+msgstr ""
+
+#, python-format
+msgid "The saved default (%s) is shorter than the shortest interval. Pick another."
+msgstr ""
+
+#, python-format
+msgid "The saved default (%s) isn't one of the standard intervals. Pick another."
+msgstr ""
+
+#, python-format
+msgid "The saved interval (%(value)s) is below the administrator's minimum of %(minimum)s. You can still save other changes."
 msgstr ""
 
 #, python-format
@@ -17151,6 +17302,15 @@ msgid "These changes are no longer available. They were saved, discarded or expi
 msgstr ""
 
 msgid "These databases already exist. Overwriting them may lose some of your work."
+msgstr ""
+
+msgid "These saved refresh settings are invalid. Fix them in Advanced settings."
+msgstr ""
+
+msgid "These saved refresh settings are invalid. You can still Save. Fix them in Advanced settings."
+msgstr ""
+
+msgid "These settings are kept and checked again when you turn auto-refresh back on."
 msgstr ""
 
 msgid "They were saved, discarded or expired, or they belong to someone else."
@@ -18456,6 +18616,9 @@ msgstr ""
 msgid "Unknown error"
 msgstr ""
 
+msgid "Unknown field."
+msgstr ""
+
 msgid "Unknown input format"
 msgstr ""
 
@@ -18655,6 +18818,12 @@ msgid "Use a log scale for the Y-axis"
 msgstr ""
 
 msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
+msgid "Use a refresh policy"
+msgstr ""
+
+msgid "Use a whole number of seconds."
 msgstr ""
 
 msgid "Use an encrypted connection to the database"
@@ -18977,6 +19146,9 @@ msgid "Viewer"
 msgstr ""
 
 msgid "Viewers"
+msgstr ""
+
+msgid "Viewers can't turn on auto-refresh for this dashboard, including embedded users."
 msgstr ""
 
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
@@ -19499,6 +19671,9 @@ msgid "With server pagination, \"Row limit\" percentages can't be combined with 
 msgstr ""
 
 msgid "With server pagination, percentages are calculated over all rows within the row limit, not just the current page. Some data sources and databases can't compute this, and the chart will then show an error."
+msgstr ""
+
+msgid "Without a policy, viewers can pick any interval, including Custom."
 msgstr ""
 
 msgid "Word Cloud"

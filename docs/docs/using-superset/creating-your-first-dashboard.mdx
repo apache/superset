@@ -953,3 +953,170 @@ case-insensitive and exact titles are case-sensitive; a title and URL name that
 identify different tabs return an ambiguity error, as do duplicate titles.
 `get_dashboard_info` returns
 `tab_url` for a requested tab, or for the active tabs in a shared permalink.
+
+## Dashboard auto-refresh policy
+
+Operators can enable `AUTO_REFRESH_POLICY` in `FEATURE_FLAGS`; it defaults to
+`False`. With the flag enabled, dashboard editors can use **Dashboard properties
+→ Refresh settings → Use a refresh policy** to allow or prohibit auto-refresh and
+select optional shortest and longest intervals from `DASHBOARD_AUTO_REFRESH_INTERVALS`.
+When auto-refresh is allowed, new positive defaults and bounds must meet
+`SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT`. If an administrator raises the
+minimum, **Refresh settings** shows a warning mark and identifies each saved
+value below the minimum, even when both bounds are low and the default is zero.
+You can still rename the dashboard, change access or edit the layout and filters.
+Those edits keep the saved values. Viewers cannot select or run an interval below
+the minimum, including on embedded dashboards. A low default starts no timer.
+To resolve a warning, choose a standard interval at or above the minimum,
+select “Don't refresh” for the default or clear a bound with “No limit”.
+Turning **Allow auto-refresh** back on checks both bounds again.
+Dashboards without a policy keep the existing behavior.
+The limit is read in seconds, with values of at least 1000 that are divisible
+by 1000 interpreted as milliseconds.
+The shortest interval must not exceed the longest. “Don't refresh” remains
+available. Policy dashboards use standard intervals only; Custom remains available
+on dashboards without a policy.
+
+When auto-refresh is prohibited, its session menu, status indicator and automatic
+timers are absent, including in embedded dashboards with hidden headers. Manual
+refresh remains available. Inactive bounds are retained and validated when
+re-enabled, also when an API, JSON or import write sends only
+`"auto_refresh_allowed": true`: bounds left out of a sent policy keep their stored
+values, and only a bound sent as `null` is cleared.
+Turning auto-refresh off keeps the default refresh frequency; a
+positive default shows an error and blocks saving until “Don't refresh” is picked.
+If only refresh settings have errors, **Apply** stays available and moves focus to
+the first invalid field without applying changes. Other errors can disable **Apply**.
+Superset never silently resets or clamps submitted values. Changes apply to viewers on their next load.
+
+A stored policy in a shape the server refuses turns auto-refresh off. That is a
+policy that isn't an object, has an unknown field, has a switch that isn't a
+boolean, or has a bound that isn't `null` or a positive whole number of seconds,
+for example `"300"` or `"false"` stored as text. Values are never coerced. The
+dashboard loads normally, but viewers get no auto-refresh menu item, indicator or
+timer, and the stored default doesn't run, in embedded dashboards too. Owners and
+editors see a warning icon in the header asking them to fix the policy in
+Dashboard properties. A dashboard whose whole `json_metadata` can't be read as a
+JSON object has no policy.
+
+Advanced JSON and authorized API/import writes use the same policy. For example,
+inside dashboard JSON metadata:
+
+```json
+{
+  "refresh_frequency": 60,
+  "auto_refresh_policy": {
+    "auto_refresh_allowed": true,
+    "minimum_refresh_interval": 30,
+    "maximum_refresh_interval": 3600
+  }
+}
+```
+
+A dashboard without the key has no policy. A PUT that omits `auto_refresh_policy`
+keeps the stored policy; send `null` (or turn the policy off in Properties) to
+remove it. Dashboard copy also keeps the original policy unless the request sets
+the key or `replace_metadata` is true. A sent policy that leaves out a bound
+keeps its stored value, on PUT, copy, MCP updates and imports that overwrite or
+restore a dashboard; send `null` for a bound to clear it. An empty policy object
+allows auto-refresh with standard-only intervals and keeps any stored bounds. Switches must be booleans, and
+`auto_refresh_allowed` defaults to `true`. Each bound is optional or `null`.
+A set bound is a positive whole number of seconds. When a policy is enabled or
+changed, active bounds must match configured standard intervals. If the administrator removes a stored
+bound from the list, you can still choose a standard default that fits the saved
+range and the administrator’s minimum. When no positive choice remains,
+viewers can still select **Don't refresh** and refresh manually. Editors see a
+warning and can save unrelated changes by omitting the refresh keys. Sending
+the empty range again fails even if the bounds are identical. Widen the range
+or clear a bound. To stop refresh without changing the saved bounds, send
+only `"refresh_frequency": 0`.
+
+Dashboard creates, updates, copies, imports and MCP writes validate the
+resulting settings before saving. Version restore checks the snapshot, including
+any empty range it contains. One rule applies even to unrelated edits.
+Every save, including native filter, chart customization and color saves and
+the MCP layout, owner, role and certification tools, is rejected with
+`auto_refresh_prohibited` if the resulting policy prohibits auto-refresh or
+is malformed and the default is anything but numeric zero. Set the default
+to “Don't refresh”.
+
+For an allowed policy, omit each saved value below the administrator's minimum
+on updates. You can change one bound and omit the other. The resulting range
+and default must still satisfy the dashboard's own rules when you change
+refresh settings. A PUT that explicitly supplies a low positive default or
+active bound returns HTTP 422, even if the value is unchanged. For a standard
+default below the minimum, the code is `below_minimum`. A low active bound
+returns `invalid_boundary`. A version restore submits the values
+in the snapshot. Other unchanged invalid settings appear as
+warnings in Properties and do not block unrelated saves. For example, a rename can
+preserve an old text or fractional default. A new default must be zero or a
+positive whole number of seconds from the allowed list. If another owner
+changed the policy, reload before submitting a change that would loosen it.
+If label color synchronization fails, editors can correct the problem and
+select **Retry** in the warning. Automatic synchronization only sends derived
+colors and waits while you edit. Save the dashboard to publish changes to the
+color scheme or custom labels.
+
+Warnings without a dedicated control direct
+editors to Advanced settings and show each validation message on its own line,
+with the policy key for field-specific problems. Existing dashboard
+permissions apply. Successful policy changes create an existing audit-log row
+with actor, dashboard, timestamp, previous/new policy and write source.
+
+A copy is a new dashboard, so no copy exceeds the administrator's current limits:
+its policy and default refresh frequency are checked like a new dashboard's
+against the current interval list and minimum, including bounds and a default the
+source keeps from an earlier list. If only those limits are broken and a valid
+standard interval is available, **Save as** and version history **Open as new**
+show **Adjust refresh settings?**. The dialog explains why and lists each
+proposed change, for example “Longest interval: 6 hours → 1 hour”. A bound
+moves to the nearest allowed interval: up for a shortest interval and down for a
+longest one when such an interval exists, otherwise to the closest one. A default
+inside the dashboard's own bounds moves to the nearest allowed interval within the
+new bounds, the longer one first. **Adjust and copy**
+saves the copy with these changes; **Cancel** copies nothing. The source dashboard
+is not changed, and a copy that already fits saves without the question. A copy
+refused for another reason, for example a positive default under a policy that
+prohibits auto-refresh, shows the error. The copy API returns HTTP 422 with the
+errors and creates no copy. If only the administrator's limits are broken and a
+valid standard interval is available, the response adds
+`refresh_policy_adjustments` (`field`, `old`, `new`, in seconds) and
+`adjusted_refresh_settings`. Send that `auto_refresh_policy` and
+`refresh_frequency` in `json_metadata` to copy within the limits. The MCP
+`duplicate_dashboard` tool reports the errors. When it can suggest changes,
+it lists them and points to **Save as**.
+
+Imports (v1 dashboard and assets bundles, through the UI, the API or
+`superset import-dashboards`, and legacy CLI imports) check each imported policy
+against the current interval list and minimum, whether the import creates a
+dashboard or overwrites one. A bundle carrying a bound the administrator removed
+is refused with the list message and nothing is imported; a dashboard it would
+have overwritten keeps its stored bound. A refused CLI import prints the message
+and each field error, and exits with code 1.
+
+Dashboard REST validation returns HTTP 422 with the existing `message` field map
+and an additional `errors` list containing `field`, `code`, and translated
+`message`. Fields are `json_metadata.refresh_frequency`,
+`json_metadata.auto_refresh_policy`, or a nested policy field such as
+`json_metadata.auto_refresh_policy.minimum_refresh_interval`. Codes are
+`invalid_policy`, `invalid_boundary`, `minimum_greater_than_maximum`,
+`no_standard_interval`,
+`invalid_refresh_frequency`, `auto_refresh_prohibited`, `custom_not_allowed`,
+`below_minimum`, and `above_maximum`. Imports retain their existing bundle-specific
+error envelope. With the flag on, refresh policy errors in an assets import return
+422 with the field messages; other invalid assets imports keep the existing error
+status.
+Rejected writes do not persist metadata or successful policy-history changes.
+
+With `AUTO_REFRESH_POLICY` disabled, the editor, timers and selectors retain their
+ordinary behavior and policy change logging is inactive. Writes, copies and
+imports skip policy validation. On update, omitting `auto_refresh_policy` preserves it.
+A supplied object replaces it without merging bounds, and an explicit `null`
+is stored as `null`. Omit unchanged settings to avoid rounding large numbers
+in browser clients. Review stored policies before enabling the flag again.
+Turning the flag back on reapplies the stored policy and validates it on the next
+save that changes the refresh settings, or on a copy. With the flag back on, a dashboard whose stored policy
+prohibits auto-refresh or is malformed while its default refresh frequency isn't 0
+requires “Don't refresh” before any save. Saved intervals below the
+administrator's minimum show warnings again. No
+database migration is required.

@@ -25,6 +25,11 @@ import {
   getLabelsColorMap,
   isFeatureEnabled,
 } from '@superset-ui/core';
+import { createMemoryHistory } from 'history';
+import {
+  hydrateDashboard,
+  HydrateDashboardData,
+} from 'src/dashboard/actions/hydrate';
 import { createStore, applyMiddleware } from 'redux';
 import thunk from 'redux-thunk';
 import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
@@ -38,6 +43,7 @@ import {
   SAVE_DASHBOARD_STARTED,
   saveDashboardRequest,
   SET_OVERRIDE_CONFIRM,
+  SET_COPY_REFRESH_ADJUST,
   fetchCharts,
   onRefresh,
   ON_FILTERS_REFRESH,
@@ -52,10 +58,20 @@ import {
   SET_UNSAVED_CHANGES,
   SAVE_DASHBOARD_FINISHED,
   SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  SET_DASHBOARD_LABELS_COLORMAP_SYNCED,
+  SET_DASHBOARD_SHARED_LABELS_COLORS_SYNCED,
   ensureSyncedLabelsColorMap,
+  ensureSyncedSharedLabelsColors,
+  resumeDeferredColorRetry,
   persistDashboardLabelsColor,
 } from 'src/dashboard/actions/dashboardState';
-import { DASHBOARD_INFO_UPDATED } from 'src/dashboard/actions/dashboardInfo';
+import dashboardInfoReducer from 'src/dashboard/reducers/dashboardInfo';
+import { FilterBarOrientation } from 'src/dashboard/types';
+import {
+  DASHBOARD_INFO_UPDATED,
+  saveFilterBarOrientation,
+} from 'src/dashboard/actions/dashboardInfo';
+import { getAllowedRefreshOptions } from '../components/RefreshFrequency';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import undoableLayoutReducer from 'src/dashboard/reducers/undoableDashboardLayout';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
@@ -65,6 +81,7 @@ import {
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_OVERWRITE_CONFIRMED,
   SAVE_TYPE_NEWDASHBOARD,
+  SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
 } from 'src/dashboard/util/constants';
 import {
   filterId,
@@ -1790,6 +1807,302 @@ test('a held publish toggle does not move the dashboard to a state the server re
   expect(heard).toHaveLength(1);
 });
 
+const colorsSyncState = () => ({
+  dashboardInfo: {
+    id: 7,
+    dash_edit_perm: true,
+    metadata: { color_scheme: 'supersetColors' },
+  },
+  dashboardState: {
+    labelsColorMapMustSync: true,
+    sharedLabelsColorsMustSync: false,
+  },
+});
+
+const colorsRefusal = (code: string, message: string) =>
+  new Response(
+    JSON.stringify({
+      errors: [{ code, field: 'json_metadata.refresh_frequency', message }],
+      message: { 'json_metadata.refresh_frequency': [message] },
+    }),
+    { status: 422, statusText: 'UNPROCESSABLE ENTITY' },
+  );
+
+test.each([
+  [
+    'auto_refresh_prohibited',
+    'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".',
+  ],
+  [
+    'below_minimum',
+    "The interval must be at least the administrator's minimum of 5 minutes.",
+  ],
+  [
+    'invalid_boundary',
+    "The interval must be at least the administrator's minimum of 5 minutes.",
+  ],
+])(
+  'colors sync warns once for %s and stays pending until a successful retry',
+  async (code, message) => {
+    const { getState, dispatch } = setup(colorsSyncState());
+    putStub.mockRestore();
+    putStub = jest
+      .spyOn(SupersetClient, 'put')
+      .mockRejectedValueOnce(colorsRefusal(code, message))
+      .mockRejectedValueOnce(colorsRefusal(code, message))
+      .mockResolvedValue({} as JsonResponse);
+    const sync = () => persistDashboardLabelsColor()(dispatch, getState);
+    await Promise.all([sync(), sync()]);
+    expect(putStub).toHaveBeenCalledTimes(1);
+    await sync();
+    expect(putStub).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: ADD_TOAST,
+        payload: expect.objectContaining({
+          text: expect.stringContaining(message),
+        }),
+      }),
+    );
+    const retry = dispatch.mock.calls[0][0].payload.action;
+    expect(retry.label).toBe('Retry');
+    dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+    retry.onClick();
+    const warnings = () =>
+      dispatch.mock.calls.filter(([action]) => action.type === ADD_TOAST);
+    await waitFor(() => expect(warnings()).toHaveLength(2));
+    expect(putStub).toHaveBeenCalledTimes(2);
+    dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+    warnings()[1][0].payload.action.onClick();
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith({
+        type: SET_DASHBOARD_LABELS_COLORMAP_SYNCED,
+      }),
+    );
+    expect(putStub).toHaveBeenCalledTimes(3);
+    expect(dispatch).toHaveBeenCalledWith({
+      type: SET_DASHBOARD_SHARED_LABELS_COLORS_SYNCED,
+    });
+  },
+);
+
+test('a generic retry failure keeps an actionable warning without automatic retries', async () => {
+  const { getState, dispatch } = setup(colorsSyncState());
+  putStub
+    .mockRejectedValueOnce(colorsRefusal('below_minimum', 'Raise the minimum'))
+    .mockRejectedValueOnce(new Error('offline'));
+  await persistDashboardLabelsColor()(dispatch, getState);
+  dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+  dispatch.mock.calls[0][0].payload.action.onClick();
+  await waitFor(() => expect(putStub).toHaveBeenCalledTimes(2));
+  await persistDashboardLabelsColor()(dispatch, getState);
+  expect(putStub).toHaveBeenCalledTimes(2);
+  expect(
+    dispatch.mock.calls.filter(([action]) => action.type === ADD_TOAST),
+  ).toHaveLength(2);
+  expect(dispatch.mock.calls.at(-1)?.[0].payload.action.label).toBe('Retry');
+});
+
+test.each(['editMode', 'hasUnsavedChanges'])(
+  'color sync skips drafts during %s including Retry and unload',
+  async key => {
+    const { getState, dispatch } = setup(colorsSyncState());
+    putStub.mockRejectedValueOnce(
+      colorsRefusal('below_minimum', 'Raise the minimum'),
+    );
+    await persistDashboardLabelsColor()(dispatch, getState);
+    const retry = dispatch.mock.calls[0][0].payload.action;
+    getState().dashboardState[key] = true;
+    getState().dashboardInfo.metadata = {
+      color_scheme: 'draft',
+      label_colors: { A: 'red' },
+      map_label_colors: { A: 'red' },
+    };
+    dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+    retry.onClick();
+    await persistDashboardLabelsColor()(dispatch, getState);
+    expect(putStub).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('color sync coalesces new maps and never sends authoritative inputs', async () => {
+  const { getState, dispatch } = setup(colorsSyncState());
+  const info = getState().dashboardInfo;
+  info.metadata.color_scheme = 'saved';
+  info.metadata.label_colors = { X: 'red' };
+  putStub
+    .mockImplementationOnce(async () => {
+      info.metadata = { ...info.metadata, map_label_colors: { B: 'green' } };
+      await persistDashboardLabelsColor()(dispatch, getState);
+      info.metadata = { ...info.metadata, map_label_colors: { C: 'blue' } };
+      return {};
+    })
+    .mockImplementationOnce(async () => {
+      info.metadata = { ...info.metadata, cross_filters_enabled: false };
+      return {};
+    });
+  await persistDashboardLabelsColor()(dispatch, getState);
+  expect(putStub).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(putStub.mock.calls[1][0].body)).toEqual({
+    color_scheme_domain: [],
+    shared_label_colors: [],
+    map_label_colors: { C: 'blue' },
+  });
+  expect(dispatch).toHaveBeenCalledWith({
+    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCED,
+  });
+});
+
+test.each([true, false])(
+  'a late color completion ignores a different dashboard on success=%s',
+  async success => {
+    const { getState, dispatch } = setup(colorsSyncState());
+    putStub.mockImplementationOnce(async () => {
+      getState().dashboardInfo.id = 2;
+      if (!success) throw new Error('offline');
+      return {};
+    });
+    await persistDashboardLabelsColor()(dispatch, getState);
+    expect(dispatch).not.toHaveBeenCalled();
+  },
+);
+
+const removedIntervalRefusal = (adjusted: boolean) =>
+  new Response(
+    JSON.stringify({
+      message: {
+        'json_metadata.auto_refresh_policy.maximum_refresh_interval': [
+          "6 hours isn't a standard interval. Select one from the list.",
+        ],
+      },
+      errors: [
+        {
+          field: 'json_metadata.auto_refresh_policy.maximum_refresh_interval',
+          code: 'invalid_boundary',
+          message:
+            "6 hours isn't a standard interval. Select one from the list.",
+        },
+      ],
+      ...(adjusted && {
+        refresh_policy_adjustments: [
+          {
+            field: 'json_metadata.auto_refresh_policy.maximum_refresh_interval',
+            old: 21600,
+            new: 3600,
+          },
+        ],
+        adjusted_refresh_settings: {
+          auto_refresh_policy: { maximum_refresh_interval: 3600 },
+          refresh_frequency: 300,
+        },
+      }),
+    }),
+    { status: 422 },
+  );
+
+test.each([
+  [SAVE_TYPE_NEWDASHBOARD, false],
+  [SAVE_TYPE_NEWDASHBOARD_ADJUSTED, true],
+])(
+  'a %s Save As outside the admin refresh limits asks instead of copying',
+  async (saveType, changed) => {
+    const { getState, dispatch } = setup({
+      dashboardState: { hasUnsavedChanges: true },
+    });
+    mockNavigateTo.mockClear();
+    postStub.mockRestore();
+    postStub = jest
+      .spyOn(SupersetClient, 'post')
+      .mockRejectedValue(removedIntervalRefusal(true));
+
+    await saveDashboardRequest(
+      newDashboardData,
+      13,
+      saveType,
+    )(dispatch, getState);
+
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith({
+        type: SET_COPY_REFRESH_ADJUST,
+        copyRefreshAdjustMetadata: {
+          dashboardId: 13,
+          data: newDashboardData,
+          adjustments: [
+            {
+              field:
+                'json_metadata.auto_refresh_policy.maximum_refresh_interval',
+              old: 21600,
+              new: 3600,
+            },
+          ],
+          settings: {
+            auto_refresh_policy: { maximum_refresh_interval: 3600 },
+            refresh_frequency: 300,
+          },
+          changed,
+        },
+      }),
+    );
+    expect(dispatch).toHaveBeenCalledWith({ type: SAVE_DASHBOARD_FINISHED });
+    expect(findDangerToast(dispatch)).toBeUndefined();
+    expect(mockNavigateTo).not.toHaveBeenCalled();
+  },
+);
+
+test('a refused Save As with no adjustment shows the error toast', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  postStub.mockRestore();
+  postStub = jest
+    .spyOn(SupersetClient, 'post')
+    .mockRejectedValue(removedIntervalRefusal(false));
+
+  await saveDashboardRequest(
+    newDashboardData,
+    13,
+    SAVE_TYPE_NEWDASHBOARD,
+  )(dispatch, getState);
+
+  await waitFor(() =>
+    expect(findDangerToast(dispatch)?.payload.text).toContain(
+      "6 hours isn't a standard interval. Select one from the list.",
+    ),
+  );
+  expect(dispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: SET_COPY_REFRESH_ADJUST }),
+  );
+});
+
+test('an adjusted Save As posts the settings within the limits and opens the copy', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  mockNavigateTo.mockClear();
+  postStub.mockRestore();
+  postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { result: { id: 40, last_modified_time: 0 } },
+  } as unknown as JsonResponse);
+  const settings = {
+    auto_refresh_policy: { maximum_refresh_interval: 3600 },
+    refresh_frequency: 300,
+  };
+
+  await saveDashboardRequest(
+    { ...newDashboardData, metadata: settings },
+    13,
+    SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+  )(dispatch, getState);
+
+  const [[{ endpoint, jsonPayload }]] = postStub.mock.calls;
+  expect(endpoint).toBe('/api/v1/dashboard/13/copy/');
+  expect(JSON.parse(jsonPayload.json_metadata)).toMatchObject(settings);
+  await waitFor(() =>
+    expect(mockNavigateTo).toHaveBeenCalledWith('/dashboard/40/'),
+  );
+});
+
 test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
   'save %s persists new tab URL names from the title without mutating captured positions',
   async saveType => {
@@ -2102,3 +2415,900 @@ test('persistDashboardLabelsColor skips the request for users who cannot edit', 
   expect(putStub).not.toHaveBeenCalled();
   expect(dispatch).toHaveBeenCalled();
 });
+
+const sessionPolicy = {
+  auto_refresh_allowed: true,
+  minimum_refresh_interval: 60,
+  maximum_refresh_interval: 3600,
+};
+const prohibitedPolicy = {
+  auto_refresh_allowed: false,
+  minimum_refresh_interval: 60,
+  maximum_refresh_interval: 3600,
+};
+
+function enableRefreshPolicy(...extraFlags: string[]) {
+  mockIsFeatureEnabled.mockImplementation((feature: string) =>
+    ['AUTO_REFRESH_POLICY', ...extraFlags].includes(feature),
+  );
+}
+
+function setupPolicySave({
+  policy = sessionPolicy as unknown,
+  frequency = 300,
+  baselinePolicy = sessionPolicy as unknown,
+  baselineFrequency = 300,
+  storedPolicy = sessionPolicy as unknown,
+  shouldPersistRefreshFrequency = false,
+} = {}) {
+  getStub.mockRestore();
+  getStub = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: {
+      result: {
+        ...mockDashboardData,
+        json_metadata: JSON.stringify({
+          auto_refresh_policy: storedPolicy,
+          refresh_frequency: 0,
+        }),
+      },
+    },
+  } as unknown as JsonResponse);
+  const { getState, dispatch, state } = setup({
+    dashboardState: { hasUnsavedChanges: true, shouldPersistRefreshFrequency },
+    dashboardInfo: {
+      id: 192,
+      metadata: { auto_refresh_policy: policy, refresh_frequency: frequency },
+      refreshSettingsBaseline: {
+        auto_refresh_policy: baselinePolicy,
+        refresh_frequency: baselineFrequency,
+      },
+    },
+  });
+  const data = {
+    ...newDashboardData,
+    metadata: {
+      auto_refresh_policy: policy,
+      refresh_frequency: frequency,
+      positions: newDashboardData.positions,
+    },
+  };
+  return { getState, dispatch, state, data };
+}
+
+const sentMetadata = (call = 0) =>
+  JSON.parse(JSON.parse(putStub.mock.calls[call][0].body).json_metadata);
+
+const policyPrecheckCalls = () =>
+  getStub.mock.calls.filter(
+    ([request]) => request?.endpoint === '/api/v1/dashboard/192',
+  );
+
+test('an overwrite with the policy and frequency unchanged sends neither', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave();
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata()).not.toHaveProperty('auto_refresh_policy');
+    expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+    expect(sentMetadata()).toHaveProperty('positions');
+    expect(policyPrecheckCalls()).toHaveLength(0);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('an unchanged policy with reordered keys still counts as unchanged', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: {
+        maximum_refresh_interval: 3600,
+        minimum_refresh_interval: 60,
+        auto_refresh_allowed: true,
+      },
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata()).not.toHaveProperty('auto_refresh_policy');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('an overwrite sends a policy changed in this session', async () => {
+  enableRefreshPolicy();
+  try {
+    const changed = { ...sessionPolicy, minimum_refresh_interval: 300 };
+    const { getState, dispatch, data } = setupPolicySave({ policy: changed });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().auto_refresh_policy).toEqual(changed);
+    expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('an overwrite omits a low sibling and default when repairing the longest interval', async () => {
+  enableRefreshPolicy();
+  try {
+    const baseline = {
+      minimum_refresh_interval: 10,
+      maximum_refresh_interval: 30,
+    };
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: { ...baseline, maximum_refresh_interval: 300 },
+      frequency: 30,
+      baselinePolicy: baseline,
+      baselineFrequency: 30,
+      storedPolicy: baseline,
+    });
+    getState().dashboardInfo.common = {
+      conf: { SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT: 60 },
+    };
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().auto_refresh_policy).toEqual({
+      maximum_refresh_interval: 300,
+    });
+    expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+    expect(policyPrecheckCalls()).toHaveLength(1);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('an overwrite sends a frequency changed in this session', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({ frequency: 600 });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().refresh_frequency).toBe(600);
+    expect(sentMetadata()).not.toHaveProperty('auto_refresh_policy');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('an overwrite sends a frequency the editor chose to persist', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      shouldPersistRefreshFrequency: true,
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().refresh_frequency).toBe(300);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('Save as still sends the policy and frequency with the copy', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave();
+    postStub.mockRestore();
+    postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+      json: { result: { ...mockDashboardData, id: 999 } },
+    } as unknown as JsonResponse);
+    await saveDashboardRequest(
+      data,
+      192,
+      SAVE_TYPE_NEWDASHBOARD,
+    )(dispatch, getState);
+    const [[{ jsonPayload }]] = postStub.mock.calls;
+    const copied = JSON.parse(jsonPayload.json_metadata);
+    expect(copied.auto_refresh_policy).toEqual(sessionPolicy);
+    expect(copied.refresh_frequency).toBe(300);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('a merging copy inherits unchanged policy data while the flag is off', async () => {
+  disableConfirmDashboardDiff();
+  try {
+    const legacy = { legacy: [Infinity, false] };
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: legacy,
+      baselinePolicy: legacy,
+    });
+    postStub.mockRestore();
+    postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+      json: { result: { ...mockDashboardData, id: 999 } },
+    } as unknown as JsonResponse);
+    await saveDashboardRequest(
+      data,
+      192,
+      SAVE_TYPE_NEWDASHBOARD,
+    )(dispatch, getState);
+    const copied = JSON.parse(
+      postStub.mock.calls[0][0].jsonPayload.json_metadata,
+    );
+    expect(copied).not.toHaveProperty('auto_refresh_policy');
+    expect(copied).not.toHaveProperty('refresh_frequency');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('with the flag off an overwrite omits untouched refresh keys without a precheck', async () => {
+  disableConfirmDashboardDiff();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      storedPolicy: prohibitedPolicy,
+    });
+    putStub.mockResolvedValue({
+      json: {
+        result: {
+          ...mockDashboardData,
+          json_metadata: JSON.stringify({
+            auto_refresh_policy: sessionPolicy,
+            refresh_frequency: 300,
+          }),
+        },
+      },
+    } as unknown as JsonResponse);
+    await saveDashboardRequest(
+      data,
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata()).not.toHaveProperty('auto_refresh_policy');
+    expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+    expect(policyPrecheckCalls()).toHaveLength(0);
+    expect(
+      dispatch.mock.calls.some(
+        ([action]) =>
+          action?.type === DASHBOARD_INFO_UPDATED &&
+          Object.hasOwn(action.newInfo ?? {}, 'refreshSettingsBaseline'),
+      ),
+    ).toBe(true);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('a successful save refreshes the baseline, so the next unchanged save omits the policy again', async () => {
+  enableRefreshPolicy();
+  try {
+    const changed = { ...sessionPolicy, minimum_refresh_interval: 300 };
+    const { getState, dispatch, state, data } = setupPolicySave({
+      policy: changed,
+    });
+    putStub.mockImplementation(async ({ body }) => ({
+      json: { result: JSON.parse(body) },
+    }));
+    getStub.mockResolvedValue({
+      json: {
+        result: {
+          json_metadata: JSON.stringify({
+            auto_refresh_policy: changed,
+            refresh_frequency: 300,
+          }),
+        },
+      },
+    } as unknown as JsonResponse);
+    await saveDashboardRequest(
+      data,
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata(0).auto_refresh_policy).toEqual(changed);
+    const baselineUpdate = dispatch.mock.calls
+      .map(([action]) => action)
+      .find(
+        action =>
+          action?.type === DASHBOARD_INFO_UPDATED &&
+          action.newInfo?.refreshSettingsBaseline,
+      );
+    expect(baselineUpdate.newInfo.refreshSettingsBaseline).toEqual({
+      auto_refresh_policy: changed,
+      refresh_frequency: 300,
+    });
+    (state.dashboardInfo as Record<string, unknown>).refreshSettingsBaseline =
+      baselineUpdate.newInfo.refreshSettingsBaseline;
+
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(2));
+    expect(sentMetadata(1)).not.toHaveProperty('auto_refresh_policy');
+    expect(sentMetadata(1)).not.toHaveProperty('refresh_frequency');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+const staleMessage =
+  'Auto-refresh policy was changed by another owner. Reload to see the current setting.';
+
+test('refuses to save a looser policy over a policy another owner changed', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: { ...sessionPolicy, maximum_refresh_interval: 21600 },
+      storedPolicy: prohibitedPolicy,
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() =>
+      expect(findDangerToast(dispatch)?.payload.text).toBe(staleMessage),
+    );
+    expect(policyPrecheckCalls()).toHaveLength(1);
+    expect(putStub).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledWith({ type: SAVE_DASHBOARD_FINISHED });
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('the stale policy check also runs before the overwrite confirmation', async () => {
+  enableRefreshPolicy('CONFIRM_DASHBOARD_DIFF');
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: { ...sessionPolicy, minimum_refresh_interval: 30 },
+      storedPolicy: { ...sessionPolicy, minimum_refresh_interval: 300 },
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() =>
+      expect(findDangerToast(dispatch)?.payload.text).toBe(staleMessage),
+    );
+    expect(putStub).not.toHaveBeenCalled();
+    expect(
+      dispatch.mock.calls.some(
+        ([action]) => action?.type === SET_OVERRIDE_CONFIRM,
+      ),
+    ).toBe(false);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('saves a policy as strict as one another owner changed', async () => {
+  enableRefreshPolicy();
+  try {
+    const stricter = { ...sessionPolicy, minimum_refresh_interval: 1800 };
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: stricter,
+      storedPolicy: { ...sessionPolicy, minimum_refresh_interval: 300 },
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(policyPrecheckCalls()).toHaveLength(1);
+    expect(sentMetadata().auto_refresh_policy).toEqual(stricter);
+    expect(findDangerToast(dispatch)).toBeUndefined();
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('saves a looser policy when nobody changed the stored one', async () => {
+  enableRefreshPolicy();
+  try {
+    const looser = { ...sessionPolicy, minimum_refresh_interval: 10 };
+    const { getState, dispatch, data } = setupPolicySave({ policy: looser });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().auto_refresh_policy).toEqual(looser);
+    expect(findDangerToast(dispatch)).toBeUndefined();
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('a failed policy precheck reports the error and does not save', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: { ...sessionPolicy, minimum_refresh_interval: 300 },
+    });
+    getStub.mockRejectedValue(new Error('precheck exploded'));
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() =>
+      expect(findDangerToast(dispatch)?.payload.text).toContain(
+        'precheck exploded',
+      ),
+    );
+    expect(putStub).not.toHaveBeenCalled();
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+function setupEchoSave(
+  options: Parameters<typeof setupPolicySave>[0],
+  saved: Record<string, unknown>,
+) {
+  const { getState, dispatch, data } = setupPolicySave(options);
+  putStub.mockImplementation(async ({ body }) => ({
+    json: { result: JSON.parse(body) },
+  }));
+  getStub.mockResolvedValue({
+    json: { result: { json_metadata: JSON.stringify(saved) } },
+  } as unknown as JsonResponse);
+  dispatch.mockImplementation(action => {
+    if (typeof action === 'function') return action(dispatch, getState);
+    if (action.type === DASHBOARD_INFO_UPDATED)
+      Object.assign(getState().dashboardInfo, action.newInfo);
+    return action;
+  });
+  const save = () =>
+    saveDashboardRequest(
+      {
+        ...data,
+        metadata: { ...data.metadata, ...getState().dashboardInfo.metadata },
+      },
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+  return { save, getState };
+}
+
+test.each([true, false])(
+  'a frequency-only PUT echo updates the next save baseline with flag=%s',
+  async enabled => {
+    if (enabled) enableRefreshPolicy();
+    else disableConfirmDashboardDiff();
+    try {
+      const saved = {
+        auto_refresh_policy: sessionPolicy,
+        refresh_frequency: 600,
+      };
+      const { getState, save } = setupEchoSave({ frequency: 600 }, saved);
+      await save();
+      expect(sentMetadata()).not.toHaveProperty('auto_refresh_policy');
+      expect(getState().dashboardInfo.refreshSettingsBaseline).toEqual(saved);
+      getState().dashboardInfo.metadata.refresh_frequency = 300;
+      await save();
+      expect(sentMetadata(1).refresh_frequency).toBe(300);
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test('an omitted pair adopts the saved co-owner policy before another layout save', async () => {
+  enableRefreshPolicy();
+  try {
+    const saved = {
+      auto_refresh_policy: prohibitedPolicy,
+      refresh_frequency: 0,
+    };
+    const { getState, save } = setupEchoSave({}, saved);
+    await save();
+    expect(getState().dashboardInfo.metadata).toMatchObject(saved);
+    expect(getState().dashboardInfo.refreshSettingsBaseline).toEqual(saved);
+    await save();
+    expect(sentMetadata(1)).not.toHaveProperty('auto_refresh_policy');
+    expect(sentMetadata(1)).not.toHaveProperty('refresh_frequency');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test.each([true, false])(
+  'explicit policy null keeps the saved frequency with flag=%s',
+  async enabled => {
+    if (enabled) enableRefreshPolicy();
+    else disableConfirmDashboardDiff();
+    try {
+      const saved = {
+        refresh_frequency: 300,
+        auto_refresh_policy: enabled ? undefined : null,
+      };
+      const { getState, save } = setupEchoSave({ policy: null }, saved);
+      await save();
+      expect(sentMetadata().auto_refresh_policy).toBeNull();
+      expect(getState().dashboardInfo.refreshSettingsBaseline).toEqual(saved);
+      await save();
+      expect(sentMetadata(1)).not.toHaveProperty('auto_refresh_policy');
+      expect(sentMetadata(1)).not.toHaveProperty('refresh_frequency');
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test('a failed read-back does not turn a successful PUT into a failure or erase omitted settings', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, save } = setupEchoSave({ frequency: 600 }, {});
+    getStub.mockRejectedValue(new Error('offline'));
+    await save();
+    expect(getState().dashboardInfo.refreshSettingsBaseline).toEqual({
+      auto_refresh_policy: sessionPolicy,
+      refresh_frequency: 600,
+    });
+    expect(mockNavigateWithState).toHaveBeenCalled();
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test.each([0, null, undefined])(
+  'a layout save distinguishes an applied %s from a stored null default',
+  async frequency => {
+    enableRefreshPolicy();
+    try {
+      const { getState, dispatch, data } = setupPolicySave({
+        policy: prohibitedPolicy,
+        baselinePolicy: prohibitedPolicy,
+      });
+      getState().dashboardInfo.refreshSettingsBaseline.refresh_frequency = null;
+      Object.assign(data.metadata, { refresh_frequency: frequency });
+      await saveDashboardRequest(
+        data,
+        192,
+        SAVE_TYPE_OVERWRITE,
+      )(dispatch, getState);
+      if (frequency === 0) expect(sentMetadata().refresh_frequency).toBe(0);
+      else expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test.each([false, true])(
+  'a layout save retains the acknowledged orientation with a pending draft=%s',
+  async dirty => {
+    disableConfirmDashboardDiff();
+    const { getState, dispatch, data } = setupPolicySave();
+    const state = getState();
+    state.dashboardInfo.metadata.filter_bar_orientation =
+      FilterBarOrientation.Vertical;
+    state.dashboardInfo.filterBarOrientation = FilterBarOrientation.Vertical;
+    state.dashboardState = {
+      ...state.dashboardState,
+      editMode: dirty,
+      hasUnsavedChanges: dirty,
+    };
+    dispatch.mockImplementation(action => {
+      if (typeof action === 'function') return action(dispatch, getState);
+      state.dashboardInfo = dashboardInfoReducer(state.dashboardInfo, action);
+      state.dashboardState = dashboardStateReducer(
+        state.dashboardState,
+        action,
+      );
+      return action;
+    });
+    const request = jest
+      .spyOn(SupersetClient, 'request')
+      .mockImplementation(async ({ jsonPayload }) => {
+        state.dashboardInfo.metadata = {
+          ...state.dashboardInfo.metadata,
+          timed_refresh_immune_slices: [23],
+        };
+        return new Response(
+          JSON.stringify({ result: jsonPayload, last_modified_time: 123 }),
+          { status: 200 },
+        );
+      });
+    try {
+      await saveFilterBarOrientation(FilterBarOrientation.Horizontal)(
+        dispatch,
+        getState,
+      );
+      expect(state.dashboardInfo.filterBarOrientation).toBe(
+        FilterBarOrientation.Horizontal,
+      );
+      expect(state.dashboardState).toMatchObject({
+        hasUnsavedChanges: dirty,
+        editMode: dirty,
+      });
+      state.dashboardState.editMode = true;
+      state.dashboardState.hasUnsavedChanges = true;
+      await saveDashboardRequest(
+        {
+          ...data,
+          metadata: { ...data.metadata, ...state.dashboardInfo.metadata },
+        },
+        192,
+        SAVE_TYPE_OVERWRITE,
+      )(dispatch, getState);
+      expect(sentMetadata()).toMatchObject({
+        filter_bar_orientation: FilterBarOrientation.Horizontal,
+        timed_refresh_immune_slices: [23],
+      });
+    } finally {
+      request.mockRestore();
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
+  'a legacy null without a policy produces a valid flag-off %s payload',
+  async mode => {
+    disableConfirmDashboardDiff();
+    try {
+      const { getState, dispatch, data } = setupPolicySave();
+      postStub.mockResolvedValue({ json: { result: { id: 123 } } });
+      delete getState().dashboardInfo.refreshSettingsBaseline;
+      const metadata = {
+        positions: data.metadata.positions,
+        refresh_frequency: null,
+      };
+      getState().dashboardInfo.metadata = metadata;
+      await saveDashboardRequest(
+        { ...data, metadata },
+        192,
+        mode,
+      )(dispatch, getState);
+      if (mode === SAVE_TYPE_OVERWRITE) {
+        expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+      } else {
+        expect(
+          JSON.parse(postStub.mock.calls[0][0].jsonPayload.json_metadata)
+            .refresh_frequency,
+        ).toBe(0);
+      }
+      expect(metadata.refresh_frequency).toBeNull();
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test.each([
+  {
+    stored: { auto_refresh_allowed: true, minimum_refresh_interval: 300 },
+    policy: { auto_refresh_allowed: true, maximum_refresh_interval: 3600 },
+    expected: {
+      auto_refresh_allowed: true,
+      minimum_refresh_interval: 300,
+      maximum_refresh_interval: 3600,
+    },
+  },
+  {
+    stored: {
+      auto_refresh_allowed: false,
+      minimum_refresh_interval: 300,
+      maximum_refresh_interval: 1800,
+    },
+    policy: { maximum_refresh_interval: null },
+    expected: { minimum_refresh_interval: 300, maximum_refresh_interval: null },
+  },
+  {
+    stored: { minimum_refresh_interval: 300 },
+    policy: null,
+    expected: undefined,
+  },
+  {
+    stored: null,
+    policy: { maximum_refresh_interval: 3600 },
+    expected: { maximum_refresh_interval: 3600 },
+  },
+])(
+  'a successful save retains prechecked bounds after a failed read-back for $policy',
+  async ({ stored, policy, expected }) => {
+    enableRefreshPolicy();
+    try {
+      const baselinePolicy = stored?.auto_refresh_allowed
+        ? { auto_refresh_allowed: true }
+        : stored;
+      const frequency = stored?.auto_refresh_allowed === false ? 0 : 300;
+      const { getState, save } = setupEchoSave(
+        { baselinePolicy, policy, frequency, baselineFrequency: frequency },
+        {},
+      );
+      getStub.mockImplementation(async ({ endpoint }) => {
+        if (endpoint.includes('?q=')) throw new Error('offline');
+        if (endpoint.endsWith('/datasets')) return { json: { result: [] } };
+        return {
+          json: {
+            result: {
+              json_metadata: JSON.stringify({
+                auto_refresh_policy: stored,
+                refresh_frequency: frequency,
+              }),
+            },
+          },
+        };
+      });
+      await save();
+      expect(putStub).toHaveBeenCalledTimes(1);
+      expect(sentMetadata().auto_refresh_policy).toEqual(policy);
+      expect(getState().dashboardInfo.metadata.auto_refresh_policy).toEqual(
+        expected,
+      );
+      expect(getState().dashboardInfo.refreshSettingsBaseline).toEqual({
+        auto_refresh_policy: expected,
+        refresh_frequency: frequency,
+      });
+      if (expected?.minimum_refresh_interval) {
+        const options = getAllowedRefreshOptions(
+          getState().dashboardInfo.metadata.auto_refresh_policy,
+        ).map(({ value }) => value);
+        expect(options).toContain(300);
+        expect(options).not.toContain(60);
+      }
+      await save();
+      expect(sentMetadata(1)).not.toHaveProperty('auto_refresh_policy');
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test.each([null, { maximum_refresh_interval: 3600 }])(
+  'a disabled policy stays a replacement after a failed read-back for %p',
+  async policy => {
+    disableConfirmDashboardDiff();
+    try {
+      const { getState, save } = setupEchoSave({ policy }, {});
+      getStub.mockRejectedValue(new Error('offline'));
+      await save();
+      expect(sentMetadata().auto_refresh_policy).toEqual(policy);
+      expect(getState().dashboardInfo.metadata.auto_refresh_policy).toEqual(
+        policy,
+      );
+      expect(
+        getState().dashboardInfo.refreshSettingsBaseline.auto_refresh_policy,
+      ).toEqual(policy);
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);
+
+test.each([{}, undefined])(
+  'an in-flight color write cannot follow up with a preview policy of %p',
+  async policy => {
+    const { getState, dispatch } = setup(colorsSyncState());
+    const state = getState();
+    const live = {
+      auto_refresh_policy: {},
+      map_label_colors: { Live: '#112233' },
+    };
+    state.dashboardInfo.metadata = live;
+    putStub.mockImplementationOnce(async () => {
+      state.versionHistory = {
+        entityType: 'dashboard',
+        preview: { versionUuid: 'old' },
+      };
+      state.dashboardInfo.metadata = {
+        auto_refresh_policy: policy,
+        map_label_colors: { History: '#112244' },
+      };
+      return {};
+    });
+    await persistDashboardLabelsColor()(dispatch, getState);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(putStub).toHaveBeenCalledTimes(1);
+    state.versionHistory.preview = null;
+    state.dashboardState.versionPreview = {};
+    await persistDashboardLabelsColor()(dispatch, getState);
+    expect(putStub).toHaveBeenCalledTimes(1);
+    state.dashboardState.versionPreview = undefined;
+    state.dashboardInfo.metadata = {
+      ...live,
+      map_label_colors: { New: '#334455' },
+    };
+    await persistDashboardLabelsColor()(dispatch, getState);
+    expect(
+      putStub.mock.calls.map(
+        ([request]) => JSON.parse(request.body).map_label_colors,
+      ),
+    ).toEqual([live.map_label_colors, { New: '#334455' }]);
+  },
+);
+
+test('Retry during preview waits for live metadata even when the preview has no policy', async () => {
+  const { getState, dispatch } = setup(colorsSyncState());
+  putStub.mockRejectedValueOnce(new Error('offline'));
+  const sync = () => persistDashboardLabelsColor()(dispatch, getState);
+  await sync();
+  const retry = dispatch.mock.calls[0][0].payload.action;
+  getState().versionHistory = {
+    entityType: 'dashboard',
+    preview: { versionUuid: 'old' },
+  };
+  dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+  retry.onClick();
+  await sync();
+  expect(putStub).toHaveBeenCalledTimes(1);
+  getState().versionHistory.preview = null;
+  dispatch.mockImplementationOnce(thunk => thunk(dispatch, getState));
+  resumeDeferredColorRetry()(dispatch, getState);
+  expect(putStub).toHaveBeenCalledTimes(2);
+});
+
+test('deferred chart color calculations cannot cross into or out of a snapshot', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  try {
+    getLabelsColorMap().addSlice('History', '#123456', 1);
+    const metadata = { map_label_colors: {}, shared_label_colors: ['Old'] };
+    const { getState, dispatch } = setupLabelsColorSync(metadata);
+    const schedule = () => {
+      ensureSyncedLabelsColorMap(metadata)(dispatch, getState);
+      ensureSyncedSharedLabelsColors(metadata, true)(dispatch, getState);
+    };
+    schedule();
+    getState().dashboardState.versionPreview = {};
+    jest.advanceTimersByTime(600);
+    schedule();
+    getState().dashboardState.versionPreview = undefined;
+    jest.advanceTimersByTime(600);
+    expect(dispatch).not.toHaveBeenCalled();
+  } finally {
+    getLabelsColorMap().reset();
+    jest.useRealTimers();
+  }
+});
+
+test.each(['switch', 'exit'])(
+  'a flag-off copy of a legacy null uses zero after %s',
+  async which => {
+    disableConfirmDashboardDiff();
+    try {
+      const { getState, dispatch, data } = setupPolicySave();
+      postStub.mockResolvedValue({ json: { result: { id: 123 } } });
+      const state = getState();
+      state.user = { userId: 1, roles: {} };
+      const load = (
+        id: number,
+        metadata: Record<string, unknown>,
+        versionPreview?: 'snapshot' | 'exit',
+      ) => {
+        const action = hydrateDashboard({
+          history: createMemoryHistory(),
+          activeTabs: null,
+          chartStates: null,
+          charts: [],
+          dataMask: {},
+          versionPreview,
+          dashboard: {
+            id,
+            dashboard_title: 'Example',
+            owners: [],
+            metadata,
+            position_data: {},
+          } as unknown as HydrateDashboardData,
+        })(
+          jest.fn(action => action),
+          getState,
+        );
+        state.dashboardInfo = dashboardInfoReducer(state.dashboardInfo, action);
+        state.dashboardState = dashboardStateReducer(
+          state.dashboardState,
+          action,
+        );
+      };
+      if (which === 'exit') load(192, { refresh_frequency: null });
+      load(
+        which === 'exit' ? 192 : 191,
+        { refresh_frequency: 0, auto_refresh_policy: {} },
+        which === 'exit' ? 'snapshot' : undefined,
+      );
+      load(
+        192,
+        { refresh_frequency: null },
+        which === 'exit' ? 'exit' : undefined,
+      );
+      expect(state.dashboardInfo.metadata.refresh_frequency).toBeNull();
+      await saveDashboardRequest(
+        {
+          ...data,
+          metadata: {
+            ...state.dashboardInfo.metadata,
+            positions: data.metadata.positions,
+          },
+        },
+        192,
+        SAVE_TYPE_NEWDASHBOARD,
+      )(dispatch, getState);
+      const sent = JSON.parse(
+        postStub.mock.calls[0][0].jsonPayload.json_metadata,
+      );
+      expect(sent.refresh_frequency).toBe(0);
+      expect(state.dashboardInfo.refreshSettingsBaseline).toBeUndefined();
+    } finally {
+      restoreFeatureFlagMock();
+    }
+  },
+);

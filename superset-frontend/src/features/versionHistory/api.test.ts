@@ -21,6 +21,7 @@ import {
   createChartFromSnapshot,
   createDashboardFromSnapshot,
   fetchActivity,
+  fetchDashboardHydrationData,
   fetchDashboardRestoreRemovalCount,
 } from './api';
 import type {
@@ -117,7 +118,11 @@ test('createDashboardFromSnapshot copies via the source dashboard with snapshot 
 
   const newId = await createDashboardFromSnapshot(
     'dash-uuid',
-    snapshot,
+    {
+      ...snapshot,
+      json_metadata:
+        '{"color_scheme":"supersetColors","auto_refresh_policy":{"legacy":9007199254740993},"refresh_frequency":60}',
+    },
     'Sales overview (copy from Dec 5)',
   );
 
@@ -128,11 +133,59 @@ test('createDashboardFromSnapshot copies via the source dashboard with snapshot 
   expect(payload.dashboard_title).toBe('Sales overview (copy from Dec 5)');
   expect(payload.css).toBe('.dashboard { color: red; }');
   expect(payload.replace_metadata).toBe(true);
+  expect(payload.json_metadata).toContain(
+    '"auto_refresh_policy":{"legacy":9007199254740993}',
+  );
+  expect(payload.json_metadata).toContain('"refresh_frequency":60');
   // The copy endpoint derives the new dashboard's chart associations
   // from the `positions` key of json_metadata; the snapshot layout must
   // be embedded there so the fork references the snapshot's charts.
   const metadata = JSON.parse(payload.json_metadata);
   expect(metadata.color_scheme).toBe('supersetColors');
+  expect(metadata.positions).toEqual(positions);
+});
+
+test('createDashboardFromSnapshot sends adjusted refresh settings over the snapshot ones', async () => {
+  fetchMock.get(LIST_ENDPOINT, { result: [{ id: 42 }], count: 1 });
+  fetchMock.get(CHART_LIST_ENDPOINT, { result: [{ id: 101 }], count: 1 });
+  fetchMock.post(
+    COPY_ENDPOINT,
+    { result: { id: 78, last_modified_time: 1 } },
+    { name: 'post-adjusted-copy' },
+  );
+  const settings = {
+    auto_refresh_policy: {
+      auto_refresh_allowed: true,
+      maximum_refresh_interval: 3600,
+    },
+    refresh_frequency: 600,
+  };
+
+  await createDashboardFromSnapshot(
+    'dash-uuid',
+    {
+      ...snapshot,
+      json_metadata: JSON.stringify({
+        color_scheme: 'supersetColors',
+        auto_refresh_policy: {
+          auto_refresh_allowed: true,
+          maximum_refresh_interval: 21600,
+        },
+        refresh_frequency: 10,
+      }),
+    },
+    'Sales overview (copy from Dec 5)',
+    settings,
+  );
+
+  const [call] = fetchMock.callHistory.calls('post-adjusted-copy');
+  const metadata = JSON.parse(
+    JSON.parse(call.options.body as string).json_metadata,
+  );
+  expect(metadata).toMatchObject({
+    ...settings,
+    color_scheme: 'supersetColors',
+  });
   expect(metadata.positions).toEqual(positions);
 });
 
@@ -281,4 +334,21 @@ test('bounds a stalled restore-impact request so confirmation can recover', asyn
   } finally {
     jest.useRealTimers();
   }
+});
+
+test('live hydration after preview or restore keeps unchecked policy integers and numeric chart IDs', async () => {
+  const digits = `1${'0'.repeat(400)}`;
+  const legacy = `[9007199254740993,${digits},false]`;
+  fetchMock.get('glob:*/api/v1/dashboard/42?q=*', {
+    result: {
+      id: 42,
+      json_metadata: `{"auto_refresh_policy":{"legacy":${legacy}},"timed_refresh_immune_slices":[123]}`,
+    },
+  });
+  fetchMock.get('glob:*/api/v1/dashboard/42/charts', { result: [] });
+  const { dashboard } = await fetchDashboardHydrationData(42);
+  expect(JSON.stringify(dashboard.metadata.auto_refresh_policy)).toBe(
+    `{"legacy":${legacy}}`,
+  );
+  expect(dashboard.metadata.timed_refresh_immune_slices).toEqual([123]);
 });

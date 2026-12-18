@@ -16,6 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { createMemoryHistory } from 'history';
+import { JsonObject } from '@superset-ui/core';
+import { GetState, FilterBarOrientation } from '../types';
 import { HYDRATE_DASHBOARD, hydrateDashboard } from './hydrate';
 import {
   CHART_TYPE,
@@ -27,7 +30,6 @@ import {
   TAB_TYPE,
 } from '../util/componentTypes';
 import { DASHBOARD_GRID_ID, DASHBOARD_ROOT_ID } from '../util/constants';
-import { FilterBarOrientation } from '../types';
 
 /**
  * Regression guard for the follow-up to PR #39417 / PR #41832: the default
@@ -78,6 +80,8 @@ const hydrate = (
   overrides: {
     activeTabs?: string[] | null;
     dashboardState?: Record<string, unknown>;
+    dashboardInfo?: Record<string, unknown>;
+    versionPreview?: 'snapshot' | 'exit';
     user?: Record<string, unknown>;
     metadata?: Record<string, unknown>;
     charts?: unknown[];
@@ -90,6 +94,7 @@ const hydrate = (
       user: overrides.user ?? { roles: {}, userId: 1 },
       common: { conf: {} },
       dashboardState: overrides.dashboardState ?? {},
+      dashboardInfo: overrides.dashboardInfo,
     }) as any;
   const action = (
     hydrateDashboard({
@@ -98,6 +103,7 @@ const hydrate = (
       charts: overrides.charts ?? [],
       dataMask: {},
       activeTabs: overrides.activeTabs ?? null,
+      versionPreview: overrides.versionPreview,
       chartStates: null,
     } as any) as any
   )(dispatch, getState);
@@ -590,6 +596,229 @@ test('falls back to vertical when metadata has no filter_bar_orientation', () =>
   );
 });
 
+const hydratedRefreshFrequency = (
+  metadata: JsonObject,
+  intervals: unknown[] = [
+    [0, "Don't refresh"],
+    [60, '1 minute'],
+    [300, '5 minutes'],
+  ],
+  enabled = true,
+  refreshLimit?: number,
+) => {
+  window.featureFlags = { AUTO_REFRESH_POLICY: enabled };
+  const dispatch = jest.fn(action => action);
+  const getState = (() => ({
+    user: { userId: 1, roles: {} },
+    common: {
+      conf: {
+        DASHBOARD_AUTO_REFRESH_INTERVALS: intervals,
+        SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT: refreshLimit,
+      },
+    },
+    dashboardState: {},
+  })) as unknown as GetState;
+
+  hydrateDashboard({
+    history: createMemoryHistory(),
+    dashboard: {
+      id: 1,
+      dashboard_title: 'Dashboard',
+      metadata,
+      position_data: null,
+      published: false,
+      owners: [],
+    } as unknown as Parameters<typeof hydrateDashboard>[0]['dashboard'],
+    charts: [],
+    dataMask: {},
+    activeTabs: null,
+    chartStates: null,
+  })(dispatch, getState);
+
+  return dispatch.mock.calls[0][0].data.dashboardState.refreshFrequency;
+};
+
+test('a prohibited policy starts without auto-refresh', () => {
+  expect(
+    hydratedRefreshFrequency({
+      refresh_frequency: 60,
+      auto_refresh_policy: { auto_refresh_allowed: false },
+    }),
+  ).toBe(0);
+});
+
+test('a saved frequency the policy does not allow falls back to 0', () => {
+  expect(
+    hydratedRefreshFrequency({
+      refresh_frequency: 60,
+      auto_refresh_policy: {
+        auto_refresh_allowed: true,
+        minimum_refresh_interval: 300,
+      },
+    }),
+  ).toBe(0);
+});
+
+test('a saved frequency the policy allows is kept', () => {
+  expect(
+    hydratedRefreshFrequency({
+      refresh_frequency: 300,
+      auto_refresh_policy: {
+        auto_refresh_allowed: true,
+        minimum_refresh_interval: 300,
+      },
+    }),
+  ).toBe(300);
+});
+
+test('an old-shape bound turns auto-refresh off when hydrating', () => {
+  expect(
+    hydratedRefreshFrequency({
+      refresh_frequency: 60,
+      auto_refresh_policy: {
+        minimum_refresh_interval: { value: 5, unit: 'minutes' },
+      },
+    }),
+  ).toBe(0);
+});
+
+test('a saved frequency below the administrator minimum falls back to 0 under a policy', () => {
+  const metadata = {
+    refresh_frequency: 60,
+    auto_refresh_policy: { auto_refresh_allowed: true },
+  };
+  expect(hydratedRefreshFrequency(metadata, undefined, true, 300)).toBe(0);
+  expect(
+    hydratedRefreshFrequency(
+      { ...metadata, refresh_frequency: 300 },
+      undefined,
+      true,
+      300,
+    ),
+  ).toBe(300);
+  expect(hydratedRefreshFrequency(metadata, undefined, false, 300)).toBe(60);
+  expect(
+    hydratedRefreshFrequency({ refresh_frequency: 60 }, undefined, true, 300),
+  ).toBe(60);
+});
+
+test('without a policy the saved frequency is kept, Custom values included', () => {
+  expect(hydratedRefreshFrequency({ refresh_frequency: 45 })).toBe(45);
+});
+
+test('a no-bounds policy drops a saved frequency the admin list no longer has', () => {
+  expect(
+    hydratedRefreshFrequency(
+      {
+        refresh_frequency: 300,
+        auto_refresh_policy: { auto_refresh_allowed: true },
+      },
+      [
+        [0, "Don't refresh"],
+        [60, '1 minute'],
+        [3600, '1 hour'],
+      ],
+    ),
+  ).toBe(0);
+});
+
+test('flag off hydrates the saved frequency despite a prohibited policy', () => {
+  expect(
+    hydratedRefreshFrequency(
+      {
+        refresh_frequency: 45,
+        auto_refresh_policy: { auto_refresh_allowed: false },
+      },
+      [],
+      false,
+    ),
+  ).toBe(45);
+});
+
+const hydratedDashboardInfo = (
+  metadata: Record<string, unknown>,
+  enabled: boolean,
+) => {
+  const originalFeatureFlags = window.featureFlags;
+  window.featureFlags = { AUTO_REFRESH_POLICY: enabled };
+  try {
+    return hydrate(flatTabsPositionData, { metadata }).data.dashboardInfo;
+  } finally {
+    window.featureFlags = originalFeatureFlags;
+  }
+};
+
+test('hydrate stores the loaded policy and frequency as the save baseline', () => {
+  const policy = {
+    auto_refresh_allowed: true,
+    minimum_refresh_interval: 300,
+    maximum_refresh_interval: 3600,
+  };
+  expect(
+    hydratedDashboardInfo(
+      { refresh_frequency: 1800, auto_refresh_policy: policy },
+      true,
+    ).refreshSettingsBaseline,
+  ).toEqual({ auto_refresh_policy: policy, refresh_frequency: 1800 });
+});
+
+test('hydrate stores an empty baseline for a dashboard without policy and frequency', () => {
+  const dashboardInfo = hydratedDashboardInfo({}, true);
+  expect(dashboardInfo).toHaveProperty('refreshSettingsBaseline');
+  expect(dashboardInfo.refreshSettingsBaseline).toEqual({
+    auto_refresh_policy: undefined,
+    refresh_frequency: 0,
+  });
+});
+
+test('flag off keeps a baseline for omitting untouched policy data', () => {
+  expect(
+    hydratedDashboardInfo(
+      {
+        refresh_frequency: 1800,
+        auto_refresh_policy: { auto_refresh_allowed: true },
+      },
+      false,
+    ),
+  ).toHaveProperty('refreshSettingsBaseline', {
+    refresh_frequency: 1800,
+    auto_refresh_policy: { auto_refresh_allowed: true },
+  });
+});
+
+test.each([
+  { enabled: false, expandAllSlices: true },
+  { enabled: true, expandAllSlices: true },
+  { enabled: false, expandAllSlices: false },
+  { enabled: true, expandAllSlices: false },
+  { enabled: false, expandAllSlices: undefined },
+  { enabled: true, expandAllSlices: undefined },
+])(
+  'hydrates chart description expansion with policy flag $enabled and saved value $expandAllSlices',
+  ({ enabled, expandAllSlices }) => {
+    const originalFeatureFlags = window.featureFlags;
+    window.featureFlags = { AUTO_REFRESH_POLICY: enabled };
+    try {
+      const action = hydrate(flatTabsPositionData, {
+        metadata: {
+          ...(expandAllSlices === undefined
+            ? {}
+            : { expand_all_slices: expandAllSlices }),
+          expanded_slices: { 7: true },
+          auto_refresh_policy: { auto_refresh_allowed: false },
+        },
+      });
+
+      expect(action.data.dashboardState.expandAllSlices).toBe(
+        expandAllSlices ?? false,
+      );
+      expect(action.data.dashboardState.expandedSlices).toEqual({ 7: true });
+    } finally {
+      window.featureFlags = originalFeatureFlags;
+    }
+  },
+);
+
 test('legacy null permalink entries do not crash nested-tab hydration', () => {
   const layout = namedTabsPositionData();
   const nestedLayout = {
@@ -646,4 +875,60 @@ test.each([2024, false, {}])('hydrates a non-string tab title: %p', title => {
     'TAB-2': { ...layout['TAB-2'], meta: { text: title } },
   });
   expect(action.data.dashboardLayout.present['TAB-2'].meta.urlName).toBe('tab');
+});
+
+test('same-ID snapshots preserve pending live colors only for preview exit', () => {
+  const live = {
+    map_label_colors: { Live: '#123456' },
+    shared_label_colors: ['Live'],
+    color_scheme_domain: ['#123456'],
+  };
+  const history = { map_label_colors: { History: '#112244' } };
+  const first = hydrate(
+    {},
+    {
+      dashboardInfo: { id: 1, metadata: live },
+      dashboardState: { sharedLabelsColorsMustSync: true },
+      versionPreview: 'snapshot',
+      metadata: history,
+    },
+  ).data;
+  expect(first.dashboardInfo.metadata).toEqual(history);
+  const second = hydrate(
+    {},
+    {
+      dashboardInfo: first.dashboardInfo,
+      dashboardState: first.dashboardState,
+      versionPreview: 'snapshot',
+      metadata: {},
+    },
+  ).data;
+  const cached = {
+    map_label_colors: { Cached: '#222222' },
+    color_scheme: 'cached',
+  };
+  const exit = hydrate(
+    {},
+    {
+      dashboardInfo: second.dashboardInfo,
+      dashboardState: second.dashboardState,
+      versionPreview: 'exit',
+      metadata: cached,
+    },
+  ).data;
+  expect(exit.dashboardInfo.metadata).toEqual({ ...cached, ...live });
+  expect(exit.dashboardState.versionPreview).toBeUndefined();
+  const restored = hydrate(
+    {},
+    {
+      dashboardInfo: second.dashboardInfo,
+      dashboardState: second.dashboardState,
+      metadata: cached,
+    },
+  ).data;
+  expect(restored.dashboardInfo.metadata).toEqual(cached);
+  expect(restored.dashboardState).toMatchObject({
+    labelsColorMapMustSync: false,
+    sharedLabelsColorsMustSync: false,
+  });
 });

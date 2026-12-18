@@ -17,7 +17,12 @@
  * under the License.
  */
 /* eslint-disable camelcase */
-import { DataMaskStateWithId, JsonObject } from '@superset-ui/core';
+import {
+  FeatureFlag,
+  isFeatureEnabled,
+  DataMaskStateWithId,
+  JsonObject,
+} from '@superset-ui/core';
 import type { AnyAction } from 'redux';
 import type { ThunkDispatch } from 'redux-thunk';
 // eslint-disable-next-line import/no-extraneous-dependencies
@@ -73,6 +78,11 @@ import updateComponentParentsList from '../util/updateComponentParentsList';
 import { AUTO_REFRESH_STATE_DEFAULTS } from '../types/autoRefresh';
 import { migrateChartCustomizationArray } from '../util/migrateChartCustomization';
 import {
+  getAllowedRefreshOptions,
+  getEffectiveRefreshFrequency,
+  getRefreshSettingsBaseline,
+} from '../components/RefreshFrequency';
+import {
   DashboardLayout,
   FilterBarOrientation,
   GetState,
@@ -119,6 +129,7 @@ interface HydrateDashboardParams {
    * live Save toolbar over a historical snapshot.
    */
   editMode?: boolean;
+  versionPreview?: 'snapshot' | 'exit';
 }
 
 export const hydrateDashboard =
@@ -130,9 +141,10 @@ export const hydrateDashboard =
     activeTabs,
     chartStates,
     editMode: editModeOverride,
+    versionPreview,
   }: HydrateDashboardParams) =>
   (dispatch: AppDispatch, getState: GetState): AnyAction => {
-    const { user, common, dashboardState } = getState();
+    const { user, common, dashboardState, dashboardInfo } = getState();
     const { metadata, position_data: positionData } = dashboard;
     const regularUrlParams = extractUrlParams('regular');
     const reservedUrlParams = extractUrlParams('reserved');
@@ -396,6 +408,36 @@ export const hydrateDashboard =
         ? []
         : getDefaultActiveTabs(dashboardLayout.present as DashboardLayout));
 
+    // The preview and the cached live copy share an ID. The cached copy
+    // predates any unsent color changes. Carry them across snapshot switches
+    // only for an ordinary exit, never for a restore or a fresh page load.
+    const sameDashboard = dashboardInfo?.id === dashboard.id;
+    const continuingLiveLoad =
+      sameDashboard && versionPreview && !dashboardInfo.restorePending;
+    const liveRevision = dashboardInfo?.dashboardLoad?.liveRevision ?? 0;
+    const previousPreview = continuingLiveLoad
+      ? dashboardState?.versionPreview
+      : undefined;
+    const pending =
+      continuingLiveLoad &&
+      (dashboardState?.labelsColorMapMustSync ||
+        dashboardState?.sharedLabelsColorsMustSync);
+    const preview =
+      versionPreview === 'snapshot'
+        ? (previousPreview ?? {
+            pendingColors: pending
+              ? {
+                  map_label_colors: dashboardInfo.metadata.map_label_colors,
+                  shared_label_colors:
+                    dashboardInfo.metadata.shared_label_colors,
+                  color_scheme_domain:
+                    dashboardInfo.metadata.color_scheme_domain,
+                }
+              : undefined,
+          })
+        : undefined;
+    const returningColors =
+      versionPreview === 'exit' ? previousPreview?.pendingColors : undefined;
     return dispatch({
       type: HYDRATE_DASHBOARD,
       data: {
@@ -404,9 +446,20 @@ export const hydrateDashboard =
         // read-only data
         dashboardInfo: {
           ...dashboard,
-          metadata,
+          dashboardLoad: {
+            liveRevision: continuingLiveLoad ? liveRevision : liveRevision + 1,
+          },
+          restorePending: false,
+          metadata: returningColors
+            ? { ...metadata, ...returningColors }
+            : metadata,
           userId: user.userId ? String(user.userId) : null, // legacy, please use state.user instead
           dash_edit_perm: canEdit,
+          refreshSettingsBaseline:
+            isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) ||
+            metadata?.auto_refresh_policy !== undefined
+              ? getRefreshSettingsBaseline(metadata)
+              : undefined,
           dash_save_perm: canUserSaveAsDashboard(dashboard, user),
           dash_share_perm: findPermission(
             'can_share_dashboard',
@@ -438,6 +491,11 @@ export const hydrateDashboard =
         nativeFilters,
         dashboardState: {
           ...AUTO_REFRESH_STATE_DEFAULTS,
+          versionPreview: preview,
+          ...(!continuingLiveLoad && {
+            labelsColorMapMustSync: false,
+            sharedLabelsColorsMustSync: false,
+          }),
           preselectNativeFilters: getUrlParam(URL_PARAMS.nativeFilters),
           sliceIds: Array.from(sliceIds),
           directPathToChild,
@@ -445,7 +503,16 @@ export const hydrateDashboard =
           focusedFilterField: null,
           expandedSlices: metadata?.expanded_slices || {},
           expandAllSlices: metadata?.expand_all_slices || false,
-          refreshFrequency: metadata?.refresh_frequency || 0,
+          refreshFrequency: getEffectiveRefreshFrequency(
+            metadata?.refresh_frequency || 0,
+            getAllowedRefreshOptions(
+              isFeatureEnabled(FeatureFlag.AutoRefreshPolicy)
+                ? metadata?.auto_refresh_policy
+                : undefined,
+              common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS,
+              common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
+            ),
+          ),
           // dashboard viewers can set refresh frequency for the current visit,
           // only persistent refreshFrequency will be saved to backend
           shouldPersistRefreshFrequency: false,

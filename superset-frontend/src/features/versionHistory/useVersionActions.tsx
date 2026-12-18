@@ -17,7 +17,7 @@
  * under the License.
  */
 import { ReactElement, useCallback, useEffect, useState } from 'react';
-import { useSelector } from 'react-redux';
+import { batch, useSelector } from 'react-redux';
 import { useAppDispatch } from 'src/views/store';
 import { t } from '@apache-superset/core/translation';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
@@ -27,7 +27,11 @@ import {
   navigateOpenedTab,
   openBlankTab,
 } from 'src/utils/navigationUtils';
-import type { VersionedEntityType } from './types';
+import RefreshAdjustModal from 'src/dashboard/components/CopyRefreshAdjustConfirm/RefreshAdjustModal';
+import getCopyRefreshAdjustment, {
+  CopyRefreshAdjustment,
+} from 'src/dashboard/util/getCopyRefreshAdjustment';
+import type { DashboardVersionSnapshot, VersionedEntityType } from './types';
 import {
   createChartFromSnapshot,
   createDashboardFromSnapshot,
@@ -79,7 +83,24 @@ export interface UseVersionActionsResult {
   isCreating: boolean;
   /** Render this alongside the calling component. */
   restoreModal: ReactElement | null;
+  /**
+   * Asks to fork a dashboard version with its refresh settings moved within
+   * the admin's limits; render this alongside the calling component.
+   */
+  refreshAdjustModal: ReactElement | null;
 }
+
+interface DashboardFork {
+  target: VersionActionTarget;
+  snapshot: DashboardVersionSnapshot;
+  name: string;
+}
+
+interface DashboardForkAdjust extends DashboardFork, CopyRefreshAdjustment {
+  changed: boolean;
+}
+
+type ForkError = Parameters<typeof getCopyRefreshAdjustment>[0];
 
 /**
  * Restore and open-as-new flows shared by the panel kebabs and the
@@ -97,6 +118,9 @@ export function useVersionActions(
     useState<VersionActionTarget | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [forkAdjust, setForkAdjust] = useState<DashboardForkAdjust | null>(
+    null,
+  );
 
   // A restore rehydrates the page from the server, which silently wipes
   // in-progress edits and their undo history — the same hazard the preview
@@ -123,6 +147,7 @@ export function useVersionActions(
   // confusing failure for an action they aimed at something else.
   useEffect(() => {
     setRestoreTarget(null);
+    setForkAdjust(null);
   }, [entityType, uuid]);
 
   const requestRestore = useCallback(
@@ -195,6 +220,12 @@ export function useVersionActions(
         uuid,
         restoreTarget.versionUuid,
       );
+      // Stop live color writes as soon as the restore succeeds. The activity
+      // read below only determines which confirmation to show.
+      batch(() => {
+        dispatch(clearVersionPreview(uuid));
+        dispatch(versionRestored(uuid));
+      });
       const afterTransactionId = await latestTransactionId();
       if (
         beforeTransactionId !== null &&
@@ -213,8 +244,6 @@ export function useVersionActions(
         addWarningToast(message);
       }
       setRestoreTarget(null);
-      dispatch(clearVersionPreview(uuid));
-      dispatch(versionRestored(uuid));
     } catch (error) {
       const { error: errMsg } = await getClientErrorObject(error);
       addDangerToast(
@@ -239,6 +268,28 @@ export function useVersionActions(
     uuid,
   ]);
 
+  // A dashboard copy refused only for breaking the admin's refresh limits
+  // offers the same adjust-and-copy choice as "Save as".
+  const reportForkFailure = useCallback(
+    async (
+      error: ForkError,
+      fork: DashboardFork | undefined,
+      changed: boolean,
+    ) => {
+      const { parsed, adjustment } = await getCopyRefreshAdjustment(error);
+      if (fork && adjustment) {
+        setForkAdjust({ ...fork, ...adjustment, changed });
+        return;
+      }
+      const failed =
+        entityType === 'chart'
+          ? t('Failed to create a new chart from this version')
+          : t('Failed to create a new dashboard from this version');
+      addDangerToast(parsed.error ? `${failed}: ${parsed.error}` : failed);
+    },
+    [addDangerToast, entityType],
+  );
+
   const openAsNew = useCallback(
     async (target: VersionActionTarget) => {
       if (!uuid) {
@@ -259,6 +310,7 @@ export function useVersionActions(
       // live; the fork below takes two round trips, by which point the
       // browser would refuse to open one.
       const tab = openBlankTab();
+      let fork: DashboardFork | undefined;
       try {
         if (entityType === 'chart') {
           const snapshot = await fetchVersionSnapshot(
@@ -281,14 +333,19 @@ export function useVersionActions(
             uuid,
             target.versionUuid,
           );
-          const id = await createDashboardFromSnapshot(
-            uuid,
+          fork = {
+            target,
             snapshot,
-            t(
+            name: t(
               '%s (copy from %s)',
               snapshot.dashboard_title ?? t('Untitled dashboard'),
               copyDate,
             ),
+          };
+          const id = await createDashboardFromSnapshot(
+            uuid,
+            snapshot,
+            fork.name,
           );
           navigateOpenedTab(tab, `/dashboard/${id}/`);
         }
@@ -296,19 +353,49 @@ export function useVersionActions(
       } catch (error) {
         // Leaving the claimed tab open would strand the user on about:blank.
         closeOpenedTab(tab);
-        const { error: errMsg } = await getClientErrorObject(error);
-        const failed =
-          entityType === 'chart'
-            ? t('Failed to create a new chart from this version')
-            : t('Failed to create a new dashboard from this version');
-        addDangerToast(errMsg ? `${failed}: ${errMsg}` : failed);
+        await reportForkFailure(error, fork, false);
       } finally {
         inFlightActions.delete(lockKey);
         setIsCreating(false);
       }
     },
-    [addDangerToast, addSuccessToast, entityType, uuid],
+    [addSuccessToast, entityType, reportForkFailure, uuid],
   );
+
+  const confirmForkAdjust = useCallback(async () => {
+    if (!forkAdjust || !uuid) {
+      return;
+    }
+    const { target, snapshot, name, settings } = forkAdjust;
+    const lockKey = forkLockKey(entityType, uuid, target.versionUuid);
+    if (inFlightActions.has(lockKey)) {
+      return;
+    }
+    setForkAdjust(null);
+    inFlightActions.add(lockKey);
+    setIsCreating(true);
+    const tab = openBlankTab();
+    try {
+      const id = await createDashboardFromSnapshot(
+        uuid,
+        snapshot,
+        name,
+        settings,
+      );
+      navigateOpenedTab(tab, `/dashboard/${id}/`);
+      addSuccessToast(t('Created from version: %s', target.headline));
+    } catch (error) {
+      closeOpenedTab(tab);
+      await reportForkFailure(error, { target, snapshot, name }, true);
+    } finally {
+      inFlightActions.delete(lockKey);
+      setIsCreating(false);
+    }
+  }, [addSuccessToast, entityType, forkAdjust, reportForkFailure, uuid]);
+
+  const cancelForkAdjust = useCallback(() => {
+    setForkAdjust(null);
+  }, []);
 
   const restoreModal = (
     <RestoreConfirmModal
@@ -322,5 +409,20 @@ export function useVersionActions(
     />
   );
 
-  return { requestRestore, openAsNew, isCreating, restoreModal };
+  const refreshAdjustModal = forkAdjust ? (
+    <RefreshAdjustModal
+      adjustments={forkAdjust.adjustments}
+      changed={forkAdjust.changed}
+      onHide={cancelForkAdjust}
+      onConfirm={confirmForkAdjust}
+    />
+  ) : null;
+
+  return {
+    requestRestore,
+    openAsNew,
+    isCreating,
+    restoreModal,
+    refreshAdjustModal,
+  };
 }

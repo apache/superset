@@ -859,6 +859,30 @@ assists people when migrating to a new version.
   `test_empty_membership` and `test_empty_membership_in_or_group`, derived from
   the existing `identity` and `or` fixtures.
 
+- `AUTO_REFRESH_POLICY` (default `False`) enables per-dashboard auto-refresh
+  policies in Dashboard properties, JSON, API writes and imports. Policy bounds
+  are positive whole seconds or null. Policy dashboards
+  use configured standard intervals only. Prohibited or malformed policies
+  require a numeric zero default on every save. Raising
+  `SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` marks low positive defaults and
+  active bounds with warnings in Refresh settings. Viewers cannot select or run
+  low intervals. Omit each low value on updates to keep it. Submitting it again
+  fails validation, including on restore. Re-enabling auto-refresh checks both
+  bounds. If the interval list changes and no
+  positive option remains, omit the refresh keys on unrelated updates. Sending
+  the empty range again fails, including on version restore. Widen it or clear
+  the bounds. Imports check submitted policies against the current configuration.
+  A copy is checked as a new dashboard.
+  When only the administrator's limits are broken and a valid standard interval
+  is available, the copy endpoint returns `adjusted_refresh_settings` to copy
+  within those limits. A PUT that
+  omits `auto_refresh_policy` keeps the stored policy; send
+  `null` (or turn the policy off in Properties) to remove it. Disabling the flag
+  restores ordinary refresh behavior and retains stored policies for re-enabling.
+  While it is off, policy validation and policy change logging are inactive.
+  A PUT can replace the policy with any JSON value, including null. Malformed policies
+  suppress auto-refresh when the flag is enabled again. No migration is required.
+
 - Dashboard and chart `viewers` can no longer be added through the API or the MCP
   `manage_dashboard_roles` tool while the `ENABLE_VIEWERS` feature flag is off; such
   requests are rejected with a 422. Enforcement of existing viewers is unchanged (a

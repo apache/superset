@@ -26,7 +26,7 @@ from marshmallow import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import flag_modified
 
-from superset import db, security_manager
+from superset import db, is_feature_enabled, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
 from superset.commands.dashboard.exceptions import (
     DashboardChartCustomizationsUpdateFailedError,
@@ -35,6 +35,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardInvalidError,
     DashboardNativeFiltersUpdateFailedError,
     DashboardNotFoundError,
+    DashboardRefreshPolicyInvalidError,
     DashboardSlugExistsValidationError,
     DashboardUpdateFailedError,
 )
@@ -49,6 +50,13 @@ from superset.commands.utils import (
 )
 from superset.daos.dashboard import DashboardDAO, reconcile_position_json
 from superset.daos.report import ReportScheduleDAO
+from superset.dashboards.refresh_policy import (
+    check_refresh_policy_on_save,
+    log_refresh_policy_change,
+    merge_stored_policy,
+    POLICY_KEY,
+    stored_metadata,
+)
 from superset.dashboards.schemas import validate_css
 from superset.exceptions import SupersetSecurityException
 from superset.models.dashboard import Dashboard
@@ -86,6 +94,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
     def run(self) -> Model:
         self.validate()
         assert self._model is not None
+        old_policy = stored_metadata(self._model.json_metadata).get(POLICY_KEY)
         # Suppress autoflush during the update body so that Continuum's
         # before_flush baseline listener does not fire mid-operation while
         # the session is only partially populated.
@@ -158,9 +167,20 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                 raise
             if metadata is not None:
                 DashboardDAO.set_dash_metadata(dashboard, data=metadata)
+        if is_feature_enabled("AUTO_REFRESH_POLICY"):
+            metadata = stored_metadata(dashboard.json_metadata)
+            if POLICY_KEY in metadata and metadata[POLICY_KEY] is None:
+                metadata.pop(POLICY_KEY)
+                dashboard.json_metadata = json.dumps(metadata)
+        log_refresh_policy_change(
+            dashboard.id,
+            old_policy,
+            stored_metadata(dashboard.json_metadata).get(POLICY_KEY),
+            "put",
+        )
         return dashboard
 
-    def validate(self) -> None:
+    def validate(self) -> None:  # noqa: C901
         exceptions: list[ValidationError] = []
         slug: Optional[str] = self._properties.get("slug")
         tag_ids: Optional[list[int]] = self._properties.get("tags")
@@ -210,6 +230,25 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                     # marshmallow assigns the field name itself regardless
                     # of what's set here.
                     exceptions.append(ValidationError(ex.messages, field_name="css"))
+
+        incoming = self._properties.get("json_metadata")
+        if incoming and is_feature_enabled("AUTO_REFRESH_POLICY"):
+            DashboardDAO.refresh_metadata_for_validation(self._model)
+        stored = stored_metadata(self._model.json_metadata)
+        submitted: dict[str, Any] = {}
+        metadata = stored.copy()
+        if incoming:
+            submitted = json.loads(incoming)
+            # Keep the original keys for validation, including explicit echoes.
+            metadata.update(submitted)
+            if POLICY_KEY in submitted and merge_stored_policy(
+                metadata, stored.get(POLICY_KEY)
+            ):
+                self._properties["json_metadata"] = json.dumps(
+                    {**submitted, POLICY_KEY: metadata[POLICY_KEY]}
+                )
+        if errors := check_refresh_policy_on_save(metadata, stored, submitted):
+            raise DashboardRefreshPolicyInvalidError(exceptions, errors)
 
         if exceptions:
             raise DashboardInvalidError(exceptions=exceptions)
@@ -559,13 +598,10 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
 
         Compared by effective state, not raw metadata bytes: an absent
         key, an explicit null, and an empty value ("" / {}) all encode
-        the same authoritative color state — none. The background colors
-        sync always sends ``label_colors`` (as ``{}`` when nothing is
-        set) while a dashboard is merely VIEWED, so refusing
-        empty-vs-absent would 403 every view of a managed dashboard
-        whose metadata lacks the key. The DAO may still write the empty
-        key into stored metadata — that changes export bytes, not color
-        state, and the next external sync owns the bytes anyway.
+        the same authoritative color state — none. Background sync sends only derived
+        colors. Older clients may include an empty ``label_colors`` map
+        when viewing a dashboard without custom colors. Treating that as
+        a change would reject their sync on managed dashboards.
         """
         assert self._model
         metadata = json.loads(self._model.json_metadata or "{}")

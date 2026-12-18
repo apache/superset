@@ -33,6 +33,7 @@ from fastmcp import Context
 from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.dashboard.exceptions import DashboardRefreshPolicyInvalidError
 from superset.commands.exceptions import CommandException, ForbiddenError
 from superset.extensions import event_logger
 from superset.mcp_service.dashboard.layout_placement import (
@@ -50,6 +51,7 @@ from superset.mcp_service.dashboard.schemas import (
 )
 from superset.mcp_service.dashboard.tool.governance_utils import (
     managed_dashboard_refusal,
+    save_error_reason,
 )
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
 from superset.mcp_service.utils.tool_errors import (
@@ -494,6 +496,22 @@ def remove_chart_from_dashboard(  # noqa: C901 — complexity is structural (lay
             error=tool_error_message("Permission denied", e),
         )
 
+    except DashboardRefreshPolicyInvalidError as e:
+        from superset import db
+
+        try:
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+        except SQLAlchemyError:
+            logger.warning(
+                "Database rollback failed during error handling", exc_info=True
+            )
+        return RemoveChartFromDashboardResponse(
+            dashboard=None,
+            dashboard_url=None,
+            removed_layout_keys=[],
+            permission_denied=False,
+            error=f"Failed to remove chart from dashboard: {save_error_reason(e)}",
+        )
     except (CommandException, SQLAlchemyError, KeyError, ValueError) as e:
         from superset import db
 

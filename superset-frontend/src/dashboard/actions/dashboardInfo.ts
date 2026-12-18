@@ -24,6 +24,7 @@ import {
   getClientErrorObject,
 } from '@superset-ui/core';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
+import getSaveRefusalReason from 'src/dashboard/util/getSaveRefusalReason';
 import {
   ChartConfiguration,
   DashboardInfo,
@@ -177,16 +178,19 @@ export const saveChartConfiguration =
     try {
       const response = await updateDashboard({
         json_metadata: JSON.stringify({
-          ...metadata,
           chart_configuration:
             chartConfiguration ?? metadata.chart_configuration,
           global_chart_configuration:
             globalChartConfiguration ?? metadata.global_chart_configuration,
         }),
       });
+      if (getState().dashboardInfo.id !== id) return;
       dispatch(
         dashboardInfoChanged({
-          metadata: JSON.parse(response.result.json_metadata || '{}'),
+          metadata: {
+            ...getState().dashboardInfo.metadata,
+            ...JSON.parse(response.result.json_metadata || '{}'),
+          },
         }),
       );
       dispatch({
@@ -201,7 +205,14 @@ export const saveChartConfiguration =
         chartConfiguration,
         globalChartConfiguration,
       });
-      dispatch(addDangerToast(t('Failed to save cross-filter scoping')));
+      const reason = await getSaveRefusalReason(err);
+      dispatch(
+        addDangerToast(
+          reason
+            ? t('Sorry, there was an error saving this dashboard: %s', reason)
+            : t('Failed to save cross-filter scoping'),
+        ),
+      );
     }
   };
 
@@ -219,30 +230,50 @@ export function setCrossFiltersEnabled(crossFiltersEnabled: boolean) {
   return { type: SET_CROSS_FILTERS_ENABLED, crossFiltersEnabled };
 }
 
+/** A settings PUT cannot acknowledge a pending dashboard draft. */
+function settingsSaved(
+  { dashboardInfo, dashboardState }: RootState,
+  lastModifiedTime: number,
+) {
+  return dashboardState.editMode || dashboardState.hasUnsavedChanges
+    ? dashboardSaveSucceeded(dashboardInfo.id)
+    : onSave(lastModifiedTime);
+}
+
 export function saveFilterBarOrientation(orientation: FilterBarOrientation) {
   return async (dispatch: Dispatch, getState: () => RootState) => {
-    const { id, metadata } = getState().dashboardInfo;
+    const { id } = getState().dashboardInfo;
     const updateDashboard = createUpdateDashboardApi(id);
     try {
       const response = await updateDashboard({
         json_metadata: JSON.stringify({
-          ...metadata,
           filter_bar_orientation: orientation,
         }),
       });
+      if (getState().dashboardInfo.id !== id) return;
       const updatedDashboard = response.result;
       const lastModifiedTime = response.last_modified_time;
       if (updatedDashboard.json_metadata) {
         const metadata = JSON.parse(updatedDashboard.json_metadata);
         if (metadata.filter_bar_orientation) {
           dispatch(setFilterBarOrientation(metadata.filter_bar_orientation));
+          dispatch(
+            dashboardInfoChanged({
+              metadata: {
+                ...getState().dashboardInfo.metadata,
+                filter_bar_orientation: metadata.filter_bar_orientation,
+              },
+            }),
+          );
         }
       }
       if (lastModifiedTime) {
-        dispatch(onSave(lastModifiedTime));
+        dispatch(settingsSaved(getState(), lastModifiedTime));
       }
     } catch (errorObject) {
-      const { error } = await getClientErrorObject(errorObject);
+      const error =
+        (await getSaveRefusalReason(errorObject)) ??
+        (await getClientErrorObject(errorObject)).error;
       dispatch(
         addDangerToast(
           t(
@@ -261,7 +292,7 @@ export function saveCrossFiltersSetting(crossFiltersEnabled: boolean) {
     dispatch: Dispatch,
     getState: () => RootState,
   ) {
-    const { id, metadata } = getState().dashboardInfo;
+    const { id } = getState().dashboardInfo;
 
     const previousCrossFiltersEnabled =
       getState().dashboardInfo.crossFiltersEnabled;
@@ -272,32 +303,39 @@ export function saveCrossFiltersSetting(crossFiltersEnabled: boolean) {
     try {
       const response = await updateDashboard({
         json_metadata: JSON.stringify({
-          ...metadata,
           cross_filters_enabled: crossFiltersEnabled,
         }),
       });
 
+      if (getState().dashboardInfo.id !== id) return response;
       const updatedDashboard = response.result;
       const lastModifiedTime = response.last_modified_time;
 
       if (updatedDashboard.json_metadata) {
         const metadata = JSON.parse(updatedDashboard.json_metadata);
         dispatch(setCrossFiltersEnabled(metadata.cross_filters_enabled));
+        dispatch(
+          dashboardInfoChanged({
+            metadata: { ...getState().dashboardInfo.metadata, ...metadata },
+          }),
+        );
       }
 
       if (lastModifiedTime) {
-        dispatch(onSave(lastModifiedTime));
+        dispatch(settingsSaved(getState(), lastModifiedTime));
       }
 
-      dispatch(
-        dashboardInfoChanged({
-          metadata: JSON.parse(response.result.json_metadata || '{}'),
-        }),
-      );
       return response;
     } catch (err) {
       dispatch(setCrossFiltersEnabled(previousCrossFiltersEnabled));
-      dispatch(addDangerToast(t('Failed to save cross-filters setting')));
+      const reason = await getSaveRefusalReason(err);
+      dispatch(
+        addDangerToast(
+          reason
+            ? t('Sorry, there was an error saving this dashboard: %s', reason)
+            : t('Failed to save cross-filters setting'),
+        ),
+      );
       throw err;
     }
   };

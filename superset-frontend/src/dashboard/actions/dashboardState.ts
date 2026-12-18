@@ -28,7 +28,6 @@ import {
   getErrorText,
   getClientErrorObject,
   getCategoricalSchemeRegistry,
-  promiseTimeout,
   JsonObject,
   DatasourceType,
 } from '@superset-ui/core';
@@ -42,6 +41,7 @@ import { t } from '@apache-superset/core/translation';
 import { chart as initChart } from 'src/components/Chart/chartReducer';
 import { applyDefaultFormData } from 'src/explore/store';
 import {
+  SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_OVERWRITE_CONFIRMED,
 } from 'src/dashboard/util/constants';
@@ -58,6 +58,10 @@ import serializeActiveFilterValues from 'src/dashboard/util/serializeActiveFilte
 import serializeFilterScopes from 'src/dashboard/util/serializeFilterScopes';
 import { shouldAutoRefreshSkipChart } from 'src/dashboard/util/charts/isChartLoading';
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
+import getSaveRefusalReason from 'src/dashboard/util/getSaveRefusalReason';
+import getCopyRefreshAdjustment from 'src/dashboard/util/getCopyRefreshAdjustment';
+import { parseDashboardMetadata } from 'src/dashboard/util/dashboardMetadata';
+import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CONFIRM_OVERWRITE_DASHBOARD_METADATA } from 'src/logger/LogUtils';
@@ -87,6 +91,19 @@ import { fetchDatasourceMetadata, setDatasources } from './datasources';
 import { updateDirectPathToFilter } from './dashboardFilters';
 import { SET_IN_SCOPE_STATUS_OF_FILTERS } from './nativeFilters';
 import getOverwriteItems from '../util/getOverwriteItems';
+import {
+  getRefreshSettingsBaseline,
+  getStaleRefreshPolicyMessage,
+  mergeStoredPolicy,
+  omitUnchangedRefreshSettings,
+  isStaleLooserRefreshPolicy,
+  POLICY_KEY,
+} from '../components/RefreshFrequency/refreshPolicy';
+import {
+  parseJsonObject,
+  selectAdminRefreshIntervals,
+  selectAdminRefreshLimit,
+} from '../components/PropertiesModal/hooks/useRefreshPolicy';
 import {
   applyColors,
   enforceSharedLabelsColorsArray,
@@ -392,6 +409,22 @@ export function setOverrideConfirm(
   };
 }
 
+export const SET_COPY_REFRESH_ADJUST = 'SET_COPY_REFRESH_ADJUST';
+
+interface SetCopyRefreshAdjustAction {
+  type: typeof SET_COPY_REFRESH_ADJUST;
+  copyRefreshAdjustMetadata: DashboardState['copyRefreshAdjustMetadata'];
+}
+
+export function setCopyRefreshAdjust(
+  copyRefreshAdjustMetadata: DashboardState['copyRefreshAdjustMetadata'],
+): SetCopyRefreshAdjustAction {
+  return {
+    type: SET_COPY_REFRESH_ADJUST,
+    copyRefreshAdjustMetadata,
+  };
+}
+
 export const SAVE_DASHBOARD_STARTED = 'SAVE_DASHBOARD_STARTED';
 
 interface SaveDashboardStartedAction {
@@ -532,6 +565,10 @@ export function saveDashboardRequest(
     const sharedLabelsColor = enforceSharedLabelsColorsArray(
       data.metadata?.shared_label_colors,
     );
+    const overwrite = [
+      SAVE_TYPE_OVERWRITE,
+      SAVE_TYPE_OVERWRITE_CONFIRMED,
+    ].includes(saveType);
     const cleanedData: JsonObject = {
       ...data,
       ...('positions' in data && { positions: layout }),
@@ -561,6 +598,12 @@ export function saveDashboardRequest(
           ),
       metadata: {
         ...data.metadata,
+        // A legacy null is not a valid REST integer. Leave it stored on
+        // overwrite and start a policy-free copy with refresh disabled.
+        ...(data.metadata?.refresh_frequency === null &&
+          data.metadata[POLICY_KEY] == null && {
+            refresh_frequency: overwrite ? undefined : 0,
+          }),
         ...(data.metadata?.positions && { positions: layout }),
         color_namespace: getColorNamespace(
           data.metadata?.color_namespace as string | undefined,
@@ -574,7 +617,6 @@ export function saveDashboardRequest(
         label_colors: customLabelsColor,
         shared_label_colors: getFreshSharedLabels(sharedLabelsColor),
         map_label_colors: getFreshLabelsColorMapEntries(customLabelsColor),
-        refresh_frequency: data.metadata?.refresh_frequency || 0,
         timed_refresh_immune_slices:
           data.metadata?.timed_refresh_immune_slices || [],
         // cross-filters should be enabled by default
@@ -619,7 +661,10 @@ export function saveDashboardRequest(
       return response;
     };
 
-    const onUpdateSuccess = (response: JsonObject): JsonObject => {
+    const onUpdateSuccess = async (
+      response: JsonObject,
+      prechecked?: Record<string, unknown>,
+    ): Promise<JsonObject> => {
       // A write the server accepted without applying. The body carries no
       // updated dashboard to sync local state from, and what viewers see is
       // unchanged. `Response.ok` is true for a 202, so without this the
@@ -674,12 +719,51 @@ export function saveDashboardRequest(
           dispatch(replaceDashboardSemanticDatasets(id, [], requestId));
           logging.error('Error fetching dashboard datasets:', error);
         });
-      // syncing with the backend transformations of the metadata
       if (updatedDashboard.json_metadata) {
-        const parsedMetadata: JsonObject = JSON.parse(
+        const parsedMetadata: JsonObject = parseDashboardMetadata(
           updatedDashboard.json_metadata as string,
         );
-        dispatch(setDashboardMetadata(parsedMetadata));
+        const { refreshSettingsBaseline } = getState().dashboardInfo;
+        if (
+          refreshSettingsBaseline ||
+          Object.hasOwn(parsedMetadata, POLICY_KEY)
+        ) {
+          // PUT echoes the request. Only a read-back includes omitted values
+          // merged under the lock, including changes by another owner.
+          const known = prechecked
+            ? getRefreshSettingsBaseline(prechecked)
+            : refreshSettingsBaseline;
+          let saved = getRefreshSettingsBaseline({
+            ...known,
+            ...parsedMetadata,
+          });
+          if (
+            isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) &&
+            Object.hasOwn(parsedMetadata, POLICY_KEY)
+          ) {
+            saved.auto_refresh_policy = mergeStoredPolicy(
+              parsedMetadata[POLICY_KEY] ?? undefined,
+              known?.auto_refresh_policy,
+            );
+          }
+          try {
+            const { json } = await SupersetClient.get({
+              endpoint: `/api/v1/dashboard/${id}?q=${rison.encode({ columns: ['json_metadata'] })}`,
+            });
+            const metadata =
+              json.result?.json_metadata &&
+              parseJsonObject(json.result.json_metadata);
+            if (metadata) saved = getRefreshSettingsBaseline(metadata);
+          } catch (error) {
+            // The write succeeded. Retain the last known values for omissions.
+            logging.error('Error fetching saved dashboard settings:', error);
+          }
+          if (getState().dashboardInfo.id !== id) return response;
+          dispatch(setDashboardMetadata({ ...parsedMetadata, ...saved }));
+          dispatch(dashboardInfoChanged({ refreshSettingsBaseline: saved }));
+        } else {
+          dispatch(setDashboardMetadata(parsedMetadata));
+        }
         if (parsedMetadata.chart_configuration) {
           dispatch({
             type: SAVE_CHART_CONFIG_COMPLETE,
@@ -719,11 +803,22 @@ export function saveDashboardRequest(
       dispatch(addDangerToast(errorText));
     };
 
-    if (
-      [SAVE_TYPE_OVERWRITE, SAVE_TYPE_OVERWRITE_CONFIRMED].includes(saveType)
-    ) {
+    if (overwrite) {
       const { chartConfiguration, globalChartConfiguration } =
         handleChartConfiguration();
+      const policyGuard = isFeatureEnabled(FeatureFlag.AutoRefreshPolicy);
+      const {
+        dashboardInfo: { refreshSettingsBaseline: baseline },
+        dashboardState: { shouldPersistRefreshFrequency },
+      } = getState();
+      const overwriteMetadata = baseline
+        ? omitUnchangedRefreshSettings(
+            cleanedData.metadata as JsonObject,
+            baseline,
+            shouldPersistRefreshFrequency,
+            policyGuard ? selectAdminRefreshLimit(getState()) : undefined,
+          )
+        : (cleanedData.metadata as JsonObject);
       const updatedDashboard: JsonObject =
         saveType === SAVE_TYPE_OVERWRITE_CONFIRMED
           ? data
@@ -741,7 +836,7 @@ export function saveDashboardRequest(
               tags: cleanedData.tags || [],
               theme_id: cleanedData.theme_id,
               json_metadata: safeStringify({
-                ...(cleanedData?.metadata as JsonObject),
+                ...overwriteMetadata,
                 default_filters: safeStringify(serializedFilters),
                 filter_scopes: serializedFilterScopes,
                 chart_configuration: chartConfiguration,
@@ -749,39 +844,72 @@ export function saveDashboardRequest(
               }),
             };
 
-      const updateDashboard = async (): Promise<JsonObject | void> => {
+      const updateDashboard = async (
+        stored?: Record<string, unknown>,
+      ): Promise<JsonObject | void> => {
         try {
           const response = await SupersetClient.put({
             endpoint: `/api/v1/dashboard/${id}`,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(updatedDashboard),
           });
-          return await onUpdateSuccess(response);
+          return await onUpdateSuccess(response, stored);
         } catch (error) {
           return onError(error as Response);
         }
       };
 
-      if (
-        !isFeatureEnabled(FeatureFlag.ConfirmDashboardDiff) ||
-        saveType === SAVE_TYPE_OVERWRITE_CONFIRMED
-      ) {
-        // skip overwrite precheck
-        return updateDashboard();
-      }
+      const sentMetadata =
+        parseJsonObject(updatedDashboard.json_metadata as string) ?? {};
+      const checksPolicy =
+        policyGuard && !!baseline && Object.hasOwn(sentMetadata, POLICY_KEY);
+      const refusesStalePolicy = (
+        stored?: Record<string, unknown>,
+      ): boolean => {
+        if (!checksPolicy) {
+          return false;
+        }
+        const state = getState();
+        if (
+          !isStaleLooserRefreshPolicy(
+            sentMetadata[POLICY_KEY],
+            stored?.[POLICY_KEY],
+            baseline?.auto_refresh_policy,
+            selectAdminRefreshIntervals(state),
+            selectAdminRefreshLimit(state),
+          )
+        ) {
+          return false;
+        }
+        dispatch(saveDashboardFinished());
+        dispatch(addDangerToast(getStaleRefreshPolicyMessage()));
+        return true;
+      };
 
-      // precheck for overwrite items
+      const confirmDiff =
+        isFeatureEnabled(FeatureFlag.ConfirmDashboardDiff) &&
+        saveType !== SAVE_TYPE_OVERWRITE_CONFIRMED;
+      if (!confirmDiff && !checksPolicy) return updateDashboard();
+
       return SupersetClient.get({
         endpoint: `/api/v1/dashboard/${id}`,
       })
         .then((response: JsonObject) => {
           const dashboard = (response.json as JsonObject).result as JsonObject;
+          const stored =
+            dashboard.json_metadata != null
+              ? parseJsonObject(dashboard.json_metadata as string)
+              : undefined;
+          if (refusesStalePolicy(stored)) {
+            return undefined;
+          }
+          if (!confirmDiff) return updateDashboard(stored);
           const overwriteConfirmItems = getOverwriteItems(
             dashboard,
             updatedDashboard,
           );
           if (overwriteConfirmItems.length === 0) {
-            return updateDashboard();
+            return updateDashboard(stored);
           }
           dispatch(
             setOverrideConfirm({
@@ -827,11 +955,22 @@ export function saveDashboardRequest(
       chartConfiguration;
     (cleanedData.metadata as JsonObject).global_chart_configuration =
       globalChartConfiguration;
+    const { refreshSettingsBaseline: baseline } = getState().dashboardInfo;
+    // With enforcement disabled, let merging copies inherit untouched raw
+    // values. A browser may have rounded numbers in a legacy policy.
+    const copyMetadata =
+      !isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) && baseline
+        ? omitUnchangedRefreshSettings(
+            cleanedData.metadata as JsonObject,
+            baseline,
+            getState().dashboardState.shouldPersistRefreshFrequency,
+          )
+        : cleanedData.metadata;
     const copyPayload = {
       dashboard_title: cleanedData.dashboard_title,
       css: cleanedData.css,
       duplicate_slices: cleanedData.duplicate_slices,
-      json_metadata: JSON.stringify(cleanedData.metadata),
+      json_metadata: JSON.stringify(copyMetadata),
     };
 
     return SupersetClient.post({
@@ -839,7 +978,22 @@ export function saveDashboardRequest(
       jsonPayload: copyPayload,
     })
       .then(response => onCopySuccess(response))
-      .catch(response => onError(response));
+      .catch(async response => {
+        const { adjustment } = await getCopyRefreshAdjustment(response);
+        if (!adjustment) {
+          return onError(response);
+        }
+        dispatch(saveDashboardFinished());
+        dispatch(
+          setCopyRefreshAdjust({
+            dashboardId: id,
+            data,
+            ...adjustment,
+            changed: saveType === SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+          }),
+        );
+        return undefined;
+      });
   };
 }
 
@@ -1346,45 +1500,157 @@ export function setDatasetsStatus(
 // Color persistence
 // ---------------------------------------------------------------------------
 
-const storeDashboardColorConfig = async (
-  id: number,
-  metadata: JsonObject,
-): Promise<JsonObject> =>
-  SupersetClient.put({
-    endpoint: `/api/v1/dashboard/${id}/colors?mark_updated=false`,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      color_namespace: metadata.color_namespace,
-      color_scheme: metadata.color_scheme,
-      color_scheme_domain: metadata.color_scheme_domain || [],
-      shared_label_colors: metadata.shared_label_colors || [],
-      map_label_colors: metadata.map_label_colors || {},
-      label_colors: metadata.label_colors || {},
-    }),
-  });
+// A page can unload while a color write is pending. Scope requests and
+// refusal notifications to the store that owns the dashboard.
+const colorWrites = new WeakMap<
+  AppDispatch,
+  {
+    id: number;
+    liveRevision: number;
+    pending: boolean;
+    warned: boolean;
+    retryOnExit?: boolean;
+  }
+>();
 
-/**
- *
- * Persists the label colors maps in the dashboard metadata.
- * It runs when outdated color info are detected in stored metadata.
- *
- * @returns void
- */
+// The colors endpoint merges only submitted keys. Scheme and custom labels
+// belong to an explicit dashboard save and may have changed in another tab.
+const derivedColors = (metadata: JsonObject) => ({
+  color_scheme_domain: metadata.color_scheme_domain || [],
+  shared_label_colors: metadata.shared_label_colors || [],
+  map_label_colors: metadata.map_label_colors || {},
+});
+
+/** Selection blocks writes during loading. Hydration keeps them blocked through exit. */
+export const isDashboardColorSyncPaused = ({
+  dashboardInfo,
+  dashboardState,
+  versionHistory,
+}: RootState) =>
+  Boolean(
+    dashboardInfo?.restorePending ||
+    dashboardState.versionPreview ||
+    (versionHistory &&
+      selectIsDashboardVersionPreviewActive({ versionHistory }) &&
+      (!dashboardInfo?.uuid ||
+        !versionHistory.preview?.entityUuid ||
+        versionHistory.preview.entityUuid === dashboardInfo.uuid)),
+  );
+
+/** A timer, Retry or unload can run after a draft or preview has started. */
+export const canSyncDashboardColors = (state: RootState) =>
+  !isDashboardColorSyncPaused(state) &&
+  !state.dashboardState.editMode &&
+  !state.dashboardState.hasUnsavedChanges &&
+  !state.dashboardState.dashboardIsSaving;
+
+/** Sync the latest derived maps, with one request per dashboard in flight. */
 export const persistDashboardLabelsColor =
-  () =>
+  (retry = false) =>
   async (dispatch: AppDispatch, getState: GetState): Promise<void> => {
     const {
-      dashboardInfo: { id, metadata, dash_edit_perm: canEdit },
-      dashboardState: { labelsColorMapMustSync, sharedLabelsColorsMustSync },
+      dashboardInfo: { id, dash_edit_perm: canEdit, dashboardLoad },
+      dashboardState,
     } = getState();
-
-    if (labelsColorMapMustSync || sharedLabelsColorsMustSync) {
-      dispatch(setDashboardLabelsColorMapSynced());
-      dispatch(setDashboardSharedLabelsColorsSynced());
-      // the backend refuses color updates from users who cannot edit
-      if (canEdit) {
-        storeDashboardColorConfig(id, metadata);
+    if (
+      !dashboardState.labelsColorMapMustSync &&
+      !dashboardState.sharedLabelsColorsMustSync
+    )
+      return;
+    const liveRevision = dashboardLoad?.liveRevision ?? 0;
+    let write = colorWrites.get(dispatch);
+    if (write?.id !== id || write.liveRevision !== liveRevision)
+      write = undefined;
+    if (isDashboardColorSyncPaused(getState())) {
+      if (retry && write) write.retryOnExit = true;
+      return;
+    }
+    if (canEdit) {
+      if (!write) {
+        write = { id, liveRevision, pending: false, warned: false };
+        colorWrites.set(dispatch, write);
       }
+      if (write.pending || (write.warned && !retry)) return;
+      write.retryOnExit = false;
+      const isCurrent = () => {
+        const { dashboardInfo } = getState();
+        return (
+          dashboardInfo.id === id &&
+          !dashboardInfo.restorePending &&
+          (dashboardInfo.dashboardLoad?.liveRevision ?? 0) === liveRevision &&
+          colorWrites.get(dispatch) === write
+        );
+      };
+      write.pending = true;
+      write.warned = false;
+      try {
+        // A map can change while its dirty flag stays true. Coalesce changes
+        // during each successful PUT into a single follow-up.
+        while (isCurrent()) {
+          const state = getState();
+          if (
+            !canSyncDashboardColors(state) ||
+            !state.dashboardInfo.dash_edit_perm
+          )
+            return;
+          const colors = derivedColors(state.dashboardInfo.metadata);
+          await SupersetClient.put({
+            endpoint: `/api/v1/dashboard/${id}/colors?mark_updated=false`,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(colors),
+          });
+          const current = getState();
+          if (
+            !isCurrent() ||
+            !canSyncDashboardColors(current) ||
+            (!current.dashboardState.labelsColorMapMustSync &&
+              !current.dashboardState.sharedLabelsColorsMustSync)
+          )
+            return;
+          if (isEqual(colors, derivedColors(current.dashboardInfo.metadata)))
+            break;
+        }
+        if (!isCurrent()) return;
+      } catch (error) {
+        const reason = await getSaveRefusalReason(error).catch(() => undefined);
+        if (!isCurrent()) return;
+        write.warned = true;
+        dispatch(
+          addWarningToast(
+            t(
+              'Dashboard label colors could not be saved. %s',
+              reason || t('Unexpected error'),
+            ),
+            {
+              action: {
+                label: t('Retry'),
+                onClick: () => {
+                  if (isCurrent()) dispatch(persistDashboardLabelsColor(true));
+                },
+              },
+            },
+          ),
+        );
+        return;
+      } finally {
+        write.pending = false;
+      }
+    }
+    dispatch(setDashboardLabelsColorMapSynced());
+    dispatch(setDashboardSharedLabelsColorsSynced());
+  };
+
+/** Retry clicks dismiss their toast, even when a preview delays the write. */
+export const resumeDeferredColorRetry =
+  () => (dispatch: AppDispatch, getState: GetState) => {
+    const write = colorWrites.get(dispatch);
+    const { dashboardInfo } = getState();
+    if (
+      write?.retryOnExit &&
+      write.id === dashboardInfo.id &&
+      write.liveRevision === (dashboardInfo.dashboardLoad?.liveRevision ?? 0)
+    ) {
+      dispatch(persistDashboardLabelsColor(true));
     }
   };
 
@@ -1483,6 +1749,23 @@ export const applyDashboardLabelsColorOnLoad =
     }
   };
 
+/** A full-render decision belongs to one chart registry, even on a same-ID reload. */
+function scheduleColorSync(getState: GetState, sync: () => void) {
+  const state = getState();
+  if (isDashboardColorSyncPaused(state)) return undefined;
+  const { id, dashboardLoad } = state.dashboardInfo;
+  const timer = setTimeout(() => {
+    const current = getState();
+    if (
+      current.dashboardInfo.id === id &&
+      current.dashboardInfo.dashboardLoad === dashboardLoad &&
+      !isDashboardColorSyncPaused(current)
+    )
+      sync();
+  }, 500);
+  return () => clearTimeout(timer);
+}
+
 /**
  *
  * Ensure that the stored color map matches fresh map.
@@ -1491,12 +1774,12 @@ export const applyDashboardLabelsColorOnLoad =
  * @param forceFresh - when true (all charts have rendered and no filter is
  * applied) the stored map is replaced by the fresh one, dropping labels no
  * chart renders anymore
- * @returns void
+ * @returns A cleanup function when a calculation was scheduled.
  */
 export const ensureSyncedLabelsColorMap =
   (metadata: JsonObject, forceFresh = false) =>
-  (dispatch: AppDispatch, getState: GetState): void => {
-    const syncLabelsColorMap = (): void => {
+  (dispatch: AppDispatch, getState: GetState) =>
+    scheduleColorSync(getState, () => {
       const {
         dashboardInfo,
         dashboardState: { labelsColorMapMustSync },
@@ -1541,9 +1824,7 @@ export const ensureSyncedLabelsColorMap =
         // prepare to persist the just applied labels color map
         dispatch(setDashboardLabelsColorMapSync());
       }
-    };
-    promiseTimeout(syncLabelsColorMap, 500);
-  };
+    });
 
 /**
  *
@@ -1551,23 +1832,24 @@ export const ensureSyncedLabelsColorMap =
  *
  * @param metadata - the dashboard metadata
  * @param forceFresh - when true it will use the fresh shared labels ignoring stored ones
- * @returns void
+ * @returns A cleanup function when a calculation was scheduled.
  */
 export const ensureSyncedSharedLabelsColors =
   (metadata: JsonObject, forceFresh = false) =>
-  (dispatch: AppDispatch, getState: GetState): void => {
-    const syncSharedLabelsColors = (): void => {
+  (dispatch: AppDispatch, getState: GetState) =>
+    scheduleColorSync(getState, () => {
       const {
+        dashboardInfo,
         dashboardState: { sharedLabelsColorsMustSync },
       } = getState();
       const sharedLabelsColors = enforceSharedLabelsColorsArray(
-        metadata.shared_label_colors,
+        (dashboardInfo.metadata ?? metadata).shared_label_colors,
       );
       const freshLabelsColors = getFreshSharedLabels(
         forceFresh ? [] : sharedLabelsColors,
       );
       const isSharedLabelsColorsSynced = isEqual(
-        sharedLabelsColors.sort(),
+        [...sharedLabelsColors].sort(),
         freshLabelsColors.sort(),
       );
       const mustSync = !isSharedLabelsColorsSynced;
@@ -1584,9 +1866,7 @@ export const ensureSyncedSharedLabelsColors =
         // prepare to persist the shared labels colors
         dispatch(setDashboardSharedLabelsColorsSync());
       }
-    };
-    promiseTimeout(syncSharedLabelsColors, 500);
-  };
+    });
 
 /**
  *

@@ -47,6 +47,7 @@ from superset.mcp_service.dashboard.tool.governance_utils import (
     dashboard_url,
     find_and_authorize_dashboard,
     managed_dashboard_refusal,
+    refresh_policy_refusal,
 )
 from superset.mcp_service.system.schemas import serialize_subject_object
 from superset.subjects.types import SubjectType
@@ -191,7 +192,7 @@ def _resolve_role_subjects(
         openWorldHint=False,
     ),
 )
-def manage_dashboard_roles(
+def manage_dashboard_roles(  # noqa: C901
     request: ManageDashboardRolesRequest, ctx: Context
 ) -> ManageDashboardRolesResponse:
     """
@@ -254,6 +255,8 @@ def manage_dashboard_roles(
     refusal: str | None = managed_dashboard_refusal(dashboard)
     if refusal is not None:
         return ManageDashboardRolesResponse(managed_externally=True, error=refusal)
+    if policy_refusal := refresh_policy_refusal(dashboard):
+        return ManageDashboardRolesResponse(error=policy_refusal)
 
     viewers_enabled = is_feature_enabled("ENABLE_VIEWERS")
     current_role_ids, new_role_ids, compute_error = _compute_new_role_ids(

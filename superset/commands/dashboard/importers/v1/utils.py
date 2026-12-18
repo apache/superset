@@ -18,13 +18,22 @@
 import logging
 from typing import Any
 
-from superset import db, security_manager
+from marshmallow import ValidationError
+
+from superset import db, is_feature_enabled, security_manager
 from superset.commands.exceptions import ForbiddenError, ImportFailedError
 from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
 )
 from superset.daos.dashboard import DashboardDAO
+from superset.dashboards.refresh_policy import (
+    check_refresh_policy,
+    log_refresh_policy_change,
+    merge_stored_policy,
+    POLICY_KEY,
+    stored_metadata,
+)
 from superset.models.dashboard import Dashboard
 from superset.subjects.models import Subject
 from superset.utils import json
@@ -34,6 +43,67 @@ logger = logging.getLogger(__name__)
 
 
 JSON_KEYS = {"position": "position_json", "metadata": "json_metadata"}
+
+
+def find_existing_dashboard_for_import(config: dict[str, Any]) -> Dashboard | None:
+    """
+    Find the dashboard an import of ``config`` updates: the row with its UUID
+    (soft-deleted included), else the active dashboard with its slug.
+    """
+    if existing := find_existing_for_import(Dashboard, config["uuid"]):
+        return existing
+    if (incoming_slug := config.get("slug")) is None:
+        return None
+    # ``Dashboard.import_from_dict`` matches an existing row on any of the
+    # model's unique constraints, which include ``slug`` as well as
+    # ``uuid``. A config carrying a fresh UUID but a slug that already
+    # belongs to an active dashboard would therefore be matched-and-updated
+    # by slug, without passing through the permission gate (which only
+    # ran on a UUID match). Resolve that slug collision to the existing
+    # dashboard so the same overwrite gate applies.
+    return (
+        db.session.query(Dashboard)
+        .filter(
+            Dashboard.slug == incoming_slug,
+            Dashboard.deleted_at.is_(None),
+        )
+        .one_or_none()
+    )
+
+
+def merge_imported_refresh_policies(
+    configs: dict[str, Any], overwrite: bool, exceptions: list[ValidationError]
+) -> None:
+    """
+    Fill the policy fields an imported dashboard leaves out from the dashboard
+    it overwrites or restores, and check the merged policy again.
+    """
+    if not is_feature_enabled("AUTO_REFRESH_POLICY"):
+        return
+    for file_name, config in configs.items():
+        if not file_name.startswith("dashboards/"):
+            continue
+        metadata = config.get("metadata")
+        if not isinstance(metadata, dict) or not config.get("uuid"):
+            continue
+        existing = find_existing_dashboard_for_import(config)
+        if existing is None or (existing.deleted_at is None and not overwrite):
+            continue
+        stored_policy = stored_metadata(existing.json_metadata).get(POLICY_KEY)
+        if not merge_stored_policy(metadata, stored_policy):
+            continue
+        if errors := check_refresh_policy(metadata):
+            exceptions.append(
+                ValidationError(
+                    {
+                        file_name: {
+                            "metadata": {
+                                error.field: [error.message] for error in errors
+                            }
+                        }
+                    }
+                )
+            )
 
 
 def find_chart_uuids(position: dict[str, Any]) -> set[str]:
@@ -359,26 +429,14 @@ def import_dashboard(  # noqa: C901
     # overwrite branches below are intentionally skipped because the caller has
     # already established trust at the command level.
     user = get_user()
-    existing = find_existing_for_import(Dashboard, config["uuid"])
-    if not existing and (incoming_slug := config.get("slug")) is not None:
-        # ``Dashboard.import_from_dict`` matches an existing row on any of the
-        # model's unique constraints, which include ``slug`` as well as
-        # ``uuid``. A config carrying a fresh UUID but a slug that already
-        # belongs to an active dashboard would therefore be matched-and-updated
-        # by slug, without passing through the permission gate below (which only
-        # ran on a UUID match). Resolve that slug collision to the existing
-        # dashboard here so the same overwrite gate applies; align the UUID so
-        # the subsequent import updates that row deterministically.
-        existing = (
-            db.session.query(Dashboard)
-            .filter(
-                Dashboard.slug == incoming_slug,
-                Dashboard.deleted_at.is_(None),
-            )
-            .one_or_none()
-        )
-        if existing:
-            config["uuid"] = str(existing.uuid)
+    existing = find_existing_dashboard_for_import(config)
+    if existing and str(existing.uuid) != str(config["uuid"]):
+        # Matched by slug: align the UUID so the subsequent import updates
+        # that row deterministically.
+        config["uuid"] = str(existing.uuid)
+    old_policy = (
+        stored_metadata(existing.json_metadata).get(POLICY_KEY) if existing else None
+    )
     if existing:
         if existing.deleted_at is not None:
             # RESTORE path — re-importing a soft-deleted UUID is an implicit
@@ -505,6 +563,10 @@ def import_dashboard(  # noqa: C901
     dashboard = Dashboard.import_from_dict(config, recursive=False)
     if dashboard.id is None:
         db.session.flush()
+
+    log_refresh_policy_change(
+        dashboard.id, old_policy, dashboard.params_dict.get(POLICY_KEY), "import_v1"
+    )
 
     if not existing and user:
         from superset.subjects.utils import (

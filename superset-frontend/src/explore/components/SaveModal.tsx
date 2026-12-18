@@ -55,6 +55,7 @@ import { Alert } from '@apache-superset/core/components';
 import { Radio } from '@superset-ui/core/components/Radio';
 import { GRID_COLUMN_COUNT } from 'src/dashboard/util/constants';
 import { canUserEditDashboard } from 'src/dashboard/util/permissionUtils';
+import getSaveRefusalReason from 'src/dashboard/util/getSaveRefusalReason';
 import { setSaveChartModalVisibility } from 'src/explore/actions/saveModalActions';
 import {
   SaveActionType,
@@ -488,22 +489,6 @@ const SaveModal = ({
     [action],
   );
 
-  const addChartToDashboardTab = useCallback(
-    async (
-      dashboardId: number,
-      chartId: number,
-      tabId: string,
-      sliceNameParam: string | undefined,
-    ) => {
-      try {
-        await addChartToDashboard(dashboardId, chartId, tabId, sliceNameParam);
-      } catch (error) {
-        throw new Error(`Error adding chart to dashboard tab: ${error}`);
-      }
-    },
-    [],
-  );
-
   const saveOrOverwrite = useCallback(
     async (gotodash: boolean) => {
       if (isSaveDisabled || (gotodash && !dashboard)) {
@@ -612,7 +597,7 @@ const SaveModal = ({
           );
           if (dashboardResult && selectedTabId) {
             try {
-              await addChartToDashboardTab(
+              await addChartToDashboard(
                 dashboardResult.id,
                 value.id,
                 selectedTabId,
@@ -620,10 +605,16 @@ const SaveModal = ({
               );
             } catch (error) {
               logging.error('Error adding chart to dashboard tab:', error);
+              const reason = await getSaveRefusalReason(error);
               addDangerToast(
-                t(
-                  'Chart was saved but could not be added to the selected tab.',
-                ),
+                reason
+                  ? t(
+                      'Chart was saved but could not be added to the selected tab. %s',
+                      reason,
+                    )
+                  : t(
+                      'Chart was saved but could not be added to the selected tab.',
+                    ),
               );
             }
           }
@@ -676,7 +667,6 @@ const SaveModal = ({
       loadDashboard,
       selectedTab,
       newSliceName,
-      addChartToDashboardTab,
       addDangerToast,
       history,
       handleRedirect,

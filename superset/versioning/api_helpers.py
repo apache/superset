@@ -537,6 +537,16 @@ def _stale_restore_message(model_cls: type[Model]) -> str:
     )
 
 
+def _restore_success_message(skipped_slice_ids: list[int]) -> str:
+    """Report any snapshot charts that could not be reattached."""
+    if not skipped_slice_ids:
+        return "OK"
+    return (
+        f"OK; {len(skipped_slice_ids)} chart(s) referenced by "
+        "the snapshot are no longer available and were not reattached"
+    )
+
+
 def restore_version_endpoint(
     api: Any,
     model_cls: type[Model],
@@ -566,6 +576,9 @@ def restore_version_endpoint(
     # pylint: disable=import-outside-toplevel
     # Deferred: restore.py pulls the model/versioning graph (same
     # bootstrap-cycle rationale as this module's other local imports).
+    from superset.commands.dashboard.exceptions import (
+        DashboardRefreshPolicyInvalidError,
+    )
     from superset.versioning.restore import (
         ChartPurgedDuringRestoreError,
         MissingDatasourceError,
@@ -592,6 +605,8 @@ def restore_version_endpoint(
             ),
             ex.current_version_uuid,
         )
+    except DashboardRefreshPolicyInvalidError as ex:
+        return api.response(422, message=ex.normalized_messages(), errors=ex.errors)
     except command_cls.not_found_exc:
         return api.response_404()
     except command_cls.forbidden_exc:
@@ -620,12 +635,7 @@ def restore_version_endpoint(
         logger.exception("Error restoring %s version", model_cls.__name__)
         return api.response_422(message=str(ex))
 
-    message = "OK"
-    if result.skipped_slice_ids:
-        message = (
-            f"OK; {len(result.skipped_slice_ids)} chart(s) referenced by "
-            "the snapshot are no longer available and were not reattached"
-        )
+    message = _restore_success_message(result.skipped_slice_ids)
     return set_version_etag_by_uuid(
         api.response(200, message=message),
         model_cls,
