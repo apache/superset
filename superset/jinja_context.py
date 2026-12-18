@@ -21,6 +21,7 @@ from __future__ import annotations
 import copy
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial, wraps
@@ -1446,7 +1447,9 @@ class BaseTemplateProcessor:
 
             raise SupersetTemplateException(message) from ex
 
-    def render_for_discovery(self, sql: str) -> str:
+    def render_for_discovery(
+        self, sql: str, overrides: Mapping[str, Any] | None = None
+    ) -> str:
         """Render as ``process_template`` would, without running any macro.
 
         Template parameters and other plain values are real, as are the
@@ -1460,6 +1463,9 @@ class BaseTemplateProcessor:
         either execution's exact SQL or an error, never a guess. Unknown
         filters, tests, extensions and processors that override
         ``process_template`` are opaque for the same reason.
+
+        ``overrides`` are trusted context values (for example placeholder
+        macros) that replace the stubbed ones as given.
         """
         if type(self).process_template is not BaseTemplateProcessor.process_template:
             raise OpaqueTemplateError()
@@ -1492,6 +1498,7 @@ class BaseTemplateProcessor:
             key: _discovery_value(value)
             for key, value in self.get_template_context().items()
         }
+        context.update(overrides or {})
         return env.from_string(sql).render(context)
 
 
@@ -1605,7 +1612,9 @@ class NoOpTemplateProcessor(BaseTemplateProcessor):
         """
         return str(sql)
 
-    def render_for_discovery(self, sql: str) -> str:
+    def render_for_discovery(
+        self, sql: str, overrides: Mapping[str, Any] | None = None
+    ) -> str:
         """Templates are not processed, so discovery sees the SQL unchanged."""
         if type(self).process_template is not NoOpTemplateProcessor.process_template:
             raise OpaqueTemplateError()
