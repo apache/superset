@@ -17,7 +17,15 @@
  * under the License.
  */
 import '@testing-library/jest-dom';
+import type { ComponentType, ReactNode } from 'react';
+import { render as rtlRender, screen } from '@testing-library/react';
 import { render } from '@superset-ui/core/spec';
+import {
+  supersetTheme,
+  Theme,
+  ThemeAlgorithm,
+} from '@apache-superset/core/theme';
+import { ColorSchemeEnum } from '@superset-ui/chart-controls';
 import { NumericCellRenderer } from '../src/renderers/NumericCellRenderer';
 
 const renderCell = (horizontalAlign?: string) => {
@@ -56,4 +64,90 @@ test('does not compile a malicious horizontalAlign into the stylesheet', () => {
   expect(css).not.toContain('position:fixed');
   expect(css).not.toContain('attacker.example');
   expect(container.firstChild).toHaveStyle({ justifyContent: 'left' });
+});
+
+const darkThemeObject = Theme.fromConfig({ algorithm: ThemeAlgorithm.DARK });
+
+const renderComparisonCell = (
+  arrowColor: string,
+  wrapper?: ComponentType<{ children: ReactNode }>,
+) => {
+  const params = {
+    value: 42,
+    valueFormatted: '42',
+    node: { rowPinned: undefined, rowIndex: 0 },
+    hasBasicColorFormatters: true,
+    basicColorFormatters: [
+      {
+        sales: { arrowColor, mainArrow: '↑', backgroundColor: '' },
+      },
+    ],
+    col: { isNumeric: true, metricName: 'sales', config: {} },
+    valueRange: undefined,
+    alignPositiveNegative: false,
+    colorPositiveNegative: false,
+  } as unknown as Parameters<typeof NumericCellRenderer>[0];
+  return wrapper
+    ? rtlRender(<NumericCellRenderer {...params} />, { wrapper })
+    : render(<NumericCellRenderer {...params} />);
+};
+
+const renderBarCell = (
+  value: number,
+  wrapper?: ComponentType<{ children: ReactNode }>,
+) => {
+  const params = {
+    value,
+    valueFormatted: String(value),
+    node: { rowPinned: undefined, rowIndex: 0 },
+    hasBasicColorFormatters: false,
+    basicColorFormatters: [],
+    col: { isNumeric: true, config: {} },
+    valueRange: [-100, 100],
+    alignPositiveNegative: false,
+    colorPositiveNegative: true,
+  } as unknown as Parameters<typeof NumericCellRenderer>[0];
+  return wrapper
+    ? rtlRender(<NumericCellRenderer {...params} />, { wrapper })
+    : render(<NumericCellRenderer {...params} />);
+};
+
+test('time-comparison arrows use the theme success and error colors', () => {
+  renderComparisonCell(ColorSchemeEnum.Green);
+  expect(screen.getByText('↑')).toHaveStyle({
+    color: supersetTheme.colorSuccess,
+  });
+  screen.getByText('↑').remove();
+  renderComparisonCell(ColorSchemeEnum.Red);
+  expect(screen.getByText('↑')).toHaveStyle({
+    color: supersetTheme.colorError,
+  });
+});
+
+test('time-comparison arrows follow the dark theme', () => {
+  const darkTheme = darkThemeObject.theme;
+  expect(darkTheme.colorSuccess).not.toEqual(supersetTheme.colorSuccess);
+  renderComparisonCell(
+    ColorSchemeEnum.Green,
+    darkThemeObject.SupersetThemeProvider,
+  );
+  expect(screen.getByText('↑')).toHaveStyle({ color: darkTheme.colorSuccess });
+});
+
+test('positive/negative bars use theme colors, not hardcoded rgba', () => {
+  const { container: positive } = renderBarCell(10);
+  const { container: negative } = renderBarCell(-10);
+  const { container: darkNegative } = renderBarCell(
+    -10,
+    darkThemeObject.SupersetThemeProvider,
+  );
+  expect(positive.firstElementChild?.firstElementChild).toHaveStyle({
+    backgroundColor: `${supersetTheme.colorSuccess}50`,
+  });
+  expect(negative.firstElementChild?.firstElementChild).toHaveStyle({
+    backgroundColor: `${supersetTheme.colorError}50`,
+  });
+  expect(darkNegative.firstElementChild?.firstElementChild).toHaveStyle({
+    backgroundColor: `${darkThemeObject.theme.colorError}50`,
+  });
 });
