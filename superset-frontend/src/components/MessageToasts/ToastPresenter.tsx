@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { styled } from '@apache-superset/core/theme';
+import { getSpotlightLinkColors, styled } from '@apache-superset/core/theme';
 import { ToastMeta } from 'src/components/MessageToasts/types';
 import Toast from './Toast';
 
@@ -24,10 +24,10 @@ export interface VisualProps {
   position: 'bottom' | 'top';
 }
 
-const StyledToastPresenter = styled.div<VisualProps>(
-  ({ theme, position }) =>
-    // Single access to theme, using dot notation
-    `
+const StyledToastPresenter = styled.div<VisualProps>(({ theme, position }) => {
+  const links = getSpotlightLinkColors(theme);
+  // Single access to theme, using dot notation
+  return `
     max-width: 600px;
     position: fixed;
     ${position === 'bottom' ? 'bottom' : 'top'}: 0px;
@@ -124,12 +124,26 @@ const StyledToastPresenter = styled.div<VisualProps>(
       opacity: 1;
     }
 
+    /* Links on the toast's dark surface, from the same theme that draws it. */
+    .toast a {
+      color: ${links.color};
+      text-decoration: underline;
+
+      &:hover {
+        color: ${links.hover};
+      }
+
+      &:active {
+        color: ${links.active};
+      }
+    }
+
     .toast--visible {
       opacity: 1;
       transform: translateY(0);
     }
-  `,
-);
+  `;
+});
 
 type ToastPresenterProps = Partial<VisualProps> & {
   toasts: Array<ToastMeta>;
