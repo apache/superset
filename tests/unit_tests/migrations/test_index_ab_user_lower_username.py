@@ -134,6 +134,50 @@ def test_downgrade_is_a_no_op_where_index_was_skipped(mocker: MockerFixture) -> 
     op.drop_index.assert_not_called()
 
 
+def test_upgrade_skip_warning_gives_manual_statement(mocker: MockerFixture) -> None:
+    _patch_op(mocker, _mysql((8, 0, 12)))
+    warning = mocker.patch.object(migration.logger, "warning")
+
+    migration.upgrade()
+
+    warning.assert_called_once()
+    message = warning.call_args.args[0] % warning.call_args.args[1:]
+    assert (
+        "CREATE INDEX ix_ab_user_lower_username ON ab_user ((lower(username)))"
+        in message
+    )
+
+
+def test_downgrade_drops_existing_index_on_mysql(mocker: MockerFixture) -> None:
+    op = _patch_op(mocker, _mysql((8, 0, 36)))
+    mocker.patch.object(migration, "table_has_index", return_value=True)
+
+    migration.downgrade()
+
+    op.drop_index.assert_called_once_with(
+        migration.INDEX_NAME, table_name=migration.TABLE_NAME
+    )
+
+
+def test_offline_mysql_downgrade_warns_with_manual_statement(
+    mocker: MockerFixture,
+) -> None:
+    op = _patch_op(mocker, _mysql(None))
+    op.get_context.return_value.as_sql = True
+    has_index = mocker.patch.object(migration, "table_has_index")
+    warning = mocker.patch.object(migration.logger, "warning")
+
+    migration.downgrade()
+
+    has_index.assert_not_called()
+    op.drop_index.assert_not_called()
+    op.execute.assert_not_called()
+    warning.assert_called_once()
+    message = warning.call_args.args[0] % warning.call_args.args[1:]
+    assert "--sql" in message
+    assert "DROP INDEX ix_ab_user_lower_username ON ab_user" in message
+
+
 def test_postgres_upgrade_builds_index_concurrently(mocker: MockerFixture) -> None:
     op = _patch_op(mocker, PGDialect())
 

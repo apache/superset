@@ -64,7 +64,9 @@ Index creation is dialect-specific:
   up the login lookup, which works without it. In offline (``--sql``) mode
   there is no server version to check and no inspector to probe, so the
   index is skipped with a warning that gives the statement to run by hand
-  on MySQL 8.0.13+.
+  on MySQL 8.0.13+. The online skip warning carries the same statement, and
+  an offline downgrade warns with the ``DROP INDEX`` statement instead of
+  probing the inspector.
 * **Other** -- same probe-then-create as MySQL.
 
 Revision ID: 88a01c781622
@@ -141,9 +143,15 @@ def upgrade() -> None:
     elif is_mysql() and not mysql_supports_functional_index():
         # MariaDB and MySQL < 8.0.13 cannot build a functional key part. The
         # index is a performance aid only, so skip it rather than fail.
+        # Once this revision is stamped nothing revisits the skip, so give the
+        # statement to run by hand after a later move to MySQL 8.0.13+.
         logger.warning(
-            "Skipping %s: functional indexes need MySQL 8.0.13+ (not MariaDB)",
+            "Skipping %s: functional indexes need MySQL 8.0.13+ (not MariaDB). "
+            "After upgrading to MySQL 8.0.13+ run by hand: "
+            "CREATE INDEX %s ON %s ((lower(username)))",
             INDEX_NAME,
+            INDEX_NAME,
+            TABLE_NAME,
         )
     else:
         # MySQL 8.0.13+ and any other dialect: no portable IF NOT EXISTS for
@@ -167,6 +175,19 @@ def downgrade() -> None:
                 op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {INDEX_NAME}")
     elif dialect == "sqlite":
         op.execute(f"DROP INDEX IF EXISTS {INDEX_NAME}")
+    elif is_mysql() and ctx.as_sql:
+        # Offline (--sql) mode has no inspector to tell whether the upgrade
+        # created the index (it is skipped on MariaDB and MySQL < 8.0.13), and
+        # stock MySQL has no DROP INDEX IF EXISTS. Skip, and give the statement
+        # to apply by hand where the index exists.
+        logger.warning(
+            "Skipping removal of %s in an offline (--sql) run: existing indexes "
+            "cannot be checked. If the index exists, run by hand: "
+            "DROP INDEX %s ON %s",
+            INDEX_NAME,
+            INDEX_NAME,
+            TABLE_NAME,
+        )
     else:
         # Probe the inspector rather than emit DROP INDEX IF EXISTS: stock
         # MySQL has no IF EXISTS grammar for DROP INDEX. The check also keeps
