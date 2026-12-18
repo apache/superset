@@ -102,6 +102,34 @@ test('puts api request with formData', async () => {
   );
 });
 
+test('persists the northPane view in extra_json', async () => {
+  const tabStateMutationApiRoute = `glob:*/tabstateview/${expectedQueryEditor.id}`;
+  fetchMock.put(tabStateMutationApiRoute, 200);
+  const { result } = renderHook(() => useUpdateSqlEditorTabMutation(), {
+    wrapper: createWrapper({
+      useRedux: true,
+      store,
+    }),
+  });
+  act(() => {
+    result.current[0]({
+      queryEditor: { ...expectedQueryEditor, northPaneViewId: 'acme.notebook' },
+    });
+  });
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(tabStateMutationApiRoute).length).toBe(
+      1,
+    ),
+  );
+  const formData = fetchMock.callHistory.calls(tabStateMutationApiRoute)[0]
+    .options?.body as FormData;
+  expect(JSON.parse(JSON.parse(formData.get('extra_json') as string))).toEqual({
+    updatedAt: expectedQueryEditor.updatedAt,
+    version: LatestQueryEditorVersion,
+    northPaneViewId: 'acme.notebook',
+  });
+});
+
 test('posts activate request with queryEditorId', async () => {
   const tabStateMutationApiRoute = `glob:*/tabstateview/${expectedQueryEditor.id}/activate`;
   fetchMock.post(tabStateMutationApiRoute, 200);

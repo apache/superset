@@ -44,6 +44,7 @@ import type { BootstrapData } from 'src/types/bootstrapTypes';
 import getBootstrapData from 'src/utils/getBootstrapData';
 import { logEvent } from 'src/logger/actions';
 import type { QueryEditor, SqlLabRootState, Table } from '../types';
+import { LatestQueryEditorVersion } from '../types';
 import { newQueryTabName } from '../utils/newQueryTabName';
 import getInitialState from '../reducers/getInitialState';
 import { rehydratePersistedState } from '../utils/reduxStateToLocalStorageHelper';
@@ -146,6 +147,8 @@ export const QUERY_EDITOR_SET_FUNCTION_NAMES =
   'QUERY_EDITOR_SET_FUNCTION_NAMES';
 export const QUERY_EDITOR_PERSIST_HEIGHT = 'QUERY_EDITOR_PERSIST_HEIGHT';
 export const QUERY_EDITOR_TOGGLE_LEFT_BAR = 'QUERY_EDITOR_TOGGLE_LEFT_BAR';
+export const QUERY_EDITOR_SET_NORTH_PANE_VIEW =
+  'QUERY_EDITOR_SET_NORTH_PANE_VIEW';
 export const MIGRATE_QUERY_EDITOR = 'MIGRATE_QUERY_EDITOR';
 export const MIGRATE_TABLE = 'MIGRATE_TABLE';
 export const MIGRATE_QUERY = 'MIGRATE_QUERY';
@@ -217,6 +220,7 @@ export interface SqlLabAction {
   northPercent?: number;
   southPercent?: number;
   hideLeftBar?: boolean;
+  northPaneViewId?: string | null;
   // Results and errors
   results?: SqlExecuteResponse;
   errors?: SupersetError[];
@@ -755,6 +759,22 @@ export function syncQueryEditor(
         loaded: true,
         tabViewId: json.id.toString(),
       };
+      // The tab state POST takes no extra_json, so a north-pane view goes up
+      // in a PUT to the tab state just created.
+      const { northPaneViewId } = queryEditorToMigrate;
+      const saveNorthPaneView = northPaneViewId
+        ? SupersetClient.put({
+            endpoint: encodeURI(`/tabstateview/${newQueryEditor.tabViewId}`),
+            postPayload: {
+              extra_json: JSON.stringify({
+                updatedAt: queryEditorToMigrate.updatedAt,
+                version:
+                  queryEditorToMigrate.version ?? LatestQueryEditorVersion,
+                northPaneViewId,
+              }),
+            },
+          })
+        : Promise.resolve();
       dispatch({
         type: MIGRATE_QUERY_EDITOR,
         oldQueryEditor: queryEditor,
@@ -764,6 +784,7 @@ export function syncQueryEditor(
         dispatch({ type: REMOVE_TABLES, tables: localStorageTables });
       }
       return Promise.all([
+        saveNorthPaneView,
         ...(databaseWasRemoved
           ? []
           : localStorageTables.map((table: Table) =>
@@ -988,6 +1009,11 @@ export function fetchQueryEditor(
           queryLimit: json.query_limit,
           remoteId: json.saved_query?.id,
           hideLeftBar: json.hide_left_bar,
+          // Only when saved: an older tab state has none, and loading it must
+          // not wipe a view this browser already knows of for the tab.
+          ...(json.extra_json?.northPaneViewId && {
+            northPaneViewId: json.extra_json.northPaneViewId,
+          }),
         };
         dispatch(loadQueryEditor(loadedQueryEditor as unknown as QueryEditor));
         dispatch(setTables(json.table_schemas || []));
@@ -1131,6 +1157,17 @@ export function queryEditorSetAutorun(
   autorun: boolean,
 ): SqlLabAction {
   return { type: QUERY_EDITOR_SET_AUTORUN, queryEditor, autorun };
+}
+
+export function queryEditorSetNorthPaneView(
+  queryEditor: Partial<QueryEditor>,
+  northPaneViewId: string | null,
+): SqlLabAction {
+  return {
+    type: QUERY_EDITOR_SET_NORTH_PANE_VIEW,
+    queryEditor,
+    northPaneViewId,
+  };
 }
 
 export function queryEditorSetTitle(
