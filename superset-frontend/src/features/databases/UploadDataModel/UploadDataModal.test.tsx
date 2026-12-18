@@ -531,6 +531,59 @@ test('Excel form submission', async () => {
   expect((formData.get('file') as File).name).toBe('test.xls');
 }, 60000);
 
+test('Excel sheet selection updates the preview and submits the chosen sheet', async () => {
+  fetchMock.modifyRoute(metadataRoute, {
+    response: {
+      result: {
+        items: [
+          { sheet_name: 'Sheet1', column_names: ['first_a', 'first_b'] },
+          { sheet_name: 'Sheet2', column_names: ['region', 'revenue'] },
+        ],
+      },
+    },
+  });
+  render(<UploadDataModal {...excelProps} />, { useRedux: true });
+
+  fireEvent.change(screen.getByTestId('model-file-input'), {
+    target: { files: [new File(['test'], 'two_sheets.xlsx')] },
+  });
+  expect(await screen.findByText('first_a')).toBeInTheDocument();
+  expect(screen.getByText('first_b')).toBeInTheDocument();
+
+  // The sheet selector lives in the General information panel, open by default.
+  await userEvent.click(
+    screen.getByRole('combobox', { name: /choose sheet name/i }),
+  );
+  await userEvent.click(await screen.findByText('Sheet2'));
+
+  expect(await screen.findByText('region')).toBeInTheDocument();
+  expect(screen.getByText('revenue')).toBeInTheDocument();
+  expect(screen.queryByText('first_a')).not.toBeInTheDocument();
+
+  await userEvent.click(
+    screen.getByRole('combobox', { name: /select a database/i }),
+  );
+  await userEvent.click(await screen.findByText('database1'));
+  await userEvent.type(
+    screen.getByRole('textbox', { name: /table name/i }),
+    'table1',
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.called('glob:*api/v1/database/1/upload/'),
+    ).toBe(true);
+  });
+  const [upload] = fetchMock.callHistory.calls(
+    'glob:*api/v1/database/1/upload/',
+  );
+  const formData = upload.options?.body as FormData;
+  expect(formData.get('type')).toBe('excel');
+  expect(formData.get('sheet_name')).toBe('Sheet2');
+  expect((formData.get('file') as File).name).toBe('two_sheets.xlsx');
+}, 60000);
+
 test('Columnar form submission', async () => {
   render(<UploadDataModal {...columnarProps} />, { useRedux: true });
 
