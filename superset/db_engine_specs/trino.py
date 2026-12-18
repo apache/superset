@@ -179,6 +179,17 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
             "port": "Trino coordinator port (default 8080)",
             "catalog": "Catalog name",
         },
+        "notes": (
+            "In the connection form, enter the host, port, catalog name, "
+            "username and password (the password is only needed when "
+            "authentication is enabled). Clicking Connect also checks that "
+            "the catalog exists on the server. Turn on the SSL toggle "
+            "to connect over HTTPS; Trino requires this when a password is "
+            "used, and TLS-enabled clusters usually listen on port 443 "
+            "instead of 8080. If the server uses a private CA or a "
+            "self-signed certificate, paste the CA certificate (PEM) into "
+            "the Root certificate field that appears when SSL is on."
+        ),
         "drivers": [
             {
                 "name": "trino",

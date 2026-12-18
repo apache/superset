@@ -661,6 +661,8 @@ class ImportV1DatasetSchema(Schema):
     partition_column = fields.String(allow_none=True)
     partition_mapped_column = fields.String(allow_none=True)
     folders = fields.List(fields.Nested(FolderSchema), required=False, allow_none=True)
+    # Names of the row level security rules to link the dataset to
+    rls_filters = fields.List(fields.String(), required=False, allow_none=True)
     # data_file is used by the example loading system to reference Parquet files
     data_file = fields.String(allow_none=True, load_default=None)
 
@@ -891,3 +893,12 @@ class DatasetDrillInfoSchema(Schema):
                 "metrics": serialized.get("metrics", []),
             }
         return serialized
+
+
+class ColumnUsageRequestSchema(Schema):
+    columns = fields.List(
+        fields.String(validate=Length(1, 255)),
+        required=True,
+        validate=Length(1, 500),
+        metadata={"description": "Names of the dataset columns to look up"},
+    )

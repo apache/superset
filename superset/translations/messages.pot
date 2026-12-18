@@ -34,6 +34,49 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+msgid "Base chart title"
+msgstr ""
+
+msgid "Base title"
+msgstr ""
+
+msgid "Choose a filter or the base title"
+msgstr ""
+
+msgid "Configure chart title"
+msgstr ""
+
+msgid "Enter a title template."
+msgstr ""
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
+
+msgid "Insert token"
+msgstr ""
+
+msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
+msgid "The base title is shown when a referenced filter has no value or no longer affects this chart."
+msgstr ""
+
+msgid "Title template"
+msgstr ""
+
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
+msgid "Use a dynamic title"
+msgstr ""
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
+
 #, python-format
 msgid ""
 "\n"
@@ -1619,6 +1662,12 @@ msgstr ""
 msgid "Add required control values to save chart"
 msgstr ""
 
+msgid "Add semantic views"
+msgstr ""
+
+msgid "Add semantic views to chart its metrics and dimensions."
+msgstr ""
+
 msgid "Add service credentials"
 msgstr ""
 
@@ -2536,7 +2585,7 @@ msgstr ""
 msgid "Applied filters: %s"
 msgstr ""
 
-msgid "Applies only when \"Cell bars\" formatting is selected: the background of the histogram columns is displayed if the \"Show cell bars\" flag is enabled."
+msgid "Applies only when \"Cell bars\" formatting is selected: cells matching the rule draw a bar even with \"Show cell bars\" off; enabling that flag also draws bars for the whole column."
 msgstr ""
 
 msgid "Apply"
@@ -3263,6 +3312,10 @@ msgid "Calculate from previous step"
 msgstr ""
 
 #, python-format
+msgid "Calculated column \"%s\" (%s)"
+msgstr ""
+
+#, python-format
 msgid "Calculated column [%s] requires an expression"
 msgstr ""
 
@@ -3635,6 +3688,10 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr ""
 
 #, python-format
+msgid "Chart \"%s\" (%s)"
+msgstr ""
+
+#, python-format
 msgid "Chart %(chart_id)s is not on dashboard %(dashboard_id)s"
 msgstr ""
 
@@ -3827,6 +3884,9 @@ msgstr ""
 msgid "Checking for affected charts and dashboards…"
 msgstr ""
 
+msgid "Checking what uses these columns..."
+msgstr ""
+
 msgid "Checking which charts will be removed…"
 msgstr ""
 
@@ -3865,9 +3925,6 @@ msgid "Choose a new password"
 msgstr ""
 
 msgid "Choose a number format"
-msgstr ""
-
-msgid "Choose a semantic layer type to see its setup information."
 msgstr ""
 
 msgid "Choose a source"
@@ -4011,6 +4068,9 @@ msgid "Clear all data"
 msgstr ""
 
 msgid "Clear all filters"
+msgstr ""
+
+msgid "Clear cached metadata so it is fetched again on next use."
 msgstr ""
 
 msgid "Clear default dark theme"
@@ -4506,10 +4566,6 @@ msgstr ""
 msgid "Configuration"
 msgstr ""
 
-#, python-format
-msgid "Configure %s"
-msgstr ""
-
 msgid "Configure Advanced Time Range "
 msgstr ""
 
@@ -4589,6 +4645,12 @@ msgid "Connect Google Sheets as tables to this database"
 msgstr ""
 
 msgid "Connect a database"
+msgstr ""
+
+msgid "Connect a semantic layer"
+msgstr ""
+
+msgid "Connect data"
 msgstr ""
 
 msgid "Connect database"
@@ -4779,6 +4841,9 @@ msgstr ""
 msgid "Could not automatically fetch: %s. This is often blocked by the remote server (CORS); copy its contents in manually instead."
 msgstr ""
 
+msgid "Could not check what uses these columns."
+msgstr ""
+
 #, python-format
 msgid "Could not check which charts and dashboards depend on the selected %s. Archiving them may make charts unavailable."
 msgstr ""
@@ -4954,9 +5019,6 @@ msgid "Create new chart"
 msgstr ""
 
 msgid "Create or select schema..."
-msgstr ""
-
-msgid "Create semantic layer"
 msgstr ""
 
 msgid "Created"
@@ -5227,6 +5289,10 @@ msgid "Dark mode is turned off by the THEME_DARK configuration setting, so a sys
 msgstr ""
 
 msgid "Dashboard"
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\", filters %s (%s)"
 msgstr ""
 
 #, python-format
@@ -6191,6 +6257,10 @@ msgstr ""
 msgid "Dimensions contain qualitative values such as names, dates, or geographical data. Use dimensions to categorize, segment, and reveal the details in your data. Dimensions affect the level of detail in the view."
 msgstr ""
 
+#, python-format
+msgid "Dimensions not in this semantic view: %(names)s. They may have been removed or renamed in the semantic layer. Select available dimensions or remove them."
+msgstr ""
+
 msgid "Directional"
 msgstr ""
 
@@ -6684,6 +6754,9 @@ msgstr ""
 msgid "Edit role"
 msgstr ""
 
+msgid "Edit semantic layer"
+msgstr ""
+
 msgid "Edit tag"
 msgstr ""
 
@@ -7039,6 +7112,10 @@ msgstr ""
 
 #, python-format
 msgid "Enter your %(dbModelName)s database connection details"
+msgstr ""
+
+#, python-format
+msgid "Enter your %(provider)s connection details"
 msgstr ""
 
 msgid "Enter your current password"
@@ -8539,7 +8616,14 @@ msgstr ""
 msgid "Huge"
 msgstr ""
 
+msgid "ID"
+msgstr ""
+
 msgid "ID column"
+msgstr ""
+
+#, python-format
+msgid "ID: %s"
 msgstr ""
 
 msgid "IP addresses"
@@ -10030,6 +10114,9 @@ msgstr ""
 msgid "May"
 msgstr ""
 
+msgid "May be affected:"
+msgstr ""
+
 msgid "Mean of values over specified period"
 msgstr ""
 
@@ -10091,6 +10178,10 @@ msgid "Method to compute the displayed value. \"Overall value\" calculates a sin
 msgstr ""
 
 msgid "Metric"
+msgstr ""
+
+#, python-format
+msgid "Metric \"%s\" (%s)"
 msgstr ""
 
 #, python-format
@@ -10185,6 +10276,10 @@ msgid "Metrics can't be used for both rows and columns at the same time"
 msgstr ""
 
 msgid "Metrics folder can only contain metric items"
+msgstr ""
+
+#, python-format
+msgid "Metrics not in this semantic view: %(names)s. They may have been removed or renamed in the semantic layer. Select available metrics or remove them."
 msgstr ""
 
 msgid "Metrics should be inside folders"
@@ -10515,9 +10610,6 @@ msgstr ""
 msgid "Name of the id column"
 msgstr ""
 
-msgid "Name of the semantic layer"
-msgstr ""
-
 msgid "Name of the source nodes"
 msgstr ""
 
@@ -10583,9 +10675,6 @@ msgid "Network throughput in bytes/s as bits (1000000 => 8Mbps)"
 msgstr ""
 
 msgid "New"
-msgstr ""
-
-msgid "New Semantic Layer"
 msgstr ""
 
 msgid "New chart"
@@ -10856,7 +10945,7 @@ msgstr ""
 msgid "No semantic layer types are available. Ask your administrator to check the semantic layer setup for this deployment."
 msgstr ""
 
-msgid "No semantic layers are available to you. A semantic layer connects your data to its business definitions. Create a semantic layer before adding a semantic view."
+msgid "No semantic layers are available to you. A semantic layer connects your data to its business definitions. Connect a semantic layer before adding a semantic view."
 msgstr ""
 
 msgid "No semantic layers are available to you. Ask your administrator to set up a semantic layer or grant you access to one."
@@ -11445,6 +11534,9 @@ msgid "Options"
 msgstr ""
 
 msgid "Or choose from all databases"
+msgstr ""
+
+msgid "Or choose from all semantic layer types"
 msgstr ""
 
 msgid "Order results by selected columns"
@@ -13856,6 +13948,9 @@ msgstr ""
 msgid "Select a database"
 msgstr ""
 
+msgid "Select a database or semantic layer to connect"
+msgstr ""
+
 msgid "Select a database table and create dataset"
 msgstr ""
 
@@ -13896,6 +13991,9 @@ msgid "Select a schema if the database supports this"
 msgstr ""
 
 msgid "Select a semantic layer"
+msgstr ""
+
+msgid "Select a semantic layer to connect"
 msgstr ""
 
 msgid "Select a semantic layer type"
@@ -14213,6 +14311,9 @@ msgstr ""
 msgid "Semantic layer"
 msgstr ""
 
+msgid "Semantic layer connected"
+msgstr ""
+
 msgid "Semantic layer could not be created."
 msgstr ""
 
@@ -14238,6 +14339,9 @@ msgid "Semantic layer type"
 msgstr ""
 
 msgid "Semantic layer updated"
+msgstr ""
+
+msgid "Semantic layers"
 msgstr ""
 
 #, python-format
@@ -15014,6 +15118,10 @@ msgid "Sort filter values"
 msgstr ""
 
 msgid "Sort legend"
+msgstr ""
+
+#, python-format
+msgid "Sort members not in this semantic view: %(names)s. They may have been removed or renamed in the semantic layer. Choose another sort or remove it."
 msgstr ""
 
 msgid "Sort metric"
@@ -17617,6 +17725,9 @@ msgstr ""
 msgid "This session has encountered an interruption, and some controls may not work as intended. If you are the developer of this app, please check that the guest token is being generated correctly."
 msgstr ""
 
+msgid "This storage entry cannot be changed through the REST API."
+msgstr ""
+
 msgid "This table already has a dataset"
 msgstr ""
 
@@ -18304,6 +18415,9 @@ msgstr ""
 msgid "Unable to load dashboard"
 msgstr ""
 
+msgid "Unable to load databases. Try again or ask your administrator for help."
+msgstr ""
+
 msgid "Unable to load semantic layer types. Try again or ask your administrator for help."
 msgstr ""
 
@@ -18684,6 +18798,9 @@ msgid "Use this to define a static color for all circles"
 msgstr ""
 
 msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
+msgstr ""
+
+msgid "Used by:"
 msgstr ""
 
 msgid "Used internally to identify the plugin. Should be set to the package name from the pluginʼs package.json"
@@ -20044,6 +20161,9 @@ msgid "Zoom level"
 msgstr ""
 
 msgid "Zoom level of the map"
+msgstr ""
+
+msgid "[ untitled chart ]"
 msgstr ""
 
 msgid "[ untitled dashboard ]"
