@@ -1725,6 +1725,18 @@ EXTENSIONS_PERSISTENT_STORAGE: dict[str, Any] = {
     "MAX_LIST_PAYLOAD_SIZE": 10 * 1024 * 1024,
 }
 
+# Audit events for extensions, sent through EVENT_LOGGER. Every call to a route
+# an extension registers with `@api` (`extension.api.<Class>.<method>`) and
+# every backend storage get/set/list/delete (`extension.storage.<tier>.<op>`)
+# records the extension id, path or key, scope and outcome. Request bodies and
+# stored values are never logged. `exclude` takes fnmatch patterns matched
+# against the extension id or the action, e.g. ["acme.chatty",
+# "extension.storage.ephemeral.*"].
+EXTENSIONS_AUDIT_LOG: dict[str, Any] = {
+    "enabled": True,
+    "exclude": [],
+}
+
 # store cache keys by datasource UID (via CacheKey) for custom processing/invalidation
 STORE_CACHE_KEYS_IN_METADATA_DB = False
 

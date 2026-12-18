@@ -28,6 +28,7 @@ from typing import Any, Callable, TYPE_CHECKING, TypeVar
 
 from sqlalchemy.orm import scoped_session
 
+from superset.extensions.audit import audit_extension_routes
 from superset.extensions.context import get_current_extension_context
 from superset.extensions.permissions import register_extension_resource
 
@@ -265,6 +266,10 @@ def inject_rest_api_implementations() -> None:
                     getattr(api_class, "class_permission_name", None)
                     or api_class.__name__
                 )
+
+                # Default-on audit events for every route the extension
+                # exposes; see `superset.extensions.audit`.
+                audit_extension_routes(api_class, context.extension.id)
 
             # Register with Flask-AppBuilder immediately
             view = appbuilder.add_api(api_class)
