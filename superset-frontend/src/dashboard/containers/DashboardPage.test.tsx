@@ -758,9 +758,10 @@ test.each([
       status: 'error',
     });
 
+    const onLoadError = jest.fn();
     render(
       <Suspense fallback="loading">
-        <DashboardPage idOrSlug="404" />
+        <DashboardPage idOrSlug="404" onLoadError={onLoadError} />
       </Suspense>,
       {
         useRedux: true,
@@ -775,6 +776,10 @@ test.each([
     );
 
     expect(await screen.findByText(title)).toBeInTheDocument();
+    // The embedded page reports this to the host as a failed load.
+    expect(onLoadError).toHaveBeenCalledWith(
+      expect.objectContaining({ status }),
+    );
     expect(
       screen.queryByText(
         status === 403 ? 'This dashboard does not exist' : 'Forbidden',
@@ -1162,6 +1167,56 @@ test('Try again on a permalink restores tabs, chart states and anchor like the f
     expect(screen.queryByText(FAILED_BANNER)).not.toBeInTheDocument();
   });
 });
+
+// The address bar is rewritten by the active-tabs sync once the page hydrates,
+// so what a retry sees there is not what the link carried.
+test.each([
+  ['the link names tabs', 'TAB-link', 'TAB-fallback', ['TAB-link']],
+  ['the link names no tabs', null, 'TAB-fallback', ['TAB-saved']],
+])(
+  'Try again uses the tabs from when the link was opened when %s',
+  async (_label, linkTabs, tabsInAddressBarOnRetry, expectedTabs) => {
+    let tabsInAddressBar = linkTabs;
+    mockGetUrlParam.mockImplementation((param: { name: string }) => {
+      if (param.name === 'permalink_key') return 'perma';
+      if (param.name === 'active_tabs') return tabsInAddressBar;
+      return null;
+    });
+    mockFetchPermalinkValue
+      .mockRejectedValueOnce(new Error('network'))
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValue({
+        state: { dataMask: {}, activeTabs: ['TAB-saved'] },
+      });
+    render(
+      <Suspense fallback="loading">
+        <DashboardPage idOrSlug="1" />
+      </Suspense>,
+      {
+        useRedux: true,
+        useRouter: true,
+        initialState: {
+          dashboardInfo: { id: 1, metadata: {} },
+          dashboardState: { sliceIds: [] },
+          nativeFilters: { filters: {} },
+          dataMask: {},
+        },
+      },
+    );
+
+    await screen.findByText(FAILED_BANNER);
+    // The failed load hydrated with defaults and the sync wrote a fallback tab.
+    tabsInAddressBar = tabsInAddressBarOnRetry;
+    (hydrateDashboard as jest.Mock).mockClear();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    await waitFor(() => {
+      expect(hydrateDashboard).toHaveBeenCalledWith(
+        expect.objectContaining({ activeTabs: expectedTabs }),
+      );
+    });
+  },
+);
 
 test('the banner goes away once the viewer changes a filter', async () => {
   mockFetchFilterValue.mockRejectedValue(new Error('network'));

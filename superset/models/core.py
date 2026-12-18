@@ -1432,7 +1432,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         # SQLAlchemy 2 doesn't dispatch ``handle_error`` for a
                         # failed ``raw_connection()``, which is how chart data on
                         # a physical table connects, so log a rejected embedded
-                        # sign-in here too (sc-127710).
+                        # sign-in here too.
                         if engine in _EMBEDDED_FALLBACK_ENGINES:
                             _log_embedded_rejection(self.id, self.database_name, ex)
                         raise
@@ -1783,7 +1783,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         with self._timed_raw_connection(
             engine_suffix, catalog=catalog, schema=schema
         ) as conn:
-            cursor = conn.cursor()
+            cursor = self.db_engine_spec.get_chart_cursor(conn, self)
             rows = None
             description = None
 
