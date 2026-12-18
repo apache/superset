@@ -431,16 +431,21 @@ def test_run_translates_concurrent_duplicate_name_to_validation_error(
         "crontab": "0 9 * * *",
     }
     mocker.patch.object(command, "validate")
-    mocker.patch("superset.commands.report.create.ReportScheduleDAO.create")
+    mocker.patch(
+        "superset.commands.report.create.ReportScheduleDAO.create",
+    )
     mocker.patch(
         "superset.commands.report.create.db.session.flush",
         side_effect=IntegrityError("stmt", {}, Exception("duplicate name")),
     )
-    mocker.patch(
+    recheck = mocker.patch(
         "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
         return_value=False,
     )
     rollback = mocker.patch("superset.db.session.rollback")
+    calls = mocker.Mock()
+    calls.attach_mock(rollback, "rollback")
+    calls.attach_mock(recheck, "recheck")
 
     # Run through the @transaction wrapper: the API only maps
     # ReportScheduleInvalidError to a 422, so the error must leave run() as one.
@@ -451,7 +456,11 @@ def test_run_translates_concurrent_duplicate_name_to_validation_error(
     assert [str(message) for message in errors["name"]] == [
         'An alert named "dup" already exists'
     ]
-    rollback.assert_called()
+    # The failed session is rolled back before it is queried again.
+    assert calls.mock_calls[:2] == [
+        mocker.call.rollback(),
+        mocker.call.recheck("dup", ReportScheduleType.ALERT),
+    ]
 
 
 def test_run_reraises_integrity_error_that_is_not_a_duplicate_name(
