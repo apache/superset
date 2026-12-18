@@ -162,11 +162,10 @@ test('Popover opens with "Horizontal" selected', async () => {
   ).toBeInTheDocument();
 });
 
-test('On selection change, send request and update checked value', async () => {
+test('On selection change, send only the orientation and update checked value', async () => {
   fetchMock.put('glob:*/api/v1/dashboard/1', {
     result: {
       json_metadata: JSON.stringify({
-        ...initialState.dashboardInfo.metadata,
         filter_bar_orientation: 'HORIZONTAL',
       }),
     },
@@ -199,7 +198,6 @@ test('On selection change, send request and update checked value', async () => {
     expect(fetchMock.callHistory.lastCall()?.options?.body).toEqual(
       JSON.stringify({
         json_metadata: JSON.stringify({
-          ...initialState.dashboardInfo.metadata,
           filter_bar_orientation: 'HORIZONTAL',
         }),
       }),
