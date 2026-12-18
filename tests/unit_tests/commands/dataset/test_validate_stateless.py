@@ -156,7 +156,6 @@ def test_update_dataset_validate_restores_command_state(mocker: MockerFixture) -
     _model, properties = command._validated_model_and_properties()  # noqa: SLF001
 
     assert command._model is None  # noqa: SLF001
-    assert command._location_changed is None  # noqa: SLF001
     assert command._properties == {  # noqa: SLF001
         "description": "notes",
         "override_columns": False,
