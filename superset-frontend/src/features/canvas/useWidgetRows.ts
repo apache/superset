@@ -43,6 +43,7 @@ export const CanvasVersionContext = createContext<string | undefined>(
   undefined,
 );
 
+/** Rows, types and field metadata share one request lifetime. */
 export interface WidgetRows extends PlacementData {
   loading: boolean;
   error?: string;

@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { inheritsMetricFormats } from '../valueFormat';
 import { useEffect, useRef, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
@@ -29,7 +30,9 @@ import { applyStructuredChrome, EchartsChromeValue } from './chrome';
 import { dataFilters, useWidgetRows } from '../useWidgetRows';
 import WithQuery from '../WithQuery';
 import { WidgetError, WidgetNoData, WidgetSkeleton } from '../WidgetStates';
+import { seriesFieldFormats } from './fieldFormats';
 import { withNumberFormats } from './numberFormat';
+import { withMonthlyFormats } from './temporalFormat';
 import { resolveOption } from './resolveBindings';
 import { applyStructuredSeries, StructuredProps } from './structuredSeries';
 import { themedOption, withLabelColors } from './themedOption';
@@ -66,6 +69,7 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
     props?.chartType ?? null,
     props?.customize ?? null,
     props?.dataBinding ?? null,
+    inheritsMetricFormats(widget),
     Boolean(title),
   ]);
   const { scheme } = colors;
@@ -80,8 +84,16 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
       try {
         const echarts = await import('echarts');
         if (disposed || !container.current) return;
+        const structured = applyStructuredSeries(
+          option,
+          props as StructuredProps | undefined,
+        );
+        const seriesFields = seriesFieldFormats(
+          structured,
+          inheritsMetricFormats(widget) ? data.fields : undefined,
+        );
         const resolved = resolveOption(
-          applyStructuredSeries(option, props as StructuredProps | undefined),
+          structured,
           {
             rows: data.rows,
             theme: theme as unknown as Record<string, unknown>,
@@ -90,9 +102,13 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
         );
         const palette =
           getCategoricalSchemeRegistry().get(scheme)?.colors ?? [];
-        const chromed = applyStructuredChrome(
-          resolved,
-          props?.chrome as EchartsChromeValue | undefined,
+        const chromed = withMonthlyFormats(
+          applyStructuredChrome(
+            resolved,
+            props?.chrome as EchartsChromeValue | undefined,
+          ),
+          structured,
+          data.monthlyFormats,
         );
         // The canvas titles the placement above the chart; drawing the
         // option's title as well would show it twice.
@@ -106,6 +122,7 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
               theme,
               palette,
             ),
+            seriesFields,
           ),
         );
         chart = instance;

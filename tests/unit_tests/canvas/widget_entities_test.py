@@ -1021,3 +1021,210 @@ def test_concurrent_draft_writes_lose_nothing(
     assert written.revision == 1
     # Released after the write, so the next one goes through.
     assert draft_cache.get(f"{_cache_key(draft.token)}:lock") is None
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_draft_commit_preserves_saved_metric_compatibility(
+    version: int,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Actual draft replacement and commit persist the old display pin."""
+    from superset.commands.canvas.draft import (
+        ApplyCanvasDraftOperationsCommand,
+        CreateCanvasDraftCommand,
+    )
+    from superset.widgets.builtin import MetricTile
+    from superset.widgets.registry import registry as widget_registry
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+    with patch.dict(widget_registry, {"metric-tile": MetricTile}):
+        apply_ops(
+            1, {"op": "add", "id": "sales", "widgetType": "metric-tile", "props": props}
+        )
+        widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+        widget = saved_widget(session, widget_id)
+        assert "inheritMetricFormats" not in widget.props
+        widget.schema_version = version
+        widget.props = {
+            **props,
+            **({"inheritMetricFormats": False} if version == 3 else {}),
+        }
+        session.commit()
+        draft = CreateCanvasDraftCommand(canvas.id).run()
+        draft, _ = ApplyCanvasDraftOperationsCommand(
+            draft.token,
+            draft.revision,
+            ops({"op": "set_props", "id": "sales", "props": {**props, "decimals": 2}}),
+        ).run()
+        response = commit_draft(client, draft)
+        assert response.status_code == 200
+        session.refresh(widget)
+        assert widget.schema_version == MetricTile.schema_version
+        assert widget.props["inheritMetricFormats"] is False
+        assert widget.props["decimals"] == 2
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_commit_upgrades_pending_legacy_metric_props(
+    version: int,
+    canvas: Any,
+    session: Session,
+    mocker: MockerFixture,
+) -> None:
+    """A draft authored before the upgrade is migrated by checked_widgets."""
+    from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
+    from superset.widgets.builtin import MetricTile
+    from superset.widgets.registry import registry as widget_registry
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+    with patch.dict(widget_registry, {"metric-tile": MetricTile}):
+        apply_ops(
+            1, {"op": "add", "id": "sales", "widgetType": "metric-tile", "props": props}
+        )
+        widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+        ApplyCanvasOperationsCommand(
+            100,
+            2,
+            [],
+            strict=True,
+            widgets={
+                widget_id: StoredWidget(
+                    "metric-tile", version, "Sales", props, revision=1
+                )
+            },
+        ).run()
+    widget = saved_widget(session, widget_id)
+    assert widget.schema_version == MetricTile.schema_version
+    assert widget.props["inheritMetricFormats"] is False
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("stale_pending", [False, True])
+def test_table_legacy_column_formats_survive_unrelated_draft_saves(
+    version: int,
+    stale_pending: bool,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Read/edit/commit and old cached drafts discard formerly ignored formats."""
+    from superset.canvas.definition.render import render_context
+    from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
+    from superset.commands.canvas.draft import (
+        ApplyCanvasDraftOperationsCommand,
+        CreateCanvasDraftCommand,
+    )
+    from superset.widgets.builtin import AgGridTable
+    from superset.widgets.registry import registry as widget_registry
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    props = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+    legacy: dict[str, Any] = {
+        **props,
+        "inheritMetricFormats": False,
+        "columnDefs": [
+            {
+                "field": "count",
+                "numberFormat": "MMM YYYY",
+                "number_format": "invalid",
+                "dateFormat": "MMM YYYY",
+                "currencyFormat": {},
+                "currency_format": {},
+                "width": 100,
+            },
+            {
+                "field": "other",
+                "date_format": "%b %Y",
+                "numberFormat": "$.2s",
+                "currencyFormat": {"symbol": "USD"},
+            },
+        ],
+    }
+    if version == 1:
+        legacy["dataBinding"] = {
+            **props["dataBinding"],
+            "filters": [
+                {
+                    "expressionType": "SIMPLE",
+                    "subject": "region",
+                    "operator": "==",
+                    "comparator": "FR",
+                }
+            ],
+        }
+    expected_columns = [
+        {
+            key: value
+            for key, value in column.items()
+            if key
+            not in {
+                "dateFormat",
+                "date_format",
+                "numberFormat",
+                "number_format",
+                "currencyFormat",
+                "currency_format",
+            }
+        }
+        for column in legacy["columnDefs"]
+    ]
+    with patch.dict(widget_registry, {"ag-grid-table": AgGridTable}):
+        apply_ops(
+            1,
+            {"op": "add", "id": "sales", "widgetType": "ag-grid-table", "props": props},
+        )
+        widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+        widget = saved_widget(session, widget_id)
+        widget.schema_version = version
+        widget.props = legacy
+        session.commit()
+        if stale_pending:
+            ApplyCanvasOperationsCommand(
+                100,
+                2,
+                [],
+                strict=True,
+                widgets={
+                    widget_id: StoredWidget(
+                        "ag-grid-table", version, "Sales", legacy, revision=1
+                    )
+                },
+            ).run()
+        else:
+            rendered = render_context(json.loads(canvas.definition))
+            read_props = rendered["widgets"][widget_id]["props"]
+            assert read_props["columnDefs"] == expected_columns
+            read_props["columnDefs"][0]["width"] = 120
+            draft = CreateCanvasDraftCommand(canvas.id).run()
+            draft, _ = ApplyCanvasDraftOperationsCommand(
+                draft.token,
+                draft.revision,
+                ops({"op": "set_props", "id": "sales", "props": read_props}),
+            ).run()
+            assert commit_draft(client, draft).status_code == 200
+        session.refresh(widget)
+        assert widget.schema_version == 4
+        expected_columns[0]["width"] = 100 if stale_pending else 120
+        assert widget.props["columnDefs"] == expected_columns
+        assert widget.props["inheritMetricFormats"] is False
+
+        if version == 1:
+            assert widget.props["dataBinding"]["filters"] == [
+                {"column": "region", "op": "=", "value": "FR"}
+            ]

@@ -44,7 +44,15 @@ from pydantic import (
     ValidationError,
     ValidatorFunctionWrapHandler,
 )
+from pydantic_core import PydanticCustomError
 from superset_core.widgets import MetricControl
+
+from superset.utils.number_format import (
+    D3_FORMAT_RE,
+    is_valid_d3_format,
+    LEGACY_FORMAT_SHIMS,
+)
+from superset.utils.time_format import is_valid_d3_time_format
 
 FilterScalar = str | int | float | bool
 
@@ -290,7 +298,8 @@ class DataBinding(MetricControl):
             "this period: a monthly trend is `P1M` on a date dimension. "
             "`PT1H` hour, `P1D` day, `P1W` week, `P1M` month, `P3M` quarter, "
             "`P1Y` year; without `orderBy` the rows sort by period. Unset groups "
-            "by the raw values."
+            "by the raw values. Row values stay in the query's form: a monthly "
+            "period is `YYYY-MM` in templates, filters and orderBy."
         ),
     )
     filters: list[BindingFilter] = Field(
@@ -340,10 +349,149 @@ class DataBinding(MetricControl):
             ) from None
 
 
-class MetricTileControls(BaseModel):
+class MetricFormatInheritanceControls(BaseModel):
+    """Compatibility state for widgets created before saved-format inheritance."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    inherit_metric_formats: bool = Field(
+        default=True,
+        alias="inheritMetricFormats",
+        title="Saved metric format inheritance",
+        description=(
+            "Compatibility state: schema-version upgrades set false to preserve "
+            "legacy number displays. New widgets inherit saved metric formats."
+        ),
+        json_schema_extra={"x-hidden": True, "x-preserve-on-omit": True},
+    )
+
+
+class DisplayCurrency(BaseModel):
+    """Classic currency shape; an explicit control never looks up a dataset symbol."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    symbol: str = Field(
+        min_length=1,
+        max_length=128,
+        description=(
+            'Explicit currency symbol/code, e.g. "USD" or "EUR". Required when '
+            "currencyFormat is set; no default currency or dataset lookup. "
+            '"AUTO" has no currency-code data in Canvas and displays a plain number.'
+        ),
+    )
+    symbol_position: Literal["prefix", "suffix"] | None = Field(
+        default=None,
+        alias="symbolPosition",
+        description="Symbol placement; omit to follow the deployment locale.",
+    )
+
+    @field_validator("symbol")
+    @classmethod
+    def _configured_symbol(cls, value: str) -> str:
+        """Reject whitespace-only currency without changing configured symbols."""
+        if not value.strip():
+            raise ValueError("currencyFormat requires an explicit nonempty symbol")
+        return value
+
+
+class NumberDisplayControls(BaseModel):
+    """Optional classic formats, shared by metric tiles and table columns."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    number_format: str | None = Field(
+        default=None,
+        alias="numberFormat",
+        max_length=128,
+        title="Number format",
+        description=(
+            "Classic d3-format specifier or registered number format. "
+            "Examples: ',.2f' for grouped decimals, '.2s' for 10M, '$.2s' for "
+            "$10M, '.1%' for percentages. Omit/null/empty to follow the existing "
+            "fallback/inheritance policy. Overrides legacy decimals when set. "
+            "currencyFormat takes precedence over a dollar directive in numberFormat. "
+            "On tables this is the default for metric columns; columnDefs can "
+            "override each numeric column."
+        ),
+    )
+    currency_format: DisplayCurrency | None = Field(
+        default=None,
+        alias="currencyFormat",
+        title="Currency format",
+        description=(
+            'Classic currency object, e.g. {"symbol":"USD","symbolPosition":"prefix"}. '
+            "Requires an explicit symbol. Omit to inherit at render time. "
+            "On a column, explicit null disables table/saved currency objects; "
+            "at widget level null follows the existing fallback policy. "
+            "Uses classic symbol spacing; for a compact literal dollar with no "
+            "currency metadata use numberFormat '$.2s'. Table columnDefs override "
+            "this metric-column default."
+        ),
+    )
+
+    @field_validator("number_format")
+    @classmethod
+    def _valid_number_format(cls, value: str | None) -> str | None:
+        """Use the same number-format grammar as other Superset write boundaries."""
+        if not is_valid_d3_format(value):
+            raise ValueError("Invalid d3 number format; use ',.2f', '.2s' or '$.2s'")
+        return value or None
+
+
+class TableColumnDisplayControls(NumberDisplayControls):
+    """Validate known display controls while preserving legacy AG Grid options."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+    date_format: str | None = Field(
+        default=None,
+        alias="dateFormat",
+        max_length=128,
+        title="Date format",
+        description=(
+            "Optional d3-time-format for this column only, e.g. '%b %Y' renders "
+            "a monthly bucket as Jan 2003; '%Y-%m-%d' renders a date. "
+            "Use percent directives or a registered name such as 'smart_date', "
+            "not Moment tokens (MMM YYYY) or ECharts time templates. "
+            "Applies only to temporal result columns: canonical query dates or "
+            "epoch milliseconds are parsed as UTC. On temporal columns it "
+            "takes precedence over number/currency formats for this column. "
+            "Omit/null/empty to keep the original display, including YYYY-MM "
+            "monthly buckets. Never changes row values or sorting."
+        ),
+    )
+
+    @field_validator("date_format")
+    @classmethod
+    def _valid_date_format(cls, value: str | None) -> str | None:
+        """Reject wrong-dialect and unsupported directives at the column path."""
+        value = value.strip() if value is not None else None
+        if not is_valid_d3_time_format(value):
+            raise ValueError(
+                "Invalid d3 date format; use '%b %Y', '%Y-%m-%d' or 'smart_date'; "
+                "Moment tokens and directives %D, %F, %h are unsupported"
+            )
+        return value or None
+
+
+# Pydantic serves inherited fields first; these pin the required Data control
+# first and the hidden compatibility flag last, as ``DataBinding`` does.
+class MetricTileControls(NumberDisplayControls, MetricFormatInheritanceControls):
     """Controls for the ``metric-tile`` widget (a single "big number")."""
 
     model_config = ConfigDict(populate_by_name=True)
+
+    field_order: ClassVar[list[str]] = [
+        "dataBinding",
+        "numberFormat",
+        "currencyFormat",
+        "decimals",
+        "prefix",
+        "suffix",
+        "label",
+        "inheritMetricFormats",
+    ]
 
     data_binding: DataBinding = Field(
         alias="dataBinding",
@@ -358,17 +506,27 @@ class MetricTileControls(BaseModel):
         ge=0,
         le=10,
         title="Decimal places",
-        description="How many decimal places to show.",
+        description=(
+            "Legacy full-value decimal places; positive values override saved "
+            "numeric precision, but explicit numberFormat wins. Zero keeps "
+            "the saved format or compact default."
+        ),
     )
     prefix: str = Field(
         default="",
         title="Prefix",
-        description='Text shown before the value (e.g. "$").',
+        description=(
+            'Text before the value (e.g. "$"); suppresses all inherited formats. '
+            "Do not combine with an explicit currencyFormat."
+        ),
     )
     suffix: str = Field(
         default="",
         title="Suffix",
-        description='Text shown after the value (e.g. "%").',
+        description=(
+            'Text after the value (e.g. "%"); suppresses all inherited formats. '
+            "Do not combine with an explicit currencyFormat."
+        ),
     )
     label: str = Field(
         default="",
@@ -376,24 +534,75 @@ class MetricTileControls(BaseModel):
         description="Caption under the number. Defaults to the column name.",
     )
 
+    @model_validator(mode="after")
+    def _no_duplicate_currency(self) -> MetricTileControls:
+        """Reject conflicting affixes and currency, including registered aliases."""
+        affix = self.prefix + self.suffix
+        canonical = LEGACY_FORMAT_SHIMS.get(
+            self.number_format or "", self.number_format or ""
+        )
+        spec = D3_FORMAT_RE.fullmatch(canonical)
+        currency_directive = spec is not None and spec[4] == "$"
+        # Name only keys the payload carries, at the key that conflicts.
+        if affix and self.currency_format is not None:
+            path = "currencyFormat"
+            message = (
+                "prefix/suffix and currencyFormat both add currency text; "
+                "remove the affix or currencyFormat"
+            )
+        elif "$" in affix and currency_directive:
+            path = "numberFormat"
+            message = (
+                "A '$' in prefix/suffix and numberFormat's currency directive "
+                "both add a dollar sign; remove the '$' affix or use a "
+                "numberFormat without a currency directive"
+            )
+        else:
+            return self
+        raise ValidationError.from_exception_data(
+            "Metric tile display formats",
+            [
+                {
+                    "type": PydanticCustomError("duplicate_currency", message),
+                    "loc": (path,),
+                }
+            ],
+        )
 
-class AgGridTableControls(BaseModel):
+
+class AgGridTableControls(NumberDisplayControls, MetricFormatInheritanceControls):
     """Controls for the ``ag-grid-table`` widget (query results as a table)."""
 
     model_config = ConfigDict(populate_by_name=True)
+
+    field_order: ClassVar[list[str]] = [
+        "dataBinding",
+        "numberFormat",
+        "currencyFormat",
+        "columnDefs",
+        "inheritMetricFormats",
+    ]
 
     data_binding: DataBinding = Field(
         alias="dataBinding",
         title="Data",
         description="The query whose rows fill the table.",
     )
-    column_defs: list[dict[str, Any]] = Field(
+    column_defs: list[TableColumnDisplayControls] = Field(
         default_factory=list,
         alias="columnDefs",
         title="Column definitions",
         description=(
             "Optional AG Grid column definitions. When empty, columns are "
-            "derived one-to-one from the query result columns."
+            "derived one-to-one from the query result columns. Each object names "
+            "a field and optional headerName; set numberFormat/currencyFormat "
+            "on that object to override one numeric column, including a numeric "
+            "dimension. Per-column formats beat table defaults, then saved metric "
+            "metadata. Set currencyFormat to null on a column to opt out of "
+            "table and saved currency objects; numberFormat remains independent. "
+            "Set dateFormat on a temporal column for an opt-in d3 date display "
+            "such as '%b %Y'; omit it to keep the original values. "
+            "Other AG Grid options are preserved."
         ),
         json_schema_extra={"x-control": "code", "x-language": "json"},
     )
@@ -594,7 +803,7 @@ class EchartsChrome(BaseModel):
     )
 
 
-class EchartsControls(BaseModel):
+class EchartsControls(MetricFormatInheritanceControls):
     """Controls for the ``echarts`` widget (a chart from a raw ECharts option).
 
     Not modeled field-by-field: ``echartsOptions`` is a near-raw ECharts
@@ -616,6 +825,15 @@ class EchartsControls(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    field_order: ClassVar[list[str]] = [
+        "dataBinding",
+        "echartsOptions",
+        "chartType",
+        "customize",
+        "chrome",
+        "inheritMetricFormats",
+    ]
+
     @field_validator("echarts_options")
     @classmethod
     def _no_javascript(cls, options: dict[str, Any]) -> dict[str, Any]:
@@ -629,7 +847,13 @@ class EchartsControls(BaseModel):
     data_binding: DataBinding = Field(
         alias="dataBinding",
         title="Data",
-        description="The query whose rows the ECharts option's $bind markers read.",
+        description=(
+            "The query whose rows the ECharts option's $bind markers read. "
+            "With `timeGrain` `P1M`, new category axes display months as "
+            "`Jan 2003` by default, while values for templates, filters and "
+            "orderBy remain `YYYY-MM`. Do not add an axis formatter just to "
+            "name months."
+        ),
     )
     echarts_options: dict[str, Any] = Field(
         default_factory=dict,

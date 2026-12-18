@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { PlacementData, MonthlyFormats } from './chartData';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import {
   fireEvent,
@@ -26,7 +27,9 @@ import {
 import EchartsRenderer from './EchartsRenderer';
 
 const mockRows = {
+  monthlyFormats: undefined as MonthlyFormats | undefined,
   rows: [{ x: 1 }] as Record<string, unknown>[],
+  fields: undefined as PlacementData['fields'],
   loading: false,
   error: undefined as string | undefined,
 };
@@ -83,6 +86,8 @@ beforeEach(() => {
   mockSetOption.mockClear();
   Object.assign(mockRows, {
     rows: [{ x: 1 }],
+    monthlyFormats: undefined,
+    fields: undefined,
     loading: false,
     error: undefined,
   });
@@ -154,5 +159,64 @@ test('every drawn tooltip of an array is rich text', async () => {
   ]);
   tooltips.forEach((tooltip: Record<string, unknown>) =>
     expect(tooltip).not.toHaveProperty('confine'),
+  );
+});
+
+test.each([true, false])(
+  'structured metric lineage respects inheritance %s even when renamed',
+  async inheritMetricFormats => {
+    mockRows.rows = [{ month: 'Jan', revenue: 1200000 }];
+    mockRows.fields = {
+      revenue: { role: 'metric', currency: { symbol: 'USD' } },
+    };
+    render(
+      <EchartsRenderer
+        {...widget}
+        props={{
+          inheritMetricFormats,
+          chartType: 'bar',
+          dataBinding: { metrics: ['revenue'], dimensions: ['month'] },
+          customize: { series: { revenue: { displayName: 'Sales' } } },
+        }}
+      />,
+      { useRedux: true, useRouter: true },
+    );
+    await waitFor(() => expect(mockSetOption).toHaveBeenCalled());
+    const option = mockSetOption.mock.calls.at(-1)?.[0];
+    expect(option.series[0].name).toBe('Sales');
+    expect(
+      (option.series[0].tooltip ?? option.tooltip).valueFormatter(1200000),
+    ).toBe(inheritMetricFormats ? '$ 1.2M' : '1.2M');
+  },
+);
+
+test('the drawn monthly category axis uses presentation metadata without changing its values', async () => {
+  Object.assign(mockRows, {
+    rows: [{ month: '2003-01', amount: 1200000 }],
+    fields: { amount: { role: 'metric', currency: { symbol: 'USD' } } },
+    monthlyFormats: { month: '%b %Y' },
+  });
+  render(
+    <EchartsRenderer
+      {...widget}
+      props={{
+        chartType: 'line',
+        dataBinding: {
+          datasetId: 13,
+          dimensions: ['month'],
+          metrics: ['amount'],
+          timeGrain: 'P1M',
+        },
+      }}
+    />,
+    { useRedux: true, useRouter: true },
+  );
+  await waitFor(() => expect(mockSetOption).toHaveBeenCalled());
+  const [[{ xAxis, series, tooltip }]] = mockSetOption.mock.calls;
+  expect(xAxis.data).toEqual(['2003-01']);
+  expect((series[0].tooltip ?? tooltip).valueFormatter(1200000)).toBe('$ 1.2M');
+  expect(xAxis.axisLabel.formatter('2003-01')).toBe('Jan 2003');
+  expect(xAxis.axisPointer.label.formatter({ value: '2003-01' })).toBe(
+    'Jan 2003',
   );
 });

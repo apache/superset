@@ -24,6 +24,34 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Canvas ECharts, KPI tiles and tables use widget schema version 4 for explicit
+  number, currency and date controls and readable monthly chart labels. A single
+  chained v3-to-v4 props migrator removes previously ignored
+  `numberFormat`/`currencyFormat`/`dateFormat` column keys (including snake-case
+  aliases) and pins unformatted monthly ECharts category axes to their canonical
+  `YYYY-MM` labels. Existing saved canvases keep their display and remain editable;
+  unrelated column properties, explicit axis formats and earlier compatibility
+  pins survive. New controls authored at v4 are active.
+  New monthly category axes default to UTC `%b %Y` (`Jan 2003`), with matching
+  axis-trigger tooltip headers. Item-trigger tooltips retain raw values. Table
+  dates change only with an opt-in `columnDefs[].dateFormat` on a temporal result
+  column; omitted formats preserve table display. Column currency null opts out
+  of table/saved currency objects. Any KPI affix conflicts with an explicit
+  currency object; literal dollar affixes also conflict with dollar directives,
+  including registered aliases. Raw values and query ordering are unchanged.
+  This is a widget-props migration, not a database migration.
+
+- Canvas ECharts, KPI tiles and tables inherit saved metric formats starting
+  at schema version 3. The chained
+  props migrator pins `inheritMetricFormats: false` on existing version 1/2
+  instances so upgrades and unrelated edits preserve their number displays.
+  Replacement writes retain an omitted compatibility flag; MCP control schemas
+  omit this internal field, and new widgets leave it unset.
+  Newly created instances inherit saved metric formats when no explicit widget
+  format applies. Positive KPI decimals and explicit ECharts templates retain
+  precedence; nonempty KPI affixes suppress the entire inherited format. No deployment
+  currency default or database migration is introduced (CANVAS remains opt-in).
+
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and

@@ -16,6 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { FieldMetadata } from './chartData';
+import { seriesFieldFormats } from './fieldFormats';
 import { formatNumberValue, withNumberFormats } from './numberFormat';
 
 type Fn = (...args: unknown[]) => unknown;
@@ -189,4 +191,163 @@ test('value axes format their labels unless they set a formatter', () => {
   expect(
     withNumberFormats({ yAxis: { axisLabel: { formatter: custom } } }).yAxis,
   ).toEqual({ axisLabel: { formatter: custom } });
+});
+
+const usd: FieldMetadata = {
+  role: 'metric',
+  d3format: ',.2f',
+  currency: { symbol: 'USD', symbolPosition: 'prefix' },
+};
+const eur: FieldMetadata = {
+  ...usd,
+  currency: { symbol: 'EUR', symbolPosition: 'suffix' },
+};
+const rawOption = {
+  xAxis: { type: 'category', data: ['a'] },
+  yAxis: { type: 'value' },
+  tooltip: { trigger: 'axis' },
+  series: [{ type: 'bar', data: [1200000], label: { show: true } }],
+};
+
+test('saved metadata formats default labels, series tooltips and compatible axes', () => {
+  const option = withNumberFormats(rawOption, [usd]);
+  const [series] = seriesOf(option);
+  expect(labelFormatter(series)({ value: 1200000 })).toBe('$ 1,200,000.00');
+  expect(((series.tooltip as Rec).valueFormatter as Fn)(1200000)).toBe(
+    '$ 1,200,000.00',
+  );
+  expect(
+    ((option.yAxis as Rec).axisLabel as { formatter: Fn }).formatter(1200000),
+  ).toBe('$ 1,200,000.00');
+});
+
+test('mixed currencies share a neutral axis but preserve each series tooltip', () => {
+  const option = withNumberFormats(
+    { ...rawOption, series: [rawOption.series[0], rawOption.series[0]] },
+    [usd, eur],
+  );
+  expect(
+    ((option.yAxis as Rec).axisLabel as { formatter: Fn }).formatter(1200000),
+  ).toBe('1.2M');
+  expect(
+    seriesOf(option).map(s =>
+      ((s.tooltip as Rec).valueFormatter as Fn)(1200000),
+    ),
+  ).toEqual(['$ 1,200,000.00', '1,200,000.00 €']);
+});
+
+test('author templates and explicit functions do not inherit symbols or precision', () => {
+  const option = withNumberFormats(
+    {
+      ...rawOption,
+      yAxis: { type: 'value', axisLabel: { formatter: '${value}' } },
+      tooltip: { formatter: '{c} USD' },
+      series: [{ ...rawOption.series[0], label: { formatter: '${c}' } }],
+    },
+    [usd],
+  );
+  expect(labelFormatter(seriesOf(option)[0])({ value: 1200000 })).toBe('$1.2M');
+  expect(
+    ((option.yAxis as Rec).axisLabel as { formatter: Fn }).formatter(1200000),
+  ).toBe('$1.2M');
+  expect(seriesOf(option)[0].tooltip).toBeUndefined();
+  expect(((option.tooltip as Rec).formatter as Fn)({ value: 1200000 })).toBe(
+    '1.2M USD',
+  );
+});
+
+test('lineage comes only from scalar metric binds, not names, tuples or ad-hoc labels', () => {
+  const series = [
+    {
+      name: 'renamed',
+      data: { $bind: { source: 'metric', alias: 'revenue' } },
+    },
+    { name: 'revenue', data: [1200000] },
+    { data: { $bind: { source: 'dimension', alias: 'revenue' } } },
+    { data: { $bind: { source: 'tuples', fields: ['year', 'revenue'] } } },
+    { data: { $bind: { source: 'metric', alias: 'adhoc' } } },
+  ];
+  expect(seriesFieldFormats({ series }, { revenue: usd })).toEqual([
+    usd,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
+test('scalar record value bindings inherit, but hierarchical records do not', () => {
+  const record = {
+    type: 'pie',
+    data: {
+      $bind: {
+        source: 'records',
+        fields: { name: 'country', value: 'revenue' },
+      },
+    },
+  };
+  expect(seriesFieldFormats({ series: [record] }, { revenue: usd })).toEqual([
+    usd,
+  ]);
+  expect(
+    seriesFieldFormats(
+      {
+        series: [
+          {
+            ...record,
+            data: {
+              $bind: {
+                source: 'records',
+                fields: { value: 'revenue', children: 'children' },
+              },
+            },
+          },
+        ],
+      },
+      { revenue: usd },
+    ),
+  ).toEqual([undefined]);
+});
+
+test('dual axes resolve currencies independently and offset defaults retain full precision', () => {
+  const option = withNumberFormats(
+    {
+      ...rawOption,
+      yAxis: [{ type: 'value' }, { type: 'value', scale: true }],
+      series: [rawOption.series[0], { ...rawOption.series[0], yAxisIndex: 1 }],
+    },
+    [
+      usd,
+      { role: 'metric', currency: { symbol: 'EUR', symbolPosition: 'suffix' } },
+    ],
+  );
+  const axes = option.yAxis as Rec[];
+  expect((axes[0].axisLabel as { formatter: Fn }).formatter(1200000)).toBe(
+    '$ 1,200,000.00',
+  );
+  expect((axes[1].axisLabel as { formatter: Fn }).formatter(1200000)).toBe(
+    '1,200,000 €',
+  );
+});
+
+test('a raw time x-axis does not block saved y-axis units', () => {
+  const option = withNumberFormats(
+    {
+      xAxis: { type: 'time' },
+      yAxis: { type: 'value' },
+      series: [{ type: 'line', data: [1200000] }],
+    },
+    [
+      {
+        role: 'metric',
+        d3format: ',.0f',
+        currency: { symbol: 'USD', symbolPosition: 'prefix' },
+      },
+    ],
+  );
+  expect(
+    (
+      option.yAxis as { axisLabel: { formatter: (value: number) => string } }
+    ).axisLabel.formatter(1200000),
+  ).toBe('$ 1,200,000');
 });
