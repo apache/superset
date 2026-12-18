@@ -611,7 +611,8 @@ filter. Charts with no recorded answer, which
 includes every chart saved before this behavior existed, get the dashboard time
 range on their temporal x-axis, with a new filter on it when it has none. A
 chart with no known time column, such as a table, applies the range to every
-time filter. A Custom SQL x-axis is read with the SQL dialect of the dataset's
+time filter. On a Mixed Timeseries chart, each query's filters follow these
+rules with that query's own time filters. A Custom SQL x-axis is read with the SQL dialect of the dataset's
 database, so quoting follows the database: `"created_at"` names the column on
 Postgres but is a string on MySQL or BigQuery. An expression that does not
 parse, uses Jinja or comments, or reads more than one datetime column applies
