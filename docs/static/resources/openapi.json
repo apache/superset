@@ -22929,7 +22929,7 @@
                 }
               }
             },
-            "description": "Invalid parameters, with message mapping fields to errors and errors listing each refresh setting with its code. A copy is a new dashboard, so with AUTO_REFRESH_POLICY enabled its refresh settings must fit the administrator's current limits. When only those limits are broken, refresh_policy_adjustments lists the changes ({field, old, new}, in seconds) that fit them, and adjusted_refresh_settings holds the auto_refresh_policy and refresh_frequency to send in json_metadata to copy within them. Nothing is copied."
+            "description": "Invalid parameters, with message mapping fields to errors and errors listing each refresh setting with its code. A copy is a new dashboard, so with AUTO_REFRESH_POLICY enabled its refresh settings must fit the administrator's current limits. When only those limits are broken and a valid standard interval is available, refresh_policy_adjustments lists the changes ({field, old, new}, in seconds) that fit them, and adjusted_refresh_settings holds the auto_refresh_policy and refresh_frequency to send in json_metadata to copy within them. Nothing is copied."
           },
           "500": {
             "$ref": "#/components/responses/500"

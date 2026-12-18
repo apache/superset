@@ -1043,9 +1043,10 @@ to “Don't refresh”.
 For an allowed policy, omit each saved value below the administrator's minimum
 on updates. You can change one bound and omit the other. The resulting range
 and default must still satisfy the dashboard's own rules when you change
-refresh settings. Explicitly submitting a low value, even an exact copy of
-the saved value, returns HTTP 422 with `below_minimum` for a positive default
-or `invalid_boundary` for each low bound. A version restore submits the values
+refresh settings. A PUT that explicitly supplies a low positive default or
+active bound returns HTTP 422, even if the value is unchanged. For a standard
+default below the minimum, the code is `below_minimum`. A low active bound
+returns `invalid_boundary`. A version restore submits the values
 in the snapshot. Other unchanged invalid settings appear as
 warnings in Properties and do not block unrelated saves. For example, a rename can
 preserve an old text or fractional default. A new default must be zero or a
@@ -1065,10 +1066,10 @@ with actor, dashboard, timestamp, previous/new policy and write source.
 A copy is a new dashboard, so no copy exceeds the administrator's current limits:
 its policy and default refresh frequency are checked like a new dashboard's
 against the current interval list and minimum, including bounds and a default the
-source keeps from an earlier list. When only those limits are broken, **Save as**
-and version history **Open as new** open **Adjust refresh settings?**, which says
-why and lists each change that fits
-the copy within them, for example “Longest interval: 6 hours → 1 hour”. A bound
+source keeps from an earlier list. If only those limits are broken and a valid
+standard interval is available, **Save as** and version history **Open as new**
+show **Adjust refresh settings?**. The dialog explains why and lists each
+proposed change, for example “Longest interval: 6 hours → 1 hour”. A bound
 moves to the nearest allowed interval: up for a shortest interval and down for a
 longest one when such an interval exists, otherwise to the closest one. A default
 inside the dashboard's own bounds moves to the nearest allowed interval within the
@@ -1076,13 +1077,14 @@ new bounds, the longer one first. **Adjust and copy**
 saves the copy with these changes; **Cancel** copies nothing. The source dashboard
 is not changed, and a copy that already fits saves without the question. A copy
 refused for another reason, for example a positive default under a policy that
-prohibits auto-refresh, shows the error. The copy API answers 422 with the errors,
-nothing is copied, and when only the administrator's limits are broken the
-response adds `refresh_policy_adjustments` (`field`, `old`, `new`, in seconds) and
-`adjusted_refresh_settings`; send that `auto_refresh_policy` and
+prohibits auto-refresh, shows the error. The copy API returns HTTP 422 with the
+errors and creates no copy. If only the administrator's limits are broken and a
+valid standard interval is available, the response adds
+`refresh_policy_adjustments` (`field`, `old`, `new`, in seconds) and
+`adjusted_refresh_settings`. Send that `auto_refresh_policy` and
 `refresh_frequency` in `json_metadata` to copy within the limits. The MCP
-`duplicate_dashboard` tool refuses with the errors and the changes, and points to
-**Save as**.
+`duplicate_dashboard` tool reports the errors. When it can suggest changes,
+it lists them and points to **Save as**.
 
 Imports (v1 dashboard and assets bundles, through the UI, the API or
 `superset import-dashboards`, and legacy CLI imports) check each imported policy
