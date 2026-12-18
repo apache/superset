@@ -1647,6 +1647,15 @@ class WebDriverPlaywright(WebDriverProxy):
                         f"Browser crashed while taking a screenshot "
                         f"(possibly out of memory): {ex}"
                     ) from ex
+        except PlaywrightError as ex:
+            # Navigation and the headstart wait run outside the handler above.
+            if isinstance(ex, BrowserCrashedError) or not is_browser_crash(ex):
+                raise
+            first_line = str(ex).partition("\n")[0]
+            raise BrowserCrashedError(
+                "Browser crashed while loading the page (possibly out of memory): "
+                f"{first_line}"
+            ) from ex
         finally:
             context.close()
         return img
