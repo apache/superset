@@ -68,6 +68,7 @@ class ExtensionStorageEntry(CoreModel):
     is_encrypted: bool
     #: Hidden from the storage REST API, see `PersistentSetOptions.server_only`.
     server_only: bool
+    frontend_access: str
 
     # Audit fields
     created_on: "datetime | None"

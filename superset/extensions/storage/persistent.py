@@ -34,6 +34,7 @@ from superset_core.extensions.storage.persistent import (
     PersistentState as CorePersistentState,
 )
 
+from superset.extensions.storage.access import DEFAULT_FRONTEND_ACCESS
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec
 from superset.extensions.storage.persistent_dao import ExtensionStorageDAO
 from superset.extensions.storage.utils import (
@@ -119,7 +120,10 @@ class SharedPersistentStateAccessor:
             (default "json").
         :param options: Optional `PersistentSetOptions`, e.g. `encrypt=True`
             to store the value encrypted at rest, or `codec="pickle"` to
-            store a value that isn't JSON-serializable.
+            store a value that isn't JSON-serializable. `frontend_access`
+            (default "none") sets how much of the entry the frontend storage
+            REST routes serve, to any user holding the generic extension storage
+            permissions.
         :raises ExtensionStorageValueTooLarge: if the encoded value exceeds
             MAX_VALUE_SIZE.
         :raises ExtensionStorageQuotaExceeded: if this write would exceed the
@@ -129,6 +133,9 @@ class SharedPersistentStateAccessor:
         encrypt = options.encrypt if options is not None else False
         codec = options.codec if options is not None else DEFAULT_CODEC
         server_only = options.server_only if options is not None else False
+        frontend_access = (
+            options.frontend_access if options is not None else DEFAULT_FRONTEND_ACCESS
+        )
         ExtensionStorageDAO.set(
             extension_id,
             key,
@@ -137,6 +144,7 @@ class SharedPersistentStateAccessor:
             user_fk=None,
             encrypt=encrypt,
             server_only=server_only,
+            frontend_access=frontend_access,
         )
 
     def list(self, options: PersistentListOptions) -> PersistentListResult:
@@ -217,6 +225,9 @@ class PersistentState(CorePersistentState):
         encrypt = options.encrypt if options is not None else False
         codec = options.codec if options is not None else DEFAULT_CODEC
         server_only = options.server_only if options is not None else False
+        frontend_access = (
+            options.frontend_access if options is not None else DEFAULT_FRONTEND_ACCESS
+        )
         ExtensionStorageDAO.set(
             extension_id,
             key,
@@ -225,6 +236,7 @@ class PersistentState(CorePersistentState):
             user_fk=user_id,
             encrypt=encrypt,
             server_only=server_only,
+            frontend_access=frontend_access,
         )
 
     @staticmethod

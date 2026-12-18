@@ -53,7 +53,8 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
     the codec used to encode it (codec), so the same bytes can be decoded
     back into a value on read. When is_encrypted is True the value has been
     encrypted at the DAO layer using Fernet and must be decrypted before
-    decoding.
+    decoding. frontend_access bounds what the storage REST routes serve of
+    a shared row.
     """
 
     __tablename__ = "extension_storage"
@@ -111,6 +112,13 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
     # regular row can share a key. The storage REST API only ever sees rows
     # where this is false.
     server_only = Column(Boolean, nullable=False, default=False)
+    # How much of a shared row the storage REST routes serve: "none", "read"
+    # or "readwrite" (see `superset.extensions.storage.access`). Only the
+    # extension's backend sets or widens it; rows from before the column
+    # existed are "none".
+    frontend_access = Column(
+        String(16), nullable=False, default="none", server_default="none"
+    )
 
     __table_args__ = (
         # user_fk, resource_type, and resource_uuid are nullable, and

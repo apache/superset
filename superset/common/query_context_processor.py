@@ -795,15 +795,16 @@ class QueryContextProcessor:
                         str(query_obj.metrics[idx])
                         if not is_adhoc_metric(query_obj.metrics[idx])
                         else (
-                            str(
-                                cast(AdhocMetric, query_obj.metrics[idx])[
-                                    "sqlExpression"
-                                ]
-                            )
-                            if cast(AdhocMetric, query_obj.metrics[idx])[
+                            str(sql_expression)
+                            if cast(AdhocMetric, query_obj.metrics[idx]).get(
                                 "expressionType"
-                            ]
+                            )
                             == "SQL"
+                            and (
+                                sql_expression := cast(
+                                    AdhocMetric, query_obj.metrics[idx]
+                                ).get("sqlExpression")
+                            )
                             else metric_name
                         )
                     ),
@@ -1356,7 +1357,8 @@ class QueryContextProcessor:
         if self._query_context.result_format in ChartDataResultFormat.table_like():
             include_index = not isinstance(df.index, pd.RangeIndex)
             columns = list(df.columns)
-            verbose_map = self._qc_datasource.data.get("verbose_map", {})
+            datasource_data = self._qc_datasource.data
+            verbose_map = datasource_data.get("verbose_map", {})
             if verbose_map:
                 df.columns = [verbose_map.get(column, column) for column in columns]
 
@@ -1407,7 +1409,7 @@ class QueryContextProcessor:
                     )
                     result = write_explore_xlsx(
                         df,
-                        attach_datasource_formats(form_data, self._qc_datasource.data),
+                        attach_datasource_formats(form_data, datasource_data),
                         include_index=include_index,
                         number_format=None,
                         export_kwargs=export_kwargs,

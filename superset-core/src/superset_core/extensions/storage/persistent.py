@@ -65,6 +65,8 @@ Usage (via extension context - preferred):
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Protocol
 
+from superset_core.extensions.storage.access import FrontendAccess
+
 
 @dataclass(frozen=True)
 class PersistentSetOptions:
@@ -84,6 +86,13 @@ class PersistentSetOptions:
     #: entry under the same key are two separate entries, so reach it with
     #: `server_only=True` on `get`, `remove` and `PersistentListOptions` too.
     server_only: bool = False
+    #: How much of this entry the frontend storage REST routes serve, for
+    #: shared entries: "none" (default), "read" or "readwrite". Any user
+    #: holding the generic extension storage permissions gets that access.
+    #: Each backend `set` replaces the entry's value; REST writes can only
+    #: narrow it. A key created over REST before the backend wrote it is
+    #: "readwrite" until then. Ignored for user-scoped entries.
+    frontend_access: FrontendAccess = "none"
 
 
 @dataclass(frozen=True)

@@ -30,9 +30,13 @@ create_table: ModuleType = import_module(
     "superset.migrations.versions."
     "2026-07-07_12-00_e5f6a7b8c9d0_add_extension_storage_table"
 )
+add_frontend_access: ModuleType = import_module(
+    "superset.migrations.versions."
+    "2026-12-14_12-00_1f5e57f7e953_add_frontend_access_to_extension_storage"
+)
 migration: ModuleType = import_module(
     "superset.migrations.versions."
-    "2026-12-12_12-00_7c3e9a1f2b64_add_server_only_to_extension_storage"
+    "2026-12-18_12-00_7c3e9a1f2b64_add_server_only_to_extension_storage"
 )
 
 
@@ -69,6 +73,7 @@ def test_upgrade_scopes_key_by_server_only_and_downgrade_drops_those_rows() -> N
         connection.exec_driver_sql("CREATE TABLE ab_user (id INTEGER PRIMARY KEY)")
         with Operations.context(MigrationContext.configure(connection)):
             create_table.upgrade()
+            add_frontend_access.upgrade()
         _insert(connection, 1, None)
 
         with Operations.context(MigrationContext.configure(connection)):
@@ -79,6 +84,17 @@ def test_upgrade_scopes_key_by_server_only_and_downgrade_drops_those_rows() -> N
             sa.text("SELECT server_only FROM extension_storage")
         ).scalars().all() == [False]
 
+        # The batch rebuild keeps the column and its server default.
+        frontend_access = next(
+            column
+            for column in sa.inspect(connection).get_columns("extension_storage")
+            if column["name"] == "frontend_access"
+        )
+        assert "none" in str(frontend_access["default"])
+        assert connection.execute(
+            sa.text("SELECT frontend_access FROM extension_storage")
+        ).scalars().all() == ["none"]
+
         _insert(connection, 2, True)
         with pytest.raises(IntegrityError), connection.begin_nested():
             _insert(connection, 3, True)
@@ -86,10 +102,12 @@ def test_upgrade_scopes_key_by_server_only_and_downgrade_drops_those_rows() -> N
         with Operations.context(MigrationContext.configure(connection)):
             migration.downgrade()
         assert _unique_constraints(connection) == [scoped_key]
-        assert "server_only" not in {
+        columns = {
             column["name"]
             for column in sa.inspect(connection).get_columns("extension_storage")
         }
+        assert "server_only" not in columns
+        assert "frontend_access" in columns
         assert connection.execute(
             sa.text("SELECT id FROM extension_storage")
         ).scalars().all() == [1]
