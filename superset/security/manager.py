@@ -7870,6 +7870,83 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             raw_token, secret, algorithms=[algo], audience=audience
         )
 
+    def load_user_jwt(
+        self, _jwt_header: dict[str, Any], jwt_data: dict[str, Any]
+    ) -> Any:
+        """Resolve the user for a JWT access or refresh token.
+
+        Extends FAB's lookup with the session-invalidation rule: a token issued
+        (``iat``) before the user's invalidation epoch is not accepted, the same
+        as a browser session that logged in before it. Returning ``None`` makes
+        flask-jwt-extended answer 401, both for API requests and for the token
+        refresh endpoint.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.security.session_invalidation import is_credential_invalidated
+
+        had_user = "user" in g
+        previous_user = g.get("user")
+        user = super().load_user_jwt(_jwt_header, jwt_data)
+        if user is not None and is_credential_invalidated(user, jwt_data.get("iat")):
+            # FAB already set ``g.user``; put back what was there before.
+            if had_user:
+                g.user = previous_user
+            else:
+                g.pop("user", None)
+            return None
+        return user
+
+    def _find_api_key(self, api_key_string: str) -> Any:
+        """Return the ``ApiKey`` row matching ``api_key_string``, if any.
+
+        The same cheap, indexed lookup FAB's ``validate_api_key`` performs;
+        it does not verify the key hash or active status.
+        """
+        lookup = self._compute_lookup_hash(api_key_string)  # type: ignore[attr-defined]
+        return (
+            self.session.query(self.api_key_model)  # type: ignore[attr-defined]
+            .filter(self.api_key_model.lookup_hash == lookup)
+            .one_or_none()
+        )
+
+    def validate_api_key(self, api_key_string: str) -> Any:
+        """Validate an API key and return its user.
+
+        Extends FAB's validation with the session-invalidation rule: a key
+        created before the user's invalidation epoch is not accepted, the same
+        as a browser session that logged in before it. Every API-key entry
+        point (FAB's ``protect``, ``BaseSupersetApi`` and MCP) calls this.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.security.session_invalidation import (
+            has_sign_out_time,
+            is_credential_invalidated,
+        )
+
+        had_user = "user" in g
+        previous_user = g.get("user")
+        user = super().validate_api_key(api_key_string)  # type: ignore[misc]
+        if user is None or not has_sign_out_time(user):
+            return user
+
+        api_key = self._find_api_key(api_key_string)
+        created_on = getattr(api_key, "created_on", None)
+        # FAB stamps ``created_on`` with a naive local ``datetime.now()``, and
+        # ``timestamp()`` reads a naive value as local time, so this is the
+        # key's creation instant in epoch seconds.
+        issued_at = created_on.timestamp() if created_on is not None else None
+        if not is_credential_invalidated(user, issued_at):
+            return user
+
+        # FAB already marked the request as authenticated by this key; undo it.
+        g.pop("_api_key_user", None)
+        if had_user:
+            g.user = previous_user
+        else:
+            g.pop("user", None)
+        logger.info("API key was created before the user's sign-out time")
+        return None
+
     def get_api_key_scopes(self, api_key_string: str) -> Optional[str]:
         """Return the ``scopes`` value for a validated API key.
 
@@ -7882,12 +7959,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         ``validate_api_key`` has already succeeded for this token — this
         method does not itself verify the key hash or active status.
         """
-        lookup = self._compute_lookup_hash(api_key_string)  # type: ignore[attr-defined]
-        api_key = (
-            self.session.query(self.api_key_model)  # type: ignore[attr-defined]
-            .filter(self.api_key_model.lookup_hash == lookup)
-            .one_or_none()
-        )
+        api_key = self._find_api_key(api_key_string)
         return api_key.scopes if api_key else None
 
     def _validate_requested_api_key_scopes(
