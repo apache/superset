@@ -154,6 +154,22 @@ def current_props(
     return widget.normalize_control_values(upgraded)
 
 
+def saved_props(
+    widget: type[Widget], props: dict[str, Any], version: int | None
+) -> dict[str, Any]:
+    """
+    Stored props to compare a write against, at ``widget``'s current version.
+
+    Props that can't be upgraded (a newer version, or a failing migrator) are
+    kept as stored, as ``upgrade_props`` asks of callers, so a full
+    replacement can still repair them.
+    """
+    try:
+        return current_props(widget, props, version)
+    except ValueError:
+        return props
+
+
 def bound_sources(props: dict[str, Any]) -> dict[Source, tuple[str, ...]]:
     """
     The datasets and semantic views ``props`` query, with where each is named.
@@ -315,10 +331,7 @@ def entity_props(
             "widget_type", {"/widgetType": [f"unknown widget {widget_type!r}"]}
         )
     if previous is not None:
-        try:
-            previous = current_props(widget, previous, previous_version)
-        except ValueError as ex:
-            raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
+        previous = saved_props(widget, previous, previous_version)
     upgraded = checked_props(widget, props, version, previous)
     try:
         denied = newly_unreadable(upgraded, previous)
@@ -605,7 +618,7 @@ class _Applier:
         widget = self.widget_types.get(node.get("widgetType") or "")
         if widget is None:
             raise ValueError(f"{op.id!r} does not hold a registered widget")
-        previous = current_props(
+        previous = saved_props(
             widget, node.get("props") or {}, node.get("schemaVersion")
         )
         props = current_props(widget, op.props, op.schema_version, previous)
@@ -626,7 +639,7 @@ class _Applier:
             raise ValueError(
                 f"you may not change widget {widget_id!r}, which {op.id!r} holds"
             )
-        previous = current_props(widget, stored.props, stored.schema_version)
+        previous = saved_props(widget, stored.props, stored.schema_version)
         props = current_props(widget, op.props, op.schema_version, previous)
         self.check_bindings(props, previous)
         self.pending[widget_id] = dataclasses.replace(
