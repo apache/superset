@@ -26,6 +26,7 @@ import pytest
 import sqlglot
 from pytest_mock import MockerFixture
 from sqlglot import Dialect, Dialects, exp, parse_one
+from sqlglot.optimizer.scope import build_scope, Scope
 from sqlglot.tokens import Token, TokenType
 
 from superset.exceptions import QueryClauseValidationException, SupersetParseError
@@ -41,6 +42,7 @@ from superset.sql.parse import (
     _EXPRESSION_CONTEXT,
     _find_last_token_node,
     _get_select_trailing_child,
+    _is_snowflake_nextval_column,
     _public_comment_table,
     _token_gaps,
     BaseSQLStatement,
@@ -3180,6 +3182,35 @@ def test_is_mutating_server_and_session_commands(engine: str, sql: str) -> None:
     other sessions or the session role are classified as mutating.
     """
     assert SQLScript(sql, engine).has_mutation() is True
+
+
+def test_snowflake_nextval_column_subquery_defined_elsewhere(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A subquery source whose query is not the one aliased in the FROM clause is
+    left as a sequence reference.
+    """
+    scope = build_scope(
+        parse_one("SELECT S.NEXTVAL FROM (SELECT 1 AS NEXTVAL) AS S", "snowflake")
+    )
+    other = build_scope(
+        parse_one("SELECT X.NEXTVAL FROM (SELECT 1 AS NEXTVAL) AS X", "snowflake")
+    )
+    assert scope is not None
+    assert other is not None
+    column = scope.expression.find(exp.Column)
+    assert _is_snowflake_nextval_column(column, scope)
+
+    node, _ = scope.selected_sources["S"]
+    _, source = other.selected_sources["X"]
+    mocker.patch.object(
+        Scope,
+        "selected_sources",
+        new_callable=mocker.PropertyMock,
+        return_value={"S": (node, source)},
+    )
+    assert not _is_snowflake_nextval_column(column, scope)
 
 
 @pytest.mark.parametrize(
