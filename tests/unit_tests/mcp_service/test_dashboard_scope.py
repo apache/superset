@@ -1874,6 +1874,7 @@ def _scoped_request(
     chart_form_data: dict[int, dict[str, Any]],
     efd: dict[str, Any],
     table: Any,
+    datetime_columns: tuple[str, ...] = ("created_at", "updated_at"),
     **request_fields: Any,
 ) -> Any:
     request = (
@@ -1882,9 +1883,7 @@ def _scoped_request(
         else GetTableRequest(dataset_id=3, metrics=["count"], **request_fields)
     )
     dataset = _dataset()
-    dataset.columns.extend(
-        [_column("created_at", is_dttm=True), _column("updated_at", is_dttm=True)]
-    )
+    dataset.columns.extend(_column(name, is_dttm=True) for name in datetime_columns)
     dataset.adjust_time_bounds = lambda start, end, time_col: (start, end)
     with (
         scope_header(
@@ -2003,6 +2002,50 @@ def test_dataset_query_windows_every_column_the_chart_bounds(
     assert _windows(rewritten) == dict.fromkeys(expected, WINDOW)
     assert rewritten.time_range is None
     assert rewritten.time_column is None
+    assert set(_windows(rewritten)) == _tile_bounds(chart_form_data, efd, table)
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "TIMESTAMPDIFF(DAY, created_at, timestamp)",
+        "DATEDIFF(day, created_at, date)",
+        "date_bin('1 day', created_at, timestamp)",
+    ],
+)
+def test_dataset_query_windows_the_main_column_of_a_keyword_unit_axis(
+    app_context: None, tool_name: str, expression: str
+) -> None:
+    """A datetime column named like a keyword that the parse reads as a unit, or
+    drops, is a doubt: the tile infers the main datetime column, and so does
+    the window."""
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    table = SqlaTable(
+        id=3,
+        table_name="orders",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name=name, type="DATETIME", is_dttm=True)
+            for name in ("timestamp", "created_at", "date")
+        ],
+        main_dttm_col="timestamp",
+    )
+    chart_form_data = {
+        "x_axis": {"expressionType": "SQL", "sqlExpression": expression, "label": "x"},
+        "adhoc_filters": [],
+    }
+    efd = {"time_range": WINDOW}
+    rewritten = _scoped_request(
+        tool_name,
+        {11: chart_form_data},
+        efd,
+        table,
+        datetime_columns=("timestamp", "created_at", "date"),
+    )
+    assert _windows(rewritten) == {"timestamp": WINDOW}
     assert set(_windows(rewritten)) == _tile_bounds(chart_form_data, efd, table)
 
 

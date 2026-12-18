@@ -9645,14 +9645,36 @@ def test_folds_unquoted_object_names(engine: str, expected: bool) -> None:
             "CAST(DATE_TRUNC('month', created_at) AS date) + INTERVAL 1 DAY",
             "postgresql",
             [("created_at", False, "")],
-            [("CAST", False), ("DATE_TRUNC", False), ("DAY", False)],
+            [
+                ("AS", False),
+                ("CAST", False),
+                ("DATE_TRUNC", False),
+                ("DAY", False),
+                ("INTERVAL", False),
+            ],
         ),
         (
             "EXTRACT(year FROM created_at) AS y",
             "postgresql",
             [("created_at", False, "")],
-            [("EXTRACT", False), ("y", False), ("year", False)],
+            [
+                ("AS", False),
+                ("EXTRACT", False),
+                ("FROM", False),
+                ("y", False),
+                ("year", False),
+            ],
         ),
+        # a word the tokenizer reads as a keyword may still name a column, but
+        # not as a function name or a cast type
+        (
+            "TIMESTAMPDIFF(DAY, created_at, timestamp)",
+            "postgresql",
+            [("DAY", False, ""), ("created_at", False, "")],
+            [("TIMESTAMPDIFF", False), ("timestamp", False)],
+        ),
+        ("date(created_at)", "postgresql", [("created_at", False, "")], []),
+        ("created_at::timestamp", "postgresql", [("created_at", False, "")], []),
         ("COUNT(*)", "postgresql", [], [("COUNT", False)]),
         # a name read as a unit, or an argument dropped, is not a column read
         (

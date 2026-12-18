@@ -625,27 +625,21 @@ def test_time_range_selection_without_axis_information() -> None:
 def test_resolve_axis_column_does_not_read_keywords_as_columns(
     expression: str, keyword_column: str, engine: str
 ) -> None:
-    """A date-part, type or literal keyword is not read as a column of its name.
-
-    A word the dialect's tokenizer reads as a plain name (``DAY``, ``MONTH``),
-    such as a unit, may be read as a column by a database, so a dataset column
-    of that name is a doubt; a keyword (``DATE``, ``TIMESTAMP``) is not.
-    """
+    """A date-part, type or literal keyword is not read as a column of its name,
+    but a database may read it as one, so a datetime column of that name is a
+    doubt."""
     columns = ColumnTypes({**_COLUMNS, keyword_column: True}, engine)
     assert resolve_axis_column(_sql(expression), columns) is None
     composite = _sql(f"{expression} + created_at")
-    assert resolve_axis_column(composite, columns) == (
-        None if keyword_column in _PLAIN_NAME_KEYWORDS else "created_at"
-    )
+    assert resolve_axis_column(composite, columns) is None
     assert resolve_axis_column(composite, ColumnTypes(_COLUMNS, engine)) == (
         "created_at"
     )
 
 
-# Keywords the dialects' tokenizers read as plain names.
-_PLAIN_NAME_KEYWORDS: frozenset[str] = frozenset(
-    {"day", "month", "hour", "quarter", "last", "nulls", "current"}
-)
+# Words in a position no database reads as a column: a cast type, and a
+# keyword followed by ``(``.
+_NEVER_A_COLUMN: frozenset[str] = frozenset({"int", "varchar", "timestamptz", "in"})
 
 
 def test_a_date_part_reads_as_a_column_where_the_dialect_says_so() -> None:
@@ -699,15 +693,16 @@ _NULLS = "ROW_NUMBER() OVER (ORDER BY status {} NULLS {})"
 def test_resolve_axis_column_does_not_read_sql_keywords_as_columns(
     expression: str, keyword_column: str
 ) -> None:
-    """A SQL keyword is not read as a datetime column of its name; one the
-    tokenizer reads as a plain name makes a column of that name a doubt."""
+    """A SQL keyword is not read as a datetime column of its name, but makes a
+    datetime column of that name a doubt, unless it is a cast type or a keyword
+    followed by ``(``."""
     columns = ColumnTypes(
         {**_COLUMNS, "status": False, keyword_column: True}, "postgresql"
     )
     assert resolve_axis_column(_sql(expression), columns) is None
     composite = _sql(f"CASE WHEN ({expression}) IS NOT NULL THEN created_at END")
     assert resolve_axis_column(composite, columns) == (
-        None if keyword_column in _PLAIN_NAME_KEYWORDS else "created_at"
+        "created_at" if keyword_column in _NEVER_A_COLUMN else None
     )
     assert resolve_axis_column(
         composite, ColumnTypes({**_COLUMNS, "status": False}, "postgresql")
@@ -1003,3 +998,53 @@ def test_column_types_carry_the_table_a_column_may_be_qualified_by() -> None:
         SimpleNamespace(columns=columns, table_name="events", sql="SELECT 1")
     ).qualifiers == frozenset({VIRTUAL_TABLE_ALIAS})
     assert get_column_types(SimpleNamespace(columns=columns)).qualifiers == frozenset()
+
+
+_KEYWORD_COLUMNS: dict[str, bool] = {
+    "timestamp": True,
+    "created_at": True,
+    "date": True,
+    "country": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("expression", "engine"),
+    [
+        ("TIMESTAMPDIFF(DAY, created_at, timestamp)", "sqlite"),
+        ("TIMESTAMPDIFF(DAY, created_at, timestamp)", "postgresql"),
+        ("DATEDIFF(day, created_at, date)", "mysql"),
+        ("DATEDIFF(day, created_at, date)", "druid"),
+        ("DATEDIFF('day', created_at, timestamp)", None),
+        ("date_bin('1 day', created_at, timestamp)", "postgresql"),
+    ],
+)
+def test_a_keyword_named_column_the_parse_does_not_read_is_a_doubt(
+    expression: str, engine: str | None
+) -> None:
+    """A datetime column named like a keyword (``timestamp``, ``date``) that the
+    parse reads as a unit or drops may be read by the database: a doubt."""
+    columns = ColumnTypes(_KEYWORD_COLUMNS, engine)
+    assert resolve_axis_column(_sql(expression), columns) is None
+
+
+@pytest.mark.parametrize(
+    ("expression", "engine"),
+    [
+        ("date(created_at)", "postgresql"),
+        ("YEAR(created_at)", "mysql"),
+        ("CAST(created_at AS timestamp)", "postgresql"),
+        ("CAST(created_at AS date)", "mysql"),
+        ("created_at::timestamp", "postgresql"),
+    ],
+)
+def test_a_function_or_cast_type_named_like_a_column_is_no_doubt(
+    expression: str, engine: str
+) -> None:
+    """A function name or a cast type is not a column, even when a datetime
+    column has its name."""
+    columns = ColumnTypes({**_KEYWORD_COLUMNS, "year": True}, engine)
+    assert resolve_axis_column(_sql(expression), columns) == "created_at"
+    assert resolve_axis_column(_sql(expression), ColumnTypes(_COLUMNS, engine)) == (
+        "created_at"
+    )

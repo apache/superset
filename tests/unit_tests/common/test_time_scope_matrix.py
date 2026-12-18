@@ -1404,3 +1404,51 @@ def test_a_unit_position_column_leaves_the_axis_unread(
     assert query_object.from_dttm == datetime(2004, 1, 1)
     assert query_object.to_dttm == datetime(2005, 1, 1)
     assert not [flt for flt in query_object.filter if flt["op"] == TR]
+
+
+@pytest.mark.parametrize(
+    ("expression", "uri"),
+    [
+        ("TIMESTAMPDIFF(DAY, created_at, timestamp)", "sqlite://"),
+        ("DATEDIFF(day, created_at, date)", "mysql://u@h/d"),
+        ("DATEDIFF('day', created_at, timestamp)", "elasticsearch+http://h:9200/"),
+        ("date_bin('1 day', created_at, timestamp)", "postgresql://u@h/d"),
+    ],
+)
+def test_a_keyword_named_unit_column_leaves_the_axis_unread(
+    app_context: None, expression: str, uri: str
+) -> None:
+    """A datetime column named like a keyword (``timestamp``, ``date``) that the
+    parse reads as a unit, or drops, is a doubt: the query infers the main
+    datetime column and bounds it, as before (#39681)."""
+    dataset = SqlaTable(
+        id=1,
+        table_name="events",
+        database=Database(database_name="test", sqlalchemy_uri=uri),
+        columns=[
+            TableColumn(column_name=name, type="DATETIME", is_dttm=True)
+            for name in ("timestamp", "created_at", "date")
+        ],
+        main_dttm_col="timestamp",
+    )
+    axis = {"expressionType": "SQL", "sqlExpression": expression, "label": "x"}
+    with _patched(dataset):
+        query_object = (
+            QueryContextFactory()
+            .create(
+                datasource={"id": 1, "type": "table"},
+                queries=[
+                    {
+                        "columns": [{"columnType": "BASE_AXIS", **axis}],
+                        "metrics": [COUNT],
+                        "filters": [],
+                        "time_range": R,
+                    }
+                ],
+                form_data={"x_axis": axis, "extra_form_data": {"time_range": R}},
+            )
+            .queries[0]
+        )
+    assert query_object.granularity == "timestamp"
+    assert query_object.from_dttm == datetime(2004, 1, 1)
+    assert not [flt for flt in query_object.filter if flt["op"] == TR]

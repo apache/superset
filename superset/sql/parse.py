@@ -1649,6 +1649,27 @@ def _projection_end(tokens: list[Token], projection: exp.Expression) -> int | No
     return end if depth == 0 else None
 
 
+def _may_name_a_column(tokens: list[Token], index: int) -> bool:
+    """
+    Whether a token is a name a database may read as a column.
+
+    That is a plain or quoted name, or a word the tokenizer reads as a keyword
+    (``timestamp`` in ``TIMESTAMPDIFF(DAY, created_at, timestamp)``), except a
+    function name (followed by ``(``) or a cast type (after ``AS`` or ``::``).
+    """
+    token = tokens[index]
+    if token.token_type in (TokenType.VAR, TokenType.IDENTIFIER):
+        return True
+    following = tokens[index + 1].token_type if index + 1 < len(tokens) else None
+    return (
+        "STRING" not in token.token_type.name
+        and token.text[:1].isalpha()
+        and token.text.replace("_", "").isalnum()
+        and following != TokenType.L_PAREN
+        and tokens[index - 1].token_type not in (TokenType.ALIAS, TokenType.DCOLON)
+    )
+
+
 class ColumnReference(NamedTuple):
     """A column reference of a SQL expression."""
 
@@ -2156,10 +2177,11 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return None
         column_nodes = list(parsed.find_all(exp.Column))
+        # The first token is the SELECT this method adds.
         names: Counter[tuple[str, bool]] = Counter(
             (token.text, token.token_type == TokenType.IDENTIFIER)
-            for token in tokens
-            if token.token_type in (TokenType.VAR, TokenType.IDENTIFIER)
+            for index, token in enumerate(tokens)
+            if index and _may_name_a_column(tokens, index)
         )
         for column in column_nodes:
             for part in column.parts:
