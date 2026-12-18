@@ -306,8 +306,9 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
                 "notes": (
                     "Enter the client details under 'OAuth2 client information' in "
                     "the connection dialog, or configure a deployment-wide client in "
-                    "DATABASE_OAUTH2_CLIENTS['Snowflake']. Not used for alerts and "
-                    "reports, which connect with the connection's own credentials."
+                    "DATABASE_OAUTH2_CLIENTS['Snowflake']. Not used for queries run "
+                    "outside a web request (such as alert queries and async chart "
+                    "queries), which connect with the connection's own credentials."
                 ),
             },
         ],

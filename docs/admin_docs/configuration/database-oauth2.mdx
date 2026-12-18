@@ -40,15 +40,16 @@ These engines support database OAuth2:
 | ------ | ----------------------------- | ----- |
 | Google Sheets | `"Google Sheets"` | Scope and endpoints have built-in defaults, so a client needs only `id` and `secret`. |
 | Snowflake | `"Snowflake"` | Endpoints live on your Snowflake account, so they must always be set. See [Snowflake](#snowflake). |
-| Databricks | `"Databricks"`, `"Databricks (legacy)"` | Default scope `sql`. |
+| Databricks | `"Databricks"`, `"Databricks (legacy)"` | Default scope `sql`. In `DATABASE_OAUTH2_CLIENTS`, `token_request_uri` must be set (`https://<workspace-host>/oidc/v1/token`); the authorization endpoint is derived from the workspace host when unset. |
 | Trino | `"Trino"` | Endpoints and scope come from your identity provider. |
 
 ## How it works
 
 1. A user runs a query (in SQL Lab, a chart or a dashboard) on a database that has an
    OAuth2 client and no stored token for that user.
-2. Superset opens a new browser tab at the provider's authorization page. The request
-   uses PKCE, and its state is a JWT signed with `SECRET_KEY`.
+2. Superset shows an **Authorization needed** message. Clicking **provide
+   authorization** opens the provider's authorization page in a new browser tab. The
+   request uses PKCE, and its state is a JWT signed with `SECRET_KEY`.
 3. After the user approves, the provider redirects to Superset's redirect URI, which
    exchanges the code for an access token (and a refresh token if the provider issues
    one) and stores them for that user and database.
@@ -89,7 +90,8 @@ DATABASE_OAUTH2_CLIENTS = {
 ```
 
 `id` and `secret` are required. `scope`, `authorization_request_uri` and
-`token_request_uri` fall back to the engine's defaults when it has them. An optional
+`token_request_uri` fall back to the engine's defaults when it has them (Databricks
+has no default `token_request_uri`; see the table above). An optional
 `request_content_type` (`"data"` for form-encoded or `"json"`) sets how the token
 request body is sent; the default depends on the engine.
 
@@ -115,7 +117,7 @@ the same values as `oauth2_client_info` in the connection's **Secure extra**
 
 The secret is stored encrypted and masked when the connection is read back. All five
 values are required, unless the engine can derive one from the connection (Databricks
-derives the authorization endpoint from the workspace host).
+derives missing endpoints from the workspace host).
 
 ## Registering the redirect URI
 
@@ -123,10 +125,8 @@ Register Superset's redirect URI with the OAuth2 application at your provider. B
 default it is `/api/v1/database/oauth2/` on your Superset host, for example
 `https://superset.example.com/api/v1/database/oauth2/`.
 
-To use a different URI, set `DATABASE_OAUTH2_REDIRECT_URI`. This helps when several
-Superset instances share one registered redirect URI through a proxy: the OAuth2 state
-carries a `default_redirect_uri` value naming the instance that started the flow, which
-the proxy can use to forward the request.
+To use a different URI, for example one served by a proxy in front of Superset, set
+`DATABASE_OAUTH2_REDIRECT_URI`.
 
 ## Configuration reference
 
@@ -158,8 +158,22 @@ the affected tokens with **Manage OAuth2 tokens** after such a change.
 
 ## Limitations
 
-- Alerts and reports, and other work without a logged-in user, have no user token. For
-  Snowflake, OAuth2 is not used in that case and the connection's own credentials apply.
+- Work that runs outside a web request, such as alert queries in the Celery worker, has
+  no user token. For Snowflake, OAuth2 is not used without a request context, and the
+  connection's own credentials apply. Report screenshots and chart data are fetched over
+  HTTP as the report's executor, so those requests have a request context and can use
+  the executor's stored token.
+- Chart results are cached across users by default. Logged-in users get their own cache
+  entries only when **Per user caching** (**Advanced** tab, **Security**) is on for the
+  connection, or the `CACHE_QUERY_BY_USER` feature flag is enabled, or the
+  `CACHE_IMPERSONATION` feature flag is enabled with **Impersonate logged in user** on.
+  OAuth2 does not turn any of these on. Without one of them and with a results cache
+  configured, users share one cache entry per query, so a user can be shown rows fetched
+  with another user's token. Turn on **Per user caching** on OAuth2 connections.
+- With `GLOBAL_ASYNC_QUERIES` on, a logged-in user's chart query on a Snowflake OAuth2
+  connection runs in the async worker, which has no request context, so it uses the
+  connection's own credentials instead of the user's token. Leave
+  `GLOBAL_ASYNC_QUERIES` off on deployments that depend on per-user OAuth2.
 - Embedded guests have no Superset account and so no token. See
   [`EMBEDDED_CREDENTIAL_FALLBACK`](/user-docs/using-superset/embedding#embedded_credential_fallback)
   for serving embedded dashboards from a Snowflake connection that uses OAuth2.
@@ -186,6 +200,6 @@ DATABASE_OAUTH2_CLIENTS = {
 
 Set the scope explicitly to match the integration: `session:role:<ROLE>` selects the
 session role, and `refresh_token` requests a refresh token. Without a role scope,
-Snowflake uses the user's default role. Turn on **Impersonate logged in user** on the
-connection. Testing the connection in the connection dialog uses the connection's own
+Snowflake uses the user's default role. Turn on **Impersonate logged in user** and
+**Per user caching** on the connection (see [Limitations](#limitations)). Testing the connection in the connection dialog uses the connection's own
 credentials, not OAuth2.
