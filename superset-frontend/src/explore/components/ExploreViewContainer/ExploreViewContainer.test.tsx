@@ -25,7 +25,9 @@ import {
   getChartMetadataRegistry,
   ChartMetadata,
   VizType,
+  QueryFormData,
 } from '@superset-ui/core';
+import { getStandardizedControls } from '@superset-ui/chart-controls';
 import { QUERY_MODE_REQUISITES } from 'src/explore/constants';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
@@ -46,6 +48,7 @@ import * as exploreActions from 'src/explore/actions/exploreActions';
 import * as chartActions from 'src/components/Chart/chartAction';
 import * as datasourceActions from 'src/dashboard/actions/datasources';
 import type { ExplorePageState } from 'src/explore/types';
+import { selectCompatibleDimensionNames } from 'src/explore/selectors/compatibility';
 import ExploreViewContainer from '.';
 
 jest.doMock('@superset-ui/core', () => ({
@@ -2135,3 +2138,153 @@ test('compatibility cleanup fences pending replies on unmount', async () => {
   unmount();
   expect(reset).toHaveBeenCalledTimes(1);
 });
+
+test('switching from table metrics to the pie metric preserves dimension restrictions', async () => {
+  const fetchCompatibility = jest
+    .spyOn(exploreActions, 'fetchCompatibility')
+    .mockImplementation((_type, _id, metrics) => async dispatch => {
+      dispatch(
+        exploreActions.setCompatibility({
+          status: 'verified',
+          metrics: ['average_price', 'total_ad_spend'],
+          dimensions: metrics.includes('average_price')
+            ? ['region']
+            : ['region', 'campaign_channel'],
+        }),
+      );
+    });
+  const registry = getChartControlPanelRegistry();
+  registry.registerValue(VizType.Pie, {
+    controlPanelSections: [{ controlSetRows: [['metric'], ['groupby']] }],
+    formDataOverrides: (formData: QueryFormData) => ({
+      ...formData,
+      metric: getStandardizedControls().shiftMetric(),
+      groupby: getStandardizedControls().popAllColumns(),
+    }),
+  });
+  const initial = stateWithControls({
+    datasource: { value: '1__semantic_view' },
+    metrics: { value: ['average_price'] },
+    groupby: { value: [] },
+  });
+  const initialState = {
+    ...initial,
+    explore: {
+      ...initial.explore,
+      form_data: {
+        datasource: '1__semantic_view',
+        viz_type: VizType.Table,
+        metrics: ['average_price'],
+        groupby: [],
+      },
+      datasource: {
+        ...reduxState.explore.datasource,
+        type: 'semantic_view',
+        columns: [
+          { column_name: 'region' },
+          { column_name: 'campaign_channel' },
+        ],
+        metrics: [
+          { id: 1, metric_name: 'average_price' },
+          { id: 2, metric_name: 'total_ad_spend' },
+        ],
+      },
+    },
+  };
+  const store = createStore(initialState, reducerIndex);
+  const compatibleDimensions = () =>
+    selectCompatibleDimensionNames(
+      store.getState() as unknown as ExplorePageState,
+    );
+  try {
+    renderWithRouter({ initialState, store: store as Store });
+    await waitFor(() => expect(compatibleDimensions()).toEqual(['region']));
+    fetchCompatibility.mockClear();
+    act(() => {
+      store.dispatch(exploreActions.setControlValue('viz_type', VizType.Pie));
+    });
+    await waitFor(() =>
+      expect(fetchCompatibility).toHaveBeenLastCalledWith(
+        'semantic_view',
+        1,
+        ['average_price'],
+        [],
+      ),
+    );
+    expect(compatibleDimensions()).toEqual(['region']);
+
+    act(() => {
+      store.dispatch(
+        exploreActions.setControlValue('metric', 'total_ad_spend'),
+      );
+    });
+    await waitFor(() =>
+      expect(compatibleDimensions()).toContain('campaign_channel'),
+    );
+    expect(fetchCompatibility).toHaveBeenLastCalledWith(
+      'semantic_view',
+      1,
+      ['total_ad_spend'],
+      [],
+    );
+    act(() => {
+      store.dispatch(exploreActions.setControlValue('metric', 'average_price'));
+    });
+    await waitFor(() => expect(compatibleDimensions()).toEqual(['region']));
+  } finally {
+    registry.remove(VizType.Pie);
+  }
+});
+
+test.each([
+  {
+    chart: 'scatter',
+    controls: {
+      x: { value: 'average_price' },
+      y: { value: 'total_revenue' },
+    },
+    metrics: ['average_price', 'total_revenue'],
+    dimensions: [],
+  },
+  {
+    chart: 'pivot',
+    controls: {
+      metrics: { value: ['total_revenue'] },
+      groupbyRows: { value: ['region'] },
+      groupbyColumns: { value: ['customer_segment'] },
+    },
+    metrics: ['total_revenue'],
+    dimensions: ['customer_segment', 'region'],
+  },
+])(
+  'compatibility reads the $chart member controls',
+  async ({ controls, metrics, dimensions }) => {
+    const fetchCompatibility = jest
+      .spyOn(exploreActions, 'fetchCompatibility')
+      .mockImplementation(() => async () => undefined);
+    const initial = stateWithControls({
+      datasource: { value: '1__semantic_view' },
+      ...controls,
+    });
+    renderWithRouter({
+      initialState: {
+        ...initial,
+        explore: {
+          ...initial.explore,
+          datasource: {
+            ...reduxState.explore.datasource,
+            type: 'semantic_view',
+          },
+        },
+      },
+    });
+    await waitFor(() =>
+      expect(fetchCompatibility).toHaveBeenLastCalledWith(
+        'semantic_view',
+        1,
+        metrics,
+        dimensions,
+      ),
+    );
+  },
+);
