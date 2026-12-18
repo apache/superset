@@ -104,7 +104,7 @@ from superset.superset_typing import (
     OrderBy,
     QueryObjectDict,
 )
-from superset.utils.core import FilterOperator
+from superset.utils.core import FilterOperator, QueryObjectFilterClause
 
 # Alias for convenience
 Feature = SemanticViewFeature
@@ -7022,3 +7022,74 @@ def test_missing_range_value_reported_before_grain(mocker: MockerFixture) -> Non
 
     with pytest.raises(QueryObjectValidationError, match="Must specify a value"):
         map_query_object(query)
+
+
+@pytest.mark.parametrize("axis_filtered", [False, True])
+def test_offset_query_bounds_the_x_axis_as_the_main_query_does(
+    mocker: MockerFixture, axis_filtered: bool
+) -> None:
+    """An offset query bounds the x-axis only when the main query does.
+
+    Without a time range, a temporal x-axis without a filter of its own is
+    unbounded in the main query, so the offset query must not bound it with
+    the range of another column's filter; with its own filter, the offset
+    query bounds it with that range, shifted.
+    """
+    from types import SimpleNamespace
+
+    order_date: Dimension = Dimension("order_date", "order_date", pa.timestamp("us"))
+    ship_date: Dimension = Dimension("ship_date", "ship_date", pa.timestamp("us"))
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.implementation = AbcOnlyView({order_date, ship_date}, set())
+    datasource.fetch_values_predicate = None
+    datasource.columns = [
+        SimpleNamespace(column_name="order_date", is_dttm=True),
+        SimpleNamespace(column_name="ship_date", is_dttm=True),
+    ]
+    ship_range: QueryObjectFilterClause = {
+        "col": "ship_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "2024-01-01 : 2024-02-01",
+    }
+    axis_range: QueryObjectFilterClause = {
+        "col": "order_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "2024-03-01 : 2024-04-01",
+    }
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=[
+            {
+                "columnType": "BASE_AXIS",
+                "isColumnReference": True,
+                "sqlExpression": "order_date",
+                "label": "order_date",
+            }
+        ],
+        metrics=[],
+        filters=[ship_range, axis_range] if axis_filtered else [ship_range],
+        time_offsets=["1 week ago"],
+    )
+    # The query object factory sets the form data x-axis after construction.
+    query.x_axis = "order_date"
+    _, offset = map_query_object(query)
+    axis_bounds = {
+        (filter_.operator, filter_.value)
+        for filter_ in offset.filters
+        if isinstance(filter_, Filter)
+        and filter_.column.dimension.name == "order_date"
+        and filter_.value in (datetime(2024, 2, 23), datetime(2024, 3, 25))
+    }
+    assert {
+        filter_.column.dimension.name
+        for filter_ in offset.filters
+        if isinstance(filter_, Filter)
+    } == ({"ship_date", "order_date"} if axis_filtered else {"ship_date"})
+    assert axis_bounds == (
+        {
+            (Operator.GREATER_THAN_OR_EQUAL, datetime(2024, 2, 23)),
+            (Operator.LESS_THAN, datetime(2024, 3, 25)),
+        }
+        if axis_filtered
+        else set()
+    )

@@ -744,16 +744,35 @@ def get_since_until_from_temporal_filter(
 
 def get_since_until_from_query_object(
     query_object: QueryObject,
+    *,
+    follow_axis: bool = False,
 ) -> tuple[datetime | None, datetime | None]:
     """Resolve the explicit range or the temporal filter used by the main query.
 
     Without a time range, the filter is selected as on master (the x-axis
     label's, else the first): the time comparison rewrites that filter, so a
     comparison without a recorded range follows master.
+
+    :param follow_axis: select the filter as the main query's bounds do, with
+        the x-axis known (``get_time_range_from_filters``): a temporal x-axis
+        without a filter of its own then has no bounds, rather than another
+        column's range
     """
     time_range = query_object.time_range
     selected = (
-        get_time_range_filter(query_object.filter, query_object.columns)
+        get_time_range_filter(
+            query_object.filter,
+            query_object.columns,
+            *(
+                (
+                    query_object.x_axis,
+                    get_column_types(query_object.datasource),
+                    query_object.x_axis_time_filter_declined,
+                )
+                if follow_axis
+                else ()
+            ),
+        )
         if time_range is None
         else None
     )
