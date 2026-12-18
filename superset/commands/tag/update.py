@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from flask_appbuilder.models.sqla import Model
 
@@ -35,31 +35,39 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
     def __init__(self, model_id: int, data: dict[str, Any]):
         self._model_id = model_id
         self._properties = data.copy()
-        self._model: Optional[Tag] = None
 
     @transaction()
     def run(self) -> Model:
-        self.validate()
-        assert self._model
-        self._model.name = self._properties["name"]
+        tag, objects_to_tag = self._validate()
+        tag.name = self._properties["name"]
         TagDAO.create_tag_relationship(
-            objects_to_tag=self._properties.get("objects_to_tag", []),
-            tag=self._model,
+            objects_to_tag=objects_to_tag,
+            tag=tag,
         )
-        self._model.description = self._properties.get("description")
-        db.session.add(self._model)
+        tag.description = self._properties.get("description")
+        db.session.add(tag)
 
-        return self._model
+        return tag
 
     def validate(self) -> None:
+        self._validate()
+
+    def _validate(self) -> tuple[Tag, list[Any]]:
+        """
+        Validate the update and return what it loaded.
+
+        Returns the tag being updated and the objects to tag, narrowed to the
+        ones the current user can modify. The command state is left unchanged.
+        """
         exceptions = []
-        # Validate/populate model exists
-        self._model = TagDAO.find_by_id(self._model_id)
-        if not self._model:
+        # Validate tag exists
+        tag = TagDAO.find_by_id(self._model_id)
+        if not tag:
             raise TagNotFoundError()
 
+        objects_to_tag: list[Any] = self._properties.get("objects_to_tag", [])
         # Validate object_id
-        if objects_to_tag := self._properties.get("objects_to_tag"):
+        if objects_to_tag:
             accessible_objects = []
             for obj_type, obj_id in objects_to_tag:
                 object_type = to_object_type(obj_type)
@@ -82,7 +90,9 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
                 if model is None or not current_user_can_modify_object(model):
                     continue
                 accessible_objects.append([obj_type, obj_id])
-            self._properties["objects_to_tag"] = accessible_objects
+            objects_to_tag = accessible_objects
 
         if exceptions:
             raise TagInvalidError(exceptions=exceptions)
+
+        return tag, objects_to_tag
