@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import io
+import re
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -619,6 +620,75 @@ def test_lease_backend_changes_trigger_semantic_cache_coordination(path: str) ->
     assert change_detector.detect_changes(
         [path], change_detector.PATTERNS["semantic-layers"]
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/db_engine_specs/presto.py",
+        "superset/sql/parse.py",
+        "superset/models/core.py",
+        "superset/connectors/sqla/models.py",
+        "superset/common/query_context_processor.py",
+        "superset/sqllab/sql_json_executer.py",
+        "superset/sql_validators/presto_db.py",
+        "superset/jinja_context.py",
+        "superset/commands/chart/data/get_data_command.py",
+        "superset/commands/sql_lab/execute.py",
+        "superset/commands/chart/query_context_builder.py",
+        "superset/commands/database/validate_sql.py",
+        "tests/integration_tests/fixtures/query_context.py",
+        "requirements/base.txt",
+        "tests/integration_tests/charts/data/api_tests.py",
+        ".github/workflows/superset-python-presto-hive.yml",
+    ],
+)
+def test_engine_flow_changes_trigger_presto_hive(path: str) -> None:
+    """The Presto/Hive legs run on pull requests for what they exercise."""
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-engines"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/mcp_service/chart/tool/get_chart_info.py",
+        "superset/dashboards/api.py",
+        "tests/unit_tests/dao/base_dao_test.py",
+    ],
+)
+def test_unrelated_python_changes_skip_presto_hive(path: str) -> None:
+    """Python changes outside the group leave the legs to the master push."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+    assert not change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-engines"]
+    )
+
+
+PRESTO_HIVE_MARKERS = re.compile(
+    r"pytest\.mark\.(chart_data_flow|sql_json_flow|hive_engine_spec)\b"
+)
+
+
+def test_presto_hive_marked_tests_are_in_db_engines() -> None:
+    """Every test file the Presto/Hive legs select by marker matches the group,
+    so a PR that adds a marked test elsewhere doesn't skip the legs."""
+    repo_root = Path(change_detector.__file__).resolve().parent.parent
+    marked = sorted(
+        path.relative_to(repo_root).as_posix()
+        for path in (repo_root / "tests").rglob("*.py")
+        if PRESTO_HIVE_MARKERS.search(path.read_text(encoding="utf-8"))
+    )
+    assert marked, "no marked tests found; did the markers get renamed?"
+    missing = [
+        path
+        for path in marked
+        if not change_detector.detect_changes(
+            [path], change_detector.PATTERNS["db-engines"]
+        )
+    ]
+    assert not missing, f"marked tests outside db-engines: {missing}"
 
 
 def test_detect_languages_classifies_js_outside_frontend_dir() -> None:
