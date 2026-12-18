@@ -3507,7 +3507,7 @@ def test_get_templatable_statements_covers_every_rendered_snippet(
         processor = get_processor(self, **kwargs)
         process_template = processor.process_template
 
-        def record(sql: str, **process_kwargs: Any) -> str:
+        def record(sql: str, /, **process_kwargs: Any) -> str:
             rendered.append(sql)
             return process_template(sql, **process_kwargs)
 
