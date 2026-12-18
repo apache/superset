@@ -82,11 +82,11 @@ import {
   LIMITS_ALERT_TEXT_ID,
   LIMITS_FAILED_TEXT_ID,
 } from 'src/dashboard/components/DashboardBuilder/TimeRangeLimitsAlert';
+import { isEmptyFilterValue } from 'src/dataMask/utils';
 import { isChartCustomization } from '../FiltersConfigModal/utils';
 import {
   clearedCustomizationTarget,
   getApplyState,
-  isEmptyFilterValue,
   getAppliedFilterLogPayload,
   getFiltersToApply,
   isRequiredFirst,
@@ -410,12 +410,13 @@ const FilterBar: FC<FiltersBarProps> = ({
           incomingValue !== undefined;
         const appliedIsStillStaged = isEmptyFilterValue(
           appliedDataMask?.filterState?.value,
+          filter.filterType,
         );
         const resolvesAppliedReseed =
           resolvesAppliedAutoSelect ||
           (isAwaitingReseed &&
             appliedIsStillStaged &&
-            !isEmptyFilterValue(incomingValue) &&
+            !isEmptyFilterValue(incomingValue, filter.filterType) &&
             hasIncomingExtraFormData);
         if (
           resolvesAppliedReseed ||
@@ -466,10 +467,17 @@ const FilterBar: FC<FiltersBarProps> = ({
             dataMask.extraFormData &&
             Object.keys(dataMask.extraFormData).length > 0);
 
+        // A requiredFirst filter whose applied value was reset after
+        // initialization (e.g. by the dashboard being re-hydrated) blocks the
+        // dashboard until it is applied again, so it is re-applied right away.
+        const isRequiredFirstUnapplied =
+          appliedDataMask?.filterState?.value === undefined;
+
         // Force instant updating for requiredFirst filters or auto-apply when needed
         const shouldDispatch =
           dataMask.filterState?.value !== undefined &&
-          ((isFirstTimeInitialization && isRequiredFirst(filter)) ||
+          (((isFirstTimeInitialization || isRequiredFirstUnapplied) &&
+            isRequiredFirst(filter)) ||
             needsAutoApply);
 
         if (shouldDispatch) {
@@ -864,7 +872,12 @@ const FilterBar: FC<FiltersBarProps> = ({
       if (dataMask) {
         if (
           cascadeClearedIdsRef.current.has(filterId) &&
-          isEmptyFilterValue(dataMask.filterState?.value) &&
+          isEmptyFilterValue(
+            dataMask.filterState?.value,
+            filters[filterId] && 'filterType' in filters[filterId]
+              ? filters[filterId].filterType
+              : undefined,
+          ) &&
           hasDefaultToResolve(filters[filterId])
         ) {
           awaitingReseedIdsRef.current.add(filterId);

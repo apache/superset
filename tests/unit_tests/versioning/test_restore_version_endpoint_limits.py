@@ -23,6 +23,7 @@ from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+from flask import current_app
 from marshmallow import ValidationError
 
 from superset.commands.exceptions import TimeRangeLimitsRestoreError
@@ -50,9 +51,14 @@ def _endpoint(error: Exception) -> tuple[MagicMock, Any]:
     )
     command_cls.return_value.run.side_effect = error
     api = MagicMock()
-    response = restore_version_endpoint(
-        api, MagicMock(__name__="Dashboard"), command_cls, str(uuid4()), str(uuid4())
-    )
+    with current_app.test_request_context(method="POST"):
+        response = restore_version_endpoint(
+            api,
+            MagicMock(__name__="Dashboard"),
+            command_cls,
+            str(uuid4()),
+            str(uuid4()),
+        )
     return api, response
 
 

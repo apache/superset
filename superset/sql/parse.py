@@ -4927,11 +4927,50 @@ def _stub_partition_macros(context: dict[str, Any], stub: Callable[..., Any]) ->
             }
 
 
+def _extract_partition_macro_tables(
+    ast: nodes.Template | None,
+    *,
+    neutralize: bool,
+    on_unresolvable: Callable[[], Any],
+) -> set[Table]:
+    """
+    Collect tables statically named in partition macro calls from a parsed
+    Jinja AST, optionally neutralizing those calls to ``NULL`` before rendering.
+    """
+    tables: set[Table] = set()
+    if ast is None:
+        return tables
+
+    for node in ast.find_all(nodes.Call):
+        if (
+            isinstance(node.node, nodes.Getattr)
+            and node.node.attr in PARTITION_MACRO_NAMES
+        ):
+            # Extract the table referenced in the macro. The reference must
+            # be statically evaluable; otherwise raise rather than render.
+            try:
+                if len(node.args) != 1:
+                    raise nodes.Impossible()
+                tables.add(partition_macro_table(node.args[0].as_const()))
+            except nodes.Impossible:
+                on_unresolvable()
+
+            if neutralize:
+                # Replace the potentially problematic Jinja macro with some benign SQL.
+                node.__class__ = nodes.TemplateData
+                node.fields = nodes.TemplateData.fields
+                node.data = "NULL"
+
+    return tables
+
+
 def process_jinja_sql(
     sql: str,
     database: Database,
     template_params: Optional[dict[str, Any]] = None,
     rendered_sql: Optional[str] = None,
+    *,
+    partition_macros_only: bool = False,
 ) -> JinjaSQLResult:
     """
     Process Jinja-templated SQL and extract table references.
@@ -4950,14 +4989,19 @@ def process_jinja_sql(
     :param rendered_sql: The already-rendered text of ``sql``. When given, ``sql``
         is not rendered again: the tables named in its partition macros are read
         from the template, and ``rendered_sql`` is parsed as-is, so the result
-        describes exactly the text that is executed. An empty string yields only
-        the partition macro tables.
+        describes exactly the text that is executed.
+    :param partition_macros_only: When True, read only the tables named in
+        partition macros from ``sql`` without rendering or parsing the SQL body.
+        Cannot be combined with ``rendered_sql``.
     :returns: JinjaSQLResult containing the processed script and table references
+    :raises ValueError: If both ``partition_macros_only`` and ``rendered_sql`` are set
     :raises SupersetSecurityException: If SQLGlot is unable to parse the SQL statement
     :raises jinja2.exceptions.TemplateError: If the Jinjafied SQL could not be rendered
     :raises SupersetParseError: If a partition macro references a table that
         cannot be determined statically
     """
+    if partition_macros_only and rendered_sql is not None:
+        raise ValueError("Cannot combine partition_macros_only=True with rendered_sql")
 
     from superset.jinja_context import (  # pylint: disable=import-outside-toplevel
         get_template_processor,
@@ -4973,8 +5017,6 @@ def process_jinja_sql(
         else processor.env.parse(sql)
     )
 
-    tables = set()
-
     def raise_for_unresolvable_macro() -> Any:
         raise SupersetParseError(
             sql,
@@ -4985,24 +5027,17 @@ def process_jinja_sql(
             ),
         )
 
-    for node in ast.find_all(nodes.Call) if ast is not None else ():
-        if (
-            isinstance(node.node, nodes.Getattr)
-            and node.node.attr in PARTITION_MACRO_NAMES
-        ):
-            # Extract the table referenced in the macro. The reference must
-            # be statically evaluable; otherwise raise rather than render.
-            try:
-                if len(node.args) != 1:
-                    raise nodes.Impossible()
-                tables.add(partition_macro_table(node.args[0].as_const()))
-            except nodes.Impossible:
-                raise_for_unresolvable_macro()
+    tables = _extract_partition_macro_tables(
+        ast,
+        neutralize=rendered_sql is None and not partition_macros_only,
+        on_unresolvable=raise_for_unresolvable_macro,
+    )
 
-            # Replace the potentially problematic Jinja macro with some benign SQL.
-            node.__class__ = nodes.TemplateData
-            node.fields = nodes.TemplateData.fields
-            node.data = "NULL"
+    if partition_macros_only:
+        return JinjaSQLResult(
+            script=SQLScript("", engine=database.db_engine_spec.engine),
+            tables=tables,
+        )
 
     # Render the neutralized template once, using the same context
     # ``process_template`` builds at execution time, so the validated SQL
@@ -5544,3 +5579,26 @@ def transpile_to_dialect(
         raise QueryClauseValidationException(
             f"Cannot transpile SQL to {target_engine}: {sql}"
         ) from ex
+
+
+MAX_FRAGMENT_LENGTH = 10_000
+
+
+def extract_expression_column_names(
+    expression: str,
+    engine: str | None = None,
+) -> set[str] | None:
+    if len(expression) > MAX_FRAGMENT_LENGTH:
+        return None
+    try:
+        parsed = sqlglot.parse_one(
+            expression,
+            dialect=SQLGLOT_DIALECTS.get(engine) if engine else None,
+        )
+    except (SqlglotError, RecursionError):
+        return None
+    if parsed is None:
+        return None
+    return {
+        column.name.lower() for column in parsed.find_all(exp.Column) if column.name
+    }

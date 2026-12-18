@@ -101,7 +101,6 @@ def test_import_chart(mocker: MockerFixture, session_with_schema: Session) -> No
     assert chart.is_managed_externally is False
     assert chart.external_url is None
 
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
 
 
@@ -125,7 +124,6 @@ def test_import_chart_managed_externally(
     assert chart.is_managed_externally is True
     assert chart.external_url == "https://example.org/my_chart"
 
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
 
 
@@ -150,7 +148,6 @@ def test_import_chart_without_permission(
         str(excinfo.value)
         == "Chart doesn't exist and user doesn't have permission to create charts"
     )
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
 
 
@@ -282,7 +279,6 @@ def test_import_existing_chart_without_permission(
             == "A chart already exists and user doesn't have permissions to overwrite it"  # noqa: E501
         )
 
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
     mock_can_access_chart.assert_called_once_with(slice)
 
@@ -323,7 +319,6 @@ def test_import_existing_chart_without_owner_permission(
             == "A chart already exists and user doesn't have permissions to overwrite it"  # noqa: E501
         )
 
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
     mock_can_access_chart.assert_called_once_with(slice)
 
@@ -362,7 +357,6 @@ def test_import_existing_chart_with_permission(
 
     with override_user(admin):
         import_chart(config, overwrite=True)
-    # Assert that the can write to chart was checked
     mock_can_access.assert_called_once_with("can_write", "Chart")
     mock_can_access_chart.assert_called_once_with(slice)
 

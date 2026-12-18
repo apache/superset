@@ -1022,16 +1022,29 @@ export const testDatabaseConnection = (
 
 export function useAvailableDatabases() {
   const [availableDbs, setAvailableDbs] = useState<JsonObject | null>(null);
+  const [failed, setFailed] = useState(false);
+  // Only the latest request may update the list.
+  const latestRequest = useRef(0);
 
   const getAvailable = useCallback(() => {
+    latestRequest.current += 1;
+    const request = latestRequest.current;
+    setFailed(false);
     SupersetClient.get({
       endpoint: `/api/v1/database/available/`,
-    }).then(({ json }) => {
-      setAvailableDbs(json);
-    });
-  }, [setAvailableDbs]);
+    })
+      .then(({ json }) => {
+        if (request === latestRequest.current) setAvailableDbs(json);
+      })
+      .catch(() => {
+        if (request !== latestRequest.current) return;
+        // An empty list ends the loading state; the flag says why it's empty.
+        setFailed(true);
+        setAvailableDbs({ databases: [] });
+      });
+  }, []);
 
-  return [availableDbs, getAvailable] as const;
+  return [availableDbs, getAvailable, failed] as const;
 }
 
 const transformDB = (db: Partial<DatabaseObject> | null) => {

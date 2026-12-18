@@ -33,6 +33,7 @@ import { shallowEqual, useSelector } from 'react-redux';
 import { createSelector } from '@reduxjs/toolkit';
 import { areObjectsEqual } from 'src/reduxUtils';
 import { testWithId } from 'src/utils/testUtils';
+import { isEmptyFilterValue } from 'src/dataMask/utils';
 import { RootState } from 'src/dashboard/types';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import {
@@ -64,19 +65,6 @@ export const getOnlyExtraFormData = (
     {},
   );
 
-/**
- * Whether a filter value carries no selection.
- *
- * `null` is a cleared value and `undefined` an uninitialized one, and a range
- * filter spells both as an all-null pair, so an array of nothing but nulls is
- * empty too. Every caller that asks "does this filter have a value" has to
- * agree on this, or one of them reads a staged `[null, null]` as a selection.
- */
-export const isEmptyFilterValue = (value: unknown) =>
-  value === null ||
-  value === undefined ||
-  (Array.isArray(value) && value.every(item => item === null));
-
 export const checkIsMissingRequiredValue = (
   filter: FilterElement,
   filterState?: FilterState,
@@ -89,7 +77,7 @@ export const checkIsMissingRequiredValue = (
   if (!isRequired) return false;
 
   // TODO: this property should be unhardcoded
-  return isEmptyFilterValue(filterState?.value);
+  return isEmptyFilterValue(filterState?.value, filter.filterType);
 };
 
 export const checkIsValidateError = (dataMask: DataMaskStateWithId) => {
@@ -115,7 +103,7 @@ export const getMissingRequiredFilters = (
     const appliedState = dataMaskApplied?.[filter?.id]?.filterState;
 
     // If filter has value in selected state, it's not missing
-    if (!isEmptyFilterValue(selectedState?.value)) {
+    if (!isEmptyFilterValue(selectedState?.value, filter.filterType)) {
       return false;
     }
 
@@ -123,7 +111,7 @@ export const getMissingRequiredFilters = (
     // check if it was auto-applied and has value in applied state
     // This handles the case where auto-applied filters haven't synced to selected yet
     if (!selectedDataMask) {
-      if (!isEmptyFilterValue(appliedState?.value)) {
+      if (!isEmptyFilterValue(appliedState?.value, filter.filterType)) {
         return false; // Not missing, it's auto-applied
       }
     }

@@ -72,12 +72,14 @@ function createFilter(
     enableEmptyFilter?: boolean;
     controlValues?: Record<string, unknown>;
     name?: string;
+    filterType?: string;
   } = {},
 ): Filter {
-  const { enableEmptyFilter, controlValues = {}, name } = overrides;
+  const { enableEmptyFilter, controlValues = {}, name, filterType } = overrides;
   return {
     id,
     ...(name !== undefined && { name }),
+    ...(filterType !== undefined && { filterType }),
     controlValues: {
       ...(enableEmptyFilter !== undefined && { enableEmptyFilter }),
       ...controlValues,
@@ -215,7 +217,12 @@ test('checkIsMissingRequiredValue returns true for required filter with null val
 });
 
 test('checkIsMissingRequiredValue returns true for required filter with [null, null] value', () => {
-  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  // The pair is how a range spells cleared, so the filter has to say it is one;
+  // for a select, nulls inside the array are chosen <NULL> values.
+  const filter = createFilter('test-filter', {
+    enableEmptyFilter: true,
+    filterType: 'filter_range',
+  });
   const filterState: FilterState = { value: [null, null] };
 
   expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
@@ -264,6 +271,89 @@ test('checkIsMissingRequiredValue returns falsy for filter without controlValues
   const filterState: FilterState = { value: undefined };
 
   expect(checkIsMissingRequiredValue(filter, filterState)).toBeFalsy();
+});
+
+test('getApplyState does not name a required filter whose chosen value is NULL', () => {
+  // <NULL> is a value a user can pick from a select, so a required filter set
+  // to it is satisfied. Only a range spells cleared with nulls.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'Channel',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: [null] },
+      extraFormData: { filters: [{ col: 'channel', op: 'IN', val: [null] }] },
+    },
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: ['Paid Search'] },
+      extraFormData: createExtraFormDataWithFilter('channel', ['Paid Search']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(missingRequiredFilters).toEqual([]);
+  expect(isDisabled).toBe(false);
+});
+
+test('getApplyState does not name a required first-item filter whose chosen value is NULL', () => {
+  // Seeding the first option can seed <NULL> when that is the first one.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    controlValues: { defaultToFirstItem: true },
+    name: 'Channel',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: [null] },
+      extraFormData: { filters: [{ col: 'channel', op: 'IN', val: [null] }] },
+    },
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: ['Paid Search'] },
+      extraFormData: createExtraFormDataWithFilter('channel', ['Paid Search']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(missingRequiredFilters).toEqual([]);
+  expect(isDisabled).toBe(false);
+});
+
+test('checkIsMissingRequiredValue counts NULL as a value for a select and as empty for a range', () => {
+  const selectFilter = createFilter('filter-select', {
+    enableEmptyFilter: true,
+  });
+  const rangeFilter = createFilter('filter-range', {
+    enableEmptyFilter: true,
+    filterType: 'filter_range',
+  });
+
+  expect(
+    checkIsMissingRequiredValue(selectFilter, { value: [null] }),
+  ).toBeFalsy();
+  expect(
+    checkIsMissingRequiredValue(rangeFilter, { value: [null, null] }),
+  ).toBeTruthy();
+  // An empty selection is empty whatever the filter is.
+  expect(checkIsMissingRequiredValue(selectFilter, { value: [] })).toBeTruthy();
 });
 
 // getApplyState tests
@@ -350,6 +440,7 @@ test('getApplyState names a required Range filter staged empty', () => {
   const filter = createFilter('filter-1', {
     enableEmptyFilter: true,
     name: 'Age',
+    filterType: 'filter_range',
   });
   const dataMaskSelected: DataMaskStateWithId = {
     [filter.id]: createDataMaskEntry(filter.id, {

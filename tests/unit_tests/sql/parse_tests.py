@@ -7862,6 +7862,36 @@ def test_process_jinja_sql_rendered_sql_keeps_partition_macro_tables(
     }
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_process_jinja_sql_partition_macros_only(
+    mocker: MockerFixture,
+    engine: str,
+) -> None:
+    """
+    ``partition_macros_only=True`` extracts only the tables named in partition
+    macros without rendering the template or parsing the SQL body.
+    """
+    database = mocker.MagicMock(backend=engine)
+    database.db_engine_spec.engine = engine
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    result = process_jinja_sql(sql=sql, database=database, partition_macros_only=True)
+
+    assert result.tables == {Table(table="bar", schema="foo")}
+    assert result.script.statements == []
+
+    for conflicting_rendered_sql in ("SELECT 1", ""):
+        with pytest.raises(ValueError, match="partition_macros_only"):
+            process_jinja_sql(
+                sql=sql,
+                database=database,
+                rendered_sql=conflicting_rendered_sql,
+                partition_macros_only=True,
+            )
+
+
 @pytest.mark.parametrize(
     "sql, engine, expected",
     [

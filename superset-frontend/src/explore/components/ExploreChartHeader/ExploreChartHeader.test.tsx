@@ -469,6 +469,13 @@ test('renders the metadata bar when saved', async () => {
   expect(await screen.findByText('2 days ago')).toBeInTheDocument();
 });
 
+test('renders the chart ID in the metadata bar', async () => {
+  setupChartHeaderCase();
+  const props = createProps({ showTitlePanelItems: true });
+  render(<ExploreHeader {...props} />, { useRedux: true });
+  expect(await screen.findByText('ID: 318')).toBeInTheDocument();
+});
+
 test('renders the chart name as a screen-reader page heading', async () => {
   setupChartHeaderCase();
   const props = createProps();
