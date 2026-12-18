@@ -964,7 +964,6 @@ def test_semantic_view_data(
         assert data["database"] == {}
         assert data["parent"] == {"name": "My Semantic Layer"}
 
-        # Check columns
         assert len(data["columns"]) == 2
         assert data["columns"][0]["column_name"] == "order_date"
         assert data["columns"][0]["type"] == "date32[day]"
@@ -976,7 +975,6 @@ def test_semantic_view_data(
         assert data["columns"][1]["type_generic"] == GenericDataType.STRING
         assert data["columns"][1]["verbose_name"] == "Category"
 
-        # Check metrics
         assert len(data["metrics"]) == 2
         assert data["metrics"][0]["metric_name"] == "revenue"
         assert data["metrics"][0]["expression"] == "SUM(orders.amount)"
@@ -997,7 +995,6 @@ def test_semantic_view_data(
             "order_count": ",.0f",
         }
 
-        # Check column_types and column_names
         assert data["column_types"] == [
             GenericDataType.TEMPORAL,
             GenericDataType.STRING,
