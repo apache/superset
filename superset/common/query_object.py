@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import inspect
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pprint import pformat
 from typing import Any, cast, NamedTuple, TYPE_CHECKING
@@ -235,8 +235,11 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         # Where a time range lands (#39681), set by the query context factory:
         # the chart's form data x-axis and the x-axis whose filter its author
         # declined, whether ``granularity`` was inferred rather than chosen,
-        # the identifiers of the filters that took ``time_range``, and the
-        # columns of the chart's own temporal filters (not a dashboard's).
+        # the identifiers of the filters that took ``time_range``, the
+        # columns of the chart's own temporal filters (not a dashboard's), and
+        # the datasource's column types, read once per query creation (on a
+        # semantic view each read asks the provider for its dimensions).
+        self.column_types: Mapping[str, bool] | None = None
         self.x_axis: Column | None = None
         self.x_axis_time_filter_declined: str | None = None
         self.granularity_inferred: bool = False

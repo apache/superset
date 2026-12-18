@@ -214,6 +214,29 @@ def get_column_types(datasource: object) -> ColumnTypes:
     )
 
 
+# Default of a datasource attribute a caller may have read already: on a
+# semantic view each read asks the provider for its dimensions.
+FROM_DATASOURCE: Any = object()
+
+
+def get_query_column_types(
+    query_object: object, datasource: object = None
+) -> Mapping[str, bool]:
+    """Return a query's column types, read once when the query was created.
+
+    Those its query object factory read (``QueryObject.column_types``), else
+    the datasource's (``datasource``, or the query's own).
+    """
+    recorded: object = getattr(query_object, "column_types", None)
+    if isinstance(recorded, Mapping):
+        return recorded
+    return get_column_types(
+        datasource
+        if datasource is not None
+        else getattr(query_object, "datasource", None)
+    )
+
+
 # A Custom SQL x-axis longer than this is not parsed: its columns are a doubt.
 _MAX_EXPRESSION_LENGTH = 10_000
 # Text that makes the columns an expression reads uncertain: Jinja, rendered
@@ -514,13 +537,16 @@ def select_time_range_filters(
     return targets, inserts
 
 
-def get_chart_time_scope(
+def get_chart_time_scope(  # pylint: disable=too-many-arguments
     form_data: Mapping[str, object],
     time_range: str | None,
     time_column: str | None,
     datasource: object,
     time_filter_subject: object = None,
     filter_columns: Collection[str] = (),
+    *,
+    column_types: Mapping[str, bool] | None = None,
+    main_dttm_col: object = FROM_DATASOURCE,
 ) -> TimeScope:
     """Return the time scope of a chart from its form data and datasource.
 
@@ -531,8 +557,14 @@ def get_chart_time_scope(
     :param time_filter_subject: a column the chart declares as its time filter
         subject (MCP generated charts); a Time Column if it is a datetime column
     :param filter_columns: the columns of the chart's ``TEMPORAL_RANGE`` filters
+    :param column_types: the datasource's column types, when already read
+    :param main_dttm_col: the datasource's main datetime column, when already
+        read (on a semantic view each read asks the provider)
     """
-    column_types: dict[str, bool] = get_column_types(datasource)
+    if column_types is None:
+        column_types = get_column_types(datasource)
+    if main_dttm_col is FROM_DATASOURCE:
+        main_dttm_col = getattr(datasource, "main_dttm_col", None)
     extra: object = form_data.get("extra_form_data")
     filters: object = extra.get("filters") if isinstance(extra, Mapping) else None
     if time_column is None and isinstance(time_filter_subject, str):
@@ -544,7 +576,7 @@ def get_chart_time_scope(
         form_data.get("x_axis_time_filter_declined"),
         time_column,
         column_types,
-        cast(str | None, getattr(datasource, "main_dttm_col", None)),
+        cast(str | None, main_dttm_col),
         bool(getattr(datasource, "always_filter_main_dttm", False)),
         {
             identifier
@@ -822,7 +854,7 @@ def get_since_until_from_query_object(
             *(
                 (
                     query_object.x_axis,
-                    get_column_types(query_object.datasource),
+                    get_query_column_types(query_object),
                     query_object.x_axis_time_filter_declined,
                 )
                 if follow_axis

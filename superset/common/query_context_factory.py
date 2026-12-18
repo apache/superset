@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, cast, TYPE_CHECKING
 
 from flask import current_app
@@ -25,10 +26,12 @@ from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
 from superset.common.utils.time_range_utils import (
+    FROM_DATASOURCE,
     get_chart_time_scope,
     get_column_identifiers,
     get_column_types,
     get_own_filter_columns,
+    get_query_column_types,
     get_time_column_filter,
     infers_main_time_column,
     select_time_range_filters,
@@ -141,6 +144,13 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             bool(form_data.get("server_pagination")) if form_data else False
         )
 
+        # Read once for every query: on a semantic view, each read of its
+        # columns asks the provider for its dimensions.
+        column_types = (
+            get_column_types(datasource_model_instance)
+            if datasource_model_instance is not None
+            else None
+        )
         queries_ = [
             self._process_query_object(
                 datasource_model_instance,
@@ -160,6 +170,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                     x_axis_time_filter_declined=(form_data or {}).get(
                         "x_axis_time_filter_declined"
                     ),
+                    column_types=column_types,
                     **{
                         key: value
                         for key, value in query_obj.items()
@@ -211,8 +222,13 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         form_data: dict[str, Any] | None,
         query_object: QueryObject,
     ) -> QueryObject:
-        self._apply_granularity(query_object, form_data, datasource)
-        self._apply_filters(query_object, form_data, datasource)
+        main_dttm_col: object = getattr(datasource, "main_dttm_col", None)
+        self._apply_granularity(
+            query_object, form_data, datasource, main_dttm_col=main_dttm_col
+        )
+        self._apply_filters(
+            query_object, form_data, datasource, main_dttm_col=main_dttm_col
+        )
         self._add_tooltip_columns(query_object, form_data)
         self._add_currency_column(query_object, form_data, datasource)
         return query_object
@@ -328,22 +344,28 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         query_object: QueryObject,
         form_data: dict[str, Any] | None,
         datasource: Explorable,
+        *,
+        main_dttm_col: object = FROM_DATASOURCE,
     ) -> None:
-        temporal_columns = {
-            column["column_name"] if isinstance(column, dict) else column.column_name
-            for column in datasource.columns
-            if (column["is_dttm"] if isinstance(column, dict) else column.is_dttm)
-        }
+        column_types: Mapping[str, bool] = get_query_column_types(
+            query_object, datasource
+        )
+        temporal_columns = {name for name, is_dttm in column_types.items() if is_dttm}
         x_axis = form_data and form_data.get("x_axis")
-        main_dttm_col = getattr(datasource, "main_dttm_col", None)
-        # Filters that would be clobbered by inferring main_dttm_col below: a
-        # TEMPORAL_RANGE filter already on main_dttm_col itself isn't
+        main_column: str | None = cast(
+            str | None,
+            getattr(datasource, "main_dttm_col", None)
+            if main_dttm_col is FROM_DATASOURCE
+            else main_dttm_col,
+        )
+        # Filters that would be clobbered by inferring main_column below: a
+        # TEMPORAL_RANGE filter already on main_column itself isn't
         # "independent", it's the same time subject inference would also
         # pick, and gets deduped once inference runs.
         other_temporal_filters = [
             filter_
             for filter_ in query_object.filter
-            if filter_["op"] == "TEMPORAL_RANGE" and filter_["col"] != main_dttm_col
+            if filter_["op"] == "TEMPORAL_RANGE" and filter_["col"] != main_column
         ]
 
         should_infer_filter_granularity: bool = (
@@ -354,8 +376,8 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             # An expression reading one datetime column takes the range on it.
             and infers_main_time_column(
                 x_axis,
-                get_column_types(datasource),
-                main_dttm_col,
+                column_types,
+                main_column,
                 (form_data or {}).get("x_axis_time_filter_declined"),
                 get_own_filter_columns(
                     (
@@ -371,7 +393,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             # The inferred column supplies the time-filter subject. It must not be
             # treated as an explicitly selected granularity, which would rewrite
             # the x-axis or remove an independent temporal filter below.
-            query_object.granularity = main_dttm_col
+            query_object.granularity = main_column
             query_object.granularity_inferred = True
             # Drop any TEMPORAL_RANGE filter already targeting the same column
             # (e.g. left over from when it was the physical x-axis) so helpers.py
@@ -381,7 +403,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 val
                 for filter_ in query_object.filter
                 if filter_["op"] == "TEMPORAL_RANGE"
-                and filter_["col"] == main_dttm_col
+                and filter_["col"] == main_column
                 and isinstance(val := filter_.get("val"), str)
                 and val
             ]
@@ -389,8 +411,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 filter_
                 for filter_ in query_object.filter
                 if not (
-                    filter_["op"] == "TEMPORAL_RANGE"
-                    and filter_["col"] == main_dttm_col
+                    filter_["op"] == "TEMPORAL_RANGE" and filter_["col"] == main_column
                 )
             ]
             # The range now lives only in ``from_dttm``/``to_dttm`` unless it is
@@ -442,9 +463,9 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 ),
                 None,
             )
-            if query_object.granularity is None and main_dttm_col in temporal_columns:
+            if query_object.granularity is None and main_column in temporal_columns:
                 # The main datetime column is a fallback, not the chart's choice.
-                query_object.granularity = main_dttm_col
+                query_object.granularity = main_column
                 query_object.granularity_inferred = True
             # Inferring a legacy time column must not remove an independent
             # temporal filter as an explicit granularity override would.
@@ -546,6 +567,8 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         query_object: QueryObject,
         form_data: dict[str, Any] | None = None,
         datasource: Explorable | None = None,
+        *,
+        main_dttm_col: object = FROM_DATASOURCE,
     ) -> None:
         """Apply the time range to the chart's time columns (see ``TimeScope``).
 
@@ -592,6 +615,8 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             datasource,
             form_data.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT),
             query_object.time_range_filter_columns,
+            column_types=get_query_column_types(query_object, datasource),
+            main_dttm_col=main_dttm_col,
         )
         indices, inserts = select_time_range_filters(identifiers, scope, time_range)
         if getattr(query_object, "granularity_inferred", False):

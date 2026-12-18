@@ -2252,3 +2252,79 @@ def test_malformed_extra_form_data_filters_are_ignored(filters: object) -> None:
         {"x_axis": "ds", "extra_form_data": {"time_range": _T, "filters": filters}},
     )
     assert [(flt["col"], flt["val"]) for flt in query.filter] == [("ds", _T)]
+
+
+@pytest.mark.parametrize(
+    ("x_axis", "extra_query"),
+    [
+        pytest.param("created_at", {}, id="x-axis"),
+        pytest.param(
+            {
+                "expressionType": "SQL",
+                "sqlExpression": "DATE(created_at)",
+                "label": "x",
+            },
+            {},
+            id="custom-sql-axis",
+        ),
+        pytest.param("created_at", {"time_offsets": ["1 year ago"]}, id="comparison"),
+    ],
+)
+def test_query_creation_reads_the_column_metadata_as_master_does(
+    app_context: None, x_axis: Any, extra_query: dict[str, Any]
+) -> None:
+    """Building a query reads a datasource's columns twice and its main datetime
+    column once, as before the time scope (#39681): on a semantic view each read
+    asks the provider for its dimensions."""
+    from unittest.mock import PropertyMock
+
+    columns = [
+        TableColumn(column_name=name, type="DATETIME", is_dttm=True)
+        for name in ("ds", "created_at", "updated_at")
+    ]
+    table = SqlaTable(
+        id=1,
+        table_name="events",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=list(columns),
+        main_dttm_col="ds",
+    )
+    axis = (
+        x_axis
+        if isinstance(x_axis, dict)
+        else {"expressionType": "SQL", "sqlExpression": x_axis, "label": x_axis}
+    )
+    time_range = "2004-01-01 : 2005-01-01"
+    with (
+        patch(
+            "superset.daos.datasource.DatasourceDAO.get_datasource",
+            return_value=table,
+        ),
+        patch.object(
+            SqlaTable, "columns", new_callable=PropertyMock, return_value=columns
+        ) as columns_read,
+        patch.object(
+            SqlaTable, "main_dttm_col", new_callable=PropertyMock, return_value="ds"
+        ) as main_read,
+    ):
+        QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[
+                {
+                    "columns": [{"columnType": "BASE_AXIS", **axis}],
+                    "metrics": ["count"],
+                    "filters": [
+                        {
+                            "col": "updated_at",
+                            "op": "TEMPORAL_RANGE",
+                            "val": "2000-01-01 : 2001-01-01",
+                        }
+                    ],
+                    "time_range": time_range,
+                    **extra_query,
+                }
+            ],
+            form_data={"x_axis": x_axis, "extra_form_data": {"time_range": time_range}},
+        )
+    assert columns_read.call_count == 2
+    assert main_read.call_count == 1

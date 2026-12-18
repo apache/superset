@@ -7093,3 +7093,53 @@ def test_offset_query_bounds_the_x_axis_as_the_main_query_does(
         if axis_filtered
         else set()
     )
+
+
+def test_mapper_reads_the_column_types_the_query_recorded(
+    mocker: MockerFixture,
+) -> None:
+    """The time comparison reuses the column types read when the query was
+    created rather than reading them again: each read of a semantic view's
+    columns asks its provider."""
+    from types import SimpleNamespace
+
+    from superset.common.utils import time_range_utils
+
+    order_date: Dimension = Dimension("order_date", "order_date", pa.timestamp("us"))
+    ship_date: Dimension = Dimension("ship_date", "ship_date", pa.timestamp("us"))
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.implementation = AbcOnlyView({order_date, ship_date}, set())
+    datasource.fetch_values_predicate = None
+    datasource.columns = [
+        SimpleNamespace(column_name="order_date", is_dttm=True),
+        SimpleNamespace(column_name="ship_date", is_dttm=True),
+    ]
+    column_types_read = mocker.spy(time_range_utils, "get_column_types")
+    ship_range: QueryObjectFilterClause = {
+        "col": "ship_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "2024-01-01 : 2024-02-01",
+    }
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=[
+            {
+                "columnType": "BASE_AXIS",
+                "isColumnReference": True,
+                "sqlExpression": "order_date",
+                "label": "order_date",
+            }
+        ],
+        metrics=[],
+        filters=[ship_range],
+        time_offsets=["1 week ago"],
+    )
+    query.x_axis = "order_date"
+    query.column_types = {"order_date": True, "ship_date": True}
+    _, offset = map_query_object(query)
+    assert {
+        filter_.column.dimension.name
+        for filter_ in offset.filters
+        if isinstance(filter_, Filter)
+    } == {"ship_date"}
+    column_types_read.assert_not_called()

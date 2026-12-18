@@ -60,7 +60,7 @@ from superset_core.semantic_layers.view import SemanticView, SemanticViewFeature
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_object import QueryObject, selection_version_error
 from superset.common.utils.time_range_utils import (
-    get_column_types,
+    get_query_column_types,
     get_since_until_from_query_object,
     get_since_until_from_time_range,
     get_time_range_from_filters,
@@ -899,7 +899,7 @@ def _get_adhoc_filters(
             query_object.filter,
             query_object.columns,
             query_object.x_axis,
-            get_column_types(query_object.datasource),
+            get_query_column_types(query_object),
             query_object.x_axis_time_filter_declined,
         )
         if replaced_time_axis is not None

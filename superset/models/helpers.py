@@ -27,7 +27,7 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import Hashable, Iterable, Iterator
+from collections.abc import Hashable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -100,7 +100,7 @@ from superset.common.grouping_sets import (
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
     get_column_identifiers,
-    get_column_types,
+    get_query_column_types,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
     get_since_until_from_time_range,
@@ -2393,7 +2393,7 @@ def _own_filter_columns(query_object: QueryObject) -> frozenset[str]:
 
 
 def _compared_axis_column(
-    query_object: QueryObject, column_types: dict[str, bool]
+    query_object: QueryObject, column_types: Mapping[str, bool]
 ) -> str | None:
     """Return the x-axis column a comparison bounds by granularity, if any.
 
@@ -3745,7 +3745,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # granularity, or the x-axis column when a compared filter carries
             # the range on it. Otherwise, as before, the x-axis label.
             query_object_clone.granularity = query_object.granularity or (
-                _compared_axis_column(query_object, get_column_types(self))
+                _compared_axis_column(
+                    query_object, get_query_column_types(query_object, self)
+                )
                 if _recorded_targets(query_object) is not None
                 else x_axis_label
             )

@@ -65,6 +65,7 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
         preserve_null_row_limit: bool = False,
         x_axis: Column | None = None,
         x_axis_time_filter_declined: str | None = None,
+        column_types: Mapping[str, bool] | None = None,
         **kwargs: Any,
     ) -> QueryObject:
         if datasource_model_instance is None and datasource:
@@ -107,7 +108,8 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
 
         filters, columns = kwargs.get("filters"), kwargs.get("columns")
         granularity = kwargs.get("granularity")
-        column_types = get_column_types(datasource_model_instance)
+        if column_types is None:
+            column_types = get_column_types(datasource_model_instance)
         processed_time_range = get_time_range_from_filters(
             time_range,
             filters,
@@ -149,6 +151,7 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
         # it to the filters list, which decide where a time range lands.
         query_object.x_axis = x_axis
         query_object.x_axis_time_filter_declined = x_axis_time_filter_declined
+        query_object.column_types = column_types
         return query_object
 
     def _convert_to_model(self, datasource: DatasourceDict) -> BaseDatasource:
