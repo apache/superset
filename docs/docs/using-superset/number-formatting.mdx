@@ -108,3 +108,29 @@ queries share the result-set loader: Decimal columns that fall back to strings
 (for example, Decimals mixed with floats) also use fixed-point notation, with
 non-finite Decimals converted to null. Other chart result serialization and
 chart number formatting are unchanged.
+
+## Canvas template formats
+
+Canvas is available only when the `CANVAS` feature flag is enabled. New or
+changed format-bearing properties validate literal number-format arguments in ECharts `$template` formatters,
+`chrome.tooltipTemplate`, and Markdown `{{amount|,.2f}}` placeholders. Invalid
+formats are rejected with the property's path.
+
+The `formatDate` helper takes d3-time-format, not Moment-style tokens: use
+`{{formatDate value "%b %Y"}}` for `Jan 2003`, not `MMM YYYY`. Its literal format
+argument must contain a `%` directive or a registered name (`smart_date`,
+`smart_date_verbose`, or `smart_date_detailed`). An empty format (`""`) uses
+the default, `smart_date`, as omitting the format does. Put constant text outside
+the helper. Native ECharts time templates such as `{MMM} {yyyy}` are unchanged.
+
+`preview_widget` warns when a literal dollar immediately precedes a helper that
+already adds currency, for example `${{formatNumber value "$,.2s"}}`. Use
+`{{formatNumber value "$,.2s"}}` instead. These warnings do not rewrite templates
+or prevent saving. Existing saved templates continue to render unchanged;
+invalid literal formats must be corrected when their format-bearing properties
+are changed.
+
+Unchanged legacy formats remain valid for renames, draft publication, moves,
+resizes and unrelated property edits. New or changed format-bearing properties
+are checked; all other widget schema checks still apply. Unbound Markdown and
+string/date-looking pipe helpers are not validated as numeric formats.

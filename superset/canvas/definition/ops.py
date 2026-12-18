@@ -75,6 +75,7 @@ from superset.canvas.definition.validation import (
     normalize_definition,
     pointer,
 )
+from superset.widgets.format_validation import control_value_errors
 
 
 class FieldGroup(str, Enum):
@@ -213,7 +214,10 @@ class WidgetContentError(ValueError):
 
 
 def checked_props(
-    widget: type[Widget], props: dict[str, Any], version: int | None
+    widget: type[Widget],
+    props: dict[str, Any],
+    version: int | None,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     ``props`` written at ``version``, upgraded to ``widget``'s current schema
@@ -225,7 +229,7 @@ def checked_props(
     except ValueError as ex:
         raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
     messages: dict[str, list[str]] = {}
-    for error in widget.validate_control_values(upgraded):
+    for error in control_value_errors(widget, upgraded, previous):
         messages.setdefault(pointer("props", *error["loc"]), []).append(
             error["message"]
         )
@@ -254,7 +258,7 @@ def entity_props(
         raise WidgetContentError(
             "widget_type", {"/widgetType": [f"unknown widget {widget_type!r}"]}
         )
-    upgraded = checked_props(widget, props, version)
+    upgraded = checked_props(widget, props, version, previous)
     try:
         denied = newly_unreadable(upgraded, previous)
     except ValueError as ex:
@@ -869,6 +873,17 @@ def apply_operations(
     resolver = resolver or get_widget_resolver()
     pending = {} if pending is None else pending
     applier = _Applier(canvas, new_id, widget_types, resolver, pending, new_widget_id)
+    prior = PendingWidgetResolver(resolver, pending).widgets(
+        {node["widgetId"] for node in canvas["nodes"].values() if node.get("widgetId")}
+    )
+    previous_props = {
+        node_id: (
+            prior[node["widgetId"]].props
+            if node.get("widgetId") in prior
+            else node.get("props", {})
+        )
+        for node_id, node in canvas["nodes"].items()
+    }
     applied: list[AppliedOperation] = []
     for index, op in enumerate(ops):
         try:
@@ -888,6 +903,17 @@ def apply_operations(
             props_nodes={t.node_id for t in touches if t.group == FieldGroup.PROPS},
             tidy=applier.tidy,
             shrink=applier.shrink,
+            previous_props={
+                node_id: props
+                for node_id, props in previous_props.items()
+                if node_id in applier.canvas["nodes"]
+                and all(
+                    canvas["nodes"][node_id].get(key)
+                    == applier.canvas["nodes"][node_id].get(key)
+                    for key in ("widgetId", "widgetType")
+                )
+                and not any(op.op == "add" and op.id == node_id for op in ops)
+            },
         )
     except DefinitionValidationError as ex:
         ex.operation = _culprit(ex, applied)

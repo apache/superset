@@ -1,0 +1,501 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Widget format validation is shared by forms and Canvas operations."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+from pytest_mock import MockerFixture
+
+from superset.canvas.definition.ops import (
+    apply_operations,
+    checked_props,
+    WidgetContentError,
+)
+from superset.canvas.definition.schemas import empty_definition
+from superset.canvas.definition.validation import DefinitionValidationError
+from superset.widgets.format_validation import (
+    format_warnings,
+    validate_template_formats,
+)
+from superset.widgets.registry import registry
+from tests.unit_tests.canvas.fixtures import FakeResolver, ops
+
+
+def chart_props(template: str) -> dict[str, Any]:
+    """A literal format nested in a real ECharts widget's options."""
+    return {
+        "dataBinding": {"datasetId": 1, "metrics": ["amount"]},
+        "echartsOptions": {
+            "series": [{"label": {"formatter": {"$template": template}}}]
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '{{formatNumber value ",$,.2s"}}',
+        '{{formatNumber value "bad format"}}',
+        '{{formatDate value "MMM YYYY"}}',
+        "{{formatDate value 'YYYY-MM-DD'}}",
+        '{{formatDate value " "}}',
+        '{{formatDate value "%Y %K"}}',
+        '{{formatDate value "just literal text"}}',
+        '{{formatDate value "MMM YYYY" literal=true}}',
+        '{{formatNumber (default value 0) ",$,.2s"}}',
+        '{{#if value}}{{formatDate value "DD/MM"}}{{/if}}',
+        '{{default (formatDate value "DD/MM") "fallback"}}',
+    ],
+)
+def test_invalid_helper_formats_have_a_property_path(source: str) -> None:
+    """Nested formatter diagnostics survive both widget and operation boundaries."""
+    props = chart_props(source)
+    errors = registry["echarts"].validate_control_values(props)
+    assert len(errors) == 1
+    assert errors[0]["loc"] == [
+        "echartsOptions",
+        "series",
+        "0",
+        "label",
+        "formatter",
+        "$template",
+    ]
+    with pytest.raises(WidgetContentError) as exc:
+        checked_props(registry["echarts"], props, None)
+    assert list(exc.value.messages) == [
+        "/props/echartsOptions/series/0/label/formatter/$template"
+    ]
+    assert "format" in errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '{{formatNumber value "$,.2s"}}',
+        '{{formatNumber value "SMART_NUMBER"}}',
+        '{{formatNumber value "DURATION"}}',
+        '{{formatNumber value ""}}',
+        "{{formatNumber value}}",
+        "{{formatNumber value numberPattern}}",
+        "{{formatDate value datePattern}}",
+        "{{formatDate value}}",
+        '{{formatDate value ""}}',
+        "{{formatDate value ''}}",
+        '{{formatDate value "%b %Y"}}',
+        '{{formatDate value "Month: %b %Y"}}',
+        '{{formatDate value "{{!%Y}}"}}',
+        '{{formatDate value "%%"}}',
+        '{{formatDate value "local!%Y"}}',
+        '{{formatDate value "smart_date"}}',
+        '{{formatDate value "smart_date_verbose"}}',
+        '{{formatDate value "smart_date_detailed"}}',
+        '{{formatDate value " smart_date "}}',
+        "MMM YYYY",
+        '{{! {{formatDate value "MMM YYYY"}} }}',
+        '{{!-- {{formatDate value "MMM YYYY"}} --}}',
+        r'\{{formatDate value "MMM YYYY"}}',
+        '{{{{raw}}}}{{formatDate value "MMM YYYY"}}{{{{/raw}}}}',
+        '{{default value "{{formatDate value bad}}"}}',
+        '{{default value "formatDate value MMM YYYY"}}',
+        '{{formatNumber (default value 0) "$,.2s"}}',
+        '{{default (formatDate value "%b %Y") "fallback"}}',
+        '{{~formatDate value "%b %Y"~}}',
+    ],
+)
+def test_supported_and_dynamic_templates_remain_valid(source: str) -> None:
+    """Static checks do not claim to evaluate arbitrary Handlebars expressions."""
+    validate_template_formats(source)
+    assert registry["echarts"].validate_control_values(chart_props(source)) == []
+
+
+@pytest.mark.parametrize("helper", ["formatDate", "formatNumber"])
+def test_empty_format_means_the_default_like_an_omitted_one(helper: str) -> None:
+    """An empty format resolves to the registry default, as an omitted one does."""
+    for source in (f'{{{{{helper} value ""}}}}', f"{{{{{helper} value}}}}"):
+        props = chart_props(source)
+        props["chrome"] = {"tooltipTemplate": source}
+        assert registry["echarts"].validate_control_values(props) == []
+        assert checked_props(registry["echarts"], props, None) == props
+
+
+def test_native_echarts_date_templates_are_not_d3_formats() -> None:
+    """The native ECharts time dialect remains valid outside formatDate."""
+    props = chart_props("{{value}}")
+    props["echartsOptions"]["xAxis"] = {
+        "type": "time",
+        "axisLabel": {"formatter": "{MMM} {yyyy}"},
+    }
+    assert registry["echarts"].validate_control_values(props) == []
+
+
+def test_chrome_template_is_validated_at_its_own_field() -> None:
+    """The structured tooltip takes the same rules as raw $template options."""
+    props = chart_props("{{value}}")
+    props["chrome"] = {"tooltipTemplate": '{{formatDate value "MMM YYYY"}}'}
+    errors = registry["echarts"].validate_control_values(props)
+    assert errors[0]["loc"] == ["chrome", "tooltipTemplate"]
+    assert "%b %Y" in errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "spec,valid",
+    [("$,.2s", True), (",.2f", True), ("SMART_NUMBER", True), (",$,.2s", False)],
+)
+def test_markdown_pipe_number_formats(spec: str, valid: bool) -> None:
+    """Markdown's separate interpolation dialect also validates numeric formats."""
+    errors = registry["markdown"].validate_control_values(
+        {
+            "content": "{{amount|" + spec + "}}",
+            "dataBinding": {"datasetId": 1, "metrics": []},
+        }
+    )
+    assert bool(errors) is not valid
+    if errors:
+        assert errors[0]["loc"] == ["content"]
+
+
+@pytest.mark.parametrize(
+    "source,warns",
+    [
+        ('${{formatNumber value "$,.2s"}}', True),
+        ('${{formatNumber value ",.2s"}}', False),
+        ('{{formatNumber value "$,.2s"}}', False),
+        ('${{formatNumber value "$>10.2f"}}', False),
+        ('Cost $ {{formatNumber value "$,.2s"}}', False),
+        ("${{formatNumber value pattern}}", False),
+        ('${{! formatNumber value "$,.2s"}}', False),
+        (r'$\{{formatNumber value "$,.2s"}}', False),
+    ],
+)
+def test_duplicate_currency_is_advisory_and_never_rewrites(
+    source: str, warns: bool
+) -> None:
+    """A dollar fill character, comments and dynamic formats are not currency specs."""
+    props = chart_props(source)
+    original = deepcopy(props)
+    assert bool(format_warnings("echarts", props)) is warns
+    assert registry["echarts"].validate_control_values(props) == []
+    assert props == original
+
+
+def test_multiple_invalid_fields_keep_distinct_paths() -> None:
+    """Array and dictionary paths identify every bad format without flattening."""
+    with pytest.raises(ValidationError) as exc:
+        validate_template_formats(
+            {
+                "xAxis": [
+                    {
+                        "axisLabel": {
+                            "formatter": {
+                                "$template": '{{formatDate value "MMM YYYY"}}'
+                            }
+                        }
+                    }
+                ],
+                "tooltip": {"formatter": {"$template": '{{formatNumber value "bad"}}'}},
+            }
+        )
+    assert [error["loc"] for error in exc.value.errors()] == [
+        ("xAxis", 0, "axisLabel", "formatter", "$template"),
+        ("tooltip", "formatter", "$template"),
+    ]
+
+
+def test_legacy_invalid_inline_formats_only_validate_changed_content(
+    mocker: MockerFixture,
+) -> None:
+    """Unrelated inline edits preserve legacy formats; new invalid text is refused."""
+    from superset.canvas.definition.ops import OperationError
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    doc = empty_definition()
+    doc["root"]["children"] = ["note"]
+    props = {
+        "content": "{{amount|,$,.2s}}",
+        "dataBinding": {"datasetId": 1, "metrics": []},
+    }
+    doc["nodes"]["note"] = {
+        "widgetType": "markdown",
+        "schemaVersion": registry["markdown"].schema_version,
+        "props": props,
+        "layout": {},
+    }
+    for operation in [
+        {"op": "place", "id": "note", "layout": {"colSpan": 6}},
+        {
+            "op": "set_props",
+            "id": "note",
+            "props": {**props, "dataBinding": {"datasetId": 2, "metrics": []}},
+        },
+    ]:
+        result, _ = apply_operations(
+            doc,
+            ops(operation),
+            widget_types={"markdown": registry["markdown"]},
+            resolver=FakeResolver(),
+        )
+        assert result["nodes"]["note"]["props"]["content"] == props["content"]
+    for operation in [
+        {
+            "op": "set_props",
+            "id": "note",
+            "props": {**props, "content": "New {{amount|,$,.2s}}"},
+        },
+        {"op": "add", "widgetType": "markdown", "props": props},
+    ]:
+        with pytest.raises(
+            (OperationError, DefinitionValidationError), match="/props/content"
+        ):
+            apply_operations(
+                doc,
+                ops(operation),
+                widget_types={"markdown": registry["markdown"]},
+                resolver=FakeResolver(),
+            )
+
+
+@pytest.mark.parametrize("operation", ["add", "set_props"])
+def test_echarts_operations_refuse_formats_without_mutating_the_canvas(
+    operation: str,
+    mocker: MockerFixture,
+) -> None:
+    """Both content-widget write paths retain the nested formatter error path."""
+    from superset.canvas.definition.ops import OperationError
+
+    mocker.patch(
+        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+    )
+    doc = empty_definition()
+    doc["root"]["children"] = ["chart"]
+    doc["nodes"]["chart"] = {"widgetId": "echarts-1", "layout": {}}
+    original = deepcopy(doc)
+    resolver = FakeResolver()
+    resolver.props["echarts-1"] = chart_props("{{value}}")
+    change = {"op": operation, "props": chart_props('{{formatNumber value ",$,.2s"}}')}
+    change.update(
+        {"id": "chart"} if operation == "set_props" else {"widgetType": "echarts"}
+    )
+    with pytest.raises((OperationError, DefinitionValidationError)) as exc:
+        apply_operations(
+            doc,
+            ops(change),
+            widget_types={"echarts": registry["echarts"]},
+            resolver=resolver,
+        )
+    assert "/props/echartsOptions/series/0/label/formatter/$template" in str(exc.value)
+    assert doc == original
+
+
+def test_chrome_and_markdown_duplicate_currency_warnings() -> None:
+    """The structured tooltip and Markdown dialect reach the same preview lint."""
+    assert format_warnings(
+        "echarts", {"chrome": {"tooltipTemplate": '${{formatNumber value "$,.2s"}}'}}
+    )[0].startswith("/props/chrome/tooltipTemplate:")
+    assert format_warnings(
+        "markdown",
+        {
+            "content": "${{amount|$,.2s}}",
+            "dataBinding": {"datasetId": 1, "metrics": []},
+        },
+    )[0].startswith("/props/content:")
+    assert format_warnings("markdown", {"content": "{{amount|$,.2s}}"}) == []
+
+
+@pytest.mark.parametrize("binding", [None, {}, {"datasetId": 1, "metrics": []}])
+def test_markdown_only_validates_active_numeric_pipes(
+    binding: dict[str, Any] | None,
+) -> None:
+    """Unbound Markdown and string/date helper pipes are not number formats."""
+    props = {"content": "Example {{amount|,$,.2s}}", "dataBinding": binding}
+    # An empty binding is not valid controls, so use absent for its literal case.
+    if binding == {}:
+        props.pop("dataBinding")
+    errors = registry["markdown"].validate_control_values(props)
+    assert bool(errors) == bool(binding)
+    assert bool(
+        format_warnings("markdown", {**props, "content": "${{amount|$,.2s}}"})
+    ) == bool(binding)
+    for template in ("{{name|upper}}", "{{date|%Y}}", "{{value|unknown-helper}}"):
+        assert (
+            registry["markdown"].validate_control_values({**props, "content": template})
+            == []
+        )
+
+
+@pytest.mark.parametrize("opening", ["{{!", "{{~!", "{{!--", "{{~!--"])
+@pytest.mark.parametrize("strip_end", [False, True])
+def test_whitespace_controlled_comments_are_not_formats(
+    opening: str, strip_end: bool
+) -> None:
+    ending = (
+        ("--" if opening.endswith("--") else "") + ("~" if strip_end else "") + "}}"
+    )
+    body = '(formatDate value "MMM YYYY")'
+    if opening.endswith("--"):
+        body += '${{formatNumber value "$,.2s"}}'
+    source = opening + body + ending
+    validate_template_formats(source)
+    assert format_warnings("echarts", chart_props(source)) == []
+
+
+@pytest.mark.parametrize("spec", ["%D", "%F", "%h", "%Y %D", "%_h"])
+def test_unsupported_date_directives_are_rejected(spec: str) -> None:
+    assert registry["echarts"].validate_control_values(
+        chart_props('{{formatDate value "' + spec + '"}}')
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "{{a|" + " " * 1_000_000,
+        "{{a|b" * 200_000,
+        "{{{{a}}}}" * 120_000,
+        "{{~!--" + "{{" * 500_000,
+        "{{value}}" * 120_000,
+        "{{!-- comment --}}" * 60_000,
+    ],
+)
+def test_megabyte_template_scans_have_bounded_runtime(source: str) -> None:
+    """Unclosed delimiters must not pin a worker through regex backtracking."""
+    from time import perf_counter
+
+    from superset.widgets.format_validation import validate_markdown_formats
+
+    start = perf_counter()
+    validate_markdown_formats(source)
+    validate_template_formats(source)
+    format_warnings(
+        "markdown", {"content": source, "dataBinding": {"datasetId": 1, "metrics": []}}
+    )
+    format_warnings("echarts", chart_props(source))
+    assert perf_counter() - start < 2.0
+
+
+def test_unchanged_format_exemption_does_not_skip_other_controls() -> None:
+    previous = chart_props('{{formatDate value "MMM YYYY"}}')
+    assert (
+        registry["echarts"].validate_control_values(
+            {**previous, "chrome": {"titleText": "Changed"}}, previous_values=previous
+        )
+        == []
+    )
+    assert registry["echarts"].validate_control_values(
+        {**previous, "unknown": 1}, previous_values=previous
+    )
+    changed = chart_props('{{formatDate value "%D"}}')
+    assert registry["echarts"].validate_control_values(
+        changed, previous_values=previous
+    )
+    assert registry["echarts"].validate_control_values(previous)
+
+
+def test_each_template_property_is_compared_independently() -> None:
+    previous = chart_props('{{formatDate value "MMM YYYY"}}')
+    previous["chrome"] = {"tooltipTemplate": '{{formatNumber value ",$,.2s"}}'}
+    next_props = deepcopy(previous)
+    next_props["chrome"]["tooltipTemplate"] = '{{formatNumber value ",.2f"}}'
+    assert (
+        registry["echarts"].validate_control_values(
+            next_props, previous_values=previous
+        )
+        == []
+    )
+    next_props["echartsOptions"]["new"] = {"$template": '{{formatDate value "%F"}}'}
+    errors = registry["echarts"].validate_control_values(
+        next_props, previous_values=previous
+    )
+    assert [error["loc"] for error in errors] == [
+        ["echartsOptions", "new", "$template"]
+    ]
+
+
+@pytest.mark.parametrize("widget_type", ["echarts", "markdown"])
+def test_reads_normalize_saved_legacy_formats(widget_type: str) -> None:
+    """Only the write boundary applies format rules; reads still parse props."""
+    legacy: dict[str, Any] = (
+        chart_props('{{formatDate value "MMM YYYY"}}')
+        if widget_type == "echarts"
+        else {"content": "{{amount|,$,.2s}}", "dataBinding": {"metrics": []}}
+    )
+    legacy["dataBinding"]["datasetId"] = "17"
+    widget = registry[widget_type]
+
+    assert widget.normalize_control_values(legacy)["dataBinding"]["datasetId"] == 17
+    schema = widget.get_control_schema(legacy, None)
+    assert schema["properties"]["dataBinding"]
+    # The commit-time gate still rejects the format when nothing is grandfathered.
+    assert widget.validate_control_values(legacy)
+
+
+def test_extension_overrides_with_the_older_signature_keep_working() -> None:
+    """The host passes saved props only to overrides that accept them."""
+    from superset.widgets.format_validation import control_value_errors
+
+    base = registry["echarts"]
+    calls: list[dict[str, Any]] = []
+
+    class Legacy(base):  # type: ignore[valid-type,misc]
+        @classmethod
+        def validate_control_values(
+            cls, control_values: dict[str, Any] | None
+        ) -> list[dict[str, Any]]:
+            calls.append({"values": control_values})
+            return []
+
+    class Forwarding(base):  # type: ignore[valid-type,misc]
+        @classmethod
+        def validate_control_values(
+            cls, control_values: dict[str, Any] | None, **kwargs: Any
+        ) -> list[dict[str, Any]]:
+            calls.append(kwargs)
+            return super().validate_control_values(control_values, **kwargs)
+
+    previous = chart_props('{{formatDate value "MMM YYYY"}}')
+    props = {**previous, "chrome": {"titleText": "Changed"}}
+    assert checked_props(Legacy, props, None, previous) == props
+    assert control_value_errors(Forwarding, props, previous) == []
+    assert calls == [{"values": props}, {"previous_values": previous}]
+
+
+def test_an_unchanged_template_that_moved_is_still_grandfathered() -> None:
+    """Inserting a series shifts saved templates without changing them."""
+    legacy = '{{formatDate value "MMM YYYY"}}'
+    previous = chart_props(legacy)
+    next_props = deepcopy(previous)
+    series = next_props["echartsOptions"]["series"]
+    series.insert(0, {"label": {"formatter": {"$template": "{{value}}"}}})
+    assert (
+        registry["echarts"].validate_control_values(
+            next_props, previous_values=previous
+        )
+        == []
+    )
+    series[0]["label"]["formatter"]["$template"] = '{{formatDate value "%F"}}'
+    errors = registry["echarts"].validate_control_values(
+        next_props, previous_values=previous
+    )
+    assert [error["loc"] for error in errors] == [
+        ["echartsOptions", "series", "0", "label", "formatter", "$template"]
+    ]

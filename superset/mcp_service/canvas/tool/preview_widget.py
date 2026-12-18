@@ -53,6 +53,7 @@ from superset.mcp_service.canvas.tool.canvas_ops_common import (
 from superset.models.canvas import Canvas
 from superset.utils import json
 from superset.widgets.controls import FUNCTION_ALTERNATIVES, javascript_functions
+from superset.widgets.format_validation import format_warnings
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +132,7 @@ def _with_rows(
         result["query"] = data.query
         result["query_language"] = data.language
     if not rows:
-        result["warnings"] = ["The widget's query returned no rows"]
+        result.setdefault("warnings", []).append("The widget's query returned no rows")
     return rows
 
 
@@ -241,7 +242,7 @@ def _definition(
     return _PreviewSource(definition, canvas, get_widget_resolver())
 
 
-def _preview_widget_impl(
+def _preview_widget_unbounded(
     canvas_id: int | str,
     placement_id: str,
     dark: bool,
@@ -277,6 +278,10 @@ def _preview_widget_impl(
             }, None
         widget_type, props = widget.widget_type, widget.props
     result.update(placement_id=placement_id, widget_type=widget_type)
+    result.setdefault("warnings", []).extend(
+        warning[:MAX_RENDER_WARNING_LENGTH]
+        for warning in format_warnings(widget_type, props)[:MAX_RENDER_WARNINGS]
+    )
     if widget_type == "echarts" and (
         found := javascript_functions(props.get("echartsOptions"))
     ):
@@ -306,6 +311,25 @@ def _preview_widget_impl(
     return result, image
 
 
+def _preview_widget_impl(
+    canvas_id: int | str,
+    placement_id: str,
+    dark: bool,
+    draft_token: str | None = None,
+    runtime_filters: list[RuntimeFilter] | None = None,
+) -> tuple[dict[str, Any], str | None]:
+    """Bound the combined format, query and renderer warning payload."""
+    result, image = _preview_widget_unbounded(
+        canvas_id, placement_id, dark, draft_token, runtime_filters
+    )
+    if "warnings" in result:
+        result["warnings"] = [
+            warning[:MAX_RENDER_WARNING_LENGTH]
+            for warning in result["warnings"][:MAX_RENDER_WARNINGS]
+        ]
+    return result, image
+
+
 @tool(
     tags=["discovery"],
     class_permission_name="Canvas",
@@ -327,10 +351,13 @@ def preview_widget(
 
     Runs the placement's query as you and returns the row count and sample
     rows. For ``echarts`` widgets, when the deployment has a renderer, also
-    returns the option as rendered, warnings (unbound fields, empty data,
+    returns the option as rendered, warnings (duplicate currency affixes around
+    formatNumber or Markdown numeric
+    placeholders, unbound fields, empty data,
     tooltips or labels that would print raw objects) and a PNG at the
     placement's size; ``dark`` renders it with the dark theme. Fix what it
-    reports with ``apply_canvas_draft_ops`` and preview again. With
+    reports with ``apply_canvas_draft_ops`` and preview again. Format/currency
+    warnings are advisory and are returned by preview, not add/set_props. With
     ``draft_token``, previews the placement as it is in that draft.
 
     Also returns ``query``, the query that ran, when the user can view
