@@ -1421,6 +1421,38 @@ def test_record_matches_author_partial_and_missing_name() -> None:
     assert not _record_matches(nameless, "none")
 
 
+def test_record_matches_the_author_labels_the_panel_shows() -> None:
+    """A change with no author is shown as "System", and one by a user with
+    no name as "Unknown user"; searching either label finds it. A redacted
+    author still matches only the label, never the hidden name."""
+    from superset.versioning.activity.orchestrator import _record_matches
+
+    named = {
+        "summary": "",
+        "entity_name": "",
+        "kind": "field",
+        "path": [],
+        "from_value": None,
+        "to_value": None,
+        "changed_by": {"id": 2, "first_name": "Ada", "last_name": "Lovelace"},
+    }
+    no_author = {**named, "changed_by": None}
+    nameless = {
+        **named,
+        "changed_by": {"id": 3, "first_name": None, "last_name": ""},
+    }
+
+    assert _record_matches(no_author, "system")
+    assert _record_matches(nameless, "Unknown user")
+    assert _record_matches(nameless, "unknown")
+    assert not _record_matches(no_author, "unknown user")
+    assert not _record_matches(nameless, "system")
+    assert not _record_matches(no_author, "ada")
+    assert _record_matches(named, "lovelace")
+    assert not _record_matches(named, "system")
+    assert not _record_matches(named, "unknown user")
+
+
 def test_build_summary_meta_headline_branches() -> None:
     """The __meta__ headline dispatches on the transaction's action_kind
     (path is pure navigation): restore renders 'restored to version N'
