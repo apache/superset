@@ -647,9 +647,14 @@ class TestDeletedRecencyAndHumanized(InsertChartMixin, SupersetTestCase):
         self._datasource_id = self._table.id
 
     def tearDown(self) -> None:
-        db.session.query(SqlaTable).filter(SqlaTable.id == self._datasource_id).delete()
-        db.session.query(Database).filter(Database.id == self._db.id).delete()
-        db.session.commit()
+        # Through the ORM, dataset first, like the module fixture above, so
+        # the after_delete hooks drop the permissions these registered.
+        if table := db.session.get(SqlaTable, self._datasource_id):
+            db.session.delete(table)
+            db.session.commit()
+        if database := db.session.get(Database, self._db.id):
+            db.session.delete(database)
+            db.session.commit()
         super().tearDown()
 
     @with_feature_flags(SOFT_DELETE=True)

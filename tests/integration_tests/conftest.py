@@ -127,6 +127,10 @@ def xdist_celery_worker() -> Any:
     worker must run with the same ``PYTEST_XDIST_WORKER`` to read and write
     the same metadata DB. Outside xdist this is a no-op and the externally
     started worker (CI's ``celery-worker`` step) serves the default queue.
+
+    ``XDIST_CELERY=0`` skips the worker. Tasks are still routed to
+    ``celery_gwN``, which nothing consumes then, so it only suits runs that
+    leave out the tests waiting on Celery.
     """
     worker_id = os.environ.get("PYTEST_XDIST_WORKER")
     if not worker_id or os.environ.get("XDIST_CELERY", "1") == "0":

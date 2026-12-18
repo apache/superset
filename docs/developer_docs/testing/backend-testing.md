@@ -84,6 +84,11 @@ With MySQL or PostgreSQL, leave `PYTEST_XDIST_WORKERS` unset and the script
 runs the suite serially, as CI does; start a Celery worker yourself for the
 tests that need one.
 
+`XDIST_CELERY=0` skips starting the per-worker Celery workers. Each xdist
+worker still sends its tasks to its own queue (`celery_gw0`, `celery_gw1`,
+...), which nothing consumes then, so use it only for runs that leave out
+the tests that wait on Celery (async queries, reports, `celery_tests.py`).
+
 ## Testing Alerts & Reports with Celery and MailHog
 
 The Alerts & Reports feature relies on Celery for task scheduling and execution. To test it locally, you need Redis (message broker), Celery Beat (scheduler), a Celery Worker (executor), and an SMTP server to receive email notifications.
