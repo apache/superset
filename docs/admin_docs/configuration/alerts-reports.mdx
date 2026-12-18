@@ -600,6 +600,27 @@ def alert_dynamic_minimal_interval(**kwargs) -> int:
 ALERT_MINIMUM_INTERVAL = alert_dynamic_minimal_interval
 ```
 
+## Running an Alert or Report on Demand
+
+The **Trigger now** action (the lightning-bolt icon in the **Actions** column of
+the Alerts & Reports list) runs an alert or report right away instead of waiting
+for its next scheduled time. Use it to test a new schedule or to send a one-off
+delivery. It doesn't change the schedule: the next scheduled run still happens
+as usual.
+
+- The action is shown to the schedule's editors and to admins, and the user also
+  needs the `can execute on ReportSchedule` permission (Alpha and Admin have it by
+  default).
+- The run is queued on Celery like a scheduled run, so it needs a reachable Celery
+  broker and a running worker. If the broker can't be reached, the request fails
+  with an error asking you to configure one. Check the outcome in the schedule's
+  execution log.
+
+The same action is available through the API as
+`POST /api/v1/report/<pk>/execute`, which returns an `execution_id` for the queued
+run. It responds with `403` for users who aren't editors of the schedule and
+`503` when the Celery broker can't be reached.
+
 ## External Link Redirection
 
 For security, Superset rewrites external links in alert/report email HTML so
