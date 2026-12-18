@@ -229,9 +229,9 @@ def TRANSLATION_BATCH_HOOK(default_texts, locale, **kwargs):
 | Surface | Field | Hook context |
 | --- | --- | --- |
 | Chart / dashboard list & cards | `slice_name` / `dashboard_title` | `model_name="Slice"` / `"Dashboard"` |
-| Dashboard view header & chart panel titles | `dashboard_title` / `slice_name` | `model_name="Slice"` / `"Dashboard"` |
+| Dashboard view header & chart panel titles | `dashboard_title` / `slice_name` | `model_name="Dashboard"` / `"Slice"` |
 | Dashboard native filter names (filter bar & filter cards) | `native_filter_configuration[].name` | `model_name="NativeFilter"`, `field_name="name"` |
-| Home page "Recents" cards | recent-activity item titles | — |
+| Home page "Recents" cards | recent-activity item titles | `model_name="Dashboard"` / `"Slice"` |
 | SQL-templated content via `{{ i18n(...) }}` | any wrapped string | `model_name="template"`, `field_name="i18n"` |
 
 Editing flows (the chart/dashboard Properties modals, inline title editing, and

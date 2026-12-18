@@ -26,6 +26,7 @@ import { RootState } from 'src/dashboard/types';
 import { Row, FilterName, InternalRow } from './Styles';
 import { FilterCardRowProps } from './types';
 import { FilterConfigurationLink } from '../FilterBar/FilterConfigurationLink';
+import { getFilterDisplayName } from '../utils';
 import { DescriptionToolTip } from '../FilterBar/FilterControls/FilterControlShared';
 import { TooltipWithTruncation } from './TooltipWithTruncation';
 
@@ -53,8 +54,7 @@ export const NameRow = ({
 
   // Prefer the locale-resolved name for display (SIP-161); the canonical
   // `name` stays what the config modal edits and what identity keys off.
-  const displayName =
-    (filter as { localizedName?: string | null }).localizedName || filter.name;
+  const displayName = getFilterDisplayName(filter);
 
   return (
     <Row
