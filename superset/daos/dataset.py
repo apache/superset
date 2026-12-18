@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from typing import Any, Dict, List
 
@@ -77,6 +78,45 @@ DATASET_CUSTOM_FIELDS: dict[str, list[str]] = {
     "database_name": ["eq", "like", "ilike"],
     "editor": ["eq", "in"],
 }
+
+
+def _is_unique_constraint_violation(
+    error: IntegrityError,
+    constraint_name: str,
+    sqlite_columns: set[str],
+) -> bool:
+    """Return whether the driver identifies the expected unique constraint."""
+    original = error.orig
+    args: tuple[Any, ...] = getattr(original, "args", ())
+
+    # MySQL reports the violated index name in its duplicate-key diagnostic.
+    if args and isinstance(args[0], int):
+        if args[0] != 1062 or len(args) < 2 or not isinstance(args[1], str):
+            return False
+        key_match = re.search(
+            r"""for key (['\"`])([^'\"`]+)\1$""", args[1], re.IGNORECASE
+        )
+        return (
+            key_match is not None and key_match[2].rsplit(".", 1)[-1] == constraint_name
+        )
+
+    # PostgreSQL exposes the constraint name and SQLSTATE separately.
+    sqlstate: str | None = getattr(original, "pgcode", None) or getattr(
+        original, "sqlstate", None
+    )
+    if sqlstate is not None:
+        violated_constraint: str | None = getattr(
+            getattr(original, "diag", None), "constraint_name", None
+        )
+        return sqlstate == "23505" and violated_constraint == constraint_name
+
+    # SQLite reports the columns in the failed unique key instead of its name.
+    message = str(original).lower()
+    prefix = "unique constraint failed:"
+    if not message.startswith(prefix):
+        return False
+    violated_columns = {column.strip() for column in message[len(prefix) :].split(",")}
+    return violated_columns == sqlite_columns
 
 
 class DatasetDAO(BaseDAO[SqlaTable]):
@@ -646,6 +686,15 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 )
                 db.session.flush()
             except IntegrityError as ex:
+                if not _is_unique_constraint_violation(
+                    ex,
+                    constraint_name="uq_table_columns_column_name",
+                    sqlite_columns={
+                        "table_columns.table_id",
+                        "table_columns.column_name",
+                    },
+                ):
+                    raise
                 raise DatasetColumnUniqueConstraintError() from ex
             force_update = True
 
@@ -658,6 +707,15 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                     cls.update_metrics(item, metrics)
                 db.session.flush()
             except IntegrityError as ex:
+                if not _is_unique_constraint_violation(
+                    ex,
+                    constraint_name="uq_sql_metrics_metric_name",
+                    sqlite_columns={
+                        "sql_metrics.table_id",
+                        "sql_metrics.metric_name",
+                    },
+                ):
+                    raise
                 raise DatasetMetricUniqueConstraintError() from ex
             force_update = True
 
