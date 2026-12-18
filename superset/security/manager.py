@@ -110,6 +110,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     DatasetInvalidPermissionEvaluationException,
     SemanticViewGuestRLSUnsupportedError,
+    SupersetGenericErrorException,
     SupersetSecurityException,
 )
 from superset.security.guest_token import (
@@ -3022,40 +3023,40 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
     def is_item_public(self, permission_name: str, view_name: str) -> bool:
         """
-        Return whether the FAB permission/view is public, tolerating a DB
-        connection failure during the public-role lookup.
+        Return whether the FAB permission/view is public.
 
         ``flask_appbuilder``'s ``@protect()`` decorator calls this directly
         (not through ``can_access``) as the very first thing it does for
         every protected API method, before any of Superset's own API
-        decorators (e.g. ``handle_api_exception``) get a chance to run. If
-        the lookup below hits an ``OperationalError`` -- e.g. the metadata
-        database rejects the connection outright (bad/rotated credentials,
-        host unreachable) -- it used to propagate all the way past every
-        exception handler that would normally turn it into a well-formed
-        SIP-40 error, and land as a bare unhandled 500.
+        decorators (e.g. ``handle_api_exception``) get a chance to run, and
+        it has no error handling of its own around the call.
 
-        Treating the lookup failure as "not public" is always a safe
-        fallback: it never grants public access it can't verify, and it
-        simply defers to the request's normal authentication path (JWT/API
-        key), which will fail cleanly (e.g. 401) instead of raising here. If
-        the same connection failure blocks authentication too, it will
-        surface downstream through a path that already turns a DB
-        connection failure into a typed error response rather than an
-        unhandled exception.
+        If the public-role lookup hits an ``OperationalError`` (e.g. the
+        metadata database rejects the connection), this raises a typed
+        ``SupersetGenericErrorException`` (``GENERIC_BACKEND_ERROR``, HTTP
+        500). It propagates past ``@protect()`` to the app-level
+        ``SupersetErrorException`` handler, which logs it at ERROR and returns
+        a well-formed error response.
+
+        Returning ``False`` instead is deliberately avoided: ``@protect()``
+        would fall through to ``has_access()``, which hits the same broken
+        connection and raises an unhandled 500 one call later, and for
+        anonymous/public-role deployments it would mask the outage as a
+        misleading 401.
         """
         try:
             return super().is_item_public(permission_name, view_name)
         except OperationalError as ex:
-            logger.warning(
+            logger.error(
                 "is_item_public: public-role lookup for %s/%s failed with a "
-                "DB connection error; treating as not public so normal "
-                "authentication can run instead of a 500: %s",
+                "DB connection error: %s",
                 permission_name,
                 view_name,
                 ex,
             )
-            return False
+            raise SupersetGenericErrorException(
+                _("Unable to connect to the metadata database.")
+            ) from ex
 
     def can_access(self, permission_name: str, view_name: str) -> bool:
         """

@@ -19,8 +19,9 @@
 decorator -- ahead of any of Superset's own API exception handling -- to
 decide whether a protected endpoint is publicly accessible. If the
 public-role lookup it performs hits a database connection failure (e.g. the
-metadata database rejects the connection), that failure used to propagate
-past every SIP-40 exception handler and surface as a bare unhandled 500.
+metadata database rejects the connection), it must surface as a typed
+``SupersetGenericErrorException`` (500) handled by the app-level error
+handler, rather than an unhandled error or a masked 401.
 """
 
 from unittest.mock import patch
@@ -29,6 +30,8 @@ import pytest
 from flask_appbuilder.security.sqla.manager import SecurityManager
 from sqlalchemy.exc import OperationalError
 
+from superset.errors import ErrorLevel, SupersetErrorType
+from superset.exceptions import SupersetGenericErrorException
 from superset.security.manager import SupersetSecurityManager
 
 
@@ -52,13 +55,13 @@ def test_is_item_public_false_when_not_public(
         assert security_manager.is_item_public("can_read", "Dashboard") is False
 
 
-def test_is_item_public_treats_db_connection_failure_as_not_public(
+def test_is_item_public_raises_typed_error_on_db_connection_failure(
     security_manager: SupersetSecurityManager,
 ) -> None:
     """
-    A connection-level failure (e.g. auth rejected by the metadata DB) while
-    looking up the public role must not raise: it's treated as "not public"
-    so the request falls through to normal authentication instead of a 500.
+    A connection-level failure while looking up the public role must raise a
+    typed 500 (not return False), so it is neither masked as a 401 nor
+    followed by a second unhandled failure in ``has_access``.
     """
     with patch.object(
         SecurityManager,
@@ -67,7 +70,13 @@ def test_is_item_public_treats_db_connection_failure_as_not_public(
             "connect", {}, Exception("FATAL: password authentication failed")
         ),
     ):
-        assert security_manager.is_item_public("can_read", "Dashboard") is False
+        with pytest.raises(SupersetGenericErrorException) as exc_info:
+            security_manager.is_item_public("can_read", "Dashboard")
+
+    assert exc_info.value.status == 500
+    assert exc_info.value.error.error_type == SupersetErrorType.GENERIC_BACKEND_ERROR
+    assert exc_info.value.error.level == ErrorLevel.ERROR
+    assert isinstance(exc_info.value.__cause__, OperationalError)
 
 
 def test_is_item_public_reraises_unrelated_errors(
