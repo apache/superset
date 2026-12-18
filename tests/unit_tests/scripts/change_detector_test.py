@@ -438,6 +438,12 @@ def test_grype_config_changes_trigger_docker_build() -> None:
         "scripts/docker-build-extra-flags.sh",
         "scripts/docker-publish-guard.sh",
         ".github/actions/setup-docker/action.yml",
+        ".github/actions/setup-supersetbot/action.yml",
+        ".dockerignore",
+        "superset-frontend/webpack.config.js",
+        "superset-frontend/webpack.proxy-config.js",
+        "superset-frontend/babel.config.js",
+        "superset-frontend/tsconfig.json",
     ],
 )
 def test_dependency_manifests_trigger_pr_docker_build(path: str) -> None:
@@ -453,6 +459,10 @@ def test_dependency_manifests_trigger_pr_docker_build(path: str) -> None:
         "superset-frontend/src/views/App.tsx",
         "superset-frontend/packages/superset-ui-core/src/index.ts",
         "tests/unit_tests/conftest.py",
+        "superset-frontend/src/webpack.config.js",
+        "superset-frontend/packages/superset-ui-core/tsconfig.json",
+        "scripts/docker-build-plan.sh.bak",
+        ".github/actions/setup-backend/action.yml",
     ],
 )
 def test_app_code_does_not_trigger_pr_docker_build(path: str) -> None:

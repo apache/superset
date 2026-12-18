@@ -145,10 +145,14 @@ PATTERNS = {
     ],
     # Files outside the "docker" group that can still break an image build:
     # the Python and npm dependency manifests the Dockerfile installs from,
-    # and the scripts and setup action the docker.yml build runs through.
+    # the build context filter, the frontend build configuration the webpack
+    # build reads, and the scripts and setup actions the docker.yml build
+    # runs through.
     # Pull requests build images only for "docker" or "docker-deps" changes;
     # pushes keep building for any python/frontend/docker change.
     "docker-deps": [
+        # "^docker.*" above does not match the leading dot.
+        r"^\.dockerignore$",
         r"^requirements/.+\.txt$",
         r"^pyproject\.toml$",
         r"^setup\.py$",
@@ -157,9 +161,12 @@ PATTERNS = {
         r"^superset-extensions-cli/pyproject\.toml$",
         r"^superset-frontend/(.+/)?package(-lock)?\.json$",
         r"^superset-frontend/\.npmrc$",
+        # webpack.config.js imports webpack.proxy-config.js unconditionally.
+        r"^superset-frontend/(webpack\.config|webpack\.proxy-config|babel\.config)\.js$",
+        r"^superset-frontend/tsconfig\.json$",
         r"^superset-websocket/package(-lock)?\.json$",
         r"^scripts/docker-(build-plan|build-extra-flags|publish-guard)\.sh$",
-        r"^\.github/actions/setup-docker/",
+        r"^\.github/actions/setup-(docker|supersetbot)/",
     ],
     # Scopes E2E's Global Async Queries suite on pull requests. Pushes run it
     # on any Python or frontend change, so a regression from outside these
