@@ -64,13 +64,6 @@ nonnegative integer (`0` disables it), and the rate window positive and finite.
 Count limits reject strings, booleans, and floats, including whole-number floats.
 Invalid numeric limits return `ConfigurationError` without reserving a capture.
 
-The same requirements, limits and errors apply when `preview_widget` reads a
-canvas widget in the canvas page (`include_outline` or `include_image`): it
-opens the page as the caller in the same headless browser, under the same
-per-user and per-process caps. When the page can't be opened, the tool still
-answers from the widget's query, with `rendered: false` and a warning naming the
-reason.
-
 Each PNG capture closes its own browser and reaps its tracked orphaned descendants
 after normal completion as well as forced teardown when the MCP process is their
 reaper (for example, PID 1). If another process is PID 1, it must reap orphans;
@@ -591,17 +584,17 @@ ordering. The canvas page and `preview_widget` execute the binding through the
 same chart-data pipeline, including dataset access checks. Preview rows, columns,
 and permitted query text are evidence of the query that ran; they do not establish
 that the binding answers a natural-language request. Query text requires
-`can_view_query` on `Dashboard`.
+`can_view_query` on `Dashboard`. Visual rendering is optional and separate from
+query execution.
 
-Looking at the widget is optional and separate from query execution. With
-`include_outline`, `preview_widget` opens the canvas page, or the draft, as the
-caller and returns `outline`, the widget as the page shows it in the text form
-of Playwright's aria snapshots (one `- role "name" [state]: value` line per
-element), and `checks`, the problems the page shows: nothing drawn, content cut
-off or scrolling, an error on screen, or a widget still loading. `include_image`
-adds a PNG of the widget. Both work for every widget type, because they read
-the page rather than the widget's definition. The page runs with the canvas's
-own filter values, so `filters` narrows the query but not what the page shows.
+`CANVAS_WIDGET_RENDERER_URL` points `preview_widget` at a widget renderer
+service, which draws the widget the query fed. Superset POSTs every widget type
+to `<url>/render/<widget type>` with the layers the caller asked for: a PNG
+(`include_image`, on by default), the widget as text (`include_outline`) and
+`checks`, the problems the drawn widget shows. A renderer answers 404 or 501
+for a type it doesn't draw; the preview then keeps its rows and carries a
+warning instead of an image. Superset ships no renderer. The contract is in
+[Canvas](/developer-docs/extensions/extension-points/canvas#widget-renderer-contract).
 
 ## Quick Start
 

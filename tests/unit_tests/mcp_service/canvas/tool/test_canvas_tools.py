@@ -237,7 +237,7 @@ def test_preview_query_matches_the_canvas_request() -> None:
     assert query["row_limit"] == 5
 
 
-def test_preview_answers_from_the_query_unless_asked_to_look() -> None:
+def test_preview_without_a_renderer_returns_rows_only() -> None:
     from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
 
     node = {
@@ -248,21 +248,22 @@ def test_preview_answers_from_the_query_unless_asked_to_look() -> None:
     with (
         patch(f"{PREVIEW}.CanvasDAO") as dao,
         patch(f"{PREVIEW}.run_binding", return_value=PlacementData(rows, None, None)),
-        patch(f"{PREVIEW}.look_at_placement") as look,
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(f"{PREVIEW}._render") as render,
     ):
         dao.load.return_value = _preview_canvas(node)
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": None}
         result, image = _preview_widget_impl(1, "chart", dark=False)
 
-    look.assert_not_called()
+    render.assert_not_called()
     assert image is None
     assert result["row_count"] == 12
     assert len(result["sample_rows"]) == 10
     assert result["columns"] == ["revenue"]
-    assert "rendered" not in result
 
 
 def test_preview_warns_about_an_option_with_nothing_to_draw() -> None:
-    """Without looking, the agent can't see empty axes, so say so."""
+    """Without a renderer the agent can't see empty axes, so say so."""
     from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
 
     def preview(props: dict[str, Any]) -> list[str]:
@@ -273,8 +274,10 @@ def test_preview_warns_about_an_option_with_nothing_to_draw() -> None:
                 f"{PREVIEW}.run_binding",
                 return_value=PlacementData([{"x": 1}], None, None),
             ),
+            patch(f"{PREVIEW}.current_app") as app,
         ):
             dao.load.return_value = _preview_canvas(node)
+            app.config = {"CANVAS_WIDGET_RENDERER_URL": None}
             result, _ = _preview_widget_impl(1, "chart", dark=False)
         return result.get("warnings", [])
 
@@ -341,53 +344,51 @@ def test_preview_reads_the_widget_a_placement_holds() -> None:
         patch(
             f"{PREVIEW}.run_binding", return_value=PlacementData([], None, None)
         ) as run,
+        patch(f"{PREVIEW}.current_app") as app,
     ):
         dao.load.return_value = _preview_canvas({"widgetId": "w1"})
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": None}
         result, _ = _preview_widget_impl(1, "chart", dark=False)
 
     assert result["widget_type"] == "echarts"
     assert run.call_args.args[0] == binding
 
 
-def test_preview_adds_what_the_canvas_page_shows_when_asked() -> None:
-    import base64
-    from io import BytesIO
-
-    from PIL import Image
-
+def test_preview_merges_renderer_warnings_and_image() -> None:
     from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
-    from superset.mcp_service.canvas.widget_inspect import PageView
 
-    png = BytesIO()
-    Image.new("RGB", (672, 600), "white").save(png, format="PNG")
     node = {
-        "widgetType": "markdown",
-        "props": {"dataBinding": {"datasetId": 13, "metrics": [REVENUE]}},
+        "widgetType": "echarts",
+        "props": {
+            "dataBinding": {"datasetId": 13, "metrics": [REVENUE]},
+            "chartType": "bar",
+        },
     }
-    outline = '- heading "Revenue" [level=3]\n- paragraph: Up 12% on last year'
-    checks = [{"kind": "clipped", "message": "The table is cut off."}]
     with (
         patch(f"{PREVIEW}.CanvasDAO") as dao,
         patch(f"{PREVIEW}.run_binding", return_value=PlacementData([], None, None)),
-        patch(
-            f"{PREVIEW}.look_at_placement",
-            return_value=PageView(outline=outline, checks=checks, image=png.getvalue()),
-        ) as look,
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(f"{PREVIEW}._render") as render,
     ):
         dao.load.return_value = _preview_canvas(node)
-        result, image = _preview_widget_impl(
-            1, "chart", dark=True, include_outline=True, include_image=True
-        )
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": "http://renderer"}
+        render.return_value = {
+            "png": "aGk=",
+            "width": 672,
+            "height": 600,
+            "option": {"series": []},
+            "warnings": ["Tooltip prints [object Object]"],
+        }
+        result, image = _preview_widget_impl(1, "chart", dark=True)
 
-    assert look.call_args.args[1:] == (None, "chart")
-    assert look.call_args.kwargs == {"outline": True, "image": True, "dark": True}
-    assert image is not None
-    assert base64.b64decode(image) == png.getvalue()
+    assert image == "aGk="
     assert result["rendered"] is True
-    assert result["outline"] == outline
-    assert result["checks"] == checks
-    assert result["warnings"] == ["The widget's query returned no rows"]
+    assert result["warnings"] == [
+        "The widget's query returned no rows",
+        "Tooltip prints [object Object]",
+    ]
     assert result["image"] == "attached, 672x600 PNG"
+    assert result["option"] == {"series": []}
 
 
 def test_preview_reports_unknown_placements() -> None:
@@ -483,9 +484,10 @@ def test_preview_returns_the_query_to_users_who_can_view_queries() -> None:
         assert result.get("query") == expected
 
 
-def test_preview_says_when_the_page_could_not_be_checked() -> None:
+def test_preview_says_when_the_renderer_failed() -> None:
+    import requests
+
     from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
-    from superset.mcp_service.canvas.widget_inspect import _not_seen
 
     node = {
         "widgetType": "echarts",
@@ -497,24 +499,18 @@ def test_preview_says_when_the_page_could_not_be_checked() -> None:
     with (
         patch(f"{PREVIEW}.CanvasDAO") as dao,
         patch(f"{PREVIEW}.run_binding", return_value=PlacementData([{}], None, None)),
-        patch(
-            f"{PREVIEW}.look_at_placement",
-            return_value=_not_seen("BrowserUnavailable"),
-        ),
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(f"{PREVIEW}._render", side_effect=requests.ConnectionError("refused")),
     ):
         dao.load.return_value = _preview_canvas(node)
-        result, image = _preview_widget_impl(
-            1, "chart", dark=False, include_outline=True
-        )
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": "http://renderer"}
+        result, image = _preview_widget_impl(1, "chart", dark=False)
 
     assert image is None
     assert result["rendered"] is False
     assert "error_type" not in result
     assert "error" not in result
-    assert "outline" not in result
-    [warning] = result["warnings"]
-    assert warning.startswith("Not checked in the canvas page")
-    assert "don't report the widget as seen" in warning
+    assert "not checked visually" in result["warnings"][0]
 
 
 DRAFT_TOOL = "superset.mcp_service.canvas.tool.apply_canvas_draft_ops"
@@ -703,6 +699,7 @@ def test_preview_unavailable_drafts_never_return_canvas_identity(
         ("missing_placement", "CanvasPlacementNotFoundError"),
         ("missing_widget", "WidgetNotFoundError"),
         ("query", "QueryError"),
+        ("renderer", "RendererError"),
     ],
 )
 def test_preview_failures_survive_the_response_schema(
@@ -721,7 +718,8 @@ def test_preview_failures_survive_the_response_schema(
         patch(
             f"{PREVIEW}.run_binding", return_value=PlacementData([], None, None)
         ) as query,
-        patch(f"{PREVIEW}.look_at_placement") as look,
+        patch(f"{PREVIEW}.current_app") as app,
+        patch(f"{PREVIEW}._render", return_value={"error": "Invalid chart"}),
         patch(
             "superset.mcp_service.canvas.tool.canvas_ops_common.can_view_query",
             return_value=False,
@@ -732,16 +730,12 @@ def test_preview_failures_survive_the_response_schema(
         )
         dao.load.return_value = _preview_canvas(node)
         resolver.return_value.widgets.return_value = {}
+        app.config = {"CANVAS_WIDGET_RENDERER_URL": "http://renderer"}
         if failure == "query":
             query.side_effect = ValueError("Invalid query")
         result, _ = _preview_widget_impl(
-            7,
-            "absent" if failure == "missing_placement" else "chart",
-            False,
-            include_outline=True,
-            include_image=True,
+            7, "absent" if failure == "missing_placement" else "chart", False
         )
-    look.assert_not_called()
     payload = PreviewWidgetResponse.model_validate(result).model_dump()
     assert payload["error_type"] == expected
     if failure == "missing_canvas":
@@ -840,7 +834,7 @@ def test_update_canvas_missing_results_preserve_concealment(failure: str) -> Non
         ("GENERIC_DB_ENGINE_ERROR", "QueryError"),
     ],
 )
-def test_preview_security_errors_stop_before_query_and_page(
+def test_preview_security_errors_stop_before_query_and_render(
     reason: str, expected: str
 ) -> None:
     from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -863,18 +857,16 @@ def test_preview_security_errors_stop_before_query_and_page(
         patch(
             "superset.commands.chart.data.get_data_command.ChartDataCommand"
         ) as command,
-        patch(f"{PREVIEW}.look_at_placement") as look,
+        patch(f"{PREVIEW}._render") as render,
     ):
         dao.find_by_id_or_uuid.return_value = Canvas(id=7, slug="sales")
         dao.load.return_value = _preview_canvas(node)
         command.return_value.validate.side_effect = denied
-        result, image = _preview_widget_impl(
-            7, "chart", False, include_outline=True, include_image=True
-        )
+        result, image = _preview_widget_impl(7, "chart", False)
     schema.return_value.load.assert_called_once()
     command.return_value.validate.assert_called_once()
     command.return_value.run.assert_not_called()
-    look.assert_not_called()
+    render.assert_not_called()
     assert image is None
     payload = PreviewWidgetResponse.model_validate(result).model_dump()
     assert payload["error_type"] == expected
@@ -886,9 +878,7 @@ def test_preview_security_errors_stop_before_query_and_page(
     assert "access to this dataset" not in payload["error"]
     assert payload["url"] == f"{BASE_URL}/canvas/sales/"
     assert payload["canvas_id"] == 7
-    assert (
-        not {"sample_rows", "row_count", "query", "image", "outline"} & payload.keys()
-    )
+    assert not {"sample_rows", "row_count", "query", "image", "option"} & payload.keys()
 
 
 @pytest.mark.parametrize("view_query", [True, False])

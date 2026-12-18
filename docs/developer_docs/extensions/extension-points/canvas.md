@@ -114,14 +114,48 @@ it, so the options can live in a popup elsewhere on the page. Refs stay valid
 while their element stays on the page; when it is gone, `actOnWidget` rejects,
 and a fresh `inspectWidget` gives new refs.
 
-## From an MCP client
+## Widget renderer contract
 
-The MCP tool `preview_widget` runs the same checks on the server. With
-`include_outline` or `include_image`, it opens the canvas page as the caller
-in the headless browser Superset uses for reports, and returns Playwright's
-outline of the widget, the checks above and, when asked, a PNG. See
-[Tool deadlines and concurrency](/admin-docs/configuration/mcp-server#tool-deadlines-and-concurrency)
-for what the host needs.
+The MCP tool `preview_widget` answers from a widget's query. To also show what
+the widget looks like, a deployment points `CANVAS_WIDGET_RENDERER_URL` at a
+renderer service, which draws widgets from their props and rows, ideally in a
+page it keeps warm between requests. Superset ships no renderer.
+
+For any widget type, `preview_widget` sends
+`POST <url>/render/<widget type>`, the type URL-encoded: an extension's widget
+goes to `<url>/render/extensions.<publisher>.<extension>.<type>`. The JSON body:
+
+| Field         | What it holds                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| `widgetType`  | The widget type.                                                                                 |
+| `props`       | The widget's props, as saved.                                                                    |
+| `rows`        | The rows the widget's query returned, as the caller may see them; empty for widgets without a query. |
+| `theme`       | The theme to draw with: the dark theme when the caller asked for `dark`.                         |
+| `scheme`      | The canvas's categorical color scheme, if set.                                                   |
+| `labelColors` | The canvas's fixed colors by series label.                                                       |
+| `width`, `height` | The placement's size on the canvas page, in pixels.                                         |
+| `layers`      | What to return: `checks` always, `outline` when asked for, `image` unless declined.              |
+
+The renderer answers with JSON. Every field is optional:
+
+| Field             | What it holds                                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
+| `png`             | The widget as a base64 PNG, with its `width` and `height`.                                             |
+| `outline`         | The widget as text, in the YAML shape of [Playwright's aria snapshots](https://playwright.dev/docs/aria-snapshots). |
+| `checks`          | Problems the drawn widget shows, each a `kind` and a `message`, as listed above.                       |
+| `warnings`        | Short repair hints, as strings.                                                                        |
+| `error`           | Why the widget couldn't be drawn, when it couldn't.                                                    |
+| `option`          | For `echarts` widgets, the option as drawn: bindings resolved, theme applied.                          |
+
+A renderer that draws widgets with Superset's frontend can produce `outline`
+and `checks` with `canvas.inspectWidget` in its page; one that drives the page
+with Playwright gets the same outline from `locator.aria_snapshot()`.
+
+A renderer that doesn't draw a type answers 404 or 501. The preview then keeps
+its rows and carries a warning saying the widget wasn't checked visually.
+Superset passes on only these fields, cuts an outline at 400 lines and checks
+at twenty, and gives up on a renderer after 15 seconds. Acting on a widget
+isn't part of the contract: in an open page, `canvas.actOnWidget` does that.
 
 ## Canvas API Reference
 

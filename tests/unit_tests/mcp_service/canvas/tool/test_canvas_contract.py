@@ -1147,24 +1147,19 @@ async def test_absolute_links_cover_the_canvas_and_draft_lifecycle(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("structured", [False, True])
 @pytest.mark.parametrize("proxy", [False, True])
-@pytest.mark.parametrize("page_outcome", ["image", "outline", "not_seen"])
-async def test_preview_page_envelopes_and_metrics_keep_the_contract(
+@pytest.mark.parametrize("renderer_outcome", ["success", "warning", "error"])
+async def test_preview_image_envelopes_and_metrics_keep_the_error_contract(
     structured: bool,
     proxy: bool,
-    page_outcome: str,
+    renderer_outcome: str,
     app: SupersetApp,
     mocker: MockerFixture,
 ) -> None:
-    """What the canvas page showed rides both envelopes; a page that couldn't
-    be read is a warning on a successful answer, never an error."""
-    from io import BytesIO
-
+    """Images preserve canonical links and typed failures without counting warnings."""
     from mcp.types import ImageContent
-    from PIL import Image
-
-    from superset.mcp_service.canvas.widget_inspect import _not_seen, PageView
 
     server = await _server(structured=structured, proxy=proxy)
+    app.config["CANVAS_WIDGET_RENDERER_URL"] = "http://renderer"
     dao = mocker.patch(f"{MODULE}.preview_widget.CanvasDAO")
     dao.find_by_id_or_uuid.return_value = Canvas(id=7, slug="sales")
     dao.load.return_value = {
@@ -1177,52 +1172,46 @@ async def test_preview_page_envelopes_and_metrics_keep_the_contract(
             }
         },
     }
-    png = BytesIO()
-    Image.new("RGB", (100, 100), "white").save(png, format="PNG")
-    outline = '- heading "Revenue" [level=3]'
-    view = {
-        "image": PageView(outline=outline, image=png.getvalue()),
-        "outline": PageView(
-            outline=outline,
-            checks=[{"kind": "empty", "message": "A drawing is blank."}],
-        ),
-        "not_seen": _not_seen("Disabled"),
-    }[page_outcome]
-    look = mocker.patch(f"{MODULE}.preview_widget.look_at_placement", return_value=view)
+    rendered: dict[str, Any] = {
+        "png": "aGk=",
+        "width": 100,
+        "height": 100,
+    }
+    if renderer_outcome == "warning":
+        rendered["warnings"] = ["Tooltip prints [object Object]"]
+    elif renderer_outcome == "error":
+        rendered["error"] = "Unknown series type: custom"
+        rendered["option"] = {"series": [{"type": "custom"}]}
+    mocker.patch(f"{MODULE}.preview_widget._render", return_value=rendered)
     stats = mocker.patch("superset.mcp_service.middleware.stats_logger_manager")
     async with Client(server) as client:
         result = await _call(
             client,
             "preview_widget",
-            {
-                "canvas_id": 7,
-                "placement_id": "chart",
-                "include_outline": True,
-                "include_image": page_outcome != "outline",
-            },
+            {"canvas_id": 7, "placement_id": "chart"},
             proxy=proxy,
         )
     data = _data(result, structured=structured)
-    assert look.call_args.kwargs["image"] == (page_outcome != "outline")
     assert any(isinstance(block, ImageContent) for block in result.content) == (
-        page_outcome == "image"
+        renderer_outcome != "error"
     )
-    assert data["rendered"] == (page_outcome != "not_seen")
-    if page_outcome == "image":
-        assert data["image"] == "attached, 100x100 PNG"
-        assert data["outline"] == outline
-    elif page_outcome == "outline":
+    assert data["rendered"] == (renderer_outcome != "error")
+    if renderer_outcome == "warning":
+        assert data["warnings"] == ["Tooltip prints [object Object]"]
+    elif renderer_outcome == "error":
+        assert not data.get("warnings")
         assert "image" not in data
-        assert data["checks"] == [{"kind": "empty", "message": "A drawing is blank."}]
-    else:
-        assert "image" not in data
-        assert "outline" not in data
-        assert data["warnings"][0].startswith("Not checked in the canvas page")
+        assert data["error"] == "Unknown series type: custom"
+        assert data["option"] == {"series": [{"type": "custom"}]}
     assert data["url"] == f"{BASE_URL}/canvas/sales/"
-    assert "error_type" not in data
+    assert data.get("error_type") == (
+        "RendererError" if renderer_outcome == "error" else None
+    )
+    outcome = "error" if renderer_outcome == "error" else "success"
     counters = [call.args[0] for call in stats.instance.incr.call_args_list]
-    assert counters.count("mcp.tool.preview_widget.success") == 1
-    assert "mcp.tool.preview_widget.error" not in counters
+    assert counters.count(f"mcp.tool.preview_widget.{outcome}") == 1
+    opposite = "success" if outcome == "error" else "error"
+    assert f"mcp.tool.preview_widget.{opposite}" not in counters
     assert not any(name.startswith("mcp.tool.call_tool.") for name in counters)
 
 
@@ -1302,13 +1291,13 @@ async def test_preview_dataset_denial_keeps_permission_type_on_the_wire(
         )
     )
     mocker.patch(f"{MODULE}.preview_widget.run_binding", side_effect=denied)
-    look = mocker.patch(f"{MODULE}.preview_widget.look_at_placement")
+    render = mocker.patch(f"{MODULE}.preview_widget._render")
     stats = mocker.patch("superset.mcp_service.middleware.stats_logger_manager")
     async with Client(server) as client:
         result = await _call(
             client,
             "preview_widget",
-            {"canvas_id": 7, "placement_id": "chart", "include_image": True},
+            {"canvas_id": 7, "placement_id": "chart"},
             proxy=proxy,
         )
     data = _data(result, structured=structured)
@@ -1317,9 +1306,9 @@ async def test_preview_dataset_denial_keeps_permission_type_on_the_wire(
         "The widget's dataset does not exist, or you have no access to it."
     )
     assert data["url"] == f"{BASE_URL}/canvas/sales/"
-    assert not {"sample_rows", "row_count", "query", "image", "outline"} & data.keys()
+    assert not {"sample_rows", "row_count", "query", "image", "option"} & data.keys()
     assert not any(isinstance(block, ImageContent) for block in result.content)
-    look.assert_not_called()
+    render.assert_not_called()
     counters = [call.args[0] for call in stats.instance.incr.call_args_list]
     assert counters.count("mcp.tool.preview_widget.error") == 1
     assert "mcp.tool.preview_widget.success" not in counters
