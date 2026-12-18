@@ -236,6 +236,22 @@ def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
         dialect._backslash_escapes = False
 
 
+def _unescape_double_percents(value: str, dialect: Dialect) -> str:
+    """Undo SQLAlchemy's percent doubling on ``format``/``pyformat`` dialects.
+
+    SQLAlchemy's literal compiler turns ``%`` into ``%%`` when
+    ``identifier_preparer._double_percents`` is true so a later DBAPI
+    parameter-interpolation pass can undo it. Jinja macros return literal SQL
+    fragments rather than parameterized statements, so leaving ``%%`` in place
+    sends doubled percents to the database in both SQL Lab and compiled
+    virtual-dataset queries.
+    """
+    preparer = getattr(dialect, "identifier_preparer", None)
+    if preparer is not None and getattr(preparer, "_double_percents", False):
+        return value.replace("%%", "%")
+    return value
+
+
 class ExtraCache:
     """
     Dummy class that exposes a method used to store additional values used in
@@ -624,6 +640,8 @@ class ExtraCache:
         PostgreSQL is special-cased via ``_normalize_postgresql_backslash_escapes``
         to restore parity with PostgreSQL's default configuration, while
         MySQL/MariaDB keep the stricter, backslash-doubling behavior above.
+        Compiler percent doubling on ``format``/``pyformat`` dialects is
+        reversed so ``%`` characters remain literal in rendered SQL.
 
         Lists are processed element-wise and dict keys/values recursively,
         so strings nested inside JSON structures are also escaped. Non-string
@@ -644,7 +662,8 @@ class ExtraCache:
         if isinstance(val, str):
             compiler = self.dialect.statement_compiler(self.dialect, None)
             _normalize_postgresql_backslash_escapes(compiler.dialect)
-            return compiler.render_literal_value(val, String())[1:-1]
+            escaped = compiler.render_literal_value(val, String())[1:-1]
+            return _unescape_double_percents(escaped, compiler.dialect)
         if isinstance(val, list):
             return SQLSafeList(self._escape_value(v) for v in val)
         if isinstance(val, dict):
@@ -1041,8 +1060,7 @@ class WhereInMacro:  # pylint: disable=too-few-public-methods
         # The macro returns literal SQL, not a DBAPI parameterized statement.
         # Undo only the compiler's percent escaping, as compile_sqla_query does;
         # SQL Lab executes the rendered query without a parameters object.
-        if self.dialect.identifier_preparer._double_percents:  # pylint: disable=protected-access
-            joined_values = joined_values.replace("%%", "%")
+        joined_values = _unescape_double_percents(joined_values, self.dialect)
         result = (
             f"({joined_values})" if (joined_values or not default_to_none) else None
         )
