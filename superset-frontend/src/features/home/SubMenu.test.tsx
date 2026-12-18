@@ -18,7 +18,14 @@
  */
 import { BrowserRouter } from 'react-router-dom';
 import { Button, Dropdown } from '@superset-ui/core/components';
-import { render, screen, userEvent } from 'spec/helpers/testing-library';
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+  within,
+} from 'spec/helpers/testing-library';
 import SubMenu, { ButtonProps } from './SubMenu';
 
 const mockedProps = {
@@ -237,5 +244,65 @@ test('component button stays an adjacent sibling in the collapsed layout', async
     expectButtonSiblingRuleApplies(previous, trigger);
   } finally {
     window.innerWidth = originalWidth;
+  }
+});
+
+test('dropdown children that share a label keep distinct keys and stay keyboard reachable', async () => {
+  setup({
+    dropDownLinks: [
+      {
+        label: 'Upload file to database',
+        childs: [
+          {
+            label: 'Upload Shared',
+            name: 'upload:acme.one',
+            url: '#',
+            perm: true,
+          },
+          {
+            label: 'Upload Shared',
+            name: 'upload:acme.two',
+            url: '#',
+            perm: true,
+          },
+        ],
+      },
+    ],
+  });
+  await userEvent.click(screen.getByText('Upload file to database'));
+  const items = await screen.findAllByRole('menuitem', {
+    name: 'Upload Shared',
+  });
+  expect(items).toHaveLength(2);
+  const menuIds = items.map(item => item.getAttribute('data-menu-id'));
+  expect(new Set(menuIds).size).toBe(2);
+
+  // rc-menu only walks to items it considers visible, which it checks
+  // through offsetParent; jsdom has no layout and leaves that null.
+  const offsetParent = jest
+    .spyOn(HTMLElement.prototype, 'offsetParent', 'get')
+    .mockImplementation(function getOffsetParent(this: HTMLElement) {
+      return this.parentElement;
+    });
+  // rc-menu reads `which`, which userEvent.keyboard leaves at 0.
+  const pressArrowDown = () =>
+    fireEvent.keyDown(document.activeElement as Element, {
+      key: 'ArrowDown',
+      keyCode: 40,
+      which: 40,
+    });
+  try {
+    // The first ArrowDown enters the popup, the second moves to the sibling
+    // that shares the first item's label.
+    pressArrowDown();
+    await waitFor(() =>
+      expect(within(items[0]).getByRole('link')).toHaveFocus(),
+    );
+    pressArrowDown();
+    await waitFor(() =>
+      expect(within(items[1]).getByRole('link')).toHaveFocus(),
+    );
+  } finally {
+    offsetParent.mockRestore();
   }
 });
