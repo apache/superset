@@ -21,7 +21,7 @@ from flask import current_app as app, g, make_response, request, Response
 from flask_appbuilder.api import expose, protect, rison, safe
 from flask_appbuilder.api.schemas import get_list_schema
 from marshmallow import ValidationError
-from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import DataError, OperationalError, ProgrammingError
 from superset_core.semantic_layers.errors import SemanticViewConfigurationError
 
 from superset import event_logger, is_feature_enabled, security_manager
@@ -550,13 +550,16 @@ class DatasourceRestApi(BaseSupersetApi):
             return self._database_unavailable_response(
                 datasource, database, column_name, ex
             )
-        except DBAPIError as ex:
+        except (ProgrammingError, DataError) as ex:
             # The generated filter SQL (e.g. a type CAST) was rejected by the
             # underlying engine/dialect rather than by Superset's own
-            # validation. That's a query-shape mismatch with this specific
-            # datasource, not a Superset bug: answer with a typed 4xx and a
-            # warning instead of letting an unhandled 500 + ERROR reach
-            # Sentry.
+            # validation. Only these two error kinds mean the SQL itself was
+            # refused; driver-level failures such as InterfaceError (lost
+            # connection) or InternalError (engine fault) are server-side
+            # problems and keep propagating. This is a query-shape mismatch
+            # with this specific datasource, not a Superset bug: answer with a
+            # typed 4xx and a warning instead of letting an unhandled 500 +
+            # ERROR reach Sentry.
             logger.warning(
                 "column-values query rejected by engine: uid=%s col=%s err=%s",
                 datasource.uid,
