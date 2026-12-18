@@ -128,7 +128,7 @@
         "name": "STRICT_RLS",
         "default": false,
         "lifecycle": "development",
-        "description": "Fail closed on datasets that have row level security rules: a user that no rule applies to gets no rows instead of all rows. Members of a role in STRICT_RLS_EXEMPT_ROLES always see all rows. Datasets without rules are unchanged."
+        "description": "Fail closed on datasets that have row level security rules: a user that no rule applies to gets no rows instead of all rows. Members of a role in STRICT_RLS_EXEMPT_ROLES are never denied by this flag, but RLS rules that apply to them still filter them. Datasets without rules are unchanged."
       },
       {
         "name": "TABLE_V2_TIME_COMPARISON_ENABLED",

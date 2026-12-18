@@ -6292,6 +6292,34 @@ def test_is_rls_denied(
     assert sm.is_rls_denied(table) is denied
 
 
+def test_rls_table_has_rules(session: Session) -> None:
+    """
+    Only a dataset bound to an RLS rule has rules, so only it can fail closed.
+    """
+    from superset import db
+    from superset.connectors.sqla.models import RowLevelSecurityFilter
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    # Built first: its setup rolls back the shared in-memory SQLite connection
+    sm = SupersetSecurityManager(appbuilder)
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    with_rule = SqlaTable(table_name="with_rule", schema="main", database=database)
+    without_rule = SqlaTable(
+        table_name="without_rule", schema="main", database=database
+    )
+    rls_filter = RowLevelSecurityFilter(
+        name="test_filter",
+        filter_type="Regular",
+        clause="dept = 'Finance'",
+        tables=[with_rule],
+    )
+    db.session.add_all([database, with_rule, without_rule, rls_filter])
+    db.session.flush()
+
+    assert sm.rls_table_has_rules(with_rule.id) is True
+    assert sm.rls_table_has_rules(without_rule.id) is False
+
+
 def test_is_strict_rls_enabled_reads_the_flag_once(
     mocker: MockerFixture,
     app_context: None,

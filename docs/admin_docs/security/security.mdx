@@ -827,7 +827,9 @@ FEATURE_FLAGS = {"STRICT_RLS": True}
 
 The flag can also be set per request through `IS_FEATURE_ENABLED_FUNC`. Its value
 must not depend on the current user: it is read once per request or background
-task.
+task. It must also evaluate the same way in web servers and in Celery workers, which
+have no HTTP request: with async queries, the cache key and the SQL can be built in
+different processes.
 
 With the flag on:
 
@@ -837,9 +839,11 @@ With the flag on:
   subjects, a Base rule that does not exclude them, or, for embedded guest users, a
   guest token rule for that dataset or for all datasets.
 - Datasets with no RLS rules behave exactly as before.
-- Members of a role listed in `STRICT_RLS_EXEMPT_ROLES` (default `["Admin"]`) always
-  see all rows, unless an existing RLS rule names their role. Guest users and
-  background jobs that run without a user are never exempt.
+- Members of a role listed in `STRICT_RLS_EXEMPT_ROLES` (default `["Admin"]`) are
+  never denied by Strict RLS, but RLS rules that apply to them (a Regular rule naming
+  the user, a group or a role, or a Base rule that does not exclude them) still filter
+  them. Guest users and background jobs that run without a user are never exempt. A
+  deployment that changes `AUTH_ROLE_ADMIN` should list that role here.
 - A user excluded from every Base rule on a dataset, with no Regular rule, has no
   applicable rule and gets no rows. To let a role keep seeing all rows, give it a
   Regular rule with the clause `1 = 1`.

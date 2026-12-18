@@ -859,8 +859,8 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     "PRESTO_EXPAND_DATA": False,
     # Fail closed on datasets that have row level security rules: a user that
     # no rule applies to gets no rows instead of all rows. Members of a role in
-    # STRICT_RLS_EXEMPT_ROLES always see all rows. Datasets without rules are
-    # unchanged.
+    # STRICT_RLS_EXEMPT_ROLES are never denied by this flag, but RLS rules that
+    # apply to them still filter them. Datasets without rules are unchanged.
     # @lifecycle: development
     "STRICT_RLS": False,
     # Enable Table V2 time comparison feature
@@ -2490,8 +2490,10 @@ ROBOT_PERMISSION_ROLES = ["Public", "Gamma", "Alpha", "Admin", "sql_lab"]
 
 # Roles whose members are never denied rows by the STRICT_RLS feature flag, even
 # on a dataset with row level security rules that don't apply to them. Guest
-# users and requests without a user are never exempt. An RLS rule that names
-# one of these roles still filters its members.
+# users and requests without a user are never exempt. RLS rules that apply to a
+# member (a Regular rule naming the user, a group or a role, or a Base rule that
+# doesn't exclude them) still filter them. A deployment that changes
+# AUTH_ROLE_ADMIN should list that role here.
 STRICT_RLS_EXEMPT_ROLES: list[str] = ["Admin"]
 
 CONFIG_PATH_ENV_VAR = "SUPERSET_CONFIG_PATH"

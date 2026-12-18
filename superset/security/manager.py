@@ -7526,14 +7526,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             return False
         if self.get_rls_filters(table):
             return False
-        guest = self.get_current_guest_user_if_guest()
-        if (
-            guest is not None
-            and is_feature_enabled("EMBEDDED_SUPERSET")
-            and any(
-                not rule.get("dataset") or str(rule.get("dataset")) == str(table.id)
-                for rule in guest.rls
-            )
+        if is_feature_enabled("EMBEDDED_SUPERSET") and self.get_guest_rls_filters(
+            table
         ):
             return False
         # Fail closed only on datasets that have RLS rules
