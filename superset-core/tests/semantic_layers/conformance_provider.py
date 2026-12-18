@@ -19,7 +19,8 @@
 
 import sqlite3
 from contextlib import closing
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 from typing import Any
 
 import pyarrow as pa
@@ -33,9 +34,12 @@ from superset_core.semantic_layers.errors import (
 from superset_core.semantic_layers.types import (
     AdhocExpression,
     AggregationType,
+    catalog_selection,
     Dimension,
+    DimensionSelection,
     Filter,
     FilterExpression,
+    Grain,
     Grains,
     Metric,
     Operator,
@@ -53,6 +57,8 @@ class Backend:
         self.revision: int = 0
         self.fault: bool = False
         self.completeness: SemanticResultCompletenessReason | None = None
+        # The provider's own row ceiling, as a page size or transport cap would be.
+        self.cap: int | None = None
 
     def execute(self, sql: str, parameters: list[object]) -> list[tuple[Any, ...]]:
         """Execute against deliberately unsorted data, including a NULL group."""
@@ -85,6 +91,7 @@ class QueryView(ExampleView):
     features: frozenset[SemanticViewFeature] = frozenset(
         {SemanticViewFeature.ROW_OFFSET}
     )
+    selection_identity_version: str | None = "example-v1"
 
     def __init__(self, backend: Backend, token: str | None = None) -> None:
         self.backend: Backend = backend
@@ -97,13 +104,17 @@ class QueryView(ExampleView):
         return self.token
 
     def get_dimensions(self) -> set[Dimension]:
-        """Raw and month variants share a stable selection name."""
+        """One catalog member advertises month and quarter beside native selection."""
         return {
             Dimension(
                 "private-category", "category", pa.string(), verbose_name="Label"
             ),
-            Dimension("private-day", "occurred", pa.date32()),
-            Dimension("private-month", "occurred", pa.date32(), grain=Grains.MONTH),
+            Dimension(
+                "private-day",
+                "occurred",
+                pa.date32(),
+                grains=frozenset({Grains.MONTH, Grains.QUARTER}),
+            ),
             *{
                 Dimension(f"private-{revision}", f"revision_{revision}", pa.string())
                 for revision in range(self.revision + 1)
@@ -135,15 +146,16 @@ class QueryView(ExampleView):
         """Compile a bounded subset of queries, then execute through the backend."""
         if (not query.dimensions and not query.metrics) or query.group_limit:
             raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
-        if any(d not in self.get_dimensions() for d in query.dimensions) or any(
-            m not in self.get_metrics() for m in query.metrics
-        ):
+        selection: DimensionSelection
+        for selection in [*query.dimensions, *_filter_operands(query.filters)]:
+            # Filter operands bind too: caller-supplied capabilities grant nothing.
+            catalog_selection(selection, self.get_dimensions())
+        if any(m not in self.get_metrics() for m in query.metrics):
             raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
         expressions: list[str] = [
-            "substr(occurred, 1, 7) || '-01'" if d.grain == Grains.MONTH else d.name
-            for d in query.dimensions
+            _GRAIN_SQL.get(d.grain, d.name) for d in query.dimensions
         ]
-        columns: list[Dimension | Metric] = [*query.dimensions, *query.metrics]
+        columns: list[DimensionSelection | Metric] = [*query.dimensions, *query.metrics]
         selections: list[str] = [
             f'{expression} AS "{d.name}"'
             for expression, d in zip(expressions, query.dimensions, strict=False)
@@ -167,16 +179,17 @@ class QueryView(ExampleView):
                 for member, direction in query.order
                 if not isinstance(member, AdhocExpression)
             )
-        if query.limit is not None:
-            sql += " LIMIT ? OFFSET ?"
-            parameters.extend([query.limit, query.offset or 0])
+        cap: int | None = self.backend.cap
+        sql += _window(query, cap, parameters)
         rows: list[tuple[Any, ...]] = self.backend.execute(sql, parameters)
         if self.backend.completeness is not None:
             raise SemanticResultCompletenessError(self.backend.completeness)
+        if cap is not None and _capped(query, cap) and len(rows) > cap:
+            raise SemanticResultCompletenessError("incomplete")
         return _result(columns, rows)
 
     def get_values(
-        self, dimension: Dimension, filters: set[Filter] | None = None
+        self, dimension: DimensionSelection, filters: set[Filter] | None = None
     ) -> SemanticResult:
         """Use the same backend and error boundary for value discovery."""
         return self.get_table(
@@ -188,9 +201,57 @@ class QueryView(ExampleView):
         )
 
     def get_row_count(self, query: SemanticQuery) -> SemanticResult:
-        """Exercise failure propagation without defining a new count convention."""
-        self.get_table(query)
-        raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
+        """Count the requested result window in the ``rowcount`` column."""
+        rows: int = self.get_table(replace(query, order=None)).results.num_rows
+        return SemanticResult(
+            requests=[], results=pa.table({"rowcount": pa.array([rows], pa.int64())})
+        )
+
+
+class CumulativeView(QueryView):
+    """Adds a running total that only a bounded time range can answer."""
+
+    def get_metrics(self) -> set[Metric]:
+        """The base metrics plus one that requires a time range."""
+        return {*super().get_metrics(), _RUNNING_TOTAL}
+
+    def get_table(self, query: SemanticQuery) -> SemanticResult:
+        """Refuse an unbounded running total before reaching the backend."""
+        if _RUNNING_TOTAL in query.metrics and not any(
+            isinstance(leaf, Filter)
+            and leaf.operator in _RANGES
+            and isinstance(leaf.column, DimensionSelection)
+            and leaf.column.name == "occurred"
+            for leaf in query.filters or set()
+        ):
+            raise SemanticQueryRejectedError(SemanticQueryErrorCode.TIME_RANGE_REQUIRED)
+        return super().get_table(query)
+
+
+_RUNNING_TOTAL: Metric = Metric(
+    "private-running",
+    "running_total",
+    pa.int64(),
+    "SUM(amount)",
+    aggregation=AggregationType.OTHER,
+)
+
+
+def _capped(query: SemanticQuery, cap: int | None) -> bool:
+    """Whether the backend ceiling, not the requested limit, bounds this query."""
+    return cap is not None and (query.limit is None or query.limit > cap)
+
+
+def _window(query: SemanticQuery, cap: int | None, parameters: list[object]) -> str:
+    """Apply the requested window, or the ceiling plus one probe row."""
+    if cap is not None and _capped(query, cap):
+        # Fetch one row past the ceiling to learn whether it cut the result.
+        parameters.extend([cap + 1, query.offset or 0])
+        return " LIMIT ? OFFSET ?"
+    if query.limit is not None:
+        parameters.extend([query.limit, query.offset or 0])
+        return " LIMIT ? OFFSET ?"
+    return ""
 
 
 def _predicate(expression: FilterExpression, parameters: list[object]) -> str:
@@ -206,16 +267,88 @@ def _predicate(expression: FilterExpression, parameters: list[object]) -> str:
             )
             + ")"
         )
-    if expression.column is not None and expression.column.name == "occurred":
-        if expression.operator == Operator.GREATER_THAN_OR_EQUAL and isinstance(
-            expression.value, date
-        ):
-            parameters.append(expression.value.isoformat())
-            return "occurred >= ?"
-        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
+    if (
+        isinstance(expression.column, DimensionSelection)
+        and expression.column.name == "occurred"
+    ):
+        return _occurred_predicate(expression, expression.column, parameters)
+    if (
+        isinstance(expression.column, DimensionSelection)
+        and expression.column.grain is not None
+    ):
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
     if expression.column is None or expression.column.name != "category":
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
     return _category_predicate(expression, parameters)
+
+
+def _filter_operands(
+    filters: set[FilterExpression] | None,
+) -> list[DimensionSelection]:
+    """Return the dimension operands of a predicate set, including OR leaves."""
+    operands: list[DimensionSelection] = []
+    expression: FilterExpression
+    for expression in filters or set():
+        leaf: Filter
+        for leaf in (
+            expression.filters if isinstance(expression, OrFilter) else {expression}
+        ):
+            if isinstance(leaf.column, DimensionSelection):
+                operands.append(leaf.column)
+    return operands
+
+
+_GRAIN_SQL: dict[Grain | None, str] = {
+    Grains.MONTH: "substr(occurred, 1, 7) || '-01'",
+    Grains.QUARTER: (
+        "substr(occurred, 1, 5) || printf('%02d', "
+        "(CAST(substr(occurred, 6, 2) AS INTEGER) - 1) / 3 * 3 + 1) || '-01'"
+    ),
+}
+
+
+_RANGES: dict[Operator, str] = {
+    Operator.GREATER_THAN: ">",
+    Operator.GREATER_THAN_OR_EQUAL: ">=",
+    Operator.LESS_THAN: "<",
+    Operator.LESS_THAN_OR_EQUAL: "<=",
+}
+
+
+# DATE text padded to the instant format, so datetime bounds compare correctly.
+_OCCURRED_INSTANT: str = "occurred || 'T00:00:00.000000'"
+
+
+def _instant(value: date) -> str:
+    """Render a date or datetime bound as sortable instant text."""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%dT%H:%M:%S.%f")
+    return value.isoformat() + "T00:00:00.000000"
+
+
+def _occurred_predicate(
+    expression: Filter, selection: DimensionSelection, parameters: list[object]
+) -> str:
+    """Compare ranges on the raw day whatever the grain; grained equality by month."""
+    if expression.operator in _RANGES and isinstance(expression.value, date):
+        parameters.append(_instant(expression.value))
+        return f"{_OCCURRED_INSTANT} {_RANGES[expression.operator]} ?"
+    if selection.grain == Grains.MONTH and expression.operator in {
+        Operator.EQUALS,
+        Operator.IN,
+    }:
+        raw: list[object] = (
+            [expression.value]
+            if expression.operator == Operator.EQUALS
+            else list(expression.value)
+        )
+        values: list[date] = sorted(value for value in raw if isinstance(value, date))
+        if not values or len(values) != len(raw):
+            raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
+        parameters.extend(_instant(value) for value in values)
+        placeholders: str = ", ".join("?" for _ in values)
+        return f"substr(occurred, 1, 7) || '-01T00:00:00.000000' IN ({placeholders})"
+    raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
 
 
 def _category_predicate(expression: Filter, parameters: list[object]) -> str:
@@ -260,12 +393,12 @@ def _membership(expression: Filter, parameters: list[object]) -> str:
 
 
 def _result(
-    columns: list[Dimension | Metric], rows: list[tuple[Any, ...]]
+    columns: list[DimensionSelection | Metric], rows: list[tuple[Any, ...]]
 ) -> SemanticResult:
     """Preserve SDK member names and types in the backend result."""
     values: dict[str, pa.Array] = {}
     index: int
-    member: Dimension | Metric
+    member: DimensionSelection | Metric
     for index, member in enumerate(columns):
         data: list[Any] = [row[index] for row in rows]
         if pa.types.is_date32(member.type):
