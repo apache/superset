@@ -135,6 +135,9 @@ function FilterSelect({
       <Select
         ariaLabel={label}
         mode="multiple"
+        // Collapsed like the horizontal filter bar, so the control's height
+        // is independent of the selection and the title stays in view.
+        oneLine
         allowClear
         placeholder={t('All')}
         options={options}

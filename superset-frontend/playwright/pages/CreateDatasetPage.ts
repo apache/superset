@@ -21,9 +21,6 @@ import { expect, Page } from '@playwright/test';
 import { Button, Select } from '../components/core';
 import { gotoWithRetry } from '../helpers/navigation';
 
-/**
- * Create Dataset Page object for the dataset creation wizard.
- */
 export class CreateDatasetPage {
   readonly page: Page;
 
@@ -46,9 +43,6 @@ export class CreateDatasetPage {
     return new Select(this.page, CreateDatasetPage.SELECTORS.DATABASE);
   }
 
-  /**
-   * Gets the create and explore button
-   */
   getCreateAndExploreButton(): Button {
     return new Button(
       this.page,
@@ -56,9 +50,6 @@ export class CreateDatasetPage {
     );
   }
 
-  /**
-   * Navigate to the create dataset page
-   */
   async goto(): Promise<void> {
     await gotoWithRetry(this.page, 'dataset/add/');
   }
@@ -128,9 +119,6 @@ export class CreateDatasetPage {
     await this.page.getByText('Create dataset', { exact: true }).click();
   }
 
-  /**
-   * Click the "Create and explore dataset" button
-   */
   async clickCreateAndExploreDataset(): Promise<void> {
     await this.getCreateAndExploreButton().click();
   }
