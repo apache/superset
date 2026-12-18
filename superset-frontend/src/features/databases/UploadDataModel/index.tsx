@@ -421,11 +421,16 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
   };
 
   const loadFileMetadata = (file: File) => {
+    const sheetName = form.getFieldValue('sheet_name');
     resetFileMetadata();
-    if (
-      (!isExtension && !previewUploadedFile) ||
-      !validateUploadFileExtension(file, allowedExtensions)
-    ) {
+    if (!isExtension && !previewUploadedFile) {
+      // Keep a sheet name typed by hand, but not one from the previous file.
+      if (!sheetNames.includes(sheetName)) {
+        form.setFieldsValue({ sheet_name: sheetName });
+      }
+      return;
+    }
+    if (!validateUploadFileExtension(file, allowedExtensions)) {
       return;
     }
     const controller = new AbortController();
