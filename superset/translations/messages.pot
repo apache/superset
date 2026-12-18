@@ -34,6 +34,10 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+#, python-format
+msgid "%(format)s upload"
+msgstr ""
+
 msgid "Base chart title"
 msgstr ""
 
@@ -58,7 +62,22 @@ msgstr ""
 msgid "No native filters affect this chart."
 msgstr ""
 
+msgid "No sources were found in this file."
+msgstr ""
+
 msgid "Save the dashboard to persist these changes."
+msgstr ""
+
+msgid "Select a source"
+msgstr ""
+
+msgid "Select a source from the file."
+msgstr ""
+
+msgid "Select a source to upload"
+msgstr ""
+
+msgid "Selecting a source is required"
 msgstr ""
 
 msgid "The base title is shown when a referenced filter has no value or no longer affects this chart."
@@ -67,8 +86,19 @@ msgstr ""
 msgid "Title template"
 msgstr ""
 
+msgid "Unable to inspect the file."
+msgstr ""
+
 #, python-format
 msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
+#, python-format
+msgid "Upload %(format)s"
+msgstr ""
+
+#, python-format
+msgid "Upload %(format)s to database"
 msgstr ""
 
 msgid "Use a dynamic title"
