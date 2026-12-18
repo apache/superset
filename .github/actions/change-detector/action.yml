@@ -19,18 +19,27 @@ outputs:
   frontend:
     description: Whether frontend-related files were changed
     value: ${{ steps.change-detector.outputs.frontend }}
+  e2e-app-root:
+    description: Whether files the E2E `/app/prefix` leg guards were changed
+    value: ${{ steps.change-detector.outputs.e2e-app-root }}
   docker:
     description: Whether docker-related files were changed
     value: ${{ steps.change-detector.outputs.docker }}
   docs:
     description: Whether docs-related files were changed
     value: ${{ steps.change-detector.outputs.docs }}
+  e2e-async-queries:
+    description: Whether files the E2E Global Async Queries suite guards were changed
+    value: ${{ steps.change-detector.outputs.e2e-async-queries }}
   superset-extensions-cli:
     description: Whether superset-extensions-cli package-related files were changed
     value: ${{ steps.change-detector.outputs.superset-extensions-cli }}
   semantic-layers:
     description: Whether semantic-layer files were changed
     value: ${{ steps.change-detector.outputs.semantic-layers }}
+  db-engines:
+    description: Whether files the Presto/Hive legs exercise were changed
+    value: ${{ steps.change-detector.outputs.db-engines }}
   languages:
     description: >-
       JSON array of CodeQL languages touched, classified by file extension

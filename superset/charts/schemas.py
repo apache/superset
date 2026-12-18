@@ -1540,8 +1540,10 @@ class ChartDataQueryObjectSchema(Schema):
     )
     time_shift = fields.String(
         metadata={
-            "description": "A human-readable date/time string. "
-            "Please refer to [parsdatetime](https://github.com/bear/parsedatetime) "
+            "description": "A human-readable date/time shift, applied per row "
+            "as calendar arithmetic (e.g. `1 month ago`). An empty value "
+            "applies no shift. Please refer to "
+            "[parsedatetime](https://github.com/bear/parsedatetime) "
             "documentation for details on valid values."
         },
         allow_none=True,
@@ -1995,6 +1997,10 @@ class ChartDataResponseResult(Schema):
     data = fields.List(fields.Dict(), metadata={"description": "A list with results"})
     colnames = fields.List(
         fields.String(), metadata={"description": "A list of column names"}
+    )
+    collabels = fields.List(
+        fields.String(),
+        metadata={"description": "A list of column labels, for display purposes"},
     )
     coltypes = fields.List(
         fields.Integer(),

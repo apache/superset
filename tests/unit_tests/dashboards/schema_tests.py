@@ -228,7 +228,7 @@ def test_permalink_state_schema_still_rejects_non_string_entries() -> None:
 def test_dashboard_put_schema_rejects_non_object_json_metadata(
     json_metadata: str,
 ) -> None:
-    """Regression test for a TypeError crash on non-object json_metadata.
+    """Regression test for a TypeError crash.
 
     A ``json_metadata`` string that parses to something other than a JSON
     object (e.g. the literal ``"null"``) used to reach
