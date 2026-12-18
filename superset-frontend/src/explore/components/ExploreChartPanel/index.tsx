@@ -16,7 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useTransition,
+  ReactNode,
+} from 'react';
+import { isEqual } from 'lodash-es';
 import { useDispatch, useSelector } from 'react-redux';
 import Split from 'react-split';
 import { t } from '@apache-superset/core/translation';
@@ -32,6 +42,7 @@ import {
 import { logging } from '@apache-superset/core/utils';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
+import useEffectEvent from 'src/hooks/useEffectEvent';
 import { ExploreStandaloneMode } from 'src/explore/constants';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import ChartContainer from 'src/components/Chart/ChartContainer';
@@ -317,51 +328,71 @@ const ExploreChartPanel = ({
     setShowSplit(isOpen);
   }, []);
 
-  const renderChart = useCallback(
-    () => (
-      <div
-        css={css`
-          min-height: 0;
-          flex: 1;
-          overflow: hidden;
-        `}
-        ref={chartPanelRef}
-      >
-        {chartPanelWidth && chartPanelHeight && (
-          <ChartContainer
-            sliceName={sliceName}
-            width={Math.floor(chartPanelWidth)}
-            height={chartPanelHeight}
-            ownState={mergedOwnState}
-            annotationData={chart.annotationData}
-            chartId={chart.id}
-            triggerRender={triggerRender}
-            force={force}
-            datasource={datasource}
-            errorMessage={errorMessage}
-            formData={queryFormDataWithDashboard}
-            latestQueryFormData={chart.latestQueryFormData}
-            onQuery={onQuery}
-            queriesResponse={chart.queriesResponse}
-            chartIsStale={chartIsStale}
-            setControlValue={(name, value) =>
-              actions.setControlValue(name, value, chart.id)
-            }
-            timeout={timeout}
-            triggerQuery={chart.triggerQuery}
-            vizType={vizType}
-            onChartStateChange={handleChartStateChange}
-            {...(chart.chartAlert && { chartAlert: chart.chartAlert })}
-            {...(chart.chartStackTrace && {
-              chartStackTrace: chart.chartStackTrace,
-            })}
-            {...(chart.chartStatus && { chartStatus: chart.chartStatus })}
-          />
-        )}
-      </div>
-    ),
+  // Both are rebuilt by the parent along with form_data. Stable wrappers keep
+  // them from redrawing the chart, and always call the latest version.
+  const setChartControlValue = useEffectEvent((name: string, value: unknown) =>
+    actions.setControlValue(name, value, chart.id),
+  );
+  const handleQuery = useEffectEvent(() => onQuery?.());
+
+  // form_data is rebuilt on every store update. Keep the previous object while
+  // its contents are unchanged, so an unrelated update leaves the chart alone.
+  // Each incoming object is compared once.
+  // Stabilize the dashboard-bound form data, so the chart query keeps
+  // carrying `dashboardId` for a dashboard viewer.
+  const chartFormDataRef = useRef({
+    incoming: queryFormDataWithDashboard,
+    stable: queryFormDataWithDashboard,
+  });
+  if (chartFormDataRef.current.incoming !== queryFormDataWithDashboard) {
+    const { stable } = chartFormDataRef.current;
+    chartFormDataRef.current = {
+      incoming: queryFormDataWithDashboard,
+      stable: isEqual(stable, queryFormDataWithDashboard)
+        ? stable
+        : queryFormDataWithDashboard,
+    };
+  }
+  const chartFormData = chartFormDataRef.current.stable;
+
+  // Everything the chart is drawn from. A control change re-renders this whole
+  // page, and the chart is the expensive part: the plugin transforms its data
+  // while rendering and redraws in an effect. A change that only redraws the
+  // chart (a display control, a query response, a resize) reaches it through a
+  // transition, so the control panel commits first and the chart re-renders at
+  // low priority, where a newer change can interrupt it.
+  // Wrapping the dispatches in startTransition would not do this: react-redux
+  // reads the store through useSyncExternalStore, which renders store updates
+  // synchronously even inside a transition. Moving the props through local
+  // state works for any store, because nothing under ChartContainer reads the
+  // chart state from the store itself.
+  const chartContainerProps = useMemo(
+    () => ({
+      sliceName,
+      width: chartPanelWidth,
+      height: chartPanelHeight,
+      ownState: mergedOwnState,
+      annotationData: chart.annotationData,
+      chartId: chart.id,
+      triggerRender,
+      force,
+      datasource,
+      errorMessage,
+      formData: chartFormData,
+      latestQueryFormData: chart.latestQueryFormData,
+      onQuery: handleQuery,
+      queriesResponse: chart.queriesResponse,
+      chartIsStale,
+      setControlValue: setChartControlValue,
+      timeout,
+      triggerQuery: chart.triggerQuery,
+      vizType,
+      onChartStateChange: handleChartStateChange,
+      chartAlert: chart.chartAlert || undefined,
+      chartStackTrace: chart.chartStackTrace || undefined,
+      chartStatus: chart.chartStatus || undefined,
+    }),
     [
-      actions.setControlValue,
       chart.annotationData,
       chart.chartAlert,
       chart.chartStackTrace,
@@ -372,21 +403,78 @@ const ExploreChartPanel = ({
       chart.triggerQuery,
       chartIsStale,
       chartPanelHeight,
-      chartPanelRef,
       chartPanelWidth,
       datasource,
       errorMessage,
+      chartFormData,
       force,
-      queryFormDataWithDashboard,
       handleChartStateChange,
-      onQuery,
+      handleQuery,
       mergedOwnState,
+      setChartControlValue,
       sliceName,
       timeout,
       triggerRender,
       vizType,
     ],
   );
+  const [renderedChartProps, setRenderedChartProps] =
+    useState(chartContainerProps);
+  const [isChartUpdatePending, startChartUpdate] = useTransition();
+  useLayoutEffect(() => {
+    if (chartContainerProps === renderedChartProps) {
+      return;
+    }
+    // A query starts from Chart's props, so a change that starts or settles
+    // one stays urgent: the query runs with the form data it was asked for,
+    // never with a later edit that a pending transition picked up. Entering
+    // the loading state stays urgent too, because the chart reports that its
+    // next response has rendered only after it has seen the loading state.
+    if (
+      chartContainerProps.triggerQuery ||
+      renderedChartProps.triggerQuery ||
+      (chartContainerProps.chartStatus === 'loading' &&
+        renderedChartProps.chartStatus !== 'loading')
+    ) {
+      setRenderedChartProps(chartContainerProps);
+    } else {
+      startChartUpdate(() => setRenderedChartProps(chartContainerProps));
+    }
+    // renderedChartProps is read, not reacted to: it only changes here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chartContainerProps]);
+
+  const renderChart = useCallback(() => {
+    const { width, height, ...rest } = renderedChartProps;
+    return (
+      <div
+        css={css`
+          min-height: 0;
+          flex: 1;
+          overflow: hidden;
+          opacity: ${isChartUpdatePending ? 0.6 : 1};
+          /* Dim the chart only when its update takes a noticeable time. */
+          transition: ${
+            isChartUpdatePending
+              ? `opacity ${theme.motionDurationMid} ${theme.motionDurationMid}`
+              : 'none'
+          };
+        `}
+        ref={chartPanelRef}
+        aria-busy={isChartUpdatePending}
+        data-test="explore-chart-panel-body"
+      >
+        {width && height && (
+          <ChartContainer {...rest} width={Math.floor(width)} height={height} />
+        )}
+      </div>
+    );
+  }, [
+    chartPanelRef,
+    isChartUpdatePending,
+    renderedChartProps,
+    theme.motionDurationMid,
+  ]);
 
   const panelBody = useMemo(
     () => (
