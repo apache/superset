@@ -1,117 +1,137 @@
 name: release-workflow
 
+# Publishes the frontend packages (superset-frontend/packages/* and
+# superset-frontend/plugins/*) to npm when a Superset release is published,
+# from the code at the release tag. Only voted, final releases (X.Y.Z, not
+# marked as a pre-release) are published; release candidates are skipped,
+# since their code has not been approved by a release vote yet.
+#
+# `lerna publish from-package` publishes each non-private package whose
+# package.json version is not already on npm, so package versions must be
+# bumped on the release branch for a release's code to go out (see
+# RELEASING/README.md).
+#
+# workflow_dispatch lets a release manager (re)publish an existing release
+# tag, for example to backfill a release published before this workflow
+# existed. It defaults to a dry run.
+
 on:
-  push:
-    branches:
-      - "master"
-      - "[0-9].[0-9]*"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (X.Y.Z, e.g. 6.1.0)"
+        required: true
+        type: string
+      dry-run:
+        description: "Build and list what would be published, without publishing"
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: read
 
+concurrency:
+  group: npm-publish-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
 jobs:
   config:
+    if: >-
+      github.repository == 'apache/superset' &&
+      (github.event_name != 'release' || !github.event.release.prerelease)
     runs-on: ubuntu-slim
     outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      dist-tag: ${{ steps.check.outputs.dist-tag }}
+      dry-run: ${{ steps.check.outputs.dry-run }}
       has-secrets: ${{ steps.check.outputs.has-secrets }}
     steps:
-      - name: "Check for secrets"
+      - name: Resolve tag, dist-tag and secrets
         id: check
         shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+          HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          if [ -n "${NPM_TOKEN}" ]; then
-            echo "has-secrets=1" >> "$GITHUB_OUTPUT"
+          # Only final Superset release tags; this skips the helm chart
+          # releases (superset-helm-chart-*) and release candidates.
+          if [[ ! "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::notice title=npm publish skipped::'$TAG' is not a final release tag (X.Y.Z)"
+            exit 0
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "dry-run=$DRY_RUN" >> "$GITHUB_OUTPUT"
+
+          # Move npm's `latest` only for the newest release line; a patch to
+          # an older line (e.g. 6.0.3 after 7.0.0) goes to `release-6.0`.
+          latest=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+          if [ "$TAG" = "$latest" ]; then
+            echo "dist-tag=latest" >> "$GITHUB_OUTPUT"
+          else
+            echo "dist-tag=release-${TAG%.*}" >> "$GITHUB_OUTPUT"
           fi
 
-        env:
-          NPM_TOKEN: ${{ (secrets.NPM_TOKEN != '' && secrets.GH_PERSONAL_ACCESS_TOKEN != '') || '' }}
-  build:
+          if [ "$HAS_NPM_TOKEN" = "true" ]; then
+            echo "has-secrets=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=npm publish skipped::NPM_TOKEN is not set"
+          fi
+
+  publish:
     needs: config
-    if: needs.config.outputs.has-secrets
-    name: Bump version and publish package(s)
+    if: needs.config.outputs.tag && needs.config.outputs.has-secrets
+    name: Publish npm packages for ${{ needs.config.outputs.tag }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read
+    defaults:
+      run:
+        working-directory: superset-frontend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ needs.config.outputs.tag }}
           persist-credentials: false
-          # pulls all commits (needed for lerna / semantic release to correctly version)
-          fetch-depth: 0
-      - name: Get tags and filter trigger tags
-        run: |
-          if ! git fetch --depth=1 origin "+refs/tags/*:refs/tags/*"; then
-            echo "::notice title=Workflow skipped::No tags present in repository"
-            exit
-          fi
-          echo "HAS_TAGS=1" >> "$GITHUB_ENV"
-          git fetch --prune --unshallow
-          git tag -l 'trigger-*' | xargs -r git tag -d
 
+      # No npm cache here: a publishing workflow should not restore caches
+      # that other workflows can write.
       - name: Install Node.js
-        if: env.HAS_TAGS
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: "./superset-frontend/.nvmrc"
-
-      - name: Cache npm
-        if: env.HAS_TAGS
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm # npm cache files are stored in `~/.npm` on Linux/macOS
-          key: ${{ runner.OS }}-node-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.OS }}-node-
-            ${{ runner.OS }}-
-
-      - name: Get npm cache directory path
-        if: env.HAS_TAGS
-        id: npm-cache-dir-path
-        run: echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"
-      - name: Cache npm
-        if: env.HAS_TAGS
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: npm-cache # use this to check for `cache-hit` (`steps.npm-cache.outputs.cache-hit != 'true'`)
-        with:
-          path: ${{ steps.npm-cache-dir-path.outputs.dir }}
-          key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
 
       - name: Install dependencies
-        if: env.HAS_TAGS
-        working-directory: ./superset-frontend
         run: npm ci
-      - name: Run unit tests
-        if: env.HAS_TAGS
-        working-directory: ./superset-frontend
-        run: npm run test -- plugins packages
+
       - name: Build packages
-        if: env.HAS_TAGS
-        working-directory: ./superset-frontend
         run: npm run plugins:build
 
-      - name: Configure npm and git
-        if: env.HAS_TAGS
+      - name: List package versions already on npm
+        shell: bash
         run: |
-          echo "@superset-ui:registry=https://registry.npmjs.org/" > .npmrc
-          echo "registry=https://registry.npmjs.org/" >> .npmrc
-          echo "//registry.npmjs.org/:_authToken=\${NPM_TOKEN}" >> "$HOME/.npmrc" 2> /dev/null
-          npm whoami
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          GITHUB_TOKEN: ${{ github.token }}
+          npx lerna ls --json | jq -r '.[] | "\(.name)@\(.version)"' |
+            while read -r pkg; do
+              if npm view "$pkg" version > /dev/null 2>&1; then
+                echo "::warning title=Already on npm::$pkg exists on npm and will be skipped; bump its version on the release branch to publish this release's code"
+              else
+                echo "Will publish $pkg"
+              fi
+            done
 
-      - name: Bump version and publish package(s)
-        if: env.HAS_TAGS
-        working-directory: ./superset-frontend
-        run: |
-          git tag -l 'trigger-*' | xargs -r git tag -d
-          npm run plugins:release-from-tag
+      - name: Publish packages
+        if: needs.config.outputs.dry-run != 'true'
         env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ secrets.GH_PERSONAL_ACCESS_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DIST_TAG: ${{ needs.config.outputs.dist-tag }}
+        run: |
+          npm whoami
+          npx lerna publish from-package --yes --dist-tag "$DIST_TAG"
