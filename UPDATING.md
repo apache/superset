@@ -89,6 +89,16 @@ assists people when migrating to a new version.
 
 - [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
 
+- [47234](https://github.com/apache/superset/pull/47234): The MCP service's rendered PNG chart preview (`get_chart_preview` with
+  `format="png"`) is now off by default. Set `MCP_PNG_PREVIEW_ENABLED = True` in
+  `superset_config.py` to keep using it. It also gains a hard capture timeout
+  (`MCP_PNG_PREVIEW_TIMEOUT_SECONDS`), a concurrency cap
+  (`MCP_PNG_PREVIEW_MAX_CONCURRENT`) and a per-user rate limit
+  (`MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER`). Each user may hold only one capture
+  slot per MCP process. Only boolean `True` enables PNG; string values fail
+  closed. Invalid numeric limits return `ConfigurationError`; see the MCP
+  service README.
+
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
   is now gated by its own `can_export_as_example on Dashboard` permission
   instead of `can_export on Dashboard`. The permission is granted only to the
@@ -566,6 +576,29 @@ assists people when migrating to a new version.
   while their provider session is active. Set `LOGOUT_REDIRECT_URL` (or override
   `logout` in a custom OAuth view) to send users elsewhere or end the provider
   session.
+
+- Extension shared storage (Tiers 2 and 3) is now backend-only by default.
+  The storage REST routes (`/api/v1/extensions/<publisher>/<name>/storage/...`),
+  which the frontend `ctx.storage.ephemeral.shared` and
+  `ctx.storage.persistent.shared` accessors call, serve a shared entry the
+  backend wrote only when the backend marked it frontend-readable or
+  frontend-writable: `frontend_access="read"` or `"readwrite"` on
+  `PersistentSetOptions` / `EphemeralSetOptions`. The default is `"none"`,
+  and only the backend can set or widen the level; REST writes can keep or
+  narrow it. A key the backend has never written can still be created over
+  REST, and is then `"readwrite"` (or the narrower `frontendAccess` in the
+  request) until the backend writes it. That includes keys whose backend
+  entry has expired or been removed, so backend code should treat values
+  it reads from shared storage as possibly frontend-supplied. Entries marked `"read"` or
+  `"readwrite"` can be read, or also changed, by any user who holds the
+  generic `ExtensionStorageRestApi` storage permissions. Data that should be
+  gated by the extension's own permissions should stay backend-only and be
+  served through the extension's own API, which checks those permissions.
+  A migration adds `extension_storage.frontend_access` with a default of
+  `none`, so shared rows written before this change stay with the backend
+  until it writes them again with a wider level. User-scoped storage and
+  backend `get_context().storage.*.shared` access are unchanged. See
+  [Shared Storage from the Frontend](docs/developer_docs/extensions/storage.md#shared-storage-from-the-frontend).
 
 - `list` and `pages` are now reserved extension publisher names. An
   extension already published under either will fail manifest validation
