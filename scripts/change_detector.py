@@ -150,6 +150,47 @@ PATTERNS = {
         r"^superset-frontend/\.npmrc$",
         r"^superset-websocket/package(-lock)?\.json$",
     ],
+    # Scopes E2E's Global Async Queries suite on pull requests. Pushes run it
+    # on any Python or frontend change, so a regression from outside these
+    # paths still shows up on master.
+    "e2e-async-queries": [
+        r"^\.github/workflows/(superset-e2e\.yml|bashlib\.sh)$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^superset/config\.py$",
+        r"^superset/initialization/",
+        r"^superset/realtime/",
+        r"^superset/websocket/",
+        r"^superset/tasks/",
+        r"^superset/commands/(tasks|distributed_lock|sql_lab)/",
+        r"^superset/distributed_lock/",
+        r"^superset/(daos|models)/task(s|_subscribers|_dependencies)\.py$",
+        r"^superset/coordination/",
+        r"^superset/utils/cache_manager\.py$",
+        r"^superset-core/src/superset_core/tasks/",
+        r"^superset/common/query_(context|serialization)",
+        r"^superset/charts/data/",
+        r"^superset/sql_lab\.py$",
+        r"^superset/sqllab/",
+        r"^superset/views/base\.py$",
+        r"^tests/integration_tests/superset_test_config(_gaq)?\.py$",
+        r"^superset-frontend/package(-lock)?\.json$",
+        r"^superset-frontend/playwright\.config\.ts$",
+        r"^superset-frontend/playwright/tests/.*global-async-query",
+        # What the GAQ specs import: fixtures, page objects and helpers.
+        r"^superset-frontend/playwright/(global-setup\.ts|helpers/|pages/|"
+        r"components/|utils/|tests/dashboard/dashboard-test-helpers\.ts$)",
+        r"^superset-frontend/src/middleware/",
+        r"^superset-frontend/src/utils/asyncMode\.ts$",
+        r"^superset-frontend/src/components/Chart/",
+        r"^superset-frontend/src/SqlLab/actions/",
+        r"^superset-frontend/src/hooks/useTabId\.ts$",
+        r"^superset-frontend/src/dashboard/components/nativeFilters/"
+        r"FilterBar/FilterControls/FilterValue\.tsx$",
+        r"^superset-frontend/packages/superset-ui-core/src/(chart|connection)/",
+    ],
     "docs": [
         r"^docs/",
     ],
