@@ -339,3 +339,90 @@ test('a failed save from the Advanced tab shows its error on the Basic tab', asy
     'true',
   );
 });
+
+test('a failed database list shows an error with Try again on the shared picker', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get(TYPES_ENDPOINT, {
+    result: [{ id: 'acme', name: 'Acme semantic layer', short_name: 'Acme' }],
+  });
+  fetchMock.get(AVAILABLE_DB_ENDPOINT, 500, { repeat: 1 });
+  let finishRetry!: (value: unknown) => void;
+  fetchMock.get(
+    AVAILABLE_DB_ENDPOINT,
+    () =>
+      new Promise(resolve => {
+        finishRetry = resolve;
+      }),
+  );
+  renderModal({
+    kind: 'connection',
+    canConnectDatabase: true,
+    canConnectSemanticLayer: true,
+  });
+  expect(
+    await screen.findByText(
+      'Unable to load databases. Try again or ask your administrator for help.',
+    ),
+  ).toBeInTheDocument();
+  // An empty list would only offer "Other", so it's hidden with the error.
+  expect(
+    screen.queryByText('Or choose from all databases'),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  // The retry shows it is loading instead of an empty picker.
+  expect(await screen.findByTestId('loading-indicator')).toBeInTheDocument();
+  finishRetry({
+    databases: [{ name: 'PostgreSQL', engine: 'postgresql', preferred: true }],
+  });
+  expect(
+    await screen.findByRole('button', { name: 'PostgreSQL' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText(
+      'Unable to load databases. Try again or ask your administrator for help.',
+    ),
+  ).not.toBeInTheDocument();
+});
+
+test('an engine shortcut that matches no available engine falls back to the shared picker', async () => {
+  renderModal({
+    kind: 'connection',
+    canConnectDatabase: true,
+    canConnectSemanticLayer: true,
+    dbEngine: 'NotInstalled',
+  });
+  // The semantic layer types load instead of waiting on a shortcut that
+  // never takes effect.
+  expect(
+    await screen.findByRole('button', { name: 'Acme' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText('Loading semantic layer types…'),
+  ).not.toBeInTheDocument();
+});
+
+test('a retry that finds the shortcut engine keeps the picker the user is on', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get(TYPES_ENDPOINT, {
+    result: [{ id: 'acme', name: 'Acme semantic layer', short_name: 'Acme' }],
+  });
+  fetchMock.post(SCHEMA_ENDPOINT, { result: schema });
+  fetchMock.get(AVAILABLE_DB_ENDPOINT, 500, { repeat: 1 });
+  fetchMock.get(AVAILABLE_DB_ENDPOINT, {
+    databases: [{ name: 'PostgreSQL', engine: 'postgresql', preferred: true }],
+  });
+  renderModal({
+    kind: 'connection',
+    canConnectDatabase: true,
+    canConnectSemanticLayer: true,
+    dbEngine: 'PostgreSQL',
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  expect(
+    await screen.findByRole('button', { name: 'PostgreSQL' }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Acme' })).toBeInTheDocument();
+  expect(
+    screen.queryByText(/Enter the required PostgreSQL credentials/),
+  ).not.toBeInTheDocument();
+});

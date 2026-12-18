@@ -1913,7 +1913,7 @@ test('setup guidance distinguishes pending and empty layers for readers', async 
     ),
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole('button', { name: 'Create semantic layer' }),
+    screen.queryByRole('button', { name: 'Connect a semantic layer' }),
   ).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
 });
@@ -1925,7 +1925,7 @@ test('setup guidance offers direct creation only when a caller supplies the acti
     <AddSemanticViewModal {...createProps()} onCreateLayer={onCreateLayer} />,
   );
   await userEvent.click(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   );
   expect(onCreateLayer).toHaveBeenCalledTimes(1);
   expect(mockedPost).not.toHaveBeenCalled();

@@ -41,6 +41,7 @@ import { setItem, LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import Tabs from '@superset-ui/core/components/Tabs';
 import {
   Button,
+  Flex,
   Icons,
   LabeledErrorBoundInput as ValidatedInput,
   Modal,
@@ -188,9 +189,30 @@ export interface SemanticLayerConnectionProps extends ConnectionModalProps {
   dbEngine?: never;
 }
 
+/**
+ * Connects a new database or semantic layer, chosen on one picker. The host
+ * says which of the two the user may connect; with only one, the modal
+ * behaves like that kind's own modal.
+ */
+export interface DataConnectionProps extends ConnectionModalProps {
+  kind: 'connection';
+  canConnectDatabase: boolean;
+  canConnectSemanticLayer: boolean;
+  onDatabaseAdd?: (database?: DatabaseObject) => void;
+  /** Opens directly on this database engine's form. */
+  dbEngine?: string;
+  /** Opens directly on this semantic layer provider's form. */
+  initialType?: string;
+  onSemanticLayerChange?: () => void;
+  onSemanticLayerConnected?: (layerUuid: string) => void;
+  databaseId?: never;
+  semanticLayerUuid?: never;
+}
+
 export type DatabaseModalProps =
   | DatabaseConnectionProps
-  | SemanticLayerConnectionProps;
+  | SemanticLayerConnectionProps
+  | DataConnectionProps;
 
 export type ConnectionKind = NonNullable<DatabaseModalProps['kind']>;
 
@@ -767,22 +789,41 @@ const withoutConnectionError = (errors: JsonObject | null) => {
     : errors;
 };
 
-const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
-  addDangerToast,
-  addSuccessToast,
-  onDatabaseAdd,
-  onHide,
-  show,
-  databaseId,
-  dbEngine,
-  kind = 'database',
-  initialType,
-  semanticLayerUuid,
-  onSemanticLayerChange,
-  onSemanticLayerConnected,
-}) => {
+const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
+  const {
+    addDangerToast,
+    addSuccessToast,
+    onDatabaseAdd,
+    onHide,
+    show,
+    databaseId,
+    dbEngine,
+    kind = 'database',
+    initialType,
+    semanticLayerUuid,
+    onSemanticLayerChange,
+    onSemanticLayerConnected,
+  } = props;
+  const offersDatabases =
+    props.kind === 'connection' ? props.canConnectDatabase : true;
+  const offersSemanticLayers =
+    props.kind === 'connection' ? props.canConnectSemanticLayer : false;
   // An untyped host may pass only the layer to edit.
-  const isSemanticLayer = kind === 'semantic_layer' || !!semanticLayerUuid;
+  const isSemanticLayer =
+    kind === 'semantic_layer' ||
+    !!semanticLayerUuid ||
+    (offersSemanticLayers && !offersDatabases);
+  // One picker lists both databases and semantic layers.
+  const isSharedPicker =
+    kind === 'connection' && offersDatabases && offersSemanticLayers;
+  const connectsSemanticLayers = isSemanticLayer || isSharedPicker;
+  // A database engine opened directly skips the picker until Back. Derived
+  // during render, so the first render of an opening already knows it.
+  const [leftEngineShortcut, setLeftEngineShortcut] = useState(false);
+  useEffect(() => {
+    if (!show) setLeftEngineShortcut(false);
+  }, [show]);
+  const engineShortcut = !!dbEngine && !leftEngineShortcut;
   const [db, setDB] = useReducer<
     Reducer<Partial<DatabaseObject> | null, DBReducerActionType>
   >(dbReducer, null);
@@ -846,7 +887,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const replacedSecrets =
     editedTokens ??
     (lastEditedTokens.id === db?.id ? lastEditedTokens.tokens : {});
-  const [availableDbs, getAvailableDbs] = useAvailableDatabases();
+  const [availableDbs, getAvailableDbs, availableDbsFailed] =
+    useAvailableDatabases();
   const [
     validationErrors,
     getValidation,
@@ -1140,7 +1182,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
 
   const semanticLayer = useSemanticLayerConnect({
     show,
-    enabled: isSemanticLayer,
+    // On the shared picker, semantic layer types load only while it shows.
+    enabled: isSemanticLayer || (isSharedPicker && !db && !engineShortcut),
     onHide: onClose,
     onCreated: onSemanticLayerChange,
     onUpdated: onSemanticLayerChange,
@@ -1172,6 +1215,22 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       : undefined,
     onFinish: onSemanticLayerConnected,
   });
+  // A deep link to one provider holds the shared picker until types load,
+  // so a database picked meanwhile is not replaced by that provider's form.
+  const awaitingInitialType =
+    isSharedPicker &&
+    !!initialType &&
+    !db &&
+    !engineShortcut &&
+    semanticLayer.typeStatus === 'loading';
+  const semanticLayerPicker = (
+    <SemanticLayerPicker
+      types={semanticLayer.types}
+      status={semanticLayer.typeStatus}
+      onSelect={semanticLayer.selectType}
+      onRetry={semanticLayer.fetchTypes}
+    />
+  );
   // A failed save is shown on the form, so bring the form into view.
   useEffect(() => {
     if (semanticLayer.saveError) setTabKey(TABS_KEYS.BASIC);
@@ -1481,7 +1540,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         // eslint-disable-next-line camelcase
         (db: DatabaseObject) => db.name === database_name,
       )[0];
-      if (!selectedDbModel) return;
+      if (!selectedDbModel) return false;
       const {
         engine,
         parameters,
@@ -1516,6 +1575,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         setDB({ type: ActionType.AddTableCatalogSheet });
       }
     }
+    return true;
   };
 
   const renderAddDatabaseAlert = () => {
@@ -1641,6 +1701,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
     setDB({ type: ActionType.Reset });
     setFileList([]);
+    setLeftEngineShortcut(true);
   };
 
   const handleDisableOnImport = () => {
@@ -1860,9 +1921,10 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       setLoading(false);
     }
 
-    if (availableDbs && dbEngine) {
-      // set model if passed into props
-      setDatabaseModel(dbEngine);
+    // Set the model passed in props; an engine that isn't available leaves
+    // the shortcut so the picker loads normally.
+    if (availableDbs && engineShortcut && !setDatabaseModel(dbEngine)) {
+      setLeftEngineShortcut(true);
     }
   }, [availableDbs]);
 
@@ -2412,7 +2474,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     return renderDatabaseConnectionForm();
   };
 
-  if (isSemanticLayer && semanticSteps.active) {
+  if (connectsSemanticLayers && semanticSteps.active) {
     const editing = !!semanticLayerUuid;
     return (
       <Modal
@@ -2743,7 +2805,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       title={
         <ModalTitleWithIcon
           title={
-            isSemanticLayer ? semanticSteps.title : t('Connect a database')
+            isSharedPicker && !db
+              ? t('Connect data')
+              : isSemanticLayer
+                ? semanticSteps.title
+                : t('Connect a database')
           }
           icon={<Icons.InsertRowAboveOutlined />}
         />
@@ -2771,8 +2837,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           {/* Keep step 2 mounted while saving so field mount effects do not
               clear entered credentials or a failed connection's error. */}
           {(!isLoading || (db && !hasConnectedDb)) &&
+            !awaitingInitialType &&
             (!db ? (
-              <SelectDatabaseStyles>
+              <SelectDatabaseStyles
+                className={isSharedPicker ? 'shared-picker' : undefined}
+              >
                 <ModalHeader
                   isLoading={isLoading}
                   isEditMode={isEditMode}
@@ -2782,22 +2851,60 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                   dbName={dbName}
                   dbModel={dbModel}
                   pickerTitle={
-                    isSemanticLayer
-                      ? t('Select a semantic layer to connect')
-                      : undefined
+                    isSharedPicker
+                      ? t('Select a database or semantic layer to connect')
+                      : isSemanticLayer
+                        ? t('Select a semantic layer to connect')
+                        : undefined
                   }
                 />
                 {isSemanticLayer ? (
-                  <SemanticLayerPicker
-                    types={semanticLayer.types}
-                    status={semanticLayer.typeStatus}
-                    onSelect={semanticLayer.selectType}
-                    onRetry={semanticLayer.fetchTypes}
-                  />
+                  semanticLayerPicker
                 ) : (
                   <>
-                    {renderPreferredSelector()}
-                    {renderAvailableSelector()}
+                    {isSharedPicker && (
+                      <h4 className="connection-section">{t('Databases')}</h4>
+                    )}
+                    {availableDbsFailed ? (
+                      <Flex
+                        className="available"
+                        vertical
+                        gap="small"
+                        align="flex-start"
+                      >
+                        <Alert
+                          type="error"
+                          role="alert"
+                          showIcon
+                          closable={false}
+                          message={t(
+                            'Unable to load databases. Try again or ask your administrator for help.',
+                          )}
+                        />
+                        <Button
+                          buttonStyle="secondary"
+                          onClick={() => {
+                            setLoading(true);
+                            getAvailableDbs();
+                          }}
+                        >
+                          {t('Try again')}
+                        </Button>
+                      </Flex>
+                    ) : (
+                      renderPreferredSelector()
+                    )}
+                    {/* Featured choices of both kinds come before the full
+                        database list, so semantic layers show without scrolling. */}
+                    {isSharedPicker && (
+                      <>
+                        <h4 className="connection-section">
+                          {t('Semantic layers')}
+                        </h4>
+                        {semanticLayerPicker}
+                      </>
+                    )}
+                    {!availableDbsFailed && renderAvailableSelector()}
                     <StyledUploadWrapper>
                       <Upload
                         name="databaseFile"
@@ -2876,7 +2983,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             ))}
         </>
       )}
-      {isLoading && <Loading />}
+      {(isLoading || awaitingInitialType) && <Loading />}
     </Modal>
   );
 };
