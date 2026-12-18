@@ -238,6 +238,27 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
 
         return not db.session.query(query.exists()).scalar()
 
+    @staticmethod
+    def validate_update_uniqueness(
+        name: str, report_type: ReportScheduleType, expect_id: int | None = None
+    ) -> bool:
+        """
+        Validate if this name and type is unique.
+
+        :param name: The report schedule name
+        :param report_type: The report schedule type
+        :param expect_id: The id of the expected report schedule with the
+          name + type combination. Useful for validating existing report schedule.
+        :return: bool
+        """
+        found_id = (
+            db.session.query(ReportSchedule.id)
+            .filter(ReportSchedule.name == name, ReportSchedule.type == report_type)
+            .limit(1)
+            .scalar()
+        )
+        return found_id is None or found_id == expect_id
+
     @classmethod
     def create(
         cls,

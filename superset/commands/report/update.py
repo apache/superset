@@ -152,12 +152,17 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
     def run(self) -> Model:
         self.validate()
         assert self._model is not None
+        report_type = self._properties.get("type", self._model.type)
+        name = self._properties.get("name", self._model.name)
         try:
             model = ReportScheduleDAO.update(self._model, self._properties)
             db.session.flush()
         except IntegrityError as ex:
-            report_type = self._properties.get("type", self._model.type)
-            name = self._properties.get("name", self._model.name)
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            if ReportScheduleDAO.validate_update_uniqueness(
+                name, report_type, expect_id=self._model_id
+            ):
+                raise
             raise ReportScheduleInvalidError(
                 exceptions=[
                     ReportScheduleNameUniquenessValidationError(

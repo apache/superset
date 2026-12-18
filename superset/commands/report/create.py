@@ -61,11 +61,15 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
             model = ReportScheduleDAO.create(attributes=self._properties)
             db.session.flush()
         except IntegrityError as ex:
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            name, report_type = self._properties["name"], self._properties["type"]
+            if ReportScheduleDAO.validate_update_uniqueness(name, report_type):
+                raise
             raise ReportScheduleInvalidError(
                 exceptions=[
                     ReportScheduleNameUniquenessValidationError(
-                        report_type=self._properties["type"],
-                        name=self._properties["name"],
+                        report_type=report_type,
+                        name=name,
                     )
                 ]
             ) from ex

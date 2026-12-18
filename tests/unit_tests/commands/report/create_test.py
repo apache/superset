@@ -21,12 +21,14 @@ from unittest.mock import MagicMock
 import pytest
 from marshmallow import ValidationError
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import IntegrityError
 
 from superset.commands.report.create import CreateReportScheduleCommand
 from superset.commands.report.exceptions import (
     DatabaseNotFoundValidationError,
     ReportScheduleAlertRequiredDatabaseValidationError,
     ReportScheduleInvalidError,
+    ReportScheduleNameUniquenessValidationError,
 )
 from superset.reports.models import ReportScheduleType
 from superset.utils import json
@@ -420,14 +422,13 @@ def test_validate_alert_nonexistent_database(mocker: MockerFixture) -> None:
 def test_run_integrity_error_raises_name_uniqueness_error(
     mocker: MockerFixture,
 ) -> None:
-    """IntegrityError on flush is translated to ReportScheduleNameUniquenessValidationError."""
-    from sqlalchemy.exc import IntegrityError
-    from superset.commands.report.exceptions import (
-        ReportScheduleNameUniquenessValidationError,
-    )
-
+    """Duplicate (name, type) IntegrityError raises uniqueness validation error."""
     mocker.patch.object(CreateReportScheduleCommand, "validate")
     mocker.patch("superset.commands.report.create.ReportScheduleDAO.create")
+    mocker.patch(
+        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
+        return_value=False,
+    )
     mock_db = mocker.patch("superset.commands.report.create.db")
     mock_db.session.flush.side_effect = IntegrityError("dup", {}, Exception("dup"))
 
@@ -437,9 +438,32 @@ def test_run_integrity_error_raises_name_uniqueness_error(
     with pytest.raises(ReportScheduleInvalidError) as exc:
         command.run.__wrapped__(command)
 
+    mock_db.session.rollback.assert_called_once()
     assert len(exc.value._exceptions) == 1
     err = exc.value._exceptions[0]
     assert isinstance(err, ReportScheduleNameUniquenessValidationError)
     assert err.normalized_messages() == {
         "name": ['A report named "Dup Report" already exists']
     }
+
+
+def test_run_non_name_integrity_error_reraises(
+    mocker: MockerFixture,
+) -> None:
+    """Non-uniqueness IntegrityError on flush is re-raised instead of misattributed."""
+    mocker.patch.object(CreateReportScheduleCommand, "validate")
+    mocker.patch("superset.commands.report.create.ReportScheduleDAO.create")
+    mocker.patch(
+        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
+        return_value=True,
+    )
+    mock_db = mocker.patch("superset.commands.report.create.db")
+    mock_db.session.flush.side_effect = IntegrityError("fk", {}, Exception("fk"))
+
+    command = CreateReportScheduleCommand(
+        {"type": ReportScheduleType.REPORT, "name": "Unique Report"}
+    )
+    with pytest.raises(IntegrityError):
+        command.run.__wrapped__(command)
+
+    mock_db.session.rollback.assert_called_once()
