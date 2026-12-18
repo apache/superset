@@ -3255,6 +3255,10 @@ msgid "Calculate from previous step"
 msgstr ""
 
 #, python-format
+msgid "Calculated column \"%s\" (%s)"
+msgstr ""
+
+#, python-format
 msgid "Calculated column [%s] requires an expression"
 msgstr ""
 
@@ -3627,6 +3631,10 @@ msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
 msgstr ""
 
 #, python-format
+msgid "Chart \"%s\" (%s)"
+msgstr ""
+
+#, python-format
 msgid "Chart %(chart_id)s is not on dashboard %(dashboard_id)s"
 msgstr ""
 
@@ -3817,6 +3825,9 @@ msgid "Checking charts and dashboards that use this dataset…"
 msgstr ""
 
 msgid "Checking for affected charts and dashboards…"
+msgstr ""
+
+msgid "Checking what uses these columns..."
 msgstr ""
 
 msgid "Checking which charts will be removed…"
@@ -4770,6 +4781,9 @@ msgstr ""
 msgid "Could not automatically fetch: %s. This is often blocked by the remote server (CORS); copy its contents in manually instead."
 msgstr ""
 
+msgid "Could not check what uses these columns."
+msgstr ""
+
 #, python-format
 msgid "Could not check which charts and dashboards depend on the selected %s. Archiving them may make charts unavailable."
 msgstr ""
@@ -5212,6 +5226,10 @@ msgid "Dark mode is turned off by the THEME_DARK configuration setting, so a sys
 msgstr ""
 
 msgid "Dashboard"
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\", filters %s (%s)"
 msgstr ""
 
 #, python-format
@@ -10016,6 +10034,9 @@ msgstr ""
 msgid "May"
 msgstr ""
 
+msgid "May be affected:"
+msgstr ""
+
 msgid "Mean of values over specified period"
 msgstr ""
 
@@ -10077,6 +10098,10 @@ msgid "Method to compute the displayed value. \"Overall value\" calculates a sin
 msgstr ""
 
 msgid "Metric"
+msgstr ""
+
+#, python-format
+msgid "Metric \"%s\" (%s)"
 msgstr ""
 
 #, python-format
@@ -18651,6 +18676,9 @@ msgid "Use this to define a static color for all circles"
 msgstr ""
 
 msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
+msgstr ""
+
+msgid "Used by:"
 msgstr ""
 
 msgid "Used internally to identify the plugin. Should be set to the package name from the pluginʼs package.json"
