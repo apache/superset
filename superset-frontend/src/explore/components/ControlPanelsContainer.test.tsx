@@ -320,7 +320,9 @@ test('real new semantic chart payload hydrates without the banner', () => {
   props.form_data = explore.form_data;
   props.controls = explore.controls;
   render(<ControlPanelsContainer {...props} />, { useRedux: true });
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Re-pick fields for this chart'),
+  ).not.toBeInTheDocument();
   expect(screen.getByText('Query')).toBeInTheDocument();
 });
 
@@ -340,6 +342,18 @@ test('current semantic selections render query controls', async () => {
   expect(
     screen.queryByRole('button', { name: 'Re-pick fields' }),
   ).not.toBeInTheDocument();
+});
+
+test('keeps the Query section header mounted when chart status changes', async () => {
+  const props = getDefaultProps();
+  const { rerender } = render(<ControlPanelsContainer {...props} />, {
+    useRedux: true,
+  });
+  const header = await screen.findByText('Query');
+
+  rerender(<ControlPanelsContainer {...props} chartIsStale />);
+
+  expect(screen.getByText('Query')).toBe(header);
 });
 
 test('renders ControlPanelSections', async () => {

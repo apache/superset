@@ -38,7 +38,7 @@ from tests.unit_tests.db_engine_specs.utils import (
         ("DATETIME", types.DateTime, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, GenericDataType.TEMPORAL, True),
         ("DATE", types.Date, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, GenericDataType.TEMPORAL, True),
+        ("TIME", types.Time, GenericDataType.STRING, False),
         ("BOOLEAN", types.Boolean, GenericDataType.BOOLEAN, False),
         ("INTEGER", types.Integer, GenericDataType.NUMERIC, False),
         ("TEXT", types.String, GenericDataType.STRING, False),

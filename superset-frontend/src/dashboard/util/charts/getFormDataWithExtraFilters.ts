@@ -54,7 +54,10 @@ import {
   ChartDatasources,
 } from './getIgnoredDashboardFilterIds';
 import getEffectiveExtraFilters from './getEffectiveExtraFilters';
-import { getAllActiveFilters } from '../activeAllDashboardFilters';
+import {
+  getAllActiveFilters,
+  getFilterIdsAppliedOnChart,
+} from '../activeAllDashboardFilters';
 
 /** Return provenance only for customizations that contribute member selections. */
 export function getCustomizationSelectionSources({
@@ -290,7 +293,7 @@ function applyChartSpecificGroupBy(
       chartType,
       groupByColumns,
     );
-    groupByFormData.series = limitedColumns[0];
+    [groupByFormData.series] = limitedColumns;
     groupByFormData.groupby = [];
   } else if (chartType === 'heatmap' || chartType === 'heatmap_v2') {
     groupByFormData.groupby =
@@ -311,18 +314,18 @@ function applyChartSpecificGroupBy(
       chartType,
       groupByColumns,
     );
-    groupByFormData.source = limitedColumns[0];
+    [groupByFormData.source] = limitedColumns;
     if (limitedColumns.length > 1) {
-      groupByFormData.target = limitedColumns[1];
+      [, groupByFormData.target] = limitedColumns;
     }
   } else if (chartType === 'sankey_v2') {
     const { limitedColumns } = limitColumnsForChartType(
       chartType,
       groupByColumns,
     );
-    groupByFormData.source = limitedColumns[0];
+    [groupByFormData.source] = limitedColumns;
     if (limitedColumns.length > 1) {
-      groupByFormData.target = limitedColumns[1];
+      [, groupByFormData.target] = limitedColumns;
     }
   } else if (['chord'].includes(chartType)) {
     groupByFormData.groupby =
@@ -332,9 +335,9 @@ function applyChartSpecificGroupBy(
       chartType,
       groupByColumns,
     );
-    groupByFormData.series = limitedColumns[0];
+    [groupByFormData.series] = limitedColumns;
     if (limitedColumns.length > 1) {
-      groupByFormData.entity = limitedColumns[1];
+      [, groupByFormData.entity] = limitedColumns;
     }
     groupByFormData.groupby = [];
   } else if (chartType === 'pivot_table_v2') {
@@ -363,8 +366,7 @@ function getMatchingGroupByCustomizations(
   // datasource type to avoid matching a semantic-view customization to a
   // table chart that happens to share its numeric ID.
   const chartDatasetParts = String(chartDataset).split('__');
-  const chartDatasetId = chartDatasetParts[0];
-  const chartDatasourceType = chartDatasetParts[1];
+  const [chartDatasetId, chartDatasourceType] = chartDatasetParts;
 
   return chartCustomizationItems.filter(item => {
     if (item.removed) return false;
@@ -461,7 +463,7 @@ function processGroupByCustomizations(
     const previousLength = groupByColumns.length;
     if (isSingleColumnDimensionChart(chartType)) {
       if (!heatmapColumnAdded && nonConflictingColumns.length > 0) {
-        const firstColumn = nonConflictingColumns[0];
+        const [firstColumn] = nonConflictingColumns;
         if (!groupByColumns.includes(firstColumn)) {
           groupByColumns.push(firstColumn);
           heatmapColumnAdded = true;
@@ -599,16 +601,15 @@ export default function getFormDataWithExtraFilters({
   let extraData: JsonObject = {};
   // Cross-filter ids are chart ids, so plain key order would put them before
   // native filter ids and let a native filter's override keys (e.g. a Time
-  // Range filter's time_range) replace the cross-filter's. Merge native
-  // filters first so a cross-filter selection takes precedence.
-  const filterIdsAppliedOnChart = Object.entries(activeFilters)
-    .filter(
-      ([id, activeFilter]) =>
-        activeFilter?.scope?.includes(chart.id) &&
-        !ignoredFilterIds.includes(id),
-    )
-    .map(([filterId]) => filterId)
-    .sort((a, b) => Number(!nativeFilters?.[a]) - Number(!nativeFilters?.[b]));
+  // Range filter's time_range) replace the cross-filter's. The shared helper
+  // merges native filters first so a cross-filter selection takes precedence,
+  // and dynamic chart titles follow the same order.
+  const filterIdsAppliedOnChart = getFilterIdsAppliedOnChart(
+    activeFilters,
+    nativeFilters,
+    chart.id,
+    ignoredFilterIds,
+  );
   // Control types let the merge drop provenance a cleared grain control
   // carries, including masks saved before its type was considered.
   const controlTypes: Record<string, string | undefined> = {

@@ -768,7 +768,7 @@ test('commits a searched Cube dimension in no more than three interactions', asy
   });
 });
 
-test('anchors the "add column" popover to a block-level trigger box (sc-120502)', async () => {
+test('anchors the "add column" popover to a block-level trigger box', async () => {
   // Regression pin: the "add new" popover opens from a controlled trigger whose
   // child is an empty placeholder. If the trigger wrapper is a bare inline
   // span, antd anchors the popup to a 0×0 point at the control's left edge and

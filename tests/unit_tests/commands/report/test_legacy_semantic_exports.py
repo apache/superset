@@ -185,3 +185,30 @@ def test_refused_report_chart_fails_with_its_reason_before_requesting(
         fetch()
     request.assert_not_called()
     post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("time_series_option", "refused"), [("point_diff", True), ("not_time", False)]
+)
+def test_partition_report_refusal_follows_its_saved_time_option(
+    mocker: MockerFixture, time_series_option: str, refused: bool
+) -> None:
+    """A time-option Partition report fails with its reason; the default runs."""
+    from superset.commands.report import exceptions
+
+    state: BaseReportState = BaseReportState(
+        create_report_schedule(mocker), "January 1, 2021", "test-execution"
+    )
+    chart: Any = state._report_schedule.chart
+    chart.datasource_type = "semantic_view"
+    chart.viz_type = "partition"
+    chart.params = json.dumps({"time_series_option": time_series_option})
+    if refused:
+        with pytest.raises(
+            exceptions.ReportScheduleCsvFailedError, match="Partition time-series"
+        ):
+            state._raise_for_semantic_chart_refusal(
+                exceptions.ReportScheduleCsvFailedError
+            )
+    else:
+        state._raise_for_semantic_chart_refusal(exceptions.ReportScheduleCsvFailedError)

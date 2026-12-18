@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -25,6 +26,7 @@ import {
 } from 'spec/helpers/testing-library';
 import TagModal from 'src/features/tags/TagModal';
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
 import { Tag } from 'src/views/CRUD/types';
 
 const mockedProps = {
@@ -59,6 +61,20 @@ test('renders correctly in create mode', () => {
 test('description input has an accessible name', async () => {
   render(<TagModal {...mockedProps} />);
   expect(await screen.findByLabelText('Tag description')).toBeInTheDocument();
+});
+
+test('requires a non-blank name to create a tag', () => {
+  render(<TagModal {...mockedProps} />);
+  const name = screen.getByRole('textbox', { name: 'Tag name' });
+  const save = screen.getByRole('button', { name: 'Save' });
+
+  expect(save).toBeDisabled();
+  fireEvent.change(name, { target: { value: '   ' } });
+  expect(save).toBeDisabled();
+  fireEvent.change(name, { target: { value: '\u00A0\uFEFF' } });
+  expect(save).toBeDisabled();
+  fireEvent.change(name, { target: { value: ' Sales ' } });
+  expect(save).toBeEnabled();
 });
 
 test.each(['Cancel', 'Save', 'Close'])(
@@ -99,6 +115,56 @@ test.each(['Cancel', 'Save', 'Close'])(
   },
 );
 
+test('loads all chart options across API pages when scrolling', async () => {
+  const charts = Array.from({ length: 104 }, (_, index) => ({
+    id: index + 1,
+    slice_name: `Chart ${String(index + 1).padStart(3, '0')}`,
+  }));
+  const chartRoute = 'glob:*/api/v1/chart/?q=*';
+  fetchMock.get(chartRoute, ({ queryParams }) => {
+    const query = queryParams?.get('q');
+    const { page, page_size: pageSize = 20 } = rison.decode(query ?? '()') as {
+      page: number;
+      page_size?: number;
+    };
+    const start = page * pageSize;
+    return {
+      count: charts.length,
+      result: charts.slice(start, start + pageSize),
+    };
+  });
+
+  render(<TagModal {...mockedProps} />);
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Select charts' }),
+  );
+  expect(await screen.findByText('Chart 001')).toBeInTheDocument();
+
+  // Trigger pagination by dispatching a scroll event on the virtual-list container
+  const scrollContainer = document.querySelector(
+    '.ant-select-dropdown-list-holder',
+  );
+  if (!scrollContainer)
+    throw new Error('Chart dropdown scroll container missing');
+  Object.defineProperties(scrollContainer, {
+    scrollHeight: { value: 10000 },
+    offsetHeight: { value: 256 },
+    scrollTop: { get: () => 10000, set: () => {} },
+  });
+  fireEvent.scroll(scrollContainer);
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(chartRoute)).toHaveLength(2),
+  );
+  await waitFor(() =>
+    expect(document.querySelector('.ant-select-suffix .ant-spin')).toBeNull(),
+  );
+  // Scroll through the newly loaded options so the final chart is rendered.
+  fireEvent.scroll(scrollContainer);
+
+  expect(await screen.findByText('Chart 104')).toBeInTheDocument();
+});
+
 test('renders correctly in edit mode', () => {
   fetchMock.get(fetchEditFetchObjects, [[]]);
   const editTag: Tag = {
@@ -124,4 +190,27 @@ test('renders correctly in edit mode', () => {
   expect(screen.getByPlaceholderText(/name of your tag/i)).toHaveValue(
     editTag.name,
   );
+});
+
+test('requires a non-blank name to edit a tag', () => {
+  fetchMock.get(fetchEditFetchObjects, [[]]);
+  const user = { id: 1, first_name: 'Joe', last_name: 'Smith' };
+  const editTag: Tag = {
+    id: 1,
+    name: 'Test Tag',
+    description: 'A test tag',
+    type: 'dashboard',
+    changed_on_delta_humanized: '',
+    created_on_delta_humanized: '',
+    created_by: user,
+    changed_by: user,
+  };
+
+  render(<TagModal {...mockedProps} editTag={editTag} />);
+  const name = screen.getByRole('textbox', { name: 'Tag name' });
+  const save = screen.getByRole('button', { name: 'Save' });
+
+  expect(save).toBeEnabled();
+  fireEvent.change(name, { target: { value: '   ' } });
+  expect(save).toBeDisabled();
 });

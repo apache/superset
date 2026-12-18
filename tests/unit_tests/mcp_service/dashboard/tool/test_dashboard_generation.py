@@ -230,20 +230,10 @@ def _setup_generate_dashboard_mocks(
     mock_dashboard_cls.return_value = dashboard
     mock_find_by_id.return_value = dashboard
 
-    # `generate_dashboard` builds its re-fetch eager-load options with
-    # `subqueryload(Dashboard.slices).subqueryload(Slice.editors)` etc.
-    # against this same patched `Dashboard` class. SQLAlchemy 2.0 validates
-    # loader-path arguments eagerly and raises `ArgumentError` ("Wildcard
-    # token cannot be followed by another entity") when given a plain
-    # MagicMock attribute instead of a real `InstrumentedAttribute` --
-    # SQLAlchemy 1.4 didn't validate this eagerly, so the same mock chain
-    # silently worked before. Copy over the real class-level relationship
-    # attributes (captured at module import time, before `Dashboard` gets
-    # patched, since `from ... import Dashboard` done here would just
-    # return the mock itself) so `subqueryload`/`joinedload` construction
-    # sees genuine mapped attributes while `Dashboard(...)` instantiation
-    # (used to create new dashboards) still returns the mocked `dashboard`
-    # object.
+    # SQLAlchemy validates chained eager loads (Dashboard.slices → Slice.editors)
+    # against mapped attributes. Use the relationships captured before patching
+    # Dashboard so construction still returns the mock and loader options see the
+    # real mappings.
     mock_dashboard_cls.slices = _RealDashboard.slices
     mock_dashboard_cls.editors = _RealDashboard.editors
     mock_dashboard_cls.tags = _RealDashboard.tags
@@ -675,6 +665,8 @@ class TestGenerateDashboard:
             assert "my-slug" in err
             assert "already in use" in err
             assert "different slug" in err or "Choose a different" in err
+            assert "dashboards_slug_key" not in err
+            assert "DETAIL" not in err
             assert result.structured_content["dashboard"] is None
             assert mock_db_session.rollback.call_count >= 1
 
@@ -728,6 +720,8 @@ class TestGenerateDashboard:
             assert err is not None
             assert "constraint" in err
             assert "slug" not in err.lower()
+            assert "dashboard_slices_slice_id_fkey" not in err
+            assert "INSERT INTO" not in err
 
     @patch("superset.models.dashboard.Dashboard")
     @patch("superset.daos.dashboard.DashboardDAO.find_by_id")

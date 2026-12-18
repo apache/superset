@@ -65,6 +65,7 @@ from superset.jinja_context import (
 )
 from superset.models.core import Database
 from superset.models.slice import Slice
+from superset.sql.parse import Table
 from superset.utils import json
 from tests.unit_tests.conftest import with_feature_flags
 
@@ -1409,6 +1410,7 @@ def test_where_in_postgres_backslash_preserved() -> None:
     [
         ("2025-03-20 15:55:00", None, datetime(2025, 3, 20, 15, 55)),
         (None, None, None),
+        ("", None, None),
         ("2025-03-20", "%Y-%m-%d", datetime(2025, 3, 20)),
         ("'2025-03-20'", "%Y-%m-%d", datetime(2025, 3, 20)),
     ],
@@ -1439,9 +1441,11 @@ def test_to_datetime(
             "%Y-%m-%d",
             "unconverted data remains:  15:55:00",
         ),
+        (5, None, "to_datetime expects a string, got int"),
+        (0, None, "to_datetime expects a string, got int"),
     ],
 )
-def test_to_datetime_raises(value: str, format: str | None, match: str) -> None:
+def test_to_datetime_raises(value: Any, format: str | None, match: str) -> None:
     """
     Test the ``to_datetime`` custom filter raises with an incorrect
     format.
@@ -1597,6 +1601,42 @@ FROM my_schema.old_dataset GROUP BY ds
     with pytest.raises(DatasetNotFoundError) as excinfo:
         dataset_macro(1)
     assert str(excinfo.value) == "Dataset 1 not found!"
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_uri, alias, expected_suffix",
+    [
+        ("oracle://user:pass@host/db", None, ") dataset_1"),
+        ("oracle+oracledb://user:pass@host/db", "my_alias", ") my_alias"),
+        ("postgresql://user:pass@host/db", None, ") AS dataset_1"),
+        ("postgresql://user:pass@host/db", "my_alias", ") AS my_alias"),
+    ],
+)
+def test_dataset_macro_alias_follows_dialect(
+    mocker: MockerFixture,
+    sqlalchemy_uri: str,
+    alias: str | None,
+    expected_suffix: str,
+) -> None:
+    """
+    ``dataset_macro`` renders the subquery alias the way the dataset's database
+    dialect does: Oracle rejects ``AS`` before a table alias, so it is omitted
+    there and kept everywhere else.
+    """
+    dataset = SqlaTable(
+        id=1,
+        table_name="old_dataset",
+        database=Database(database_name="my_database", sqlalchemy_uri=sqlalchemy_uri),
+    )
+    mocker.patch.object(
+        dataset,
+        "get_query_str_extended",
+        return_value=mocker.MagicMock(sql="SELECT 1 FROM dual"),
+    )
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.find_by_id.return_value = dataset
+
+    assert dataset_macro(1, alias=alias) == f"(\nSELECT 1 FROM dual\n{expected_suffix}"
 
 
 def test_dataset_macro_mutator_with_comments(mocker: MockerFixture) -> None:
@@ -1873,6 +1913,14 @@ def test_metric_macro_recursive_infinite(mocker: MockerFixture) -> None:
             ValueError,
             id="a-filter-given-a-value-it-cannot-read",
         ),
+        pytest.param(
+            "{{ 5|to_datetime }}", ValueError, id="a-filter-given-a-non-string"
+        ),
+        pytest.param("{{ 0|to_datetime }}", ValueError, id="a-filter-given-zero"),
+        pytest.param('{{ "{a}".format() }}', KeyError, id="a-missing-format-key"),
+        pytest.param('{{ {"a": 1}.pop("b") }}', KeyError, id="a-missing-dict-key"),
+        pytest.param("{{ [].pop() }}", IndexError, id="an-empty-list"),
+        pytest.param("{{ 'a'.encode('nope') }}", LookupError, id="an-unknown-codec"),
     ],
 )
 def test_process_template_reports_an_expression_it_cannot_evaluate(
@@ -1984,6 +2032,24 @@ def test_process_template_still_re_raises_an_undefined_reference() -> None:
 
     with pytest.raises(UndefinedError):
         processor.process_template("SELECT {{ nope.column }}")
+
+
+@pytest.mark.parametrize("name", ["sql", "self"])
+def test_process_template_accepts_any_parameter_name(name: str) -> None:
+    """
+    A template parameter may share a name with ``process_template``'s own
+    arguments, because the template text is taken positionally.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    params = {name: "x", "other": "y"}
+
+    assert processor.process_template("SELECT '{{ other }}'", **params) == "SELECT 'y'"
+    assert (
+        NoOpTemplateProcessor(database=database).process_template("SELECT 1", **params)
+        == "SELECT 1"
+    )
 
 
 def test_metric_macro_with_dataset_id_invalid_key(mocker: MockerFixture) -> None:
@@ -4266,11 +4332,11 @@ def test_render_for_discovery_custom_processors(mocker: MockerFixture) -> None:
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
 
     class CustomProcessor(JinjaTemplateProcessor):
-        def process_template(self, sql: str, **kwargs: Any) -> str:
+        def process_template(self, sql: str, /, **kwargs: Any) -> str:
             return sql.replace("$X", "(SELECT 1 FROM t)")
 
     class CustomNoOp(NoOpTemplateProcessor):
-        def process_template(self, sql: str, **kwargs: Any) -> str:
+        def process_template(self, sql: str, /, **kwargs: Any) -> str:
             return sql.replace("$X", "(SELECT 1 FROM t)")
 
     for processor_class in (CustomProcessor, CustomNoOp):
@@ -4360,3 +4426,119 @@ def test_template_param_does_not_unbind_the_i18n_macro(mocker: MockerFixture) ->
     processor.set_context(i18n="a template param, not a function")
 
     assert processor.process_template("{{ i18n('Sales') }}") == "translated:Sales"
+
+
+@pytest.mark.parametrize(
+    "template, method, table",
+    [
+        (
+            "{{ presto.latest_partition('t') }}",
+            "latest_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partitions('t') }}",
+            "latest_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_sub_partition('t', ds='x') }}",
+            "latest_sub_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partition('other.t') }}",
+            "latest_partition",
+            Table("t", "other", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partition('other. \"t\" ') }}",
+            "latest_partition",
+            Table("t", "other", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_sub_partition(' other .`t`', ds='x') }}",
+            "latest_sub_partition",
+            Table("t", "other", "warehouse"),
+        ),
+    ],
+)
+def test_partition_macros_read_the_default_location(
+    mocker: MockerFixture, template: str, method: str, table: Table
+) -> None:
+    """
+    Partition macros resolve a table name against the catalog and schema set
+    with ``set_default_location``, not the connection's default schema.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    database.db_engine_spec.latest_sub_partition.return_value = "2024-01-01"
+    processor = PrestoTemplateProcessor(database=database)
+    processor.set_default_location("warehouse", "selected")
+
+    processor.process_template(template)
+
+    getattr(database.db_engine_spec, method).assert_called_once()
+    assert getattr(database.db_engine_spec, method).call_args.kwargs["table"] == table
+
+
+@pytest.mark.parametrize("engine", ["presto", "hive", "spark", "trino"])
+def test_partition_macros_take_schema_and_table_only(
+    mocker: MockerFixture, engine: str
+) -> None:
+    """
+    A partition macro takes ``schema.table`` or ``table``; a name with a
+    catalog is refused before any partition lookup.
+    """
+    from superset.jinja_context import (
+        HiveTemplateProcessor,
+        SparkTemplateProcessor,
+        TrinoTemplateProcessor,
+    )
+
+    processors = {
+        "presto": PrestoTemplateProcessor,
+        "hive": HiveTemplateProcessor,
+        "spark": SparkTemplateProcessor,
+        "trino": TrinoTemplateProcessor,
+    }
+    database = mocker.MagicMock()
+    processor = processors[engine](database=database)
+
+    with pytest.raises(SupersetTemplateException):
+        processor.process_template(
+            "{{ " + engine + ".latest_partition('lake.other.t') }}"
+        )
+
+    database.db_engine_spec.latest_partition.assert_not_called()
+
+
+def test_partition_macros_read_the_query_location(mocker: MockerFixture) -> None:
+    """A SQL Lab query's catalog and schema are the default location."""
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    query = mocker.MagicMock(catalog="warehouse", schema="selected")
+    processor = PrestoTemplateProcessor(database=database, query=query)
+
+    processor.process_template("{{ presto.latest_partition('t') }}")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
+        "t", "selected", "warehouse"
+    )
+
+
+def test_partition_macros_read_the_dataset_location(mocker: MockerFixture) -> None:
+    """
+    A dataset's catalog and schema are the default location, since its query
+    runs there.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    table = SqlaTable(table_name="dataset", catalog="warehouse", schema="selected")
+    processor = PrestoTemplateProcessor(database=database, table=table)
+
+    processor.process_template("{{ presto.latest_partition('t') }}")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
+        "t", "selected", "warehouse"
+    )

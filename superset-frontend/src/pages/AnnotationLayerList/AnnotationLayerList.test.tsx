@@ -24,13 +24,15 @@ import {
   screen,
   fireEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
 
 import React from 'react';
 import AnnotationLayersListComponent from 'src/pages/AnnotationLayerList';
+import { RoutePaths } from 'src/views/routePaths';
 
 // Cast to accept partial mock props in tests
 const AnnotationLayersList =
@@ -84,6 +86,10 @@ const renderAnnotationLayersList = (props = {}) =>
     <MemoryRouter>
       <QueryParamProvider adapter={ReactRouter5Adapter}>
         <AnnotationLayersList user={mockUser} {...props} />
+        <Route
+          path={RoutePaths.ANNOTATION_LIST}
+          render={({ location }) => <output>{location.pathname}</output>}
+        />
       </QueryParamProvider>
     </MemoryRouter>,
     {
@@ -121,6 +127,86 @@ test('renders a modal', async () => {
   fireEvent.click(addButton);
   expect(await screen.findByRole('dialog')).toBeInTheDocument();
 });
+
+test('sends only editable fields when saving the same layer twice', async () => {
+  const [, { id, name }] = mocklayers;
+  const descr = 'Layer description';
+  const endpoint = `/api/v1/annotation_layer/${id}`;
+  let savedFields = { name, descr };
+  const routeNames = ['saved-layer-get', 'saved-layer-put'];
+  fetchMock.get(endpoint, () => ({ result: { id, ...savedFields } }), {
+    name: routeNames[0],
+  });
+  fetchMock.put(
+    endpoint,
+    ({ options }) => {
+      savedFields = JSON.parse(options.body as string) as typeof savedFields;
+      return { id, result: { ...savedFields, layer: id } };
+    },
+    { name: routeNames[1] },
+  );
+  try {
+    renderAnnotationLayersList();
+
+    let currentName = name;
+    for (const updatedName of ['First edit', 'Second edit']) {
+      const row = await screen.findByRole('row', { name: /layer 1/ });
+      fireEvent.click(within(row).getByTestId('edit-action'));
+      const modal = within(await screen.findByRole('dialog'));
+      const nameInput = await modal.findByDisplayValue(currentName);
+      fireEvent.change(nameInput, { target: { value: updatedName } });
+      fireEvent.click(modal.getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+      );
+      currentName = updatedName;
+    }
+
+    const updates = fetchMock.callHistory.calls(endpoint, { method: 'PUT' });
+    const bodies = updates.map(({ options }) =>
+      JSON.parse(options.body as string),
+    );
+    expect(bodies).toEqual([
+      { name: 'First edit', descr },
+      { name: 'Second edit', descr },
+    ]);
+  } finally {
+    fetchMock.removeRoutes({ names: routeNames });
+  }
+});
+
+test.each(['Add', 'Save'])(
+  'disables %s for a whitespace-only annotation layer name',
+  async action => {
+    const [, layer] = mocklayers;
+    renderAnnotationLayersList();
+
+    if (action === 'Save') {
+      fetchMock.get(`/api/v1/annotation_layer/${layer.id}`, { result: layer });
+      const row = await screen.findByRole('row', { name: /layer 1/ });
+      fireEvent.click(within(row).getByTestId('edit-action'));
+    } else {
+      const addButton = await screen.findByRole('button', {
+        name: /annotation layer$/i,
+      });
+      fireEvent.click(addButton);
+    }
+
+    const modal = within(await screen.findByRole('dialog'));
+    const name =
+      action === 'Save'
+        ? await modal.findByDisplayValue(layer.name)
+        : modal.getAllByRole('textbox')[0];
+    const submit = modal.getByRole('button', { name: action });
+
+    fireEvent.change(name, { target: { value: '  Layer name  ' } });
+    expect(submit).toBeEnabled();
+    fireEvent.change(name, { target: { value: '   ' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(name, { target: { value: '\u00A0\uFEFF' } });
+    expect(submit).toBeDisabled();
+  },
+);
 
 test('fetches layers', async () => {
   renderAnnotationLayersList();
@@ -205,3 +291,42 @@ test('shows bulk actions when bulk select is clicked', async () => {
   // Wait for bulk select mode to be enabled
   expect(await screen.findByText('0 Selected')).toBeInTheDocument();
 }, 30000);
+
+test('submits one create request and navigates to the new annotation layer', async () => {
+  let finishCreate!: () => void;
+  const pendingCreate = new Promise<void>(resolve => {
+    finishCreate = resolve;
+  });
+  fetchMock.post(
+    'glob:*/api/v1/annotation_layer/',
+    async () => {
+      await pendingCreate;
+      return {
+        status: 201,
+        body: { id: 42, result: { name: 'Release dates' } },
+      };
+    },
+    { name: 'create-annotation-layer' },
+  );
+  renderAnnotationLayersList();
+
+  fireEvent.click(
+    await screen.findByRole('button', { name: /annotation layer$/i }),
+  );
+  const dialog = within(await screen.findByRole('dialog'));
+  const [nameInput] = dialog.getAllByRole('textbox');
+  fireEvent.change(nameInput, {
+    target: { value: 'Release dates' },
+  });
+  const addButton = dialog.getByRole('button', { name: 'Add' });
+  fireEvent.click(addButton);
+  fireEvent.click(addButton);
+  finishCreate();
+
+  expect(
+    await screen.findByText('/annotationlayer/42/annotation'),
+  ).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls('create-annotation-layer')).toHaveLength(
+    1,
+  );
+});

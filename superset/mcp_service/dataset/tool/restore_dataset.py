@@ -37,6 +37,10 @@ from superset.mcp_service.dataset.schemas import (
     RestoreDatasetRequest,
     RestoreDatasetResponse,
 )
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -139,14 +143,14 @@ async def _deny_restore(
 async def restore_dataset(
     request: RestoreDatasetRequest, ctx: Context
 ) -> RestoreDatasetResponse:
-    """Restore a soft-deleted dataset from trash.
+    """Restore a soft-deleted dataset from Recently archived (trash).
 
-    Identify the dataset by numeric ID or UUID string (NOT table name). Only
-    datasets that were soft-deleted (moved to trash while the ``SOFT_DELETE``
-    feature flag was enabled) can be restored; permanently deleted datasets
-    are unrecoverable. The caller must be an editor of the dataset (owners
-    and Admins qualify). Use list_datasets with deleted_state='only' to find
-    trashed datasets.
+    Permanent deletions cannot be undone. Only datasets archived with
+    SOFT_DELETE enabled can be restored.
+
+    Identify the dataset by numeric ID or UUID string (NOT table name).
+    The caller must be an editor of the dataset (owners and Admins qualify).
+    Use list_datasets with deleted_state='only' to find archived datasets.
 
     Restoring fails with ``error_type`` ``LogicalDuplicate`` when another
     active dataset already points at the same physical table; that dataset
@@ -230,11 +234,15 @@ async def restore_dataset(
                 ),
                 error_type="Forbidden",
             )
-        except DatasetLogicalDuplicateError as ex:
+        except DatasetLogicalDuplicateError:
             _rollback()
+            # The class message is a fixed, host-authored explanation; the
+            # command raises this error without arguments.
+            duplicate_message = DatasetLogicalDuplicateError.message
             return RestoreDatasetResponse(
                 success=False,
-                error=f"Dataset '{dataset_name}' (id={dataset_id}): {ex.message}",
+                error=f"Dataset '{dataset_name}' (id={dataset_id}): "
+                f"{duplicate_message}",
                 error_type="LogicalDuplicate",
             )
         except DatasetNotFoundError:
@@ -244,15 +252,13 @@ async def restore_dataset(
             )
         except (CommandException, SQLAlchemyError, ValueError) as ex:
             _rollback()
-            await ctx.error("Dataset restore failed: %s: %s" % (type(ex).__name__, ex))
-            return RestoreDatasetResponse(
+            await report_tool_error(
+                ctx, "Dataset restore failed", ex, dataset_id=dataset_id
+            )
+            return internal_error_response(
+                RestoreDatasetResponse,
+                "Dataset restore failed",
+                ex,
+                log=False,
                 success=False,
-                # Raw SQLAlchemy text can leak SQL or connection details; command
-                # and validation messages are user-facing by design.
-                error=(
-                    "Dataset restore failed due to a database error."
-                    if isinstance(ex, SQLAlchemyError)
-                    else f"Dataset restore failed: {ex}"
-                ),
-                error_type=type(ex).__name__,
             )
