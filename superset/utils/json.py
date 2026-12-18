@@ -21,6 +21,7 @@ import math
 import re
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
+from functools import lru_cache
 from typing import Any, Callable, Dict, Optional, Union
 
 import jwt
@@ -29,7 +30,7 @@ import pandas as pd
 import simplejson
 from flask_babel.speaklater import LazyString
 from jsonpath_ng import parse
-from jsonpath_ng.jsonpath import Child, Fields, Root
+from jsonpath_ng.jsonpath import Child, Fields, JSONPath, Root
 from simplejson import JSONDecodeError
 
 from superset.constants import PASSWORD_MASK
@@ -260,6 +261,18 @@ def loads(
     )
 
 
+@lru_cache(maxsize=256)
+def _parse_sensitive_path(json_path: str) -> JSONPath:
+    """
+    Parse a JSONPath expression from an engine spec's sensitive fields, once.
+
+    Parsing builds a lexer and parser on every call, and the same small set of
+    paths is parsed on every redact or reveal. The parsed expression is only
+    read by ``find``, so one instance can be shared.
+    """
+    return parse(json_path)
+
+
 def redact_sensitive(
     payload: dict[str, Any],
     sensitive_fields: set[str],
@@ -274,7 +287,7 @@ def redact_sensitive(
     redacted_payload = copy.deepcopy(payload)
 
     for json_path in sensitive_fields:
-        jsonpath_expr = parse(json_path)
+        jsonpath_expr = _parse_sensitive_path(json_path)
         for match in jsonpath_expr.find(redacted_payload):
             # An empty value has nothing to hide. Masking it would tell the admin a
             # secret is stored when none is, and send back a mask paired with,
@@ -309,7 +322,7 @@ def reveal_sensitive(
     revealed_payload = copy.deepcopy(new_payload)
 
     for json_path in sensitive_fields:
-        jsonpath_expr = parse(json_path)
+        jsonpath_expr = _parse_sensitive_path(json_path)
         for match in jsonpath_expr.find(revealed_payload):
             if match.value == PASSWORD_MASK:
                 # a masked value can arrive for a path the stored payload never
@@ -359,7 +372,7 @@ def get_masked_fields(
     """
     masked = []
     for json_path in sensitive_fields:
-        jsonpath_expr = parse(json_path)
+        jsonpath_expr = _parse_sensitive_path(json_path)
         for match in jsonpath_expr.find(payload):
             if match.value == PASSWORD_MASK:
                 # Using `match.full_path` instead of json_path to account
@@ -501,7 +514,7 @@ def _sensitive_string_values(
 
     values: dict[str, str] = {}
     for json_path in sensitive_fields:
-        for match in parse(json_path).find(payload):
+        for match in _parse_sensitive_path(json_path).find(payload):
             if isinstance(match.value, str) and _dotted_path_holds(match.full_path):
                 values[f"$.{_render_jsonpath(match.full_path)}"] = match.value
     return dict(sorted(values.items()))

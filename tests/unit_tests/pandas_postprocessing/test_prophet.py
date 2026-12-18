@@ -210,7 +210,7 @@ def test_prophet_incorrect_time_grain():
 
 def test_prophet_missing_time_grain_raises_readable_error():
     """
-    Regression for SC-113749: when the ``prophet`` post-processing operation is
+    Regression: when the ``prophet`` post-processing operation is
     dispatched with an options dict that lacks ``time_grain`` (e.g. a saved or
     dashboard chart whose Time Grain was cleared, so the frontend drops the
     ``undefined`` key during ``JSON.stringify``), the call must raise a readable
@@ -438,3 +438,229 @@ def test_prophet_alias_time_grains_match_their_canonical_form():
         PROPHET_TIME_GRAIN_MAP[TimeGrain.QUARTER_YEAR]
         == PROPHET_TIME_GRAIN_MAP[TimeGrain.QUARTER]
     )
+
+
+@pytest.mark.parametrize(
+    ("time_grain", "history", "expected_forecast"),
+    [
+        # Superset buckets these grains at the start of the period, so the
+        # forecast must continue at the start of the following periods rather
+        # than at a period end that falls inside the last bucket of history.
+        (
+            "P1M",
+            [datetime(2022, 1, 1), datetime(2022, 2, 1), datetime(2022, 3, 1)],
+            [datetime(2022, 4, 1), datetime(2022, 5, 1)],
+        ),
+        (
+            "P3M",
+            [datetime(2021, 7, 1), datetime(2021, 10, 1), datetime(2022, 1, 1)],
+            [datetime(2022, 4, 1), datetime(2022, 7, 1)],
+        ),
+        (
+            "P0.25Y",
+            [datetime(2021, 7, 1), datetime(2021, 10, 1), datetime(2022, 1, 1)],
+            [datetime(2022, 4, 1), datetime(2022, 7, 1)],
+        ),
+        (
+            "P1Y",
+            [datetime(2019, 1, 1), datetime(2020, 1, 1), datetime(2021, 1, 1)],
+            [datetime(2022, 1, 1), datetime(2023, 1, 1)],
+        ),
+        # P1W is truncated to Monday by some engines and to Sunday by others;
+        # the forecast keeps whatever weekday the history is aligned to.
+        (
+            "P1W",
+            [datetime(2022, 1, 3), datetime(2022, 1, 10), datetime(2022, 1, 17)],
+            [datetime(2022, 1, 24), datetime(2022, 1, 31)],
+        ),
+        (
+            "P1W",
+            [datetime(2022, 1, 2), datetime(2022, 1, 9), datetime(2022, 1, 16)],
+            [datetime(2022, 1, 23), datetime(2022, 1, 30)],
+        ),
+    ],
+)
+def test_prophet_forecast_continues_at_period_start(
+    time_grain: str,
+    history: list[datetime],
+    expected_forecast: list[datetime],
+) -> None:
+    df = prophet(
+        df=pd.DataFrame({DTTM_ALIAS: history, "x": [1.0, 2.0, 3.0]}),
+        time_grain=time_grain,
+        periods=len(expected_forecast),
+        confidence_interval=0.9,
+    )
+
+    dates = [ts.to_pydatetime() for ts in df[DTTM_ALIAS]]
+    assert dates == history + expected_forecast
+
+
+@pytest.mark.parametrize(
+    ("time_grain", "history", "expected_forecast"),
+    [
+        # Month buckets labelled in a dataset timezone west of UTC: each March 1
+        # UTC bucket is shown as the evening of the last day of February.
+        (
+            "P1M",
+            [
+                datetime(2021, 12, 31, 19),
+                datetime(2022, 1, 31, 19),
+                datetime(2022, 2, 28, 19),
+            ],
+            [datetime(2022, 3, 31, 19), datetime(2022, 4, 30, 19)],
+        ),
+        # History in the first half of a period keeps its day of the month
+        # rather than snapping to the next period start.
+        (
+            "P1M",
+            [datetime(2022, 1, 15), datetime(2022, 2, 15), datetime(2022, 3, 15)],
+            [datetime(2022, 4, 15), datetime(2022, 5, 15)],
+        ),
+        # Month buckets resampled to month end before the forecast.
+        (
+            "P1M",
+            [datetime(2022, 1, 31), datetime(2022, 2, 28), datetime(2022, 3, 31)],
+            [datetime(2022, 4, 30), datetime(2022, 5, 31)],
+        ),
+        (
+            "P1Y",
+            [datetime(2019, 12, 31), datetime(2020, 12, 31), datetime(2021, 12, 31)],
+            [datetime(2022, 12, 31), datetime(2023, 12, 31)],
+        ),
+        # Monday-starting weeks labelled in a timezone west of UTC.
+        (
+            "1969-12-29T00:00:00Z/P1W",
+            [
+                datetime(2022, 1, 2, 19),
+                datetime(2022, 1, 9, 19),
+                datetime(2022, 1, 16, 19),
+            ],
+            [datetime(2022, 1, 23, 19), datetime(2022, 1, 30, 19)],
+        ),
+    ],
+)
+def test_prophet_forecast_keeps_the_history_offset_from_period_start(
+    time_grain: str,
+    history: list[datetime],
+    expected_forecast: list[datetime],
+) -> None:
+    """Forecast points keep the history's offset from the period boundary, so
+    the first one never lands inside the last period of history."""
+    df = prophet(
+        df=pd.DataFrame({DTTM_ALIAS: history, "x": [1.0, 2.0, 3.0]}),
+        time_grain=time_grain,
+        periods=len(expected_forecast),
+        confidence_interval=0.9,
+    )
+
+    dates = [ts.to_pydatetime() for ts in df[DTTM_ALIAS]]
+    assert dates == history + expected_forecast
+
+
+def test_prophet_forecast_keeps_offset_for_timezone_aware_history() -> None:
+    """Month buckets truncated in Tokyo time arrive as UTC timestamps on the
+    afternoon before each first of the month."""
+    history = pd.to_datetime(["2022-01-01", "2022-02-01", "2022-03-01"]).tz_localize(
+        "Asia/Tokyo"
+    )
+    df = prophet(
+        df=pd.DataFrame({DTTM_ALIAS: history, "x": [1.0, 2.0, 3.0]}),
+        time_grain="P1M",
+        periods=2,
+        confidence_interval=0.9,
+    )
+
+    assert [ts.to_pydatetime() for ts in df[DTTM_ALIAS].iloc[3:]] == [
+        datetime(2022, 3, 31, 15),
+        datetime(2022, 4, 30, 15),
+    ]
+
+
+def test_prophet_series_with_null_gap_is_forecast():
+    """A numeric series with a NULL gap must not be dropped.
+
+    The column filter used to require every value to be non-null, so one
+    missing point silently removed the whole series from the output (and
+    emptied the result when it was the only series). Prophet itself fits
+    around missing ``y`` values.
+    """
+    if find_spec("prophet") is None:
+        pytest.skip("prophet not installed")
+
+    df = pd.DataFrame(
+        {
+            DTTM_ALIAS: [datetime(2022, month, 1) for month in range(1, 13)],
+            "sales": [
+                10.0,
+                12.0,
+                None,
+                15.0,
+                14.0,
+                18.0,
+                20.0,
+                19.0,
+                22.0,
+                25.0,
+                24.0,
+                28.0,
+            ],
+            "label": ["x"] * 12,
+        }
+    )
+    result = prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
+
+    assert {"sales", "sales__yhat", "sales__yhat_lower", "sales__yhat_upper"} <= set(
+        result.columns
+    )
+    # The non-numeric dimension column is still skipped.
+    assert not any(column.startswith("label") for column in result.columns)
+    # Historical rows plus the forecast horizon, gap row retained.
+    assert len(result) == 14
+    assert pd.isna(result["sales"].iloc[2])
+
+
+def test_prophet_no_numeric_series_raises():
+    """With no forecastable series, raise instead of returning an empty frame."""
+    df = pd.DataFrame(
+        {
+            DTTM_ALIAS: [datetime(2022, 1, 1), datetime(2022, 2, 1)],
+            "label": ["a", "b"],
+        }
+    )
+    with pytest.raises(InvalidPostProcessingError, match="at least one numeric"):
+        prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
+
+
+def test_prophet_skips_series_with_single_value():
+    """A series with one observed value is skipped, not forecast.
+
+    Prophet needs at least two non-NaN rows and raises otherwise, which
+    would abort the forecast for every other series in the frame.
+    """
+    if find_spec("prophet") is None:
+        pytest.skip("prophet not installed")
+
+    df = pd.DataFrame(
+        {
+            DTTM_ALIAS: [datetime(2022, month, 1) for month in range(1, 13)],
+            "sales": [float(month) for month in range(12)],
+            "sparse": [None] * 11 + [5.0],
+        }
+    )
+    result = prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
+
+    assert "sales__yhat" in result.columns
+    assert "sparse__yhat" not in result.columns
+
+
+def test_prophet_only_single_value_series_raises():
+    """When the only series has one observed value, raise the usual error."""
+    df = pd.DataFrame(
+        {
+            DTTM_ALIAS: [datetime(2022, month, 1) for month in range(1, 13)],
+            "sparse": [None] * 11 + [5.0],
+        }
+    )
+    with pytest.raises(InvalidPostProcessingError, match="at least one numeric"):
+        prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
