@@ -68,7 +68,9 @@ from superset.commands.canvas.draft import (
     CreateCanvasDraftCommand,
     DeleteCanvasDraftCommand,
     draft_payload,
+    has_open_draft,
     load_draft,
+    RebaseCanvasDraftCommand,
     RewindCanvasDraftCommand,
     save_notes,
 )
@@ -348,6 +350,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "apply_draft_operations",
         "undo_draft",
         "redo_draft",
+        "rebase_draft",
         "commit_draft",
         "delete_draft",
         "get_placement_data",
@@ -369,6 +372,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "apply_draft_operations": "write",
         "undo_draft": "write",
         "redo_draft": "write",
+        "rebase_draft": "write",
         "commit_draft": "write",
         "delete_draft": "write",
         "get_placement_data": "read",
@@ -753,6 +757,11 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                             description: >-
                               Whether the current user may apply operations to
                               this canvas
+                          openDraft:
+                            type: boolean
+                            description: >-
+                              Whether the current user has a draft of this
+                              canvas open, which Edit resumes
             401:
               $ref: '#/components/responses/401'
             404:
@@ -760,13 +769,15 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         """
         canvas = _get_canvas(id_or_uuid)
         definition = CanvasDAO.load(canvas)
+        can_edit = _can_edit(canvas)
         return self.response(
             200,
             result={
                 "version": canvas.definition_version,
                 "revision": canvas.revision,
                 "definition": definition,
-                "canEdit": _can_edit(canvas),
+                "canEdit": can_edit,
+                "openDraft": can_edit and has_open_draft(canvas),
                 **resolve_scopes(definition),
                 **render_context(definition),
             },
@@ -855,7 +866,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     )
     @_handle_canvas_errors
     def create_draft(self, id_or_uuid: str) -> Response:
-        """Start a draft of a canvas.
+        """Start a draft of a canvas, or resume the caller's open one.
         ---
         post:
           summary: Start a private draft of a canvas
@@ -863,12 +874,17 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             Copies the canvas's current definition into a draft only the caller
             can see. Send the returned token in the `X-Canvas-Draft` header to
             read, change, commit or delete the draft; it never goes in a URL.
+            If the caller already has a draft of this canvas open, that draft
+            is returned instead with `resumed` set, rebased onto the canvas if
+            it changed since; `dropped` lists operations that no longer apply.
           parameters:
           - in: path
             schema:
               type: string
             name: id_or_uuid
           responses:
+            200:
+              description: The caller's open draft, resumed
             201:
               description: The draft's token and revisions
             403:
@@ -878,8 +894,14 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         """
         draft = CreateCanvasDraftCommand(id_or_uuid).run()
         return self.response(
-            201,
-            result={"token": draft.token, **draft_payload(draft, resolved=False)},
+            200 if draft.resumed else 201,
+            result={
+                "token": draft.token,
+                **draft_payload(draft, resolved=False),
+                "resumed": draft.resumed,
+                "dropped": draft.dropped,
+                "unchecked": draft.unchecked,
+            },
         )
 
     @expose("/draft", methods=("GET",))
@@ -1079,6 +1101,62 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         ).run()
         report(canvas_id=draft.canvas_id)
         return self.response(200, result=draft_payload(draft))
+
+    @expose("/draft/rebase", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.rebase_draft",
+        log_to_statsd=False,
+        allow_extra_payload=True,
+    )
+    @_handle_canvas_errors
+    def rebase_draft(self, *, add_extra_log_payload: LogPayload) -> Response:
+        """Carry the draft named by the `X-Canvas-Draft` header onto the canvas.
+        ---
+        post:
+          summary: Rebase a canvas draft onto the latest canvas
+          description: >-
+            Replays the draft's operations on the canvas as it is published
+            now, so a draft whose canvas changed since it started can be
+            committed. Operations that no longer apply are left out and listed
+            in `dropped`; the rest are kept. Does nothing if the canvas has not
+            changed. `revision` must be the draft's current revision.
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required: [revision]
+                  properties:
+                    revision:
+                      type: integer
+          responses:
+            200:
+              description: The draft after the rebase, as the definition response
+            400:
+              $ref: '#/components/responses/400'
+            404:
+              $ref: '#/components/responses/404'
+            409:
+              description: The draft changed since `revision`
+        """
+        try:
+            body = CommitDraftRequest.model_validate(request.get_json(silent=True))
+        except PydanticValidationError as ex:
+            return self.response(400, message=_pydantic_errors(ex))
+        draft = RebaseCanvasDraftCommand(_draft_token(), body.revision).run()
+        add_extra_log_payload(canvas_id=draft.canvas_id)
+        return self.response(
+            200,
+            result={
+                **draft_payload(draft),
+                "dropped": draft.dropped,
+                "unchecked": draft.unchecked,
+            },
+        )
 
     @expose("/draft/commit", methods=("POST",))
     @protect()

@@ -499,6 +499,10 @@ msgid "%s change(s)"
 msgstr ""
 
 #, python-format
+msgid "%s change(s) no longer apply to the latest canvas and were left out: %s"
+msgstr ""
+
+#, python-format
 msgid "%s chart"
 msgid_plural "%s charts"
 msgstr[0] ""
@@ -2110,6 +2114,7 @@ msgstr ""
 msgid "An error occurred"
 msgstr ""
 
+#, python-format
 msgid "An error occurred (status %s)"
 msgstr ""
 
@@ -2925,10 +2930,10 @@ msgstr ""
 msgid "Back to current"
 msgstr ""
 
-msgid "Back to sign in"
+msgid "Back to execution log"
 msgstr ""
 
-msgid "Back to execution log"
+msgid "Back to sign in"
 msgstr ""
 
 #. i18n: the kind of system behind a connection: a database engine
@@ -3171,9 +3176,6 @@ msgid "By value: use metric values as sorting key"
 msgstr ""
 
 msgid "CC recipients"
-msgstr ""
-
-msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 msgid "CREATE TABLE AS"
@@ -4378,6 +4380,9 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 #, python-format
@@ -13099,6 +13104,9 @@ msgstr ""
 msgid "Resume auto-refresh"
 msgstr ""
 
+msgid "Resume editing"
+msgstr ""
+
 msgid "Retry"
 msgstr ""
 
@@ -15874,10 +15882,16 @@ msgstr ""
 msgid "The bundle is missing a %(asset_type)s required by an imported asset. Re-export the dashboard with its dependencies from a compatible Superset version, then retry."
 msgstr ""
 
-msgid "The canvas changed since this draft started; start a new draft."
+msgid "The canvas changed since this draft started, so your changes were reapplied to the latest version. Review them, then save."
+msgstr ""
+
+msgid "The canvas changed since this draft started; rebase the draft onto it to keep its changes."
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
 msgstr ""
 
 #, python-format
@@ -17834,9 +17848,7 @@ msgstr ""
 msgid "Time format"
 msgstr ""
 
-msgid ""
-"Time from chart update start until rendering completes; this is not query "
-"execution time."
+msgid "Time from chart update start until rendering completes; this is not query execution time."
 msgstr ""
 
 msgid "Time grain"
@@ -19078,9 +19090,6 @@ msgstr ""
 msgid "WFS"
 msgstr ""
 
-msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
-msgstr ""
-
 #. do-not-translate
 msgid "WMS"
 msgstr ""
@@ -19278,6 +19287,9 @@ msgstr ""
 msgid "Where to place the ellipsis when a tooltip label is too long. Choose Off to always show the full label, or Start when labels share a common prefix."
 msgstr ""
 
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
+msgstr ""
+
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
 msgstr ""
 
@@ -19458,7 +19470,7 @@ msgstr ""
 msgid "Widget parameters are invalid."
 msgstr ""
 
-msgid "Widgets this draft changes were changed since; start a new draft."
+msgid "Widgets this draft changes were saved since; rebase the draft onto the canvas to keep its other changes."
 msgstr ""
 
 msgid "Widgets you changed say this about what they ask of viewers."
@@ -19660,6 +19672,9 @@ msgid "Yes, overwrite changes"
 msgstr ""
 
 msgid "You"
+msgstr ""
+
+msgid "You already had unsaved changes to this canvas, so they were reopened. Discard them to start over."
 msgstr ""
 
 #, python-format
@@ -19884,6 +19899,9 @@ msgstr ""
 msgid "You have unsaved changes"
 msgstr ""
 
+msgid "You have unsaved changes to this canvas."
+msgstr ""
+
 msgid "You have unsaved changes."
 msgstr ""
 
@@ -19962,6 +19980,9 @@ msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
 msgid "Your canvas is empty"
+msgstr ""
+
+msgid "Your changes could not be reapplied to the latest canvas."
 msgstr ""
 
 msgid "Your changes were accepted but are not live yet."
@@ -20162,6 +20183,18 @@ msgstr ""
 msgid "a few seconds"
 msgstr ""
 
+msgid "a move"
+msgstr ""
+
+msgid "a new widget"
+msgstr ""
+
+msgid "a removal"
+msgstr ""
+
+msgid "a resize"
+msgstr ""
+
 msgid "aggregate"
 msgstr ""
 
@@ -20178,6 +20211,9 @@ msgid "all"
 msgstr ""
 
 msgid "also copy (duplicate) charts"
+msgstr ""
+
+msgid "an edit"
 msgstr ""
 
 msgid "ancestor"
