@@ -18996,7 +18996,7 @@ msgstr ""
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
 msgstr ""
 
-msgid "Viewers is a list of subjects who can view the canvas. If no viewers are defined, the canvas is accessible to all users with appropriate datasource permissions."
+msgid "Viewers is a list of subjects who can view the canvas. Editors and admins can always view it."
 msgstr ""
 
 msgid "Viewers is a list of subjects who can view the dashboard. If no viewers are defined, the dashboard is accessible to all users with appropriate datasource permissions."

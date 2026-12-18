@@ -304,19 +304,33 @@ function CanvasContent({ id }: { id: number }) {
   const editing =
     Boolean(draft.token) &&
     !(state.draftToken === draft.token && state.refreshFailed === 'gone');
-  const menuItems: MenuItem[] = history.versions
-    ? [
-        {
-          key: 'version-history',
-          label: (
-            <span data-test="canvas-version-history-button">
-              {t('Version history')}
-            </span>
-          ),
-          onClick: () => setHistoryOpen(open => !open),
-        },
-      ]
-    : [];
+  const menuItems: MenuItem[] = [
+    ...(history.versions
+      ? [
+          {
+            key: 'version-history',
+            label: (
+              <span data-test="canvas-version-history-button">
+                {t('Version history')}
+              </span>
+            ),
+            onClick: () => setHistoryOpen(open => !open),
+          },
+        ]
+      : []),
+    // Sharing is editing who the canvas belongs to, so it is offered on the
+    // same terms as editing it. The toolbar only shows these while viewing,
+    // so it is out of the way of a draft.
+    ...(shown.canEdit
+      ? [
+          {
+            key: 'share',
+            label: <span data-test="canvas-share-button">{t('Share')}</span>,
+            onClick: () => setShareOpen(true),
+          },
+        ]
+      : []),
+  ];
   return (
     <CrudThemeProvider theme={metadata.result?.theme}>
       <Page data-test="canvas-page">
@@ -340,17 +354,6 @@ function CanvasContent({ id }: { id: number }) {
                 <Tag color="processing" data-test="canvas-editing-tag">
                   {t('Editing')}
                 </Tag>
-              )}
-              {shown.canEdit && (
-                <Button
-                  buttonStyle="tertiary"
-                  buttonSize="small"
-                  icon={<Icons.UserOutlined />}
-                  onClick={() => setShareOpen(true)}
-                  data-test="canvas-share-button"
-                >
-                  {t('Share')}
-                </Button>
               )}
             </TitleRow>
             {metadata.result?.description && (

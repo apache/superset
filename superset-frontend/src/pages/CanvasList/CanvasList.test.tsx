@@ -128,6 +128,11 @@ test('shares a canvas by setting its editors from the list row', async () => {
   fetchMock.get('glob:*/api/v1/canvas/_info*', {
     permissions: ['can_write'],
   });
+  // The share form reads the canvas itself before it will save; registered
+  // ahead of the list route, which would otherwise match this path too.
+  fetchMock.get('glob:*/api/v1/canvas/0', {
+    result: { editors: [], viewers: [] },
+  });
   fetchMock.get('glob:*/api/v1/canvas/?*', { result: canvases, count: 2 });
   fetchMock.get('glob:*/api/v1/canvas/related/editors*', {
     count: 1,

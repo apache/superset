@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import {
   FeatureFlag,
@@ -68,20 +68,45 @@ export default function CanvasShareModal({
   addSuccessToast,
 }: CanvasShareModalProps) {
   const enableViewers = isFeatureEnabled(FeatureFlag.EnableViewers);
-  // Whether the caller could tell us the canvas' viewers at all. An absent
-  // list is not an empty one: a caller that never had them must not save a
-  // cleared set over whatever the canvas actually holds.
-  const viewersKnown = viewers !== undefined;
-  // Seeded once, from what the canvas carries: callers mount this per canvas
-  // rather than leaving it mounted, so reopening starts from the stored
-  // subjects rather than from edits that were abandoned last time.
+  // The caller's copy is only a first paint: it may have been loaded long
+  // ago, and a row from the list cannot carry everything. What the canvas
+  // holds is read below, and that is what gets saved.
   const [editorValues, setEditorValues] = useState<SubjectPickerValue[]>(() =>
     mapSubjectsToPickerValues(editors || []),
   );
   const [viewerValues, setViewerValues] = useState<SubjectPickerValue[]>(() =>
     mapSubjectsToPickerValues(viewers || []),
   );
+  // Until the canvas has been read, this form does not know its subjects
+  // well enough to write them back: saving a set it never held would undo
+  // whatever changed in the meantime.
+  const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const addDangerViewersToast = (errMsg: string) =>
+    addDangerToast(
+      t('There was an issue loading access for %s: %s', canvasTitle, errMsg),
+    );
+
+  useEffect(() => {
+    let current = true;
+    SupersetClient.get({ endpoint: `/api/v1/canvas/${canvasId}` }).then(
+      ({ json }) => {
+        if (!current) return;
+        setEditorValues(mapSubjectsToPickerValues(json?.result?.editors || []));
+        setViewerValues(mapSubjectsToPickerValues(json?.result?.viewers || []));
+        setLoaded(true);
+      },
+      createErrorHandler(errMsg => {
+        if (!current) return;
+        addDangerViewersToast(errMsg);
+      }),
+    );
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canvasId]);
 
   const onSave = () => {
     setSaving(true);
@@ -89,10 +114,10 @@ export default function CanvasShareModal({
       endpoint: `/api/v1/canvas/${canvasId}`,
       jsonPayload: {
         editors: mapSubjectPickerValuesToIds(editorValues),
-        // Left out entirely unless this form both showed viewers and knew
-        // what they were: the update preserves any field the payload omits,
-        // so omitting is how saving avoids clearing a set it never held.
-        ...(enableViewers && viewersKnown
+        // Left out entirely while viewers are hidden: the update preserves
+        // any field the payload omits, so omitting is how saving avoids
+        // clearing a set this form never showed.
+        ...(enableViewers
           ? { viewers: mapSubjectPickerValuesToIds(viewerValues) }
           : {}),
       },
@@ -123,6 +148,7 @@ export default function CanvasShareModal({
       onHandledPrimaryAction={onSave}
       primaryButtonName={t('Save')}
       primaryButtonLoading={saving}
+      disablePrimaryButton={!loaded}
       title={t('Share canvas')}
       name={t('Share canvas')}
       responsive
@@ -139,18 +165,18 @@ export default function CanvasShareModal({
           dataTest="canvas-editors-select"
           allowClear
           ariaLabel={t('Editors')}
-          disabled={saving}
+          disabled={saving || !loaded}
           onChange={setEditorValues}
           value={editorValues}
           placeholder={t('Search editors')}
         />
       </ModalFormField>
-      {enableViewers && viewersKnown && (
+      {enableViewers && (
         <ModalFormField
           label={t('Viewers')}
           testId="canvas-viewers-field"
           helperText={t(
-            'Viewers is a list of subjects who can view the canvas. If no viewers are defined, the canvas is accessible to all users with appropriate datasource permissions.',
+            'Viewers is a list of subjects who can view the canvas. Editors and admins can always view it.',
           )}
           bottomSpacing={false}
         >
@@ -159,7 +185,7 @@ export default function CanvasShareModal({
             dataTest="canvas-viewers-select"
             allowClear
             ariaLabel={t('Viewers')}
-            disabled={saving}
+            disabled={saving || !loaded}
             onChange={setViewerValues}
             value={viewerValues}
             placeholder={t('Search viewers')}
