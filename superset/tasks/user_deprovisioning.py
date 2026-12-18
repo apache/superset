@@ -192,13 +192,27 @@ def _load_users() -> list[UserRecord]:
 
 def _apply(user_ids: Collection[int]) -> int:
     from superset import db
-    from superset.daos.user import UserDAO
+    from superset.daos.user import UserDAO, UserDeletionBlockedError
 
     user_model = security_manager.user_model
     done = 0
     for user_id in user_ids:
         user = db.session.get(user_model, user_id)
         if user is None or not user.active:
+            continue
+        # The same guard as deleting a user, checked on the current rows under
+        # the admin role lock: someone may have removed another administrator
+        # in the UI since the plan was made.
+        try:
+            UserDAO.check_can_remove(user)
+        except UserDeletionBlockedError:
+            # Release the lock; nothing has changed yet.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            logger.warning(
+                "user_deprovisioning: user id=%s is a service account or the "
+                "last active administrator, needs manual review",
+                user_id,
+            )
             continue
         # Reports the user solely ran would fail on every run once inactive.
         UserDAO.deactivate_orphaned_report_schedules(user)

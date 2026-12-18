@@ -309,10 +309,12 @@ def test_apply_deactivates_through_fab_without_its_log() -> None:
         patch(
             "superset.daos.user.UserDAO.deactivate_orphaned_report_schedules"
         ) as orphans,
+        patch("superset.daos.user.UserDAO.check_can_remove") as guard,
         patch.object(module, "event_logger", new=MagicMock()) as event_logger,
     ):
         db.session = session
         assert module._apply([1, 2, 3]) == 1
+    guard.assert_called_once_with(target)
     orphans.assert_called_once_with(target)
     assert target.active is False
     sm.update_user.assert_called_once_with(target, commit=False)
@@ -333,6 +335,7 @@ def test_apply_keeps_going_when_the_action_log_fails() -> None:
         patch.object(module, "security_manager", new=MagicMock()),
         patch("superset.db") as db,
         patch("superset.daos.user.UserDAO.deactivate_orphaned_report_schedules"),
+        patch("superset.daos.user.UserDAO.check_can_remove"),
         patch.object(module, "event_logger", new=MagicMock()) as event_logger,
     ):
         event_logger.log_with_context.side_effect = RuntimeError("logs table down")
@@ -352,9 +355,38 @@ def test_apply_raises_when_update_fails() -> None:
         patch.object(module, "security_manager", new=MagicMock()) as sm,
         patch("superset.db") as db,
         patch("superset.daos.user.UserDAO.deactivate_orphaned_report_schedules"),
+        patch("superset.daos.user.UserDAO.check_can_remove"),
     ):
         sm.update_user.return_value = False
         db.session = session
         with pytest.raises(RuntimeError, match="id=1"):
             module._apply([1])
     session.commit.assert_not_called()
+
+
+def test_apply_skips_users_the_delete_guard_protects() -> None:
+    from superset.daos.user import UserDeletionBlockedError
+
+    last_admin, other = MagicMock(active=True), MagicMock(active=True)
+    session = MagicMock()
+    session.get.side_effect = [last_admin, other]
+    with (
+        patch.object(module, "security_manager", new=MagicMock()) as sm,
+        patch("superset.db") as db,
+        patch(
+            "superset.daos.user.UserDAO.deactivate_orphaned_report_schedules"
+        ) as orphans,
+        patch(
+            "superset.daos.user.UserDAO.check_can_remove",
+            side_effect=[UserDeletionBlockedError("last admin"), None],
+        ),
+        patch.object(module, "event_logger", new=MagicMock()),
+    ):
+        db.session = session
+        assert module._apply([1, 2]) == 1
+    assert last_admin.active is True
+    assert other.active is False
+    orphans.assert_called_once_with(other)
+    sm.update_user.assert_called_once_with(other, commit=False)
+    session.rollback.assert_called_once_with()
+    session.commit.assert_called_once_with()
