@@ -1069,7 +1069,7 @@ def test_import_database_masked_encrypted_extra_not_revealed_on_host_change(
     assert encrypted["my_secret"] == PASSWORD_MASK
 
 
-_OAUTH2_CLIENT_INFO = {
+_OAUTH2_CLIENT_INFO: dict[str, str] = {
     "id": "client",
     "secret": "stored-secret",
     "scope": "read",
@@ -1118,12 +1118,13 @@ def _oauth2_overwrite_config(**client_info: str) -> dict[str, Any]:
     return config
 
 
+@pytest.mark.parametrize("partial", [True, False])
 @pytest.mark.parametrize(
     "field",
     ["authorization_request_uri", "token_request_uri", "redirect_uri"],
 )
 def test_import_database_refuses_oauth2_endpoint_change_with_masked_secret(
-    mocker: MockerFixture, session: Session, field: str
+    mocker: MockerFixture, session: Session, field: str, partial: bool
 ) -> None:
     """
     An overwrite that changes an OAuth2 endpoint while keeping the stored
@@ -1136,7 +1137,7 @@ def test_import_database_refuses_oauth2_endpoint_change_with_masked_secret(
 
     config = _oauth2_overwrite_config(**{field: "https://other.example.com/x"})
     with pytest.raises(ImportFailedError, match="OAuth2 endpoints"):
-        import_database(config, overwrite=True)
+        import_database(config, overwrite=True, partial_secure_extra=partial)
 
     stored = json.loads(database.encrypted_extra)["oauth2_client_info"]
     assert stored == _OAUTH2_CLIENT_INFO

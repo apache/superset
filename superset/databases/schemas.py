@@ -46,7 +46,10 @@ from superset.commands.database.ssh_tunnel.exceptions import (
     SSHTunnelMissingCredentials,
 )
 from superset.commands.database.uploaders.base import UploadFileType
-from superset.commands.database.utils import import_connection_identity_changed
+from superset.commands.database.utils import (
+    import_connection_identity_changed,
+    OAUTH2_ENDPOINT_FIELDS,
+)
 from superset.constants import EMBEDDED_CREDENTIALS_KEY, PASSWORD_MASK
 from superset.databases.types import (  # pylint:disable=unused-import
     encrypted_field_properties,  # noqa: F401
@@ -1383,17 +1386,25 @@ def _stored_secrets_for_identity(
     or embedded user. Revealing one's stored secret into a bundle naming the other's
     client or user would pair them, and that login fails for everyone on the
     connection, so the secret has to be asked for instead.
+
+    An OAuth2 client block whose endpoints differ is dropped too, matching
+    ``oauth2_endpoint_rebind_unsafe`` in the update and import commands, so
+    the client secret is asked for rather than refused later.
     """
     kept = dict(stored)
     for block, identity_field in SECURE_EXTRA_IDENTITY_FIELDS.items():
         stored_block = stored.get(block)
         incoming_block = incoming.get(block)
-        if (
-            isinstance(stored_block, dict)
-            and isinstance(incoming_block, dict)
-            and identity_field in incoming_block
-            and incoming_block[identity_field] != stored_block.get(identity_field)
-        ):
+        if not isinstance(stored_block, dict) or not isinstance(incoming_block, dict):
+            continue
+        identity_changed = identity_field in incoming_block and incoming_block[
+            identity_field
+        ] != stored_block.get(identity_field)
+        endpoint_changed = block == "oauth2_client_info" and any(
+            incoming_block.get(field) != stored_block.get(field)
+            for field in OAUTH2_ENDPOINT_FIELDS
+        )
+        if identity_changed or endpoint_changed:
             del kept[block]
     return kept
 
