@@ -24,6 +24,7 @@ from sqlalchemy.orm.session import Session
 
 from superset.daos.report import (
     REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
     ReportScheduleDAO,
 )
 from superset.reports.models import (
@@ -336,3 +337,65 @@ def test_find_last_error_notification_isolates_schedules_and_handles_missing_mar
     found = ReportScheduleDAO.find_last_error_notification(schedule)
     assert found is not None
     assert found.id == marker.id
+
+
+def test_find_last_error_notification_ignores_retrying_logs(
+    session: Session,
+) -> None:
+    """RETRYING rows emitted under ALERT_REPORTS_RETRY must not reset the
+    error notification grace period."""
+    schedule = _create_report(session, "alert-with-retries")
+    marker = _create_execution_log(
+        session,
+        schedule,
+        ReportState.ERROR,
+        datetime(2026, 1, 1, 10, 0, 0),
+        error_message=REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    )
+    _create_execution_log(
+        session,
+        schedule,
+        ReportState.RETRYING,
+        datetime(2026, 1, 1, 10, 5, 0),
+        error_message="Database error",
+    )
+
+    assert ReportScheduleDAO.find_last_error_notification(schedule) == marker
+
+    _create_execution_log(
+        session, schedule, ReportState.SUCCESS, datetime(2026, 1, 1, 10, 10, 0)
+    )
+    assert ReportScheduleDAO.find_last_error_notification(schedule) is None
+
+
+def test_find_last_error_notification_ignores_stuck_reset_noop_logs(
+    session: Session,
+) -> None:
+    """Stuck-execution takeover NOOP logs must not reset the error notification
+    grace period, while normal NOOP recovery logs with messages still do."""
+    schedule = _create_report(session, "alert-with-stuck-reset")
+    marker = _create_execution_log(
+        session,
+        schedule,
+        ReportState.ERROR,
+        datetime(2026, 1, 1, 10, 0, 0),
+        error_message=REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    )
+    _create_execution_log(
+        session,
+        schedule,
+        ReportState.NOOP,
+        datetime(2026, 1, 1, 10, 5, 0),
+        error_message=REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+    )
+
+    assert ReportScheduleDAO.find_last_error_notification(schedule) == marker
+
+    _create_execution_log(
+        session,
+        schedule,
+        ReportState.NOOP,
+        datetime(2026, 1, 1, 10, 10, 0),
+        error_message="Alert query returned False",
+    )
+    assert ReportScheduleDAO.find_last_error_notification(schedule) is None

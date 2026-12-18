@@ -409,15 +409,21 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
         )
         if not last_error_email_log or last_error_email_log.end_dttm is None:
             return None
-        # Checks that only errors have occurred since the last error notification.
+        # Checks that no recovery has occurred since the last error notification
+        # (ignoring ERROR/WORKING/RETRYING and stuck-execution reset NOOP logs).
         # Use id as a tiebreaker for databases with 1-second DATETIME precision.
         report_from_last_email = (
             db.session.query(ReportExecutionLog)
             .filter(
                 ReportExecutionLog.state.notin_(
-                    [ReportState.ERROR, ReportState.WORKING]
+                    [ReportState.ERROR, ReportState.WORKING, ReportState.RETRYING]
                 ),
                 ReportExecutionLog.report_schedule == report_schedule,
+                or_(
+                    ReportExecutionLog.error_message.is_(None),
+                    ReportExecutionLog.error_message
+                    != REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+                ),
                 ReportExecutionLog.end_dttm >= last_error_email_log.end_dttm,
                 or_(
                     ReportExecutionLog.end_dttm > last_error_email_log.end_dttm,
