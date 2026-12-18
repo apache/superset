@@ -1010,3 +1010,27 @@ test.each([
     }
   },
 );
+
+test('SFTP fields update only what changed', async () => {
+  const onUpdate = jest.fn();
+  jest
+    .spyOn(SupersetClient, 'get')
+    .mockResolvedValue({ json: { result: [] } } as unknown as JsonResponse);
+  render(
+    <NotificationMethod
+      setting={{
+        method: NotificationMethodOption.Sftp,
+        recipients: '',
+        path: 'dail',
+        options: [NotificationMethodOption.Sftp],
+      }}
+      index={1}
+      onUpdate={onUpdate}
+      email_subject=""
+      defaultSubject=""
+      setErrorSubject={jest.fn()}
+    />,
+  );
+  await userEvent.type(screen.getByRole('textbox', { name: 'Folder' }), 'y');
+  expect(onUpdate).toHaveBeenCalledWith(1, { path: 'daily' });
+});

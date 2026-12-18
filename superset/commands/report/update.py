@@ -135,7 +135,7 @@ def _normalize_recipients(recipients: Any) -> list[tuple[str, str]]:
             config = {
                 key: value
                 for key, value in config.items()
-                if key not in ("ccTarget", "bccTarget") or value != ""
+                if key not in ("ccTarget", "bccTarget", "path") or value != ""
             }
         normalized.append((str(recipient_type), _normalize_json(config)))
     return sorted(normalized)
@@ -192,7 +192,7 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
         }
         return self._compare_fields(CONTENT_FIELDS, current, normalizers)
 
-    def _teams_delivery_changed(self) -> bool:
+    def _delivery_changed(self) -> bool:
         """Validate changed delivery settings, allowing pauses and metadata edits."""
         assert self._model is not None
         model = self._model
@@ -514,8 +514,10 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
             self._properties.get("report_format", self._model.report_format),
             exceptions,
         )
-        if self._teams_delivery_changed():
+        self.validate_sftp_content(exceptions)
+        if self._delivery_changed():
             self.validate_teams_recipients(exceptions)
+            self.validate_sftp_recipients(exceptions)
         if "recipients" in self._properties:
             self.validate_recipients_policy(exceptions)
         self._validate_executors(

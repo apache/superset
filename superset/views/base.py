@@ -65,6 +65,7 @@ from superset.dashboards.excel_export.storage import is_background_export_availa
 from superset.db_engine_specs import get_available_engine_specs
 from superset.db_engine_specs.gsheets import GSheetsEngineSpec
 from superset.extensions import cache_manager
+from superset.integrations.sftp.config import list_sftp_servers
 from superset.integrations.teams.destinations import configured_teams
 from superset.models.core import Theme as ThemeModel
 from superset.reports.models import ReportRecipientType
@@ -624,6 +625,8 @@ def _notification_methods() -> list[ReportRecipientType]:
         ]
     if configured_teams() is not None:
         methods.append(ReportRecipientType.TEAMS)
+    if list_sftp_servers():
+        methods.append(ReportRecipientType.SFTP)
     return methods
 
 

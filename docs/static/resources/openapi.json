@@ -10106,7 +10106,8 @@
               "Slack",
               "SlackV2",
               "Webhook",
-              "Teams"
+              "Teams",
+              "SFTP"
             ],
             "type": "string"
           }
@@ -10122,6 +10123,9 @@
             "type": "string"
           },
           "ccTarget": {
+            "type": "string"
+          },
+          "path": {
             "type": "string"
           },
           "target": {
@@ -32341,6 +32345,56 @@
           }
         ],
         "summary": "Get related fields data",
+        "tags": [
+          "Report Schedules"
+        ]
+      }
+    },
+    "/api/v1/report/sftp_servers/": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "items": {
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Keys and labels of the configured SFTP servers"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List the SFTP servers reports can be delivered to",
         "tags": [
           "Report Schedules"
         ]

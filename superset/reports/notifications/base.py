@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Optional
 
 import pandas as pd
@@ -43,6 +44,7 @@ class NotificationContent:
     is_editor_error: bool = False  # diagnostic email restricted to schedule editors
     # Absolute monotonic deadline, excluding the execution cleanup reserve.
     delivery_deadline: Optional[float] = None
+    scheduled_dttm: Optional[datetime] = None
 
     @property
     def has_attachments(self) -> bool:

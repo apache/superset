@@ -51,6 +51,10 @@ from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.report import ReportConfigDAO
 from superset.exceptions import SupersetParseError, SupersetSecurityException
+from superset.integrations.sftp.validation import (
+    SftpRecipientValidationError,
+    validate_sftp_recipient,
+)
 from superset.integrations.teams.validation import (
     TeamsRecipientValidationError,
     validate_teams_recipient,
@@ -574,8 +578,9 @@ class BaseReportScheduleCommand(BaseCommand):
         ):
             exceptions.append(ReportScheduleFormatRequiredError())
 
-    def validate_teams_recipients(self, exceptions: list[ValidationError]) -> None:
-        """Validate the merged saved schedule, including recipients omitted on PUT."""
+    def _get_delivery_settings(
+        self, recipient_type: ReportRecipientType
+    ) -> tuple[str | None, str | None, list[Any]]:
         model = getattr(self, "_model", None)
         recipients = self._properties.get(
             "recipients", getattr(model, "recipients", [])
@@ -584,16 +589,60 @@ class BaseReportScheduleCommand(BaseCommand):
         report_format = self._properties.get(
             "report_format", getattr(model, "report_format", ReportDataFormat.PNG)
         )
+        recipient_configs = [
+            recipient.get("recipient_config_json")
+            if isinstance(recipient, dict)
+            else recipient.recipient_config_json
+            for recipient in recipients or []
+            if recipient_type
+            == (
+                recipient.get("type") if isinstance(recipient, dict) else recipient.type
+            )
+        ]
+        return report_type, report_format, recipient_configs
+
+    def validate_sftp_content(self, exceptions: list[ValidationError]) -> None:
+        _type, report_format, recipient_configs = self._get_delivery_settings(
+            ReportRecipientType.SFTP
+        )
+        chart = self._properties.get(
+            "chart", getattr(getattr(self, "_model", None), "chart", None)
+        )
+        if (
+            recipient_configs
+            and not chart
+            and report_format in (ReportDataFormat.CSV, ReportDataFormat.XLSX)
+        ):
+            exceptions.append(
+                ValidationError(
+                    _("SFTP delivery of a dashboard requires the PNG or PDF format"),
+                    field_name="report_format",
+                )
+            )
+
+    def validate_sftp_recipients(self, exceptions: list[ValidationError]) -> None:
+        report_type, report_format, recipient_configs = self._get_delivery_settings(
+            ReportRecipientType.SFTP
+        )
+        if len(recipient_configs) > 1:
+            exceptions.append(
+                ValidationError(
+                    _("A report can only use one SFTP server"), field_name="recipients"
+                )
+            )
+        for recipient_config in recipient_configs:
+            try:
+                validate_sftp_recipient(recipient_config, report_type, report_format)
+            except SftpRecipientValidationError as ex:
+                exceptions.append(ValidationError(str(ex), field_name=ex.field))
+
+    def validate_teams_recipients(self, exceptions: list[ValidationError]) -> None:
+        """Validate the merged saved schedule, including recipients omitted on PUT."""
+        report_type, report_format, recipient_configs = self._get_delivery_settings(
+            ReportRecipientType.TEAMS
+        )
         destination_keys: set[str] = set()
-        for recipient in recipients or []:
-            if isinstance(recipient, dict):
-                recipient_type = recipient.get("type")
-                recipient_config = recipient.get("recipient_config_json")
-            else:
-                recipient_type = recipient.type
-                recipient_config = recipient.recipient_config_json
-            if recipient_type != ReportRecipientType.TEAMS:
-                continue
+        for recipient_config in recipient_configs:
             try:
                 _config, destination = validate_teams_recipient(
                     recipient_config, report_type, report_format

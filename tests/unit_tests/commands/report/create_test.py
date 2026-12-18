@@ -419,3 +419,33 @@ def test_validate_alert_nonexistent_database(mocker: MockerFixture) -> None:
     assert any(
         isinstance(e, DatabaseNotFoundValidationError) for e in exc.value._exceptions
     )
+
+
+@pytest.mark.parametrize(
+    "recipient_config,report_format,field",
+    [
+        ({"target": "removed"}, "PDF", "recipients"),
+        ({"target": "removed"}, "CSV", "report_format"),
+    ],
+)
+def test_validate_checks_sftp_recipients(
+    mocker: MockerFixture,
+    recipient_config: dict[str, Any],
+    report_format: str,
+    field: str,
+) -> None:
+    _stub_validate_deps(mocker)
+    command = CreateReportScheduleCommand(
+        {
+            "type": ReportScheduleType.REPORT,
+            "name": "Test Report",
+            "crontab": "* * * * *",
+            "creation_method": "alerts_reports",
+            "dashboard": 1,
+            "report_format": report_format,
+            "recipients": [{"type": "SFTP", "recipient_config_json": recipient_config}],
+        }
+    )
+    with pytest.raises(ReportScheduleInvalidError) as exc:
+        command.validate()
+    assert field in exc.value.normalized_messages()

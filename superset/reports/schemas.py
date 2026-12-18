@@ -201,6 +201,7 @@ class ReportRecipientConfigJSONSchema(Schema):
     target = fields.String()
     ccTarget = fields.String()  # noqa: N815
     bccTarget = fields.String()  # noqa: N815
+    path = fields.String()
 
 
 class ReportRecipientSchema(Schema):
