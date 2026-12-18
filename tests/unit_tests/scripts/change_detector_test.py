@@ -689,6 +689,75 @@ def test_sdk_changes_trigger_python_unit_workflow(path: str) -> None:
     assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
 
 
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("superset/tasks/async_queries.py", True),
+        ("superset/tasks/api.py", True),
+        ("superset/commands/tasks/cancel.py", True),
+        ("superset/daos/tasks.py", True),
+        ("superset/models/tasks.py", True),
+        ("superset/coordination/cache_backend.py", True),
+        ("superset-core/src/superset_core/tasks/types.py", True),
+        ("tests/integration_tests/superset_test_config.py", True),
+        ("tests/integration_tests/superset_test_config_gaq.py", True),
+        ("superset-frontend/src/hooks/useTabId.ts", True),
+        (
+            "superset-frontend/src/dashboard/components/nativeFilters/"
+            "FilterBar/FilterControls/FilterValue.tsx",
+            True,
+        ),
+        ("superset-frontend/src/SqlLab/actions/sqlLab.ts", True),
+        ("superset-frontend/src/middleware/asyncEvent.ts", True),
+        (
+            "superset-frontend/playwright/tests/dashboard/global-async-query.spec.ts",
+            True,
+        ),
+        ("superset-frontend/src/components/Chart/chartAction.ts", True),
+        ("superset-frontend/src/utils/asyncMode.ts", True),
+        ("superset/realtime/publish.py", True),
+        ("superset/common/query_context_processor.py", True),
+        ("superset/common/query_serialization.py", True),
+        ("superset/sql_lab.py", True),
+        ("superset/commands/sql_lab/execute.py", True),
+        ("superset/commands/distributed_lock/acquire.py", True),
+        ("superset/distributed_lock/utils.py", True),
+        ("superset/models/task_subscribers.py", True),
+        ("superset/models/task_dependencies.py", True),
+        ("superset/utils/cache_manager.py", True),
+        ("superset/charts/data/api.py", True),
+        (
+            "superset-frontend/packages/superset-ui-core/src/connection/SupersetClientClass.ts",
+            True,
+        ),
+        (".github/workflows/superset-e2e.yml", True),
+        ("superset-frontend/playwright/pages/DashboardPage.ts", True),
+        ("superset-frontend/playwright/components/core/Modal.ts", True),
+        ("superset-frontend/playwright/helpers/fixtures/testAssets.ts", True),
+        (
+            "superset-frontend/playwright/tests/dashboard/dashboard-test-helpers.ts",
+            True,
+        ),
+        ("superset-frontend/playwright/tests/explore/chart.spec.ts", False),
+        ("superset/app.py", False),
+        ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
+        ("superset/mcp_service/chart/tool/get_chart_info.py", False),
+        # The suite runs with WEBSOCKET_ENABLE off, so the websocket server
+        # alone never changes its outcome.
+        ("superset-websocket/src/index.ts", False),
+    ],
+)
+def test_e2e_async_queries_group(path: str, expected: bool) -> None:
+    """On pull requests, E2E runs its GAQ suite only for the paths it guards;
+    everything else waits for the master push."""
+    assert (
+        change_detector.detect_changes(
+            [path], change_detector.PATTERNS["e2e-async-queries"]
+        )
+        is expected
+    )
+
+
 RUNS_URL = (
     "https://api.github.com/repos/apache/superset/actions/workflows/"
     "superset-e2e.yml/runs?branch=master&event=push&per_page=100"
