@@ -250,6 +250,297 @@ function reviewersFor(reviewers, labels, skip = []) {
   return [...wanted];
 }
 
+/**
+ * Whether `file` matches `glob`, as actions/labeler reads globs (minimatch
+ * with `dot: true`) for `*`, `?` and `**`. Any other glob syntax counts as a
+ * match, since a hold is the safe answer when unsure.
+ */
+function globMatches(glob, file) {
+  if (/[[\]{}()!+@\\]/.test(glob)) return true;
+  const segments = glob.split('/');
+  let pattern = '^';
+  let needSeparator = false;
+  segments.forEach((segment, index) => {
+    if (segment === '**') {
+      if (index === segments.length - 1) {
+        pattern += needSeparator ? '(?:/.*)?' : '.*';
+      } else {
+        pattern += `${needSeparator ? '/' : ''}(?:[^/]+/)*`;
+        needSeparator = false;
+      }
+      return;
+    }
+    if (needSeparator) pattern += '/';
+    for (const char of segment) {
+      if (char === '*') pattern += '[^/]*';
+      else if (char === '?') pattern += '[^/]';
+      else pattern += char.replace(/[\\^$.|?*+()[\]{}]/g, '\\$&');
+    }
+    needSeparator = true;
+  });
+  return new RegExp(`${pattern}$`).test(file);
+}
+
+// GitHub's compare API lists at most this many files.
+const COMPARE_FILE_LIMIT = 300;
+
+const REMOVALS_QUERY = `
+  query($owner: String!, $repo: String!, $number: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $number) {
+        author { login }
+        baseRefName
+        headRefName
+        headRepository { nameWithOwner }
+        labels(first: 100) { nodes { name } }
+        timelineItems(last: 100, itemTypes: [UNLABELED_EVENT]) {
+          nodes { ... on UnlabeledEvent { createdAt label { name } actor { __typename login } } }
+        }
+      }
+    }
+  }`;
+
+// The labeler's own login: it removes a hold label when a PR stops touching
+// that label's paths, which needs nobody's sign-off.
+const LABELER_LOGIN = 'github-actions';
+
+/**
+ * Whether `actor` (a timeline event's actor) may take `label` off a PR by
+ * `author`: a person listed under the label's reviewers on the wiki who is
+ * not the PR's author. A label with no reviewers listed can't be cleared.
+ */
+function mayClear(reviewers, label, actor, author) {
+  if (actor?.__typename !== 'User' || !actor.login) return false;
+  const login = actor.login.toLowerCase();
+  if (login === author?.toLowerCase()) return false;
+  return (reviewers.get(label) ?? []).includes(login);
+}
+
+/** Whether `actor` is the labeler itself, which may always remove a label. */
+function isLabeler(actor) {
+  const login = actor?.login?.toLowerCase() ?? '';
+  return actor?.__typename === 'Bot'
+    && (login === LABELER_LOGIN || login === `${LABELER_LOGIN}${BOT_SUFFIX}`);
+}
+
+/**
+ * The latest removal of each of `holds` that is not on `pr` now: label ->
+ * { actor, createdAt }. Timeline order, so a later removal replaces an
+ * earlier one.
+ */
+function latestRemovals(pr, holds) {
+  const onPr = new Set(pr.labels.nodes.map(label => label.name));
+  const removals = new Map();
+  for (const event of pr.timelineItems.nodes) {
+    const label = event?.label?.name;
+    if (!label || !holds.includes(label) || onPr.has(label)) continue;
+    removals.set(label, { actor: event.actor, createdAt: event.createdAt });
+  }
+  return removals;
+}
+
+/**
+ * The hold labels in `rules` that a person removed from PR `number` and that
+ * nothing since brings back, so a full pass leaves them off. A label comes
+ * back only if the PR's own change to a file under its paths differs between
+ * the head a reviewer saw at the removal and `sha`: merging or rebasing onto
+ * the base branch does not count. Only a removal by someone `mayClear`
+ * accepts (on the label's wiki reviewer list, and not the PR's author) keeps
+ * a label off. A label stays eligible (the labeler re-adds it as before) when
+ * it is on the PR, was never removed, was last removed by a bot (the labeler
+ * itself), by the PR's author or by anyone not on its reviewer list, or when
+ * any lookup fails: a hold is the safe default.
+ *
+ * The head a reviewer saw is the newest head a labeling pass had evaluated
+ * before the removal (see `reviewedHead`), not just the newest one pushed:
+ * a commit pushed while its pass sat in the queue was never labeled, so
+ * nobody reviewed it against the hold.
+ */
+async function removedHolds({ github, context, core }, { number, sha, rules, reviewers = new Map() }) {
+  const keepOff = [];
+  try {
+    const holds = [...rules.keys()].filter(label => label.toLowerCase().includes('hold'));
+    if (!holds.length) return keepOff;
+    const { owner, repo } = context.repo;
+    const { repository } = await github.graphql(REMOVALS_QUERY, { owner, repo, number });
+    const pr = repository.pullRequest;
+    const author = pr.author?.login;
+    const removedAt = new Map();
+    // Only a listed reviewer other than the author signing off keeps a hold off.
+    for (const [label, { actor, createdAt }] of latestRemovals(pr, holds)) {
+      removedAt.set(label, mayClear(reviewers, label, actor, author) ? createdAt : null);
+    }
+
+    // Lookups shared between labels: the reviewed head at each removal time,
+    // the labeling statuses of each head, and the PR's own diff at each head.
+    const heads = new Map();
+    const statuses = new Map();
+    const diffs = new Map();
+    const cached = (cache, key, load) => {
+      if (!cache.has(key)) cache.set(key, load());
+      return cache.get(key);
+    };
+    const statusesOf = ref => cached(statuses, ref, () => labelingStatuses({ github, context }, ref));
+    for (const [label, when] of removedAt) {
+      if (!when) continue;
+      try {
+        const before = await cached(heads, when, () => reviewedHead({ github, context }, { pr, number, when, statusesOf }));
+        let same = before === sha;
+        if (!same) {
+          const diffAt = head => cached(diffs, head, () => ownDiff({ github, context }, { base: pr.baseRefName, head }));
+          same = !ownChangeDiffers(await diffAt(before), await diffAt(sha), rules.get(label));
+        }
+        if (same) {
+          core.info(`Leaving ${label} off #${number}: removed at ${when}, and the PR's change under its paths is the same since.`);
+          keepOff.push(label);
+        }
+      } catch (error) {
+        core.warning(`Could not tell what changed on #${number} since ${label} was removed (${error.message}); applying it as usual.`);
+      }
+    }
+  } catch (error) {
+    core.warning(`Could not read the label removals on #${number} (${error.message}); applying the hold labels as usual.`);
+    return [];
+  }
+  return keepOff;
+}
+
+/**
+ * The newest PR head that a labeling pass had evaluated by `when`: the head
+ * of a Wiki Labeler Trigger run created by then (GitHub sets that and the
+ * time, unlike a commit's dates) whose `check-hold-label` statuses include
+ * a "Wiki labels applied to #<number>," one created by then. Throws when no
+ * head qualifies. A missing run or status only moves it earlier, which can
+ * only make the change look different.
+ */
+async function reviewedHead({ github, context }, { pr, number, when, statusesOf }) {
+  const { data } = await github.rest.actions.listWorkflowRuns({
+    ...context.repo,
+    workflow_id: 'wiki-labeler-trigger.yml',
+    event: 'pull_request',
+    branch: pr.headRefName,
+    created: `<=${when}`,
+    per_page: 100,
+  });
+  const marker = `Wiki labels applied to #${number},`;
+  const seen = new Set();
+  for (const run of data.workflow_runs) {
+    if (run.head_repository?.full_name !== pr.headRepository?.nameWithOwner) continue;
+    if (seen.has(run.head_sha)) continue;
+    seen.add(run.head_sha);
+    const evaluated = (await statusesOf(run.head_sha)).some(status =>
+      status.description?.startsWith(marker) && Date.parse(status.created_at) <= Date.parse(when));
+    if (evaluated) return run.head_sha;
+  }
+  throw new Error(`no head labeled for #${number} by ${when}`);
+}
+
+/** A commit's `check-hold-label` statuses, newest first (the latest 100). */
+async function labelingStatuses({ github, context }, ref) {
+  const { data } = await github.rest.repos.listCommitStatusesForRef({ ...context.repo, ref, per_page: 100 });
+  return data.filter(status => status.context === 'check-hold-label');
+}
+
+/**
+ * The PR's own change at `head`, against its merge base with `base`:
+ * file name -> { paths, change }. Throws when unsure.
+ */
+async function ownDiff({ github, context }, { base, head }) {
+  const { data } = await github.rest.repos.compareCommitsWithBasehead({
+    ...context.repo,
+    basehead: `${base}...${head}`,
+    per_page: 1,
+  });
+  const files = data.files ?? [];
+  if (files.length >= COMPARE_FILE_LIMIT) throw new Error(`${files.length} files changed, more than the compare API lists`);
+  return new Map(files.map(file => [file.filename, {
+    paths: [file.filename, file.previous_filename].filter(Boolean),
+    change: changeOf(file),
+  }]));
+}
+
+/**
+ * What a file's change is, apart from where it sits: the added and removed
+ * lines, plus the function context git puts after each hunk header's second
+ * `@@`, without line numbers or context lines, so new commits on the base
+ * branch elsewhere in the file don't make it look different, but a line
+ * moved to another function does. Without a patch (binary or very large
+ * files), the resulting blob; null if neither is known.
+ */
+function changeOf({ status, previous_filename: previous = null, patch, sha }) {
+  let body;
+  if (patch !== undefined) {
+    body = patch
+      .split('\n')
+      .flatMap(line => {
+        if (line.startsWith('@@')) return [`@@ ${line.replace(/^@@ [^@]* @@ ?/, '')}`];
+        return line.startsWith('+') || line.startsWith('-') ? [line] : [];
+      })
+      .join('\n');
+  } else if (sha) {
+    body = `blob ${sha}`;
+  } else {
+    return null;
+  }
+  return JSON.stringify([status, previous, body]);
+}
+
+/**
+ * Whether the PR's own change to any file under `globs` differs between two
+ * of `ownDiff`'s results, including a file entering or leaving the diff.
+ */
+function ownChangeDiffers(before, after, globs) {
+  for (const name of new Set([...before.keys(), ...after.keys()])) {
+    const paths = [before.get(name), after.get(name)].flatMap(entry => entry?.paths ?? []);
+    if (!paths.some(file => globs.some(glob => globMatches(glob, file)))) continue;
+    const [old, now] = [before.get(name)?.change, after.get(name)?.change];
+    if (old == null || now == null || old !== now) return true;
+  }
+  return false;
+}
+
+// GitHub's PR files API lists at most this many files.
+const PR_FILE_LIMIT = 3000;
+
+/**
+ * The `hold:audit-*` labels from the wiki that are off PR `number` because
+ * someone who may not clear them took them off: [{ label, by, reason }].
+ * A label counts when its latest removal was not made by a listed reviewer
+ * other than the PR's author (`mayClear`) nor by the labeler itself, and the
+ * PR still changes a file under its paths (renamed-from paths included), so
+ * the hold still applies. Throws if the wiki page or the PR can't be read;
+ * the caller fails the check then.
+ */
+async function unclearedHolds({ github, context, core }, { number }) {
+  const { rules, reviewers } = await readPage('holds', { context, core });
+  const holds = [...rules.keys()].filter(label => label.toLowerCase().includes('hold'));
+  if (!holds.length) return [];
+  const { owner, repo } = context.repo;
+  const { repository } = await github.graphql(REMOVALS_QUERY, { owner, repo, number });
+  const pr = repository.pullRequest;
+  const author = pr.author?.login;
+  const suspect = [...latestRemovals(pr, holds)]
+    .filter(([label, { actor }]) => !isLabeler(actor) && !mayClear(reviewers, label, actor, author));
+  if (!suspect.length) return [];
+
+  const files = await github.paginate(github.rest.pulls.listFiles, {
+    ...context.repo,
+    pull_number: number,
+    per_page: 100,
+  });
+  const paths = files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+  // Past the API's limit the list is incomplete, so every hold applies.
+  const touches = globs => files.length >= PR_FILE_LIMIT
+    || paths.some(file => globs.some(glob => globMatches(glob, file)));
+  return suspect
+    .filter(([label]) => touches(rules.get(label)))
+    .map(([label, { actor }]) => {
+      const by = actor?.login ?? 'unknown';
+      const isAuthor = !!author && by.toLowerCase() === author.toLowerCase();
+      return { label, by, reason: isAuthor ? 'the PR author' : 'not a listed reviewer' };
+    });
+}
+
 /** Path rules in the shape actions/labeler reads as its configuration. */
 function labelerConfig(rules) {
   const config = {};
@@ -318,8 +609,12 @@ async function labelRosterAuthor({ github, context, core }) {
  * match, so running it on an empty rule set would lift every hold. The
  * labeler leaves alone any label missing from its configuration, so
  * skipping an optional page removes nothing.
+ *
+ * With `pull` ({ number, sha }), leaves out the hold labels `removedHolds`
+ * finds a listed reviewer took off that PR, so the labeler does not put them
+ * back.
  */
-async function writePathConfig({ context, core }, { required = ['holds'], optional = [] } = {}) {
+async function writePathConfig({ github, context, core }, { required = ['holds'], optional = [], pull = null } = {}) {
   const rules = new Map();
   const reviewers = new Map();
   for (const kind of [...optional, ...required]) {
@@ -330,6 +625,11 @@ async function writePathConfig({ context, core }, { required = ['holds'], option
     }
     page.rules.forEach((globs, label) => rules.set(label, globs));
     page.reviewers.forEach((people, label) => reviewers.set(label, people));
+  }
+  if (pull) {
+    for (const label of await removedHolds({ github, context, core }, { ...pull, rules, reviewers })) {
+      rules.delete(label);
+    }
   }
 
   // JSON is valid YAML, so the labeler reads this file as-is.
@@ -454,15 +754,19 @@ async function lintPages({ github, context, core }, dir) {
 
 module.exports = {
   PAGES,
+  globMatches,
   isReserved,
   labelRosterAuthor,
   labelerConfig,
   lintPages,
   mayAssign,
+  mayClear,
   parse,
   requestReviews,
   reviewersFor,
   withPayload,
+  removedHolds,
   rosterLabels,
+  unclearedHolds,
   writePathConfig,
 };

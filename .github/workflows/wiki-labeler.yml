@@ -19,6 +19,14 @@ name: "Wiki Labeler"
 #   workflow already labeled, which only recomputes the hold status. Running
 #   the labelers there would put back a `hold:audit-*` label a reviewer just
 #   removed.
+# A full pass also leaves off a hold label that a reviewer listed for it on
+# the wiki (other than the PR's author) removed, unless the PR's own change
+# to a file under that label's paths differs from what it was at the last
+# commit labeled before the removal (see `removedHolds` in wiki-labels.js).
+# A pass that ran late, a commit elsewhere, or a merge of master doesn't
+# bring the hold back. A hold removed by anyone else (the author included)
+# comes back on the next full pass, and until then both passes keep
+# check-hold-label failing (see `unclearedHolds`).
 # "Already labeled" means the commit's latest `check-hold-label` status
 # starts with "Wiki labels applied to #<this PR>,", which only the hold step
 # writes, and only after the wiki path labels were applied to that PR on that
@@ -64,6 +72,7 @@ jobs:
     name: wiki-labeler
     if: github.event_name != 'workflow_dispatch'
     permissions:
+      actions: read # to find the PR's head when a hold label was removed
       contents: read
       issues: write # to add a roster label to an issue, and to create a label on first use
       pull-requests: write # to add roster and path labels to a PR, and to request reviews
@@ -180,9 +189,10 @@ jobs:
 
     # All of the wiki logic lives in .github/scripts/wiki-labels.js, shared
     # with wiki-labels-lint.yml. Both events run on the default branch, so
-    # this never checks out PR code.
+    # this never checks out PR code. Status-only passes need it too, to check
+    # who removed a hold label.
     - name: Check out the wiki label script
-      if: github.event_name == 'issues' || steps.pr.outputs.mode == 'full'
+      if: github.event_name == 'issues' || steps.pr.outputs.number
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -210,15 +220,21 @@ jobs:
           await wiki.labelRosterAuthor({ github, context: wiki.withPayload(context, payload), core });
 
     # https://github.com/apache/superset/wiki/Audit-Hold-Paths
-    # Fails if the page cannot be read: these labels gate merges.
+    # Fails if the page cannot be read: these labels gate merges. Leaves out
+    # the hold labels a listed reviewer (not the author) removed whose paths
+    # have not changed since.
     - name: Read the path rules from the wiki
       id: paths
       if: steps.pr.outputs.mode == 'full'
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        HEAD_SHA: ${{ steps.pr.outputs.sha }}
+        PR_NUMBER: ${{ steps.pr.outputs.number }}
       with:
         script: |
           const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
-          await wiki.writePathConfig({ context, core }, { required: ['holds'] });
+          const pull = { number: Number(process.env.PR_NUMBER), sha: process.env.HEAD_SHA };
+          await wiki.writePathConfig({ github, context, core }, { required: ['holds'], pull });
 
     # A label that does not exist in the repository yet is created by GitHub
     # the first time it is applied (hence `issues: write`).
@@ -260,8 +276,10 @@ jobs:
         sync-labels: true
 
     # Required in .asf.yaml. Fails while the PR carries any label containing
-    # "hold", and also when the wiki labels were not applied, since then the
-    # hold labels were not evaluated. Labels are read live, after the
+    # "hold", while a `hold:audit-*` label whose paths the PR changes was last
+    # removed by someone not on that label's wiki reviewer list or by the
+    # PR's author, and also when the wiki labels were not applied, since then
+    # the hold labels were not evaluated. Labels are read live, after the
     # labelers ran.
     - name: Set the hold check
       if: ${{ !cancelled() && steps.pr.outputs.number }}
@@ -299,17 +317,23 @@ jobs:
               per_page: 100,
             });
             const others = open.filter(other => other.number !== number && other.head.sha === sha);
+            const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
             const held = [];
+            const uncleared = [];
             for (const each of [pr, ...others]) {
+              const where = each.number === number ? '' : ` on #${each.number}`;
               const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
                 ...context.repo,
                 issue_number: each.number,
                 per_page: 100,
               });
               for (const { name } of labels) {
-                if (name.toLowerCase().includes('hold')) {
-                  held.push(each.number === number ? name : `${name} on #${each.number}`);
-                }
+                if (name.toLowerCase().includes('hold')) held.push(`${name}${where}`);
+              }
+              // A hold label taken off by someone who may not clear it still
+              // holds the PR. Throws if the wiki or the PR can't be read.
+              for (const { label, by, reason } of await wiki.unclearedHolds({ github, context, core }, { number: each.number })) {
+                uncleared.push(`${label}${where} removed by @${by}, ${reason}`);
               }
             }
             // Only this step writes "Wiki labels applied to #N,", and only once
@@ -323,6 +347,11 @@ jobs:
             } else if (held.length) {
               state = 'failure';
               description = `Wiki labels applied to #${number}, hold label present (${held.join(', ')}), merge is blocked`;
+            } else if (uncleared.length) {
+              // Same marker, so a later label event gets a status-only pass.
+              state = 'failure';
+              description = `Wiki labels applied to #${number}, ${uncleared.join('; ')}; a listed reviewer must clear it`;
+              core.notice(`${uncleared.join('; ')}. Only a reviewer listed for the label on https://github.com/${context.repo.owner}/${context.repo.repo}/wiki/Audit-Hold-Paths, other than the PR's author, can clear a hold: re-add the label and ask one of them to remove it.`);
             }
             await setStatus(state, description);
             // An ordinary hold is carried by check-hold-label; failing this
