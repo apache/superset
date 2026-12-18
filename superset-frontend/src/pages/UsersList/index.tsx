@@ -105,6 +105,7 @@ function UsersList({ user }: UsersListProps) {
   const [userCurrentlyResetting, setUserCurrentlyResetting] =
     useState<UserObject | null>(null);
   const [isResettingPassword, setIsResettingPassword] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const bootstrapData = getBootstrapData();
   const passwordRecoveryEnabled =
     bootstrapData.common.conf.AUTH_TYPE === AUTH_DB &&
@@ -205,31 +206,34 @@ function UsersList({ user }: UsersListProps) {
     }
   };
 
-  const handleBulkUsersDelete = (usersToDelete: UserObject[]) => {
+  const handleBulkUsersDelete = async (usersToDelete: UserObject[]) => {
     const deletedUserNames: string[] = [];
 
-    Promise.all(
-      usersToDelete.map(user =>
-        deleteUser(user.id)
-          .then(() => {
-            deletedUserNames.push(user.username);
-          })
-          .catch(async error => {
-            const { error: errMsg } = await getClientErrorObject(error);
-            addDangerToast(
-              t('There was an issue deleting %s: %s', user.username, errMsg),
-            );
-          }),
-      ),
-    )
-      .then(() => {
-        if (deletedUserNames.length > 0) {
-          addSuccessToast(t('Deleted users: %s', deletedUserNames.join(', ')));
+    // One at a time: deletes of users who reference each other lock the same
+    // rows in opposite order when they run in parallel. The list stays in its
+    // loading state until the last one is done.
+    setBulkDeleting(true);
+    try {
+      for (const user of usersToDelete) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await deleteUser(user.id);
+          deletedUserNames.push(user.username);
+        } catch (error) {
+          // eslint-disable-next-line no-await-in-loop
+          const { error: errMsg } = await getClientErrorObject(error);
+          addDangerToast(
+            t('There was an issue deleting %s: %s', user.username, errMsg),
+          );
         }
-      })
-      .finally(() => {
-        refreshData();
-      });
+      }
+      if (deletedUserNames.length > 0) {
+        addSuccessToast(t('Deleted users: %s', deletedUserNames.join(', ')));
+      }
+    } finally {
+      setBulkDeleting(false);
+      refreshData();
+    }
   };
 
   const initialSort = [{ id: 'username', desc: true }];
@@ -662,7 +666,7 @@ function UsersList({ user }: UsersListProps) {
               fetchData={fetchData}
               filters={filters}
               initialSort={initialSort}
-              loading={loading}
+              loading={loading || bulkDeleting}
               pageSize={PAGE_SIZE}
               bulkActions={bulkActions}
               bulkSelectEnabled={bulkSelectEnabled}
