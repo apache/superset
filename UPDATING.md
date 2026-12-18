@@ -666,11 +666,13 @@ assists people when migrating to a new version.
   x-axis without a filter of its own gets one unless its author declined it in
   Explore; a chart with no x-axis, or a Custom SQL x-axis that does not read
   exactly one datetime column (parsed in the database's SQL dialect), keeps the
-  previous behavior. A chart with no time
-  filter on its x-axis and no time range has empty `from_dttm`/`to_dttm`, so its
-  cache key changes. Rolling upgrade: a new frontend sends Drill to Detail
-  fields that an older API pod rejects as unknown, so Drill to Detail returns
-  400 from not-yet-upgraded pods until every pod runs this version. See
+  previous behavior. A chart with no time filter on its x-axis and no time range
+  has empty `from_dttm`/`to_dttm`, so its cache key changes. A time comparison
+  with a recorded time range also gets a new cache key once after upgrading: the
+  filters the range lands on join the key of a query with time offsets, and only
+  of such a query. Rolling upgrade: a new frontend sends Drill to Detail fields
+  that an older API pod rejects as unknown, so Drill to Detail returns 400 from
+  not-yet-upgraded pods until every pod runs this version. See
   [Dashboard time ranges and datetime columns](docs/docs/using-superset/exploring-data.mdx)
   for the full rules.
 
