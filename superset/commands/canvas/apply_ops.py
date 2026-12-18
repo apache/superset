@@ -31,13 +31,11 @@ from superset import db, security_manager
 from superset.canvas.definition.ops import (
     AppliedOperation,
     apply_operations,
-    checked_props,
     FieldGroup,
     named_touches,
     OperationError,
     overlapping,
     Touch,
-    WidgetContentError,
 )
 from superset.canvas.definition.pending import PendingWidgetResolver
 from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
@@ -67,6 +65,7 @@ from superset.utils import json
 from superset.utils.core import get_user_id
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
+from superset.widgets.validation import checked_props, WidgetContentError
 
 logger = logging.getLogger(__name__)
 

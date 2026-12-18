@@ -19,7 +19,6 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from superset.canvas.data import PlacementData, run_binding, RuntimeFilter
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.query_errors import canvas_query_error, CanvasQueryFailedError
 from superset.canvas.versions import version_snapshot
@@ -32,6 +31,7 @@ from superset.commands.canvas.exceptions import (
     CanvasPlacementUnboundError,
 )
 from superset.daos.canvas import CanvasDAO
+from superset.widgets.data import PlacementData, run_binding, RuntimeFilter
 
 
 class GetPlacementDataCommand(BaseCommand):

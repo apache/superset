@@ -75,7 +75,7 @@ def _list_widget_types_impl() -> List[Dict[str, Any]]:
 
 @tool(
     tags=["discovery"],
-    class_permission_name="Canvas",
+    class_permission_name="Widget",
     annotations=ToolAnnotations(
         title="List dashboard widget types",
         readOnlyHint=True,

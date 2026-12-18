@@ -14,6 +14,10 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from collections.abc import Iterable
+from uuid import UUID
+
+from superset import db, security_manager
 from superset.daos.base import BaseDAO
 from superset.widgets.filters import WidgetFilter
 from superset.widgets.models import Widget
@@ -21,3 +25,25 @@ from superset.widgets.models import Widget
 
 class WidgetDAO(BaseDAO[Widget]):
     base_filter = WidgetFilter
+
+    @classmethod
+    def editable_widget_ids(cls, widget_ids: Iterable[str]) -> set[str]:
+        """Return saved widget UUIDs editable by the current principal.
+
+        Use the same object-level editor check as widget writes, including
+        role and group subjects and the embedded-guest denial.
+        """
+        if security_manager.is_guest_user():
+            return set()
+        uuids: set[UUID] = set()
+        for widget_id in widget_ids:
+            try:
+                uuids.add(UUID(str(widget_id)))
+            except (TypeError, ValueError):
+                continue
+        if not uuids:
+            return set()
+        widgets = db.session.query(Widget).filter(Widget.uuid.in_(uuids)).all()
+        return {
+            str(widget.uuid) for widget in widgets if security_manager.is_editor(widget)
+        }

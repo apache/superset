@@ -25,6 +25,9 @@ Usage:
     from superset_core.widgets.daos import WidgetDAO
 """
 
+from abc import abstractmethod
+from collections.abc import Iterable
+
 from superset_core.common.daos import BaseDAO
 from superset_core.widgets.models import WidgetModel
 
@@ -44,3 +47,9 @@ class WidgetDAO(BaseDAO[WidgetModel]):
     base_filter = None
     id_column_name = "id"
     uuid_column_name = "uuid"
+
+    @classmethod
+    @abstractmethod
+    def editable_widget_ids(cls, widget_ids: Iterable[str]) -> set[str]:
+        """Return the saved widget UUIDs the current principal may edit."""
+        ...

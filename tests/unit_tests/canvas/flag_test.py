@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""The canvas and widget APIs exist with CANVAS off, but answer 404."""
+"""The canvas and widget APIs exist with their flags off, but answer 404."""
 
 from typing import Any
 
@@ -30,6 +30,24 @@ def test_apis_answer_404_while_canvas_is_off(
     client: Any, full_api_access: None, url: str
 ) -> None:
     assert client.get(url).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"CANVAS": False, "WIDGETS": True}}], indirect=True
+)
+@pytest.mark.parametrize(
+    ("url", "status"),
+    [
+        ("/api/v1/canvas/", 404),
+        ("/api/v1/canvas/schema", 404),
+        ("/api/v1/widgets/types", 200),
+        ("/api/v1/widget/", 200),
+    ],
+)
+def test_widgets_answer_without_canvas(
+    client: Any, full_api_access: None, url: str, status: int
+) -> None:
+    assert client.get(url).status_code == status
 
 
 def test_api_permissions_exist_with_canvas_off(app: Any) -> None:

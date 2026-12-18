@@ -239,8 +239,8 @@ def test_extension_static_fields_skip_sources_but_preserve_styling(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["list_widget_types", "get_widget_control_schema"])
-@pytest.mark.parametrize("resource", ["Canvas", "Chart", None])
-async def test_widget_discovery_requires_canvas_read(app, name, resource) -> None:
+@pytest.mark.parametrize("resource", ["Widget", "Canvas", None])
+async def test_widget_discovery_requires_widget_read(app, name, resource) -> None:
     tool = await mcp.get_tool(name)
     assert tool is not None
     security_manager = Mock()
@@ -253,8 +253,8 @@ async def test_widget_discovery_requires_canvas_read(app, name, resource) -> Non
         patch("superset.mcp_service.auth.security_manager", security_manager),
     ):
         g.user = Mock(id=1, username="reader")
-        assert check_tool_permission(tool.fn) is (resource == "Canvas")
-        security_manager.can_access.assert_called_once_with("can_read", "Canvas")
+        assert check_tool_permission(tool.fn) is (resource == "Widget")
+        security_manager.can_access.assert_called_once_with("can_read", "Widget")
 
 
 @pytest.mark.asyncio

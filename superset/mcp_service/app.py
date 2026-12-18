@@ -299,7 +299,7 @@ Task Management (requires GLOBAL_TASK_FRAMEWORK feature flag):
 - list_tasks: List background tasks with status filtering and pagination
 - get_task_info: Get task details by integer ID or UUID
 
-Canvases and widgets (requires CANVAS feature flag):
+Canvases (requires CANVAS feature flag):
 - list_canvases: List canvases with search (1-based pagination)
 - get_canvas: Get a canvas' published definition by ID or UUID
 - create_canvas: Create an empty canvas; initial ops go into a draft of it
@@ -311,6 +311,8 @@ Canvases and widgets (requires CANVAS feature flag):
 - delete_canvas_draft: Discard a draft
 - preview_widget: Run a placement's query and check what it would render
 - get_canvas_data: Get bounded data across a canvas' widgets for analytical questions
+
+Widgets (requires WIDGETS or CANVAS feature flag):
 - list_widget_types: List the widget types a canvas can place
 - get_widget_control_schema: Get a widget type's props schema
 - list_widgets: List saved widgets with filtering and search (1-based pagination)
@@ -1204,7 +1206,7 @@ def _remove_tool_quietly(tool_name: str, reason: str) -> None:
         pass
 
 
-# Removed while the CANVAS feature flag is off.
+# Canvas tools are removed while the CANVAS feature flag is off.
 CANVAS_TOOLS = (
     "list_canvases",
     "get_canvas",
@@ -1217,6 +1219,10 @@ CANVAS_TOOLS = (
     "delete_canvas_draft",
     "preview_widget",
     "get_canvas_data",
+)
+
+# Widget tools are also available to deployments enabling WIDGETS alone.
+WIDGET_TOOLS = (
     "list_widget_types",
     "get_widget_control_schema",
     "list_widgets",
@@ -1234,8 +1240,9 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
       the GLOBAL_TASK_FRAMEWORK feature flag via feature_flag_manager so that
       all Superset enablement paths (DEFAULT_FEATURE_FLAGS, GET_FEATURE_FLAGS_FUNC,
       IS_FEATURE_ENABLED_FUNC, etc.) are respected.
-    - Canvas and widget tools: removed while the CANVAS feature flag is off,
-      as the canvas and widget APIs answer 404 then.
+    - Canvas tools: removed while the CANVAS feature flag is off.
+    - Widget tools: removed unless WIDGETS or CANVAS is enabled, matching
+      the Widget APIs.
     - ``commit_canvas_draft``: removed while ``MCP_CANVAS_AGENT_PUBLISH`` is
       off, so agents leave publishing to people in the UI.
     """
@@ -1255,6 +1262,14 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
     elif not flask_app.config.get("MCP_CANVAS_AGENT_PUBLISH", True):
         _remove_tool_quietly("commit_canvas_draft", "MCP_CANVAS_AGENT_PUBLISH off")
         removed.add("commit_canvas_draft")
+
+    if not (
+        feature_flag_manager.is_feature_enabled("WIDGETS")
+        or feature_flag_manager.is_feature_enabled("CANVAS")
+    ):
+        for tool_name in WIDGET_TOOLS:
+            _remove_tool_quietly(tool_name, "WIDGETS and CANVAS not enabled")
+            removed.add(tool_name)
 
     return removed
 
