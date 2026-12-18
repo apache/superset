@@ -427,3 +427,51 @@ def test_each_template_property_is_compared_independently() -> None:
     assert [error["loc"] for error in errors] == [
         ["echartsOptions", "new", "$template"]
     ]
+
+
+@pytest.mark.parametrize("widget_type", ["echarts", "markdown"])
+def test_reads_normalize_saved_legacy_formats(widget_type: str) -> None:
+    """Only the write boundary applies format rules; reads still parse props."""
+    legacy: dict[str, Any] = (
+        chart_props('{{formatDate value "MMM YYYY"}}')
+        if widget_type == "echarts"
+        else {"content": "{{amount|,$,.2s}}", "dataBinding": {"metrics": []}}
+    )
+    legacy["dataBinding"]["datasetId"] = "17"
+    widget = registry[widget_type]
+
+    assert widget.normalize_control_values(legacy)["dataBinding"]["datasetId"] == 17
+    schema = widget.get_control_schema(legacy, None)
+    assert schema["properties"]["dataBinding"]
+    # The commit-time gate still rejects the format when nothing is grandfathered.
+    assert widget.validate_control_values(legacy)
+
+
+def test_extension_overrides_with_the_older_signature_keep_working() -> None:
+    """The host passes saved props only to overrides that accept them."""
+    from superset.widgets.format_validation import control_value_errors
+
+    base = registry["echarts"]
+    calls: list[dict[str, Any]] = []
+
+    class Legacy(base):  # type: ignore[valid-type,misc]
+        @classmethod
+        def validate_control_values(
+            cls, control_values: dict[str, Any] | None
+        ) -> list[dict[str, Any]]:
+            calls.append({"values": control_values})
+            return []
+
+    class Forwarding(base):  # type: ignore[valid-type,misc]
+        @classmethod
+        def validate_control_values(
+            cls, control_values: dict[str, Any] | None, **kwargs: Any
+        ) -> list[dict[str, Any]]:
+            calls.append(kwargs)
+            return super().validate_control_values(control_values, **kwargs)
+
+    previous = chart_props('{{formatDate value "MMM YYYY"}}')
+    props = {**previous, "chrome": {"titleText": "Changed"}}
+    assert checked_props(Legacy, props, None, previous) == props
+    assert control_value_errors(Forwarding, props, previous) == []
+    assert calls == [{"values": props}, {"previous_values": previous}]

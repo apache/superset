@@ -22,15 +22,19 @@ Dynamic expressions remain the renderer's responsibility. Templates are never ru
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from pydantic import ValidationError, ValidationInfo
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from superset.utils.number_format import D3_FORMAT_RE, is_valid_d3_format
+
+if TYPE_CHECKING:
+    from superset_core.widgets import Widget
 
 # Registered by src/setup/setupFormatters.ts, not ECharts' native date tokens.
 NAMED_TIME_FORMATS = frozenset(
@@ -49,6 +53,41 @@ TOKEN = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[()]|[^\s()\"']+")
 MARKDOWN_FORMAT = re.compile(r"\{\{([^{}]*)\}\}")
 MARKDOWN_FIELD = re.compile(r"[^|#/\s]+")
 MISSING = object()
+
+
+def format_rules_apply(info: ValidationInfo) -> bool:
+    """Format rules run only at the write boundary, which passes previous props.
+
+    Reads that parse saved props (normalization, schema enrichment) carry no
+    validation context, so a grandfathered legacy format never makes them fall
+    back to the raw props.
+    """
+    return isinstance(info.context, dict) and "previous_values" in info.context
+
+
+def control_value_errors(
+    widget: type[Widget],
+    control_values: dict[str, Any] | None,
+    previous_values: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """``widget``'s commit-time errors, passing saved props only where accepted.
+
+    An extension widget may override ``validate_control_values`` with the
+    signature that predates ``previous_values``; it keeps working, without
+    grandfathering unchanged values.
+    """
+    method = widget.validate_control_values
+    try:
+        parameters = inspect.signature(method).parameters.values()
+    except (TypeError, ValueError):
+        return method(control_values)
+    if any(
+        parameter.name == "previous_values"
+        or parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters
+    ):
+        return method(control_values, previous_values=previous_values)
+    return method(control_values)
 
 
 def previous_value(info: ValidationInfo, *path: str) -> object:

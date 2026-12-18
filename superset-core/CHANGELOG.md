@@ -84,9 +84,19 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
   read-only, before they save a canvas that changed a widget of that type, such
   as what it asks of viewers. No notes by default.
+- `Widget.validate_control_values(control_values, *, previous_values=None)`:
+  the host passes the widget's saved props, and the validation context carries
+  a `previous_values` key, so a controls model can grandfather unchanged values
+  at the write boundary. `normalize_control_values` and `get_control_schema`
+  validate without that context.
 
 ### Compatibility
 
+- Overrides of `Widget.validate_control_values` keeping the older
+  `(control_values)` signature still work: the host passes `previous_values`
+  only to an override that accepts it (or `**kwargs`). Such an override gets no
+  grandfathering; accept `*, previous_values=None` and forward it to `super()`
+  to keep it.
 - The conformance kit's row-count, declared-grain and selection identity
   checks run on the fixtures providers already supply, so a provider that
   passed the kit before can fail them. See `UPDATING.md`.

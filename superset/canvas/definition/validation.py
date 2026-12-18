@@ -72,6 +72,7 @@ from superset.canvas.definition.schemas import (
     ROOT_ID,
     SCOPE_FIELDS,
 )
+from superset.widgets.format_validation import control_value_errors
 
 # The behavior a placement needs to own each kind of scope override.
 SCOPE_ROLES = {
@@ -262,8 +263,8 @@ class _Validator:
     def _check_props(
         self, node_id: str, widget: type[Widget], props: dict[str, Any]
     ) -> None:
-        for error in widget.validate_control_values(
-            props, previous_values=self.previous_props.get(node_id)
+        for error in control_value_errors(
+            widget, props, self.previous_props.get(node_id)
         ):
             self.fail(
                 pointer("nodes", node_id, "props", *error["loc"]), error["message"]

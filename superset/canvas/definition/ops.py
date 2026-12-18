@@ -75,6 +75,7 @@ from superset.canvas.definition.validation import (
     normalize_definition,
     pointer,
 )
+from superset.widgets.format_validation import control_value_errors
 
 
 class FieldGroup(str, Enum):
@@ -228,7 +229,7 @@ def checked_props(
     except ValueError as ex:
         raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
     messages: dict[str, list[str]] = {}
-    for error in widget.validate_control_values(upgraded, previous_values=previous):
+    for error in control_value_errors(widget, upgraded, previous):
         messages.setdefault(pointer("props", *error["loc"]), []).append(
             error["message"]
         )

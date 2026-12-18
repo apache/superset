@@ -294,6 +294,11 @@ class Widget:
         whatever the model enforces. ``previous_values`` is trusted saved state
         supplied by the host, allowing opt-in rules to grandfather unchanged
         values. It does not disable any other model or unknown-key checks.
+        The validation context always carries a ``previous_values`` key here,
+        so rules that need saved state can run only at this write boundary;
+        ``normalize_control_values`` and ``get_control_schema`` parse without
+        a context. Hosts pass ``previous_values`` only to overrides that
+        accept it, so an override keeping the older signature still works.
         """
         if control_values is None:
             return []

@@ -48,6 +48,7 @@ from pydantic import (
 from superset_core.widgets import MetricControl
 
 from superset.widgets.format_validation import (
+    format_rules_apply,
     markdown_bound,
     previous_value,
     validate_markdown_formats,
@@ -415,6 +416,8 @@ class MarkdownControls(BaseModel):
     @model_validator(mode="after")
     def _valid_number_formats(self, info: ValidationInfo) -> MarkdownControls:
         """Validate only active, changed numeric placeholders."""
+        if not format_rules_apply(info):
+            return self
         old = (info.context or {}).get("previous_values")
         if (
             self.data_binding
@@ -518,9 +521,10 @@ class EchartsChrome(BaseModel):
     @classmethod
     def _valid_template_formats(cls, value: str, info: ValidationInfo) -> str:
         """Apply the raw-template format rules to structured tooltips."""
-        validate_template_formats(
-            value, previous_value(info, "chrome", "tooltipTemplate")
-        )
+        if format_rules_apply(info):
+            validate_template_formats(
+                value, previous_value(info, "chrome", "tooltipTemplate")
+            )
         return value
 
     title_text: str = Field(
@@ -660,7 +664,8 @@ class EchartsControls(BaseModel):
                 f"{found[0]} is a JavaScript function, which a JSON option "
                 f"cannot carry; {FUNCTION_ALTERNATIVES}"
             )
-        validate_template_formats(options, previous_value(info, "echartsOptions"))
+        if format_rules_apply(info):
+            validate_template_formats(options, previous_value(info, "echartsOptions"))
         return options
 
     data_binding: DataBinding = Field(
