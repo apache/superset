@@ -444,3 +444,46 @@ def test_compatible_classifies_provider_rejection(
 
     assert response.status_code == 400
     setup.cache.set.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "view_timeout, data_cache_default, expected",
+    [
+        # DATA_CACHE_CONFIG's default applies, not the metadata cache's.
+        (None, 600, 600),
+        (120, 600, 120),
+        # 0 is flask-caching's "never expire", not "unset".
+        (0, 600, 0),
+        (-1, 600, None),
+    ],
+)
+def test_compatible_cache_timeout_follows_data_cache_chain(
+    app: Flask,
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    view_timeout: int | None,
+    data_cache_default: int,
+    expected: int | None,
+) -> None:
+    setup: _RejectView = _reject_view(mocker)
+    setup.view.cache_timeout = view_timeout
+    mocker.patch.dict(
+        app.config,
+        {
+            "CACHE_DEFAULT_TIMEOUT": 86400,
+            "DATA_CACHE_CONFIG": {"CACHE_DEFAULT_TIMEOUT": data_cache_default},
+        },
+    )
+
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible",
+        json={"selected_dimensions": ["region"]},
+    )
+
+    assert response.status_code == 200
+    if expected is None:
+        setup.cache.get.assert_not_called()
+        setup.cache.set.assert_not_called()
+    else:
+        assert setup.cache.set.call_args.kwargs["timeout"] == expected

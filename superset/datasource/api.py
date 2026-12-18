@@ -71,6 +71,7 @@ from superset.semantic_layers.mapper import SUPPORTED_FILTER_OPERATORS
 from superset.semantic_layers.models import SemanticView
 from superset.superset_typing import FlaskResponse
 from superset.utils import json
+from superset.utils.cache import effective_cache_timeout
 from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
 from superset.utils.core import (
     apply_max_row_limit,
@@ -218,9 +219,7 @@ def get_cached_column_values(
             "q": search,
         },
     )
-    timeout: int = datasource.cache_timeout or app.config.get(
-        "CACHE_DEFAULT_TIMEOUT", 300
-    )
+    timeout: int = effective_cache_timeout(None, datasource, app.config)[0]
     cached: list[Any] | None
     if (
         timeout != CACHE_DISABLED_TIMEOUT
@@ -256,7 +255,11 @@ def get_cached_column_values(
 
     # Bound each distinct search term's lifetime instead of retaining one
     # entry per keystroke for the full default timeout.
-    timeout = min(timeout, SEARCH_CACHE_TIMEOUT) if search else timeout
+    # A timeout of 0 means "never expire", so it is bounded too.
+    if search:
+        timeout = (
+            SEARCH_CACHE_TIMEOUT if timeout == 0 else min(timeout, SEARCH_CACHE_TIMEOUT)
+        )
     if timeout != CACHE_DISABLED_TIMEOUT:
         cache_manager.data_cache.set(cache_key, payload, timeout=timeout)
     logger.debug("column-values cache MISS: uid=%s col=%s", datasource.uid, column_name)
@@ -943,9 +946,7 @@ class DatasourceRestApi(BaseSupersetApi):
             }
         )
 
-        timeout: int = datasource.cache_timeout or app.config.get(
-            "CACHE_DEFAULT_TIMEOUT", 300
-        )
+        timeout: int = effective_cache_timeout(None, datasource, app.config)[0]
         cached: dict[str, Any] | None
         if (
             timeout != CACHE_DISABLED_TIMEOUT
