@@ -64,6 +64,19 @@ DEFAULT_ACCESS_TOKEN_URL = (
 )
 
 
+def _split_listed_schema(schema: str | None) -> tuple[str | None, str | None]:
+    """
+    Split a schema listed as ``catalog.schema`` into its catalog and schema,
+    unquoted. duckdb-engine lists schemas that way, quoting either part when
+    it needs it (``"Keys".main`` gives ``("Keys", "main")``). Any other schema
+    gives no catalog and the schema as is.
+    """
+    if schema and "." in schema:
+        catalog, schema = (part.strip('"') for part in schema.split(".", 1))
+        return catalog, schema
+    return None, schema
+
+
 def _query_constraints(
     database: Database,
     table: Table,
@@ -90,10 +103,8 @@ def _query_constraints(
         ORDER BY constraint_index
         """
     )
-    # duckdb-engine lists schemas as ``catalog.schema``
-    catalog, schema = table.catalog, table.schema
-    if schema and "." in schema:
-        catalog, schema = (part.strip('"') for part in schema.split(".", 1))
+    listed_catalog, schema = _split_listed_schema(table.schema)
+    catalog = listed_catalog or table.catalog
     params = {
         "constraint_type": constraint_type,
         "table_name": table.table,
@@ -127,13 +138,15 @@ def get_fk_constraint(
 
     ``duckdb_constraints()`` does not report the referenced table's schema,
     so ``referred_schema`` is the schema of ``table``; DuckDB does not allow
-    a foreign key to reference a table in another schema.
+    a foreign key to reference a table in another schema. A schema listed as
+    ``catalog.schema`` gives just the schema, unquoted (``main``).
     """
+    _, referred_schema = _split_listed_schema(table.schema)
     foreign_keys = [
         {
             "name": name,
             "column_names": list(columns),
-            "referred_schema": table.schema,
+            "referred_schema": referred_schema,
             "referred_table": referred_table,
             "referred_columns": list(referred_columns),
             "options": {},

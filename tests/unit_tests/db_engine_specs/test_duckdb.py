@@ -706,3 +706,45 @@ def test_pk_with_listed_schema(tmp_path: Path, filename: str) -> None:
     primary_key = get_pk_constraint(database, Table("orders", schema))
 
     assert primary_key["column_names"] == ["id"]
+
+
+@pytest.mark.parametrize("filename", ["keys.duckdb", "Keys.duckdb"])
+def test_fk_with_listed_schema(tmp_path: Path, filename: str) -> None:
+    """
+    ``get_fk_constraint`` returns the foreign keys when given a schema from
+    ``get_schema_names()``, which duckdb-engine names ``catalog.schema``,
+    quoting either part when it needs it (``"Keys".main``).
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec, get_fk_constraint
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / filename)
+    with database.get_inspector() as inspector:
+        schemas = DuckDBEngineSpec.get_schema_names(inspector)
+    schema = next(s for s in schemas if s.strip('"').lower().startswith("keys"))
+
+    foreign_keys = get_fk_constraint(database, Table("orders", schema))
+
+    assert [
+        (fk["column_names"], fk["referred_table"], fk["referred_columns"], fk["type"])
+        for fk in foreign_keys
+    ] == [(["customer_id"], "customers", ["id"], "fk")]
+
+
+def test_fk_referred_schema_with_quoted_listed_schema(tmp_path: Path) -> None:
+    """
+    ``get_fk_constraint`` returns just the schema, unquoted, as
+    ``referred_schema`` when given a schema that ``get_schema_names()`` lists
+    as ``catalog.schema`` with quotes (``"Keys".main``).
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec, get_fk_constraint
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / "Keys.duckdb")
+    with database.get_inspector() as inspector:
+        schemas = DuckDBEngineSpec.get_schema_names(inspector)
+    schema = next(s for s in schemas if s.startswith('"Keys".'))
+
+    foreign_keys = get_fk_constraint(database, Table("orders", schema))
+
+    assert [fk["referred_schema"] for fk in foreign_keys] == ["main"]
