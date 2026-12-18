@@ -413,6 +413,67 @@ def test_column_values_cache_key_tracks_oauth_identity(
     assert hits == ([False] * 3 if expected_entries == 3 else [False, True, True])
 
 
+@pytest.mark.parametrize(
+    "dataset_timeout, data_cache_default, search, expected",
+    [
+        # DATA_CACHE_CONFIG's default applies, not the metadata cache's.
+        (None, 600, None, 600),
+        (None, None, None, 86400),
+        (120, 600, None, 120),
+        # 0 is flask-caching's "never expire", not "unset".
+        (0, 600, None, 0),
+        # Search entries stay bounded, including under "never expire".
+        (0, 600, "we", 60),
+        (None, 600, "we", 60),
+        (-1, 600, None, None),
+    ],
+)
+def test_column_values_cache_timeout_follows_data_cache_chain(
+    mocker: MockerFixture,
+    dataset_timeout: int | None,
+    data_cache_default: int | None,
+    search: str | None,
+    expected: int | None,
+) -> None:
+    """Column values resolve their TTL like chart data does."""
+    from types import SimpleNamespace
+
+    from flask import current_app
+
+    from superset.datasource.api import get_cached_column_values
+
+    datasource = SimpleNamespace(
+        uid="1__table",
+        cache_timeout=dataset_timeout,
+        values_for_column=mocker.Mock(return_value=["west"]),
+    )
+    mocker.patch("superset.datasource.api._column_values_cache_key", return_value="key")
+    mocker.patch(
+        "superset.datasource.api.cache_manager.data_cache.get", return_value=None
+    )
+    cache_set = mocker.patch("superset.datasource.api.cache_manager.data_cache.set")
+    data_cache_config = {"CACHE_TYPE": "NullCache"}
+    if data_cache_default is not None:
+        data_cache_config["CACHE_DEFAULT_TIMEOUT"] = data_cache_default
+    mocker.patch.dict(
+        current_app.config,
+        {"DATA_CACHE_CONFIG": data_cache_config, "CACHE_DEFAULT_TIMEOUT": 86400},
+    )
+
+    get_cached_column_values(
+        datasource,
+        column_name="region",
+        limit=100,
+        denormalize_column=False,
+        search=search,
+    )
+
+    if expected is None:
+        cache_set.assert_not_called()
+    else:
+        cache_set.assert_called_once_with("key", ["west"], timeout=expected)
+
+
 def _run_query_endpoint(app, can_view_query: bool) -> dict[str, Any]:
     """Run ``_run`` against a stubbed query-context payload and decode it."""
     from unittest.mock import MagicMock, patch
@@ -472,3 +533,37 @@ def test_query_endpoint_drops_sql_without_can_view_query(app) -> None:
 
     assert "query" not in query
     assert query["data"] == [{"a": 1}]
+
+
+def test_sql_lab_column_values_keep_default_timeout(mocker: MockerFixture) -> None:
+    """A SQL Lab query has no timeout setting, so its fixed 0 is the default."""
+    from flask import current_app
+
+    from superset.datasource.api import get_cached_column_values
+    from superset.models.sql_lab import Query
+
+    query = Query(id=1)
+    mocker.patch.object(Query, "values_for_column", return_value=["west"])
+    mocker.patch("superset.datasource.api._column_values_cache_key", return_value="key")
+    mocker.patch(
+        "superset.datasource.api.cache_manager.data_cache.get", return_value=None
+    )
+    cache_set = mocker.patch("superset.datasource.api.cache_manager.data_cache.set")
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "DATA_CACHE_CONFIG": {
+                "CACHE_TYPE": "NullCache",
+                "CACHE_DEFAULT_TIMEOUT": 600,
+            }
+        },
+    )
+
+    get_cached_column_values(
+        query,  # type: ignore[arg-type]
+        column_name="region",
+        limit=100,
+        denormalize_column=False,
+    )
+
+    cache_set.assert_called_once_with("key", ["west"], timeout=600)
