@@ -757,6 +757,10 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
 
         try:
             _since, _until = map(datetime_eval, since_and_until)
+        except TimeRangeParseFailError:
+            # Already names the bound it could not read; wrapping it would
+            # replace that with the whole range.
+            raise
         except ValueError as ex:
             raise TimeRangeParseFailError(time_range) from ex
     else:
