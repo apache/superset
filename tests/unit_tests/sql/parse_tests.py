@@ -63,7 +63,6 @@ from superset.sql.parse import (
     RLSMethod,
     sanitize_clause,
     split_kql,
-    sql_keyword_words,
     SQLGLOT_DIALECTS,
     SQLScript,
     SQLStatement,
@@ -9612,40 +9611,70 @@ def test_folds_unquoted_object_names(engine: str, expected: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    "word",
-    ["case", "end", "order", "first", "desc", "null", "between", "int", "varchar"],
+    ("expression", "engine", "expected"),
+    [
+        ("created_at", "postgresql", [("created_at", False)]),
+        ('"Created At"', "postgresql", [("Created At", True)]),
+        ("`created_at`", "mysql", [("created_at", True)]),
+        ("[created at]", "mssql", [("created at", True)]),
+        ("t.created_at", "postgresql", [("created_at", False)]),
+        # each dialect decides what a double-quoted name is
+        (
+            'IF(status = "created_at", 1, 0)',
+            "postgresql",
+            [("status", False), ("created_at", True)],
+        ),
+        ('IF(status = "created_at", 1, 0)', "mysql", [("status", False)]),
+        ('IF(status = "created_at", 1, 0)', "bigquery", [("status", False)]),
+        # functions, types, date parts and literals are not columns
+        (
+            "CAST(DATE_TRUNC('month', created_at) AS date) + INTERVAL 1 DAY",
+            "postgresql",
+            [("created_at", False)],
+        ),
+        ("EXTRACT(year FROM created_at) AS y", "postgresql", [("created_at", False)]),
+        ("COUNT(*)", "postgresql", []),
+    ],
 )
-def test_sql_keyword_words(word: str) -> None:
-    """
-    ``sql_keyword_words`` has every word of the keywords of the supported
-    dialects' tokenizers, casefolded, multi-word keywords (``ORDER BY``)
-    split into their words.
-    """
-    sql_keyword_words.cache_clear()
-    assert word in sql_keyword_words()
-    assert "created_at" not in sql_keyword_words()
-
-
-def test_sql_keyword_words_skips_uninstalled_plugin_dialect(
-    mocker: MockerFixture,
+def test_get_expression_column_references(
+    expression: str, engine: str, expected: list[tuple[str, bool]]
 ) -> None:
     """
-    A dialect named by string in ``SQLGLOT_DIALECTS`` whose plugin isn't
-    installed has no tokenizer to read: its keywords are skipped, the others
-    are kept.
+    The column references of one expression, read in the engine's dialect: each
+    name as written and whether it is quoted.
     """
-    sql_keyword_words.cache_clear()
-    mocker.patch.dict(
-        "superset.sql.parse.SQLGLOT_DIALECTS",
-        {"not_installed": "not_an_installed_dialect"},
-        clear=True,
+    assert SQLStatement.get_expression_column_references(expression, engine) == (
+        expected
     )
-    try:
-        keywords = sql_keyword_words()
-    finally:
-        sql_keyword_words.cache_clear()
-    assert "select" in keywords
-    assert "end" in keywords
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        # not one expression on its own
+        "created_at FROM t",
+        "created_at WHERE 1 = 1",
+        "DISTINCT created_at",
+        "created_at, ds",
+        "created_at; DROP TABLE t",
+        "1 UNION SELECT created_at",
+        # a subquery reads another relation's columns
+        "(SELECT MAX(ds) FROM t)",
+        # a lambda's arguments look like columns
+        "TRANSFORM(items, x -> x + 1)",
+        # unparsable
+        "DATE(created_at",
+        "'unterminated",
+    ],
+)
+def test_get_expression_column_references_is_none_on_doubt(expression: str) -> None:
+    """
+    Text that is not exactly one expression, reads through a subquery or a lambda,
+    or does not parse has no answer.
+    """
+    assert SQLStatement.get_expression_column_references(expression, "postgresql") is (
+        None
+    )
 
 
 def test_folds_unquoted_object_names_uninstalled_plugin_dialect(

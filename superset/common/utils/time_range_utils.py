@@ -20,7 +20,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from functools import cache, partial
+from functools import lru_cache, partial
 from typing import Any, cast
 
 from flask import current_app
@@ -153,115 +153,73 @@ def get_column_identifiers(column: object) -> tuple[str, ...]:
     return ()
 
 
-def get_column_types(datasource: object) -> dict[str, bool]:
+class ColumnTypes(dict[str, bool]):
+    """Whether each column of a datasource is a datetime column.
+
+    ``engine`` is the engine of the datasource's database, whose SQL dialect a
+    Custom SQL x-axis is read with; None for a datasource without a database,
+    read with sqlglot's generic dialect.
+    """
+
+    def __init__(self, types: Mapping[str, bool], engine: str | None = None):
+        super().__init__(types)
+        self.engine: str | None = engine
+
+
+def get_column_types(datasource: object) -> ColumnTypes:
     """Map a datasource's column names to whether each is a datetime column."""
     columns: object = getattr(datasource, "columns", None)
-    return {
-        column["column_name"] if isinstance(column, dict) else column.column_name: bool(
-            column.get("is_dttm")
+    engine: object = getattr(
+        getattr(getattr(datasource, "database", None), "db_engine_spec", None),
+        "engine",
+        None,
+    )
+    return ColumnTypes(
+        {
+            column["column_name"]
             if isinstance(column, dict)
-            else getattr(column, "is_dttm", False)
-        )
-        for column in (columns if isinstance(columns, (list, tuple)) else [])
-    }
+            else column.column_name: bool(
+                column.get("is_dttm")
+                if isinstance(column, dict)
+                else getattr(column, "is_dttm", False)
+            )
+            for column in (columns if isinstance(columns, (list, tuple)) else [])
+        },
+        engine if isinstance(engine, str) else None,
+    )
 
 
-# The characters of the tokens a Custom SQL expression's axis reader
-# understands, scanned by hand in one pass: a regular expression on this
-# client-supplied text could backtrack. Text outside these tokens makes the
-# columns the expression reads uncertain.
-_DIGITS: frozenset[str] = frozenset("0123456789")
-_NAME_START: frozenset[str] = frozenset(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_"
-)
-_WORD: frozenset[str] = _NAME_START | _DIGITS
-_PUNCTUATION: frozenset[str] = frozenset("(),.+-*/%<>=!|&:;^~")
-# Quoted name openers, their closers and token kinds.
-_QUOTED_NAMES: dict[str, tuple[str, str]] = {
-    '"': ('"', "double"),
-    "`": ("`", "backtick"),
-    "[": ("]", "bracket"),
-}
-# The longest quoted or unquoted name, and the longest string literal.
-_MAX_NAME_LENGTH = 255
-_MAX_LITERAL_LENGTH = 4096
-# Text that makes the columns an expression reads uncertain.
+# A Custom SQL x-axis longer than this is not parsed: its columns are a doubt.
+_MAX_EXPRESSION_LENGTH = 10_000
+# Text that makes the columns an expression reads uncertain: Jinja, rendered
+# later, and comments.
 _DOUBTFUL_SQL: tuple[str, ...] = ("{{", "{%", "--", "/*")
-# Date-part, interval-unit, time zone, type and literal-prefix keywords
-# (INTERVAL 1 DAY, DATE_TRUNC(x, MONTH), AT TIME ZONE, DATE '2020-01-01') that
-# sqlglot's tokenizers read as plain names.
-_TEMPORAL_KEYWORDS: frozenset[str] = frozenset(
-    {
-        "century",
-        "date",
-        "datetime",
-        "day",
-        "dayofweek",
-        "dayofyear",
-        "decade",
-        "dow",
-        "doy",
-        "epoch",
-        "hour",
-        "interval",
-        "isodow",
-        "isoyear",
-        "microsecond",
-        "millennium",
-        "millisecond",
-        "minute",
-        "month",
-        "nanosecond",
-        "quarter",
-        "second",
-        "time",
-        "timestamp",
-        "timestamptz",
-        "timezone",
-        "week",
-        "year",
-        "zone",
-    }
-)
-# Ordering and window-frame words sqlglot's tokenizers read as plain names.
-_FRAME_KEYWORDS: frozenset[str] = frozenset(
-    {
-        "at",
-        "current",
-        "following",
-        "last",
-        "nulls",
-        "preceding",
-        "unbounded",
-        "within",
-    }
-)
 
 
-@cache
-def _sql_keywords() -> frozenset[str]:
-    """Return the casefolded words of every SQL keyword Superset may meet.
-
-    That is each word of the keywords of sqlglot's tokenizer and of every
-    supported dialect's (CASE, END, NULLS FIRST, ORDER BY, DESC, INT, ...),
-    and the date-part and frame words they read as names. A column with such
-    a name makes the columns an expression reads uncertain, wherever it
-    appears.
-    """
+@lru_cache(maxsize=1024)
+def _expression_columns(
+    expression: str, engine: str
+) -> tuple[tuple[str, bool], ...] | None:
+    """Return the column references of an expression, parsed once per engine."""
     # pylint: disable=import-outside-toplevel
-    from superset.sql.parse import sql_keyword_words
+    from superset.sql.parse import SQLStatement
 
-    return sql_keyword_words().union(_TEMPORAL_KEYWORDS, _FRAME_KEYWORDS)
+    references: list[tuple[str, bool]] | None = (
+        SQLStatement.get_expression_column_references(expression, engine)
+    )
+    return None if references is None else tuple(references)
 
 
 def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str | None:
     """Return the one datetime column an x-axis is or reads, or None on any doubt.
 
-    A physical x-axis is its own column. A Custom SQL x-axis reads the dataset
-    columns named in its expression outside string literals: quoted names
-    exactly, unquoted names ignoring case. Jinja, comments, an unterminated
-    literal, an unknown quoted name, an unquoted name matching several columns,
-    or a second datetime column all mean no axis column.
+    A physical x-axis is its own column. A Custom SQL x-axis is parsed with the
+    SQL dialect of the database (the ``engine`` of ``ColumnTypes``), and reads
+    the dataset columns it references: quoted names exactly, unquoted names
+    ignoring case. An expression that does not parse or is not a single
+    expression, Jinja, comments, an unknown quoted name, an unquoted name
+    matching several columns, or a second datetime column all mean no axis
+    column.
     """
     if isinstance(axis, str):
         return axis if column_types.get(axis) else None
@@ -272,210 +230,44 @@ def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str |
         return None
     if expression in column_types:
         return expression if column_types[expression] else None
-    if any(token in expression for token in _DOUBTFUL_SQL):
+    if len(expression) > _MAX_EXPRESSION_LENGTH or any(
+        token in expression for token in _DOUBTFUL_SQL
+    ):
         return None
-    unquoted: str | None = _strip_string_literals(expression)
-    if unquoted is None:
-        return None
-    found: set[str] | None = _read_datetime_columns(unquoted, column_types)
+    engine: object = getattr(column_types, "engine", None)
+    references: tuple[tuple[str, bool], ...] | None = _expression_columns(
+        expression, engine if isinstance(engine, str) else "base"
+    )
+    found: set[str] | None = (
+        None if references is None else _datetime_columns(references, column_types)
+    )
     return next(iter(found)) if found and len(found) == 1 else None
 
 
-def _strip_string_literals(expression: str) -> str | None:
-    """Replace each string literal with a space, or None on any doubt.
-
-    A literal is quoted with ``'`` and escapes a quote by doubling it. An
-    unterminated literal, or one longer than ``_MAX_LITERAL_LENGTH``
-    characters, means doubt.
-    """
-    parts: list[str] = []
-    position: int = 0
-    while (start := expression.find("'", position)) != -1:
-        parts.append(expression[position:start])
-        end: int = start + 1
-        length: int = 0
-        while True:
-            if end >= len(expression):
-                return None
-            if expression[end] != "'":
-                end += 1
-            elif expression.startswith("''", end):
-                end += 2
-            else:
-                break
-            length += 1
-            if length > _MAX_LITERAL_LENGTH:
-                return None
-        parts.append(" ")
-        position = end + 1
-    parts.append(expression[position:])
-    return "".join(parts)
-
-
-def _run_end(expression: str, start: int, characters: frozenset[str]) -> int:
-    """Return where the run of ``characters`` starting at ``start`` ends."""
-    end: int = start
-    while end < len(expression) and expression[end] in characters:
-        end += 1
-    return end
-
-
-def _quoted_name_end(expression: str, start: int) -> int | None:
-    """Return the end of the non-empty quoted name opened at ``start``."""
-    closer: str = _QUOTED_NAMES[expression[start]][0]
-    stop: int = min(len(expression), start + _MAX_NAME_LENGTH + 2)
-    for end in range(start + 1, stop):
-        if expression[end] == closer:
-            return end + 1 if end > start + 1 else None
-        if closer == "]" and expression[end] == "[":
-            return None
-    return None
-
-
-def _exponent_end(expression: str, start: int) -> int | None:
-    """Return the end of an exponent (``e5``, ``E-5``) at ``start``, if any."""
-    if start >= len(expression) or expression[start] not in "eE":
-        return None
-    digits: int = start + 1
-    if digits < len(expression) and expression[digits] in "+-":
-        digits += 1
-    end: int = _run_end(expression, digits, _DIGITS)
-    return end if end > digits else None
-
-
-def _number_end(expression: str, start: int) -> int | None:
-    """Return the end of the number at ``start``, or None if a name follows it.
-
-    A number is digits with an optional fraction and exponent, not followed by
-    a name character. The longest such number wins, then the integer part
-    alone (``1.5x`` is ``1``, ``.``, then ``5x``, which is no token).
-    """
-    integer: int = _run_end(expression, start, _DIGITS)
-    ends: list[int | None]
-    if expression.startswith(".", integer) and (
-        _run_end(expression, integer + 1, _DIGITS) > integer + 1
-    ):
-        fraction: int = _run_end(expression, integer + 1, _DIGITS)
-        ends = [_exponent_end(expression, fraction), fraction, integer]
-    else:
-        ends = [_exponent_end(expression, integer), integer]
-    return next(
-        (
-            end
-            for end in ends
-            if end is not None and expression[end : end + 1] not in _WORD
-        ),
-        None,
-    )
-
-
-def _next_token(
-    expression: str, position: int
-) -> tuple[int, tuple[str, str] | None] | None:
-    """Return the end of the token at ``position`` and the token, or None.
-
-    The token is None for whitespace, which only separates tokens.
-    """
-    char: str = expression[position]
-    end: int | None
-    if char.isspace():
-        end = position + 1
-        while end < len(expression) and expression[end].isspace():
-            end += 1
-        return end, None
-    if char in _QUOTED_NAMES:
-        end = _quoted_name_end(expression, position)
-        if end is None:
-            return None
-        return end, (_QUOTED_NAMES[char][1], expression[position + 1 : end - 1])
-    if char in _NAME_START:
-        end = _run_end(expression, position, _WORD)
-        if end - position > _MAX_NAME_LENGTH:
-            return None
-        return end, ("name", expression[position:end])
-    if char in _DIGITS:
-        end = _number_end(expression, position)
-        if end is None:
-            return None
-        return end, ("number", expression[position:end])
-    if char in _PUNCTUATION:
-        return position + 1, ("punctuation", char)
-    return None
-
-
-def _tokenize(expression: str) -> list[tuple[str, str]] | None:
-    """Split an expression into (kind, text) tokens, or None if it has others.
-
-    The kinds are ``double``, ``backtick`` and ``bracket`` quoted names (their
-    text unquoted), ``name``, ``number`` and ``punctuation``.
-    """
-    tokens: list[tuple[str, str]] = []
-    position: int = 0
-    while position < len(expression):
-        scanned: tuple[int, tuple[str, str] | None] | None = _next_token(
-            expression, position
-        )
-        if scanned is None:
-            return None
-        position, token = scanned
-        if token is not None:
-            tokens.append(token)
-    return tokens
-
-
-def _names_no_column(tokens: list[tuple[str, str]], index: int) -> bool:
-    """Whether the name at ``index`` is a function, type or keyword."""
-    before: str = tokens[index - 1][1].casefold() if index else ""
-    after: str = tokens[index + 1][1].casefold() if index + 1 < len(tokens) else ""
-    return after in ("(", "from") or before == "as"
-
-
-def _read_datetime_columns(
-    expression: str, column_types: Mapping[str, bool]
+def _datetime_columns(
+    references: Iterable[tuple[str, bool]], column_types: Mapping[str, bool]
 ) -> set[str] | None:
-    """Return the datetime columns an expression names, or None on any doubt.
+    """Return the datetime columns references name, or None on any doubt.
 
-    An unquoted name before ``(``, after ``AS`` or before ``FROM`` is a
-    function, type or keyword (``DATE(x)``, ``CAST(x AS date)``,
-    ``EXTRACT(year FROM x)``), not a column, and so is any SQL keyword
-    (``CASE ... END``, ``NULLS FIRST``, ``INTERVAL 1 DAY``, ``x::int``; see
-    ``_sql_keywords``); when it also names a column, which one the
-    expression reads is uncertain.
+    A quoted name names the column spelled exactly so, an unquoted one the
+    column spelled so ignoring case; a quoted name that is no column, or an
+    unquoted one matching several, is a doubt.
     """
-    tokens: list[tuple[str, str]] | None = _tokenize(expression)
-    if tokens is None:
-        return None
     by_fold: dict[str, list[str]] = {}
     for column_name in column_types:
         by_fold.setdefault(column_name.casefold(), []).append(column_name)
     found: set[str] = set()
-    for index in range(len(tokens)):
-        names: list[str] | None = _token_columns(tokens, index, column_types, by_fold)
+    for name, quoted in references:
+        names: list[str] | None = (
+            ([name] if name in column_types else None)
+            if quoted
+            else by_fold.get(name.casefold(), [])
+        )
         if names is None or len(names) > 1:
             return None
         if names and column_types[names[0]]:
             found.add(names[0])
     return found
-
-
-def _token_columns(
-    tokens: list[tuple[str, str]],
-    index: int,
-    column_types: Mapping[str, bool],
-    by_fold: Mapping[str, list[str]],
-) -> list[str] | None:
-    """Return the columns a token may name, or None when that is uncertain."""
-    kind, text = tokens[index]
-    if kind in ("punctuation", "number"):
-        return []
-    if kind != "name":  # a quoted name names exactly one column
-        return [text] if text in column_types else None
-    if text.casefold() in ("as", "from"):
-        return []
-    names: list[str] = by_fold.get(text.casefold(), [])
-    if _names_no_column(tokens, index) or text.casefold() in _sql_keywords():
-        return None if names else []
-    return names
 
 
 def get_own_filter_columns(

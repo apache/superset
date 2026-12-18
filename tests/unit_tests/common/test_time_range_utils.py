@@ -14,10 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-import random
 import re
-import time
-from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest import mock
@@ -25,6 +22,7 @@ from unittest import mock
 import pytest
 
 from superset.common.utils.time_range_utils import (
+    ColumnTypes,
     get_column_identifiers,
     get_column_types,
     get_own_filter_columns,
@@ -279,67 +277,8 @@ def test__since_until_from_adhoc_filters(dummy_query_object):
     )
 
 
-def _scan_seconds(expression: str) -> float:
-    """The best of three timings of reading the x-axis column of ``expression``."""
-    timings: list[float] = []
-    for _ in range(3):
-        started: float = time.perf_counter()
-        resolve_axis_column(_sql(expression), {"ds": True})
-        timings.append(time.perf_counter() - started)
-    return min(timings)
-
-
-def _assert_scan_is_linear(build: Callable[[int], str]) -> None:
-    """Reading a 4x longer expression takes well under 16x (quadratic) as long.
-
-    Shared CI runners are slow and noisy, so there is no tight absolute
-    limit: a generous ceiling, and a ratio a linear scan (about 4x) meets
-    while a quadratic one (about 16x) does not. Timings below 5 ms count as
-    5 ms, so a scan that stops early is not judged on timer noise.
-    """
-    short: float = max(_scan_seconds(build(25_000)), 0.005)
-    long: float = _scan_seconds(build(100_000))
-    assert long < 10
-    assert long < 10 * short
-
-
-@pytest.mark.parametrize("opener", ['"', "`", "[", "'"])
-def test_axis_column_scan_is_linear_on_unterminated_quotes(opener: str) -> None:
-    """A client-supplied axis with a run of quote characters does not stall."""
-    _assert_scan_is_linear(lambda n: opener * (10 * n) + " ds")
-
-
-@pytest.mark.parametrize(
-    "build",
-    [
-        pytest.param(lambda n: "0" * n, id="digits"),
-        pytest.param(lambda n: "0" * n + "a", id="digits-then-name"),
-        pytest.param(lambda n: "0." * n, id="fractions"),
-        pytest.param(lambda n: "0e" * n, id="exponents"),
-        pytest.param(lambda n: "0e+" * n, id="signed-exponents"),
-        pytest.param(lambda n: "1" + "0" * n + "$", id="digits-then-dollar"),
-        pytest.param(lambda n: "1.0e" + "0" * n + "x", id="long-exponent"),
-        pytest.param(lambda n: "(0 " * n, id="parenthesized-digits"),
-        pytest.param(lambda n: "a" + "0" * n, id="long-name"),
-        pytest.param(lambda n: "DATE(ds) + " + "0" * n + "x", id="call-then-digits"),
-        pytest.param(
-            lambda n: '"ds" `ds` [ds] 0' * (n // 5) + "0" * n + "x",
-            id="quoted-names-then-digits",
-        ),
-        pytest.param(lambda n: "'0''" * n, id="literals"),
-        pytest.param(lambda n: "[0" * n, id="brackets"),
-    ],
-)
-def test_axis_column_scan_is_linear_on_repeated_digits(
-    build: Callable[[int], str],
-) -> None:
-    """Runs of digits, exponents and quotes neither stall the scan nor read a column."""
-    _assert_scan_is_linear(build)
-    assert resolve_axis_column(_sql(build(1_000)), {"ds": True}) is None
-
-
-def test_axis_column_scan_uses_no_regular_expression() -> None:
-    """A client-supplied axis is scanned by hand, so no pattern can backtrack."""
+def test_axis_column_reader_uses_no_regular_expression() -> None:
+    """A client-supplied axis is parsed with sqlglot, so no pattern can backtrack."""
     from superset.common.utils import time_range_utils
 
     assert not [
@@ -347,78 +286,6 @@ def test_axis_column_scan_uses_no_regular_expression() -> None:
         for name, value in vars(time_range_utils).items()
         if isinstance(value, re.Pattern)
     ]
-
-
-# The tokenizer and literal stripper the hand scanner replaced, as an oracle.
-_ORACLE_TOKEN = re.compile(
-    r"(?P<space>\s+)"
-    r'|"(?P<double>[^"]{1,255})"'
-    r"|`(?P<backtick>[^`]{1,255})`"
-    r"|\[(?P<bracket>[^\[\]]{1,255})\]"
-    r"|(?P<name>[A-Za-z_][A-Za-z0-9_]{0,254})(?![A-Za-z0-9_])"
-    r"|(?P<number>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?![A-Za-z0-9_])"
-    r"|(?P<punctuation>[(),.+\-*/%<>=!|&:;^~])"
-)
-_ORACLE_LITERAL = re.compile(r"'(?:[^']|''){0,4096}'")
-
-
-def _oracle_tokenize(expression: str) -> list[tuple[str, str]] | None:
-    tokens: list[tuple[str, str]] = []
-    position: int = 0
-    while position < len(expression):
-        match = _ORACLE_TOKEN.match(expression, position)
-        if match is None:
-            return None
-        kind: str = str(match.lastgroup)
-        if kind != "space":
-            tokens.append((kind, match.group(kind)))
-        position = match.end()
-    return tokens
-
-
-def _oracle_strip(expression: str) -> str | None:
-    stripped: str = _ORACLE_LITERAL.sub(" ", expression)
-    return None if "'" in stripped else stripped
-
-
-def test_axis_column_scan_tokenizes_as_the_regular_expressions_did() -> None:
-    """The hand scanner splits ASCII expressions exactly as the patterns did."""
-    from superset.common.utils.time_range_utils import (
-        _strip_string_literals,
-        _tokenize,
-    )
-
-    rng = random.Random(46345)  # noqa: S311
-    alphabet: str = "0123456789.eE+-xa_ ()\"`[]',$*/%<>=!|&:;^~#\t\n"
-    samples: list[str] = [
-        "1.5",
-        "1.5x",
-        "1e5",
-        "1e+5",
-        "1e+",
-        "1.e5",
-        "1.5e5.",
-        "1.5ex",
-        "12.34e-5 ",
-        "x" * 255,
-        "x" * 256,
-        '"' + "a" * 255 + '"',
-        '"' + "a" * 256 + '"',
-        '""',
-        "[]",
-        "[a[b]",
-        "'a''b'",
-        "'abc''",
-        "'a' 'b",
-        "''''",
-    ]
-    samples += [
-        "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 24)))
-        for _ in range(20_000)
-    ]
-    for sample in samples:
-        assert _tokenize(sample) == _oracle_tokenize(sample), sample
-        assert _strip_string_literals(sample) == _oracle_strip(sample), sample
 
 
 def _sql(expression: str) -> dict[str, str]:
@@ -451,7 +318,6 @@ _COLUMNS: dict[str, bool] = {
         (_sql("DATE(created_at)"), _COLUMNS, "created_at"),
         (_sql('DATE("created_at")'), _COLUMNS, "created_at"),
         (_sql("`created_at` + 1"), _COLUMNS, "created_at"),
-        (_sql("[shipped at]"), {"shipped at": True}, "shipped at"),
         # P1b: unquoted names match the dataset's columns ignoring case
         (
             _sql("date(created_at)"),
@@ -483,11 +349,15 @@ _COLUMNS: dict[str, bool] = {
             {"created_at": True, "CREATED_AT": True},
             None,
         ),
+        # the parser tells a function from a column of the same name
         (
             _sql("date(created_at)"),
             {"created_at": True, "date": True},
-            None,
+            "created_at",
         ),
+        # unparsable, or not a single expression
+        (_sql("DATE(created_at"), _COLUMNS, None),
+        (_sql("created_at FROM t"), _COLUMNS, None),
         ({"sqlExpression": "created_at"}, _COLUMNS, None),
         (None, _COLUMNS, None),
     ],
@@ -497,6 +367,56 @@ def test_resolve_axis_column(
 ) -> None:
     """The x-axis datetime column is found only when there is no doubt."""
     assert resolve_axis_column(axis, columns) == expected
+
+
+@pytest.mark.parametrize(
+    ("engine", "expected"),
+    [
+        # a double-quoted name is a column on Postgres and ANSI SQL...
+        ("postgresql", "created_at"),
+        ("snowflake", "created_at"),
+        # ...and a string on MySQL and BigQuery
+        ("mysql", None),
+        ("bigquery", None),
+    ],
+)
+def test_resolve_axis_column_reads_quotes_in_the_database_dialect(
+    engine: str, expected: str | None
+) -> None:
+    """A Custom SQL x-axis is read with its database's SQL dialect."""
+    columns = ColumnTypes({"created_at": True, "status": False}, engine)
+    assert (
+        resolve_axis_column(_sql('IF(status = "created_at", 1, 0)'), columns)
+        == expected
+    )
+
+
+def test_resolve_axis_column_reads_brackets_on_sql_server() -> None:
+    """A bracket-quoted name is a column where the dialect quotes with brackets."""
+    columns = ColumnTypes({"shipped at": True}, "mssql")
+    assert resolve_axis_column(_sql("[shipped at]"), columns) == "shipped at"
+
+
+def test_column_types_carry_the_database_engine() -> None:
+    """The column types of a SQL dataset name the engine its SQL is read with."""
+    from types import SimpleNamespace
+
+    dataset = SimpleNamespace(
+        columns=[SimpleNamespace(column_name="ds", is_dttm=True)],
+        database=SimpleNamespace(db_engine_spec=SimpleNamespace(engine="mysql")),
+    )
+    assert get_column_types(dataset).engine == "mysql"
+    assert get_column_types(SimpleNamespace(columns=[])).engine is None
+    assert get_column_types(mock.MagicMock(columns=[])).engine is None
+
+
+def test_an_overlong_axis_expression_is_not_parsed() -> None:
+    """A Custom SQL x-axis past the length limit is a doubt, without parsing it."""
+    with mock.patch(
+        "superset.sql.parse.SQLStatement.get_expression_column_references"
+    ) as references:
+        assert resolve_axis_column(_sql("created_at" + " " * 10_000), _COLUMNS) is None
+    references.assert_not_called()
 
 
 def test_column_identifiers_accept_only_names_and_adhoc_columns() -> None:
@@ -655,13 +575,8 @@ _WITH_FUNCTION_NAMES: dict[str, bool] = {
         ("CAST(value AS timestamp)", None),
         ("EXTRACT(year FROM country)", None),
         ("TIME(value)", None),
-        ("date(created_at)", None),
-        # names the reader cannot tokenise are a doubt
-        ("COALESCE(été, created_at)", None),
-        ("COALESCE(created$at, ds)", None),
-        ("coalesce(2fa_time, ds)", None),
-        ("DATE(created_at) # day", None),
-        # function and type names that are not columns are not read
+        # function and type names are not read as columns
+        ("date(created_at)", "created_at"),
         ("DATE(created_at)", "created_at"),
         ("CAST(created_at AS DATETIME)", "created_at"),
         ("EXTRACT(MONTH FROM created_at)", "created_at"),
@@ -674,8 +589,8 @@ def test_resolve_axis_column_reads_names_only_in_column_positions(
     expression: str, expected: str | None
 ) -> None:
     """Function, type and keyword names are not columns; unreadable text is doubt."""
-    columns = _COLUMNS if expected else _WITH_FUNCTION_NAMES
-    assert resolve_axis_column(_sql(expression), columns) == expected
+    assert resolve_axis_column(_sql(expression), _WITH_FUNCTION_NAMES) == expected
+    assert resolve_axis_column(_sql(expression), _COLUMNS) == expected
 
 
 def test_time_range_selection_without_axis_information() -> None:
@@ -698,24 +613,33 @@ def test_time_range_selection_without_axis_information() -> None:
 
 
 @pytest.mark.parametrize(
-    ("expression", "keyword_column"),
+    ("expression", "keyword_column", "engine"),
     [
-        ("DATE_ADD(value, INTERVAL 1 DAY)", "day"),
-        ("DATE_TRUNC(PARSE_DATE('%Y', country), MONTH)", "month"),
-        ("TIMESTAMP '2020-01-01'", "timestamp"),
-        ("value AT TIME ZONE 'UTC'", "time"),
-        ("value > DATE '2020-01-01'", "date"),
+        ("DATE_ADD(value, INTERVAL 1 DAY)", "day", "mysql"),
+        ("DATE_TRUNC(PARSE_DATE('%Y', country), MONTH)", "month", "bigquery"),
+        ("TIMESTAMP '2020-01-01'", "timestamp", "postgresql"),
+        ("value AT TIME ZONE 'UTC'", "time", "postgresql"),
+        ("value > DATE '2020-01-01'", "date", "postgresql"),
     ],
 )
-def test_resolve_axis_column_doubts_keywords_that_name_columns(
-    expression: str, keyword_column: str
+def test_resolve_axis_column_does_not_read_keywords_as_columns(
+    expression: str, keyword_column: str, engine: str
 ) -> None:
-    """A date-part, type or literal keyword that is also a column is a doubt."""
-    columns = {**_COLUMNS, keyword_column: True}
+    """A date-part, type or literal keyword is not read as a column of its name."""
+    columns = ColumnTypes({**_COLUMNS, keyword_column: True}, engine)
     assert resolve_axis_column(_sql(expression), columns) is None
-    # Without such a column the keyword is not read at all.
-    assert resolve_axis_column(_sql(f"{expression} + created_at"), _COLUMNS) == (
+    assert resolve_axis_column(_sql(f"{expression} + created_at"), columns) == (
         "created_at"
+    )
+
+
+def test_a_date_part_reads_as_a_column_where_the_dialect_says_so() -> None:
+    """Postgres's ``DATE_TRUNC`` takes the part as text, so a bare name is a column."""
+    expression = _sql("DATE_TRUNC(PARSE_DATE('%Y', country), MONTH)")
+    columns = {**_COLUMNS, "month": True}
+    assert resolve_axis_column(expression, ColumnTypes(columns, "bigquery")) is None
+    assert resolve_axis_column(expression, ColumnTypes(columns, "postgresql")) == (
+        "month"
     )
 
 
@@ -757,16 +681,20 @@ _NULLS = "ROW_NUMBER() OVER (ORDER BY status {} NULLS {})"
         ("status::timestamptz", "timestamptz"),
     ],
 )
-def test_resolve_axis_column_doubts_sql_keywords_that_name_columns(
+def test_resolve_axis_column_does_not_read_sql_keywords_as_columns(
     expression: str, keyword_column: str
 ) -> None:
-    """A SQL keyword that is also a datetime column is a doubt, in any position."""
-    columns = {**_COLUMNS, "status": False, keyword_column: True}
+    """A SQL keyword is not read as a datetime column of its name."""
+    columns = ColumnTypes(
+        {**_COLUMNS, "status": False, keyword_column: True}, "postgresql"
+    )
     assert resolve_axis_column(_sql(expression), columns) is None
-    # Without such a column the keyword is not read at all.
-    assert resolve_axis_column(
-        _sql(f"{expression} + created_at"), {**_COLUMNS, "status": False}
-    ) == ("created_at")
+    assert (
+        resolve_axis_column(
+            _sql(f"CASE WHEN ({expression}) IS NOT NULL THEN created_at END"), columns
+        )
+        == "created_at"
+    )
 
 
 @pytest.mark.parametrize(
@@ -777,13 +705,14 @@ def test_resolve_axis_column_doubts_sql_keywords_that_name_columns(
         ("time + INTERVAL '1' HOUR", "[time] + INTERVAL '1' HOUR"),
     ],
 )
-def test_quoting_a_keyword_named_column_restores_the_axis_column(
+def test_a_keyword_named_column_is_read_where_the_parser_reads_a_column(
     unquoted: str, quoted: str
 ) -> None:
-    """A datetime column named like a keyword is read once its name is quoted."""
+    """A datetime column named like a keyword is read, quoted or not, in a
+    position where the dialect reads a column."""
     keyword: str = next(name for name in ("date", "month", "time") if name in quoted)
     columns = {"country": False, keyword: True}
-    assert resolve_axis_column(_sql(unquoted), columns) is None
+    assert resolve_axis_column(_sql(unquoted), columns) == keyword
     assert resolve_axis_column(_sql(quoted), columns) == keyword
 
 

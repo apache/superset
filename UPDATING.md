@@ -655,7 +655,8 @@ assists people when migrating to a new version.
   scoped to a dashboard, and dashboard exports and cache warm-up. A temporal
   x-axis without a filter of its own gets one unless its author declined it in
   Explore; a chart with no x-axis, or a Custom SQL x-axis that does not read
-  exactly one datetime column, keeps the previous behavior. A chart with no time
+  exactly one datetime column (parsed in the database's SQL dialect), keeps the
+  previous behavior. A chart with no time
   filter on its x-axis and no time range has empty `from_dttm`/`to_dttm`, so its
   cache key changes. Rolling upgrade: a new frontend sends Drill to Detail
   fields that an older API pod rejects as unknown, so Drill to Detail returns

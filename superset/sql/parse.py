@@ -303,32 +303,6 @@ NILADIC_FUNCTION_KEYWORDS: dict[Any, dict[str, set[str]]] = {
 
 
 @lru_cache(maxsize=None)
-def sql_keyword_words() -> frozenset[str]:
-    """
-    Return the casefolded words of the SQL keywords of the supported dialects.
-
-    These are the words of every keyword of sqlglot's base tokenizer and of the
-    tokenizer of each dialect in ``SQLGLOT_DIALECTS`` (``CASE``, ``END``,
-    ``NULLS FIRST``, ``ORDER BY``, ``DESC``, ``INT``, ...). Words sqlglot reads as
-    plain names, such as date parts, are not among them.
-    """
-    tokenizers: list[type[Tokenizer]] = [Tokenizer]
-    for dialect in set(SQLGLOT_DIALECTS.values()):
-        try:
-            tokenizers.append(Dialect.get_or_raise(dialect).tokenizer_class)
-        except ValueError:
-            # plugin dialect named by string (see SQLGLOT_DIALECTS) not installed
-            continue
-    return frozenset(
-        word.casefold()
-        for tokenizer in tokenizers
-        for keyword in tokenizer.KEYWORDS
-        for word in keyword.split()
-        if word.replace("_", "").isalnum()
-    )
-
-
-@lru_cache(maxsize=None)
 def folds_unquoted_object_names(engine: str) -> bool:
     """
     Return True when the engine doesn't treat unquoted catalog, schema and table
@@ -2121,6 +2095,45 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             for column in self._parsed.find_all(exp.Column)
             if column.name
         }
+
+    @classmethod
+    def get_expression_column_references(
+        cls, expression: str, engine: str
+    ) -> list[tuple[str, bool]] | None:
+        """
+        The column references of one SQL expression, read in ``engine``'s dialect.
+
+        Unlike ``get_column_names``, each name is kept as written, with whether it
+        is quoted, since the dialect decides what quoting means: on MySQL
+        ``"created_at"`` is a string, on Postgres a column.
+
+        :param expression: the expression, such as a Custom SQL column
+        :param engine: the engine of the database the expression runs on
+        :return: the unqualified name of each column reference and whether it is
+            quoted, or None when the text is not exactly one expression (it does
+            not parse, or brings a clause), or reads columns through a subquery
+            or a lambda, whose arguments look like columns
+        """
+        try:
+            parsed = cls(f"SELECT {expression}", engine)._parsed
+        except SupersetParseError:
+            return None
+        if (
+            not isinstance(parsed, exp.Select)
+            or len(parsed.expressions) != 1
+            or any(value for key, value in parsed.args.items() if key != "expressions")
+            or any(node is not parsed for node in parsed.find_all(exp.Query))
+            or parsed.find(exp.Lambda)
+        ):
+            return None
+        return [
+            (
+                column.name,
+                isinstance(column.this, exp.Identifier)
+                and bool(column.this.args.get("quoted")),
+            )
+            for column in parsed.find_all(exp.Column)
+        ]
 
     def get_niladic_functions(self) -> set[str]:
         """
