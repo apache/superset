@@ -31,7 +31,8 @@ from superset_core.canvas import WidgetResolver
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.canvas.data import run_binding, RuntimeFilter
-from superset.canvas.definition.registry import get_widget_resolver
+from superset.canvas.definition.ops import current_props
+from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
 from superset.canvas.field_metadata import FieldMetadata
@@ -229,6 +230,25 @@ class _PreviewSource:
     draft: CanvasDraft | None = None
 
 
+def _viewed_props(
+    widget_type: str | None, props: dict[str, Any], version: int | None
+) -> dict[str, Any]:
+    """Props as the canvas page renders them, at the type's current version.
+
+    Stored props from an older version are upgraded, so compatibility pins a
+    migrator adds reach the renderer. Props that can't be upgraded (a newer
+    version or a failing migrator) are previewed as stored, as the page keeps
+    them.
+    """
+    widget = get_widget_types().get(widget_type or "")
+    if widget is None:
+        return props
+    try:
+        return current_props(widget, props, version)
+    except ValueError:
+        return props
+
+
 def _definition(
     canvas_id: int | str, draft_token: str | None
 ) -> _PreviewSource | dict[str, Any]:
@@ -283,6 +303,7 @@ def _preview_widget_impl(
         }, None
     widget_type = node.get("widgetType")
     props = node.get("props") or {}
+    version = node.get("schemaVersion")
     if widget_id := node.get("widgetId"):
         widget = source.resolver.widgets({widget_id}).get(widget_id)
         if widget is None:
@@ -292,6 +313,8 @@ def _preview_widget_impl(
                 "error_type": "WidgetNotFoundError",
             }, None
         widget_type, props = widget.widget_type, widget.props
+        version = widget.schema_version
+    props = _viewed_props(widget_type, props, version)
     result.update(placement_id=placement_id, widget_type=widget_type)
     if widget_type == "echarts" and (
         found := javascript_functions(props.get("echartsOptions"))
