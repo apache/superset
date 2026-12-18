@@ -1535,14 +1535,20 @@ def test_import_schema_asks_for_masks_an_existing_db_cannot_reveal(
 
 
 @pytest.mark.parametrize(
-    "token_request_uri, expect_prompt",
+    "changed_field, stored_secret, expect_prompt",
     [
-        ("https://idp.example.com/token", False),
-        ("https://other.example.com/token", True),
+        (None, "stored-secret", False),
+        ("authorization_request_uri", "stored-secret", True),
+        ("token_request_uri", "stored-secret", True),
+        ("redirect_uri", "stored-secret", True),
+        ("token_request_uri", "", False),
     ],
 )
 def test_import_schema_asks_for_oauth2_secret_when_an_endpoint_changes(
-    mocker: MockerFixture, token_request_uri: str, expect_prompt: bool
+    mocker: MockerFixture,
+    changed_field: Optional[str],
+    stored_secret: str,
+    expect_prompt: bool,
 ) -> None:
     """
     Overwriting a connection asks for the OAuth2 client secret when the bundle
@@ -1553,10 +1559,14 @@ def test_import_schema_asks_for_oauth2_secret_when_an_endpoint_changes(
 
     client: dict[str, str] = {
         "id": "client",
-        "secret": "stored-secret",
+        "secret": stored_secret,
         "authorization_request_uri": "https://idp.example.com/authorize",
         "token_request_uri": "https://idp.example.com/token",
+        "redirect_uri": "https://superset.example.com/api/v1/database/oauth2/",
     }
+    incoming: dict[str, str] = {**client, "secret": "XXXXXXXXXX"}
+    if changed_field:
+        incoming[changed_field] = "https://other.example.com/x"
     existing = mocker.MagicMock()
     existing.db_engine_spec = SqliteEngineSpec
     existing.sqlalchemy_uri = "sqlite://"
@@ -1572,15 +1582,7 @@ def test_import_schema_asks_for_oauth2_secret_when_an_endpoint_changes(
         "database_name": "existing",
         "sqlalchemy_uri": "sqlite://",
         "uuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-        "masked_encrypted_extra": json.dumps(
-            {
-                "oauth2_client_info": {
-                    **client,
-                    "secret": "XXXXXXXXXX",
-                    "token_request_uri": token_request_uri,
-                }
-            }
-        ),
+        "masked_encrypted_extra": json.dumps({"oauth2_client_info": incoming}),
         "extra": {},
         "version": "1.0.0",
     }

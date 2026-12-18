@@ -1397,12 +1397,16 @@ def _stored_secrets_for_identity(
         incoming_block = incoming.get(block)
         if not isinstance(stored_block, dict) or not isinstance(incoming_block, dict):
             continue
-        identity_changed = identity_field in incoming_block and incoming_block[
+        identity_changed: bool = identity_field in incoming_block and incoming_block[
             identity_field
         ] != stored_block.get(identity_field)
-        endpoint_changed = block == "oauth2_client_info" and any(
-            incoming_block.get(field) != stored_block.get(field)
-            for field in OAUTH2_ENDPOINT_FIELDS
+        endpoint_changed: bool = (
+            block == "oauth2_client_info"
+            and bool(stored_block.get("secret"))
+            and any(
+                incoming_block.get(field) != stored_block.get(field)
+                for field in OAUTH2_ENDPOINT_FIELDS
+            )
         )
         if identity_changed or endpoint_changed:
             del kept[block]
