@@ -24,7 +24,7 @@ When scheduling an alert or report, you can choose the format used to deliver th
 - **XLSX (Excel)** – chart data attached as a `.xlsx` file. Available for charts only. Data from more than one query is sent as a ZIP archive in the same way; webhook deliveries always use `.xlsx`.
 - **Text** – chart data embedded directly in the email or Slack message body. Available only for charts using a text-based visualization type (e.g. Table, Pivot Table, Paired t-test).
 
-For Table and Pivot Table charts, **Text** applies the chart's number and currency formatting, so the values match what users see in Explore. **CSV** and **XLSX** attachments keep numeric values and column types, with no chart number or currency formatting applied, which suits downstream analysis. A Pivot Table's attachments hold its pivoted cells, so when **Show values as** is set to a percentage mode (or the aggregation is one of the "as Fraction of" functions), those cells are fractions rather than the source metric values.
+For Table and Pivot Table charts, **Text** applies the chart's number and currency formatting, so the values match what users see in Explore. **CSV** attachments keep numeric values with no chart formatting applied. **XLSX** attachments also keep numeric values, and show them with the chart's number and currency formats as Excel cell formats. A Pivot Table's attachments hold its pivoted cells, so when **Show values as** is set to a percentage mode (or the aggregation is one of the "as Fraction of" functions), those cells are fractions rather than the source metric values; in XLSX they are shown as percentages, with the fractions underneath.
 
 Dashboard reports and alerts are limited to the PDF and PNG formats; the CSV, XLSX, and Text options are only available when scheduling a report or alert for an individual chart.
 
@@ -255,7 +255,7 @@ When enabled, Superset rejects webhook configurations that use `http://` URLs.
 
 #### Internal Targets
 
-By default, Superset refuses to send webhooks to hosts that resolve to a private or internal address: loopback, link-local, private (RFC 1918), carrier-grade NAT, multicast and other non-globally-routable ranges. The check runs before each delivery and again on the address the connection actually reaches. A host that does not resolve is refused too. A refused delivery fails with `Webhook URL target host is not allowed.`
+By default, Superset refuses to send webhooks to hosts that resolve to a private or internal address: loopback, link-local, private (RFC 1918), carrier-grade NAT, multicast and other non-globally-routable ranges. The check runs before each delivery and again on the address the connection actually reaches. A host that does not resolve is refused too. When the check before delivery refuses the host, the delivery fails with `Webhook URL target host is not allowed.` When the check on the connected address refuses it, the delivery fails with a connection error, `Request target host is not allowed.`
 
 Deployments whose webhook targets live on an internal network (a chat bridge, an on-premises Mattermost or Rocket.Chat, an internal automation server) can turn the check off:
 
