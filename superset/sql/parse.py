@@ -2740,8 +2740,11 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
-    # ASCII control characters, which the scan treats as word separators.
-    _TSQL_CONTROL_CHARACTERS: re.Pattern[str] = re.compile(r"[\x00-\x1f\x7f]")
+    # ASCII control characters other than tab, LF and CR, which the scan treats
+    # as word separators. Line breaks stay as they are: they end a `--` comment.
+    _TSQL_CONTROL_CHARACTERS: re.Pattern[str] = re.compile(
+        r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]"
+    )
 
     def _is_tsql_cursor_statement(self) -> bool:
         """Recognize ``OPEN``/``CLOSE``/``DEALLOCATE <cursor>`` read as an alias."""

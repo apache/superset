@@ -2598,6 +2598,26 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
             "SET NOCOUNT ON REVERT",
             id="tsql_batch_command_head_followed_by_revert",
         ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON -- x\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_mssql",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON -- x\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_sybase",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON\r\n-- c\r\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_crlf_mssql",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON\r\n-- c\r\nDELETE FROM scratch_t",
+            id="tsql_batch_command_head_line_comment_crlf_sybase",
+        ),
     ],
 )
 def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
