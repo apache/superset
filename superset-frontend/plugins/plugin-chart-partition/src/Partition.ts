@@ -87,13 +87,16 @@ export function escapeHtml(text: string): string {
 }
 
 export interface PartitionDataNode {
-  // A plain string for the metric row and the first grouping level;
-  // an array of the full ancestor path (e.g. ["a", "a.1", "a.1.1"])
-  // for any node below that, per PartitionViz.nest_values /
-  // transformData. Consumers should read PartitionNode.name instead,
-  // which is normalized to a plain leaf string in `init`.
-  name: string | string[];
-  val: number;
+  // The metric label for the metric row; the raw dimension value for the
+  // first grouping level (a string, number or bigint, a timestamp under a
+  // time series, null for SQL NULL); an array of the full ancestor path
+  // (e.g. ["a", "a.1", "a.1.1"]) for any node below that, per
+  // PartitionViz.nest_values / transformData. Consumers should read
+  // PartitionNode.name instead, which is normalized to a plain leaf string
+  // in `init`.
+  name: unknown;
+  // transformData leaves a value empty (null) where pandas would give NaN.
+  val?: number | null;
   children?: PartitionDataNode[];
 }
 

@@ -68,7 +68,7 @@ function buildInitializedNodes(data: PartitionDataNode): PartitionNode[] {
     n.name = Array.isArray(n.data.name)
       ? n.data.name[n.data.name.length - 1]
       : n.data.name;
-    n.weight = n.data.val;
+    n.weight = n.data.val ?? 0;
   });
   root.eachAfter(n => {
     n.sum = n.children ? n.children.reduce((a, v) => a + v.weight, 0) || 1 : 1;
@@ -229,7 +229,7 @@ const nullDimensionData = transformData(
     { category: 'beta', sub: null, value: 20 },
   ],
   { groupbyLabels: ['category', 'sub'], metricLabels: ['value'] },
-) as unknown as PartitionDataNode[];
+);
 
 function renderNullDimensionChart(useRichTooltip: boolean): SVGGElement[] {
   Partition(container, {
@@ -315,7 +315,7 @@ test('breaks equal-weight ties between numeric groups in numeric order', () => {
           { name: 2, val: 50 },
           { name: 10, val: 50 },
         ],
-      } as unknown as PartitionDataNode,
+      },
     ],
   });
   const labels = Array.from(container.querySelectorAll('svg g text')).map(
@@ -358,7 +358,7 @@ test('keeps the numerically larger BIGINT group when the partition limit prunes 
           { name: 9007199254740993n, val: 50 },
           { name: 10000000000000000n, val: 50 },
         ],
-      } as unknown as PartitionDataNode,
+      },
     ],
   });
   const labels = Array.from(container.querySelectorAll('svg g text')).map(
@@ -369,19 +369,28 @@ test('keeps the numerically larger BIGINT group when the partition limit prunes 
 });
 
 // A NULL timestamp on a time series must still get the <NULL> label
-// rather than timeFormat(null)'s "null".
+// rather than timeFormat(null)'s "null". The tree is built by hand, in the
+// metric -> date -> group shape transformData gives a time series, so the
+// test doesn't depend on whether transformData keeps NULL-timestamp rows.
 const NULL_DATE_TS = Date.UTC(2020, 0, 1);
-const nullDateData = transformData(
-  [
-    { __timestamp: null, gender: 'boy', value: 10 },
-    { __timestamp: NULL_DATE_TS, gender: 'girl', value: 20 },
-  ],
+const nullDateData: PartitionDataNode[] = [
   {
-    groupbyLabels: ['gender'],
-    metricLabels: ['value'],
-    timeSeriesOption: 'time_series',
+    name: 'value',
+    val: 30,
+    children: [
+      {
+        name: null,
+        val: 10,
+        children: [{ name: [null, 'boy'], val: 10 }],
+      },
+      {
+        name: NULL_DATE_TS,
+        val: 20,
+        children: [{ name: [NULL_DATE_TS, 'girl'], val: 20 }],
+      },
+    ],
   },
-) as unknown as PartitionDataNode[];
+];
 
 function renderNullDateChart(): SVGGElement[] {
   Partition(container, {
