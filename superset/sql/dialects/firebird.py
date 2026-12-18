@@ -29,7 +29,10 @@ dataset preview, chart queries) use it. sqlglot has no Firebird dialect, and its
 generic dialect reads the ``ROWS`` keyword as a table alias and then fails on
 the number after it. This dialect parses both forms into regular ``Limit`` and
 ``Offset`` nodes, and writes them back as ``ROWS``, which every Firebird
-release since 2.0 accepts.
+release since 2.0 accepts. A row limit on one operand of a ``UNION`` and an
+offset with no row count are written as ``FIRST``/``SKIP`` instead, since a
+trailing ``ROWS`` would apply to the whole ``UNION`` and ``OFFSET`` needs
+Firebird 3.
 """
 
 from __future__ import annotations
@@ -51,6 +54,39 @@ def _plus_one(expression: exp.Expr) -> exp.Expr:
     if isinstance(expression, exp.Literal) and expression.is_int:
         return exp.Literal.number(int(expression.name) + 1)
     return exp.Add(this=expression.copy(), expression=exp.Literal.number(1))
+
+
+def _rows_bounds(
+    count: exp.Expr,
+    skip: exp.Expr,
+) -> tuple[exp.Expr, exp.Expr] | None:
+    """
+    Return ``(m, n)`` if ``count``/``skip`` are the ``(n) - (m) + 1`` and
+    ``(m) - 1`` that ``Parser._parse_rows`` builds for ``ROWS m TO n``.
+    """
+    one = exp.Literal.number(1)
+    if (
+        isinstance(skip, exp.Sub)
+        and skip.expression == one
+        and isinstance(count, exp.Add)
+        and count.expression == one
+        and isinstance(count.this, exp.Sub)
+        and count.this.expression == skip.this
+    ):
+        return skip.this.unnest(), count.this.this.unnest()
+    return None
+
+
+def _first_skip_value(expression: exp.Expr) -> str:
+    """
+    Write a ``FIRST``/``SKIP`` value, which must be an integer, a parameter, or
+    an expression in parentheses.
+    """
+    if isinstance(expression, (exp.Placeholder, exp.Parameter)) or (
+        isinstance(expression, exp.Literal) and expression.is_int
+    ):
+        return expression.sql(dialect=Firebird)
+    return exp.paren(expression.unnest(), copy=True).sql(dialect=Firebird)
 
 
 class Firebird(Dialect):
@@ -77,6 +113,8 @@ class Firebird(Dialect):
             """
             self._match(TokenType.ROWS)
             start = self._parse_term()
+            if start is None:
+                self.raise_error("Expected a row count after ROWS")
             if not self._match_text_seq("TO"):
                 return exp.Limit(expression=start)
 
@@ -103,9 +141,12 @@ class Firebird(Dialect):
             ):
                 return exp.Limit(expression=end.expression, offset=start.this)
 
+            # anything else keeps both bounds as written; the generator
+            # recognizes this shape and writes `ROWS m TO n` back unchanged
+            start, end = exp.paren(start, copy=False), exp.paren(end, copy=False)
             return exp.Limit(
                 expression=exp.Add(
-                    this=exp.Sub(this=end, expression=start),
+                    this=exp.Sub(this=end, expression=start.copy()),
                     expression=exp.Literal.number(1),
                 ),
                 offset=exp.Sub(this=start, expression=exp.Literal.number(1)),
@@ -128,7 +169,7 @@ class Firebird(Dialect):
                 value = self._parse_term()
                 self._match_r_paren()
                 return value
-            return self._parse_primary()
+            return self._parse_placeholder() or self._parse_primary()
 
         def _parse_limit(
             self,
@@ -159,20 +200,64 @@ class Firebird(Dialect):
             if isinstance(limit, exp.Limit) and limit.args.get("offset") is not None:
                 if this.args.get("offset"):
                     self.raise_error("Found multiple 'OFFSET' clauses")
-                this.set("offset", exp.Offset(expression=limit.args["offset"]))
+                offset = exp.Offset(expression=limit.args["offset"])
+                # `SKIP` belongs to its own SELECT, even in a UNION operand
+                offset.meta["top"] = limit.meta.get("top", False)
+                this.set("offset", offset)
                 limit.set("offset", None)
                 if limit.expression is None:  # `SKIP n` with no `FIRST`
                     this.set("limit", None)
 
             return this
 
+        def _parse_set_operations(self, this):  # type: ignore[no-untyped-def]
+            this = super()._parse_set_operations(this)
+
+            # sqlglot moves the last operand's offset onto the whole set
+            # operation; put back one that came from that operand's `SKIP`.
+            offset = (
+                this.args.get("offset") if isinstance(this, exp.SetOperation) else None
+            )
+            if offset is not None and offset.meta.get("top"):
+                operand = this
+                while isinstance(operand, exp.SetOperation):
+                    operand = operand.expression
+                operand.set("offset", offset.pop())
+
+            return this
+
     class Generator(generator.Generator):
         """Firebird SQL generator."""
 
-        def limit_sql(self, expression: exp.Limit, top: bool = False) -> str:
-            if top or expression.is_limit_all:
-                return super().limit_sql(expression, top=top)
+        # a UNION operand's limit is written as `FIRST`/`SKIP`, not parenthesized
+        SET_OP_LIMITS = True
 
+        def select_sql(self, expression: exp.Select) -> str:
+            limit = expression.args.get("limit")
+            offset = expression.args.get("offset")
+            in_set_op = isinstance(expression.parent, exp.SetOperation)
+            if not (
+                (limit is None and offset is not None)
+                or (in_set_op and isinstance(limit, exp.Limit))
+            ):
+                return super().select_sql(expression)
+
+            # `SELECT FIRST m SKIP n ...`
+            clauses = []
+            if limit is not None:
+                clauses.append(f"FIRST {_first_skip_value(limit.expression)}")
+            if offset is not None:
+                clauses.append(f"SKIP {_first_skip_value(offset.expression)}")
+            select = expression.copy()
+            for arg in ("limit", "offset", "with_"):
+                select.set(arg, None)
+            sql = super().select_sql(select)
+            return self.prepend_ctes(
+                expression,
+                f"SELECT {' '.join(clauses)}{sql[len('SELECT') :]}",
+            )
+
+        def limit_sql(self, expression: exp.Limit, top: bool = False) -> str:
             this = self.sql(expression, "this")
             count = expression.expression
             parent = expression.parent
@@ -191,6 +276,10 @@ class Firebird(Dialect):
                 end = int(skip.name) + int(count.name)
                 return f"{this}{self.seg('ROWS')} {start} TO {end}"
 
+            if bounds := _rows_bounds(count, skip):
+                start_sql, end_sql = (self.sql(bound) for bound in bounds)
+                return f"{this}{self.seg('ROWS')} {start_sql} TO {end_sql}"
+
             start_sql = self.sql(_plus_one(skip))
             end_sql = self.sql(exp.Add(this=skip.copy(), expression=count.copy()))
             return f"{this}{self.seg('ROWS')} {start_sql} TO {end_sql}"
@@ -199,6 +288,6 @@ class Firebird(Dialect):
             # with a row count, the offset is part of `ROWS m TO n`
             parent = expression.parent
             limit = parent.args.get("limit") if parent else None
-            if isinstance(limit, exp.Limit) and not limit.is_limit_all:
+            if isinstance(limit, exp.Limit):
                 return self.sql(expression, "this")
             return f"{super().offset_sql(expression)} ROWS"

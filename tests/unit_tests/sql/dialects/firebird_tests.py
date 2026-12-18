@@ -17,6 +17,7 @@
 
 import pytest
 from sqlglot import exp, parse_one
+from sqlglot.errors import ParseError
 
 from superset.sql.dialects.firebird import Firebird
 from superset.sql.parse import SQLScript, SQLStatement
@@ -32,7 +33,7 @@ from superset.sql.parse import SQLScript, SQLStatement
         ("SELECT * FROM t \n ROWS 2 + 1 TO 2 + 5", 5, 2, "SELECT * FROM t ROWS 3 TO 7"),
         ("SELECT FIRST 10 * FROM t", 10, None, "SELECT * FROM t ROWS 10"),
         ("SELECT FIRST 10 SKIP 5 a FROM t", 10, 5, "SELECT a FROM t ROWS 6 TO 15"),
-        ("SELECT SKIP 5 a FROM t", None, 5, "SELECT a FROM t OFFSET 5 ROWS"),
+        ("SELECT SKIP 5 a FROM t", None, 5, "SELECT SKIP 5 a FROM t"),
         (
             "SELECT FIRST 3 DISTINCT a FROM t ORDER BY a",
             3,
@@ -104,3 +105,81 @@ def test_engine_uses_firebird_dialect() -> None:
         'SELECT\n  "AMOUNT"\nFROM "SALES"\nROWS 100'
     )
     assert SQLStatement(sql, "firebird").get_limit_value() == 100
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        # placeholders in `FIRST`/`SKIP` stay row limits
+        ("SELECT FIRST ? a FROM t", "SELECT a FROM t ROWS ?"),
+        ("SELECT SKIP ? a FROM t", "SELECT SKIP ? a FROM t"),
+        ("SELECT FIRST ? SKIP 5 a FROM t", "SELECT a FROM t ROWS 6 TO 5 + ?"),
+        ("SELECT FIRST (1 + 2) a FROM t", "SELECT a FROM t ROWS 1 + 2"),
+        # bounds that aren't both integers are written back as they were
+        ("SELECT a FROM t ROWS ? TO ?", "SELECT a FROM t ROWS ? TO ?"),
+        ("SELECT a FROM t ROWS :m TO :n", "SELECT a FROM t ROWS :m TO :n"),
+        ("SELECT a FROM t ROWS 2 + 1 TO 10", "SELECT a FROM t ROWS 2 + 1 TO 10"),
+        ("SELECT a FROM t ROWS 10 - 2 TO 10", "SELECT a FROM t ROWS 10 - 2 TO 10"),
+        # sqlalchemy-firebird's `ROWS o + 1 TO o + n` with bound parameters
+        ("SELECT a FROM t ROWS ? + 1 TO ? + ?", "SELECT a FROM t ROWS ? + 1 TO ? + ?"),
+        ("SELECT a FROM t ROWS 2 + 1 TO 2 + ?", "SELECT a FROM t ROWS 3 TO 2 + ?"),
+        ("SELECT a FROM t LIMIT 5", "SELECT a FROM t ROWS 5"),
+        (
+            "WITH x AS (SELECT 1 AS a) SELECT SKIP 5 a FROM x",
+            "WITH x AS (SELECT 1 AS a) SELECT SKIP 5 a FROM x",
+        ),
+    ],
+)
+def test_round_trip(sql: str, expected: str) -> None:
+    """
+    Row limits that aren't plain integers keep their meaning when regenerated.
+    """
+    assert parse_one(sql, dialect=Firebird).sql(dialect=Firebird) == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT a FROM t UNION ALL SELECT SKIP 2 b FROM u",
+        "SELECT a FROM t UNION ALL SELECT FIRST 2 b FROM u",
+        "SELECT FIRST 2 SKIP 1 a FROM t UNION ALL SELECT FIRST 2 SKIP 3 b FROM u",
+        "SELECT a FROM t UNION ALL SELECT FIRST (1 + 2) b FROM u",
+        "SELECT a FROM t UNION ALL SELECT b FROM u ROWS 3",
+        "SELECT a FROM t UNION ALL SELECT b FROM u ROWS 3 TO 5",
+        "SELECT a FROM t UNION SELECT b FROM u OFFSET 4 ROWS",
+    ],
+)
+def test_set_operation_limits(sql: str) -> None:
+    """
+    `FIRST`/`SKIP` stay on their own UNION operand, and a trailing `ROWS` stays
+    on the whole UNION.
+    """
+    assert parse_one(sql, dialect=Firebird).sql(dialect=Firebird) == sql
+
+
+def test_skip_on_union_operand_is_not_moved() -> None:
+    """
+    `SKIP` on the last UNION operand skips rows of that operand only.
+    """
+    ast = parse_one(
+        "SELECT a FROM t UNION ALL SELECT SKIP 2 b FROM u",
+        dialect=Firebird,
+    )
+
+    assert ast.args.get("offset") is None
+    assert ast.expression.args["offset"].expression == exp.Literal.number(2)
+
+
+@pytest.mark.parametrize(
+    "sql, error",
+    [
+        ("SELECT a FROM t rows", "Expected a row count after ROWS"),
+        ("SELECT SKIP 2 a FROM t OFFSET 3 ROWS", "Found multiple 'OFFSET' clauses"),
+    ],
+)
+def test_invalid_row_limits(sql: str, error: str) -> None:
+    """
+    `ROWS` with no row count, or two offsets, is an error.
+    """
+    with pytest.raises(ParseError, match=error):
+        parse_one(sql, dialect=Firebird)
