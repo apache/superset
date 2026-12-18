@@ -708,33 +708,51 @@ test('A Big Number with Trendline chart keeps its data exports', async () => {
   expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
 });
 
-test('Export to Pivoted Excel finds the pivot table of an unsaved chart', async () => {
-  const mockGetChartKey = exploreUtils.getChartKey as jest.Mock;
-  const { getChartKey: actualGetChartKey } = jest.requireActual(
-    'src/explore/exploreUtils',
-  );
-  mockGetChartKey.mockImplementation(actualGetChartKey);
-  try {
-    render(
-      <TestComponent {...defaultProps} slice={undefined as unknown as Slice} />,
-      {
-        useRedux: true,
-        initialState: {
-          explore: { form_data: { viz_type: 'pivot_table_v2' } },
+test.each([
+  ['a saved chart', { slice: { slice_id: 42 } }, 42],
+  ['a chart known only by form data', { form_data: { slice_id: 42 } }, 42],
+  ['an unsaved chart', {}, 0],
+])(
+  'Export to Pivoted Excel finds the pivot table of %s',
+  async (_label, exploreState, expectedKey) => {
+    const mockGetChartKey = exploreUtils.getChartKey as jest.Mock;
+    const { getChartKey: actualGetChartKey } = jest.requireActual(
+      'src/explore/exploreUtils',
+    );
+    mockGetChartKey.mockImplementation(actualGetChartKey);
+    try {
+      // No `slice` prop, so the selector can only come from Explore state.
+      render(
+        <TestComponent
+          {...defaultProps}
+          slice={undefined as unknown as Slice}
+        />,
+        {
+          useRedux: true,
+          initialState: {
+            explore: {
+              ...exploreState,
+              form_data: {
+                viz_type: 'pivot_table_v2',
+                ...(exploreState as { form_data?: object }).form_data,
+              },
+            },
+            charts: { [expectedKey]: { ...chart, id: expectedKey } },
+          },
         },
-      },
-    );
+      );
 
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
-    await userEvent.click(await screen.findByText('Export to Pivoted Excel'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
+      await userEvent.click(await screen.findByText('Export to Pivoted Excel'));
 
-    expect(exportPivotExcel).toHaveBeenCalledWith(
-      '#chart-id-0 .pvtTable',
-      'pivoted_xlsx',
-      mockAddWarningToast,
-    );
-  } finally {
-    mockGetChartKey.mockImplementation(() => 'test_chart_key');
-  }
-});
+      expect(exportPivotExcel).toHaveBeenCalledWith(
+        `#chart-id-${expectedKey} .pvtTable`,
+        'pivoted_xlsx',
+        mockAddWarningToast,
+      );
+    } finally {
+      mockGetChartKey.mockImplementation(() => 'test_chart_key');
+    }
+  },
+);

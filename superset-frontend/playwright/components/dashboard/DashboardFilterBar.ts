@@ -31,6 +31,7 @@ export class DashboardFilterBar {
     APPLY_BUTTON: '[data-test="filter-bar__apply-button"]',
     CLEAR_BUTTON: '[data-test="filter-bar__clear-button"]',
     SETTINGS_BUTTON: '[data-test="filterbar-orientation-icon"]',
+    COLLAPSED: '[data-test="filter-bar__collapsable"]',
   } as const;
 
   constructor(private readonly page: Page) {}
@@ -107,6 +108,18 @@ export class DashboardFilterBar {
       this.page,
       this.root.locator(DashboardFilterBar.SELECTORS.CLEAR_BUTTON),
     ).click();
+  }
+
+  /**
+   * Opens the vertical filter bar from its collapsed strip. A dashboard with
+   * no native filters renders the bar collapsed, which hides the settings
+   * menu {@link openNativeFiltersConfigModal} goes through.
+   */
+  async expand(): Promise<void> {
+    await this.page.locator(DashboardFilterBar.SELECTORS.COLLAPSED).click();
+    await this.root
+      .locator(DashboardFilterBar.SELECTORS.SETTINGS_BUTTON)
+      .waitFor({ state: 'visible' });
   }
 
   /**
