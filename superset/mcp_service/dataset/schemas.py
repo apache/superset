@@ -56,6 +56,7 @@ from superset.mcp_service.common.pagination_schemas import (
 )
 from superset.mcp_service.common.time_range_validation import (
     EXPLICIT_RANGE_EXAMPLE,
+    normalize_time_grain,
     validate_time_range,
 )
 from superset.mcp_service.privacy import (
@@ -1655,8 +1656,17 @@ class QueryDatasetRequest(QueryCacheControl):
     time_column: str | None = Field(
         default=None,
         description=(
-            "Temporal column to apply time_range to. "
+            "Temporal column for time_range and time_grain. "
             "Defaults to the dataset's main datetime column."
+        ),
+    )
+    time_grain: str | None = Field(
+        default=None,
+        description=(
+            "Optional time grain as an ISO-8601 duration (P1D, P1W, P1M, P3M, "
+            "P1Y, PT1H, PT1M, PT1S) or grain name (day, week, month, quarter, "
+            "year, hour, minute, second). Applies to time_column, else the "
+            "first datetime column in columns, else main_dttm_col."
         ),
     )
     order_by: List[str] | None = Field(
@@ -1685,6 +1695,12 @@ class QueryDatasetRequest(QueryCacheControl):
     @classmethod
     def _validate_time_range(cls, v: str | None) -> str | None:
         return validate_time_range(v)
+
+    @field_validator("time_grain")
+    @classmethod
+    def _normalize_time_grain(cls, value: str | None) -> str | None:
+        """Normalize grain names while leaving durations for dataset validation."""
+        return normalize_time_grain(value)
 
     @model_validator(mode="after")
     def validate_metrics_or_columns(self) -> "QueryDatasetRequest":
