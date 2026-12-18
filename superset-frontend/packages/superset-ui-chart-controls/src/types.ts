@@ -157,6 +157,7 @@ export interface PartitionFilterMapping {
 }
 
 export interface ControlPanelState {
+  compatibility?: import('./utils/semanticGrainChoices').SemanticGrainState['compatibility'];
   slice: {
     slice_id: number;
   };
@@ -333,6 +334,14 @@ export interface BaseControlConfig<
    * set. Use `shouldMapStateToProps` to recompute a control's own props.
    */
   validationDependencies?: string[];
+  /**
+   * For a Sort by control: the controls that hold the chart's metrics. On a
+   * semantic view, Sort by offers only those metrics, and removing the sorted
+   * metric from them clears the sort. Set it with `sortBySelectedMetrics`, which
+   * also lists them in `validationDependencies`. `null` (set by
+   * `sortByAnyMetric`) keeps every metric on offer.
+   */
+  selectedMetricControls?: string[] | null;
   /**
    * Add additional props to chart control.
    */
@@ -613,6 +622,12 @@ export type ColorFormatters = {
   toTextColor?: boolean;
   columnFormatting?: string;
   objectFormatting?: ObjectFormattingEnum;
+  // Carried so a consumer can tell whether the rule compares numerically or as
+  // text before deciding how to hand the value to getColorFromValue.
+  operator?: Comparator;
+  // A text column stores its target as a string, and Equal compares it
+  // strictly, so the consumer has to know which kind it is holding.
+  targetValue?: number | string;
   getColorFromValue: (
     value: number | string | boolean | null,
   ) => string | undefined;
