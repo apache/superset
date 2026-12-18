@@ -1017,6 +1017,22 @@ class DashboardDAO(BaseDAO[Dashboard]):
         )
 
     @staticmethod
+    def refresh_metadata_for_validation(dashboard: Dashboard) -> None:
+        """Read clean metadata for validation and audit without locking the row.
+
+        A prior lookup may have populated the identity map before another
+        save committed. Preserve pending edits owned by this transaction.
+        """
+        state: InstanceState[Dashboard] | None = sa_inspect(dashboard, raiseerr=False)
+        if (
+            state is not None
+            and state.persistent
+            and not state.attrs.json_metadata.history.has_changes()
+        ):
+            with db.session.no_autoflush:
+                db.session.refresh(dashboard, attribute_names=["json_metadata"])
+
+    @staticmethod
     def lock_metadata(dashboard: Dashboard) -> None:
         """Lock a saved dashboard and refresh the state used by metadata merges.
 

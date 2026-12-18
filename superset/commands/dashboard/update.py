@@ -233,7 +233,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
 
         incoming = self._properties.get("json_metadata")
         if incoming and is_feature_enabled("AUTO_REFRESH_POLICY"):
-            DashboardDAO.lock_metadata(self._model)
+            DashboardDAO.refresh_metadata_for_validation(self._model)
         stored = stored_metadata(self._model.json_metadata)
         submitted: dict[str, Any] = {}
         metadata = stored.copy()

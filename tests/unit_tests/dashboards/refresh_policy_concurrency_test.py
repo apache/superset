@@ -14,17 +14,20 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""A save checks the refresh policy against the row it locks and writes."""
+"""Refresh policy validation and audit after another session commits."""
 
 from collections.abc import Iterator
-from typing import Any
-from unittest.mock import patch
+from typing import Any, TYPE_CHECKING
+from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy.orm.session import Session
 
 from superset.extensions import feature_flag_manager
 from superset.utils import json
+
+if TYPE_CHECKING:
+    from superset.models.dashboard import Dashboard
 
 ALLOWED: dict[str, Any] = {
     "refresh_frequency": 0,
@@ -51,7 +54,7 @@ def session_with_data(session: Session) -> Iterator[Session]:
     session.rollback()
 
 
-def _stale_dashboard(session: Session, stored: dict[str, Any]) -> Any:
+def _stale_dashboard(session: Session, stored: dict[str, Any]) -> "Dashboard":
     """Load the dashboard with ``stored`` metadata, as a request would."""
     from superset.models.dashboard import Dashboard
 
@@ -73,6 +76,19 @@ def _commit_concurrently(session: Session, metadata: dict[str, Any]) -> None:
         writer.commit()
 
 
+def _put(stale: "Dashboard", metadata: dict[str, Any]) -> None:
+    """Run the update command against a dashboard loaded before the other save."""
+    from superset.commands.dashboard.update import UpdateDashboardCommand
+    from superset.daos.dashboard import DashboardDAO
+
+    with (
+        patch("superset.commands.dashboard.update.security_manager", MagicMock()),
+        patch("superset.commands.dashboard.update.compute_subjects"),
+        patch.object(DashboardDAO, "find_by_id", return_value=stale),
+    ):
+        UpdateDashboardCommand(100, {"json_metadata": json.dumps(metadata)}).run()
+
+
 def _stored(session: Session) -> dict[str, Any]:
     from superset.models.dashboard import Dashboard
 
@@ -83,16 +99,16 @@ def _stored(session: Session) -> dict[str, Any]:
 def test_mcp_update_refuses_a_frequency_against_a_concurrent_prohibit(
     session_with_data: Session,
 ) -> None:
-    """The check sees the prohibit committed before the lock and refuses."""
+    """Validation sees a prohibition committed after the initial lookup."""
     from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
     from superset.mcp_service.dashboard.tool.update_dashboard import (
-        _validate_update_request_on_locked_row,
+        _validate_update_request,
     )
 
     stale = _stale_dashboard(session_with_data, ALLOWED)
     _commit_concurrently(session_with_data, PROHIBITED)
 
-    error = _validate_update_request_on_locked_row(
+    error = _validate_update_request(
         stale, UpdateDashboardRequest(identifier=100, refresh_frequency=60)
     )
 
@@ -102,16 +118,15 @@ def test_mcp_update_refuses_a_frequency_against_a_concurrent_prohibit(
     assert _stored(session_with_data) == PROHIBITED
 
 
-def test_mcp_update_logs_the_locked_policy_as_old(
+def test_mcp_update_logs_the_stored_policy_as_old(
     session_with_data: Session,
 ) -> None:
     """The audit log credits this save with its own change only."""
     from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
     from superset.mcp_service.dashboard.tool.update_dashboard import (
         _apply_field_updates,
-        _validate_update_request_on_locked_row,
+        _validate_update_request,
     )
-    from superset.models.core import Log
 
     stale = _stale_dashboard(session_with_data, ALLOWED)
     concurrent = {
@@ -129,97 +144,47 @@ def test_mcp_update_logs_the_locked_policy_as_old(
         },
     )
 
-    assert _validate_update_request_on_locked_row(stale, request) is None
+    assert _validate_update_request(stale, request) is None
     _apply_field_updates(stale, request)
     session_with_data.commit()
 
+    assert _logged_old_policy(session_with_data) == concurrent["auto_refresh_policy"]
+
+
+def _logged_old_policy(session: Session) -> dict[str, Any]:
+    """Return the previous policy in the sole change record."""
+    from superset.models.core import Log
+
     log: Log = (
-        session_with_data.query(Log)
-        .filter_by(action="dashboard_refresh_policy_changed")
-        .one()
+        session.query(Log).filter_by(action="dashboard_refresh_policy_changed").one()
     )
-    assert json.loads(log.json)["old"] == concurrent["auto_refresh_policy"]
+    return json.loads(log.json)["old"]
 
 
 def test_put_refuses_a_frequency_against_a_concurrent_prohibit(
     session_with_data: Session,
 ) -> None:
-    """A PUT of ``refresh_frequency`` alone is checked against the locked row."""
+    """A PUT of ``refresh_frequency`` alone is checked against the stored policy."""
     from superset.commands.dashboard.exceptions import (
         DashboardRefreshPolicyInvalidError,
     )
-    from superset.commands.dashboard.update import UpdateDashboardCommand
-    from superset.daos.dashboard import DashboardDAO
 
     stale = _stale_dashboard(session_with_data, ALLOWED)
     _commit_concurrently(session_with_data, PROHIBITED)
-    command = UpdateDashboardCommand(
-        100, {"json_metadata": json.dumps({"refresh_frequency": 60})}
-    )
-
-    with (
-        patch("superset.commands.dashboard.update.security_manager"),
-        patch("superset.commands.dashboard.update.compute_subjects"),
-        patch.object(DashboardDAO, "find_by_id", return_value=stale),
-        pytest.raises(DashboardRefreshPolicyInvalidError),
-    ):
-        command.run()
+    with pytest.raises(DashboardRefreshPolicyInvalidError):
+        _put(stale, {"refresh_frequency": 60})
 
     assert _stored(session_with_data) == PROHIBITED
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-@pytest.mark.parametrize("with_metadata", [True, False])
-def test_metadata_locks_on_save(
-    session_with_data: Session, enabled: bool, with_metadata: bool
-) -> None:
-    """Only enabled metadata writes add a validation lock before the merge."""
-    from superset.commands.dashboard.update import UpdateDashboardCommand
-    from superset.daos.dashboard import DashboardDAO
-    from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
-    from superset.mcp_service.dashboard.tool.update_dashboard import (
-        _apply_field_updates,
-        _validate_update_request_on_locked_row,
-    )
-
-    dashboard = _stale_dashboard(session_with_data, ALLOWED)
-    metadata = {"refresh_frequency": 60} if with_metadata else {}
-    properties = {"dashboard_title": "Renamed"}
-    if with_metadata:
-        properties["json_metadata"] = json.dumps(metadata)
-
-    with (
-        patch.dict(
-            feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
-        ),
-        patch("superset.commands.dashboard.update.security_manager"),
-        patch("superset.commands.dashboard.update.compute_subjects"),
-        patch.object(DashboardDAO, "find_by_id", return_value=dashboard),
-        patch.object(
-            DashboardDAO, "lock_metadata", wraps=DashboardDAO.lock_metadata
-        ) as lock,
-    ):
-        UpdateDashboardCommand(100, properties).run()
-        assert lock.call_count == int(with_metadata) + int(enabled and with_metadata)
-        lock.reset_mock()
-        request = UpdateDashboardRequest(
-            identifier=100, dashboard_title="Changed", json_metadata_overrides=metadata
-        )
-        assert _validate_update_request_on_locked_row(dashboard, request) is None
-        assert lock.call_count == int(enabled and with_metadata)
-        _apply_field_updates(dashboard, request)
-        session_with_data.commit()
-        assert lock.call_count == int(with_metadata) + int(enabled and with_metadata)
-
-
-def test_mcp_repairs_one_bound_on_locked_row(session_with_data: Session) -> None:
+def test_mcp_repairs_one_bound_after_another_save(session_with_data: Session) -> None:
     """The submitted bound is checked separately from concurrent low values."""
     from flask import current_app
 
     from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
     from superset.mcp_service.dashboard.tool.update_dashboard import (
         _apply_field_updates,
-        _validate_update_request_on_locked_row,
+        _validate_update_request,
     )
 
     stale = _stale_dashboard(session_with_data, ALLOWED)
@@ -235,7 +200,7 @@ def test_mcp_repairs_one_bound_on_locked_row(session_with_data: Session) -> None
                 "auto_refresh_policy": {"maximum_refresh_interval": 300}
             },
         )
-        assert _validate_update_request_on_locked_row(stale, request) is None
+        assert _validate_update_request(stale, request) is None
         _apply_field_updates(stale, request)
         session_with_data.commit()
         assert _stored(session_with_data) == {
@@ -249,18 +214,15 @@ def test_mcp_repairs_one_bound_on_locked_row(session_with_data: Session) -> None
                 "auto_refresh_policy": {"minimum_refresh_interval": 10}
             },
         )
-        error = _validate_update_request_on_locked_row(stale, echo)
+        error = _validate_update_request(stale, echo)
         assert error is not None
         assert "minimum_refresh_interval" in error.error
         assert "refresh_frequency" in error.error
 
 
-def test_put_preserves_low_bound_from_locked_row(session_with_data: Session) -> None:
-    """A missing bound comes from the lock, not the initial dashboard read."""
+def test_put_preserves_low_bound_from_another_save(session_with_data: Session) -> None:
+    """A partial edit inherits the bound committed after the initial lookup."""
     from flask import current_app
-
-    from superset.commands.dashboard.update import UpdateDashboardCommand
-    from superset.daos.dashboard import DashboardDAO
 
     stale = _stale_dashboard(session_with_data, ALLOWED)
     bounds = {"minimum_refresh_interval": 30}
@@ -268,16 +230,44 @@ def test_put_preserves_low_bound_from_locked_row(session_with_data: Session) -> 
         session_with_data, {"auto_refresh_policy": bounds, "refresh_frequency": 0}
     )
     metadata = {"auto_refresh_policy": {"maximum_refresh_interval": 300}}
-    with (
-        patch.dict(
-            current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 60}
-        ),
-        patch("superset.commands.dashboard.update.security_manager"),
-        patch("superset.commands.dashboard.update.compute_subjects"),
-        patch.object(DashboardDAO, "find_by_id", return_value=stale),
+    with patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 60}
     ):
-        UpdateDashboardCommand(100, {"json_metadata": json.dumps(metadata)}).run()
+        _put(stale, metadata)
     assert _stored(session_with_data)["auto_refresh_policy"] == {
         **bounds,
         "maximum_refresh_interval": 300,
     }
+    assert _logged_old_policy(session_with_data) == bounds
+
+
+@pytest.mark.parametrize("via_mcp", [False, True], ids=["put", "mcp"])
+def test_unrelated_edit_preserves_a_concurrent_prohibition(
+    session_with_data: Session, via_mcp: bool
+) -> None:
+    """Omitting both refresh fields keeps the newer pair and its attribution."""
+    from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
+    from superset.mcp_service.dashboard.tool.update_dashboard import (
+        _apply_field_updates,
+        _validate_update_request,
+    )
+    from superset.models.core import Log
+
+    stale = _stale_dashboard(session_with_data, {**ALLOWED, "refresh_frequency": 60})
+    _commit_concurrently(session_with_data, PROHIBITED)
+    edit = {"cross_filters_enabled": True}
+    if via_mcp:
+        request = UpdateDashboardRequest(identifier=100, json_metadata_overrides=edit)
+        assert _validate_update_request(stale, request) is None
+        _apply_field_updates(stale, request)
+        session_with_data.commit()
+    else:
+        _put(stale, edit)
+
+    assert _stored(session_with_data) == {**PROHIBITED, **edit}
+    assert (
+        session_with_data.query(Log)
+        .filter_by(action="dashboard_refresh_policy_changed")
+        .first()
+        is None
+    )

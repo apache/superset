@@ -36,11 +36,6 @@ The write fence follows the conditional-write approach in
   reading the keys they will merge. The caller owns commit or rollback, which
   releases the lock. Taking a lock without refreshing the identity-map value
   does not prevent a stale merge.
-- With `AUTO_REFRESH_POLICY` enabled, a dashboard PUT with metadata or an
-  MCP update with metadata overrides locks before validation. The policy
-  check and the old value for change logging must see the same saved row
-  as the merge. The merge retains its own lock for other callers. A
-  validation failure rolls back the transaction and releases the lock.
 - A Core no-op UPDATE acquires the write lock on PostgreSQL, MySQL and SQLite.
   Pin columns with update defaults to themselves so the fence changes neither
   audit fields nor version history. A missing or soft-deleted row is refused.
