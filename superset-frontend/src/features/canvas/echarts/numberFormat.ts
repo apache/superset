@@ -28,7 +28,12 @@
  */
 import { isPlainObject } from 'lodash-es';
 import { getNumberFormatter, NumberFormats } from '@superset-ui/core';
-import { valueFormatter, type ValueFormatter } from '../valueFormat';
+import {
+  exactFormat,
+  metricFormat,
+  valueFormatter,
+  type ValueFormatter,
+} from '../valueFormat';
 import type { FieldMetadata } from './chartData';
 import { axisFieldFormat } from './fieldFormats';
 
@@ -262,10 +267,15 @@ function withAxisFormat(
     : {};
   const { formatter } = axisLabel;
   const format = isOffsetAxis(record) ? axisLabelFull : axisLabelDefault;
+  // An offset axis keeps the saved currency and units but never compacts,
+  // which would print neighbouring ticks alike.
   const inherited = field
     ? valueFormatter(
         field,
         isOffsetAxis(record) ? ',' : NumberFormats.SMART_NUMBER,
+        isOffsetAxis(record)
+          ? exactFormat(metricFormat(field)?.d3format)
+          : undefined,
       )
     : undefined;
   if (formatter === undefined) {
