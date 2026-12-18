@@ -1049,6 +1049,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         schema: str | None = None,
         nullpool: bool = True,
         source: utils.QuerySource | None = None,
+        *,
+        cacheable: bool = True,
     ) -> Engine:
         """
         Context manager for a SQLAlchemy engine.
@@ -1057,6 +1059,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         context manager (as opposed to the engine directly) is important because we need
         to potentially establish SSH tunnels before the connection is created, and clean
         them up once the engine is no longer used.
+
+        Set ``cacheable=False`` for a private engine when testing unsaved edits.
         """
 
         sqlalchemy_uri = self.sqlalchemy_uri_decrypted
@@ -1106,7 +1110,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         nullpool=nullpool,
                         source=source,
                         sqlalchemy_uri=sqlalchemy_uri,
-                        cacheable=not prequeries,
+                        cacheable=cacheable and not prequeries,
                     )
                     from superset.sql.execution.cancellation import cancellable_engine
 
@@ -1208,7 +1212,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             )
         # Embedded guests do not use OAuth2 tokens or redirect URLs, including when
         # a worker restores their identity without a request context.
-        oauth2_config = None if embedded_fallback else self.get_oauth2_config()
+        oauth2_config = (
+            None
+            if embedded_fallback or self.db_engine_spec.resolves_oauth2_token_on_connect
+            else self.get_oauth2_config()
+        )
         access_token = (
             get_oauth2_access_token(
                 oauth2_config,
@@ -1995,8 +2003,38 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def safe_sqlalchemy_uri(self) -> str:
         return self.sqlalchemy_uri
 
+    @property
+    def oauth2_grant_cache_key(self) -> str:
+        """Partition a user's cached data across revocation and reauthorization."""
+        user_id = utils.get_user_id()
+        prefix = f"user:{user_id}:grant"
+        if self.id is None or user_id is None:
+            return f"{prefix}:missing"
+
+        # Consent replaces the row, while token refresh updates it in place.
+        # SQLite can reuse a deleted ID. Select only non-secret columns.
+        grant = (
+            db.session.query(
+                DatabaseUserOAuth2Tokens.id, DatabaseUserOAuth2Tokens.created_on
+            )
+            .filter_by(database_id=self.id, user_id=user_id)
+            .one_or_none()
+        )
+        if grant is None:
+            return f"{prefix}:missing"
+        created = grant.created_on.isoformat() if grant.created_on else ""
+        return f"{prefix}:{grant.id}:{created}"
+
+    @property
+    def _metadata_cache_prefix(self) -> str:
+        """Scope discovery results to the identity whose grants produced them."""
+        prefix = f"db:{self.id}"
+        if self.db_engine_spec.requires_per_user_caching(self):
+            return f"{prefix}:{self.oauth2_grant_cache_key}"
+        return prefix
+
     @cache_util.memoized_func(
-        key="db:{self.id}:catalog:{catalog}:schema:{schema}:table_list",
+        key="{self._metadata_cache_prefix}:catalog:{catalog}:schema:{schema}:table_list",
         cache=cache_manager.cache,
     )
     def get_all_table_names_in_schema(
@@ -2031,7 +2069,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             raise self.db_engine_spec.get_dbapi_mapped_exception(ex) from ex
 
     @cache_util.memoized_func(
-        key="db:{self.id}:catalog:{catalog}:schema:{schema}:view_list",
+        key="{self._metadata_cache_prefix}:catalog:{catalog}:schema:{schema}:view_list",
         cache=cache_manager.cache,
     )
     def get_all_view_names_in_schema(
@@ -2066,7 +2104,10 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             raise self.db_engine_spec.get_dbapi_mapped_exception(ex) from ex
 
     @cache_util.memoized_func(
-        key="db:{self.id}:catalog:{catalog}:schema:{schema}:materialized_view_list",
+        key=(
+            "{self._metadata_cache_prefix}:catalog:{catalog}:schema:{schema}"
+            ":materialized_view_list"
+        ),
         cache=cache_manager.cache,
     )
     def get_all_materialized_view_names_in_schema(
@@ -2121,7 +2162,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             yield inspector
 
     @cache_util.memoized_func(
-        key="db:{self.id}:catalog:{catalog}:schema_list",
+        key="{self._metadata_cache_prefix}:catalog:{catalog}:schema_list",
         cache=cache_manager.cache,
     )
     def get_all_schema_names(self, *, catalog: str | None = None) -> set[str]:
@@ -2139,7 +2180,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             raise self.db_engine_spec.get_dbapi_mapped_exception(ex) from ex
 
     @cache_util.memoized_func(
-        key="db:{self.id}:catalog_list",
+        key="{self._metadata_cache_prefix}:catalog_list",
         cache=cache_manager.cache,
     )
     def get_all_catalog_names(self) -> set[str]:
@@ -2540,6 +2581,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         admins to create custom OAuth2 clients from the Superset UI, and assign them to
         specific databases.
         """
+        if not self.db_engine_spec.allows_database_oauth2(self):
+            return False
         try:
             client_config = self.get_oauth2_config()
         except ValidationError:
@@ -2560,6 +2603,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         admins to create custom OAuth2 clients from the Superset UI, and assign them to
         specific databases.
         """
+        if not self.db_engine_spec.allows_database_oauth2(self):
+            return None
         try:
             encrypted_extra = json.loads(self.encrypted_extra or "{}")
         except json.JSONDecodeError as ex:

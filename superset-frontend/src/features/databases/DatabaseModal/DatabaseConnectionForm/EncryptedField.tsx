@@ -176,6 +176,13 @@ export const EncryptedField = ({
       )}
       {showCredentialsInfo && (
         <>
+          {db?.engine === Engines.BigQuery && (
+            <p>
+              {t(
+                'For per-user OAuth2, use the SQLAlchemy URI form below and enable both impersonation and BigQuery OAuth2 under Advanced → Security.',
+              )}
+            </p>
+          )}
           <FormLabel>
             {t('How do you want to enter service account credentials?')}
           </FormLabel>

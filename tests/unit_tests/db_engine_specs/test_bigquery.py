@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any, Optional
 from unittest import mock
 
+import pandas as pd
 import pytest
 from google.cloud.bigquery import SchemaField
 from pytest_mock import MockerFixture
@@ -33,7 +34,12 @@ from sqlalchemy_bigquery import BigQueryDialect
 
 from superset.app import SupersetApp
 from superset.sql.parse import Table
-from superset.superset_typing import FetchedRows, ResultSetColumnType
+from superset.superset_typing import (
+    FetchedRows,
+    OAuth2ClientConfig,
+    OAuth2State,
+    ResultSetColumnType,
+)
 from superset.utils import json
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
@@ -190,7 +196,10 @@ def test_get_parameters_from_uri_serializable() -> None:
         "bigquery://dbt-tutorial-347100/",
         {"access_token": "TOP_SECRET"},
     )
-    assert parameters == {"access_token": "TOP_SECRET", "query": {}}
+    assert parameters == {
+        "project_id": "dbt-tutorial-347100",
+        "query": {},
+    }
     assert json.loads(json.dumps(parameters)) == parameters
 
 
@@ -507,8 +516,12 @@ def test_get_client_resolves_uri_project_with_application_default_credentials(
     client.assert_called_once_with(credentials=credentials, project=expected_project)
 
 
+@pytest.mark.parametrize("catalog", [None, "other_project"])
+@pytest.mark.parametrize("schema", [None, "my_dataset"])
 def test_get_time_partition_column_uses_catalog_in_table_reference(
     mocker: MockerFixture,
+    catalog: str | None,
+    schema: str | None,
 ) -> None:
     """
     Test that partition metadata lookup preserves the BigQuery project.
@@ -520,15 +533,56 @@ def test_get_time_partition_column_uses_catalog_in_table_reference(
     get_engine = mocker.patch.object(BigQueryEngineSpec, "get_engine")
     get_engine.return_value.__enter__.return_value = engine
     client = mocker.patch.object(BigQueryEngineSpec, "_get_client").return_value
+    engine.url = make_url("bigquery://data-project/default_dataset")
+    client.project = "billing-project"
     client.get_table.return_value.time_partitioning.field = "ds"
 
     result = BigQueryEngineSpec.get_time_partition_column(
         database,
-        Table("my_table", "my_dataset", "other_project"),
+        Table("sales café", schema, catalog),
     )
 
     assert result == "ds"
-    client.get_table.assert_called_once_with("other_project.my_dataset.my_table")
+    client.get_table.assert_called_once_with(
+        f"{catalog or 'data-project'}.{schema or 'default_dataset'}.sales café"
+    )
+
+
+@pytest.mark.parametrize(
+    "uri", ["bigquery://project", "bigquery:///project", "bigquery://"]
+)
+def test_partition_lookup_without_dataset(mocker: MockerFixture, uri: str) -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    engine = mocker.patch.object(
+        BigQueryEngineSpec, "get_engine"
+    ).return_value.__enter__.return_value
+    engine.url = BigQueryEngineSpec.adjust_engine_params(make_url(uri), {})[0]
+    get_client = mocker.patch.object(BigQueryEngineSpec, "_get_client")
+
+    database = mock.Mock(url_object=make_url(uri))
+    table = Table("sales")
+    assert BigQueryEngineSpec.get_time_partition_column(database, table) is None
+    assert BigQueryEngineSpec.get_max_partition_id(database, table) is None
+    get_client.assert_not_called()
+    database.get_raw_connection.assert_not_called()
+
+
+def test_max_partition_uses_default_dataset() -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    database = mock.MagicMock()
+    database.url_object = make_url("bigquery://data-project/default_dataset")
+    database.get_dialect.return_value = BigQueryDialect()
+    connection = database.get_raw_connection.return_value.__enter__.return_value
+    cursor = connection.cursor.return_value
+    cursor.fetchone.return_value = ("20251231",)
+    table = Table("sales", catalog="other_project")
+    assert BigQueryEngineSpec.get_max_partition_id(database, table) == "20251231"
+    assert (
+        "other_project.default_dataset.INFORMATION_SCHEMA"
+        in cursor.execute.call_args.args[0]
+    )
 
 
 def test_get_extra_table_metadata_table_not_found(mocker: MockerFixture) -> None:
@@ -1883,3 +1937,994 @@ def test_get_catalog_names_forbidden_mentioning_quota_propagates(
 
     with pytest.raises(Forbidden):
         BigQueryEngineSpec.get_catalog_names(mock.MagicMock(), mock.MagicMock())
+
+
+# --- OAuth2 / per-user impersonation --------------------------------------
+
+
+def test_oauth2_class_attributes() -> None:
+    """
+    The spec advertises OAuth2 with Google endpoints and offline access.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    assert BigQueryEngineSpec.supports_oauth2 is True
+    assert BigQueryEngineSpec.oauth2_scope == "https://www.googleapis.com/auth/bigquery"
+    assert BigQueryEngineSpec.oauth2_authorization_request_uri == (
+        "https://accounts.google.com/o/oauth2/v2/auth"
+    )
+    assert BigQueryEngineSpec.oauth2_token_request_uri == (
+        "https://oauth2.googleapis.com/token"  # noqa: S105
+    )
+    assert BigQueryEngineSpec.oauth2_additional_auth_uri_query_params == {
+        "access_type": "offline",
+        "include_granted_scopes": "false",
+        "prompt": "consent",
+    }
+    assert (
+        BigQueryEngineSpec.encrypted_extra_sensitive_field_labels()[
+            "$.oauth2_client_info.secret"
+        ]
+        == "OAuth2 client secret"
+    )
+
+
+def test_get_oauth2_authorization_uri_includes_google_params(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Google needs offline access and an explicit consent prompt to issue a
+    refresh token.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch(
+        "superset.db_engine_specs.base.encode_oauth2_state",
+        return_value="STATE",
+    )
+    mocker.patch("superset.db_engine_specs.base.is_safe_host", return_value=True)
+    config: OAuth2ClientConfig = {
+        "id": "XXX.apps.googleusercontent.com",
+        "secret": "GOCSPX-YYY",
+        "scope": "https://www.googleapis.com/auth/bigquery",
+        "redirect_uri": "http://localhost:8088/api/v1/database/oauth2/",
+        "authorization_request_uri": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token_request_uri": "https://oauth2.googleapis.com/token",
+        "request_content_type": "data",
+    }
+    state: OAuth2State = {
+        "database_id": 1,
+        "user_id": 1,
+        "default_redirect_uri": "http://localhost:8088/api/v1/database/oauth2/",
+        "tab_id": "tab",
+    }
+
+    uri = BigQueryEngineSpec.get_oauth2_authorization_uri(config, state)
+
+    assert uri.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
+    assert "access_type=offline" in uri
+    assert "prompt=consent" in uri
+    assert "include_granted_scopes=false" in uri
+    assert "scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fbigquery" in uri
+
+
+def test_existing_bigquery_connection_with_global_oauth_client(
+    mocker: MockerFixture,
+) -> None:
+    """Registering a global OAuth client leaves existing connections alone."""
+    from flask import current_app
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.core import Database
+
+    mocker.patch.dict(
+        current_app.config,
+        DATABASE_OAUTH2_CLIENTS={"Google BigQuery": {"id": "client", "secret": "test"}},
+    )
+    database = Database(sqlalchemy_uri="bigquery://my-project", impersonate_user=True)
+    url = make_url(database.sqlalchemy_uri)
+    assert not database.is_oauth2_enabled()
+    assert database.get_oauth2_config() is None
+    assert BigQueryEngineSpec.impersonate_user(database, "alice", None, url, {}) == (
+        url,
+        {},
+    )
+
+
+def test_bigquery_oauth_without_user_fails_closed(mocker: MockerFixture) -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+
+    database = mock.Mock()
+    database.get_extra.return_value = {"use_bigquery_oauth2": True}
+    mocker.patch("superset.utils.core.get_user_id", return_value=None)
+    with pytest.raises(SupersetDBAPIConnectionError, match="authenticated user"):
+        BigQueryEngineSpec.impersonate_user(
+            database, None, None, make_url("bigquery://project"), {}
+        )
+
+
+def test_get_client_returns_user_supplied_client(mocker: MockerFixture) -> None:
+    """
+    With a user-supplied client, `_get_client` must return that client and never
+    resolve the service account or ADC.
+    """
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch("superset.db_engine_specs.bigquery.dependencies_installed", True)
+    user_client = mock.MagicMock(spec=bigquery.Client)
+    engine = mock.MagicMock()
+    engine.url = make_url("bigquery://my-project?user_supplied_client=true")
+    engine.dialect.credentials_info = {"project_id": "should-not-be-used"}
+    raw_connection = engine.raw_connection.return_value
+    raw_connection.dbapi_connection._client = user_client
+    create_credentials = mocker.patch(
+        "superset.db_engine_specs.bigquery.service_account.Credentials."
+        "from_service_account_info"
+    )
+    get_default_credentials = mocker.patch(
+        "superset.db_engine_specs.bigquery.google.auth.default"
+    )
+
+    assert BigQueryEngineSpec._get_client(engine, mock.Mock()) is user_client
+
+    raw_connection.close.assert_called_once_with()
+    create_credentials.assert_not_called()
+    get_default_credentials.assert_not_called()
+
+
+def test_get_client_user_supplied_client_missing(mocker: MockerFixture) -> None:
+    """
+    A connection flagged as user-supplied but without a client is an error, not
+    a reason to fall back to shared credentials.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+
+    mocker.patch("superset.db_engine_specs.bigquery.dependencies_installed", True)
+    engine = mock.MagicMock()
+    engine.url = make_url("bigquery://my-project?user_supplied_client=true")
+    engine.raw_connection.return_value.dbapi_connection._client = None
+    get_default_credentials = mocker.patch(
+        "superset.db_engine_specs.bigquery.google.auth.default"
+    )
+
+    with pytest.raises(SupersetDBAPIConnectionError):
+        BigQueryEngineSpec._get_client(engine, mock.Mock())
+
+    get_default_credentials.assert_not_called()
+
+
+@pytest.mark.parametrize("method", ["_call_api", "load_table_from_dataframe"])
+@pytest.mark.parametrize("error_type", ["refresh", "unauthorized"])
+def test_needs_oauth2_with_user_client_error(
+    mocker: MockerFixture, method: str, error_type: str
+) -> None:
+    """
+    User-client authentication failures are recognized through driver wrappers.
+    """
+    from google.api_core.exceptions import Unauthorized
+    from google.auth.exceptions import RefreshError
+    from google.cloud import bigquery
+    from google.cloud.bigquery.dbapi.exceptions import DatabaseError
+    from sqlalchemy.exc import DBAPIError
+
+    from superset.db_engine_specs.bigquery import (
+        _UserOAuth2Client,
+        _UserOAuth2Error,
+        BigQueryEngineSpec,
+    )
+
+    mocker.patch("superset.utils.core.get_user_id", return_value=7)
+
+    error = (
+        RefreshError("expired") if error_type == "refresh" else Unauthorized("revoked")
+    )
+    mocker.patch.object(bigquery.Client, method, side_effect=error)
+    client = _UserOAuth2Client("access-token", project="my-project")
+    with pytest.raises(_UserOAuth2Error) as exc_info:
+        getattr(client, method)()
+    assert exc_info.value.__cause__ is error
+    assert BigQueryEngineSpec.needs_oauth2(exc_info.value) is True
+    wrapped = DatabaseError(exc_info.value)
+    assert BigQueryEngineSpec.needs_oauth2(wrapped) is True
+    assert (
+        BigQueryEngineSpec.needs_oauth2(
+            DBAPIError.instance("SELECT 1", {}, wrapped, DatabaseError)
+        )
+        is True
+    )
+
+
+def test_oauth2_redirect_is_not_restarted(mocker: MockerFixture) -> None:
+    """Nested handlers must preserve the original URL and PKCE state."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.exceptions import OAuth2RedirectError, OAuth2TokenRefreshError
+    from superset.utils.oauth2 import check_for_oauth2
+
+    mocker.patch("superset.utils.core.get_user_id", return_value=7)
+    database = mock.Mock(db_engine_spec=BigQueryEngineSpec)
+    redirect = OAuth2RedirectError("https://example.org", "tab", "/oauth2/")
+    refresh_error = OAuth2TokenRefreshError()
+    assert BigQueryEngineSpec.needs_oauth2(refresh_error)
+    assert not BigQueryEngineSpec.needs_oauth2(redirect)
+    start = mocker.patch.object(
+        BigQueryEngineSpec, "start_oauth2_dance", side_effect=redirect
+    )
+    with pytest.raises(OAuth2RedirectError) as exc_info:
+        with check_for_oauth2(database), check_for_oauth2(database):
+            raise refresh_error
+    assert exc_info.value is redirect
+    start.assert_called_once_with(database)
+
+
+def test_oauth2_rejected_token_retries_once(mocker: MockerFixture) -> None:
+    from superset.db_engine_specs.bigquery import _UserOAuth2Error, BigQueryEngineSpec
+    from superset.utils.oauth2 import execute_with_oauth2_retry
+
+    mocker.patch("superset.utils.core.get_user_id", return_value=7)
+    mocker.patch("superset.utils.oauth2.g").user.id = 7
+    mocker.patch("superset.utils.oauth2.db")
+    refresh = mocker.patch(
+        "superset.utils.oauth2.force_refresh_oauth2_token", return_value="fresh"
+    )
+    database = mock.Mock(id=42, db_engine_spec=BigQueryEngineSpec)
+    operation = mock.Mock(side_effect=[_UserOAuth2Error("rejected"), "ok"])
+    assert execute_with_oauth2_retry(database, operation) == "ok"
+    refresh.assert_called_once()
+    assert operation.call_count == 2
+    database.start_oauth2_dance.assert_not_called()
+
+
+def test_needs_oauth2_ignores_shared_credential_errors(mocker: MockerFixture) -> None:
+    """
+    Service-account/ADC errors must not redirect a user into OAuth2.
+    """
+    from google.api_core.exceptions import Unauthorized
+    from google.auth.exceptions import RefreshError
+    from google.cloud.bigquery.dbapi.exceptions import DatabaseError
+    from sqlalchemy.exc import DBAPIError
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch("superset.utils.core.get_user_id", return_value=7)
+
+    for error in (RefreshError("expired"), Unauthorized("revoked")):
+        assert BigQueryEngineSpec.needs_oauth2(error) is False
+        dbapi_error = DatabaseError(error)
+        assert BigQueryEngineSpec.needs_oauth2(dbapi_error) is False
+        wrapped = DBAPIError.instance("SELECT 1", {}, dbapi_error, DatabaseError)
+        assert BigQueryEngineSpec.needs_oauth2(wrapped) is False
+
+
+def test_needs_oauth2_with_forbidden(mocker: MockerFixture) -> None:
+    """
+    A 403 is a genuine IAM denial for that user and must not trigger
+    re-authorization.
+    """
+    from google.api_core.exceptions import Forbidden
+    from google.cloud.bigquery.dbapi.exceptions import DatabaseError
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch("superset.utils.core.get_user_id", return_value=7)
+
+    ex = DatabaseError(Forbidden("Access Denied: Table project:dataset.table"))
+    assert BigQueryEngineSpec.needs_oauth2(ex) is False
+    assert BigQueryEngineSpec.needs_oauth2(RuntimeError("401")) is False
+
+
+def test_needs_oauth2_without_user(mocker: MockerFixture) -> None:
+    """
+    Without an authenticated user there is nobody to redirect.
+    """
+    from google.auth.exceptions import RefreshError
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch("superset.utils.core.get_user_id", return_value=None)
+
+    assert BigQueryEngineSpec.needs_oauth2(RefreshError("expired")) is False
+
+
+def test_update_params_from_encrypted_extra_strips_oauth2_client_info(
+    mocker: MockerFixture,
+) -> None:
+    """
+    `oauth2_client_info` is consumed by Superset and must not reach the dialect.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    database = mocker.MagicMock()
+    database.encrypted_extra = json.dumps(
+        {
+            "oauth2_client_info": {"id": "XXX", "secret": "YYY"},
+            "credentials_info": {"project_id": "my-project"},
+        }
+    )
+    params: dict[str, Any] = {}
+
+    BigQueryEngineSpec.update_params_from_encrypted_extra(database, params)
+
+    assert params == {"credentials_info": {"project_id": "my-project"}}
+
+
+@pytest.mark.parametrize("service_credentials", [None, {"project_id": "old-project"}])
+@pytest.mark.parametrize("catalog", [None, "other-project"])
+@pytest.mark.parametrize(
+    ("mode", "disposition"),
+    [
+        ("fail", "WRITE_EMPTY"),
+        ("append", "WRITE_APPEND"),
+        ("replace", "WRITE_TRUNCATE"),
+    ],
+)
+def test_df_to_sql_uses_oauth2_token(
+    mocker: MockerFixture,
+    service_credentials: dict[str, str] | None,
+    catalog: str | None,
+    mode: str,
+    disposition: str,
+) -> None:
+    """
+    Uploads to a per-user OAuth2 connection run as the user, not as ADC.
+    """
+    from google.api_core.exceptions import NotFound
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch("superset.db_engine_specs.bigquery.can_upload", True)
+    to_gbq = mocker.patch("superset.db_engine_specs.bigquery.pandas_gbq.to_gbq")
+    get_token = mocker.patch(
+        "superset.models.core.get_oauth2_access_token",
+    )
+    create_credentials = mocker.patch(
+        "superset.db_engine_specs.bigquery.service_account.Credentials."
+        "from_service_account_info"
+    )
+    user_client = mock.MagicMock(spec=bigquery.Client)
+    user_client.project = "billing-project"
+    user_client.get_table.side_effect = NotFound("new table")
+    user_client.get_dataset.side_effect = NotFound("new dataset")
+
+    engine = mock.MagicMock()
+    engine.url = make_url("bigquery://my-project?user_supplied_client=true")
+    engine.dialect.credentials_info = service_credentials
+    engine.raw_connection.return_value.dbapi_connection._client = user_client
+    mocker.patch.object(
+        BigQueryEngineSpec, "get_engine"
+    ).return_value.__enter__ = mock.Mock(return_value=engine)
+    database = mock.MagicMock()
+    database.id = 3
+    database.impersonate_user = True
+    database.get_oauth2_config.return_value = {"id": "XXX"}
+
+    df = pd.DataFrame({"value": [1]})
+    BigQueryEngineSpec.df_to_sql(
+        database, Table("tbl", "dataset", catalog), df, {"if_exists": mode}
+    )
+
+    get_token.assert_not_called()
+    create_credentials.assert_not_called()
+    to_gbq.assert_not_called()
+    user_client.create_dataset.assert_called_once_with(
+        f"{catalog or 'my-project'}.dataset", exists_ok=True
+    )
+    load = user_client.load_table_from_dataframe
+    load.assert_called_once_with(
+        df,
+        f"{catalog or 'my-project'}.dataset.tbl",
+        project="billing-project",
+        job_config=mock.ANY,
+    )
+    assert load.call_args.kwargs["job_config"].write_disposition == disposition
+    load.return_value.result.assert_called_once_with()
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_new_table_upload_does_not_share_oauth2_credentials(
+    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, empty: bool
+) -> None:
+    """A later ADC upload in the same worker must resolve its own credentials."""
+    import pandas_gbq
+    from google.api_core.exceptions import NotFound
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    monkeypatch.setattr(pandas_gbq.context, "credentials", None)
+    monkeypatch.setattr(pandas_gbq.context, "project", None)
+    user_client = mock.MagicMock(spec=bigquery.Client)
+    user_client.project = "billing-project"
+    user_client._credentials = mock.sentinel.user_credentials
+    user_client.get_table.side_effect = NotFound("new table")
+    user_client.get_dataset.side_effect = NotFound("missing dataset")
+    engine = mock.MagicMock()
+    engine.url = make_url("bigquery://data-project?user_supplied_client=true")
+    engine.raw_connection.return_value.dbapi_connection._client = user_client
+    mocker.patch.object(
+        BigQueryEngineSpec, "get_engine"
+    ).return_value.__enter__.return_value = engine
+    table = Table("new_table", "dataset")
+    df = pd.DataFrame({"value": [1]})
+    BigQueryEngineSpec.df_to_sql(mock.Mock(), table, df.head(0) if empty else df, {})
+    assert pandas_gbq.context.credentials is None
+    assert pandas_gbq.context.project is None
+    user_client.create_dataset.assert_called_once_with(
+        "data-project.dataset", exists_ok=True
+    )
+    created = user_client.create_table.call_args.args[0]
+    assert str(created.reference) == "data-project.dataset.new_table"
+    assert created.schema[0].name == "value"
+    assert user_client.create_table.call_args.kwargs["exists_ok"] is False
+    if empty:
+        user_client.load_table_from_dataframe.assert_not_called()
+    else:
+        user_client.load_table_from_dataframe.assert_called_once()
+
+    engine.url = make_url("bigquery://default-project")
+    engine.dialect.credentials_info = None
+    adc_client = mock.MagicMock(spec=bigquery.Client)
+    engine.raw_connection.return_value.dbapi_connection._client = adc_client
+    adc_client.project = "default-project"
+    adc_client.get_table.side_effect = NotFound("new table")
+    BigQueryEngineSpec.df_to_sql(mock.Mock(), table, df, {})
+    assert pandas_gbq.context.credentials is None
+    assert pandas_gbq.context.project is None
+    adc_client.create_table.assert_called_once()
+    adc_client.load_table_from_dataframe.assert_called_once()
+
+
+@pytest.mark.parametrize("empty", [False, True])
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_upload_fail_rejects_existing_empty_table(
+    empty: bool, concurrent: bool
+) -> None:
+    """Even an empty table created between lookup and creation must block fail."""
+    from google.api_core.exceptions import Conflict, NotFound
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock(spec=bigquery.Client)
+    if concurrent:
+        client.get_table.side_effect = NotFound("not yet created")
+        client.create_table.side_effect = Conflict("already exists")
+    else:
+        client.get_table.return_value.num_rows = 0
+    df = pd.DataFrame({"value": [] if empty else [1]})
+    with pytest.raises(ValueError, match="already exists"):
+        BigQueryEngineSpec._upload_with_client(
+            client, "project.dataset.tbl", df, "fail"
+        )
+    client.load_table_from_dataframe.assert_not_called()
+    client.delete_table.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["append", "replace"])
+def test_upload_empty_frame_to_existing_table(mode: str) -> None:
+    """Replacing a populated table loads zero rows, while append leaves it alone."""
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock(spec=bigquery.Client)
+    client.project = "billing-project"
+    client.get_table.return_value.num_rows = 3
+    df = pd.DataFrame({"value": pd.Series(dtype="int64")})
+    destination = "project.dataset.tbl"
+    BigQueryEngineSpec._upload_with_client(client, destination, df, mode)
+    client.create_table.assert_not_called()
+    client.delete_table.assert_not_called()
+    load = client.load_table_from_dataframe
+    if mode == "append":
+        load.assert_not_called()
+    else:
+        load.assert_called_once_with(
+            df, destination, project="billing-project", job_config=mock.ANY
+        )
+        assert load.call_args.kwargs["job_config"].write_disposition == "WRITE_TRUNCATE"
+        load.return_value.result.assert_called_once_with()
+
+
+def test_local_oauth2_client_defaults(mocker: MockerFixture) -> None:
+    from flask import current_app
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.core import Database
+
+    mocker.patch.dict(
+        current_app.config,
+        DATABASE_OAUTH2_REDIRECT_URI="https://superset.example.org/oauth2/",
+    )
+    client = {"id": "local", "secret": "local-secret"}
+    database = Database(
+        sqlalchemy_uri="bigquery://my-project",
+        impersonate_user=True,
+        extra=json.dumps({"use_bigquery_oauth2": True}),
+        encrypted_extra=json.dumps({"oauth2_client_info": client}),
+    )
+    config = database.get_oauth2_config()
+    assert config
+    assert config["id"] == "local"
+    assert config["scope"] == BigQueryEngineSpec.oauth2_scope
+    assert (
+        config["authorization_request_uri"]
+        == BigQueryEngineSpec.oauth2_authorization_request_uri
+    )
+    assert config["token_request_uri"] == BigQueryEngineSpec.oauth2_token_request_uri
+
+    custom = {
+        **client,
+        "scope": "custom",
+        "authorization_request_uri": "https://example.org/authorize",
+        "token_request_uri": "https://example.org/token",
+    }
+    assert BigQueryEngineSpec.resolve_oauth2_client_info(database, custom) == custom
+
+
+@pytest.mark.parametrize(
+    "encrypted_extra", [None, {}, {"oauth2_client_info": {"id": "client"}}]
+)
+def test_oauth2_parameters_round_trip(encrypted_extra: dict[str, Any] | None) -> None:
+    """OAuth2-only connections can be created and edited without service credentials."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    parameters = BigQueryEngineSpec.parameters_schema.load(
+        {"project_id": "my-project", "query": {"location": "EU"}}
+    )
+    uri = BigQueryEngineSpec.build_sqlalchemy_uri(parameters, encrypted_extra)
+    assert make_url(uri) == make_url("bigquery://my-project/?location=EU")
+    assert BigQueryEngineSpec.parameters_schema.load(
+        BigQueryEngineSpec.get_parameters_from_uri(uri, encrypted_extra)
+    ) == {
+        "project_id": "my-project",
+        "query": {"location": "EU"},
+    }
+
+
+def test_oauth2_metadata_cache_is_per_user(mocker: MockerFixture) -> None:
+    from cachelib import SimpleCache
+    from flask_appbuilder.security.sqla.models import User
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.extensions import cache_manager
+    from superset.models.core import Database
+    from superset.utils.core import override_user
+
+    database = Database(
+        id=42,
+        sqlalchemy_uri="bigquery://data-project",
+        impersonate_user=True,
+        extra='{"use_bigquery_oauth2": true}',
+    )
+    cached = SimpleCache()
+    mocker.patch.object(cache_manager.cache, "get", cached.get)
+    mocker.patch.object(cache_manager.cache, "set", cached.set)
+    mocker.patch.object(database, "get_inspector")
+    schemas = mocker.patch.object(
+        BigQueryEngineSpec, "get_schema_names", side_effect=[{"sales"}, {"support"}]
+    )
+    for user_id, expected in [(1, {"sales"}), (2, {"support"}), (1, {"sales"})]:
+        with override_user(User(id=user_id, username=f"user{user_id}")):
+            assert database.get_all_schema_names(catalog="data-project") == expected
+    assert schemas.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "uri, expected",
+    [
+        (
+            "bigquery://my-project/sales?location=EU",
+            "bigquery://my-project/sales?location=EU",
+        ),
+        ("bigquery:///my-project", "bigquery://my-project/"),
+    ],
+)
+def test_bigquery_project_and_dataset_round_trip(uri: str, expected: str) -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    parameters = BigQueryEngineSpec.parameters_schema.load(
+        BigQueryEngineSpec.get_parameters_from_uri(uri)
+    )
+    assert make_url(BigQueryEngineSpec.build_sqlalchemy_uri(parameters)) == make_url(
+        expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("project", "expected"),
+    [("old-project", "new-project"), ("data-project", "data-project")],
+)
+def test_replacing_service_account_key(project: str, expected: str) -> None:
+    """A replacement key updates a key-derived project but keeps an explicit one."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    parameters = BigQueryEngineSpec.get_parameters_from_uri(
+        f"bigquery://{project}/sales?location=EU",
+        {"credentials_info": {"project_id": "old-project"}},
+    )
+    credentials = {"project_id": "new-project"}
+    parameters["credentials_info"] = json.dumps(credentials)
+    uri = BigQueryEngineSpec.build_sqlalchemy_uri(
+        parameters, {"credentials_info": credentials}
+    )
+    assert make_url(uri) == make_url(f"bigquery://{expected}/sales?location=EU")
+
+
+@pytest.mark.parametrize("as_string", [True, False])
+def test_service_account_parameters_remain_supported(as_string: bool) -> None:
+    """Existing service-account setup still derives its project from the JSON key."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    credentials = {"project_id": "service-project"}
+    encrypted_extra = {
+        "credentials_info": json.dumps(credentials) if as_string else credentials
+    }
+    assert (
+        make_url(BigQueryEngineSpec.build_sqlalchemy_uri({}, encrypted_extra)).host
+        == "service-project"
+    )
+    assert (
+        make_url(
+            BigQueryEngineSpec.build_sqlalchemy_uri(
+                {"project_id": "explicit-project"}, encrypted_extra
+            )
+        ).host
+        == "explicit-project"
+    )
+
+
+@pytest.mark.parametrize(
+    "encrypted_extra",
+    [
+        pytest.param(None),
+        pytest.param({}),
+        pytest.param({"oauth2_client_info": {}}),
+        pytest.param({"credentials_info": None}),
+        pytest.param({"credentials_info": {"project_id": "   "}}),
+    ],
+)
+def test_bigquery_requires_project(encrypted_extra: dict[str, Any] | None) -> None:
+    """Missing project information is a validation error, not an attribute error."""
+    from marshmallow import ValidationError
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    with pytest.raises(ValidationError, match="project ID"):
+        BigQueryEngineSpec.build_sqlalchemy_uri({}, encrypted_extra)
+
+
+def test_blank_project_id_is_rejected() -> None:
+    from marshmallow import ValidationError
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+
+    with pytest.raises(ValidationError, match="project ID"):
+        BigQueryEngineSpec.build_sqlalchemy_uri({"project_id": "   "})
+    database = mock.Mock(impersonate_user=True)
+    database.get_extra.return_value = {"use_bigquery_oauth2": True}
+    with pytest.raises(SupersetDBAPIConnectionError, match="project ID"):
+        BigQueryEngineSpec.impersonate_user(
+            database, None, None, make_url("bigquery://   /"), {}
+        )
+
+
+@pytest.mark.parametrize(
+    "client_info",
+    [
+        "invalid",
+        ["invalid"],
+        {"id": "client"},
+        {"id": " ", "secret": "secret"},
+        {"id": "client", "secret": "\t"},
+        {"id": "client", "secret": 1},
+    ],
+)
+def test_invalid_oauth2_client(mocker: MockerFixture, client_info: Any) -> None:
+    from flask import current_app
+    from marshmallow import ValidationError
+
+    from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+    from superset.models.core import Database
+
+    mocker.patch.dict(
+        current_app.config, DATABASE_OAUTH2_CLIENTS={"Google BigQuery": client_info}
+    )
+    database = Database(
+        sqlalchemy_uri="bigquery://my-project",
+        impersonate_user=True,
+        extra='{"use_bigquery_oauth2": true}',
+    )
+    assert not database.is_oauth2_enabled()
+    with pytest.raises(SupersetDBAPIConnectionError, match="configured client"):
+        database._get_sqla_engine()
+
+    database.encrypted_extra = json.dumps({"oauth2_client_info": client_info})
+    with pytest.raises(ValidationError, match="client ID and secret"):
+        database.get_oauth2_config()
+
+
+def test_oauth2_client_preserves_query_configuration(mocker: MockerFixture) -> None:
+    """Impersonation preserves cost limits, dataset, location and query billing."""
+    from superset.db_engine_specs.bigquery import _UserOAuth2Error, BigQueryEngineSpec
+    from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+    from superset.models.core import Database
+
+    adc = mocker.patch("google.auth.default", side_effect=AssertionError("ADC used"))
+    database = Database(
+        id=42,
+        database_name="oauth",
+        impersonate_user=True,
+        sqlalchemy_uri="bigquery://data-project/dataset?location=EU&maximum_bytes_billed=1234&use_query_cache=false",
+        extra=json.dumps(
+            {
+                "use_bigquery_oauth2": True,
+                "engine_params": {
+                    "billing_project_id": "billing-project",
+                    "client_options": {
+                        "api_endpoint": "https://example.invalid",
+                        "quota_project_id": "quota-project",
+                    },
+                },
+            }
+        ),
+    )
+    mocker.patch.object(database, "get_oauth2_config", return_value={"id": "client"})
+    get_user_id = mocker.patch("superset.utils.core.get_user_id", return_value=7)
+    mocker.patch("superset.db.session.get", return_value=database)
+    mocker.patch("superset.models.core._ENGINE_CACHE", {})
+    tokens = mocker.patch(
+        "superset.utils.oauth2.get_oauth2_access_token", return_value="first"
+    )
+    engine = database._get_sqla_engine(nullpool=False)
+    first = BigQueryEngineSpec._get_client(engine, database)
+    assert first._credentials.token == tokens.return_value
+    tokens.return_value = "refreshed"
+    assert database._get_sqla_engine(nullpool=False) is engine
+    client = BigQueryEngineSpec._get_client(engine, database)
+    assert client._credentials.token == tokens.return_value
+    tokens.return_value = None
+    with pytest.raises(_UserOAuth2Error, match="authorization"):
+        engine.raw_connection()
+    get_user_id.return_value = 8
+    assert database._get_sqla_engine(nullpool=False) is not engine
+    with pytest.raises(SupersetDBAPIConnectionError, match="user changed"):
+        engine.raw_connection()
+    tokens.assert_called_with({"id": "client"}, 42, 7, BigQueryEngineSpec)
+    assert client.project == "billing-project"
+    assert client.location == "EU"
+    assert client._connection.API_BASE_URL == "https://example.invalid"
+    assert client._credentials.quota_project_id == "quota-project"
+    config = client.default_query_job_config
+    assert config is not None
+    assert config.maximum_bytes_billed == 1234
+    assert config.use_query_cache is False
+    assert str(config.default_dataset) == "data-project.dataset"
+    assert [(prop.key, prop.value) for prop in config.connection_properties] == [
+        ("dataset_project_id", "data-project")
+    ]
+    adc.assert_not_called()
+    engine.dispose()
+
+
+@pytest.mark.parametrize("method", ["_call_api", "load_table_from_dataframe"])
+def test_oauth2_client_preserves_iam_errors(mocker: MockerFixture, method: str) -> None:
+    """A denied IAM permission remains an ordinary Forbidden error."""
+    from google.api_core.exceptions import Forbidden
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import _UserOAuth2Client
+
+    error = Forbidden("Access denied")
+    mocker.patch.object(bigquery.Client, method, side_effect=error)
+    client = _UserOAuth2Client("access-token", project="my-project")
+    with pytest.raises(Forbidden) as exc_info:
+        getattr(client, method)()
+    assert exc_info.value is error
+
+
+def test_df_to_sql_shared_client_creates_missing_dataset(mocker: MockerFixture) -> None:
+    """Shared connections create the destination dataset with their own client."""
+    from google.api_core.exceptions import NotFound
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    mocker.patch("superset.db_engine_specs.bigquery.can_upload", True)
+    client = mock.Mock(spec=bigquery.Client)
+    client.project = "billing-project"
+    client.get_table.side_effect = NotFound("new table")
+    client.get_dataset.side_effect = NotFound("new dataset")
+    engine = mock.MagicMock()
+    engine.url = make_url("bigquery://my-project?location=EU")
+    engine.raw_connection.return_value.dbapi_connection._client = client
+    mocker.patch.object(
+        BigQueryEngineSpec, "get_engine"
+    ).return_value.__enter__.return_value = engine
+    df = pd.DataFrame({"value": [1]})
+    BigQueryEngineSpec.df_to_sql(mock.Mock(), Table("sales café", "dataset"), df, {})
+    client.create_dataset.assert_called_once_with("my-project.dataset", exists_ok=True)
+    client.load_table_from_dataframe.assert_called_once_with(
+        df,
+        "my-project.dataset.sales café",
+        project="billing-project",
+        job_config=mock.ANY,
+    )
+
+
+def test_upload_dataset_metadata_permissions() -> None:
+    """Missing metadata access does not imply a missing dataset."""
+    from google.api_core.exceptions import Forbidden, NotFound
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock(spec=bigquery.Client)
+    destination = "project.dataset.table"
+    client.get_dataset.side_effect = Forbidden(
+        "no metadata access", errors=[{"reason": "accessDenied"}]
+    )
+    BigQueryEngineSpec._ensure_upload_dataset(client, destination)
+    client.create_dataset.assert_not_called()
+
+    client.get_dataset.side_effect = Forbidden(
+        "quota exceeded", errors=[{"reason": "quotaExceeded"}]
+    )
+    with pytest.raises(Forbidden, match="quota exceeded"):
+        BigQueryEngineSpec._ensure_upload_dataset(client, destination)
+    client.create_dataset.assert_not_called()
+
+    client.get_dataset.side_effect = NotFound("missing dataset")
+    client.create_dataset.side_effect = Forbidden("no create permission")
+    with pytest.raises(Forbidden, match="no create permission"):
+        BigQueryEngineSpec._ensure_upload_dataset(client, destination)
+
+
+@pytest.mark.parametrize(
+    ("index_name", "options", "expected"),
+    [
+        ("row_id", {}, {"value": [1]}),
+        ("row_id", {"index": False, "index_label": "unused"}, {"value": [1]}),
+        ("row_id", {"index": True}, {"row_id": [42], "value": [1]}),
+        (None, {"index": True}, {"index": [0], "value": [1]}),
+        ("row_id", {"index": True, "index_label": "key"}, {"key": [42], "value": [1]}),
+        (
+            ("row_id", "part"),
+            {"index": True},
+            {"row_id": [42], "part": [7], "value": [1]},
+        ),
+        (("row_id", " "), {"index": False}, {"value": [1]}),
+    ],
+)
+def test_upload_dataframe_index(
+    mocker: MockerFixture,
+    index_name: str | tuple[str, str] | None,
+    options: dict[str, Any],
+    expected: dict[str, list[int]],
+) -> None:
+    """The table schema and the SDK's Parquet payload must agree on the index."""
+    import pyarrow.parquet as pq
+    from google.api_core.exceptions import NotFound
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = bigquery.Client(project="project", credentials=AnonymousCredentials())
+    mocker.patch.object(client, "get_table", side_effect=NotFound("missing table"))
+    mocker.patch.object(client, "get_dataset")
+    create = mocker.patch.object(client, "create_table")
+    mocker.patch.object(client, "create_dataset", side_effect=AssertionError)
+    load = mocker.patch.object(client, "load_table_from_file")
+
+    def verify_payload(file: Any, *args: Any, **kwargs: Any) -> mock.Mock:
+        assert pq.read_table(file).to_pydict() == expected
+        return mock.Mock()
+
+    load.side_effect = verify_payload
+    engine = mocker.patch.object(
+        BigQueryEngineSpec, "get_engine"
+    ).return_value.__enter__.return_value
+    engine.url = make_url("bigquery://project?user_supplied_client=true")
+    engine.raw_connection.return_value.dbapi_connection._client = client
+    df = pd.DataFrame({"value": [1]})
+    if isinstance(index_name, tuple):
+        df.index = pd.MultiIndex.from_tuples([(42, 7)], names=index_name)
+    elif index_name:
+        df.index = pd.Index([42], name=index_name)
+    original = df.copy()
+    BigQueryEngineSpec.df_to_sql(mock.Mock(), Table("tbl", "dataset"), df, options)
+    assert [field.name for field in create.call_args.args[0].schema] == list(expected)
+    assert [field.name for field in load.call_args.kwargs["job_config"].schema] == list(
+        expected
+    )
+    pd.testing.assert_frame_equal(df, original)
+
+
+@pytest.mark.parametrize("label", ["VALUE", "  ", ""])
+def test_upload_rejects_invalid_multiindex_level(
+    mocker: MockerFixture, label: str
+) -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.exceptions import SupersetException
+
+    get_engine = mocker.patch.object(BigQueryEngineSpec, "get_engine")
+    index = pd.MultiIndex.from_tuples([(1, 2)], names=["row_id", label])
+    df = pd.DataFrame({"value": [1]}, index=index)
+    with pytest.raises(SupersetException, match="index label"):
+        BigQueryEngineSpec.df_to_sql(
+            mock.Mock(), Table("tbl", "dataset"), df, {"index": True}
+        )
+    get_engine.assert_not_called()
+
+
+@pytest.mark.parametrize("label", ["VALUE", "  "])
+def test_upload_rejects_invalid_index_label(mocker: MockerFixture, label: str) -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.exceptions import SupersetException
+
+    get_engine = mocker.patch.object(BigQueryEngineSpec, "get_engine")
+    with pytest.raises(SupersetException, match="index label"):
+        BigQueryEngineSpec.df_to_sql(
+            mock.Mock(),
+            Table("tbl", "dataset"),
+            pd.DataFrame({"value": [1]}),
+            {"index": True, "index_label": label},
+        )
+    get_engine.assert_not_called()
+
+
+def test_upload_reports_invalid_column_type(mocker: MockerFixture) -> None:
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.exceptions import SupersetException
+
+    client = bigquery.Client(project="project", credentials=AnonymousCredentials())
+    table = bigquery.Table("project.dataset.tbl", schema=[SchemaField("id", "INTEGER")])
+    mocker.patch.object(client, "get_table", return_value=table)
+    mocker.patch.object(client, "load_table_from_file", side_effect=AssertionError)
+    engine = mocker.patch.object(
+        BigQueryEngineSpec, "get_engine"
+    ).return_value.__enter__.return_value
+    engine.url = make_url("bigquery://project")
+    engine.raw_connection.return_value.dbapi_connection._client = client
+    df = pd.DataFrame({"id": ["private-value"]})
+    with pytest.raises(SupersetException, match="column types") as exc_info:
+        BigQueryEngineSpec.df_to_sql(
+            mock.Mock(), Table("tbl", "dataset"), df, {"if_exists": "append"}
+        )
+    assert "private-value" not in str(exc_info.value)
+
+
+def test_upload_casts_values_to_existing_column_types() -> None:
+    from datetime import date
+    from decimal import Decimal
+
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock(spec=bigquery.Client)
+    client.project = "billing-project"
+    client.get_table.return_value.schema = [
+        SchemaField("id", "STRING"),
+        SchemaField("amount", "NUMERIC"),
+        SchemaField("day", "DATE"),
+    ]
+    frame = pd.DataFrame({"id": [123], "amount": ["12.34"], "day": ["2026-01-15"]})
+    BigQueryEngineSpec._upload_with_client(
+        client, "project.dataset.tbl", frame, "append"
+    )
+    uploaded = client.load_table_from_dataframe.call_args.args[0]
+    assert uploaded.iloc[0].to_dict() == {
+        "id": "123",
+        "amount": Decimal("12.34"),
+        "day": date(2026, 1, 15),
+    }

@@ -447,6 +447,35 @@ class TestExportDatabasesCommand(SupersetTestCase):
 class TestImportDatabasesCommand(SupersetTestCase):
     @patch("superset.security.manager.g")
     @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_bigquery_oauth2_export_import_round_trip(
+        self, mock_add_permissions, mock_g
+    ):
+        mock_g.user = security_manager.find_user("admin")
+        database = Database(
+            database_name="BigQuery OAuth2",
+            sqlalchemy_uri="bigquery://my-project",
+            impersonate_user=True,
+            extra='{"use_bigquery_oauth2": true}',
+        )
+        db.session.add(database)
+        db.session.flush()
+        uuid = database.uuid
+        try:
+            export = ExportDatabasesCommand([database.id], export_related=False)
+            contents = {path: content() for path, content in export.run()}
+            db.session.delete(database)
+            db.session.flush()
+
+            ImportDatabasesCommand(contents).run()
+            imported = db.session.query(Database).filter_by(uuid=uuid).one()
+            assert imported.impersonate_user is True
+            assert imported.get_extra()["use_bigquery_oauth2"] is True
+        finally:
+            db.session.query(Database).filter_by(uuid=uuid).delete()
+            db.session.commit()
+
+    @patch("superset.security.manager.g")
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
     def test_import_v1_database(self, mock_add_permissions, mock_g):
         """Test that a database can be imported"""
         mock_g.user = security_manager.find_user("admin")

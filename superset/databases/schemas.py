@@ -1359,6 +1359,7 @@ class ImportV1DatabaseExtraSchema(Schema):
     disable_sampling_read_limit_override = fields.Boolean(required=False)
     allow_multi_catalog = fields.Boolean(required=False)
     per_user_caching = fields.Boolean(required=False)
+    use_bigquery_oauth2 = fields.Boolean(required=False)
     version = fields.String(required=False, allow_none=True)
     schema_options = fields.Dict(keys=fields.Str(), values=fields.Raw())
     # Set by the b8f3a2c91d64 migration on converted Databricks connections, so

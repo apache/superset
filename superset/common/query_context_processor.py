@@ -1019,6 +1019,7 @@ class QueryContextProcessor:
         source_inner_rls: dict[str, list[str]] = {}
         source_rendered_rls: dict[str, list[str]] = {}
         source_embedded_identity: dict[str, dict[str, Any]] = {}
+        source_oauth2_grants: dict[str, str] = {}
         source_versions: dict[str, tuple[str, str]] = {}
         metadata_versions: dict[str, str] = {}
         for layer in query_obj.annotation_layers:
@@ -1048,12 +1049,14 @@ class QueryContextProcessor:
                 inner_rls := annotation_datasource.get_inner_rls_cache_key()
             ):
                 source_inner_rls[str(layer_value)] = inner_rls
-            if isinstance(annotation_datasource, (SqlaTable, Query)) and (
-                embedded_identity := embedded_guest_cache_key(
-                    annotation_datasource.database
-                )
-            ):
-                source_embedded_identity[str(layer_value)] = embedded_identity
+            if isinstance(annotation_datasource, (SqlaTable, Query)):
+                database = annotation_datasource.database
+                if embedded_identity := embedded_guest_cache_key(database):
+                    source_embedded_identity[str(layer_value)] = embedded_identity
+                elif database.db_engine_spec.requires_per_user_caching(database):
+                    source_oauth2_grants[str(layer_value)] = (
+                        database.oauth2_grant_cache_key
+                    )
             if isinstance(annotation_datasource, SemanticView):
                 discriminator: tuple[str, str] | None = (
                     annotation_datasource.result_cache_discriminator
@@ -1076,6 +1079,7 @@ class QueryContextProcessor:
             ("source_rendered_rls", source_rendered_rls),
             ("source_inner_rls", source_inner_rls),
             ("source_embedded_identity", source_embedded_identity),
+            ("source_oauth2_grants", source_oauth2_grants),
         ):
             if component:
                 context[key] = component

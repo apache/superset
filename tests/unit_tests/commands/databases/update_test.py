@@ -1223,6 +1223,96 @@ def test_update_unrelated_fields_still_work(mocker: MockerFixture) -> None:
 
 
 @pytest.mark.parametrize(
+    "client, changes, purged",
+    [
+        ("global", {"masked_encrypted_extra": ""}, False),
+        ("global", {"masked_encrypted_extra": "{}"}, False),
+        ("global", {"masked_encrypted_extra": None}, False),
+        ("global", {"masked_encrypted_extra": '{"location": "EU"}'}, False),
+        ("global", {"extra": "{}"}, True),
+        ("global", {"impersonate_user": False}, True),
+        (None, {"extra": '{"use_bigquery_oauth2": true}'}, True),
+        (None, {"masked_encrypted_extra": "{}"}, False),
+        ("local", {"masked_encrypted_extra": "{}"}, True),
+        ("local", {"extra": '{"use_bigquery_oauth2": true}'}, False),
+        (
+            "local",
+            {
+                "masked_encrypted_extra": json.dumps(
+                    {"oauth2_client_info": {"id": "replacement", "secret": "test"}}
+                )
+            },
+            True,
+        ),
+    ],
+)
+def test_update_bigquery_oauth2_tokens(
+    mocker: MockerFixture,
+    app_context: None,
+    client: str | None,
+    changes: dict[str, Any],
+    purged: bool,
+) -> None:
+    """Only retain tokens while the same BigQuery OAuth2 client remains active."""
+    from flask import current_app
+
+    mocker.patch.dict(
+        current_app.config,
+        DATABASE_OAUTH2_CLIENTS={"Google BigQuery": {"id": "global", "secret": "test"}},
+        DATABASE_OAUTH2_REDIRECT_URI="https://example.org/api/v1/database/oauth2/",
+    )
+    database = Database(
+        id=1,
+        database_name="db",
+        sqlalchemy_uri="bigquery://my-project",
+        impersonate_user=True,
+        extra=json.dumps({"use_bigquery_oauth2": client is not None}),
+        encrypted_extra=json.dumps(
+            {"oauth2_client_info": {"id": "local", "secret": "test"}}
+            if client == "local"
+            else {}
+        ),
+    )
+    purge = mocker.patch.object(database, "purge_oauth2_tokens")
+    dao = mocker.patch("superset.commands.database.update.DatabaseDAO")
+    dao.find_by_id.return_value = dao.update.return_value = database
+    mocker.patch("superset.commands.database.update.SyncPermissionsCommand")
+
+    UpdateDatabaseCommand(1, changes).run()
+
+    assert purge.called is purged
+
+
+def test_repair_bigquery_oauth2_client(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """Reject an incomplete edit, but allow the admin to repair a stored client."""
+    database = Database(
+        id=1,
+        sqlalchemy_uri="bigquery://my-project",
+        impersonate_user=True,
+        extra='{"use_bigquery_oauth2": true}',
+        encrypted_extra='{"oauth2_client_info": {"id": "incomplete"}}',
+    )
+    purge = mocker.patch.object(database, "purge_oauth2_tokens")
+    dao = mocker.patch("superset.commands.database.update.DatabaseDAO")
+    dao.find_by_id.return_value = dao.update.return_value = database
+    mocker.patch("superset.commands.database.update.SyncPermissionsCommand")
+
+    with pytest.raises(DatabaseInvalidError):
+        UpdateDatabaseCommand(
+            1, {"masked_encrypted_extra": database.encrypted_extra}
+        ).run()
+    dao.update.assert_not_called()
+    purge.assert_not_called()
+
+    UpdateDatabaseCommand(1, {"impersonate_user": False}).run()
+    dao.update.assert_called_once()
+    purge.assert_called_once()
+
+
+@pytest.mark.parametrize(
     "new_host, purged",
     [
         (None, False),

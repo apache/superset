@@ -24,9 +24,14 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm import Session
 from werkzeug.datastructures import FileStorage
 
-from superset.commands.database.exceptions import DatabaseUploadFileTooLarge
+from superset.commands.database.exceptions import (
+    DatabaseUploadFailed,
+    DatabaseUploadFileTooLarge,
+)
 from superset.commands.database.uploaders.base import UploadCommand
+from superset.commands.database.uploaders.csv_reader import CSVReader
 from superset.connectors.sqla.models import SqlaTable, TableColumn
+from superset.exceptions import OAuth2RedirectError
 from superset.extensions import db
 from superset.models.core import Database
 from superset.utils.core import override_user
@@ -71,6 +76,32 @@ def _stub_passing_checks(mocker: MockerFixture) -> MagicMock:
         return_value=True,
     )
     return model
+
+
+def test_bigquery_upload_preserves_oauth_redirect(mocker: MockerFixture) -> None:
+    database = _stub_passing_checks(mocker)
+    database.backend = "bigquery"
+    redirect = OAuth2RedirectError(
+        "https://example.org/auth", "tab", "https://example.org/"
+    )
+    database.get_default_schema.side_effect = redirect
+    with pytest.raises(OAuth2RedirectError) as schema_error:
+        _command(_file(b"id\n1")).validate()
+    assert schema_error.value is redirect
+
+    database.db_engine_spec.df_to_sql.side_effect = redirect
+    with pytest.raises(OAuth2RedirectError) as upload_error:
+        CSVReader().read(_file(b"id\n1"), database, "table", "dataset")
+    assert upload_error.value is redirect
+    database.db_engine_spec.df_to_sql.assert_called_once()
+
+
+def test_bigquery_upload_preserves_permission_error(mocker: MockerFixture) -> None:
+    database = _stub_passing_checks(mocker)
+    database.backend = "bigquery"
+    database.db_engine_spec.df_to_sql.side_effect = PermissionError("Access denied")
+    with pytest.raises(DatabaseUploadFailed, match="Access denied"):
+        CSVReader().read(_file(b"id\n1"), database, "table", "dataset")
 
 
 def test_validate_rejects_file_over_limit(

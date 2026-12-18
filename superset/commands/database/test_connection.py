@@ -27,6 +27,7 @@ from superset.commands.database.exceptions import (
     DatabaseTestConnectionDriverError,
     DatabaseTestConnectionUnexpectedError,
     DatabaseTestConnectionUnsafeRebindError,
+    MissingOAuth2TokenError,
 )
 from superset.commands.database.ssh_tunnel.exceptions import (
     SSHTunnelDatabasePortError,
@@ -38,6 +39,7 @@ from superset.commands.database.utils import (
     ping,
     reuse_stored_password,
     ssh_tunnel_endpoint_changed,
+    uri_identity_changed,
 )
 from superset.daos.database import DatabaseDAO
 from superset.databases.utils import make_url_safe
@@ -118,6 +120,22 @@ class TestConnectionDatabaseCommand(BaseCommand):
         self._context = context
         self._uri = uri
 
+    def _reuse_oauth2_database_id(self, database: Database) -> None:
+        # Keep all submitted options on the transient connection. Only reuse
+        # the token lookup ID for the same destination and OAuth client.
+        if (
+            self._model is not None
+            and not self._identity_changed
+            and database.db_engine_spec.resolves_oauth2_token_on_connect
+            and database.db_engine_spec.allows_database_oauth2(database)
+            and not uri_identity_changed(
+                self._model.sqlalchemy_uri, self._uri, self._model.extra, database.extra
+            )
+            and (config := database.get_oauth2_config()) is not None
+            and self._model.get_oauth2_config() == config
+        ):
+            database.id = self._model.id
+
     def run(  # noqa: C901
         self,
     ) -> None:  # pylint: disable=too-many-statements,too-many-branches
@@ -165,6 +183,7 @@ class TestConnectionDatabaseCommand(BaseCommand):
 
             database.set_sqlalchemy_uri(self._uri)
             database.db_engine_spec.mutate_db_for_connection_test(database)
+            self._reuse_oauth2_database_id(database)
 
             event_logger.log_with_context(
                 action=get_log_connection_action(
@@ -174,9 +193,16 @@ class TestConnectionDatabaseCommand(BaseCommand):
                 engine=engine_name,
             )
 
-            with database.get_sqla_engine() as engine:
+            # Unsaved edits must never reuse or populate the saved engine cache.
+            with database.get_sqla_engine(cacheable=False) as engine:
                 try:
                     alive = ping(engine)
+                except MissingOAuth2TokenError:
+                    # New and edited connections without a matching saved
+                    # identity must be saved before the user can authorize.
+                    if database.id is None:
+                        return
+                    raise
                 except SupersetTimeoutException as ex:
                     raise SupersetTimeoutException(
                         error_type=SupersetErrorType.CONNECTION_DATABASE_TIMEOUT,
@@ -244,7 +270,14 @@ class TestConnectionDatabaseCommand(BaseCommand):
                 ex, self._context, database_name=database.unique_name
             )
             raise SupersetErrorsException(errors, status=400) from ex
-        except OAuth2RedirectError:
+        except OAuth2RedirectError as ex:
+            # The API treats redirects as success during initial setup.
+            if (
+                self._model is not None
+                and database is not None
+                and database.id is not None
+            ):
+                raise DatabaseTestConnectionUnexpectedError([ex.error]) from ex
             raise
         except SupersetSecurityException as ex:
             event_logger.log_with_context(

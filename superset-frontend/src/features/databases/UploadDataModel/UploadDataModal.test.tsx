@@ -17,10 +17,16 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import { ErrorTypeEnum } from '@superset-ui/core';
+import {
+  getErrorMessageComponentRegistry,
+  OAuth2RedirectMessage,
+} from 'src/components/ErrorMessage';
 import UploadDataModal, {
   validateUploadFileExtension,
 } from 'src/features/databases/UploadDataModel';
 import {
+  act,
   render,
   screen,
   waitFor,
@@ -51,7 +57,7 @@ const columnarProps = {
 
 // Helper function to setup common mocks
 const setupMocks = () => {
-  fetchMock.post('glob:*api/v1/database/1/upload/', {});
+  fetchMock.post('glob:*api/v1/database/1/upload/', {}, { name: 'upload' });
   fetchMock.post('glob:*api/v1/database/csv_metadata/', {});
   fetchMock.post('glob:*api/v1/database/excel_metadata/', {});
   fetchMock.post('glob:*api/v1/database/columnar_metadata/', {});
@@ -64,6 +70,7 @@ const setupMocks = () => {
         {
           id: 1,
           database_name: 'database1',
+          backend: 'bigquery',
         },
         {
           id: 2,
@@ -77,9 +84,11 @@ const setupMocks = () => {
     result: [],
   });
 
-  fetchMock.get('glob:*api/v1/database/1/schemas/?q=(upload_allowed:!t)', {
-    result: ['information_schema', 'public'],
-  });
+  fetchMock.get(
+    'glob:*api/v1/database/1/schemas/?q=(upload_allowed:!t)',
+    { result: ['information_schema', 'public'] },
+    { name: 'schemas' },
+  );
 
   fetchMock.get('glob:*api/v1/database/2/schemas/?q=(upload_allowed:!t)', {
     result: ['schema1', 'schema2'],
@@ -95,6 +104,7 @@ beforeEach(() => {
 
 afterEach(() => {
   fetchMock.clearHistory().removeRoutes();
+  getErrorMessageComponentRegistry().remove(ErrorTypeEnum.OAUTH2_REDIRECT);
 });
 
 // Helper function to get common elements
@@ -487,6 +497,91 @@ const fillForm = async (
   );
   return fetchMock.callHistory.calls('glob:*api/v1/database/1/upload/')[0];
 };
+
+const oauthResponse = {
+  status: 403,
+  body: {
+    errors: [
+      {
+        error_type: ErrorTypeEnum.OAUTH2_REDIRECT,
+        level: 'warning',
+        message: 'Authorization required',
+        extra: { url: 'https://example.com/auth', tab_id: 'upload-tab' },
+      },
+    ],
+  },
+};
+
+const renderOAuthUpload = () => {
+  getErrorMessageComponentRegistry().registerValue(
+    ErrorTypeEnum.OAUTH2_REDIRECT,
+    OAuth2RedirectMessage,
+  );
+  render(<UploadDataModal {...csvProps} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState: {
+      charts: {},
+      dashboardInfo: {},
+      explore: {},
+      sqlLab: { queries: {}, queryEditors: [], tabHistory: [] },
+    },
+  });
+};
+
+const completeAuthorization = () => {
+  act(() => {
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'oauth2_auth_complete',
+        newValue: JSON.stringify({ tabId: 'upload-tab' }),
+      }),
+    );
+  });
+};
+
+test('BigQuery authorization reloads the available upload schemas', async () => {
+  const endpoint = 'glob:*api/v1/database/1/schemas/?q=(upload_allowed:!t)';
+  fetchMock.removeRoute('schemas');
+  fetchMock.getOnce(endpoint, oauthResponse);
+  fetchMock.get(endpoint, { result: ['sales'] });
+  renderOAuthUpload();
+  await userEvent.click(getCommonElements().selectDatabase);
+  await userEvent.click(await screen.findByText('database1'));
+  await userEvent.click(getCommonElements().inputSchema);
+  expect(
+    await screen.findByRole('link', { name: /provide authorization/i }),
+  ).toHaveAttribute('href', 'https://example.com/auth');
+  completeAuthorization();
+  await userEvent.click(getCommonElements().inputSchema);
+  expect(await screen.findAllByText('sales')).not.toHaveLength(0);
+  expect(fetchMock.callHistory.calls('upload')).toHaveLength(0);
+});
+
+test('BigQuery authorization preserves the form without replaying an upload', async () => {
+  const endpoint = 'glob:*api/v1/database/1/upload/';
+  fetchMock.removeRoute('upload');
+  fetchMock.postOnce(endpoint, oauthResponse);
+  fetchMock.post(endpoint, {});
+  renderOAuthUpload();
+  await fillForm('csv', 'test.csv');
+  expect(
+    await screen.findByRole('link', { name: /provide authorization/i }),
+  ).toBeVisible();
+  expect(getCommonElements().uploadButton).toBeDisabled();
+  completeAuthorization();
+  await waitFor(() => expect(getCommonElements().uploadButton).toBeEnabled());
+  expect(fetchMock.callHistory.calls(endpoint)).toHaveLength(1);
+  await userEvent.click(getCommonElements().uploadButton);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(endpoint)).toHaveLength(2),
+  );
+  const retry = fetchMock.callHistory.calls(endpoint)[1].options
+    ?.body as FormData;
+  expect(retry.get('schema')).toBe('public');
+  expect(retry.get('table_name')).toBe('table1');
+  expect((retry.get('file') as File).name).toBe('test.csv');
+});
 
 test('CSV form submission', async () => {
   render(<UploadDataModal {...csvProps} />, { useRedux: true });

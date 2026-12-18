@@ -44,7 +44,7 @@ import {
   StyledExpandableForm,
   no_margin_bottom,
 } from './styles';
-import { DatabaseObject, ExtraJson } from '../types';
+import { DatabaseObject, Engines, ExtraJson } from '../types';
 import { useCommonConf } from '../state';
 import SecureExtraHints, {
   resolveMaskedSecretFields,
@@ -139,6 +139,7 @@ const ExtraOptions = ({
 
   const expandableModalIsOpen = !!db?.expose_in_sqllab;
   const createAsOpen = !!(db?.allow_ctas || db?.allow_cvas);
+  const isBigQuery = (db?.backend || db?.engine) === Engines.BigQuery;
   const isFileUploadSupportedByEngine =
     db?.engine_information?.supports_file_upload;
   const supportsDynamicCatalog =
@@ -716,26 +717,54 @@ const ExtraOptions = ({
                     checked={!!db?.impersonate_user}
                     onChange={onInputChange}
                   >
-                    {t(
-                      'Impersonate logged in user (Presto, Trino, Drill, Hive, Databricks, Snowflake and Google Sheets)',
-                    )}
+                    {isBigQuery
+                      ? t('Impersonate logged in user')
+                      : t(
+                          'Impersonate logged in user (Presto, Trino, Drill, Hive, Databricks, Snowflake and Google Sheets)',
+                        )}
                   </Checkbox>
                   <InfoTooltip
-                    tooltip={t(
-                      'If Presto or Trino, all the queries in SQL Lab are going to be executed as the ' +
-                        'currently logged on user who must have permission to run them. If Hive ' +
-                        'and hive.server2.enable.doAs is enabled, will run the queries as ' +
-                        'service account, but impersonate the currently logged on user via ' +
-                        'hive.server2.proxy.user property. If Databricks, uses OAuth2 to ' +
-                        'authenticate as the currently logged on user. If Snowflake or Google ' +
-                        'Sheets, and OAuth authentication is configured for the database, will ' +
-                        'run the queries as the currently logged on user via their own OAuth2 ' +
-                        'credentials. Snowflake OAuth2 connections also require it for ' +
-                        'embedded guest credentials.',
-                    )}
+                    tooltip={
+                      isBigQuery
+                        ? t(
+                            'Also select Use BigQuery OAuth2 to run queries with each user’s own Google account.',
+                          )
+                        : t(
+                            'If Presto or Trino, all the queries in SQL Lab are going to be executed as the ' +
+                              'currently logged on user who must have permission to run them. If Hive ' +
+                              'and hive.server2.enable.doAs is enabled, will run the queries as ' +
+                              'service account, but impersonate the currently logged on user via ' +
+                              'hive.server2.proxy.user property. If Databricks, uses OAuth2 to ' +
+                              'authenticate as the currently logged on user. If Snowflake or Google ' +
+                              'Sheets, and OAuth authentication is configured for the database, will ' +
+                              'run the queries as the currently logged on user via their own OAuth2 ' +
+                              'credentials. Snowflake OAuth2 connections also require it for ' +
+                              'embedded guest credentials.',
+                          )
+                    }
                   />
                 </div>
               </StyledInputContainer>
+              {isBigQuery && (
+                <StyledInputContainer>
+                  <div className="input-container">
+                    <Checkbox
+                      id="use_bigquery_oauth2"
+                      name="use_bigquery_oauth2"
+                      checked={!!extraJson?.use_bigquery_oauth2}
+                      disabled={!db?.impersonate_user}
+                      onChange={onExtraInputChange}
+                    >
+                      {t('Use BigQuery OAuth2')}
+                    </Checkbox>
+                    <InfoTooltip
+                      tooltip={t(
+                        'Requires impersonation and a configured OAuth2 client. Each user authorizes Superset separately.',
+                      )}
+                    />
+                  </div>
+                </StyledInputContainer>
+              )}
               {isFileUploadSupportedByEngine && (
                 <StyledInputContainer>
                   <div className="input-container">

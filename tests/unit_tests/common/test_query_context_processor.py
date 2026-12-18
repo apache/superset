@@ -63,6 +63,16 @@ def mock_query_context():
         yield mock_query_context_processor
 
 
+def _configure_shared_cache(database: MagicMock) -> None:
+    """Use the default cache policy for a database without impersonation."""
+    database.extra = "{}"
+    database.impersonate_user = False
+    database.get_embedded_fallback_credentials.return_value = None
+    database.embedded_fallback_applies.return_value = False
+    database.embedded_guest_missing_oauth2_client.return_value = False
+    database.db_engine_spec.requires_per_user_caching.return_value = False
+
+
 def _wire_contribution_totals(mock_query_context: MagicMock) -> None:
     """Give a mock query context real totals normalization and cache metadata.
 
@@ -85,12 +95,7 @@ def _wire_contribution_totals(mock_query_context: MagicMock) -> None:
         query.datasource.database.db_engine_spec.has_fetch_memory_cap.return_value = (
             False
         )
-        query.datasource.database.extra = "{}"
-        query.datasource.database.get_embedded_fallback_credentials.return_value = None
-        query.datasource.database.embedded_fallback_applies.return_value = False
-        query.datasource.database.embedded_guest_missing_oauth2_client.return_value = (
-            False
-        )
+        _configure_shared_cache(query.datasource.database)
 
 
 def _query_timing() -> QueryTiming:
@@ -393,7 +398,16 @@ def test_annotation_cache_key_binds_the_source_connection_embedded_identity(
     # Anyone else keeps the key bytes they had.
     database.embedded_fallback_applies.return_value = False
     database.embedded_guest_missing_oauth2_client.return_value = False
+    database.db_engine_spec.requires_per_user_caching.return_value = False
     assert "source_embedded_identity" not in context()
+    assert "source_oauth2_grants" not in context()
+
+    # The annotation source may also switch grants under one Superset login.
+    database.db_engine_spec.requires_per_user_caching.return_value = True
+    database.oauth2_grant_cache_key = "grant-1"
+    original = context()
+    database.oauth2_grant_cache_key = "grant-2"
+    assert context() != original
 
 
 def test_get_data_table_like(processor, mock_query_context):
@@ -2041,10 +2055,7 @@ def test_get_df_payload_validates_before_cache_key_generation():
     mock_datasource.cache_timeout = None
     mock_datasource.database.db_engine_spec.engine = "postgresql"
     mock_datasource.database.db_engine_spec.has_fetch_memory_cap.return_value = False
-    mock_datasource.database.extra = "{}"
-    mock_datasource.database.get_embedded_fallback_credentials.return_value = None
-    mock_datasource.database.embedded_fallback_applies.return_value = False
-    mock_datasource.database.embedded_guest_missing_oauth2_client.return_value = False
+    _configure_shared_cache(mock_datasource.database)
     mock_datasource.get_extra_cache_keys.return_value = []
     mock_datasource.changed_on = None
 
@@ -2251,10 +2262,7 @@ def test_cache_key_excludes_contribution_totals():
 
     mock_datasource = MagicMock()
     mock_datasource.uid = "test_datasource"
-    mock_datasource.database.extra = "{}"
-    mock_datasource.database.get_embedded_fallback_credentials.return_value = None
-    mock_datasource.database.embedded_fallback_applies.return_value = False
-    mock_datasource.database.embedded_guest_missing_oauth2_client.return_value = False
+    _configure_shared_cache(mock_datasource.database)
     mock_datasource.get_extra_cache_keys.return_value = []
 
     # Create query with contribution post-processing that includes contribution_totals
@@ -2308,10 +2316,7 @@ def test_cache_key_preserves_other_post_processing_options():
 
     mock_datasource = MagicMock()
     mock_datasource.uid = "test_datasource"
-    mock_datasource.database.extra = "{}"
-    mock_datasource.database.get_embedded_fallback_credentials.return_value = None
-    mock_datasource.database.embedded_fallback_applies.return_value = False
-    mock_datasource.database.embedded_guest_missing_oauth2_client.return_value = False
+    _configure_shared_cache(mock_datasource.database)
     mock_datasource.get_extra_cache_keys.return_value = []
 
     # Create query with contribution post-processing
@@ -2362,10 +2367,7 @@ def test_cache_key_non_contribution_post_processing_unchanged():
 
     mock_datasource = MagicMock()
     mock_datasource.uid = "test_datasource"
-    mock_datasource.database.extra = "{}"
-    mock_datasource.database.get_embedded_fallback_credentials.return_value = None
-    mock_datasource.database.embedded_fallback_applies.return_value = False
-    mock_datasource.database.embedded_guest_missing_oauth2_client.return_value = False
+    _configure_shared_cache(mock_datasource.database)
     mock_datasource.get_extra_cache_keys.return_value = []
 
     # Create query with non-contribution post-processing
@@ -2413,11 +2415,7 @@ def test_force_cached_normalizes_totals_query_row_limit():
     mock_datasource.cache_timeout = None
     mock_datasource.changed_on = None
     mock_datasource.get_extra_cache_keys.return_value = []
-    mock_datasource.database.extra = "{}"
-    mock_datasource.database.get_embedded_fallback_credentials.return_value = None
-    mock_datasource.database.embedded_fallback_applies.return_value = False
-    mock_datasource.database.embedded_guest_missing_oauth2_client.return_value = False
-    mock_datasource.database.impersonate_user = False
+    _configure_shared_cache(mock_datasource.database)
     mock_datasource.database.db_engine_spec.get_impersonation_key.return_value = None
 
     totals_query = QueryObject(

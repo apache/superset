@@ -1215,6 +1215,140 @@ class TestDatabaseApi(SupersetTestCase):
                 table = Table(table_name, metadata)
                 table.drop(engine, checkfirst=True)
 
+    @with_config(
+        {
+            "DATABASE_OAUTH2_CLIENTS": {
+                "Google BigQuery": {"id": "test-client", "secret": "test-secret"}
+            }
+        }
+    )
+    @mock.patch(
+        "google.auth.default", side_effect=AssertionError("ADC must not be used")
+    )
+    def test_create_bigquery_database_with_oauth2(
+        self, default_credentials: Mock
+    ) -> None:
+        """Create an OAuth2-only connection before the user has authorized Google."""
+        self.login(ADMIN_USERNAME)
+        database_name = "test-bigquery-oauth2-create"
+        try:
+            payload = {
+                "database_name": database_name,
+                "configuration_method": "dynamic_form",
+                "engine": "bigquery",
+                "parameters": {"project_id": "my-project"},
+                "impersonate_user": True,
+                "extra": json.dumps({"use_bigquery_oauth2": True}),
+            }
+            with mock.patch.object(
+                BigQueryEngineSpec,
+                "start_oauth2_dance",
+                side_effect=AssertionError("unsaved database requested consent"),
+            ):
+                rv = self.client.post(
+                    "api/v1/database/validate_parameters/", json=payload
+                )
+                assert rv.status_code == 200, rv.get_json()
+                rv = self.client.post("api/v1/database/test_connection/", json=payload)
+                assert rv.status_code == 200, rv.get_json()
+            rv = self.client.post("api/v1/database/", json=payload)
+            assert rv.status_code == 201, rv.get_json()
+            database = (
+                db.session.query(Database).filter_by(database_name=database_name).one()
+            )
+            assert make_url_safe(database.sqlalchemy_uri_decrypted).host == "my-project"
+            assert database.impersonate_user is True
+            assert database.parameters["project_id"] == "my-project"
+            with (
+                mock.patch.dict(
+                    "superset.models.core._ENGINE_CACHE", clear=True
+                ) as engine_cache,
+                mock.patch(
+                    "superset.utils.oauth2.get_oauth2_access_token",
+                    return_value="test-token",
+                ) as token,
+                mock.patch(
+                    "sqlalchemy_bigquery.BigQueryDialect.do_ping",
+                    side_effect=lambda conn: conn.dbapi_connection._client.location
+                    == "EU",
+                ) as ping,
+            ):
+                # The modal tests the URI and edited Secure Extra before saving.
+                rv = self.client.post(
+                    "api/v1/database/test_connection/",
+                    json={
+                        "database_name": database_name,
+                        "sqlalchemy_uri": database.sqlalchemy_uri,
+                        "impersonate_user": True,
+                        "extra": payload["extra"],
+                        "masked_encrypted_extra": json.dumps({"location": "EU"}),
+                    },
+                )
+                assert rv.status_code == 200, rv.get_json()
+                assert token.call_args.args[1] == database.id
+                ping.assert_called_once()
+                assert not engine_cache
+                assert "location" not in database.get_encrypted_extra()
+
+                token.return_value = None
+                with (
+                    mock.patch(
+                        "superset.db_engine_specs.base.is_safe_host", return_value=True
+                    ),
+                    mock.patch.object(
+                        BigQueryEngineSpec,
+                        "start_oauth2_dance",
+                        wraps=BigQueryEngineSpec.start_oauth2_dance,
+                    ) as start,
+                ):
+                    rv = self.client.post(
+                        "api/v1/database/test_connection/", json=payload
+                    )
+                start.assert_called_once()
+                assert rv.status_code == 422, rv.get_json()
+                assert rv.get_json()["errors"][0]["extra"]["url"].startswith(
+                    BigQueryEngineSpec.oauth2_authorization_request_uri
+                )
+                ping.assert_called_once()
+
+                token.reset_mock()
+                ping.reset_mock()
+                # The same URI with a different client cannot use the saved token.
+                rv = self.client.post(
+                    "api/v1/database/test_connection/",
+                    json={
+                        **payload,
+                        "masked_encrypted_extra": json.dumps(
+                            {"oauth2_client_info": {"id": "other", "secret": "test"}}
+                        ),
+                    },
+                )
+                assert rv.status_code == 200, rv.get_json()
+                # Changing the destination or enabling OAuth2 on an existing
+                # database requires saving the new settings before consent.
+                rv = self.client.post(
+                    "api/v1/database/test_connection/",
+                    json={**payload, "parameters": {"project_id": "other-project"}},
+                )
+                assert rv.status_code == 200, rv.get_json()
+
+                database.extra = "{}"
+                db.session.commit()
+                rv = self.client.post("api/v1/database/test_connection/", json=payload)
+                assert rv.status_code == 200, rv.get_json()
+                token.assert_not_called()
+                ping.assert_not_called()
+            default_credentials.assert_not_called()
+        finally:
+            database = (
+                db.session.query(Database)
+                .filter_by(database_name=database_name)
+                .one_or_none()
+            )
+            if database:
+                db.session.delete(database)
+                db.session.commit()
+
     def test_create_database_invalid_configuration_method(self):
         """
         Database API: Test create with an invalid configuration method.
@@ -4099,6 +4233,14 @@ class TestDatabaseApi(SupersetTestCase):
                     "name": "Google BigQuery",
                     "parameters": {
                         "properties": {
+                            "project_id": {
+                                "description": "Google Cloud project ID.",
+                                "type": "string",
+                            },
+                            "default_schema": {
+                                "description": "Default BigQuery dataset.",
+                                "type": "string",
+                            },
                             "credentials_info": {
                                 "description": (
                                     "Contents of BigQuery JSON credentials."
@@ -4123,7 +4265,7 @@ class TestDatabaseApi(SupersetTestCase):
                         "supports_file_upload": True,
                         "supports_dynamic_catalog": True,
                         "disable_ssh_tunneling": True,
-                        "supports_oauth2": False,
+                        "supports_oauth2": True,
                         "supports_offset": True,
                         "supports_partition_filter_mapping": False,
                         "partition_value_transform_default": None,
@@ -4134,7 +4276,7 @@ class TestDatabaseApi(SupersetTestCase):
                             "escape_by_doubling": False,
                         },
                     },
-                    "supports_oauth2": False,
+                    "supports_oauth2": True,
                 },
                 {
                     "available_drivers": ["psycopg2"],
