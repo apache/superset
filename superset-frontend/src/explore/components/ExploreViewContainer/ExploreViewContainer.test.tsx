@@ -24,6 +24,7 @@ import {
   getChartControlPanelRegistry,
   getChartMetadataRegistry,
   ChartMetadata,
+  FeatureFlag,
   VizType,
 } from '@superset-ui/core';
 import { QUERY_MODE_REQUISITES } from 'src/explore/constants';
@@ -46,6 +47,7 @@ import * as exploreActions from 'src/explore/actions/exploreActions';
 import * as chartActions from 'src/components/Chart/chartAction';
 import * as datasourceActions from 'src/dashboard/actions/datasources';
 import type { ExplorePageState } from 'src/explore/types';
+import type { VersionHistoryState } from 'src/features/versionHistory/types';
 import ExploreViewContainer from '.';
 
 jest.doMock('@superset-ui/core', () => ({
@@ -214,6 +216,16 @@ jest.mock('../ExploreChartHeader', () => ({
 jest.mock('../SaveModal', () => ({
   __esModule: true,
   default: () => <div data-test="save-modal" />,
+}));
+
+jest.mock('src/features/versionHistory/ExploreVersionHistory', () => ({
+  __esModule: true,
+  default: () => <aside data-test="version-history-panel" />,
+}));
+
+jest.mock('src/features/versionHistory/ChartVersionPreview', () => ({
+  __esModule: true,
+  default: () => <div data-test="chart-version-preview" />,
 }));
 
 jest.mock('lodash', () => {
@@ -2122,4 +2134,86 @@ test('viz switches refetch grain support even when selections do not change', as
   } finally {
     registry.remove('grain-switch');
   }
+});
+
+const versionHistoryState = (
+  overrides: Partial<VersionHistoryState>,
+): VersionHistoryState => ({
+  isPanelOpen: false,
+  entityType: null,
+  include: 'all',
+  preview: null,
+  isPreviewApplying: false,
+  sessionLog: [],
+  restoreCount: 0,
+  lastRestoredEntityUuid: null,
+  chartNormalization: null,
+  ...overrides,
+});
+
+// The flag is read on every render (the lazy panel resolves after mount), so
+// it stays on for the whole test.
+const withVersionHistory = async (
+  versionHistory: Partial<VersionHistoryState>,
+  assert: (gate: HTMLElement) => Promise<void> | void,
+) => {
+  const previousFlags = window.featureFlags;
+  window.featureFlags = { [FeatureFlag.VersionHistory]: true };
+  try {
+    renderWithRouter({
+      initialState: {
+        ...reduxState,
+        versionHistory: versionHistoryState(versionHistory),
+      },
+    });
+    await assert(screen.getByTestId('explore-chart-version-history-gate'));
+  } finally {
+    window.featureFlags = previousFlags;
+  }
+};
+
+test('reserves the version history panel width on the chart column while history is open', async () => {
+  await withVersionHistory(
+    { isPanelOpen: true, entityType: 'chart' },
+    async gate => {
+      expect(
+        await screen.findByTestId('version-history-panel'),
+      ).toBeInTheDocument();
+      expect(gate).toHaveStyle({ paddingRight: '336px', minWidth: '192px' });
+      // Nothing in the column is covered, so nothing in it is disabled.
+      expect(gate).not.toHaveAttribute('inert');
+      expect(screen.getByTestId('explore-chart-panel')).toBeInTheDocument();
+    },
+  );
+});
+
+test('leaves the space to the chart preview while a version is previewed', async () => {
+  await withVersionHistory(
+    {
+      isPanelOpen: true,
+      entityType: 'chart',
+      preview: {
+        entityUuid: 'chart-uuid',
+        versionUuid: 'version-uuid',
+        transactionId: 1,
+        headline: 'Saved chart',
+        issuedAt: '2025-12-08T17:18:00',
+      },
+    },
+    async gate => {
+      expect(
+        await screen.findByTestId('chart-version-preview'),
+      ).toBeInTheDocument();
+      // ChartVersionPreview pads itself; padding the column too would double it.
+      expect(gate).not.toHaveAttribute('style');
+      expect(gate).not.toHaveAttribute('inert');
+    },
+  );
+});
+
+test('does not reserve space on the chart column while history is closed', async () => {
+  await withVersionHistory({ isPanelOpen: false }, gate => {
+    expect(gate).not.toHaveAttribute('style');
+    expect(gate).not.toHaveAttribute('inert');
+  });
 });
