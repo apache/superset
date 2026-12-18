@@ -92,7 +92,12 @@ def get_filename(
     if not slug:
         return str(model_id)
 
-    if slug.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
+    # The id suffix moves a plain reserved name clear of the device word
+    # (CON_132 is fine), but it lands after any dot, so a slug such as
+    # CON.yaml stays reserved either way and always needs the prefix.
+    if slug.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES and (
+        skip_id or "." in slug
+    ):
         slug = f"_{slug}"
 
     if skip_id:
