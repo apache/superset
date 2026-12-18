@@ -55,7 +55,11 @@ class SqlResultExportCommand(BaseCommand):
     ) -> None:
         self._client_id = client_id
 
-    def validate(self) -> Query:  # type: ignore[override]
+    def validate(self) -> None:
+        self._load_query()
+
+    def _load_query(self) -> Query:
+        """Load the query and check that the caller can read its results."""
         query = (
             db.session.query(Query).filter_by(client_id=self._client_id).one_or_none()
         )
