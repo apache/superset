@@ -3851,15 +3851,17 @@ EXTRA_DYNAMIC_QUERY_FILTERS: ExtraDynamicQueryFilters = {}
 
 
 # Extra access query filters inject additional OR conditions into
-# ChartFilter, DashboardAccessFilter and CanvasAccessFilter, enabling external
-# systems (e.g. folder permissions) to grant asset visibility.
+# ChartFilter, DashboardAccessFilter, CanvasAccessFilter and WidgetFilter,
+# enabling external systems (e.g. folder permissions) to grant asset visibility.
 # The callable receives the current user ID and returns a subquery of asset IDs.
-# Canvas applies this to single fetches as well as lists, since its DAO runs
-# CanvasAccessFilter as a base filter.
+# Canvases and saved widgets apply this to single fetches as well as lists,
+# since their DAOs run those filters as base filters. Embedded guests never
+# reach a saved widget's hook.
 class ExtraAccessQueryFilters(TypedDict, total=False):
     charts: Callable[[int], Query]
     dashboards: Callable[[int], Query]
     canvases: Callable[[int], Query]
+    widgets: Callable[[int], Query]
 
 
 # Extra access query exclusions inject an AND NOT condition into ChartFilter,

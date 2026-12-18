@@ -16,10 +16,16 @@
 # under the License.
 """Tests for the saved widget access filters, using real database rows."""
 
+from typing import Any
+
+from flask import current_app
 from flask_appbuilder.security.sqla.models import Role
 from flask_login import AnonymousUserMixin
+from pytest_mock import MockerFixture
+from sqlalchemy import literal, select
 from sqlalchemy.orm.session import Session
 
+from superset import security_manager
 from superset.daos.widget import WidgetDAO
 from superset.subjects.models import Subject
 from superset.subjects.types import SubjectType
@@ -84,3 +90,45 @@ def test_anonymous_users_see_nothing(
 
     with override_user(AnonymousUserMixin()):
         assert _visible_names() == set()
+
+
+def test_a_deployment_hook_widens_access(
+    mocker: MockerFixture, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    _, alice = make_user("alice", "Gamma")
+    bob_user, _ = make_user("bob", "Gamma")
+    shared = make_widget("shared by the deployment", editors=[alice])
+    make_widget("kept to alice", editors=[alice])
+    asked: list[int] = []
+
+    def shared_with(user_id: int) -> Any:
+        asked.append(user_id)
+        return select(literal(shared.id))
+
+    mocker.patch.dict(
+        current_app.config, {"EXTRA_ACCESS_QUERY_FILTERS": {"widgets": shared_with}}
+    )
+
+    with override_user(bob_user):
+        assert _visible_names() == {"shared by the deployment"}
+        # A single fetch runs the same base filter.
+        assert WidgetDAO.find_by_id_or_uuid(str(shared.uuid)) is not None
+    assert asked
+    assert set(asked) == {bob_user.id}
+
+
+def test_the_deployment_hook_never_reaches_guests(
+    mocker: MockerFixture, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    _, alice = make_user("alice", "Gamma")
+    bob_user, _ = make_user("bob", "Gamma")
+    shared = make_widget("shared by the deployment", editors=[alice])
+    hook = mocker.Mock(return_value=select(literal(shared.id)))
+    mocker.patch.dict(
+        current_app.config, {"EXTRA_ACCESS_QUERY_FILTERS": {"widgets": hook}}
+    )
+    mocker.patch.object(security_manager, "is_guest_user", return_value=True)
+
+    with override_user(bob_user):
+        assert _visible_names() == set()
+    hook.assert_not_called()
