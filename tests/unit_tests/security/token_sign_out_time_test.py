@@ -175,6 +175,7 @@ def test_tokens_of_user_never_disabled_are_accepted(client: Any, user: User) -> 
 
 def _create_api_key(user: User, created_on: datetime | None = None) -> str:
     result = security_manager.create_api_key(user, name="test key")
+    assert result is not None
     if created_on is not None:
         model = security_manager.api_key_model
         api_key = db.session.query(model).filter_by(uuid=result["uuid"]).one()
