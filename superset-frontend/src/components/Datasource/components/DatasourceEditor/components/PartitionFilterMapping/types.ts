@@ -157,7 +157,13 @@ export interface PartitionMappingIssue {
 }
 
 export interface PartitionDataValidationResult {
-  status: 'not_checked' | 'matched' | 'mismatch' | 'inconclusive' | 'refused';
+  status:
+    | 'not_checked'
+    | 'matched'
+    | 'mismatch'
+    | 'no_data'
+    | 'inconclusive'
+    | 'refused';
   checked_rows?: number;
   skipped_rows?: number;
   mismatch_count?: number;

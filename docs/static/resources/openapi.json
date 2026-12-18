@@ -9140,6 +9140,11 @@
             "minItems": 1,
             "type": "array"
           },
+          "validation_auto_keys": {
+            "default": false,
+            "description": "Check the partitions around the first sample value: the key the transform gives for its day and the nearest different key either side. Ignored when validation_partition_values is given.",
+            "type": "boolean"
+          },
           "validation_partition_values": {
             "default": null,
             "description": "One to three existing integer partition keys for explicit data validation",
@@ -28751,7 +28756,7 @@
                               "type": "array"
                             },
                             "inconclusive_keys": {
-                              "description": "Partition keys whose rows could not be read, present when the status is inconclusive.",
+                              "description": "Partition keys with no rows to check, or whose rows could not be read or converted.",
                               "items": {
                                 "type": "string"
                               },
@@ -28777,6 +28782,7 @@
                                 "not_checked",
                                 "matched",
                                 "mismatch",
+                                "no_data",
                                 "inconclusive",
                                 "refused"
                               ],

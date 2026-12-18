@@ -46,6 +46,7 @@ import PartitionDataValidation from './PartitionDataValidation';
 import StatusText, {
   errorTextColor,
   focusRing,
+  inlineLink,
   OneLineError,
 } from './StatusText';
 import { useDebouncedCommit } from './useDebouncedCommit';
@@ -136,12 +137,6 @@ const exampleLine = (theme: SupersetTheme) => css`
   display: flex;
   align-items: center;
   min-height: ${theme.controlHeightSM}px;
-`;
-
-/** A link inside a line of text: no button padding or height of its own. */
-const inlineLink = css`
-  padding: 0;
-  height: auto;
 `;
 
 /**
@@ -933,7 +928,13 @@ const PartitionFilterFields = forwardRef<
           {preview?.reason === 'unsaved' && (
             <StatusText aria-live="polite">{preview.error}</StatusText>
           )}
+          {/* Not while the card has an error, nor for an unsaved dataset,
+            whose card already says so: the check is a verdict on a working
+            mapping. */}
           {example &&
+            !!datasource.id &&
+            !issueFor('partition_mapped_column') &&
+            !issueFor('partition_column') &&
             mappingIsActive(datasource, allColumns) &&
             (!partitionType || isNumericType(partitionType)) && (
               <PartitionDataValidation

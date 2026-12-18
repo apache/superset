@@ -39,6 +39,12 @@ const StatusText = styled(Typography.Text)`
   `}
 `;
 
+/** A link inside a line of text: no button padding or height of its own. */
+export const inlineLink = css`
+  padding: 0;
+  height: auto;
+`;
+
 /**
  * antd's own keyboard focus ring, for the few focusable elements here that
  * are not antd controls and would otherwise get the browser's.

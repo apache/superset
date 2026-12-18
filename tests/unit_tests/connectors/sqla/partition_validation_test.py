@@ -210,6 +210,193 @@ def test_data_validation_checks_corresponding_rows(
             assert "3600" in str(result["message"])
 
 
+DAY = 1768435200  # 2026-01-15 00:00:00 UTC
+HOUR = 3600
+
+
+@pytest.mark.parametrize(
+    "answers,keys",
+    [
+        # Daily keys: an hour either side of midnight, only the hour before is
+        # another day, so the day after is a day away.
+        (
+            [DAY - 86400, DAY - 86400, DAY, DAY, DAY + 86400],
+            [DAY - 86400, DAY, DAY + 86400],
+        ),
+        # Hourly keys: the adjacent hours.
+        (
+            [DAY - 86400, DAY - HOUR, DAY, DAY + HOUR, DAY + 86400],
+            [DAY - HOUR, DAY, DAY + HOUR],
+        ),
+        # The same key all around, as monthly keys give: checked alone.
+        ([DAY] * 5, [DAY]),
+        # Whole numbers in any numeric type; others are not keys.
+        ([1.5, None, float(DAY), DAY, "x"], [DAY]),
+    ],
+)
+def test_without_keys_the_partitions_around_the_example_are_checked(
+    app: Flask, answers: list[Any], keys: list[int]
+) -> None:
+    """The example's day and the nearest different key either side."""
+    table = _table(transform="floor(:value/3600)*3600")
+    table.id = 1
+    context = MagicMock()
+    context.queries = [MagicMock() for _key in keys]
+    sample = SimpleNamespace(
+        status=QueryStatus.SUCCESS,
+        df=pd.DataFrame({"event_time": [4000], "dt_epoch": [3600]}),
+    )
+    with (
+        app.app_context(),
+        patch(
+            "superset.connectors.sqla.partition_validation.QueryContextFactory"
+        ) as factory,
+        patch.object(table, "query", return_value=sample),
+        patch(
+            "superset.connectors.sqla.partition_validation.evaluate_transform",
+            side_effect=[answers] + [[3600]] * len(keys),
+        ) as probe,
+    ):
+        factory.return_value.create.return_value = context
+        result = validate_partition_data(
+            table,
+            mapped_column="event_time",
+            partition_column="dt_epoch",
+            value_transform="floor(:value/3600)*3600",
+            example_value="2026-01-15 10:47:23",
+        )
+    # Probed at the start of the example's day, an hour and a day either side.
+    assert probe.call_args_list[0].args[4] == [
+        datetime(2026, 1, 14),
+        datetime(2026, 1, 14, 23),
+        datetime(2026, 1, 15),
+        datetime(2026, 1, 15, 1),
+        datetime(2026, 1, 16),
+    ]
+    assert probe.call_args_list[0].kwargs["fresh"] is True
+    queries = factory.return_value.create.call_args.kwargs["queries"]
+    assert [query["filters"][0]["val"] for query in queries] == keys
+    assert result["status"] == "matched"
+    assert result["partitions_requested"] == len(keys)
+    context.raise_for_access.assert_called_once()
+
+
+def test_a_non_date_example_gives_its_own_key_alone(app: Flask) -> None:
+    """No neighbours to derive for a value that is not a date."""
+    table = _table(transform=":value", mapped_column="country")
+    table.id = 1
+    context = MagicMock()
+    context.queries = [MagicMock()]
+    sample = SimpleNamespace(
+        status=QueryStatus.SUCCESS,
+        df=pd.DataFrame({"country": ["US"], "dt_epoch": [7]}),
+    )
+    with (
+        app.app_context(),
+        patch(
+            "superset.connectors.sqla.partition_validation.QueryContextFactory"
+        ) as factory,
+        patch.object(table, "query", return_value=sample),
+        patch(
+            "superset.connectors.sqla.partition_validation.evaluate_transform",
+            side_effect=[[7], [7]],
+        ) as probe,
+    ):
+        factory.return_value.create.return_value = context
+        result = validate_partition_data(
+            table,
+            mapped_column="country",
+            partition_column="dt_epoch",
+            value_transform="length(:value) + 5",
+            example_value="US",
+        )
+    assert probe.call_args_list[0].args[4] == ["US"]
+    queries = factory.return_value.create.call_args.kwargs["queries"]
+    assert [query["filters"][0]["val"] for query in queries] == [7]
+    assert result["status"] == "matched"
+
+
+@pytest.mark.parametrize("answers", [None, [None] * 5, ["x"] * 5])
+def test_no_key_from_the_example_reads_no_rows(
+    app: Flask, answers: list[Any] | None
+) -> None:
+    """A conversion that gives no whole-number key leaves nothing to read."""
+    table = _table(transform="floor(:value/3600)*3600")
+    table.id = 1
+    with (
+        app.app_context(),
+        patch(
+            "superset.connectors.sqla.partition_validation.QueryContextFactory"
+        ) as factory,
+        patch(
+            "superset.connectors.sqla.partition_validation.evaluate_transform",
+            return_value=answers,
+        ),
+    ):
+        result = validate_partition_data(
+            table,
+            mapped_column="event_time",
+            partition_column="dt_epoch",
+            value_transform="floor(:value/3600)*3600",
+            example_value="2026-01-15 10:47:23",
+        )
+    assert result["status"] == "inconclusive"
+    assert "partition keys" in str(result["message"])
+    factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "frames,status,unchecked",
+    [
+        # An empty neighbour, as past the end of the data, does not decide.
+        ([[4000], []], "matched", ["7200"]),
+        ([[], []], "no_data", ["3600", "7200"]),
+        # A mismatch decides, whatever else is empty.
+        ([[8000], []], "mismatch", ["7200"]),
+    ],
+)
+def test_partitions_with_no_rows_do_not_decide(
+    app: Flask, frames: list[list[int]], status: str, unchecked: list[str]
+) -> None:
+    """The partitions that have rows decide; only none at all is no data."""
+    table = _table(transform="floor(:value/3600)*3600")
+    table.id = 1
+    context = MagicMock()
+    context.queries = [MagicMock(), MagicMock()]
+    samples = [
+        SimpleNamespace(
+            status=QueryStatus.SUCCESS,
+            df=pd.DataFrame({"event_time": values, "dt_epoch": [3600] * len(values)}),
+        )
+        for values in frames
+    ]
+    with (
+        app.app_context(),
+        patch(
+            "superset.connectors.sqla.partition_validation.QueryContextFactory"
+        ) as factory,
+        patch.object(table, "query", side_effect=samples),
+        patch(
+            "superset.connectors.sqla.partition_validation.evaluate_transform",
+            side_effect=lambda *args, **kwargs: [
+                value - value % 3600 for value in args[4]
+            ],
+        ),
+    ):
+        factory.return_value.create.return_value = context
+        result = validate_partition_data(
+            table,
+            mapped_column="event_time",
+            partition_column="dt_epoch",
+            value_transform="floor(:value/3600)*3600",
+            partition_values=["3600", "7200"],
+        )
+    assert result["status"] == status
+    assert result["inconclusive_keys"] == unchecked
+    if status == "no_data":
+        assert "3600, 7200" in str(result["message"])
+
+
 def test_validation_authorizes_before_reading_rows(app: Flask) -> None:
     """An editor without data access cannot read sample pairs."""
     table = _table()
@@ -235,9 +422,19 @@ def test_validation_authorizes_before_reading_rows(app: Flask) -> None:
         query.assert_not_called()
 
 
-@pytest.mark.parametrize("values", [[], [None], [datetime(2026, 1, 15, 10, 47)]])
-def test_empty_null_or_failed_sample_cannot_pass(app: Flask, values: list[Any]) -> None:
-    """Empty coverage and failed evaluations are inconclusive, never matched."""
+@pytest.mark.parametrize(
+    "values,status",
+    [
+        ([], "no_data"),
+        ([None], "no_data"),
+        ([datetime(2026, 1, 15, 10, 47)], "inconclusive"),
+    ],
+)
+def test_empty_null_or_failed_sample_cannot_pass(
+    app: Flask, values: list[Any], status: str
+) -> None:
+    """No checkable rows is no data, a failed evaluation inconclusive: never
+    matched."""
     table = _table()
     table.id = 1
     context = MagicMock()
@@ -266,7 +463,7 @@ def test_empty_null_or_failed_sample_cannot_pass(app: Flask, values: list[Any]) 
                 value_transform="unix_timestamp(:value)",
                 partition_values=["3600"],
             )["status"]
-            == "inconclusive"
+            == status
         )
 
 

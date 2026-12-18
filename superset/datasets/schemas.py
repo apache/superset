@@ -717,6 +717,16 @@ class PartitionMappingPreviewSchema(Schema):
             )
         },
     )
+    validation_auto_keys = fields.Boolean(
+        load_default=False,
+        metadata={
+            "description": (
+                "Check the partitions around the first sample value: the key "
+                "the transform gives for its day and the nearest different key "
+                "either side. Ignored when validation_partition_values is given."
+            )
+        },
+    )
     operator = fields.String(
         # `=` mirrors under any transform, so the default is meaningful on its
         # own. A range default would refuse unless `is_monotonic` came with it.

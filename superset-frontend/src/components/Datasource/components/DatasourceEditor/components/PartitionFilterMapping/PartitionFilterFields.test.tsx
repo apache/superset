@@ -507,6 +507,83 @@ test('"Check against data" is offered only for a numeric partition key', async (
   ).not.toBeInTheDocument();
 });
 
+test('"Check against data" is not offered while the card has an error', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  render(
+    <PartitionFilterFields
+      datasource={DATASOURCE}
+      columns={COLUMNS}
+      allColumns={COLUMNS}
+      serverIssues={[
+        { field: 'partition_column', message: 'dt_epoch is gone.' },
+      ]}
+      {...handlers()}
+    />,
+  );
+  await screen.findByTestId('partition-filter-example');
+  expect(
+    screen.queryByTestId('partition-check-against-data'),
+  ).not.toBeInTheDocument();
+});
+
+test('"Check against data" is not offered when the conversion fails', async () => {
+  fetchMock.post(PREVIEW_URL, {
+    result: { valid: false, reason: 'engine', error: "Impala can't run this." },
+  });
+  renderCard();
+  expect(await screen.findByText("Impala can't run this.")).toBeInTheDocument();
+  expect(
+    screen.queryByTestId('partition-check-against-data'),
+  ).not.toBeInTheDocument();
+});
+
+test('a mismatch shows in the card without blocking the save', async () => {
+  fetchMock.post(PREVIEW_URL, ({ options }) =>
+    JSON.parse(options.body as string).validation_auto_keys
+      ? {
+          result: {
+            ...VALID.result,
+            data_validation: {
+              status: 'mismatch',
+              checked_rows: 50,
+              mismatch_count: 50,
+              examples: [
+                {
+                  source_value: '2026-01-15 10:47:23',
+                  stored_key: '1768435200',
+                  transformed_value: '1768471200',
+                },
+              ],
+            },
+          },
+        }
+      : VALID,
+  );
+  const onIssuesChange = jest.fn();
+  render(
+    <PartitionFilterFields
+      datasource={DATASOURCE}
+      columns={COLUMNS}
+      allColumns={COLUMNS}
+      onIssuesChange={onIssuesChange}
+      {...handlers()}
+    />,
+  );
+
+  await userEvent.click(
+    await screen.findByTestId('partition-check-against-data'),
+  );
+
+  expect(
+    await screen.findByText(
+      'Mismatch: 2026-01-15 10:47:23 gives 1768471200, but is stored under 1768435200.',
+    ),
+  ).toBeInTheDocument();
+  expect(onIssuesChange).not.toHaveBeenCalledWith(
+    expect.arrayContaining([expect.anything()]),
+  );
+});
+
 test('typing an expression keeps every keystroke through the commit round trip', async () => {
   // The editor echoes a commit back several renders later; an input driven
   // straight off the prop would drop what was typed in the meantime.

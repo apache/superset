@@ -240,28 +240,36 @@ authority.
 ### Check against data
 
 For a physical dataset with a numeric epoch key, click **Check against data** under the
-Example line, enter one to three **existing partition keys** (whole numbers within the
-64-bit range), and click **Check against data** again. The link is not shown for a text
-partition key. Superset reads at most 50 rows from each
-selected partition and compares each transformed business value with that same row's
-stored key. It applies your data-access permissions and row-level security. It does not
-run a total-count query or infer sample partitions from the candidate expression.
+Example line. It checks up to three partitions at once: the key the conversion gives for
+the start of the example's day (`1768435200` for 2026-01-15) and the nearest different key
+on each side, an hour away for hourly keys and a day away for daily ones. Midnight is a
+boundary of both, so a conversion that buckets by the hour where the table is keyed by the
+day still lands on a stored partition and shows the mismatch. The link is not shown for a
+text partition key, an unsaved dataset, or while the card shows an error. Superset reads
+at most 50 rows from each partition and compares each transformed business value with
+that same row's stored key. It applies your data-access permissions and row-level
+security, and does not run a total-count query.
 
-- **Matched sampled rows** reports the checked rows and covered partitions. This is
-  evidence about that sample, not proof for all rows, backfills, or future ingestion.
-- **Partition mismatch found** shows a business value, what the conversion turns it
-  into, and the row's stored key. An output found in another partition still fails the
-  same-row comparison.
-- **Check inconclusive** names each selected key that had no checkable rows or whose
-  evaluation/query failed. NULL business values cannot establish a match.
-- **This conversion isn't used** means the mapping itself refuses the transform, for
-  example one that answers raw epoch instants. No rows are sampled: rows on the hour
-  boundary would match it exactly and report a transform the mirror declines as matching.
+- **Matched N sampled rows in M partitions.** This is evidence about that sample, not
+  proof for all rows, backfills, or future ingestion. A partition with no rows does not
+  count either way.
+- **Mismatch** shows a business value, what the conversion turns it into, and the row's
+  stored key; hover it for the other mismatched rows. An output found in another
+  partition still fails the same-row comparison. A mismatch does not block Save.
+- **No data in these partitions.** None of the partitions had rows with both values;
+  hover it for the keys. A conversion that is off by a constant lands here too, since its
+  keys are not stored ones. Click **Check other keys…** and enter one to three existing
+  partition keys (whole numbers within the 64-bit range) to check those instead.
+- **The check failed.** Hover it for the reason: a partition whose query or conversion
+  failed, or a conversion the mapping itself refuses, such as one that answers raw epoch
+  instants. In that case no rows are sampled: rows on the hour boundary would match it
+  exactly and report a transform the mirror declines as matching.
 
-Choose partitions containing off-boundary business timestamps, such as 10:47:23, and repeat
-across relevant dates and timezone transitions. The read is restricted to the selected keys;
+When entering keys, choose partitions containing off-boundary business timestamps, such as
+10:47:23, and repeat across relevant dates and timezone transitions. The read is restricted
+to the checked keys;
 a row limit does not guarantee a cheap scan within a large partition. Existing warehouse
-query limits still apply. Changing the candidate clears the displayed result.
+query limits still apply. Changing the column, conversion, or partition column clears the result.
 The check does not save a global verdict, change chart behavior, or override the bare-epoch
 safety refusal. Before enabling a production mapping, compare chart row IDs and counts with
 and without its partition predicates, including equality, IN, and partial-bucket ranges.

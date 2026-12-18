@@ -2297,6 +2297,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                                 - not_checked
                                 - matched
                                 - mismatch
+                                - no_data
                                 - inconclusive
                                 - refused
                               checked_rows:
@@ -2312,8 +2313,8 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                               inconclusive_keys:
                                 type: array
                                 description: >-
-                                  Partition keys whose rows could not be read,
-                                  present when the status is inconclusive.
+                                  Partition keys with no rows to check, or
+                                  whose rows could not be read or converted.
                                 items:
                                   type: string
                               message:
@@ -2392,7 +2393,8 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             range_end=payload["range_end"],
         )
         result["data_validation"] = {"status": "not_checked"}
-        if keys := payload["validation_partition_values"]:
+        keys = payload["validation_partition_values"]
+        if keys or payload["validation_auto_keys"]:
             try:
                 result["data_validation"] = validate_partition_data(
                     dataset,
@@ -2400,6 +2402,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     partition_column=payload["partition_column"],
                     value_transform=payload["value_transform"],
                     partition_values=keys,
+                    example_value=payload["sample_values"][0],
                 )
             except SupersetSecurityException:
                 return self.response_403()

@@ -1771,3 +1771,45 @@ def test_a_range_preview_still_validates_the_transform_first(
         )
 
     assert response.json["result"]["reason"] == "parse"
+
+
+@pytest.mark.parametrize(
+    "extra,keys",
+    [
+        # One click: the partitions around the example.
+        ({"validation_auto_keys": True}, None),
+        # Keys the owner typed win.
+        (
+            {"validation_auto_keys": True, "validation_partition_values": ["7"]},
+            ["7"],
+        ),
+    ],
+)
+def test_data_validation_checks_the_example_or_the_given_keys(
+    client: Any,
+    full_api_access: None,
+    dataset: Any,
+    extra: dict[str, Any],
+    keys: list[str] | None,
+) -> None:
+    with (
+        patch(PROBE, return_value=[1768435200]),
+        patch(
+            "superset.datasets.api.validate_partition_data",
+            return_value={"status": "matched"},
+        ) as validate,
+    ):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": ["2026-01-15 10:47:23"],
+                **extra,
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json["result"]["data_validation"] == {"status": "matched"}
+    assert validate.call_args.kwargs["partition_values"] == keys
+    assert validate.call_args.kwargs["example_value"] == "2026-01-15 10:47:23"
