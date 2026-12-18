@@ -215,14 +215,16 @@ def saved_schedule(**changes: Any) -> SimpleNamespace:
 def validate_update(model: SimpleNamespace, changes: dict[str, Any]) -> dict[str, Any]:
     """Run the real update validator and return the payload it would persist."""
     cast(MagicMock, update.ReportScheduleDAO.find_by_id).return_value = model
-    _, properties = update.UpdateReportScheduleCommand(1, changes).validate()
+    _, properties = update.UpdateReportScheduleCommand(
+        1, changes
+    )._validated_model_and_properties()
     return properties
 
 
 def test_create_valid_teams_alert_without_installation(
     configured_app: Flask, command_dependencies: None
 ) -> None:
-    properties = create_command().validate()
+    properties = create_command()._validated_properties()
     assert properties["recipients"] == [teams_recipient()]
 
 

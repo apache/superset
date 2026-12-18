@@ -150,7 +150,7 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
 
     @transaction(on_error=partial(on_error, reraise=ReportScheduleUpdateFailedError))
     def run(self) -> Model:
-        model, properties = self.validate()
+        model, properties = self._validated_model_and_properties()
         return ReportScheduleDAO.update(model, properties)
 
     def _compare_fields(
@@ -370,16 +370,8 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
         if user is None or not user.is_active:
             exceptions.append(ReportScheduleRunAsNotFoundError("run_as"))
 
-    def validate(  # type: ignore[override]
-        self,
-    ) -> tuple[ReportSchedule, dict[str, Any]]:
-        """
-        Return the loaded schedule and the normalized update payload.
-
-        ``run`` uses that pair. The command's own attributes are unchanged
-        when this returns.
-        """
-        return self._validated_model_and_properties()
+    def validate(self) -> None:
+        self._validated_model_and_properties()
 
     def _validated_model_and_properties(
         self,
@@ -388,9 +380,9 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
         Normalize a copy of the payload, then restore the command.
 
         Helpers still read and write ``self._model`` and ``self._properties``
-        (resolved database, recipients, executors). The copy is what
-        ``validate`` returns; the attributes set in ``__init__`` are put back
-        before either a result or an error leaves this method.
+        (resolved database, recipients, executors). This method returns that
+        copy. The attributes set in ``__init__`` are put back before either a
+        result or an error leaves this method.
         """
         saved_model = self._model
         saved_properties = self._properties

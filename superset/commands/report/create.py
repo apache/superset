@@ -56,7 +56,7 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
 
     @transaction(on_error=partial(on_error, reraise=ReportScheduleCreateFailedError))
     def run(self) -> ReportSchedule:
-        return ReportScheduleDAO.create(attributes=self.validate())
+        return ReportScheduleDAO.create(attributes=self._validated_properties())
 
     def _populate_recipients(self, exceptions: list[ValidationError]) -> None:
         """
@@ -132,7 +132,10 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
             default_to_current_user=True,
         )
 
-    def validate(self) -> dict[str, Any]:  # type: ignore[override]
+    def validate(self) -> None:
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
         """
         Return the report attributes to persist.
 

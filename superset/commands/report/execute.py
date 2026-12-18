@@ -3100,9 +3100,7 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
         state_machine: ReportScheduleStateMachine | None = None
         model: ReportSchedule | None = None
         try:
-            model = self.validate()
-            if model is None:
-                raise ReportScheduleExecuteUnexpectedError()
+            model = self._load_model()
 
             retries_enabled = feature_flag_manager.is_feature_enabled(
                 "ALERT_REPORTS_RETRY"
@@ -3331,7 +3329,10 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
             return replace(context, execution_claimed=True)
         return context
 
-    def validate(self) -> ReportSchedule:  # type: ignore[override]
+    def validate(self) -> None:
+        self._load_model()
+
+    def _load_model(self) -> ReportSchedule:
         """Return the schedule to execute without storing it on the command."""
         logger.info(
             "session is validated: id %s, executionid: %s",

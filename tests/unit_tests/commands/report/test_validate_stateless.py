@@ -90,7 +90,8 @@ def test_create_validate_returns_normalized_payload_without_mutating_command(
     command = CreateReportScheduleCommand(submitted)
     bindings, contents = _capture(command)
 
-    properties = command.validate()
+    properties = command._validated_properties()
+    command.validate()
 
     _assert_unchanged(command, bindings, contents)
     assert properties["database"] is database
@@ -144,7 +145,8 @@ def test_update_validate_returns_model_and_payload_without_mutating_command(
     command = UpdateReportScheduleCommand(1, {"name": "Renamed", "active": True})
     bindings, contents = _capture(command)
 
-    loaded, properties = command.validate()
+    loaded, properties = command._validated_model_and_properties()
+    command.validate()
 
     _assert_unchanged(command, bindings, contents)
     assert loaded is model
@@ -188,7 +190,8 @@ def test_delete_and_execute_validate_do_not_store_loaded_models(
 
     delete_command.validate()
     execute_now.validate()
-    assert async_execute.validate() is schedule
+    async_execute.validate()
+    assert async_execute._load_model() is schedule
 
     for command, (bindings, contents) in captured.items():
         _assert_unchanged(command, bindings, contents)
@@ -240,3 +243,46 @@ def test_update_config_and_alert_validate_do_not_store_results(
         _assert_unchanged(command, bindings, contents)
     assert "_impacted" not in config_command.__dict__
     assert "_result" not in alert_command.__dict__
+
+
+def test_create_run_persists_the_validated_payload(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """``run`` hands the DAO the payload the validator normalized, not the input."""
+    from flask import g
+
+    normalized = {"name": "Threshold", "database": Mock()}
+    mocker.patch.object(
+        CreateReportScheduleCommand,
+        "_validated_properties",
+        return_value=normalized,
+    )
+    create = mocker.patch("superset.commands.report.create.ReportScheduleDAO.create")
+    g.in_transaction = True
+    try:
+        CreateReportScheduleCommand({"name": "Threshold", "database": 7}).run()
+    finally:
+        g.in_transaction = False
+    create.assert_called_once_with(attributes=normalized)
+
+
+def test_update_run_persists_the_validated_model_and_payload(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """``run`` hands the DAO the schedule and payload the validator returned."""
+    from flask import g
+
+    model = Mock()
+    normalized = {"name": "Renamed", "database": Mock()}
+    mocker.patch.object(
+        UpdateReportScheduleCommand,
+        "_validated_model_and_properties",
+        return_value=(model, normalized),
+    )
+    update = mocker.patch("superset.commands.report.update.ReportScheduleDAO.update")
+    g.in_transaction = True
+    try:
+        UpdateReportScheduleCommand(1, {"name": "Renamed", "database": 7}).run()
+    finally:
+        g.in_transaction = False
+    update.assert_called_once_with(model, normalized)
