@@ -284,7 +284,9 @@ class Superset(BaseSupersetView):
         # datasource scopes a dashboard time range to the chart's time columns,
         # as the Explore API does.
         utils.convert_legacy_filters_into_adhoc(form_data)
-        utils.merge_extra_filters(form_data, get_time_scope_source(datasource))
+        utils.merge_extra_filters(
+            form_data, get_time_scope_source(datasource, form_data)
+        )
 
         # merge request url params
         if request.method == "GET":

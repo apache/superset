@@ -434,7 +434,9 @@ def test_post_explore_scopes_the_time_range_with_the_datasource(
 
 
 def _semantic_view_post_filters(
-    mocker: MockerFixture, data: dict[str, Any] | Exception
+    mocker: MockerFixture,
+    data: dict[str, Any] | Exception,
+    extra_form_data: dict[str, Any] | None = None,
 ) -> tuple[list[tuple[str, str]], PropertyMock]:
     """POST a semantic-view chart with a dashboard range to the legacy view.
 
@@ -475,7 +477,9 @@ def _semantic_view_post_filters(
                 ("updated_at", "2000-01-01 : 2001-01-01"),
             )
         ],
-        "extra_form_data": {"time_range": "Last week"},
+        "extra_form_data": (
+            {"time_range": "Last week"} if extra_form_data is None else extra_form_data
+        ),
     }
     with current_app.test_request_context(
         "/explore/", method="POST", data={"form_data": json.dumps(form_data)}
@@ -518,3 +522,37 @@ def test_post_explore_survives_a_semantic_view_provider_fault(
 
     filters, _ = _semantic_view_post_filters(mocker, SemanticLayerExecutionError())
     assert filters == [("ds", "Last week"), ("updated_at", "Last week")]
+
+
+@pytest.mark.parametrize("extra_form_data", [{}, {"time_grain_sqla": "P1D"}])
+def test_post_explore_reads_no_semantic_view_data_without_a_dashboard_range(
+    mocker: MockerFixture, extra_form_data: dict[str, Any]
+) -> None:
+    """Without a dashboard time range or Time Column, nothing lands on the time
+    filters, so the view's provider is not asked for its dimensions."""
+    filters, data_property = _semantic_view_post_filters(
+        mocker, {"columns": [], "main_dttm_col": None}, extra_form_data
+    )
+    assert filters == [("ds", "No filter"), ("updated_at", "2000-01-01 : 2001-01-01")]
+    assert data_property.call_count == 0
+
+
+def test_post_explore_reads_semantic_view_data_for_a_time_column_override(
+    mocker: MockerFixture,
+) -> None:
+    """A dashboard Time Column replaces the chart's time filter, chosen from the
+    view's time columns, so they are read: on the temporal x-axis without a
+    filter of its own, it replaces none (unscoped, it would replace both)."""
+    filters, data_property = _semantic_view_post_filters(
+        mocker,
+        {
+            "columns": [
+                {"column_name": name, "is_dttm": True}
+                for name in ("ds", "created_at", "updated_at")
+            ],
+            "main_dttm_col": "ds",
+        },
+        {"granularity_sqla": "updated_at"},
+    )
+    assert data_property.call_count == 1
+    assert filters == [("ds", "No filter"), ("updated_at", "2000-01-01 : 2001-01-01")]

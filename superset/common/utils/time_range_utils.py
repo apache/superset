@@ -558,13 +558,17 @@ def get_chart_time_scope(
     )
 
 
-def get_time_scope_source(datasource: object) -> object | None:
+def get_time_scope_source(
+    datasource: object, form_data: Mapping[str, Any]
+) -> object | None:
     """Return what a chart's time columns are read from, for Explore.
 
     A SQL dataset is read directly. A semantic view's columns come from its
-    provider, so they are read from its datasource data, loaded once
-    (``datasource.data``); a provider fault leaves them unknown (None), and a
-    dashboard time range then lands on every time filter, as before.
+    provider, so they are read from its datasource data (``datasource.data``),
+    and only when the dashboard context in ``form_data`` needs them: a time
+    range or Time Column override, and a time filter for it to land on.
+    Otherwise, or on a provider fault, they are unknown (None), and a dashboard
+    time range lands on every time filter, as before.
     """
     # pylint: disable=import-outside-toplevel
     from sqlalchemy.exc import SQLAlchemyError
@@ -574,6 +578,22 @@ def get_time_scope_source(datasource: object) -> object | None:
 
     if getattr(datasource, "type", None) != DatasourceType.SEMANTIC_VIEW:
         return datasource
+    extra_form_data: object = form_data.get("extra_form_data")
+    adhoc_filters: object = form_data.get("adhoc_filters")
+    if not (
+        isinstance(extra_form_data, Mapping)
+        and (
+            extra_form_data.get("time_range") is not None
+            or extra_form_data.get("granularity_sqla") is not None
+        )
+        and isinstance(adhoc_filters, list)
+        and any(
+            isinstance(filter_, Mapping)
+            and filter_.get("operator") == FilterOperator.TEMPORAL_RANGE
+            for filter_ in adhoc_filters
+        )
+    ):
+        return None
     try:
         data: Mapping[str, Any] = cast(Any, datasource).data
     except (SupersetException, SQLAlchemyError):
