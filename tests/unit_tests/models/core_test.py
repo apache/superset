@@ -2637,6 +2637,33 @@ def test_apply_limit_to_sql_bounds_tsql_without_derived_tables(
     assert database.apply_limit_to_sql(sql, 2) == SQLScript(expected, "mssql").format()
 
 
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize("projection", ["a.*, b.*", "1 + 1, 1 + 1"])
+def test_apply_limit_to_sql_bounds_oracle_without_derived_tables(
+    fetch: str, projection: str, mocker: MockerFixture
+) -> None:
+    """Legacy SQL-only caps must work without relying on the executor cursor."""
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.sql.parse import SQLScript
+
+    database = Database(database_name="test_database", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(database, "get_db_engine_spec", return_value=OracleEngineSpec)
+    # FETCH FIRST requires Oracle 12c+; older releases use the ROWNUM wrapper.
+    mocker.patch.object(OracleEngineSpec, "get_server_major_version", return_value=19)
+    sql = (
+        f"SELECT {projection} "  # noqa: S608
+        f"FROM a JOIN b ON a.id = b.id ORDER BY 1 {fetch}"
+    )
+    expected = (
+        f"SELECT {projection} "  # noqa: S608
+        "FROM a JOIN b ON a.id = b.id ORDER BY 1 FETCH FIRST 2 ROWS ONLY"
+    )
+
+    assert database.apply_limit_to_sql(sql, 2) == SQLScript(expected, "oracle").format()
+
+
 def test_database_execute_delegates_to_sql_executor(mocker: MockerFixture) -> None:
     """Test that Database.execute() delegates to SQLExecutor.execute()."""
     from unittest.mock import MagicMock
