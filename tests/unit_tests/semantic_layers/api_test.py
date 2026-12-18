@@ -79,6 +79,7 @@ def action_provider(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
     """Provide an accessible stored layer and its configuration action provider."""
     layer = MagicMock(type="personal", configuration='{"host":"provider"}')
     provider = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.configuration_class.model_json_schema.return_value = {
         "type": "object",
         "properties": {},
@@ -552,6 +553,7 @@ def test_get_types(
 ) -> None:
     """Test GET /types returns registered semantic layer types."""
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.name = "Snowflake Semantic Layer"
     mock_cls.description = "Connect to Snowflake."
     mock_cls.short_name = None
@@ -651,6 +653,7 @@ def test_configuration_schema(
 ) -> None:
     """Test POST /schema/configuration returns schema without partial config."""
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {"type": "object"}
 
     mocker.patch.dict(
@@ -680,6 +683,7 @@ def test_configuration_schema_returns_actions(
 ) -> None:
     """Configuration schema reports the current user's provider actions."""
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {"type": "object"}
     mock_cls.get_configuration_actions.return_value = [
         SemanticLayerAction(
@@ -796,6 +800,7 @@ def test_edit_schema_refuses_unavailable_saved_configuration(
     """Saved credentials require both connection-management and object access."""
     layer = MagicMock(type="personal", configuration="{}")
     provider = MagicMock()
+    provider.get_oauth2_config.return_value = None
     mocker.patch.dict("superset.semantic_layers.api.registry", {"personal": provider})
     manager = mocker.patch(
         "superset.semantic_layers.drafts.require_manager", return_value=42
@@ -1152,6 +1157,7 @@ def test_configuration_schema_with_partial_config(
     mock_config_obj = MagicMock()
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "type": "object",
         "properties": {"account": {"type": "string"}},
@@ -1191,6 +1197,7 @@ def test_configuration_schema_read_only_user_gets_static_schema(
 ) -> None:
     """Without write access the submitted configuration is not used at all."""
     mock_cls: MagicMock = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {"type": "object"}
 
     mocker.patch.dict(
@@ -1226,6 +1233,7 @@ def test_configuration_schema_writer_gets_enriched_schema(
     """With write access the submitted configuration enriches the schema."""
     mock_config_obj: MagicMock = MagicMock()
     mock_cls: MagicMock = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {"properties": {}}
     mock_cls.configuration_class.model_validate.return_value = mock_config_obj
     mock_cls.get_configuration_schema.return_value = {
@@ -1266,6 +1274,7 @@ def test_configuration_schema_with_invalid_partial_config(
     from pydantic import ValidationError as PydanticValidationError
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "type": "object",
         "properties": {},
@@ -1333,6 +1342,7 @@ def test_runtime_schema(
     mock_dao.find_by_uuid.return_value = mock_layer
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_runtime_schema.return_value = {"type": "object"}
 
     mocker.patch.dict(
@@ -1370,6 +1380,7 @@ def test_runtime_schema_no_body(
     mock_dao.find_by_uuid.return_value = mock_layer
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_runtime_schema.return_value = {"type": "object"}
 
     mocker.patch.dict(
@@ -1480,6 +1491,7 @@ def test_runtime_schema_exception(
     mock_dao.find_by_uuid.return_value = mock_layer
 
     mock_cls: MagicMock = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_runtime_schema.side_effect = ValueError("provider-private-detail")
 
     mocker.patch.dict(
@@ -2232,6 +2244,7 @@ def test_mask_configuration_redacts_write_only_fields(mocker: MockerFixture) -> 
     layer.type = "snowflake"
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {
         "properties": {
             "account": {"type": "string"},
@@ -2257,6 +2270,7 @@ def test_mask_configuration_skips_falsy_secret_values(
     layer.type = "snowflake"
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {
         "properties": {"password": {"type": "string", "writeOnly": True}},
     }
@@ -2277,6 +2291,7 @@ def test_mask_configuration_no_write_only_properties(mocker: MockerFixture) -> N
     layer.type = "snowflake"
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {
         "properties": {"account": {"type": "string"}},
     }
@@ -2313,6 +2328,7 @@ def test_mask_configuration_schema_error(mocker: MockerFixture) -> None:
     layer.type = "snowflake"
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.side_effect = ValueError("boom")
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -2346,6 +2362,7 @@ def test_get_semantic_layer_masks_write_only_configuration(
     mock_dao.find_by_uuid.return_value = layer
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {
         "properties": {"password": {"type": "string", "writeOnly": True}},
     }
@@ -2458,6 +2475,7 @@ def test_parse_partial_config_strict_success() -> None:
     from superset.semantic_layers.api import _parse_partial_config
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "properties": {},
     }
@@ -2475,6 +2493,7 @@ def test_parse_partial_config_falls_back_to_partial() -> None:
     from superset.semantic_layers.api import _parse_partial_config
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "properties": {},
     }
@@ -2495,6 +2514,7 @@ def test_parse_partial_config_returns_none_on_failure() -> None:
     from superset.semantic_layers.api import _parse_partial_config
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "properties": {},
     }
@@ -2513,6 +2533,7 @@ def test_configuration_schema_enrichment_error_fallback(
 ) -> None:
     """Test configuration_schema falls back when enrichment raises."""
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "properties": {},
     }
@@ -2593,6 +2614,7 @@ def test_connections_list(
     mock_db_session.query.side_effect = [db_query, sl_query]
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.name = "Snowflake"
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -2808,6 +2830,7 @@ def test_connections_sort_by_name(
     mock_db_session.query.side_effect = [db_query, sl_query]
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.name = "Snowflake"
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -2912,6 +2935,7 @@ def test_connections_source_type_semantic_layer_only(
     mock_db_session.query.return_value = sl_query
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.name = "Snowflake"
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -2971,6 +2995,7 @@ def test_connections_semantic_layer_filters_by_perms(
     mock_db_session.query.return_value = sl_query
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.name = "Snowflake"
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -4225,6 +4250,7 @@ def test_layer_validation_does_not_expose_secrets(
         return_value=True,
     )
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
 
     def validate_provider(configuration: dict[str, Any]) -> Configuration:
         """Model a validator exposing configuration in a non-Pydantic exception."""
@@ -4344,6 +4370,7 @@ def test_put_rejects_empty_or_reordered_masked_configuration(
         return_value=True,
     )
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.get_configuration_schema.return_value = {
         "properties": {
             "accounts": {
@@ -4403,6 +4430,7 @@ def test_put_masked_list_secret_replacements_are_not_an_equality_oracle(
         return_value=True,
     )
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.get_configuration_schema.return_value = {
         "properties": {
             "accounts": {
@@ -4602,6 +4630,7 @@ def test_metadata_endpoints_preserve_only_typed_transport_errors(
         dao: MagicMock = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
         dao.find_by_uuid.return_value = layer
         provider: MagicMock = MagicMock()
+        provider.get_oauth2_config.return_value = None
         provider.get_runtime_schema.side_effect = error
         mocker.patch.dict(
             "superset.semantic_layers.api.registry", {"fixture": provider}, clear=True
@@ -4670,6 +4699,7 @@ def test_oauth2_start_checks_originating_view(
     query = mocker.patch("superset.semantic_layers.api.db.session.query")
     query.return_value.filter.return_value.one_or_none.return_value = view
     provider = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.execute_configuration_action.return_value = SemanticLayerActionResult(
         "https://provider.example/authorize"
     )
@@ -4759,6 +4789,7 @@ def test_discovery_authentication_error(
     from superset_core.semantic_layers.context import ExecutionMethod
 
     provider = MagicMock(supported_execution_methods={ExecutionMethod.CONNECTION})
+    provider.get_oauth2_config.return_value = None
     implementation = provider.from_configuration.return_value
     implementation.configuration = {}
     auth_error = SemanticLayerAuthenticationRequiredError("connect", "Connect first")
@@ -4884,6 +4915,7 @@ def test_configuration_discovery_invalid_credentials_keep_form_usable(
         """A parsed provider configuration."""
 
     provider = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.get_configuration_schema.return_value = {"type": "object"}
     mocker.patch(
         "superset.semantic_layers.oauth2_client.discovery_credentials",
@@ -4909,9 +4941,35 @@ def test_configuration_schema_preserves_oauth_redirect(mocker: MockerFixture) ->
 
     error = OAuth2RedirectError("/connect", "flow", "/complete")
     provider = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.get_configuration_schema.side_effect = error
     with pytest.raises(OAuth2RedirectError) as raised:
         _enrich_configuration_schema(
             provider, None, SemanticCredentialReadiness.UNRESOLVED
         )
     assert raised.value is error
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("endpoint", ["actions", "actions/connect", "oauth2/connect"])
+def test_action_unexpected_failure_hides_provider_details(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    caplog: pytest.LogCaptureFixture,
+    endpoint: str,
+) -> None:
+    """All saved-connection action boundaries suppress raw provider failures."""
+    provider = action_provider[1]
+    error = RuntimeError("private-provider-token-sentinel")
+    provider.get_configuration_actions.side_effect = error
+    provider.execute_configuration_action.side_effect = error
+    path = f"/api/v1/semantic_layer/{uuid_lib.uuid4()}/{endpoint}"
+    response = (
+        client.post(path)
+        if endpoint == "actions/connect"
+        else client.get(path, query_string={"tab_id": str(uuid_lib.uuid4())})
+    )
+    assert response.status_code == 500
+    assert response.json == {"error": "Fatal error"}
+    assert "private-provider-token-sentinel" not in caplog.text

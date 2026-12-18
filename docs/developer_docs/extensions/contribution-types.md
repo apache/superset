@@ -805,13 +805,18 @@ global containment cache; cache tokens include the credential generation.
 Personal result, filter-value and compatibility caches always isolate users.
 Layers using shared credentials follow `CACHE_QUERY_BY_USER` for those caches.
 
-Providers with a nonstandard authorization flow may implement
-`get_configuration_actions` and `execute_configuration_action`. They remain
-responsible for their own state, PKCE, exchange and refresh. Their secret access
-still uses the host-established private draft or saved connection scope.
+Personal authentication requires the standard host-managed OAuth2 flow declared
+by `get_oauth2_config`. The `get_configuration_actions` and
+`execute_configuration_action` hooks customize configuration UI actions; they
+do not establish a supported custom personal-credential execution flow.
 Raise `SemanticLayerAuthenticationRequiredError("oauth2")` when a provider
 operation needs a personal connection; Superset translates it to the existing
 `OAUTH2_REDIRECT` contract for authenticated users.
+
+Clearing or rejecting a grant prevents further use of its tokens. Results already
+cached for that same user can remain available until their cache TTL expires.
+Reconnecting rotates the credential identity so the new grant does not reuse
+results cached under the previous identity.
 
 Operators must configure their reverse proxy, forwarded headers and allowed
 hosts so Superset sees its trusted public HTTPS origin. See the

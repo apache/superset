@@ -4564,10 +4564,6 @@ msgstr ""
 msgid "Configuration is unavailable"
 msgstr ""
 
-#, python-format
-msgid "Configure %s"
-msgstr ""
-
 msgid "Configure Advanced Time Range "
 msgstr ""
 

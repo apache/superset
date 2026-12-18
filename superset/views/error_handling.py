@@ -272,7 +272,10 @@ def handle_api_exception(  # noqa: C901
             logger.warning("Api failed- no authorization", exc_info=True)
             return json_error_response(str(ex), status=401)
         except Exception as ex:  # pylint: disable=broad-except
-            logger.exception(ex)
+            if expose_unexpected:
+                logger.exception(ex)
+            else:
+                logger.error("Unexpected API exception: %s", type(ex).__name__)
             return json_error_response(
                 utils.error_msg_from_exception(ex)
                 if expose_unexpected

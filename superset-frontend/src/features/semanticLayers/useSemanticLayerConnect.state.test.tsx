@@ -585,7 +585,7 @@ test('a successful edit save reports the update and closes', async () => {
   post.mockResolvedValue({ json: { result: schema } } as never);
   render(<SemanticLayerSetup {...props} onUpdated={onUpdated} />);
   await settle();
-  await save({ account: 'a', warehouse: 'w' });
+  await save({ account: 'a', warehouse: 'w' }, false);
   expect(onUpdated).toHaveBeenCalledTimes(1);
   expect(props.addSuccessToast).toHaveBeenCalledWith('Semantic layer updated');
   expect(props.onHide).toHaveBeenCalledTimes(1);

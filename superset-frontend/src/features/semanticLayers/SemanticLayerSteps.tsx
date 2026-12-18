@@ -104,6 +104,10 @@ export default function semanticLayerSteps(
   { onHide, onAddViews, onFinish }: SemanticLayerStepsOptions,
 ): SemanticLayerSteps {
   const {
+    configurationDirty,
+    configurationActions,
+    runningActionId,
+    handleConfigurationAction,
     view,
     created,
     name,
@@ -129,7 +133,14 @@ export default function semanticLayerSteps(
     editCreated,
   } = flow;
   const provider = types.find(type => type.id === selectedType);
-  const busy = loading || saving || clearing;
+  const busy = loading || saving || clearing || refreshingSchema;
+  const configurationRequired =
+    (!created && view !== 'edit') || configurationDirty;
+  const requiredActionPending =
+    configurationRequired &&
+    configurationActions.some(
+      action => action.required && action.status !== 'connected',
+    );
   const docsUrl = getSemanticLayerDocsUrl();
 
   const stepHeader = (current: number, title: string, sub?: ReactNode) => (
@@ -161,6 +172,21 @@ export default function semanticLayerSteps(
           onChange={event => setName(event.target.value)}
         />
       </ModalFormField>
+      {configurationActions.map(action => (
+        <ModalFormField key={action.id} label={action.label}>
+          <Button
+            buttonStyle="secondary"
+            disabled={
+              busy || action.status === 'connected' || runningActionId !== null
+            }
+            loading={runningActionId === action.id}
+            onClick={() => handleConfigurationAction(action)}
+          >
+            {action.status === 'connected' ? t('Connected') : action.label}
+          </Button>
+          {action.message && <div>{action.message}</div>}
+        </ModalFormField>
+      ))}
       {configSchema && (
         // Wrap in a form with autocomplete="off" so browsers do not
         // autofill credential fields (service token, account, etc.).
@@ -210,7 +236,12 @@ export default function semanticLayerSteps(
       buttonStyle="primary"
       onClick={handleSave}
       loading={saving}
-      disabled={busy || !name.trim() || hasErrors}
+      disabled={
+        busy ||
+        !name.trim() ||
+        (hasErrors && configurationRequired) ||
+        requiredActionPending
+      }
     >
       {label}
     </StyledFooterButton>

@@ -213,6 +213,7 @@ def test_generation_binding_precedes_provider_construction(
         result_cache_version=None,
         supported_execution_methods={ExecutionMethod.CONNECTION},
     )
+    factory.get_oauth2_config.return_value = None
     with (
         app.app_context(),
         patch.dict("superset.semantic_layers.models.registry", {"test": factory}),
@@ -726,6 +727,7 @@ def test_cache_keys_compose_metadata_and_producer_versions(
         result_cache_version="v1",
         supported_execution_methods=frozenset({ExecutionMethod.CONNECTION}),
     )
+    provider.get_oauth2_config.return_value = None
     chart: Slice = Slice(
         datasource_type="semantic_view", datasource_id=17, semantic_view=view
     )
@@ -850,6 +852,7 @@ def test_field_reselection_keeps_references_and_rotates_atomically(
     )
     session.commit()
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.prepare_view_configuration.return_value = prepared
     update: Any = SemanticViewDAO.update
     with (

@@ -598,3 +598,13 @@ def test_connection_execution_has_no_personal_epoch(
         )
         is None
     )
+
+
+@pytest.mark.parametrize("value", [False, {}, "oauth2", 1])
+def test_invalid_oauth_configuration_fails_closed(
+    mocker: MockerFixture, value: Any
+) -> None:
+    """A malformed provider policy must not silently enable shared execution."""
+    mocker.patch.object(Provider, "get_oauth2_config", return_value=value)
+    with pytest.raises(ValueError, match="invalid OAuth2 configuration"):
+        oauth2_client.oauth_config(Provider, {})

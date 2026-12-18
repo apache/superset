@@ -347,6 +347,7 @@ def provider_class(app_context: None, mocker: MockerFixture) -> MagicMock:
     provider: MagicMock = MagicMock(
         supported_execution_methods={ExecutionMethod.CONNECTION}
     )
+    provider.get_oauth2_config.return_value = None
     provider_view: MagicMock = (
         provider.from_configuration.return_value.get_semantic_view.return_value
     )
@@ -914,6 +915,7 @@ def test_time_refusals_give_actionable_client_messages(
     error: SemanticQueryRejectedError = SemanticQueryRejectedError(code)
     assert error.code.value == code
     provider: MagicMock = MagicMock(side_effect=error)
+    provider.get_oauth2_config.return_value = None
     captured: pytest.ExceptionInfo[SemanticLayerQueryRejectedError]
     with pytest.raises(SemanticLayerQueryRejectedError) as captured:
         execute_semantic_query(provider)
@@ -939,6 +941,7 @@ def test_result_limit_refusal_is_an_expected_command_error(
     )
     assert error.code == SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED
     provider: MagicMock = MagicMock(side_effect=error)
+    provider.get_oauth2_config.return_value = None
     captured: pytest.ExceptionInfo[SemanticLayerQueryRejectedError]
     with pytest.raises(SemanticLayerQueryRejectedError) as captured:
         execute_semantic_query(provider)
@@ -967,6 +970,7 @@ def test_provider_fault_is_not_validation(
     )
 
     provider: MagicMock = MagicMock(side_effect=fault("private-provider-diagnostic"))
+    provider.get_oauth2_config.return_value = None
     captured: pytest.ExceptionInfo[SemanticLayerExecutionError]
     with pytest.raises(SemanticLayerExecutionError) as captured:
         execute_semantic_query(provider, SemanticQuery(dimensions=[], metrics=[]))

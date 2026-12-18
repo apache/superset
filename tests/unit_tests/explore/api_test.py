@@ -18,6 +18,8 @@
 from typing import Any
 from unittest.mock import MagicMock, patch, PropertyMock
 
+import pytest
+
 from superset.commands.temporary_cache.exceptions import (
     TemporaryCacheAccessDeniedError,
 )
@@ -115,3 +117,17 @@ def test_explore_preserves_oauth_error_during_metadata_load(
     assert response.json["errors"][0]["extra"]["url"] == "/oauth2/start"
     assert response.json["errors"][0]["extra"]["tab_id"] == "flow-id"
     assert "result" not in response.json
+
+
+def test_explore_unexpected_failure_hides_provider_details(
+    client: Any, full_api_access: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Explore's outer handler must not echo or log raw provider exceptions."""
+    with patch(
+        "superset.explore.api.GetExploreCommand.run",
+        side_effect=RuntimeError("private-provider-token-sentinel"),
+    ):
+        response = client.get("/api/v1/explore/?form_data_key=abc")
+    assert response.status_code == 500
+    assert response.json == {"error": "Fatal error"}
+    assert "private-provider-token-sentinel" not in caplog.text

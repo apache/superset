@@ -419,6 +419,7 @@ def test_semantic_layer_implementation(mocker: MockerFixture) -> None:
     mock_class: MagicMock = MagicMock(
         supported_execution_methods={ExecutionMethod.CONNECTION}
     )
+    mock_class.get_oauth2_config.return_value = None
     mock_impl: MagicMock = mock_class.from_configuration.return_value
     with patch.dict(
         "superset.semantic_layers.models.registry", {"test_type": mock_class}

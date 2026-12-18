@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+from functools import partial
 
 from flask import request, Response
 from flask_appbuilder.api import expose, protect, safe
@@ -52,7 +53,7 @@ class ExploreRestApi(BaseSupersetApi):
     @expose("/", methods=("GET",))
     @protect()
     @safe
-    @handle_api_exception
+    @partial(handle_api_exception, expose_unexpected=False)
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get",

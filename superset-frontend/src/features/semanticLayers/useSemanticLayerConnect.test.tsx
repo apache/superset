@@ -213,7 +213,7 @@ test('cancels pending schema refresh when dependencies become unsatisfied', asyn
 
 test('Save waits for debounced schema discovery and reconciled fields', async () => {
   mockJsonFormsChangeTriggered = true;
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   const save = await screen.findByRole('button', { name: 'Save' });
   await waitFor(() => expect(save).toBeEnabled());
   let finishSchema!: (value: { json: { result: JsonSchema } }) => void;
@@ -566,7 +566,7 @@ test.each([
   await waitFor(() =>
     expect(
       screen.getByRole('button', {
-        name: mode === 'update' ? 'Save' : 'Create',
+        name: mode === 'update' ? 'Save' : 'Connect',
       }),
     ).toBeEnabled(),
   );
@@ -882,34 +882,30 @@ test('an obsolete Create completion preserves a newly connected draft', async ()
     semanticLayerUuid: undefined,
     onCreated: jest.fn(),
   };
-  const { rerender } = render(<SemanticLayerModal {...modalProps} />);
+  const { rerender } = render(<SemanticLayerSetup {...modalProps} />);
 
   const chooseType = async () => {
-    fireEvent.mouseDown(
-      await screen.findByRole('combobox', { name: 'Semantic layer type' }),
-    );
-    fireEvent.click(await screen.findByText('Example'));
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-    await screen.findByRole('button', { name: 'Create' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Example' }));
+    await screen.findByRole('button', { name: 'Connect' });
     await act(async () => {
       capturedOnChange!({ data: {}, errors: [] });
     });
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled(),
     );
   };
   await chooseType();
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
   await waitFor(() => expect(creates).toBe(1));
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  rerender(<SemanticLayerModal {...modalProps} show={false} />);
-  rerender(<SemanticLayerModal {...modalProps} />);
+  rerender(<SemanticLayerSetup {...modalProps} show={false} />);
+  rerender(<SemanticLayerSetup {...modalProps} />);
   await chooseType();
   fireEvent.click(screen.getByRole('button', { name: 'Connect account' }));
   await waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
   await act(async () => finishCreate({ json: {} }));
   expect(modalProps.onCreated).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
   await waitFor(() =>
     expect(mockedPost).toHaveBeenCalledWith({
       endpoint: '/api/v1/semantic_layer/',
@@ -1365,7 +1361,7 @@ test('allows a name-only edit without OAuth but requires OAuth for configuration
   const put = jest
     .mocked(SupersetClient.put)
     .mockResolvedValue({ json: {} } as never);
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   const name = await screen.findByDisplayValue('Layer 1');
   fireEvent.change(name, { target: { value: 'Renamed layer' } });
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
@@ -1422,7 +1418,7 @@ test('starts a required semantic layer configuration action', async () => {
   } as unknown as Window;
   const open = jest.spyOn(window, 'open').mockReturnValue(popup);
 
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
 
   const connect = await screen.findByRole('button', {
     name: 'Connect to Quiver',
@@ -1508,7 +1504,7 @@ test('allows another connection attempt after the popup is cancelled', async () 
   const open = jest
     .spyOn(window, 'open')
     .mockReturnValue(popup as unknown as Window);
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   const connect = await screen.findByRole('button', { name: 'Connect' });
   fireEvent.click(connect);
   await waitFor(() =>

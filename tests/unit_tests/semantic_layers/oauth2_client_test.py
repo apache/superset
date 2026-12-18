@@ -1377,7 +1377,7 @@ def test_draft_failure_paths_preserve_saved_connection(
     assert flow.session.get(SemanticLayerDraft, UUID(flow.identifier)) is None
 
 
-@pytest.mark.parametrize("status", [400, 401, 503])
+@pytest.mark.parametrize("status", [400, 401, 403, 503])
 def test_refresh_refusal_clears_only_definitively_rejected_grants(
     flow: SimpleNamespace,
     status: int,

@@ -201,8 +201,10 @@ def get_cached_column_values(
     those of the tables its SQL reads), by OAuth2 caller identity when impersonation
     is enabled, and, when per-user caching is enabled (``CACHE_QUERY_BY_USER``,
     ``CACHE_IMPERSONATION`` with impersonation, or the database's
-    ``per_user_caching``), and always for semantic views, by user. These
-    partitions are not access checks; authorization happens before any lookup.
+    ``per_user_caching``), by user. Personal semantic views always include their
+    credential identity in ``metadata_generation``; shared semantic views follow
+    ``CACHE_QUERY_BY_USER``. These partitions are not access checks; authorization
+    happens before any lookup.
     ``search`` must already be stripped, with ``None`` for "no search", so equal
     queries produce equal keys.
 
@@ -509,8 +511,8 @@ class DatasourceRestApi(BaseSupersetApi):
         #   isolation so different inputs never collide.
         # - ``semantic_result_version`` — opt-in producer guarantee, omitted
         #   for SDK-default providers.
-        # - ``semantic_layer_user`` — personal OAuth grants can return different
-        #   values for each user, even when they have the same Superset access.
+        # - ``metadata_generation`` — personal OAuth credential identity, so users
+        #   and reconnections cannot share results from different grants.
         force: bool = parse_boolean_string(request.args.get("force"))
         try:
             payload, cache_hit = get_cached_column_values(

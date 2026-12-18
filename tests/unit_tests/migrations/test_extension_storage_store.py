@@ -21,6 +21,7 @@ import os
 from importlib import import_module
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
@@ -109,5 +110,82 @@ def test_private_storage_migration_round_trip() -> None:
             migration.downgrade()
             assert connection.scalar(sa.select(storage.c.value)) == b"unchanged"
             assert "extension_secrets" not in sa.inspect(connection).get_table_names()
+    metadata.drop_all(engine)
+    engine.dispose()
+
+
+@pytest.mark.parametrize("starting_head", ["master", "oauth"])
+def test_merge_preserves_storage_and_credentials(starting_head: str) -> None:
+    """Both supported upgrade orders retain access policy and private bytes."""
+    frontend = import_module(
+        "superset.migrations.versions."
+        "2026-12-14_12-00_1f5e57f7e953_add_frontend_access_to_extension_storage"
+    )
+    merge = import_module(
+        "superset.migrations.versions."
+        "2026-12-18_00-00_c9a67e2d8f41_merge_semantic_oauth_and_frontend_access"
+    )
+    engine = sa.create_engine(os.environ.get("SL_OAUTH_TEST_DATABASE_URI", "sqlite://"))
+    metadata = sa.MetaData()
+    users = sa.Table("ab_user", metadata, sa.Column("id", sa.Integer, primary_key=True))
+    sa.Table(
+        "semantic_layers",
+        metadata,
+        sa.Column("uuid", UUIDType(binary=True), primary_key=True),
+    )
+    storage = sa.Table(
+        "extension_storage",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("value", sa.LargeBinary),
+    )
+    metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(users.insert().values(id=42))
+        connection.execute(storage.insert().values(id=1, value=b"persistent"))
+        with Operations.context(MigrationContext.configure(connection)):
+            first, second = (
+                (frontend, migration)
+                if starting_head == "master"
+                else (migration, frontend)
+            )
+            first.upgrade()
+            if starting_head == "master":
+                connection.execute(
+                    sa.text("UPDATE extension_storage SET frontend_access = 'read'")
+                )
+            else:
+                secrets = sa.Table(
+                    "extension_secrets", sa.MetaData(), autoload_with=connection
+                )
+                secrets.c.uuid.type = UUIDType(binary=True)
+                secrets.c.authorization_epoch.type = UUIDType(binary=True)
+                connection.execute(
+                    secrets.insert().values(
+                        uuid=uuid4(),
+                        extension_id="fixture",
+                        user_fk=42,
+                        resource=str(uuid4()),
+                        generation=str(uuid4()),
+                        key="oauth2",
+                        value=b"private-credential",
+                        authorization_epoch=uuid4(),
+                        is_encrypted=True,
+                    )
+                )
+            second.upgrade()
+            merge.upgrade()
+            assert connection.scalar(sa.select(storage.c.value)) == b"persistent"
+            assert connection.scalar(
+                sa.text("SELECT frontend_access FROM extension_storage")
+            ) == ("read" if starting_head == "master" else "none")
+            if starting_head == "oauth":
+                assert (
+                    connection.scalar(sa.select(secrets.c.value))
+                    == b"private-credential"
+                )
+            merge.downgrade()
+            second.downgrade()
+            first.downgrade()
     metadata.drop_all(engine)
     engine.dispose()

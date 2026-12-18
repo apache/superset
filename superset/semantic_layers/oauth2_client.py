@@ -84,8 +84,10 @@ def oauth_config(provider: Any, configuration: dict[str, Any]) -> OAuth2Config |
         configuration, context={"partial": True}
     )
     value = provider.get_oauth2_config(parsed)
-    if not isinstance(value, OAuth2Config):
+    if value is None:
         return None
+    if not isinstance(value, OAuth2Config):
+        raise ValueError("Provider returned an invalid OAuth2 configuration")
     from superset.semantic_layers.registry import require_extension_owner
 
     require_extension_owner(provider)
@@ -336,7 +338,7 @@ def resolve_credentials(
                         },
                     )
                 except ProviderRequestError as ex:
-                    if ex.status in {400, 401}:
+                    if ex.status in {400, 401, 403}:
                         entry.value = encode_secret(None, scope, session)
                         tokens = None
                     else:

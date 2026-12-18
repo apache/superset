@@ -20,7 +20,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import asdict
-from functools import wraps
+from functools import partial, wraps
 from typing import Any, ParamSpec
 from uuid import UUID, uuid4
 
@@ -1806,7 +1806,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
     @expose("/<uuid>/actions", methods=("GET",))
     @protect_read("SemanticLayer", "SemanticView")
     @safe
-    @handle_api_exception
+    @partial(handle_api_exception, expose_unexpected=False)
     @statsd_metrics
     def configuration_actions(self, uuid: str) -> FlaskResponse:
         """Return configuration actions for an existing semantic layer.
@@ -1897,7 +1897,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
     @expose("/<uuid>/actions/<action_id>", methods=("POST",))
     @protect_read("SemanticLayer", "SemanticView")
     @safe
-    @handle_api_exception
+    @partial(handle_api_exception, expose_unexpected=False)
     @statsd_metrics
     def semantic_layer_action(
         self,
@@ -2047,7 +2047,7 @@ class SemanticLayerRestApi(BaseSupersetApi):
     @expose("/<uuid>/oauth2/<action_id>", methods=("GET",))
     @protect_read("SemanticLayer", "SemanticView")
     @safe
-    @handle_api_exception
+    @partial(handle_api_exception, expose_unexpected=False)
     @statsd_metrics
     def oauth2_start(self, uuid: str, action_id: str) -> FlaskResponse:
         """Start a personal connection after an OAuth2 error link is clicked.
