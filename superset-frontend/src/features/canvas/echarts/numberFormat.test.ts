@@ -351,3 +351,41 @@ test('a raw time x-axis does not block saved y-axis units', () => {
     ).axisLabel.formatter(1200000),
   ).toBe('$ 1,200,000');
 });
+
+test.each([
+  ['SMART_NUMBER', '2,016', '2,018'],
+  ['.3s', '2,016', '2,018'],
+  ['$,.3s', '$2,016', '$2,018'],
+])(
+  'an offset axis drops a saved %s compaction so ticks stay distinct',
+  (d3format, first, second) => {
+    const option = withNumberFormats(
+      {
+        yAxis: { type: 'value', scale: true },
+        series: [{ type: 'line', data: [2016, 2018] }],
+      },
+      [{ role: 'metric', d3format }],
+    );
+    const { formatter } = (option.yAxis as Rec).axisLabel as { formatter: Fn };
+    expect(formatter(2016)).toBe(first);
+    expect(formatter(2018)).toBe(second);
+  },
+);
+
+test('an offset axis keeps a saved currency without compaction', () => {
+  const option = withNumberFormats(
+    {
+      yAxis: { type: 'value', min: 1000000 },
+      series: [{ type: 'line', data: [1200000] }],
+    },
+    [
+      {
+        role: 'metric',
+        d3format: '.3s',
+        currency: { symbol: 'USD', symbolPosition: 'prefix' },
+      },
+    ],
+  );
+  const { formatter } = (option.yAxis as Rec).axisLabel as { formatter: Fn };
+  expect(formatter(1200000)).toBe('$ 1,200,000');
+});
