@@ -2618,6 +2618,16 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
             "SET NOCOUNT ON\r\n-- c\r\nDELETE FROM scratch_t",
             id="tsql_batch_command_head_line_comment_crlf_sybase",
         ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON\nSELECT 1 AS enable\nDELETE FROM scratch_t",
+            id="tsql_batch_explicit_alias_then_write",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300 + "DELETE FROM scratch_t",
+            id="tsql_batch_long_batch_then_write",
+        ),
     ],
 )
 def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
@@ -2662,6 +2672,13 @@ def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
             "SELECT send, receive, reorg FROM scratch_t", id="tsql_batch_read_16"
         ),
         pytest.param("SET ROWCOUNT 1", id="tsql_batch_read_17"),
+        pytest.param(
+            "SET NOCOUNT ON\nSELECT 1 AS enable", id="tsql_batch_read_explicit_alias"
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300,
+            id="tsql_batch_read_long_batch",
+        ),
     ],
 )
 def test_has_mutation_tsql_batch_reads(engine: str, sql: str) -> None:
