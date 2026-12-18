@@ -45,10 +45,10 @@ class BaseAnnotationCommand(BaseCommand, ABC):
         layer_id: Optional[int] = self._properties.get("layer")
         short_descr: str = self._properties.get("short_descr", "")
 
-        if not isinstance(layer_id, int) or (not layer_id and self._model is not None):
-            if self._model is not None:
-                self._properties["layer"] = self._model.layer
-                return
+        if self._model is not None and (not isinstance(layer_id, int) or not layer_id):
+            self._properties["layer"] = self._model.layer
+            return
+        if not isinstance(layer_id, int):
             raise AnnotationLayerNotFoundError()
 
         annotation_layer = AnnotationLayerDAO.find_by_id(layer_id)
