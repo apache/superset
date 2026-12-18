@@ -459,7 +459,7 @@ test('a Mixed Timeseries query B takes the range with its own scope', () => {
   expect(comparatorsOf(result.adhoc_filters)).toEqual([
     ['updated_at', 'Last week'],
   ]);
-  expect(comparatorsOf(result.adhoc_filters_b)).toEqual([
+  expect(comparatorsOf((result as JsonObject).adhoc_filters_b)).toEqual([
     ['created_at', 'Last week'],
     ['updated_at', '2000-01-01 : 2001-01-01'],
   ]);
@@ -494,7 +494,7 @@ test('a Time Column override replaces each query its own time filter', () => {
     ['updated_at', 'Last week'],
   ]);
   // Query B filters created_at: the override replaces that one only.
-  expect(comparatorsOf(result.adhoc_filters_b)).toEqual([
+  expect(comparatorsOf((result as JsonObject).adhoc_filters_b)).toEqual([
     ['created_at', 'Last week'],
     ['updated_at', '2000-01-01 : 2001-01-01'],
   ]);
