@@ -25,3 +25,4 @@ export {
 export { DashboardCrossLinks } from './DashboardCrossLinks';
 export { ListViewTitleCell, type ListViewTitleCellProps } from './TitleCell';
 export { default as ListViewUIFilters } from './Filters';
+export { getListViewStateKey } from './useListViewStatePersistence';
