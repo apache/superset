@@ -101,6 +101,20 @@ PATTERNS = {
         r"^\.github/workflows/docker\.yml$",
         r"^\.grype\.yaml$",
     ],
+    # Files outside the "docker" group that can still break an image build:
+    # the Python and npm dependency manifests the Dockerfile installs from.
+    # Pull requests build images only for "docker" or "docker-deps" changes;
+    # pushes keep building for any python/frontend/docker change.
+    "docker-deps": [
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^setup\.py$",
+        r"^MANIFEST\.in$",
+        r"^superset-core/pyproject\.toml$",
+        r"^superset-frontend/(.+/)?package(-lock)?\.json$",
+        r"^superset-frontend/\.npmrc$",
+        r"^superset-websocket/package(-lock)?\.json$",
+    ],
     "docs": [
         r"^docs/",
     ],

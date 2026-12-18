@@ -420,6 +420,42 @@ def test_grype_config_changes_trigger_docker_build() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "requirements/base.txt",
+        "pyproject.toml",
+        "setup.py",
+        "superset-core/pyproject.toml",
+        "superset-frontend/package.json",
+        "superset-frontend/package-lock.json",
+        "superset-frontend/packages/superset-ui-core/package.json",
+        "superset-frontend/.npmrc",
+        "superset-websocket/package-lock.json",
+    ],
+)
+def test_dependency_manifests_trigger_pr_docker_build(path: str) -> None:
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["docker-deps"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/views/core.py",
+        "superset-frontend/src/views/App.tsx",
+        "superset-frontend/packages/superset-ui-core/src/index.ts",
+        "tests/unit_tests/conftest.py",
+    ],
+)
+def test_app_code_does_not_trigger_pr_docker_build(path: str) -> None:
+    assert not change_detector.detect_changes(
+        [path],
+        [*change_detector.PATTERNS["docker"], *change_detector.PATTERNS["docker-deps"]],
+    )
+
+
 def test_fetch_changed_files_push_uses_full_push_range() -> None:
     changed_files = [
         {"filename": "superset/foo.py"},

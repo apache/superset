@@ -31,6 +31,7 @@ jobs:
       python: ${{ steps.check.outputs.python }}
       frontend: ${{ steps.check.outputs.frontend }}
       docker: ${{ steps.check.outputs.docker }}
+      docker-deps: ${{ steps.check.outputs.docker-deps }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -642,7 +643,10 @@ jobs:
     # Without the Docker Hub credentials (e.g. on a fork or mirror) they can
     # publish nothing, so they are skipped there. Version-branch pushes and
     # pull_request builds only load the image to validate that it builds, so
-    # they run everywhere. check-freshness.outputs.is-current is always
+    # they run everywhere. A pull request builds only when it changes the
+    # Docker files or the dependency manifests the image installs from
+    # ("docker-deps"); app code is covered by the PR's other CI, and Showtime
+    # builds its own image. check-freshness.outputs.is-current is always
     # 'true' for pull_request (it bypasses the check there — a PR build has
     # no branch tip to race against, and staleness is instead handled by
     # cancel-in-progress on the concurrency group), and is false for push
@@ -655,9 +659,13 @@ jobs:
       (github.event_name != 'push' ||
        github.ref != 'refs/heads/master' ||
        needs.setup_matrix.outputs.has-secrets) &&
-      (needs.changes.outputs.python == 'true' ||
-       needs.changes.outputs.frontend == 'true' ||
-       needs.changes.outputs.docker == 'true')
+      (github.event_name == 'pull_request' &&
+       (needs.changes.outputs.docker == 'true' ||
+        needs.changes.outputs.docker-deps == 'true') ||
+       github.event_name != 'pull_request' &&
+       (needs.changes.outputs.python == 'true' ||
+        needs.changes.outputs.frontend == 'true' ||
+        needs.changes.outputs.docker == 'true'))
     runs-on: ubuntu-26.04
     # Room to wait for the arm64 leg (which can queue, then run for up to 60
     # minutes) on top of the publish and the checks that follow it.
