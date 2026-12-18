@@ -9040,9 +9040,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 updated_orderby_exprs,
             )
 
-        # Bound a GROUPING SETS rollup to the chart's row limit (#47655): rank the
-        # leaf groups and join the top `row_limit` back under every level, capping
-        # the result at row_limit * number_of_levels (see UPDATING.md).
+        # Bound a GROUPING SETS rollup to the chart's row limit (#47655): join the
+        # top `row_limit` leaf groups back under every level (see UPDATING.md).
         def _ranked_limit_subquery(
             groupby_columns: dict[str, Any],
             limit: int,
