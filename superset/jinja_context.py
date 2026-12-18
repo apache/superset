@@ -75,6 +75,25 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Operators that carry no comparator value, in both spellings the adhoc
+# ("IS NULL") and native ("IS_NULL") filter formats use.
+NO_VALUE_OPERATORS = frozenset(
+    {
+        FilterOperator.IS_NULL,
+        FilterOperator.IS_NOT_NULL,
+        FilterOperator.IS_TRUE,
+        FilterOperator.IS_FALSE,
+        FilterOperator.IS_EMPTY,
+        FilterOperator.IS_NOT_EMPTY,
+        "IS_NULL",
+        "IS_NOT_NULL",
+        "IS_TRUE",
+        "IS_FALSE",
+        "LATEST PARTITION",
+        "LATEST_PARTITION",
+    }
+)
+
 
 class UndefinedTemplateFunctionException(SupersetTemplateException):
     """Raised when an undefined function-like Jinja identifier is encountered."""
@@ -704,15 +723,7 @@ class ExtraCache:
                 flt.get("expressionType") == "SIMPLE"
                 and flt.get("clause") == "WHERE"
                 and flt.get("subject") == column
-                and (
-                    val not in (None, "", [])
-                    # IS_NULL and IS_NOT_NULL operators do not have a value
-                    or op
-                    in (
-                        FilterOperator.IS_NULL,
-                        FilterOperator.IS_NOT_NULL,
-                    )
-                )
+                and (val not in (None, "", []) or op in NO_VALUE_OPERATORS)
             ):
                 if remove_filter:
                     if column not in self.removed_filters:
@@ -750,10 +761,7 @@ class ExtraCache:
             col = flt.get("col")
             val = flt.get("val")
             op = (flt.get("op") or FilterOperator.IN).upper()
-            if col != column or (
-                val is None
-                and op not in ("IS NULL", "IS NOT NULL", "IS_NULL", "IS_NOT_NULL")
-            ):
+            if col != column or (val is None and op not in NO_VALUE_OPERATORS):
                 continue
             if op in (
                 FilterOperator.IN,

@@ -266,6 +266,47 @@ def test_get_filters_is_null_operator() -> None:
         assert cache.applied_filters == ["name"]
 
 
+@pytest.mark.parametrize(
+    "operator",
+    ["IS TRUE", "IS FALSE", "IS_EMPTY", "IS_NOT_EMPTY", "LATEST PARTITION"],
+)
+def test_get_filters_no_value_operators(operator: str) -> None:
+    """
+    No-value operators other than IS NULL / IS NOT NULL are returned too.
+    """
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "expressionType": "SIMPLE",
+                            "operator": operator,
+                            "subject": "name",
+                            "comparator": None,
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        cache = ExtraCache()
+        assert cache.get_filters("name", remove_filter=True) == [
+            {"op": operator, "col": "name", "val": None}
+        ]
+        assert cache.removed_filters == ["name"]
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["IS_TRUE", "IS_FALSE", "IS_EMPTY", "IS_NOT_EMPTY", "LATEST_PARTITION"],
+)
+def test_get_filters_query_context_no_value_operators(operator: str) -> None:
+    cache = ExtraCache(query_context_filters=[{"col": "name", "op": operator}])
+    assert cache.get_filters("name") == [{"op": operator, "col": "name", "val": None}]
+
+
 def test_get_filters_remove_not_present() -> None:
     """
     Test the ``get_filters`` macro without a match and ``remove_filter`` set to True.
