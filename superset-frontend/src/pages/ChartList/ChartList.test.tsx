@@ -111,6 +111,14 @@ test('navigates to /chart/add on New Chart button click', async () => {
   );
 });
 
+test('names the Import button after its action', async () => {
+  renderChartList(mockUser);
+  await screen.findByTestId('chart-list-view');
+  expect(
+    screen.getByRole('button', { name: 'Import charts' }),
+  ).toBeInTheDocument();
+});
+
 test('opens import modal on Import button click', async () => {
   renderChartList(mockUser);
   await screen.findByTestId('chart-list-view');
@@ -482,7 +490,7 @@ test('resets search filter value on clear', async () => {
   expect((searchInput as HTMLInputElement).value).toBe('');
 });
 
-// The blocking-alerts/reports pre-flight in the Archive modal (sc-117151).
+// The blocking-alerts/reports pre-flight in the Archive modal.
 // Each test registers its report-API route BEFORE setupMocks so it takes
 // precedence over the catch-all route.
 const adminChartUser = { ...mockUser, username: 'admin', permissions: {} };

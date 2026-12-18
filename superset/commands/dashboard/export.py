@@ -81,7 +81,19 @@ def append_charts(
     # if we have ROOT_ID/GRID_ID, append orphan charts to a new row inside the grid
     row_hash = None
     if "ROOT_ID" in position and "GRID_ID" in position["ROOT_ID"]["children"]:
-        row_hash = f"ROW-N-{len(position['GRID_ID']['children'])}"
+        # The row id must be fresh: numbering by the grid's child count alone
+        # can revisit an id that a previous export already created (for
+        # example after another row was deleted), which would overwrite that
+        # row's node and drop its charts from the layout. Probe upward from
+        # the child count until the id is unused as both a position key and
+        # a grid child, so existing rows are never overwritten and the grid
+        # never gains a duplicate child entry.
+        grid_children = position["GRID_ID"]["children"]
+        row_number = len(grid_children)
+        row_hash = f"ROW-N-{row_number}"
+        while row_hash in position or row_hash in grid_children:
+            row_number += 1
+            row_hash = f"ROW-N-{row_number}"
         position["GRID_ID"]["children"].append(row_hash)
         position[row_hash] = {
             "children": chart_hashes,
@@ -136,9 +148,10 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
 
     Rewrites ``meta.chartId`` in every ``CHART`` position node to a value derived
     from ``meta.uuid`` and remaps the legacy, integer-keyed metadata references
-    (filter scopes, default filters, expanded slices, native filter scopes, and
-    cross-filter/chart configuration) accordingly so the bundle stays internally
-    consistent and the import-side id remap resolves against the same IDs.
+    (filter scopes, default filters, expanded slices, native filter and display
+    control scopes, and cross-filter/chart configuration) accordingly so the bundle
+    stays internally consistent and the import-side id remap resolves against the
+    same IDs.
     Mappings are applied defensively — a reference whose source id is unknown is
     dropped rather than raising, and a node with a malformed ``meta.uuid`` is
     skipped — so a partially corrupt position never aborts the export. See
@@ -261,8 +274,9 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
     def remap_scope(container: Any) -> None:
         """Remap ``scope.excluded`` and ``chartsInScope`` of a filter container.
 
-        Shared by native filters and (global) cross-filter configuration, which
-        both denormalize the charts a filter applies to into these two lists.
+        Shared by native filters, display controls and (global) cross-filter
+        configuration, which all denormalize the charts they apply to into these
+        two lists.
         """
         if not isinstance(container, dict):
             return
@@ -272,9 +286,10 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
         if isinstance(container.get("chartsInScope"), list):
             container["chartsInScope"] = remap_ids(container["chartsInScope"])
 
-    if isinstance(metadata.get("native_filter_configuration"), list):
-        for native_filter in metadata["native_filter_configuration"]:
-            remap_scope(native_filter)
+    for key in ("native_filter_configuration", "chart_customization_config"):
+        if isinstance(metadata.get(key), list):
+            for container in metadata[key]:
+                remap_scope(container)
 
     if isinstance(metadata.get("global_chart_configuration"), dict):
         remap_scope(metadata["global_chart_configuration"])
@@ -337,8 +352,8 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
         # Extract all native filter datasets and replace native
         # filter dataset references with uuid
-        for native_filter in metadata.get("native_filter_configuration", []):
-            for target in native_filter.get("targets", []):
+        for native_filter in metadata.get("native_filter_configuration") or []:
+            for target in native_filter.get("targets") or []:
                 dataset_id = _coerce_dataset_id(target.pop("datasetId", None))
                 if dataset_id is not None and (
                     dataset := datasets_by_id.get(dataset_id)
@@ -464,8 +479,8 @@ class ExportDashboardsCommand(ExportModelsCommand):
 
             # Extract all native filter datasets and export referenced datasets
             referenced_dataset_ids: set[int] = set()
-            for native_filter in metadata.get("native_filter_configuration", []):
-                for target in native_filter.get("targets", []):
+            for native_filter in metadata.get("native_filter_configuration") or []:
+                for target in native_filter.get("targets") or []:
                     dataset_id = _coerce_dataset_id(target.pop("datasetId", None))
                     if dataset_id is not None:
                         referenced_dataset_ids.add(dataset_id)

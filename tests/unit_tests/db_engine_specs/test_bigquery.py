@@ -1806,6 +1806,26 @@ def test_expand_nested_columns_keeps_user_alias() -> None:
     assert result[2] is columns[1]
 
 
+def test_get_dbapi_mapped_exception_refresh_error() -> None:
+    """
+    A rejected service-account key (``invalid_grant``) is a client error, not a 500.
+    """
+    from google.auth.exceptions import RefreshError
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.db_engine_specs.exceptions import (
+        SupersetDBAPIConnectionError,
+        SupersetDBAPICredentialsError,
+    )
+
+    ex = BigQueryEngineSpec.get_dbapi_mapped_exception(
+        RefreshError("invalid_grant: Invalid JWT Signature.")
+    )
+    assert isinstance(ex, SupersetDBAPICredentialsError)
+    assert isinstance(ex, SupersetDBAPIConnectionError)
+    assert ex.status == 400
+
+
 def test_get_catalog_names_quota_exceeded(mocker: MockerFixture) -> None:
     """
     Test that a BigQuery quota error is surfaced as a typed DBAPI error.
@@ -1817,7 +1837,9 @@ def test_get_catalog_names_quota_exceeded(mocker: MockerFixture) -> None:
 
     client = mock.Mock()
     client.list_projects.side_effect = Forbidden(
-        "Quota exceeded: Your user exceeded quota for concurrent projects.list requests"
+        "Quota exceeded: Your user exceeded quota for concurrent projects.list "
+        "requests",
+        errors=[{"reason": "quotaExceeded"}],
     )
     mocker.patch.object(BigQueryEngineSpec, "_get_client", return_value=client)
 
@@ -1835,6 +1857,28 @@ def test_get_catalog_names_other_forbidden_propagates(mocker: MockerFixture) -> 
 
     client = mock.Mock()
     client.list_projects.side_effect = Forbidden("permission denied")
+    mocker.patch.object(BigQueryEngineSpec, "_get_client", return_value=client)
+
+    with pytest.raises(Forbidden):
+        BigQueryEngineSpec.get_catalog_names(mock.MagicMock(), mock.MagicMock())
+
+
+def test_get_catalog_names_forbidden_mentioning_quota_propagates(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that a 403 is only rewritten based on its structured reason, not on
+    the word "quota" appearing in the message.
+    """
+    from google.api_core.exceptions import Forbidden
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock()
+    client.list_projects.side_effect = Forbidden(
+        "Caller does not have permission on the quota project my-quota-project",
+        errors=[{"reason": "forbidden"}],
+    )
     mocker.patch.object(BigQueryEngineSpec, "_get_client", return_value=client)
 
     with pytest.raises(Forbidden):

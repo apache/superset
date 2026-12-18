@@ -91,13 +91,9 @@ def _suppress_third_party_warnings() -> None:
         "ignore",
         message=r"authlib\.jose module is deprecated",
     )
-    # Same treatment for the pkg_resources warning suppressed at package
-    # init time. Confirmed non-redundant: warnings.filters can be reset
-    # between the package import and this call (e.g. pytest's warnings
-    # plugin resets it around every test -- test_suppress_third_party_warnings
-    # below fails without this line, proving the reset scenario is real,
-    # not hypothetical), so re-registering here is load-bearing, not
-    # belt-and-suspenders.
+    # Reinstall the package-level pkg_resources filter because callers such as pytest
+    # can reset warnings.filters after import (see
+    # test_suppress_third_party_warnings).
     warnings.filterwarnings(
         "ignore",
         message=r"pkg_resources is deprecated as an API",
@@ -448,6 +444,18 @@ def _build_summary_serializer(max_desc: int) -> Any:
 
 def _tool_allowed_for_current_user(tool: Any) -> bool:
     """Return whether the current Flask user can see this tool in search results."""
+    return bool(_filter_tools_by_current_user_permission([tool]))
+
+
+def _filter_tools_by_current_user_permission(tools: Sequence[Any]) -> list[Any]:
+    """Filter search candidates to tools the current user can execute.
+
+    The user is resolved with ``get_user_from_request`` on every search, the
+    same resolution tool calls use: the presented token wins, and ``g.user``
+    set by external middleware is only a fallback when no token is present.
+    A rejected token therefore hides every tool even if ``g.user`` is set,
+    matching ``RBACToolVisibilityMiddleware``'s fail-closed path.
+    """
     try:
         from flask import g, has_app_context
 
@@ -455,23 +463,23 @@ def _tool_allowed_for_current_user(tool: Any) -> bool:
             _get_app_context_manager,
             get_user_from_request,
             is_tool_visible_to_current_user,
+            is_tool_visible_without_user,
             MCPNoAuthSourceError,
         )
 
-        def _check() -> bool:
-            if not getattr(g, "user", None):
-                try:
-                    g.user = get_user_from_request()
-                except MCPNoAuthSourceError:
-                    # No auth source configured → only pass public tools
-                    # (those with no class-level permission requirement).
-                    func = getattr(tool, "fn", tool)
-                    return not getattr(func, "_class_permission_name", None)
-                except (PermissionError, ValueError):
-                    # Rejected API-key, JWT, or guest credentials deny all tools,
-                    # matching RBACToolVisibilityMiddleware's fail-closed path.
-                    return False
-            return is_tool_visible_to_current_user(tool)
+        def _check() -> list[Any]:
+            try:
+                g.user = get_user_from_request()
+            except MCPNoAuthSourceError:
+                return [tool for tool in tools if is_tool_visible_without_user(tool)]
+            except (PermissionError, ValueError):
+                # Rejected API-key, JWT, or guest credentials deny all tools.
+                # Clear the middleware identity, as tool calls do on rejection.
+                g.pop("user", None)
+                return []
+            if g.user is None:
+                return []
+            return [tool for tool in tools if is_tool_visible_to_current_user(tool)]
 
         if has_app_context():
             return _check()
@@ -479,34 +487,18 @@ def _tool_allowed_for_current_user(tool: Any) -> bool:
             return _check()
     except (AttributeError, RuntimeError, ValueError):
         logger.debug("Could not evaluate tool search permission", exc_info=True)
-        return False
+        return []
 
 
-def _filter_tools_by_current_user_permission(tools: Sequence[Any]) -> list[Any]:
-    """Filter search candidates to tools the current user can execute."""
-    return [tool for tool in tools if _tool_allowed_for_current_user(tool)]
-
-
-async def _filter_visible_tools_fail_open(tools: Sequence[Any]) -> Sequence[Any]:
-    """Run the permission filter in the metadata thread, failing open on error.
-
-    ``run_in_metadata_thread`` reloads the caller's ORM user itself before the
-    filter ever runs (e.g. a metadata-pool-exhaustion failure), so a bare
-    ``await run_in_metadata_thread(...)`` here would raise before any fail-open
-    handling inside the filter gets a chance to run. Call-time RBAC still
-    enforces permissions, so an unexpected failure here shows every tool
-    rather than breaking search, matching
-    ``RBACToolVisibilityMiddleware.on_list_tools``.
-    """
+async def _filter_visible_tools(tools: Sequence[Any]) -> Sequence[Any]:
+    """Return no search candidates if the permission filter cannot run."""
     try:
         return await run_in_metadata_thread(
             _filter_tools_by_current_user_permission, tools
         )
     except Exception:  # noqa: BLE001
-        logger.warning(
-            "MCP tool search: failed to filter tools, showing all", exc_info=True
-        )
-        return tools
+        logger.warning("MCP tool search: failed to filter tools", exc_info=True)
+        return []
 
 
 def _create_search_result_serializer(
@@ -837,7 +829,7 @@ def _create_search_transform(  # noqa: C901
             async def _get_visible_tools(self, ctx: Context) -> Sequence[Any]:
                 """Return only tools visible to the current authenticated user."""
                 tools = await super()._get_visible_tools(ctx)
-                return await _filter_visible_tools_fail_open(tools)
+                return await _filter_visible_tools(tools)
 
             async def _search(
                 self, tools: Sequence[Tool], query: str
@@ -866,7 +858,7 @@ def _create_search_transform(  # noqa: C901
             tools = await super()._get_visible_tools(ctx)
             # Permission lookups need a metadata connection; see
             # RBACToolVisibilityMiddleware.on_list_tools.
-            return await _filter_visible_tools_fail_open(tools)
+            return await _filter_visible_tools(tools)
 
         async def _search(self, tools: Sequence[Tool], query: str) -> Sequence[Tool]:
             """Promote visible exact names and contiguous name runs before the limit."""

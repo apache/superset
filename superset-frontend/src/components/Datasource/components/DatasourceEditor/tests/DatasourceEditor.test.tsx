@@ -350,7 +350,7 @@ test('can add new columns', async () => {
 
   // newColumn (Column name) is the first textbox in the tab
   await waitFor(() => {
-    const newColumn = screen.getAllByRole('textbox')[0];
+    const [newColumn] = screen.getAllByRole('textbox');
     expect(newColumn).toHaveValue('<new column>');
   });
 });
@@ -374,6 +374,44 @@ test('renders Data type label in calculated columns tab', async () => {
 
   const dataTypeLabels = await calcColsPanel.findAllByText('Data type');
   expect(dataTypeLabels.length).toBeGreaterThanOrEqual(2);
+});
+
+test('the Default URL field has an accessible name', async () => {
+  await asyncRender(createProps());
+  await userEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  const panel = within(
+    await screen.findByRole('tabpanel', { name: 'Settings' }),
+  );
+
+  expect(
+    panel.getByRole('textbox', { name: 'Default URL' }),
+  ).toBeInTheDocument();
+});
+
+test('the Editors field follows Description in the Basic settings', async () => {
+  await asyncRender(createProps());
+  await userEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  const panel = within(
+    await screen.findByRole('tabpanel', { name: 'Settings' }),
+  );
+
+  const description = panel.getByText('Description');
+  const editors = panel.getByText('Editors');
+  const defaultUrl = panel.getByText('Default URL');
+  const predicate = panel.getByText('Autocomplete query predicate');
+
+  expect(
+    description.compareDocumentPosition(editors) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    editors.compareDocumentPosition(defaultUrl) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    editors.compareDocumentPosition(predicate) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 test('renders isSqla fields', async () => {
@@ -1088,22 +1126,100 @@ const renderWithOneColumn = async () => {
   return limitedProps;
 };
 
-const syncColumnsFromSource = async (
+const fetchSourceColumns = async (
   testProps: Awaited<ReturnType<typeof renderWithOneColumn>>,
+  extraColumns: { column_name: string; type: string; is_dttm: boolean }[] = [],
 ) => {
   const [{ column_name, type, is_dttm }] = testProps.datasource.columns;
   fetchMock.removeRoute(DATASOURCE_ENDPOINT);
-  fetchMock.get(DATASOURCE_ENDPOINT, [{ column_name, type, is_dttm }], {
-    name: DATASOURCE_ENDPOINT,
-  });
+  fetchMock.get(
+    DATASOURCE_ENDPOINT,
+    [{ column_name, type, is_dttm }, ...extraColumns],
+    { name: DATASOURCE_ENDPOINT },
+  );
   testProps.onChange.mockClear();
   await userEvent.click(screen.getByText(/sync columns from source/i));
   await waitFor(() =>
     expect(fetchMock.callHistory.called(DATASOURCE_ENDPOINT)).toBe(true),
   );
+};
+
+const syncColumnsFromSource = async (
+  testProps: Awaited<ReturnType<typeof renderWithOneColumn>>,
+  extraColumns?: Parameters<typeof fetchSourceColumns>[1],
+) => {
+  await fetchSourceColumns(testProps, extraColumns);
+  // A sync that changes the columns is previewed before it is applied.
+  await userEvent.click(await screen.findByRole('button', { name: 'Apply' }));
   await waitFor(() => expect(testProps.onChange).toHaveBeenCalled());
   return testProps.onChange.mock.lastCall![0].columns;
 };
+
+const previewRetypedColumn = async () => {
+  const testProps = await renderWithOneColumn();
+  const [{ column_name, is_dttm }] = testProps.datasource.columns;
+  fetchMock.removeRoute(DATASOURCE_ENDPOINT);
+  fetchMock.get(
+    DATASOURCE_ENDPOINT,
+    [{ column_name, type: 'RETYPED', is_dttm }],
+    { name: DATASOURCE_ENDPOINT },
+  );
+  await userEvent.click(screen.getByText(/sync columns from source/i));
+  return { testProps, column_name };
+};
+
+test('the sync preview lists what uses a removed or retyped column', async () => {
+  fetchMock.post('glob:*/api/v1/dataset/*/column_usage', {
+    result: {
+      charts: [{ id: 3, slice_name: 'Sales chart', columns: { x: 'exact' } }],
+      dashboards: [],
+      metrics: [{ metric_name: 'revenue', columns: { x: 'possible' } }],
+      calculated_columns: [],
+    },
+  });
+  const { testProps, column_name } = await previewRetypedColumn();
+
+  const usage = await screen.findByTestId('sync-preview-usage');
+  expect(within(usage).getByText('Used by:')).toBeInTheDocument();
+  expect(
+    within(usage).getByRole('link', { name: 'Chart "Sales chart" (x)' }),
+  ).toHaveAttribute('href', expect.stringContaining('/explore/?slice_id=3'));
+  expect(within(usage).getByText('May be affected:')).toBeInTheDocument();
+  expect(within(usage).getByText('Metric "revenue" (x)')).toBeInTheDocument();
+
+  const [call] = fetchMock.callHistory.calls(
+    'glob:*/api/v1/dataset/*/column_usage',
+  );
+  expect(call.url).toContain(
+    `/api/v1/dataset/${testProps.datasource.id}/column_usage`,
+  );
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    columns: [column_name],
+  });
+});
+
+test('the sync preview still works when the usage lookup fails', async () => {
+  fetchMock.post('glob:*/api/v1/dataset/*/column_usage', 500);
+  await previewRetypedColumn();
+
+  expect(
+    await screen.findByText('Could not check what uses these columns.'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+});
+
+test('the sync preview does not look up usage when only columns are added', async () => {
+  fetchMock.post('glob:*/api/v1/dataset/*/column_usage', {});
+  const testProps = await renderWithOneColumn();
+  await fetchSourceColumns(testProps, [
+    { column_name: 'fresh', type: 'BIGINT', is_dttm: false },
+  ]);
+
+  expect(await screen.findByTestId('sync-preview')).toBeInTheDocument();
+  expect(
+    fetchMock.callHistory.called('glob:*/api/v1/dataset/*/column_usage'),
+  ).toBe(false);
+});
 
 test('syncing columns keeps column edits made in the session', async () => {
   const testProps = await renderWithOneColumn();
@@ -1120,10 +1236,27 @@ test('syncing columns keeps column edits made in the session', async () => {
     ),
   );
 
-  const columns = await syncColumnsFromSource(testProps);
+  const columns = await syncColumnsFromSource(testProps, [
+    { column_name: 'fresh', type: 'BIGINT', is_dttm: false },
+  ]);
 
-  expect(columns).toHaveLength(1);
+  expect(columns).toHaveLength(2);
   expect(columns[0]).toMatchObject({ id: 1, verbose_name: 'edited_label' });
+});
+
+test('syncing an unchanged source applies nothing', async () => {
+  const testProps = await renderWithOneColumn();
+
+  await fetchSourceColumns(testProps);
+
+  // The button is disabled for as long as the sync is running.
+  await waitFor(() =>
+    expect(
+      screen.getByText(/sync columns from source/i).closest('button'),
+    ).toBeEnabled(),
+  );
+  expect(testProps.onChange).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('sync-preview')).not.toBeInTheDocument();
 });
 
 test('syncing restores a column deleted in the session as its saved row', async () => {

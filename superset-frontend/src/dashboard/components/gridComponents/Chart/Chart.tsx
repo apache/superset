@@ -603,7 +603,12 @@ const Chart = (props: ChartProps) => {
   );
 
   const exportTable = useCallback(
-    async (format: string, isFullCSV: boolean, isPivot = false) => {
+    async (
+      format: string,
+      isFullCSV: boolean,
+      isPivot: boolean,
+      customFilename?: string,
+    ) => {
       const logAction =
         format === 'csv'
           ? LOG_ACTIONS_EXPORT_CSV_DASHBOARD_CHART
@@ -643,14 +648,22 @@ const Chart = (props: ChartProps) => {
           | undefined;
       }
 
+      const isSemanticView =
+        datasource?.type === DatasourceType.SemanticView ||
+        (typeof (formData as JsonObject)?.datasource === 'string' &&
+          ((formData as JsonObject).datasource as string).endsWith(
+            `__${DatasourceType.SemanticView}`,
+          ));
+
       // Handle streaming CSV exports based on row threshold
       const shouldUseStreaming =
+        !isSemanticView &&
         format === 'csv' &&
         !isPivot &&
         actualRowCount !== undefined &&
         actualRowCount >= streamingThreshold;
-      let filename: string | undefined;
-      if (shouldUseStreaming) {
+      let filename = customFilename ? `${customFilename}.${format}` : undefined;
+      if (shouldUseStreaming && !filename) {
         const now = new Date();
         const date = now.toISOString().slice(0, 10);
         const time = now.toISOString().slice(11, 19).replace(/:/g, '');
@@ -687,6 +700,7 @@ const Chart = (props: ChartProps) => {
           resultType,
           resultFormat: format,
           ownState: exportOwnState,
+          filename,
           onStartStreamingExport: shouldUseStreaming
             ? (exportParams: JsonObject) => {
                 setIsStreamingModalVisible(true);
@@ -726,6 +740,7 @@ const Chart = (props: ChartProps) => {
       sliceSliceId,
       sliceVizType,
       isCached,
+      datasource?.type,
       formData,
       maxRows,
       dataMaskOwnState,
@@ -740,25 +755,40 @@ const Chart = (props: ChartProps) => {
     ],
   );
 
-  const exportCSV = useCallback(() => {
-    exportTable('csv', false);
-  }, [exportTable]);
+  const exportCSV = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('csv', false, false, filename);
+    },
+    [exportTable],
+  );
 
-  const exportFullCSV = useCallback(() => {
-    exportTable('csv', true);
-  }, [exportTable]);
+  const exportFullCSV = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('csv', true, false, filename);
+    },
+    [exportTable],
+  );
 
-  const exportPivotCSV = useCallback(() => {
-    exportTable('csv', false, true);
-  }, [exportTable]);
+  const exportPivotCSV = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('csv', false, true, filename);
+    },
+    [exportTable],
+  );
 
-  const exportXLSX = useCallback(() => {
-    exportTable('xlsx', false);
-  }, [exportTable]);
+  const exportXLSX = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('xlsx', false, false, filename);
+    },
+    [exportTable],
+  );
 
-  const exportFullXLSX = useCallback(() => {
-    exportTable('xlsx', true);
-  }, [exportTable]);
+  const exportFullXLSX = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('xlsx', true, false, filename);
+    },
+    [exportTable],
+  );
 
   const forceRefresh = useCallback(() => {
     boundActionCreators.logEvent(LOG_ACTIONS_FORCE_REFRESH_CHART, {
@@ -788,6 +818,11 @@ const Chart = (props: ChartProps) => {
     queriesResponse?.map(
       // eslint-disable-next-line camelcase
       (q: JsonObject) => q.cached_dttm as string,
+    ) || [];
+  const cacheTimeout: (number | null)[] =
+    queriesResponse?.map(
+      // eslint-disable-next-line camelcase
+      (q: JsonObject) => (q.cache_timeout as number | null | undefined) ?? null,
     ) || [];
 
   // Build slice header shape matching SliceHeaderControlsProps
@@ -823,6 +858,7 @@ const Chart = (props: ChartProps) => {
         isExpanded={isExpanded}
         isCached={isCached as boolean[]}
         cachedDttm={cachedDttm as string[]}
+        cacheTimeout={cacheTimeout}
         queriedDttm={queriedDttm as string | null | undefined}
         updatedDttm={chartUpdateEndTime ?? null}
         toggleExpandSlice={boundActionCreators.toggleExpandSlice}
@@ -933,6 +969,7 @@ const Chart = (props: ChartProps) => {
           timeout={timeout}
           triggerQuery={chart.triggerQuery && !waitingForTemporalMetadata}
           vizType={slice.viz_type}
+          sliceName={displayName || undefined}
           setControlValue={props.setControlValue ?? NOOP}
           datasetsStatus={
             datasetsStatus as 'loading' | 'error' | 'complete' | undefined

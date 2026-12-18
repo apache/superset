@@ -122,3 +122,20 @@ test('labelerConfig matches the shape actions/labeler reads', () => {
     doc: [{ 'changed-files': [{ 'any-glob-to-any-file': ['docs/**'] }] }],
   });
 });
+
+test('withPayload keeps the repo getter from a github-script context', () => {
+  class Context {
+    constructor() {
+      this.payload = { issue: { number: 1 } };
+    }
+
+    get repo() {
+      return { owner: 'apache', repo: 'superset' };
+    }
+  }
+  const context = new Context();
+  assert.equal({ ...context }.repo, undefined);
+  const swapped = wiki.withPayload(context, { pull_request: { number: 7 } });
+  assert.deepEqual(swapped.repo, { owner: 'apache', repo: 'superset' });
+  assert.deepEqual(swapped.payload, { pull_request: { number: 7 } });
+});

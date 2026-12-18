@@ -56,6 +56,7 @@ import {
 } from 'src/components/MessageToasts/actions';
 import serializeActiveFilterValues from 'src/dashboard/util/serializeActiveFilterValues';
 import serializeFilterScopes from 'src/dashboard/util/serializeFilterScopes';
+import { shouldAutoRefreshSkipChart } from 'src/dashboard/util/charts/isChartLoading';
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
@@ -476,6 +477,7 @@ interface DashboardSaveData extends JsonObject {
   css?: string;
   dashboard_title?: string;
   editors?: { id: number }[] | number[];
+  viewers?: { id: number }[] | number[];
   slug?: string | null;
   tags?: JsonObject[];
   metadata?: JsonObject;
@@ -514,6 +516,7 @@ export function saveDashboardRequest(
       css,
       dashboard_title,
       editors,
+      viewers,
       slug,
       description,
       tags,
@@ -531,6 +534,7 @@ export function saveDashboardRequest(
     );
     const cleanedData: JsonObject = {
       ...data,
+      ...('positions' in data && { positions: layout }),
       ...(certified_by !== undefined && {
         certified_by,
         certification_details: certified_by
@@ -542,6 +546,12 @@ export function saveDashboardRequest(
       editors: ensureIsArray(editors as JsonObject[]).map((o: JsonObject) =>
         hasId(o) ? o.id : o,
       ),
+      // omit when not provided so the backend leaves viewers untouched
+      ...(viewers != null && {
+        viewers: ensureIsArray(viewers as JsonObject[]).map((o: JsonObject) =>
+          hasId(o) ? o.id : o,
+        ),
+      }),
       slug: slug || null,
       description: description || null,
       tags: !isFeatureEnabled(FeatureFlag.TaggingSystem)
@@ -551,6 +561,7 @@ export function saveDashboardRequest(
           ),
       metadata: {
         ...data.metadata,
+        ...(data.metadata?.positions && { positions: layout }),
         color_namespace: getColorNamespace(
           data.metadata?.color_namespace as string | undefined,
         ),
@@ -724,6 +735,9 @@ export function saveDashboardRequest(
               slug: cleanedData.slug,
               description: cleanedData.description,
               editors: cleanedData.editors,
+              ...(cleanedData.viewers != null && {
+                viewers: cleanedData.viewers,
+              }),
               tags: cleanedData.tags || [],
               theme_id: cleanedData.theme_id,
               json_metadata: safeStringify({
@@ -838,14 +852,24 @@ export function fetchCharts(
   force = false,
   interval = 0,
   dashboardId?: number,
+  onSkipLoadingChart?: (chartId: number) => void,
 ): (dispatch: AppDispatch, getState: GetState) => Promise<void> {
   return (dispatch: AppDispatch, getState: GetState) => {
+    const refresh = (chartKey: number): Promise<unknown> => {
+      if (
+        onSkipLoadingChart &&
+        shouldAutoRefreshSkipChart(getState(), chartKey)
+      ) {
+        onSkipLoadingChart(chartKey);
+        return Promise.resolve();
+      }
+      return Promise.resolve(
+        dispatch(refreshChart(chartKey, force, dashboardId)),
+      );
+    };
+
     if (!interval) {
-      return Promise.all(
-        chartList.map(chartKey =>
-          Promise.resolve(dispatch(refreshChart(chartKey, force, dashboardId))),
-        ),
-      ).then(() => undefined);
+      return Promise.all(chartList.map(refresh)).then(() => undefined);
     }
 
     const { metadata } = getState().dashboardInfo;
@@ -874,9 +898,7 @@ export function fetchCharts(
         (chartKey: number, i: number) =>
           new Promise<void>((resolve, reject) => {
             setTimeout(() => {
-              Promise.resolve(
-                dispatch(refreshChart(chartKey, force, dashboardId)),
-              )
+              refresh(chartKey)
                 .then(() => resolve())
                 .catch(reject);
             }, delay * i);
@@ -892,17 +914,21 @@ const refreshCharts = (
   interval: number,
   dashboardId: number | undefined,
   dispatch: AppDispatch,
+  onSkipLoadingChart?: (chartId: number) => void,
 ): Promise<void> =>
-  dispatch(fetchCharts(chartList, force, interval, dashboardId));
+  dispatch(
+    fetchCharts(chartList, force, interval, dashboardId, onSkipLoadingChart),
+  );
 
 export const ON_FILTERS_REFRESH = 'ON_FILTERS_REFRESH';
 
 interface OnFiltersRefreshAction {
   type: typeof ON_FILTERS_REFRESH;
+  force: boolean;
 }
 
-export function onFiltersRefresh(): OnFiltersRefreshAction {
-  return { type: ON_FILTERS_REFRESH };
+export function onFiltersRefresh(force = true): OnFiltersRefreshAction {
+  return { type: ON_FILTERS_REFRESH, force };
 }
 
 export const ON_FILTERS_REFRESH_SUCCESS = 'ON_FILTERS_REFRESH_SUCCESS';
@@ -934,6 +960,7 @@ export function onRefresh(
   dashboardId?: number,
   skipFiltersRefresh = false,
   isLazyLoad = false,
+  onSkipLoadingChart?: (chartId: number) => void,
 ): (dispatch: AppDispatch) => Promise<void> {
   return (dispatch: AppDispatch) => {
     // Only dispatch ON_REFRESH for dashboard-level refreshes
@@ -948,10 +975,11 @@ export function onRefresh(
       interval,
       dashboardId,
       dispatch,
+      onSkipLoadingChart,
     ).then(() => {
       dispatch(onRefreshSuccess());
       if (!skipFiltersRefresh && !isLazyLoad) {
-        dispatch(onFiltersRefresh());
+        dispatch(onFiltersRefresh(force));
       }
     });
   };
@@ -1346,14 +1374,17 @@ export const persistDashboardLabelsColor =
   () =>
   async (dispatch: AppDispatch, getState: GetState): Promise<void> => {
     const {
-      dashboardInfo: { id, metadata },
+      dashboardInfo: { id, metadata, dash_edit_perm: canEdit },
       dashboardState: { labelsColorMapMustSync, sharedLabelsColorsMustSync },
     } = getState();
 
     if (labelsColorMapMustSync || sharedLabelsColorsMustSync) {
       dispatch(setDashboardLabelsColorMapSynced());
       dispatch(setDashboardSharedLabelsColorsSynced());
-      storeDashboardColorConfig(id, metadata);
+      // the backend refuses color updates from users who cannot edit
+      if (canEdit) {
+        storeDashboardColorConfig(id, metadata);
+      }
     }
   };
 
@@ -1457,35 +1488,51 @@ export const applyDashboardLabelsColorOnLoad =
  * Ensure that the stored color map matches fresh map.
  *
  * @param metadata - the dashboard metadata
+ * @param forceFresh - when true (all charts have rendered and no filter is
+ * applied) the stored map is replaced by the fresh one, dropping labels no
+ * chart renders anymore
  * @returns void
  */
 export const ensureSyncedLabelsColorMap =
-  (metadata: JsonObject) =>
+  (metadata: JsonObject, forceFresh = false) =>
   (dispatch: AppDispatch, getState: GetState): void => {
     const syncLabelsColorMap = (): void => {
       const {
+        dashboardInfo,
         dashboardState: { labelsColorMapMustSync },
       } = getState();
-      const customLabelsColor = (metadata.label_colors || {}) as Record<
+      // the metadata may have changed during the delay (e.g. a new color scheme)
+      const currentMetadata: JsonObject = dashboardInfo?.metadata ?? metadata;
+      const customLabelsColor = (currentMetadata.label_colors || {}) as Record<
         string,
         string
       >;
       const fullLabelsColors = getDynamicLabelsColors(
-        (metadata.map_label_colors || {}) as Record<string, string>,
+        (currentMetadata.map_label_colors || {}) as Record<string, string>,
         customLabelsColor,
       );
       const freshColorMapEntries =
         getFreshLabelsColorMapEntries(customLabelsColor);
-      const isMapSynced = isLabelsColorMapSynced(
-        fullLabelsColors,
-        freshColorMapEntries,
-        customLabelsColor,
-      );
+      const hasStaleLabels =
+        forceFresh &&
+        Object.keys(fullLabelsColors).some(
+          label => !Object.hasOwn(freshColorMapEntries, label),
+        );
+      const isMapSynced =
+        !hasStaleLabels &&
+        isLabelsColorMapSynced(
+          fullLabelsColors,
+          freshColorMapEntries,
+          customLabelsColor,
+        );
 
       if (!isMapSynced) {
         dispatch(
           setDashboardMetadata({
-            map_label_colors: freshColorMapEntries,
+            map_label_colors: forceFresh
+              ? freshColorMapEntries
+              : // keep stored labels of charts that have not rendered yet (e.g. other tabs)
+                { ...fullLabelsColors, ...freshColorMapEntries },
           }),
         );
       }

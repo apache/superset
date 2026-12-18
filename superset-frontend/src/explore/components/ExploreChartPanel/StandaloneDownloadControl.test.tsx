@@ -56,92 +56,88 @@ const latestQueryFormData = {
   datasource: '49__table',
 };
 
-describe('StandaloneDownloadControl', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
+beforeEach(() => {
+  jest.clearAllMocks();
 
-    mockUseExploreDataExport.mockReturnValue({
-      exportCSV,
-      exportCSVPivoted: jest.fn(),
-      exportJson,
-      exportExcel,
-      handleExportError: jest.fn(),
-      streamingExportState,
-    });
+  mockUseExploreDataExport.mockReturnValue({
+    exportCSV,
+    exportCSVPivoted: jest.fn(),
+    exportJson,
+    exportExcel,
+    handleExportError: jest.fn(),
+    streamingExportState,
   });
+});
 
-  test('renders the download button', () => {
-    render(
-      <StandaloneDownloadControl
-        latestQueryFormData={latestQueryFormData}
-        canDownload
-      />,
-      { useRedux: true },
-    );
+test('renders the download button', () => {
+  render(
+    <StandaloneDownloadControl
+      latestQueryFormData={latestQueryFormData}
+      canDownload
+    />,
+    { useRedux: true },
+  );
 
-    expect(
-      screen.getByTestId('standalone-download-button'),
-    ).toBeInTheDocument();
-  });
+  expect(screen.getByTestId('standalone-download-button')).toBeInTheDocument();
+});
 
-  test('renders export options when download button is clicked', async () => {
-    render(
-      <StandaloneDownloadControl
-        latestQueryFormData={latestQueryFormData}
-        canDownload
-      />,
-      { useRedux: true },
-    );
+test('renders export options when download button is clicked', async () => {
+  render(
+    <StandaloneDownloadControl
+      latestQueryFormData={latestQueryFormData}
+      canDownload
+    />,
+    { useRedux: true },
+  );
 
-    await userEvent.click(screen.getByTestId('standalone-download-button'));
+  await userEvent.click(screen.getByTestId('standalone-download-button'));
 
-    expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
-    expect(screen.getByText('Export to .JSON')).toBeInTheDocument();
-    expect(screen.getByText('Export to Excel')).toBeInTheDocument();
-  });
+  expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
+  expect(screen.getByText('Export to .JSON')).toBeInTheDocument();
+  expect(screen.getByText('Export to Excel')).toBeInTheDocument();
+});
 
-  test('exports CSV when CSV option is clicked', async () => {
-    render(
-      <StandaloneDownloadControl
-        latestQueryFormData={latestQueryFormData}
-        canDownload
-      />,
-      { useRedux: true },
-    );
+test('exports CSV when CSV option is clicked', async () => {
+  render(
+    <StandaloneDownloadControl
+      latestQueryFormData={latestQueryFormData}
+      canDownload
+    />,
+    { useRedux: true },
+  );
 
-    await userEvent.click(screen.getByTestId('standalone-download-button'));
-    await userEvent.click(await screen.findByText('Export to .CSV'));
+  await userEvent.click(screen.getByTestId('standalone-download-button'));
+  await userEvent.click(await screen.findByText('Export to .CSV'));
 
-    expect(exportCSV).toHaveBeenCalledTimes(1);
-  });
+  expect(exportCSV).toHaveBeenCalledTimes(1);
+});
 
-  test('exports JSON when JSON option is clicked', async () => {
-    render(
-      <StandaloneDownloadControl
-        latestQueryFormData={latestQueryFormData}
-        canDownload
-      />,
-      { useRedux: true },
-    );
+test('exports JSON when JSON option is clicked', async () => {
+  render(
+    <StandaloneDownloadControl
+      latestQueryFormData={latestQueryFormData}
+      canDownload
+    />,
+    { useRedux: true },
+  );
 
-    await userEvent.click(screen.getByTestId('standalone-download-button'));
-    await userEvent.click(await screen.findByText('Export to .JSON'));
+  await userEvent.click(screen.getByTestId('standalone-download-button'));
+  await userEvent.click(await screen.findByText('Export to .JSON'));
 
-    expect(exportJson).toHaveBeenCalledTimes(1);
-  });
+  expect(exportJson).toHaveBeenCalledTimes(1);
+});
 
-  test('exports Excel when Excel option is clicked', async () => {
-    render(
-      <StandaloneDownloadControl
-        latestQueryFormData={latestQueryFormData}
-        canDownload
-      />,
-      { useRedux: true },
-    );
+test('exports Excel when Excel option is clicked', async () => {
+  render(
+    <StandaloneDownloadControl
+      latestQueryFormData={latestQueryFormData}
+      canDownload
+    />,
+    { useRedux: true },
+  );
 
-    await userEvent.click(screen.getByTestId('standalone-download-button'));
-    await userEvent.click(await screen.findByText('Export to Excel'));
+  await userEvent.click(screen.getByTestId('standalone-download-button'));
+  await userEvent.click(await screen.findByText('Export to Excel'));
 
-    expect(exportExcel).toHaveBeenCalledTimes(1);
-  });
+  expect(exportExcel).toHaveBeenCalledTimes(1);
 });
