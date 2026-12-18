@@ -2335,7 +2335,9 @@ def test_saved_preview_fallback_dispatch(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("user_id", [11, 29])
-async def test_png_preview_renders_as_caller_in_isolated_context(app_context, user_id):
+async def test_png_preview_renders_as_caller_in_isolated_context(
+    png_preview_enabled, user_id
+):
     import base64
     import threading
     from io import BytesIO
@@ -2372,10 +2374,12 @@ async def test_png_preview_renders_as_caller_in_isolated_context(app_context, us
             "superset.utils.urls.get_url_path",
             return_value="http://localhost/superset/slice/104/?standalone=true",
         ),
-        patch("superset.utils.webdriver._PlaywrightBrowserManager") as browser_manager,
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser_manager,
         patch("superset.utils.webdriver.WebDriverPlaywright") as driver,
     ):
-        manager.find_user.return_value = user
+        manager.get_user_by_id.return_value = user
         driver.return_value.get_screenshot.side_effect = screenshot
         result = await module._generate_png_preview(
             104, GetChartPreviewRequest(identifier=104, format="png")
@@ -2400,13 +2404,17 @@ async def test_png_preview_renders_as_caller_in_isolated_context(app_context, us
         (False, {"extra_form_data": {"filters": []}}),
     ],
 )
-async def test_png_preview_rejects_unpropagated_context(app_context, guest, kwargs):
+async def test_png_preview_rejects_unpropagated_context(
+    png_preview_enabled, guest, kwargs
+):
     module = importlib.import_module(
         "superset.mcp_service.chart.tool.get_chart_preview"
     )
     with (
         patch.object(module.guest_scope, "is_guest_read", return_value=guest),
-        patch("superset.utils.webdriver._PlaywrightBrowserManager") as manager,
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as manager,
     ):
         result = await module._generate_png_preview(
             104, GetChartPreviewRequest(identifier=104, format="png", **kwargs)
@@ -2417,7 +2425,7 @@ async def test_png_preview_rejects_unpropagated_context(app_context, guest, kwar
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["denied", "missing", "inactive", "export"])
-async def test_png_preview_authorizes_before_browser(app_context, failure):
+async def test_png_preview_authorizes_before_browser(png_preview_enabled, failure):
     from flask import g
 
     module = importlib.import_module(
@@ -2433,9 +2441,11 @@ async def test_png_preview_authorizes_before_browser(app_context, failure):
         ),
         patch.object(module.guest_scope, "is_guest_read", return_value=False),
         patch("superset.is_feature_enabled", return_value=failure == "export"),
-        patch("superset.utils.webdriver._PlaywrightBrowserManager") as browser,
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser,
     ):
-        manager.find_user.return_value = SimpleNamespace(
+        manager.get_user_by_id.return_value = SimpleNamespace(
             id=11, is_active=failure != "inactive"
         )
         manager.can_access.return_value = False
@@ -2462,7 +2472,7 @@ async def test_png_preview_authorizes_before_browser(app_context, failure):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("image", [None, b"not an image", b"\xff\xd8\xffjpeg"])
-async def test_png_preview_cleans_up_failed_capture(app_context, image):
+async def test_png_preview_cleans_up_failed_capture(png_preview_enabled, image):
     from flask import g
 
     module = importlib.import_module(
@@ -2480,10 +2490,12 @@ async def test_png_preview_cleans_up_failed_capture(app_context, image):
             "superset.utils.urls.get_url_path",
             return_value="http://localhost/chart/104",
         ),
-        patch("superset.utils.webdriver._PlaywrightBrowserManager") as browser,
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser,
         patch("superset.utils.webdriver.WebDriverPlaywright") as driver,
     ):
-        manager.find_user.return_value = SimpleNamespace(id=11, is_active=True)
+        manager.get_user_by_id.return_value = SimpleNamespace(id=11, is_active=True)
         driver.return_value.get_screenshot.return_value = image
         result = await module._generate_png_preview(
             104, GetChartPreviewRequest(identifier=104, format="png")
@@ -2493,7 +2505,7 @@ async def test_png_preview_cleans_up_failed_capture(app_context, image):
 
 
 @pytest.mark.asyncio
-async def test_png_preview_cleans_up_browser_exception(app_context):
+async def test_png_preview_cleans_up_browser_exception(png_preview_enabled):
     from flask import g
 
     module = importlib.import_module(
@@ -2511,10 +2523,12 @@ async def test_png_preview_cleans_up_browser_exception(app_context):
             "superset.utils.urls.get_url_path",
             return_value="http://localhost/chart/104",
         ),
-        patch("superset.utils.webdriver._PlaywrightBrowserManager") as browser,
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser,
         patch("superset.utils.webdriver.WebDriverPlaywright") as driver,
     ):
-        manager.find_user.return_value = SimpleNamespace(id=11, is_active=True)
+        manager.get_user_by_id.return_value = SimpleNamespace(id=11, is_active=True)
         driver.return_value.get_screenshot.side_effect = RuntimeError(
             "sensitive page data"
         )
@@ -2527,7 +2541,7 @@ async def test_png_preview_cleans_up_browser_exception(app_context):
 
 
 @pytest.mark.asyncio
-async def test_png_worker_preserves_parent_mcp_orm_session(app_context):
+async def test_png_worker_preserves_parent_mcp_orm_session(png_preview_enabled):
     from flask import g
     from flask_appbuilder.security.sqla.models import User
     from sqlalchemy import inspect
@@ -2548,7 +2562,7 @@ async def test_png_worker_preserves_parent_mcp_orm_session(app_context):
             parent_session.add(parent_entity)
             worker_keys = []
 
-            def lookup(*, id):
+            def lookup(id):
                 worker_keys.append(mcp_session_scopefunc())
                 assert db.session() is not parent_session
                 return SimpleNamespace(id=id, is_active=False)
@@ -2557,7 +2571,7 @@ async def test_png_worker_preserves_parent_mcp_orm_session(app_context):
                 patch.object(module, "security_manager", new=MagicMock()) as manager,
                 patch.object(module.guest_scope, "is_guest_read", return_value=False),
             ):
-                manager.find_user.side_effect = lookup
+                manager.get_user_by_id.side_effect = lookup
                 result = await module._generate_png_preview(
                     104, GetChartPreviewRequest(identifier=104, format="png")
                 )
@@ -2572,7 +2586,9 @@ async def test_png_worker_preserves_parent_mcp_orm_session(app_context):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dimension", [0, 63, 4097])
 @pytest.mark.parametrize("field", ["width", "height"])
-async def test_png_preview_rejects_invalid_viewport(app_context, dimension, field):
+async def test_png_preview_rejects_invalid_viewport(
+    png_preview_enabled, dimension, field
+):
     from flask import g
 
     module = importlib.import_module(
@@ -2581,7 +2597,9 @@ async def test_png_preview_rejects_invalid_viewport(app_context, dimension, fiel
     g.user = SimpleNamespace(id=11)
     with (
         patch.object(module.guest_scope, "is_guest_read", return_value=False),
-        patch("superset.utils.webdriver._PlaywrightBrowserManager") as browser,
+        patch(
+            "superset.mcp_service.chart.png_capture.TrackedBrowserManager"
+        ) as browser,
     ):
         result = await module._generate_png_preview(
             104,

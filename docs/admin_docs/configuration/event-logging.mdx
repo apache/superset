@@ -110,6 +110,32 @@ target of a report `Webhook` recipient. Code that
 calls an event logger's `log()` directly, or builds its own payload with
 `collect_request_payload()`, bypasses this and must redact its own data.
 
+### Audit actions
+
+Account, role and sign-in activity is sent to the configured `EVENT_LOGGER`, so it
+appears in **Security > Action Log** with the default `DBEventLogger` and reaches a custom
+logger through its `log()` method. Each event is passed with the action name below as
+`action`, the current user (if any) as `user_id`, and a single dictionary in `records`
+(`records=[payload]`); the default logger stores it in the `json` column of the `logs`
+table. Each event also increments a StatsD counter named `security.<action>`, for example
+`security.RoleCreated`.
+
+| Action | Logged when | Payload keys |
+| --- | --- | --- |
+| `RoleCreated`, `RoleUpdated`, `RoleDeleted` | A role is created, updated or deleted through the roles REST API | `role_name`, `role_id` |
+| `GroupCreated`, `GroupUpdated`, `GroupDeleted` | A group is created, updated or deleted through the groups REST API | `group_name`, `group_id` |
+| `UserCreated` | A user is created through the users REST API | `target_username`, `target_user_id`, `email` |
+| `UserUpdated` | A user is updated through the users REST API | `target_username`, `target_user_id`, `email`, `active` |
+| `UserDeleted` | A user is deleted through the users REST API | `target_username`, `target_user_id` |
+| `UserSessionsTerminated` | A user's outstanding sessions are terminated through the users REST API | `target_username`, `target_user_id` |
+| `UserLoggedIn` | A user signs in successfully | `username`, `user_id` |
+| `UserLoginFailed` | A sign-in attempt fails for an existing user | `username`, `user_id` |
+| `UserLoggedOut` | A user signs out | `username`, `user_id` |
+
+For the role, group and `User*` management actions, the payload describes the affected
+record, not the user who made the change. A failure while writing one of these events is
+logged as a warning and does not fail the request.
+
 ## StatsD Logging
 
 Superset can be configured to log events to [StatsD](https://github.com/statsd/statsd)

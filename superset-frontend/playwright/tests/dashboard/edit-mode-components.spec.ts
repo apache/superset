@@ -18,20 +18,9 @@
  */
 
 /**
- * Dashboard edit-mode component tests — these replace the deprecated Cypress
- * spec cypress-base/cypress/e2e/dashboard/editmode.test.ts, deleted in the same
- * change. They cover the chart/markdown drag-and-drop workflows that the
- * upstream Cypress notes flagged as the one part of edit mode that genuinely
- * requires E2E coverage ("Chart drag/drop functionality requires true E2E
- * testing"). The grid uses react-dnd with the HTML5 backend, so drags are
- * driven by synthetic native drag events (see helpers/dnd.ts).
- *
- * Coverage here is a superset of the Cypress spec, which by the time of the
- * migration held a single "should add charts" test — its "Color consistency"
- * block had already been dropped upstream as permanently skipped (it read
- * per-series colors off an `.nv-legend-symbol` SVG `fill` that ECharts, which
- * renders to <canvas>, no longer produces). That color-precedence logic is
- * covered by Jest/RTL, not by E2E.
+ * The dashboard grid uses the HTML5 react-dnd backend. The drag helper
+ * dispatches native drag events for chart and Markdown tiles.
+ * Dashboard and chart color-scheme precedence is covered in src/utils/colorScheme.test.ts.
  */
 
 import {

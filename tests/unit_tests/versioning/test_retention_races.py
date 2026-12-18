@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Regression tests for the two retention-interaction races (SC-115615).
+"""Regression tests for the two retention-interaction races.
 
 1. A freshly captured baseline must survive a full retention window from
    CAPTURE time: stamping the baseline transaction with the entity's
@@ -62,8 +62,7 @@ def version_store() -> Iterator[SimpleNamespace]:
         sa.Column("user_id", sa.Integer),
         sa.Column("remote_addr", sa.String(100)),
         # Mirrors VersionTransactionFactory's real column: the baseline
-        # writer stamps action_kind='baseline' on the tx it mints
-        # (sc-120488).
+        # writer stamps action_kind='baseline' on the tx it mints.
         sa.Column("action_kind", sa.String(32)),
     )
     ver_table = sa.Table(
