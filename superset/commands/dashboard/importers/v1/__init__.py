@@ -43,7 +43,9 @@ from superset.commands.dashboard.importers.v1.utils import (
     update_id_refs,
 )
 from superset.commands.database.importers.v1.utils import import_database
+from superset.commands.dataset.exceptions import MultiCatalogDisabledValidationError
 from superset.commands.dataset.importers.v1.utils import import_dataset
+from superset.commands.exceptions import CommandInvalidError
 from superset.commands.importers.v1 import ImportModelsCommand
 from superset.commands.importers.v1.errors import (
     import_error_context,
@@ -301,7 +303,18 @@ class ImportDashboardsCommand(ImportModelsCommand):
                 with import_error_context(
                     file_name, database_configs[config["database_uuid"]]
                 ):
-                    dataset = import_dataset(config, overwrite=overwrite_assets)
+                    try:
+                        dataset = import_dataset(config, overwrite=overwrite_assets)
+                    except MultiCatalogDisabledValidationError as ex:
+                        # surface as a 422 validation error before
+                        # import_error_context's generic handler wraps it
+                        # into a logged ImportAssetError, matching
+                        # ImportDatasetsCommand._import's handling of the
+                        # same error for dataset-only imports
+                        raise CommandInvalidError(
+                            "; ".join(str(message) for message in ex.messages),
+                            [ex],
+                        ) from ex
                 # Key on the bundle's own uuid, which is what the bundle's
                 # charts reference. An import that resolves onto an existing
                 # dataset by physical identity returns a row whose uuid
