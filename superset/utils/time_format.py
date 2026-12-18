@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Validation of explicit d3-time-format controls without evaluating data."""
+"""Validation of d3-time-format strings without evaluating data."""
 
 from __future__ import annotations
 
@@ -24,13 +24,22 @@ import re
 NAMED_TIME_FORMATS = frozenset(
     {"smart_date", "smart_date_verbose", "smart_date_detailed"}
 )
-_D3_TIME_FORMAT = re.compile(r"(?:[^%]|%[-_0]?[aAbBcdefgGHIjLmMpqQsSuUVwWxXyYZ%])+")
+# Directives d3-time-format supports; %D, %F and %h are not among them.
+TIME_DIRECTIVE = r"%[-_0]?[aAbBcdefgGHIjLmMpqQsSuUVwWxXyYZ%]"
+_D3_TIME_FORMAT = re.compile(rf"(?:[^%]|{TIME_DIRECTIVE})+")
 
 
 def is_valid_d3_time_format(value: str | None) -> bool:
-    """Accept omitted formats, registered names or supported percent directives."""
-    return (
-        not value
-        or value in NAMED_TIME_FORMATS
-        or ("%" in value and _D3_TIME_FORMAT.fullmatch(value) is not None)
-    )
+    """Accept an omitted format, a registered name or supported % directives.
+
+    The frontend registry resolves only an exact empty format to its default
+    (``smart_date``) and trims names, so whitespace alone fails and a padded
+    name passes. Every ``%`` must start a supported directive: d3 prints an
+    unknown one such as ``%K`` as its letter. Text without a directive is
+    constant, not a date format, and fails.
+    """
+    if value is None or value == "":
+        return True
+    if value.strip() in NAMED_TIME_FORMATS:
+        return True
+    return "%" in value and _D3_TIME_FORMAT.fullmatch(value) is not None

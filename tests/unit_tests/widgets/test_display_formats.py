@@ -341,6 +341,7 @@ def test_v4_drops_preexisting_inert_column_formats(
         "smart_date",
         "smart_date_verbose",
         "smart_date_detailed",
+        " smart_date ",
     ],
 )
 def test_table_date_formats_validate_and_normalize(spec: str | None) -> None:
@@ -359,7 +360,19 @@ def test_table_date_formats_validate_and_normalize(spec: str | None) -> None:
 
 @pytest.mark.parametrize(
     "spec",
-    ["MMM YYYY", "{yyyy}-{MM}", "%D", "%F", "%h", "%K", "%", "%Y%", 123, "%Y" * 65],
+    [
+        "MMM YYYY",
+        "{yyyy}-{MM}",
+        "%D",
+        "%F",
+        "%h",
+        "%K",
+        "%Y %K",
+        "%",
+        "%Y%",
+        123,
+        "%Y" * 65,
+    ],
 )
 def test_invalid_table_date_formats_report_the_column_path(spec: Any) -> None:
     """Reject other format dialects and unsupported strftime shortcuts."""
