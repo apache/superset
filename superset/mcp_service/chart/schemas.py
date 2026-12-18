@@ -3127,7 +3127,8 @@ class RadarChartConfig(BaseChartConfig):
     groupby: List[ColumnRef] | None = Field(
         None,
         description="Optional category columns; each row becomes one polygon. "
-        "Omit for a single-polygon radar.",
+        "Omit for a single-polygon radar. On update, omitting it keeps the "
+        "saved grouping; pass [] to clear it.",
     )
     row_limit: int = Field(10, description="Max series polygons", ge=1, le=10000)
     filters: List[FilterConfig] | None = Field(
@@ -7138,6 +7139,7 @@ class ChartData(BaseModel):
     # Internal handoff to the dashboard tool; not part of the public chart payload.
     _query_row_limits: list[int | None] = PrivateAttr(default_factory=list)
     _query_post_processing: list[list[str]] = PrivateAttr(default_factory=list)
+    _display_labels: dict[str, str] = PrivateAttr(default_factory=dict)
 
     # Enhanced data description
     columns: List[DataColumn] = Field(description="Rich column metadata")
