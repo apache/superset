@@ -93,7 +93,7 @@ def _query_constraints(
     # duckdb-engine lists schemas as ``catalog.schema``
     catalog, schema = table.catalog, table.schema
     if schema and "." in schema:
-        catalog, schema = schema.split(".", 1)
+        catalog, schema = (part.strip('"') for part in schema.split(".", 1))
     params = {
         "constraint_type": constraint_type,
         "table_name": table.table,
