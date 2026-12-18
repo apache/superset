@@ -25,6 +25,7 @@ from superset import db, is_feature_enabled, security_manager
 from superset.commands.database.exceptions import DatabaseInvalidError
 from superset.commands.database.utils import (
     add_permissions,
+    encrypted_extra_secrets_reused,
     import_connection_identity_changed,
     oauth2_endpoint_rebind_unsafe,
     rename_database_in_permissions,
@@ -82,6 +83,25 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
                 f"'{existing.database_name}' without providing new "
                 "credentials. Re-enter the database password for the new "
                 "connection to confirm the change."
+            )
+        # Same rule as the update command: a file without Secure Extra leaves
+        # the stored one attached, so a connection change needs it supplied.
+        if (
+            "masked_encrypted_extra" not in config
+            and "encrypted_extra" not in config
+            and encrypted_extra_secrets_reused(
+                existing.db_engine_spec.encrypted_extra_sensitive_field_paths(),
+                existing.encrypted_extra,
+                None,
+                submitted=False,
+            )
+        ):
+            raise ImportFailedError(
+                f"Import would change the connection of database "
+                f"'{existing.database_name}' while keeping its stored Secure "
+                "Extra. Include the Secure Extra for the new connection in the "
+                "file, or update the database connection first, to confirm the "
+                "change."
             )
 
     if ssh_tunnel_rebind_unsafe(existing.ssh_tunnel, config.get("ssh_tunnel")):
