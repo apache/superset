@@ -530,6 +530,32 @@ def test_rule_matches_verbose_column_header() -> None:
     assert rules[0][0] == "A2"
 
 
+def test_rule_verbose_label_does_not_steal_another_raw_column() -> None:
+    """A label equal to another column's raw name keeps that column's rule."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet["A1"] = "count"
+    sheet["B1"] = "Order count"
+    sheet["A2"] = 1
+    sheet["B2"] = 9
+    raw = io.BytesIO()
+    workbook.save(raw)
+    styled = apply_conditional_formatting(
+        raw.getvalue(),
+        [
+            {
+                "column": "count",
+                "operator": ">",
+                "targetValue": 5,
+                "colorScheme": "#FF0000",
+            }
+        ],
+        verbose_map={"sales": "count", "count": "Order count"},
+    )
+    ranges = [ref for ref, _rule in _cf_rules(load_workbook(io.BytesIO(styled)).active)]
+    assert ranges == ["B2"]
+
+
 @pytest.mark.parametrize(
     ("value", "rule", "expected"),
     [

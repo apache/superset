@@ -48,6 +48,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from superset.constants import SHOW_VALUES_AS_PERCENT_MODES
 from superset.utils.excel_display import (
+    _header_aliases,
     detected_currency_from_frame,
     ExcelColumnDisplay,
     refresh_sheet_bounds,
@@ -248,17 +249,28 @@ def _header_matches(sheet_header: str, column: str) -> bool:
 def _rule_column_aliases(
     column: str, verbose_map: Optional[Mapping[str, Any]]
 ) -> list[str]:
-    """Raw and verbose names so rules still match after datasource rename."""
-    aliases = [column]
+    """Sheet headers owned by a rule column, using the same alias order as formats.
+
+    ``_header_aliases`` maps an exported header back to its source column. A
+    verbose label that equals another column's raw name belongs to that source,
+    so a rule on the raw name must not also claim the label.
+    """
     if not verbose_map:
-        return aliases
+        return [column]
+    candidates = [column]
     verbose = verbose_map.get(column)
-    if verbose is not None and str(verbose) not in aliases:
-        aliases.append(str(verbose))
+    if verbose is not None and str(verbose) not in candidates:
+        candidates.append(str(verbose))
     for raw, label in verbose_map.items():
-        if str(label) == column and str(raw) not in aliases:
-            aliases.append(str(raw))
-    return aliases
+        for name in (str(raw), str(label)):
+            if name not in candidates:
+                candidates.append(name)
+    owned = [
+        name
+        for name in candidates
+        if _header_aliases(name, verbose_map)[:1] == [column]
+    ]
+    return owned or [column]
 
 
 def _header_at(sheet: Worksheet, header_row: int, col_idx: int) -> str:
@@ -303,16 +315,14 @@ def _column_config_for_header(
     """Resolve Table ``column_config`` for a sheet header, including aliases."""
     if not header or not isinstance(column_config, dict):
         return {}
-    direct = column_config.get(header)
-    if isinstance(direct, dict):
-        return direct
+    for name in _header_aliases(header, verbose_map):
+        candidate = column_config.get(name)
+        if isinstance(candidate, dict):
+            return candidate
     for key, candidate in column_config.items():
         if not isinstance(candidate, dict):
             continue
-        if any(
-            _header_matches(header, alias)
-            for alias in _rule_column_aliases(str(key), verbose_map)
-        ):
+        if _header_matches(header, str(key)):
             return candidate
     return {}
 
