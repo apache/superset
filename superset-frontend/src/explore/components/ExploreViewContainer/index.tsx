@@ -38,7 +38,6 @@ import {
   isMatrixifyEnabled,
   isFeatureEnabled,
   FeatureFlag,
-  SupersetClient,
   QueryFormData,
   JsonObject,
   MatrixifyFormData,
@@ -85,7 +84,7 @@ import { fetchDatasourceMetadata } from 'src/dashboard/actions/datasources';
 import { mergeExtraFormData } from 'src/dashboard/components/nativeFilters/utils';
 import { postFormData, putFormData } from 'src/explore/exploreUtils/formData';
 import { datasourcesActions } from 'src/explore/actions/datasourcesActions';
-import { mountExploreUrl } from 'src/explore/exploreUtils';
+import { mountExploreUrl, stopChartQuery } from 'src/explore/exploreUtils';
 import {
   getChartStateFromHistoryState,
   isSameChartState,
@@ -674,22 +673,59 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     }
 
     // Aborting only drops the response; the database keeps executing the query.
-    // Ask the backend to cancel it too. The backend resolves `client_id` within
-    // the requesting user's own in-flight queries, so this can only ever cancel
-    // our own query. A falsy `stopped` just means there was nothing running to
-    // cancel (or the engine has no cancel support), which is not an error.
+    // Ask the backend to cancel it too (see `stopChartQuery`).
     const clientId = props.chart?.latestQueryId;
     if (clientId) {
-      SupersetClient.post({
-        endpoint: '/api/v1/chart/data/stop',
-        body: JSON.stringify({ client_id: clientId }),
-        headers: { 'Content-Type': 'application/json' },
-      }).catch((error: unknown) => {
+      stopChartQuery(clientId).catch((error: unknown) => {
         logging.error('Failed to stop chart query', error);
         props.addDangerToast(t('Failed to stop query.'));
       });
     }
   }
+
+  // Leaving Explore (closing the tab, reloading, or navigating elsewhere in
+  // the app) while the chart is still loading would otherwise leave its query
+  // running in the database with nobody waiting for the result, so stop it the
+  // same way the Stop button does. A run is in flight from CHART_UPDATE_STARTED
+  // (which clears `chartUpdateEndTime`) until it succeeds, fails or stops;
+  // 'loading' alone also covers a queued trigger that still carries the
+  // previous, finished run's id. The ref keeps the listeners below reading the
+  // current run without re-registering them on every render.
+  const runningQueryRef = useRef<{
+    clientId?: string;
+    controller?: AbortController | null;
+  } | null>(null);
+  runningQueryRef.current =
+    isChartLoading && props.chart.chartUpdateEndTime === null
+      ? {
+          clientId: props.chart.latestQueryId,
+          controller: props.chart.queryController,
+        }
+      : null;
+
+  useEffect(() => {
+    const stopRunningQuery = () => {
+      const running = runningQueryRef.current;
+      if (!running) {
+        return;
+      }
+      runningQueryRef.current = null;
+      running.controller?.abort();
+      if (running.clientId) {
+        // keepalive lets the request finish after the page is gone
+        stopChartQuery(running.clientId, { keepalive: true }).catch(
+          (error: unknown) => {
+            logging.error('Failed to stop chart query', error);
+          },
+        );
+      }
+    };
+    window.addEventListener('pagehide', stopRunningQuery);
+    return () => {
+      window.removeEventListener('pagehide', stopRunningQuery);
+      stopRunningQuery();
+    };
+  }, []);
 
   function toggleCollapse() {
     setIsCollapsed(!isCollapsed);
