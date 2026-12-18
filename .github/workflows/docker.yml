@@ -646,7 +646,11 @@ jobs:
     # they run everywhere. A pull request builds only when it changes the
     # Docker files or the dependency manifests the image installs from
     # ("docker-deps"); app code is covered by the PR's other CI, and Showtime
-    # builds its own image. check-freshness.outputs.is-current is always
+    # builds its own image. That also skips this job's in-image runtime
+    # checks on app-code PRs (the dev leg's `superset-init` and every leg's
+    # WebSocket /health smoke test), so a PR that breaks startup inside the
+    # image is first caught by the master build; check the latest master run
+    # of this workflow when a later PR fails there. check-freshness.outputs.is-current is always
     # 'true' for pull_request (it bypasses the check there — a PR build has
     # no branch tip to race against, and staleness is instead handled by
     # cancel-in-progress on the concurrency group), and is false for push
