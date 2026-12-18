@@ -597,6 +597,31 @@ def test_get_data_xlsx_pivot_percent_does_not_format_raw_aggregates(
     assert mock_write_explore_xlsx.call_args.kwargs["number_format"] is None
 
 
+@patch("superset.utils.excel_conditional.write_explore_xlsx", return_value=b"decorated")
+def test_get_data_xlsx_builds_datasource_data_once(
+    mock_write_explore_xlsx, processor, mock_query_context
+):
+    """The verbose map and the dataset formats come from one ``data`` build."""
+    df = pd.DataFrame({"sales": [1234]})
+    mock_query_context.result_format = ChartDataResultFormat.XLSX
+    mock_query_context.result_type = ChartDataResultType.FULL
+    mock_query_context.form_data = {"viz_type": "table"}
+    data = PropertyMock(
+        return_value={
+            "verbose_map": {"sales": "Sales"},
+            "column_formats": {"sales": ",.2f"},
+        }
+    )
+    type(processor._qc_datasource).data = data
+
+    assert processor.get_data(df, [GenericDataType.NUMERIC]) == b"decorated"
+
+    data.assert_called_once_with()
+    assert list(df.columns) == ["Sales"]
+    form_data = mock_write_explore_xlsx.call_args.args[1]
+    assert form_data["columnFormats"] == {"sales": ",.2f"}
+
+
 @patch(
     "superset.common.query_context_processor.excel.df_to_excel",
     return_value=b"plain",

@@ -27,6 +27,8 @@ if [ -n "${STATSD_HOST}" ]; then
     STATSD_ARGS=(--statsd-host "${STATSD_HOST}:${STATSD_PORT}" --statsd-prefix "${SERVER_STATSD_PREFIX:-superset}")
 fi
 
+# Guest tokens with many RLS rules can exceed 8 KB. Since gunicorn 25.2, a field size of 0
+# means the 8190-byte default instead of unlimited, so the limit is set explicitly.
 exec gunicorn \
     --bind "${SUPERSET_BIND_ADDRESS:-0.0.0.0}:${SUPERSET_PORT:-8088}" \
     --access-logfile "${ACCESS_LOG_FILE:-$HYPHEN_SYMBOL}" \
@@ -40,6 +42,6 @@ exec gunicorn \
     --max-requests ${WORKER_MAX_REQUESTS:-0} \
     --max-requests-jitter ${WORKER_MAX_REQUESTS_JITTER:-0} \
     --limit-request-line ${SERVER_LIMIT_REQUEST_LINE:-0} \
-    --limit-request-field_size ${SERVER_LIMIT_REQUEST_FIELD_SIZE:-0} \
+    --limit-request-field_size ${SERVER_LIMIT_REQUEST_FIELD_SIZE:-65536} \
     "${STATSD_ARGS[@]}" \
     "${FLASK_APP}"

@@ -51,6 +51,7 @@ import { FILTER_BAR_TEST_ID } from './utils';
 import FilterBar from '.';
 import { FILTERS_CONFIG_MODAL_TEST_ID } from '../FiltersConfigModal/FiltersConfigModal';
 import * as dataMaskActions from 'src/dataMask/actions';
+import { requestCascadeReinit } from '../utils';
 import * as loggerActions from 'src/logger/actions';
 import {
   LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECTED,
@@ -1383,7 +1384,7 @@ test('FilterBar with orientation=Horizontal routes to Horizontal layout instead 
 });
 
 test('FilterBar with orientation=Horizontal and no filters shows empty state alongside default actions', async () => {
-  // Covers the second half of sc-107387 task #107390 ("show all default
+  // Covers the second half of the horizontal filter bar work ("show all default
   // actions in horizontal mode"). The original Cypress spec asserted four
   // affordances render when the bar is horizontal with no filters: the
   // empty-state copy, the settings gear, the action-buttons block, and the
@@ -2349,6 +2350,84 @@ async function changeCountryToUk() {
     jest.advanceTimersByTime(1000);
   });
 }
+
+test('a required filter set to NULL keeps Apply usable when another filter changes', async () => {
+  // <NULL> is one of the options a select offers, so a required filter set to
+  // it is satisfied: changing a different filter must still be applicable.
+  const nullFilterId = 'NATIVE_FILTER-null-required';
+  const nullFilter = createFilter({
+    id: nullFilterId,
+    name: 'Channel',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'channel' } }],
+    controlValues: { enableEmptyFilter: true },
+    chartsInScope: [18],
+  });
+  const otherFilter = createFilter({
+    id: 'NATIVE_FILTER-other',
+    name: 'Country',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'country' } }],
+    chartsInScope: [18],
+  });
+
+  setupCascadeChartData();
+  const state = {
+    ...stateWithoutNativeFilters,
+    dashboardInfo: {
+      id: 1,
+      dash_edit_perm: true,
+      filterBarOrientation: FilterBarOrientation.Vertical,
+      metadata: {
+        native_filter_configuration: [otherFilter, nullFilter],
+        chart_configuration: {},
+      },
+    },
+    dashboardState: {
+      ...stateWithoutNativeFilters.dashboardState,
+      activeTabs: ['ROOT_ID'],
+    },
+    dataMask: {
+      [otherFilter.id]: createDataMask(otherFilter.id, ['USA'], {
+        filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+      }),
+      // The user picked <NULL> in the required filter.
+      [nullFilterId]: createDataMask(nullFilterId, [null], {
+        filters: [{ col: 'channel', op: 'IN', val: [null] }],
+      }),
+    },
+    nativeFilters: {
+      filters: { [otherFilter.id]: otherFilter, [nullFilterId]: nullFilter },
+      filtersState: {},
+    },
+  };
+
+  renderFilterBar(createOpenedBarProps(), state);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  // Change the other filter: USA -> UK.
+  const countryLabel = await screen.findByText('Country');
+  const countryFormItem = countryLabel.closest('.ant-form-item') as HTMLElement;
+  await act(async () => {
+    await userEvent.click(within(countryFormItem).getByRole('combobox'));
+  });
+  await act(async () => {
+    await userEvent.click(await screen.findByText('UK'));
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  // Apply stays usable, and nothing claims the NULL filter needs a value.
+  await waitFor(() => {
+    expect(screen.getByTestId(getTestId('apply-button'))).not.toBeDisabled();
+  });
+  expect(
+    screen.queryByText(/needs a value before the changes can be applied/),
+  ).not.toBeInTheDocument();
+});
 
 test('changing a parent filter value clears the child selection', async () => {
   setupCascadeChartData();
@@ -4389,6 +4468,127 @@ test('a search the user ran does not decide whether a dependent default survives
         ?.value,
     ).toEqual(['London']);
   });
+});
+
+// What a Markdown link to this dashboard does when it changes the parent: it
+// writes the parent's new mask and the child's staged mask straight to the
+// applied state, then asks the bar to re-initialize the child.
+async function followLinkToUk(
+  store: Store,
+  stagedChildId: string,
+  stagedValue: unknown,
+) {
+  await act(async () => {
+    store.dispatch(
+      dataMaskActions.updateDataMask(stagedChildId, {
+        extraFormData: {},
+        filterState: { value: stagedValue },
+      }),
+    );
+    store.dispatch(
+      dataMaskActions.updateDataMask(
+        parentId,
+        createDataMask(parentId, ['UK'], {
+          filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
+        }),
+      ),
+    );
+    requestCascadeReinit([stagedChildId]);
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+}
+
+test('a dependent cleared by a Markdown link resolves its configured default without Apply', async () => {
+  setupCascadeCityData({
+    USA: ['New York', 'London'],
+    UK: ['London', 'Manchester'],
+  });
+  const { defaultChildId, state } = createCascadeDefaultState('London');
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await followLinkToUk(store, defaultChildId, null);
+
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[defaultChildId]?.filterState
+        ?.value,
+    ).toEqual(['London']);
+  });
+  expect(
+    (store.getState() as RootState).dataMask[defaultChildId]?.extraFormData
+      ?.filters,
+  ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
+});
+
+test('a defaultToFirstItem dependent cleared by a Markdown link applies the first option of the new scope without Apply', async () => {
+  setupCascadeCityData({ USA: ['Champaign'], UK: ['London', 'Manchester'] });
+  const defaultFirstChildId = 'NATIVE_FILTER-cascade-default-first';
+  const defaultFirstChild = createFilter({
+    id: defaultFirstChildId,
+    name: 'Default City',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'city' } }],
+    cascadeParentIds: [parentId],
+    controlValues: { defaultToFirstItem: true },
+    chartsInScope: [18],
+  });
+  const baseState = createCascadeState();
+  const store: Store = createStore(
+    {
+      ...baseState,
+      nativeFilters: {
+        filters: {
+          [parentId]: baseState.nativeFilters.filters[parentId],
+          [defaultFirstChildId]: defaultFirstChild,
+        },
+        filtersState: {},
+      },
+      dashboardInfo: {
+        ...baseState.dashboardInfo,
+        metadata: {
+          native_filter_configuration: [
+            baseState.dashboardInfo.metadata.native_filter_configuration[0],
+            defaultFirstChild,
+          ],
+          chart_configuration: {},
+        },
+      },
+      dataMask: {
+        [parentId]: createDataMask(parentId, ['USA'], {
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+        }),
+        [defaultFirstChildId]: createDataMask(
+          defaultFirstChildId,
+          ['Champaign'],
+          { filters: [{ col: 'city', op: 'IN', val: ['Champaign'] }] },
+        ),
+      },
+    },
+    reducerIndex,
+  );
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await followLinkToUk(store, defaultFirstChildId, undefined);
+
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[defaultFirstChildId]?.filterState
+        ?.value,
+    ).toEqual(['London']);
+  });
+  expect(
+    (store.getState() as RootState).dataMask[defaultFirstChildId]?.extraFormData
+      ?.filters,
+  ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
 });
 
 const autoSelectChildId = 'NATIVE_FILTER-cascade-auto-city';

@@ -151,11 +151,12 @@ class TestSlice:
         slc.id = 1
         slc.datasource_type = "semantic_view"
         slc.datasource_id = 2
-        view = MagicMock()
+        # A real SemanticView has no ``link``; restrict the mock to match.
+        view = MagicMock(spec=["name", "url", "explore_url", "uuid"])
         view.name = "orders"
         view.url = "/semantic_view/abc/"
         view.explore_url = "/explore/?datasource_type=semantic_view&datasource_id=2"
-        view.link = "<a>orders</a>"
+        view.uuid = uuid.UUID("11111111-1111-1111-1111-111111111111")
         slc.semantic_view = view
         table = MagicMock()
         table.name = "public.colliding_table"
@@ -197,12 +198,12 @@ class TestSlice:
         assert slc.datasource_url() == "/explore/?datasource_type=table&datasource_id=2"
         assert slc.datasource_name_text() == "public.colliding_table"
 
-    def test_datasource_edit_url_and_link_use_semantic_view(self) -> None:
-        """Edit URL and legacy link come from the view for a semantic-view chart."""
+    def test_semantic_view_has_edit_url_but_no_link(self) -> None:
+        """Edit URL comes from the view; there is no legacy link for a view."""
         slc = self._semantic_view_slice()
 
         assert slc.datasource_edit_url == "/semantic_view/abc/"
-        assert slc.datasource_link() == "<a>orders</a>"
+        assert slc.datasource_link() is None
 
     def test_datasource_link_is_none_when_unresolved(self) -> None:
         """A chart whose datasource cannot be resolved has no link, no error."""
@@ -220,6 +221,44 @@ class TestSlice:
 
         assert 'title="orders"' in html
         assert 'href="/semantic_view/abc/"' in html
+
+    def test_datasource_uuid_resolves_via_display_datasource(self) -> None:
+        """The chart response schema returns the view's uuid, not the table's."""
+        from superset.charts.schemas import ChartGetResponseSchema
+
+        slc = self._semantic_view_slice()
+        slc.table.uuid = uuid.UUID("22222222-2222-2222-2222-222222222222")
+
+        field = ChartGetResponseSchema().fields["datasource_uuid"]
+        assert field.serialize("datasource_uuid", slc) == (
+            "11111111-1111-1111-1111-111111111111"
+        )
+
+        slc.semantic_view = None
+        assert field.serialize("datasource_uuid", slc) is None
+
+        slc.datasource_type = "table"
+        assert field.serialize("datasource_uuid", slc) == (
+            "22222222-2222-2222-2222-222222222222"
+        )
+
+        saved_query = MagicMock()
+        saved_query.uuid = uuid.UUID("33333333-3333-3333-3333-333333333333")
+        slc.datasource_type = "saved_query"
+        slc.saved_query = saved_query
+        assert field.serialize("datasource_uuid", slc) == (
+            "33333333-3333-3333-3333-333333333333"
+        )
+
+    def test_icons_has_empty_href_when_edit_url_unresolved(self) -> None:
+        """An unresolved datasource renders an empty href, not the string None."""
+        slc = self._semantic_view_slice()
+        slc.semantic_view = None
+
+        html = slc.icons
+
+        assert 'href=""' in html
+        assert "None" not in html
 
     @parameterized.expand(
         [
@@ -328,7 +367,7 @@ def test_thumbnail_url_works_outside_request_context(app_context: None) -> None:
 def test_set_related_perm_unknown_datasource_type_fails_closed_and_warns(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """sc-119782: an unknown ``datasource_type`` must not KeyError inside the
+    """An unknown ``datasource_type`` must not KeyError inside the
     before_insert/before_update listener and abort the flush. It fails closed —
     a chart that started with a valid perm (e.g. once a ``table``) and is
     updated to an unknown type has its denormalized perm columns cleared, so it
@@ -418,7 +457,7 @@ def _slice_with_stale_perms(datasource_id: int | None) -> Slice:
 def test_set_related_perm_missing_dataset_fails_closed(
     session: Session, app_context: None
 ) -> None:
-    """sc-119912: a known-type chart whose dataset row no longer exists has its
+    """A known-type chart whose dataset row no longer exists has its
     perm columns cleared, rather than keeping access through the stale perm."""
     SqlaTable.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     target: Slice = _slice_with_stale_perms(datasource_id=9)
@@ -431,7 +470,7 @@ def test_set_related_perm_missing_dataset_fails_closed(
 
 
 def test_set_related_perm_without_datasource_id_fails_closed() -> None:
-    """sc-119912: a known-type chart with no ``datasource_id`` cannot resolve a
+    """A known-type chart with no ``datasource_id`` cannot resolve a
     datasource, so its stale perm columns are cleared."""
     target: Slice = _slice_with_stale_perms(datasource_id=None)
 
