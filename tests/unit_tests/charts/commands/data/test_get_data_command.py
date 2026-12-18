@@ -31,6 +31,7 @@ from superset.common.chart_data_timing import (
     QueryTiming,
 )
 from superset.common.query_context import QueryContext
+from superset.errors import ErrorLevel, SupersetErrorType
 from superset.exceptions import (
     QueryObjectValidationError,
     QueryObjectValidationMessage,
@@ -100,6 +101,33 @@ def test_full_result_type_raises_on_error() -> None:
         command.run()
 
     assert "Invalid column name" in str(exc_info.value)
+
+
+def test_query_failure_keeps_typed_engine_errors() -> None:
+    mock_query_context = Mock(spec=QueryContext)
+    mock_query_context.result_type = ChartDataResultType.FULL
+    mock_query_context.get_payload.return_value = {
+        "queries": [
+            {
+                "error": "no such column: amount",
+                "errors": [
+                    {
+                        "message": 'We can\'t seem to resolve the column "amount"',
+                        "error_type": SupersetErrorType.COLUMN_DOES_NOT_EXIST_ERROR,
+                        "level": ErrorLevel.ERROR,
+                        "extra": {"engine_name": "SQLite"},
+                    }
+                ],
+            }
+        ]
+    }
+
+    with pytest.raises(ChartDataQueryFailedError) as exc_info:
+        ChartDataCommand(mock_query_context).run()
+
+    assert [error.error_type for error in exc_info.value.errors] == [
+        SupersetErrorType.COLUMN_DOES_NOT_EXIST_ERROR
+    ]
 
 
 def test_results_result_type_raises_on_error() -> None:
