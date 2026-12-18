@@ -770,15 +770,17 @@ def test_placement_and_preview_query_error_contract(
         "nodes": {"chart": {"widgetType": "echarts", "props": {"chartType": "bar"}}}
     }
     mocker.patch(f"{module}._with_rows", side_effect=error)
-    render = mocker.patch(f"{module}._render")
-    preview, image = _preview_widget_impl(100, "chart", False)
+    look = mocker.patch(f"{module}.look_at_placement")
+    preview, image = _preview_widget_impl(
+        100, "chart", False, include_outline=True, include_image=True
+    )
     mcp_category = (
         "DatasetNotAccessible" if family == "missing-datasource" else category
     )
     assert preview["error_type"] == mcp_category
     assert image is None
-    render.assert_not_called()
-    assert not {"sample_rows", "query", "columns", "option", "image"} & preview.keys()
+    look.assert_not_called()
+    assert not {"sample_rows", "query", "columns", "outline", "image"} & preview.keys()
     if family == "missing-datasource":
         assert response.json == {"message": "Not found"}
         expected = "Datasource does not exist"
@@ -970,8 +972,10 @@ def test_structured_query_errors_preserve_diagnostics_and_oauth_contract(
     dao.find_by_id_or_uuid.return_value = Canvas(id=100, slug="sales")
     dao.load.return_value = {"nodes": {"chart": {"widgetType": "echarts", "props": {}}}}
     mocker.patch(f"{module}._with_rows", side_effect=error)
-    render = mocker.patch(f"{module}._render")
-    preview, image = _preview_widget_impl(100, "chart", False)
+    look = mocker.patch(f"{module}.look_at_placement")
+    preview, image = _preview_widget_impl(
+        100, "chart", False, include_outline=True, include_image=True
+    )
     PreviewWidgetResponse.model_validate(preview)
     mocker.patch(
         "superset.mcp_service.canvas.tool.get_canvas_data.run_binding",
@@ -994,7 +998,7 @@ def test_structured_query_errors_preserve_diagnostics_and_oauth_contract(
             & payload.keys()
         )
     assert image is None
-    render.assert_not_called()
+    look.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1134,8 +1138,10 @@ def test_mcp_query_permissions_preserve_classification_and_reconnect(
     dao.find_by_id_or_uuid.return_value = Canvas(id=100, slug="sales")
     dao.load.return_value = {"nodes": {"chart": {"widgetType": "echarts", "props": {}}}}
     mocker.patch(f"{module}._with_rows", side_effect=error)
-    render = mocker.patch(f"{module}._render")
-    preview, image = _preview_widget_impl(100, "chart", False)
+    look = mocker.patch(f"{module}.look_at_placement")
+    preview, image = _preview_widget_impl(
+        100, "chart", False, include_outline=True, include_image=True
+    )
     mocker.patch(
         "superset.mcp_service.canvas.tool.get_canvas_data.run_binding",
         side_effect=error,
@@ -1169,4 +1175,4 @@ def test_mcp_query_permissions_preserve_classification_and_reconnect(
             & payload.keys()
         )
     assert image is None
-    render.assert_not_called()
+    look.assert_not_called()

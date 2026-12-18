@@ -70,7 +70,9 @@ TOOL_BUDGETS = {
     "get_widget_control_schema": 1_100,
     "list_canvases": 800,
     "list_widget_types": 700,
-    "preview_widget": 1_600,
+    # Grew by include_outline and include_image, which read the widget in the
+    # canvas page: 1,657 bytes, rounded up plus the standard 100-byte headroom.
+    "preview_widget": 1_800,
     "update_canvas": 900,
     "apply_dashboard_filters": 4_100,
     "create_dataset": 1_800,

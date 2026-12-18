@@ -24,6 +24,22 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The `CANVAS_WIDGET_RENDERER_URL` config key is removed, with the external
+  renderer service it pointed `preview_widget` at (an ECharts-only `POST
+  <url>/render/echarts`). `preview_widget` answers from the widget's query for
+  every widget type, as before. With the new `include_outline` or
+  `include_image` arguments it reads the widget in the canvas page itself,
+  opened as the caller in the headless Chromium reports and thumbnails use, and
+  adds `outline` (the widget as text: roles, names, values and states),
+  `checks` (an empty render, content cut off or scrolling, errors on screen)
+  and, when asked, a PNG. This runs under the PNG chart preview's settings:
+  Playwright with Chromium on the MCP host, a `WEBDRIVER_BASEURL` its browser
+  can reach, `MCP_PNG_PREVIEW_ENABLED = True`, and the `MCP_PNG_PREVIEW_*`
+  limits. Remove `CANVAS_WIDGET_RENDERER_URL` from `superset_config.py` and stop
+  the renderer service; set `MCP_PNG_PREVIEW_ENABLED = True` to keep previews
+  that look at the widget. The response no longer carries `option` (the
+  renderer's resolved ECharts option) or the `RendererError` error type; when
+  the page can't be read, `rendered` is `false` and a warning says why.
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and

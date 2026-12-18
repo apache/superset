@@ -63,7 +63,6 @@ CanvasErrorType = Literal[
     "WidgetNotFoundError",
     "QueryError",
     "OAuth2Redirect",
-    "RendererError",
     "DraftUnavailable",
     "DraftRevisionConflict",
     "CanvasRevisionConflict",
@@ -153,6 +152,17 @@ class CanvasWriteResponse(_Compact):
     )
 
 
+class PreviewCheck(BaseModel):
+    """A problem the canvas page shows in a widget."""
+
+    kind: Literal["empty", "overflow", "clipped", "error", "busy"] = Field(
+        description="empty: nothing drawn; overflow: content scrolls; clipped: "
+        "content cut off; error: an error or invalid field shown; busy: still "
+        "loading."
+    )
+    message: str
+
+
 class PreviewWidgetResponse(_Compact):
     canvas_id: int | None = None
     url: str | None = None
@@ -171,24 +181,26 @@ class PreviewWidgetResponse(_Compact):
         "users who can view queries.",
     )
     query_language: str | None = None
-    option: dict[str, Any] | None = Field(
-        default=None,
-        description=(
-            "The ECharts option as rendered: bindings resolved, theme applied. "
-            "Only with a renderer configured; long data arrays are shortened."
-        ),
-    )
     warnings: list[str] = Field(
         default_factory=list,
-        description="Problems found without looking: unbound fields, empty "
-        "data, tooltips or labels that would print raw objects.",
+        description="Problems found without looking, and why the page wasn't "
+        "read when it couldn't be.",
+    )
+    outline: str | None = Field(
+        default=None,
+        description="The widget as the page shows it: one "
+        '`- role "name" [state]: value` line per element.',
+    )
+    checks: list[PreviewCheck] | None = Field(
+        default=None, description="Problems the page shows in the widget."
     )
     image: str | None = Field(
         default=None,
         description="Whether an image was attached, and its size.",
     )
     rendered: bool | None = Field(
-        default=None, description="False when the renderer failed: not checked."
+        default=None,
+        description="Whether the page was read. False: not seen, see warnings.",
     )
     error: str | None = None
     error_type: CanvasErrorType | None = None
