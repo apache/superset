@@ -283,18 +283,27 @@ export function getClientErrorObject(
         })
         .catch(() => {
           // fall back to reading as text
-          responseObject.text().then((errorText: any) => {
-            const { url, status, statusText, redirected, type } =
-              responseObject;
-            resolve({
-              url,
-              status,
-              statusText,
-              redirected,
-              type,
-              error: retrieveErrorMessage(errorText, responseObject),
+          const { url, status, statusText, redirected, type } = responseObject;
+          const responseSummary = { url, status, statusText, redirected, type };
+          responseObject
+            .text()
+            .then((errorText: any) => {
+              resolve({
+                ...responseSummary,
+                error: retrieveErrorMessage(errorText, responseObject),
+              });
+            })
+            .catch(() => {
+              // the body could not be read at all (e.g. the connection
+              // dropped after the headers arrived); still settle, so callers
+              // awaiting this don't hang
+              resolve({
+                ...responseSummary,
+                error:
+                  retrieveErrorMessage(statusText || '', responseObject) ||
+                  t('An error occurred'),
+              });
             });
-          });
         });
       return;
     }
