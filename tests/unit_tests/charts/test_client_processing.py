@@ -328,9 +328,8 @@ def test_apply_client_processing_pivot_internal_key_error_propagates(
         side_effect=KeyError("internal"),
     )
 
-    with pytest.raises(KeyError, match="internal") as exc_info:
+    with pytest.raises(KeyError, match="internal"):
         apply_client_processing(result, form_data)
-    assert not isinstance(exc_info.value, QueryObjectValidationError)
 
 
 @pytest.mark.parametrize(
