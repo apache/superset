@@ -61,7 +61,7 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=DatasetDuplicateFailedError))
     def run(self) -> Model:
-        base_model, properties = self.validate()
+        base_model, properties = self._validated_duplicate()
         # Declare the high-level avenue before the duplicate touches
         # the session. The change-record listener stamps
         # ``version_transaction.action_kind = 'clone'`` so the new
@@ -133,7 +133,10 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
 
         return table
 
-    def validate(self) -> tuple[SqlaTable, dict[str, Any]]:  # type: ignore[override]
+    def validate(self) -> None:
+        self._validated_duplicate()
+
+    def _validated_duplicate(self) -> tuple[SqlaTable, dict[str, Any]]:
         """
         Return the dataset to copy and the normalized duplicate payload.
 

@@ -73,7 +73,7 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=DatasetCreateFailedError))
     def run(self) -> Model:
-        properties = self.validate()
+        properties = self._validated_properties()
 
         dataset = DatasetDAO.create(attributes=properties)
         try:
@@ -112,7 +112,10 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
         self._validate_partition_mapping_after_sync(dataset, properties)
         return dataset
 
-    def validate(self) -> dict[str, Any]:  # type: ignore[override]  # noqa: C901
+    def validate(self) -> None:
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:  # noqa: C901
         """
         Return the dataset attributes to persist.
 

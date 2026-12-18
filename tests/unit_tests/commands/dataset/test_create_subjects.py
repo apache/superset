@@ -66,7 +66,7 @@ def test_dataset_create_never_populates_viewers(app_context) -> None:
             return_value=True,
         ),
     ):
-        normalized = command.validate()
+        normalized = command._validated_properties()  # noqa: SLF001
 
     assert "viewers" not in normalized
     assert "viewers" not in command._properties  # noqa: SLF001

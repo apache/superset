@@ -41,7 +41,7 @@ from tests.unit_tests.conftest import with_feature_flags
 
 
 def _skip_validation(command: CreateDatasetCommand) -> dict[str, Any]:
-    """``run`` tests that stub validation still receive the submitted payload."""
+    """``run`` tests that stub normalization still receive the submitted payload."""
     return command._properties  # noqa: SLF001
 
 
@@ -78,7 +78,7 @@ def _validate_virtual_dataset(
         if template_params is not None:
             properties["template_params"] = template_params
         command = CreateDatasetCommand(properties)
-        normalized = command.validate()
+        normalized = command._validated_properties()  # noqa: SLF001
         assert command._properties == properties  # noqa: SLF001
 
     return normalized
@@ -731,7 +731,7 @@ def test_create_dataset_metadata_fetch_error_is_structured(
     """
     mocker.patch.object(
         CreateDatasetCommand,
-        "validate",
+        "_validated_properties",
         autospec=True,
         side_effect=_skip_validation,
     )
@@ -769,7 +769,7 @@ def test_create_dataset_metadata_fetch_error_physical_table(
     """The same conversion applies to physical datasets, keyed on ``table``."""
     mocker.patch.object(
         CreateDatasetCommand,
-        "validate",
+        "_validated_properties",
         autospec=True,
         side_effect=_skip_validation,
     )
@@ -798,7 +798,7 @@ def test_create_dataset_oauth2_redirect_propagates_unchanged(
     """OAuth2 redirects must not be flattened into a DatasetInvalidError."""
     mocker.patch.object(
         CreateDatasetCommand,
-        "validate",
+        "_validated_properties",
         autospec=True,
         side_effect=_skip_validation,
     )
@@ -833,7 +833,7 @@ def test_create_dataset_timeout_propagates_unchanged(
     be flattened into a 422 DatasetInvalidError on ``table``/``sql``."""
     mocker.patch.object(
         CreateDatasetCommand,
-        "validate",
+        "_validated_properties",
         autospec=True,
         side_effect=_skip_validation,
     )
@@ -863,7 +863,7 @@ def test_create_dataset_connection_error_propagates_unchanged(
     """An unreachable database must not be reported as an invalid table name."""
     mocker.patch.object(
         CreateDatasetCommand,
-        "validate",
+        "_validated_properties",
         autospec=True,
         side_effect=_skip_validation,
     )
@@ -891,7 +891,7 @@ def test_create_dataset_run_succeeds_when_metadata_fetch_works(
     """Control: the happy path still returns the created dataset."""
     mocker.patch.object(
         CreateDatasetCommand,
-        "validate",
+        "_validated_properties",
         autospec=True,
         side_effect=_skip_validation,
     )
@@ -945,7 +945,7 @@ def _create_command_with_mapping(
                 "partition_mapped_column": partition_mapped_column,
             }
         )
-        normalized = command.validate()
+        normalized = command._validated_properties()  # noqa: SLF001
         assert (  # noqa: SLF001
             command._properties["partition_column"] == partition_column
         )
@@ -1011,7 +1011,7 @@ def _run_command_with_mapping(
 
     mocker.patch.object(
         CreateDatasetCommand,
-        "validate",
+        "_validated_properties",
         autospec=True,
         side_effect=_skip_validation,
     )

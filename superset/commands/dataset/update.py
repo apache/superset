@@ -142,7 +142,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         )
     )
     def run(self) -> Model:
-        model, properties = self.validate()
+        model, properties = self._validated_model_and_properties()
         return DatasetDAO.update(
             model,
             attributes=properties,
@@ -150,23 +150,17 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             delete_metric_ids=self._delete_metric_ids,
         )
 
-    def validate(self) -> tuple[SqlaTable, dict[str, Any]]:  # type: ignore[override]
-        """
-        Return the loaded dataset and the normalized update payload.
-
-        ``run`` uses that pair. The command's own attributes are unchanged
-        when this returns.
-        """
-        return self._validated_model_and_properties()
+    def validate(self) -> None:
+        self._validated_model_and_properties()
 
     def _validated_model_and_properties(self) -> tuple[SqlaTable, dict[str, Any]]:
         """
         Normalize a copy of the payload, then restore the command.
 
         Helpers still read and write ``self._model`` and ``self._properties``
-        (resolved database, catalog, folders, followed column renames). The
-        copy is what ``validate`` returns; the attributes set in ``__init__``
-        are put back before either a result or an error leaves this method.
+        (resolved database, catalog, folders, followed column renames). This
+        method returns that copy. The attributes set in ``__init__`` are put
+        back before either a result or an error leaves this method.
         """
         saved_model = self._model
         saved_properties = self._properties
