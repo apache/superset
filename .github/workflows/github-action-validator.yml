@@ -5,9 +5,15 @@ on:
     branches:
       - "master"
       - "[0-9].[0-9]*"
+  # Pushes to master and release branches stay unfiltered so code scanning
+  # keeps a full baseline. On PRs, the job only has something to check when
+  # a file under .github/ changes: everything it reads (workflows, local
+  # actions, .github/workflows/scripts and their tests) lives there.
   pull_request:
     branches:
       - "**"
+    paths:
+      - ".github/**"
 
 permissions:
   contents: read
@@ -37,11 +43,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: "./superset-frontend/.nvmrc"
-
       - name: Test branch freshness gate
         run: bash .github/workflows/scripts/check-branch-freshness.test.sh
 
@@ -57,14 +58,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/workflows/scripts/check-code-scanning-available.sh
 
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-          cache: false
-
+      # Prebuilt release binary, checked against its SHA-256 (from the
+      # release's actionlint_<version>_checksums.txt), instead of setting up
+      # Go and compiling it on every run. Bump both values together.
       - name: Install kjanat/actionlint
-        run: go install actionlint.kjanat.dev/cmd/actionlint@v1.17.1
+        env:
+          ACTIONLINT_VERSION: "1.17.1"
+          ACTIONLINT_SHA256: "6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f"
+        run: |
+          set -euo pipefail
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/kjanat/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/actionlint"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/actionlint" actionlint
+          echo "${RUNNER_TEMP}/actionlint" >> "${GITHUB_PATH}"
 
       - name: Static check for GHA workflows
         run: actionlint -ignore='runtime "node12" is no longer bundled with current GitHub Actions runners. update runs.using in local action "(Pull Request Linter|Cached Dependencies)" to a current runtime'
