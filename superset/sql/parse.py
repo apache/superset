@@ -2486,6 +2486,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         :return: True if the statement mutates data.
         """
+        # Transact-SQL cursor statements and `GOTO <label>` parse as a bare
+        # alias, which holds no node the checks below look for, so the
+        # Transact-SQL scan decides them on its own.
+        if self._is_tsql_cursor_statement():
+            return self._has_tsql_unmodeled_write()
+
         mutating_nodes = (
             exp.Insert,
             exp.Update,
@@ -2777,7 +2783,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """Recognize ``OPEN``/``CLOSE``/``DEALLOCATE <cursor>`` or ``GOTO <label>``."""
         head = self._parsed.this
         return (
-            isinstance(self._parsed, exp.Alias)
+            self.engine in self._TSQL_ENGINES
+            and isinstance(self._parsed, exp.Alias)
             and isinstance(head, exp.Column)
             and len(head.parts) == 1
             and not head.this.quoted
@@ -2890,6 +2897,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     and previous.text.upper()
                     in {"AS", "SELECT", "FROM", "JOIN", ",", "DISTINCT"}
                 )
+                and not self._tsql_starts_select_list(tokens, words, index)
             )
         if opaque and any(
             words[index : index + len(phrase)] == list(phrase)
@@ -2909,6 +2917,71 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             and following is not None
             and following.text.upper() in {"JOIN", "UNION"}
         )
+
+    @staticmethod
+    def _tsql_before_top_operand(tokens: list[Token], position: int) -> int:
+        """
+        Step back over a ``TOP`` operand: a number or ``(expression)``.
+
+        :param tokens: The tokens of the text sent to the server
+        :param position: The position where the operand would end
+        :return: The position before the operand; ``position`` itself when no
+            operand ends there, and -1 when its parentheses are unbalanced
+        """
+        if position < 0:
+            return position
+        if tokens[position].token_type == TokenType.NUMBER:
+            return position - 1
+        if tokens[position].token_type != TokenType.R_PAREN:
+            return position
+        depth = 0
+        for start in range(position, -1, -1):
+            if tokens[start].token_type == TokenType.R_PAREN:
+                depth += 1
+            elif tokens[start].token_type == TokenType.L_PAREN:
+                depth -= 1
+            if not depth:
+                return start - 1 if start < position else position
+        return -1
+
+    def _tsql_starts_select_list(
+        self,
+        tokens: list[Token],
+        words: list[str],
+        index: int,
+    ) -> bool:
+        """
+        Check whether a token is the first item of a ``SELECT`` list.
+
+        That is the token after ``SELECT [ALL | DISTINCT]`` and an optional
+        ``TOP n`` or ``TOP (expression)``, which ``PERCENT`` and ``WITH TIES``
+        can follow.
+
+        :param tokens: The tokens of the text sent to the server
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the candidate token
+        :return: True if the token starts a select list
+        """
+
+        def word(position: int) -> str:
+            return words[position] if position >= 0 else ""
+
+        position = index - 1
+        if word(position) == "TIES" and word(position - 1) == "WITH":
+            position -= 2
+        if word(position) == "PERCENT":
+            position -= 1
+        operand_end = position
+        position = self._tsql_before_top_operand(tokens, position)
+        if position < operand_end or operand_end < index - 1:
+            # An operand, `PERCENT` or `WITH TIES` only belongs to a `TOP`.
+            if position == operand_end or word(position) != "TOP":
+                return False
+            position -= 1
+        if word(position) in {"ALL", "DISTINCT"}:
+            position -= 1
+        return word(position) == "SELECT"
 
     def _tsql_set_changes_session(
         self,
