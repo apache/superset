@@ -2007,6 +2007,27 @@ def test_dataset_query_windows_every_column_the_chart_bounds(
 
 
 @pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+def test_dataset_query_windows_the_main_column_of_a_unit_position_axis(
+    app_context: None, tool_name: str
+) -> None:
+    """A Custom SQL x-axis whose ``ds`` sqlglot reads as a unit is a doubt: the
+    tile infers the main datetime column and bounds it, and so does the window."""
+    chart_form_data = {
+        "x_axis": {
+            "expressionType": "SQL",
+            "sqlExpression": "TIMESTAMPDIFF(DAY, created_at, ds)",
+            "label": "x",
+        },
+        "adhoc_filters": [],
+    }
+    efd = {"time_range": WINDOW}
+    table = _window_table()
+    rewritten = _scoped_request(tool_name, {11: chart_form_data}, efd, table)
+    assert _windows(rewritten) == {"ds": WINDOW}
+    assert set(_windows(rewritten)) == _tile_bounds(chart_form_data, efd, table)
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
 def test_dataset_query_windows_the_columns_of_both_mixed_timeseries_queries(
     app_context: None, tool_name: str
 ) -> None:

@@ -22,11 +22,12 @@ import enum
 import logging
 import re
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from string import ascii_lowercase, ascii_uppercase
-from typing import Any, Generic, Optional, TYPE_CHECKING, TypeVar
+from typing import Any, Generic, NamedTuple, Optional, TYPE_CHECKING, TypeVar
 
 import sqlglot
 from flask import current_app, has_app_context
@@ -1648,6 +1649,27 @@ def _projection_end(tokens: list[Token], projection: exp.Expression) -> int | No
     return end if depth == 0 else None
 
 
+class ColumnReference(NamedTuple):
+    """A column reference of a SQL expression."""
+
+    #: The column's name, as written
+    name: str
+    #: Whether the name is quoted
+    quoted: bool
+    #: The table (or alias) qualifying the column, empty when unqualified
+    qualifier: str
+
+
+class ExpressionReferences(NamedTuple):
+    """The names a SQL expression references, as one dialect reads it."""
+
+    #: The column references
+    columns: tuple[ColumnReference, ...]
+    #: The other plain and quoted names of the text, each with whether it is
+    #: quoted: names the parse does not read as a column
+    other_names: tuple[tuple[str, bool], ...]
+
+
 class SQLStatement(BaseSQLStatement[exp.Expression]):
     """
     A SQL statement.
@@ -2099,24 +2121,30 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     @classmethod
     def get_expression_column_references(
         cls, expression: str, engine: str
-    ) -> list[tuple[str, bool]] | None:
+    ) -> ExpressionReferences | None:
         """
-        The column references of one SQL expression, read in ``engine``'s dialect.
+        The names one SQL expression references, read in ``engine``'s dialect.
 
         Unlike ``get_column_names``, each name is kept as written, with whether it
         is quoted, since the dialect decides what quoting means: on MySQL
-        ``"created_at"`` is a string, on Postgres a column.
+        ``"created_at"`` is a string, on Postgres a column. Besides its column
+        references, the plain and quoted names of the text that the parse does
+        not read as a column are returned: an argument sqlglot reads as a unit
+        (``ds`` in ``TIMESTAMPDIFF(DAY, created_at, ds)``) or drops, an alias, a
+        function name. A database may read any of them as a column.
 
         :param expression: the expression, such as a Custom SQL column
         :param engine: the engine of the database the expression runs on
-        :return: the unqualified name of each column reference and whether it is
-            quoted, or None when the text is not exactly one expression (it does
-            not parse, or brings a clause), or reads columns through a subquery
-            or a lambda, whose arguments look like columns
+        :return: the references, or None when the text is not exactly one
+            expression (it does not parse, or brings a clause), reads columns
+            through a subquery or a lambda, whose arguments look like columns, or
+            has a comment
         """
+        sql = f"SELECT {expression}"
         try:
-            parsed = cls(f"SELECT {expression}", engine)._parsed
-        except SupersetParseError:
+            parsed, dialect = cls._parse_statement_with_dialect(sql, engine)
+            tokens = Dialect.get_or_raise(dialect).tokenize(sql)
+        except (SupersetParseError, SqlglotError):
             return None
         if (
             not isinstance(parsed, exp.Select)
@@ -2124,16 +2152,29 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             or any(value for key, value in parsed.args.items() if key != "expressions")
             or any(node is not parsed for node in parsed.find_all(exp.Query))
             or parsed.find(exp.Lambda)
+            or any(token.comments for token in tokens)
         ):
             return None
-        return [
-            (
-                column.name,
-                isinstance(column.this, exp.Identifier)
-                and bool(column.this.args.get("quoted")),
-            )
-            for column in parsed.find_all(exp.Column)
-        ]
+        column_nodes = list(parsed.find_all(exp.Column))
+        names: Counter[tuple[str, bool]] = Counter(
+            (token.text, token.token_type == TokenType.IDENTIFIER)
+            for token in tokens
+            if token.token_type in (TokenType.VAR, TokenType.IDENTIFIER)
+        )
+        for column in column_nodes:
+            for part in column.parts:
+                names[(part.name, bool(part.args.get("quoted")))] -= 1
+        return ExpressionReferences(
+            columns=tuple(
+                ColumnReference(
+                    column.name, bool(column.this.args.get("quoted")), column.table
+                )
+                for column in column_nodes
+            ),
+            other_names=tuple(
+                sorted(name for name, count in names.items() for _ in range(count))
+            ),
+        )
 
     def get_niladic_functions(self) -> set[str]:
         """

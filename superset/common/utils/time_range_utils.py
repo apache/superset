@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, cast, TYPE_CHECKING
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -39,6 +39,9 @@ from superset.utils.core import (
     is_adhoc_column,
 )
 from superset.utils.date_parser import get_since_until, is_no_time_range
+
+if TYPE_CHECKING:
+    from superset.sql.parse import ExpressionReferences
 
 
 def get_time_range_normalizer(
@@ -159,21 +162,41 @@ class ColumnTypes(dict[str, bool]):
 
     ``engine`` is the engine of the datasource's database, whose SQL dialect a
     Custom SQL x-axis is read with; None for a datasource without a database,
-    read with sqlglot's generic dialect.
+    read with sqlglot's generic dialect. ``qualifiers`` are the names that may
+    qualify the datasource's columns in its query: its table, or the alias of a
+    virtual dataset's query.
     """
 
-    def __init__(self, types: Mapping[str, bool], engine: str | None = None):
+    def __init__(
+        self,
+        types: Mapping[str, bool],
+        engine: str | None = None,
+        qualifiers: frozenset[str] = frozenset(),
+    ):
         super().__init__(types)
         self.engine: str | None = engine
+        self.qualifiers: frozenset[str] = qualifiers
 
 
 def get_column_types(datasource: object) -> ColumnTypes:
     """Map a datasource's column names to whether each is a datetime column."""
+    # pylint: disable=import-outside-toplevel
+    from superset.models.helpers import VIRTUAL_TABLE_ALIAS
+
     columns: object = getattr(datasource, "columns", None)
     engine: object = getattr(
         getattr(getattr(datasource, "database", None), "db_engine_spec", None),
         "engine",
         None,
+    )
+    sql: object = getattr(datasource, "sql", None)
+    table_name: object = getattr(datasource, "table_name", None)
+    qualifiers: frozenset[str] = (
+        frozenset({VIRTUAL_TABLE_ALIAS})
+        if isinstance(sql, str) and sql.strip()
+        else frozenset({table_name})
+        if isinstance(table_name, str) and table_name
+        else frozenset()
     )
     return ColumnTypes(
         {
@@ -187,28 +210,24 @@ def get_column_types(datasource: object) -> ColumnTypes:
             for column in (columns if isinstance(columns, (list, tuple)) else [])
         },
         engine if isinstance(engine, str) else None,
+        qualifiers,
     )
 
 
 # A Custom SQL x-axis longer than this is not parsed: its columns are a doubt.
 _MAX_EXPRESSION_LENGTH = 10_000
 # Text that makes the columns an expression reads uncertain: Jinja, rendered
-# later, and comments.
-_DOUBTFUL_SQL: tuple[str, ...] = ("{{", "{%", "--", "/*")
+# later, including its comments. SQL comments are found by the parse.
+_DOUBTFUL_SQL: tuple[str, ...] = ("{{", "{%", "{#")
 
 
 @lru_cache(maxsize=1024)
-def _expression_columns(
-    expression: str, engine: str
-) -> tuple[tuple[str, bool], ...] | None:
-    """Return the column references of an expression, parsed once per engine."""
+def _expression_references(expression: str, engine: str) -> ExpressionReferences | None:
+    """Return the names an expression references, parsed once per engine."""
     # pylint: disable=import-outside-toplevel
     from superset.sql.parse import SQLStatement
 
-    references: list[tuple[str, bool]] | None = (
-        SQLStatement.get_expression_column_references(expression, engine)
-    )
-    return None if references is None else tuple(references)
+    return SQLStatement.get_expression_column_references(expression, engine)
 
 
 def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str | None:
@@ -219,8 +238,11 @@ def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str |
     the dataset columns it references: quoted names exactly, unquoted names
     ignoring case. An expression that does not parse or is not a single
     expression, Jinja, comments, an unknown quoted name, an unquoted name
-    matching several columns, or a second datetime column all mean no axis
-    column.
+    matching several columns, a column qualified by another table (perhaps a
+    field of a struct column), a dataset column named where the parse reads no
+    column (a unit such as ``ds`` in ``TIMESTAMPDIFF(DAY, created_at, ds)``,
+    which a database may read as a column), or a second datetime column all
+    mean no axis column.
     """
     if isinstance(axis, str):
         return axis if column_types.get(axis) else None
@@ -236,7 +258,7 @@ def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str |
     ):
         return None
     engine: object = getattr(column_types, "engine", None)
-    references: tuple[tuple[str, bool], ...] | None = _expression_columns(
+    references: ExpressionReferences | None = _expression_references(
         expression, engine if isinstance(engine, str) else "base"
     )
     found: set[str] | None = (
@@ -246,25 +268,39 @@ def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str |
 
 
 def _datetime_columns(
-    references: Iterable[tuple[str, bool]], column_types: Mapping[str, bool]
+    references: ExpressionReferences, column_types: Mapping[str, bool]
 ) -> set[str] | None:
-    """Return the datetime columns references name, or None on any doubt.
+    """Return the datetime columns references read, or None on any doubt.
 
     A quoted name names the column spelled exactly so, an unquoted one the
-    column spelled so ignoring case; a quoted name that is no column, or an
-    unquoted one matching several, is a doubt.
+    column spelled so ignoring case; a quoted name that is no column, an
+    unquoted one matching several, a column qualified by a name other than the
+    dataset's (``ColumnTypes.qualifiers``), or a dataset column among the names
+    the parse reads as no column is a doubt.
     """
     by_fold: dict[str, list[str]] = {}
     for column_name in column_types:
         by_fold.setdefault(column_name.casefold(), []).append(column_name)
+    qualifiers: set[str] = {
+        name.casefold() for name in getattr(column_types, "qualifiers", ())
+    }
+    if any(
+        (name in column_types) if quoted else (name.casefold() in by_fold)
+        for name, quoted in references.other_names
+    ):
+        return None
     found: set[str] = set()
-    for name, quoted in references:
+    for name, quoted, qualifier in references.columns:
         names: list[str] | None = (
             ([name] if name in column_types else None)
             if quoted
             else by_fold.get(name.casefold(), [])
         )
-        if names is None or len(names) > 1:
+        if (
+            names is None
+            or len(names) > 1
+            or (qualifier and qualifier.casefold() not in qualifiers)
+        ):
             return None
         if names and column_types[names[0]]:
             found.add(names[0])

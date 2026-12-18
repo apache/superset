@@ -625,12 +625,27 @@ def test_time_range_selection_without_axis_information() -> None:
 def test_resolve_axis_column_does_not_read_keywords_as_columns(
     expression: str, keyword_column: str, engine: str
 ) -> None:
-    """A date-part, type or literal keyword is not read as a column of its name."""
+    """A date-part, type or literal keyword is not read as a column of its name.
+
+    A word the dialect's tokenizer reads as a plain name (``DAY``, ``MONTH``),
+    such as a unit, may be read as a column by a database, so a dataset column
+    of that name is a doubt; a keyword (``DATE``, ``TIMESTAMP``) is not.
+    """
     columns = ColumnTypes({**_COLUMNS, keyword_column: True}, engine)
     assert resolve_axis_column(_sql(expression), columns) is None
-    assert resolve_axis_column(_sql(f"{expression} + created_at"), columns) == (
+    composite = _sql(f"{expression} + created_at")
+    assert resolve_axis_column(composite, columns) == (
+        None if keyword_column in _PLAIN_NAME_KEYWORDS else "created_at"
+    )
+    assert resolve_axis_column(composite, ColumnTypes(_COLUMNS, engine)) == (
         "created_at"
     )
+
+
+# Keywords the dialects' tokenizers read as plain names.
+_PLAIN_NAME_KEYWORDS: frozenset[str] = frozenset(
+    {"day", "month", "hour", "quarter", "last", "nulls", "current"}
+)
 
 
 def test_a_date_part_reads_as_a_column_where_the_dialect_says_so() -> None:
@@ -684,17 +699,19 @@ _NULLS = "ROW_NUMBER() OVER (ORDER BY status {} NULLS {})"
 def test_resolve_axis_column_does_not_read_sql_keywords_as_columns(
     expression: str, keyword_column: str
 ) -> None:
-    """A SQL keyword is not read as a datetime column of its name."""
+    """A SQL keyword is not read as a datetime column of its name; one the
+    tokenizer reads as a plain name makes a column of that name a doubt."""
     columns = ColumnTypes(
         {**_COLUMNS, "status": False, keyword_column: True}, "postgresql"
     )
     assert resolve_axis_column(_sql(expression), columns) is None
-    assert (
-        resolve_axis_column(
-            _sql(f"CASE WHEN ({expression}) IS NOT NULL THEN created_at END"), columns
-        )
-        == "created_at"
+    composite = _sql(f"CASE WHEN ({expression}) IS NOT NULL THEN created_at END")
+    assert resolve_axis_column(composite, columns) == (
+        None if keyword_column in _PLAIN_NAME_KEYWORDS else "created_at"
     )
+    assert resolve_axis_column(
+        composite, ColumnTypes({**_COLUMNS, "status": False}, "postgresql")
+    ) == ("created_at")
 
 
 @pytest.mark.parametrize(
@@ -905,3 +922,84 @@ def test_explore_time_scope_of_a_mixed_timeseries_query_b() -> None:
     assert "secondary" not in get_explore_time_scope(
         {**form_data, "viz_type": "echarts_timeseries_line"}, _explore_dataset()
     )
+
+
+@pytest.mark.parametrize(
+    ("expression", "engine"),
+    [
+        # sqlglot reads the last argument as a unit (an ``exp.Var``)
+        ("TIMESTAMPDIFF(DAY, created_at, ds)", "sqlite"),
+        ("TIMESTAMPDIFF(DAY, created_at, ds)", "druid"),
+        ("TIMESTAMPDIFF(DAY, created_at, ds)", "postgresql"),
+        ("TIMESTAMPDIFF(DAY, created_at, ds)", None),
+        ("DATEDIFF(day, created_at, ds)", "sqlite"),
+        ("DATEDIFF('day', created_at, ds)", "druid"),
+        # MySQL's DATEDIFF takes two arguments: sqlglot drops the third
+        ("DATEDIFF(day, created_at, ds)", "mysql"),
+    ],
+)
+def test_a_column_the_parse_does_not_read_as_one_is_a_doubt(
+    expression: str, engine: str | None
+) -> None:
+    """A dataset column named in the text but not read as a column by the parse
+    (a unit position, a dropped argument) makes the columns read uncertain."""
+    columns = ColumnTypes(_COLUMNS, engine)
+    assert resolve_axis_column(_sql(expression), columns) is None
+
+
+def test_a_unit_named_like_a_datetime_column_is_a_doubt() -> None:
+    """``DATE_TRUNC(month, ...)`` on a dataset with a datetime ``month`` column
+    may read that column: a doubt."""
+    columns = ColumnTypes({**_COLUMNS, "month": True}, "postgresql")
+    assert resolve_axis_column(_sql("DATE_TRUNC(month, created_at)"), columns) is None
+    assert resolve_axis_column(_sql("DATE_TRUNC(month, created_at)"), _COLUMNS) == (
+        "created_at"
+    )
+
+
+@pytest.mark.parametrize(
+    ("expression", "engine"),
+    [
+        ("created_at # updated_at", "mysql"),
+        ("created_at # updated_at", "bigquery"),
+        ("created_at {# updated_at #}", "postgresql"),
+        ("created_at /* updated_at */", "postgresql"),
+    ],
+)
+def test_comments_are_a_doubt(expression: str, engine: str) -> None:
+    """A comment, in any form the dialect or Jinja has, makes the columns read
+    uncertain."""
+    assert resolve_axis_column(_sql(expression), ColumnTypes(_COLUMNS, engine)) is None
+
+
+def test_a_qualified_column_is_read_only_on_the_dataset_table() -> None:
+    """``payload.created_at`` may be a field of a struct column, not the
+    dataset's ``created_at``: only the dataset's own table qualifies it."""
+    columns = ColumnTypes(_COLUMNS, "postgresql", frozenset({"events"}))
+    assert resolve_axis_column(_sql("DATE(payload.created_at)"), columns) is None
+    assert resolve_axis_column(_sql("DATE(events.created_at)"), columns) == (
+        "created_at"
+    )
+    assert (
+        resolve_axis_column(
+            _sql("DATE(events.created_at)"), ColumnTypes(_COLUMNS, "postgresql")
+        )
+        is None
+    )
+
+
+def test_column_types_carry_the_table_a_column_may_be_qualified_by() -> None:
+    """A physical dataset's table name qualifies its columns; a virtual one's
+    query is aliased."""
+    from types import SimpleNamespace
+
+    from superset.models.helpers import VIRTUAL_TABLE_ALIAS
+
+    columns = [SimpleNamespace(column_name="ds", is_dttm=True)]
+    assert get_column_types(
+        SimpleNamespace(columns=columns, table_name="events", sql=None)
+    ).qualifiers == frozenset({"events"})
+    assert get_column_types(
+        SimpleNamespace(columns=columns, table_name="events", sql="SELECT 1")
+    ).qualifiers == frozenset({VIRTUAL_TABLE_ALIAS})
+    assert get_column_types(SimpleNamespace(columns=columns)).qualifiers == frozenset()
