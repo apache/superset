@@ -1048,3 +1048,25 @@ def test_a_function_or_cast_type_named_like_a_column_is_no_doubt(
     assert resolve_axis_column(_sql(expression), ColumnTypes(_COLUMNS, engine)) == (
         "created_at"
     )
+
+
+@pytest.mark.parametrize(
+    ("expression", "engine"),
+    [
+        ("EXTRACT(year FROM created_at)", "postgresql"),
+        ("YEAR(created_at)", "mysql"),
+        ("DATE_ADD(created_at, INTERVAL 1 DAY)", "mysql"),
+        ("created_at + INTERVAL 1 DAY", "postgresql"),
+        ("TIMESTAMP_TRUNC(created_at, DAY)", "bigquery"),
+        ("DATE_TRUNC(month, created_at)", "postgresql"),
+    ],
+)
+def test_a_non_datetime_column_named_like_a_unit_is_no_doubt(
+    expression: str, engine: str
+) -> None:
+    """A column the parse may hide cannot add a second datetime column when it
+    is not one: only datetime columns among the hidden names are a doubt."""
+    columns = ColumnTypes(
+        {**_COLUMNS, "year": False, "month": False, "day": False}, engine
+    )
+    assert resolve_axis_column(_sql(expression), columns) == "created_at"

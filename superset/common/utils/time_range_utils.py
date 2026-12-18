@@ -262,7 +262,7 @@ def resolve_axis_column(axis: object, column_types: Mapping[str, bool]) -> str |
     ignoring case. An expression that does not parse or is not a single
     expression, Jinja, comments, an unknown quoted name, an unquoted name
     matching several columns, a column qualified by another table (perhaps a
-    field of a struct column), a dataset column named where the parse reads no
+    field of a struct column), a datetime column named where the parse reads no
     column (a unit such as ``ds`` in ``TIMESTAMPDIFF(DAY, created_at, ds)``,
     which a database may read as a column), or a second datetime column all
     mean no axis column.
@@ -298,7 +298,7 @@ def _datetime_columns(
     A quoted name names the column spelled exactly so, an unquoted one the
     column spelled so ignoring case; a quoted name that is no column, an
     unquoted one matching several, a column qualified by a name other than the
-    dataset's (``ColumnTypes.qualifiers``), or a dataset column among the names
+    dataset's (``ColumnTypes.qualifiers``), or a datetime column among the names
     the parse reads as no column is a doubt.
     """
     by_fold: dict[str, list[str]] = {}
@@ -307,8 +307,11 @@ def _datetime_columns(
     qualifiers: set[str] = {
         name.casefold() for name in getattr(column_types, "qualifiers", ())
     }
+    # Only a hidden datetime column can make a second datetime column read.
     if any(
-        (name in column_types) if quoted else (name.casefold() in by_fold)
+        column_types.get(name, False)
+        if quoted
+        else any(column_types[column] for column in by_fold.get(name.casefold(), []))
         for name, quoted in references.other_names
     ):
         return None

@@ -617,10 +617,12 @@ SQL dialect of the dataset's database, so quoting follows the database:
 `"created_at"` names the column on Postgres but is a string on MySQL or
 BigQuery. An expression that does not parse, uses Jinja or comments, or reads
 more than one datetime column applies the range to every time filter. So does
-one that names a dataset column where the parse finds no column read, such as
+one that names a datetime column where the parse finds no column read, such as
 `ds` in `TIMESTAMPDIFF(DAY, created_at, ds)`, which some databases read as a
-column and others as a unit, or one that qualifies a column with another name
-than the dataset's table, such as a field of a struct column.
+column and others as a unit (also when the column is named like a keyword, such
+as `timestamp`, outside a function name or cast type), or one that qualifies a
+column with another name than the dataset's table, such as a field of a struct
+column.
 
 ### Dataset timezone
 
