@@ -322,7 +322,10 @@ def _column_config_for_header(
     for key, candidate in column_config.items():
         if not isinstance(candidate, dict):
             continue
-        if _header_matches(header, str(key)):
+        if any(
+            _header_matches(header, alias)
+            for alias in _rule_column_aliases(str(key), verbose_map)
+        ):
             return candidate
     return {}
 

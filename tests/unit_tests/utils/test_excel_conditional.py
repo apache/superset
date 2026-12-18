@@ -27,6 +27,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from superset.utils import excel_conditional
 from superset.utils.excel import df_to_excel
 from superset.utils.excel_conditional import (
+    _column_config_for_header,
     _value_matches_rule,
     apply_conditional_formatting,
     polish_explore_xlsx,
@@ -554,6 +555,29 @@ def test_rule_verbose_label_does_not_steal_another_raw_column() -> None:
     )
     ranges = [ref for ref, _rule in _cf_rules(load_workbook(io.BytesIO(styled)).active)]
     assert ranges == ["B2"]
+
+
+def test_column_config_keeps_verbose_pivot_header_and_collision() -> None:
+    """SUM(verbose) still finds the raw config, and a colliding label does not."""
+    verbose_map = {"sales": "count", "count": "Order count"}
+    sales = _column_config_for_header(
+        "count",
+        {"sales": {"showCellBars": False}, "count": {"showCellBars": True}},
+        verbose_map,
+    )
+    assert sales == {"showCellBars": False}
+    count = _column_config_for_header(
+        "Order count",
+        {"count": {"showCellBars": True}},
+        verbose_map,
+    )
+    assert count == {"showCellBars": True}
+    pivot = _column_config_for_header(
+        "SUM(Revenue)",
+        {"sales": {"showCellBars": False}},
+        {"sales": "Revenue"},
+    )
+    assert pivot == {"showCellBars": False}
 
 
 @pytest.mark.parametrize(
