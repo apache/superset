@@ -3042,6 +3042,119 @@ def test_is_mutating_function_names_scoped_to_postgres(engine: str, sql: str) ->
 
 
 @pytest.mark.parametrize(
+    "engine, sql",
+    [
+        # Server-wide and persisted system variables.
+        ("mysql", "SET GLOBAL max_connections = 100"),
+        ("mysql", "SET PERSIST max_connections = 100"),
+        ("mysql", "SET PERSIST_ONLY max_connections = 100"),
+        ("mysql", "SET @@GLOBAL.max_connections = 100"),
+        ("mysql", "SET @@persist.max_connections = 100"),
+        ("mysql", "SET @@PERSIST_ONLY.max_connections = 100"),
+        ("mysql", "SET SESSION sql_mode = '', GLOBAL max_connections = 100"),
+        ("mysql", "SET GLOBAL TRANSACTION READ ONLY"),
+        ("mysql", "SET GLOBAL TRANSACTION ISOLATION LEVEL READ COMMITTED"),
+        # Binary logging for the session.
+        ("mysql", "SET sql_log_bin = 0"),
+        ("mysql", "SET SESSION sql_log_bin = 0"),
+        ("mysql", "SET @@sql_log_bin = 0"),
+        ("mysql", "SET @@session.sql_log_bin = 0"),
+        # Replication control, matching STOP REPLICA / STOP SLAVE.
+        ("mysql", "START REPLICA"),
+        ("mysql", "START SLAVE"),
+        ("mysql", "START REPLICA SQL_THREAD"),
+        ("mysql", "START GROUP_REPLICATION"),
+        # Table locks and named locks.
+        ("mysql", "LOCK TABLES t WRITE"),
+        ("mysql", "LOCK TABLES t READ, u WRITE"),
+        ("mysql", "UNLOCK TABLES"),
+        ("mysql", "SELECT GET_LOCK('x', 0)"),
+        ("mysql", "SELECT RELEASE_LOCK('x')"),
+        ("mysql", "SELECT RELEASE_ALL_LOCKS()"),
+        ("mariadb", "SELECT GET_LOCK('x', 0)"),
+        # Query and session control.
+        ("snowflake", "SELECT SYSTEM$CANCEL_QUERY('abc')"),
+        ("snowflake", "SELECT SYSTEM$ABORT_SESSION(123)"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_ALL_QUERIES(123)"),
+        ("snowflake", "SELECT system$cancel_query('abc')"),
+        # Sequence advance.
+        ("snowflake", "SELECT s.nextval"),
+        ("snowflake", "SELECT seq1.NEXTVAL, a FROM t"),
+        ("snowflake", "SELECT db.sch.s.nextval"),
+        ("snowflake", "INSERT INTO t SELECT s.nextval"),
+        ("snowflake", "SELECT * FROM TABLE(GETNEXTVAL(seq1)) s"),
+        # Role switches.
+        ("snowflake", "USE ROLE admin"),
+        ("snowflake", "USE SECONDARY ROLES ALL"),
+        ("snowflake", "USE SECONDARY ROLES NONE"),
+        # Restores a dropped object.
+        ("snowflake", "UNDROP TABLE t"),
+        ("snowflake", "UNDROP SCHEMA s"),
+        ("snowflake", "UNDROP DATABASE d"),
+    ],
+)
+def test_is_mutating_server_and_session_commands(engine: str, sql: str) -> None:
+    """
+    Statements that change server configuration, replication, locks, sequences,
+    other sessions or the session role are classified as mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("mysql", "SELECT 1"),
+        ("mysql", "SELECT a FROM t"),
+        ("mysql", "SET @v = 1"),
+        ("mysql", "SET NAMES utf8"),
+        ("mysql", "SET SESSION sql_mode = ''"),
+        ("mysql", "SET @@session.sql_mode = ''"),
+        ("mysql", "SET time_zone = '+00:00'"),
+        ("mysql", "START TRANSACTION"),
+        ("mysql", "SELECT IS_FREE_LOCK('x')"),
+        ("mysql", "SELECT get_lock FROM t"),
+        ("mysql", "START TRANSACTION READ ONLY"),
+        ("postgresql", "SELECT get_lock('x', 0)"),
+        ("snowflake", "SELECT SYSTEM$LAST_CHANGE_COMMIT_TIME('t')"),
+        ("snowflake", "SELECT SYSTEM$TYPEOF(1)"),
+        ("snowflake", "SELECT a FROM t"),
+        ("snowflake", "SELECT nextval FROM t"),
+        ("snowflake", 'SELECT t."nextval" FROM (SELECT 1 AS "nextval") t'),
+        ("snowflake", "SET sql_log_bin = 0"),
+        ("postgresql", "SET myapp.sql_log_bin = '0'"),
+        ("mysql", "SET TRANSACTION READ ONLY"),
+        ("mysql", "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED"),
+        ("snowflake", "USE DATABASE d"),
+        ("snowflake", "USE WAREHOUSE w"),
+        ("snowflake", "USE SCHEMA d.s"),
+        ("trino", "SELECT system$cancel_query('abc')"),
+        ("postgresql", "SELECT s.nextval FROM s"),
+    ],
+)
+def test_is_mutating_server_and_session_command_reads(engine: str, sql: str) -> None:
+    """
+    Reads next to those statements, and the same names on other engines, stay
+    non-mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation() is False
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("postgresql", "SELECT pg_advisory_lock(1)"),
+        ("postgresql", "SELECT nextval('s')"),
+    ],
+)
+def test_is_mutating_postgres_lock_and_sequence(engine: str, sql: str) -> None:
+    """
+    The PostgreSQL lock and sequence functions keep their classification.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
     "sql, expected",
     [
         # PostgreSQL constructs that sqlglot parses as opaque exp.Command.

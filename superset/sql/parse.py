@@ -1553,8 +1553,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # heads, e.g. Oracle `TRUNCATE TABLE t DROP STORAGE`, ClickHouse
             # `TRUNCATE ALL TABLES FROM db`, `EXCHANGE TABLES a AND b`,
             # `ATTACH TABLE t`, `OPTIMIZE TABLE t FINAL DEDUPLICATE`,
-            # Snowflake/ClickHouse `UNDROP TABLE t`, Oracle `PURGE TABLE t`
-            # and Hive/Spark `MSCK REPAIR TABLE t`. None has a read-only form.
+            # `UNDROP TABLE t` (Snowflake's structured form is exp.Undrop),
+            # Oracle `PURGE TABLE t` and Hive/Spark `MSCK REPAIR TABLE t`.
+            # None has a read-only form.
             "TRUNCATE",
             "EXCHANGE",
             "ATTACH",
@@ -1563,6 +1564,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "UNDROP",
             "PURGE",
             "MSCK",
+            # MySQL `LOCK TABLES t WRITE` / `UNLOCK TABLES` take and release
+            # table locks that hold until released or the session ends.
+            "LOCK",
+            "UNLOCK",
             # NOTE: `SHOW` is intentionally NOT included. It is a read (mutates
             # nothing), so classifying it as mutating would be wrong for every
             # is_mutating()/has_mutation() consumer (the commit decision, the
@@ -1647,6 +1652,68 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             Dialects.TSQL,
         }
     )
+
+    # Functions that take or release locks shared with other sessions, or
+    # cancel other sessions' queries, per dialect (the PostgreSQL ones are in
+    # _MUTATING_FUNCTION_NAMES). Names are uppercased for comparison.
+    _DIALECT_MUTATING_FUNCTION_NAMES: dict[Dialects, frozenset[str]] = {
+        Dialects.MYSQL: frozenset({"GET_LOCK", "RELEASE_LOCK", "RELEASE_ALL_LOCKS"}),
+        Dialects.SNOWFLAKE: frozenset(
+            {
+                "SYSTEM$CANCEL_QUERY",
+                "SYSTEM$ABORT_SESSION",
+                "SYSTEM$CANCEL_ALL_QUERIES",
+                # `TABLE(GETNEXTVAL(seq))` advances the sequence.
+                "GETNEXTVAL",
+            }
+        ),
+    }
+
+    # MySQL `START ...` modes that start replication rather than a transaction.
+    _REPLICATION_START_MODES: frozenset[str] = frozenset(
+        {"REPLICA", "SLAVE", "GROUP_REPLICATION"}
+    )
+
+    # `SET` scopes that change a system variable server-wide (and, for the
+    # PERSIST forms, in the persisted server configuration) rather than for
+    # the session.
+    _SERVER_SET_SCOPES: frozenset[str] = frozenset(
+        {"GLOBAL", "PERSIST", "PERSIST_ONLY"}
+    )
+
+    # Session variables whose change affects more than the session's own
+    # results: `sql_log_bin` turns binary logging of its writes off.
+    _MUTATING_SESSION_VARIABLES: frozenset[str] = frozenset({"SQL_LOG_BIN"})
+
+    @classmethod
+    def _is_server_scoped_set_item(cls, set_item: exp.Expression) -> bool:
+        """
+        Check whether one `SET` assignment changes server-wide state.
+
+        Covers `SET GLOBAL v = x`, `SET PERSIST v = x`, `SET PERSIST_ONLY v = x`,
+        their `@@global.v` / `@@persist.v` / `@@persist_only.v` spellings,
+        `SET GLOBAL TRANSACTION ...`, and assignments to `sql_log_bin` at any
+        scope.
+
+        :param set_item: An item of an `exp.Set`
+        :return: True if the assignment changes server-wide state
+        """
+        # `SET GLOBAL TRANSACTION ...` sets the default for every new session.
+        if set_item.args.get("global_"):
+            return True
+        assignment = set_item.this
+        if not isinstance(assignment, exp.EQ):
+            return False
+        target = assignment.this
+        scope = (
+            target.args.get("kind")
+            if isinstance(target, exp.SessionParameter)
+            else set_item.args.get("kind")
+        )
+        return str(scope or "").upper() in cls._SERVER_SET_SCOPES or (
+            isinstance(target, (exp.Column, exp.SessionParameter))
+            and target.name.upper() in cls._MUTATING_SESSION_VARIABLES
+        )
 
     def count_select_expressions(self) -> int:
         """
@@ -2432,6 +2499,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # from a file. Structured as its own node, so the exp.Command
             # fallback below never sees it.
             exp.LoadData,
+            # Snowflake `UNDROP TABLE/SCHEMA/DATABASE` restores a dropped
+            # object. Structured on Snowflake, so the "UNDROP" entry in
+            # _MUTATING_COMMAND_NAMES only covers the other dialects.
+            exp.Undrop,
         )
 
         if self._parsed.find(*mutating_nodes):
@@ -2484,6 +2555,45 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
+        if (
+            self._dialect == Dialects.MYSQL
+            and isinstance(self._parsed, exp.Set)
+            and any(
+                self._is_server_scoped_set_item(set_item)
+                for set_item in self._parsed.expressions
+            )
+        ):
+            return True
+
+        # MySQL `START REPLICA` / `START SLAVE` / `START GROUP_REPLICATION`
+        # parse as a transaction start with the replication keyword as its
+        # mode; they are the counterparts of the `STOP` commands.
+        if isinstance(self._parsed, exp.Transaction) and any(
+            str(mode).split(maxsplit=1)[0].upper() in self._REPLICATION_START_MODES
+            for mode in self._parsed.args.get("modes") or []
+            if str(mode).strip()
+        ):
+            return True
+
+        # Snowflake `USE ROLE r` / `USE SECONDARY ROLES ...` switch the
+        # session's roles, as `SET ROLE` does elsewhere.
+        if any(
+            str(use.args.get("kind") or "").upper() in {"ROLE", "SECONDARY ROLES"}
+            for use in self._parsed.find_all(exp.Use)
+        ):
+            return True
+
+        # Snowflake `seq.nextval` advances the sequence. It parses as a
+        # qualified column reference named NEXTVAL (unquoted; a quoted
+        # "nextval" is an ordinary column).
+        if self._dialect == Dialects.SNOWFLAKE and any(
+            column.table
+            and column.name.upper() == "NEXTVAL"
+            and not column.this.args.get("quoted")
+            for column in self._parsed.find_all(exp.Column)
+        ):
+            return True
+
         # Function calls that mutate server-side state without an enclosing
         # mutating AST node. Notable example: PostgreSQL large-object writers
         # (`lo_export` writes to the server filesystem, `lo_from_bytea`/
@@ -2501,6 +2611,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         # misclassified as mutating.
         if self._dialect == Dialects.POSTGRES and any(
             function.name.upper() in self._MUTATING_FUNCTION_NAMES
+            for function in self._parsed.find_all(exp.Anonymous)
+        ):
+            return True
+
+        # The same walk for the MySQL and Snowflake functions that take locks
+        # or end other sessions' queries, gated on their own dialects.
+        if (
+            dialect_functions := self._DIALECT_MUTATING_FUNCTION_NAMES.get(
+                self._dialect
+            )
+        ) and any(
+            function.name.upper() in dialect_functions
             for function in self._parsed.find_all(exp.Anonymous)
         ):
             return True
