@@ -3084,6 +3084,105 @@ def test_is_mutating_select_into_ctas_dialects(engine: str, sql: str) -> None:
     assert SQLStatement(sql, engine).is_mutating() is True
 
 
+_TSQL_SESSION_WRITES = [
+    # Database context switch.
+    "USE master",
+    "USE [master]",
+    "SET NOCOUNT ON USE master",
+    "SET NOCOUNT ON USE [plan]",
+    "SET NOCOUNT ON USE hint",
+    # Transaction control.
+    "BEGIN TRAN",
+    "BEGIN TRANSACTION",
+    "BEGIN TRAN t1",
+    "BEGIN DISTRIBUTED TRANSACTION",
+    "ROLLBACK",
+    "ROLLBACK TRAN",
+    "ROLLBACK TRANSACTION sp1",
+    "ROLLBACK WORK",
+    "SET NOCOUNT ON BEGIN TRAN",
+    "SET NOCOUNT ON ROLLBACK TRAN",
+    # Session modes.
+    "SET IDENTITY_INSERT t ON",
+    "SET IMPLICIT_TRANSACTIONS ON",
+    "SET NOEXEC ON",
+    "SET CHAINED ON",
+    "SET NOCOUNT ON SET IDENTITY_INSERT t ON",
+    "SET NOCOUNT ON SET NOCOUNT, IMPLICIT_TRANSACTIONS ON",
+    "SET NOCOUNT ON SET NOCOUNT, NOEXEC ON",
+    "SET ANSI_DEFAULTS ON",
+    # Procedure calls after a command head.
+    "SET NOCOUNT ON CALL p()",
+    "SET NOCOUNT ON\nCALL p()",
+    "SET NOCOUNT ON {call p}",
+    "DECLARE @x INT CALL p()",
+    # Sequence advance.
+    "SELECT NEXT VALUE FOR s",
+    "SELECT NEXT VALUE FOR dbo.s AS id",
+    "SET NOCOUNT ON SELECT NEXT VALUE FOR s",
+]
+
+# Forms the sybase engine does not parse at all, so they never reach the check.
+_TSQL_SESSION_WRITES_MSSQL_ONLY = {
+    "USE [master]",
+    "ROLLBACK TRAN",
+    "ROLLBACK TRANSACTION sp1",
+    "DECLARE @x INT CALL p()",
+    "SELECT NEXT VALUE FOR s",
+    "SELECT NEXT VALUE FOR dbo.s AS id",
+}
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [("mssql", sql) for sql in _TSQL_SESSION_WRITES]
+    + [
+        ("sybase", sql)
+        for sql in _TSQL_SESSION_WRITES
+        if sql not in _TSQL_SESSION_WRITES_MSSQL_ONLY
+    ],
+)
+def test_has_mutation_tsql_session_statements(engine: str, sql: str) -> None:
+    """
+    T-SQL statements that switch the database, control transactions, change
+    session modes, call procedures or advance a sequence are mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("mssql", "SELECT a FROM t OPTION (USE PLAN N'<ShowPlanXML/>')"),
+        ("mssql", "SET NOCOUNT ON\nSELECT a FROM t OPTION (USE PLAN N'<x/>')"),
+        *(
+            (engine, sql)
+            for engine in ("mssql", "sybase")
+            for sql in (
+                "GOTO lbl",
+                "SELECT 1",
+                "SET NOCOUNT ON",
+                "SET NOCOUNT ON\nSELECT 1",
+                "SET STATISTICS IO ON",
+                "SELECT next_value, value FROM t",
+                "SELECT [call] FROM t",
+                "SET NOCOUNT ON\nSELECT call FROM t",
+                "SET NOCOUNT ON\nSELECT 1 AS call",
+                "SET NOCOUNT ON\nSELECT call, a FROM t",
+                "SET NOCOUNT ON SELECT call c FROM t",
+                "SET NOCOUNT ON SELECT * FROM call c",
+                "SELECT a FROM t ORDER BY a OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY",
+            )
+        ),
+    ],
+)
+def test_has_mutation_tsql_session_statement_reads(engine: str, sql: str) -> None:
+    """
+    Reads and control flow next to those statements stay non-mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation() is False
+
+
 @pytest.mark.parametrize(
     "engine, sql",
     [

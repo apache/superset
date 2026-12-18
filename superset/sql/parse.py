@@ -2680,11 +2680,15 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "RESTORE",
             "REVERT",
             "REVOKE",
+            "ROLLBACK",
             "SETUSER",
             "SHUTDOWN",
             "TRUNCATE",
             "UPDATE",
             "UPDATETEXT",
+            # `USE db` switches the session's database (`USE PLAN` and
+            # `USE HINT` query hints are left out where the word is checked).
+            "USE",
             "WRITETEXT",
         }
     )
@@ -2697,8 +2701,25 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         {"AUTHORIZATION", "PROXY", "ROLE", "SESSION"}
     )
 
-    # Cursor management statements, which sqlglot reads as ``<keyword> AS <name>``.
-    _TSQL_CURSOR_KEYWORDS: frozenset[str] = frozenset({"OPEN", "CLOSE", "DEALLOCATE"})
+    # ``SET`` options that change how the session runs later statements:
+    # explicit identity values, implicit or chained transactions, and
+    # compile-only execution (`ANSI_DEFAULTS ON` turns implicit transactions
+    # on as well).
+    _TSQL_SESSION_MODE_SET_OPTIONS: frozenset[str] = frozenset(
+        {
+            "ANSI_DEFAULTS",
+            "CHAINED",
+            "IDENTITY_INSERT",
+            "IMPLICIT_TRANSACTIONS",
+            "NOEXEC",
+        }
+    )
+
+    # Cursor management statements and ``GOTO <label>``, which sqlglot reads
+    # as ``<keyword> AS <name>``.
+    _TSQL_CURSOR_KEYWORDS: frozenset[str] = frozenset(
+        {"OPEN", "CLOSE", "DEALLOCATE", "GOTO"}
+    )
 
     # Writes and server administration whose leading word is not reserved, so
     # it can also be an unquoted name. These are matched only in text that
@@ -2723,6 +2744,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ("MOUNT", "DATABASE"),
         ("UNMOUNT", "DATABASE"),
         ("QUIESCE", "DATABASE"),
+        # Transaction starts (`ROLLBACK` is reserved and listed above) and
+        # sequence advances.
+        ("BEGIN", "TRAN"),
+        ("BEGIN", "TRANSACTION"),
+        ("BEGIN", "DISTRIBUTED"),
+        ("NEXT", "VALUE", "FOR"),
     )
 
     # Tokens whose text is a literal or a quoted name rather than a keyword.
@@ -2747,7 +2774,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     )
 
     def _is_tsql_cursor_statement(self) -> bool:
-        """Recognize ``OPEN``/``CLOSE``/``DEALLOCATE <cursor>`` read as an alias."""
+        """Recognize ``OPEN``/``CLOSE``/``DEALLOCATE <cursor>`` or ``GOTO <label>``."""
         head = self._parsed.this
         return (
             isinstance(self._parsed, exp.Alias)
@@ -2778,6 +2805,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         if self.engine not in self._TSQL_ENGINES:
             return False
+
+        # Database switches, transaction control and sequence advances that
+        # sqlglot does model, as `USE`, `BEGIN TRAN`, `ROLLBACK` and
+        # `NEXT VALUE FOR` nodes.
+        if self._parsed.find(exp.Use, exp.Transaction, exp.Rollback, exp.NextValueFor):
+            return True
 
         if (
             isinstance(self._parsed, (exp.Condition, exp.Alias))
@@ -2844,9 +2877,19 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if word == "INTO":
             return not (following and following.token_type == TokenType.PARAMETER)
         if word == "SET":
+            return self._tsql_set_changes_session(tokens, words, index)
+        # `CALL p` and `{call p}` call a procedure; `call` followed by anything
+        # but a name, or in a select list, FROM clause or alias, is a name.
+        if word == "CALL":
             return (
-                index + 1 < len(words)
-                and words[index + 1] in self._TSQL_IDENTITY_SET_OPTIONS
+                opaque
+                and following is not None
+                and following.token_type in {TokenType.VAR, TokenType.IDENTIFIER}
+                and not (
+                    previous
+                    and previous.text.upper()
+                    in {"AS", "SELECT", "FROM", "JOIN", ",", "DISTINCT"}
+                )
             )
         if opaque and any(
             words[index : index + len(phrase)] == list(phrase)
@@ -2859,10 +2902,63 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         # `MERGE UNION` are join and union hints.
         if word == "UPDATE" and previous and previous.text.upper() == "FOR":
             return False
+        if word == "USE":
+            return not self._is_tsql_use_query_hint(previous, following)
         return not (
             word == "MERGE"
             and following is not None
             and following.text.upper() in {"JOIN", "UNION"}
+        )
+
+    def _tsql_set_changes_session(
+        self,
+        tokens: list[Token],
+        words: list[str],
+        index: int,
+    ) -> bool:
+        """
+        Check whether a ``SET`` switches identity or a session mode.
+
+        ``SET a, b ON`` sets several options at once, so every option in the
+        comma-separated list is checked.
+
+        :param tokens: The tokens of the text sent to the server
+        :param words: The upper-cased first word of each token
+        :param index: The position of the ``SET`` token
+        :return: True if the ``SET`` names an identity or session-mode option
+        """
+        options = self._TSQL_IDENTITY_SET_OPTIONS | self._TSQL_SESSION_MODE_SET_OPTIONS
+        position = index + 1
+        while position < len(words):
+            if words[position] in options:
+                return True
+            if not (
+                position + 1 < len(tokens)
+                and tokens[position + 1].token_type == TokenType.COMMA
+            ):
+                return False
+            position += 2
+        return False
+
+    def _is_tsql_use_query_hint(
+        self,
+        previous: Token | None,
+        following: Token | None,
+    ) -> bool:
+        """
+        Recognize ``USE PLAN`` / ``USE HINT`` inside an ``OPTION (...)`` clause.
+
+        :param previous: The token before ``USE``
+        :param following: The token after ``USE``
+        :return: True for a query hint rather than a database switch, which
+            ``USE [plan]`` still is
+        """
+        return (
+            previous is not None
+            and previous.token_type in {TokenType.L_PAREN, TokenType.COMMA}
+            and following is not None
+            and following.token_type not in self._TSQL_LITERAL_TOKEN_TYPES
+            and following.text.upper() in {"HINT", "PLAN"}
         )
 
     def get_client_file_transfer_command(self) -> str | None:
