@@ -58,6 +58,7 @@ class GetPlacementDataCommand(BaseCommand):
         self._binding: dict[str, Any] = {}
 
     def run(self) -> PlacementData:
+        """Return rows and their display metadata from the same authorized query."""
         self.validate()
         try:
             return run_binding(self._binding, self._runtime_filters)

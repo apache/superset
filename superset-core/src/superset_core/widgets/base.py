@@ -243,6 +243,15 @@ class Widget:
                     field["description"] = (
                         f"{field.get('description', '')} {guidance}"
                     ).strip()
+            # Hidden compatibility fields are safe to omit from agent writes
+            # only when replacement writes explicitly preserve their old value.
+            properties = schema.get("properties", {})
+            for key in list(properties):
+                field = properties[key]
+                if field.get("x-hidden") and field.get("x-preserve-on-omit"):
+                    del properties[key]
+                    if key in schema.get("required", []):
+                        schema["required"].remove(key)
         return schema
 
     @classmethod
