@@ -107,9 +107,13 @@ While Superset's built-in database authentication is convenient, for production 
 #### **Password Policy**
 
 Passwords stored in Superset's metadata database (`AUTH_TYPE = AUTH_DB`) must meet a minimum
-length and must not be a common password. The policy applies to self-registration, the user
-add, edit and reset-password forms, the user REST API, the profile page (`PUT /api/v1/me/`) and
-self-service password recovery. The `superset fab reset-password` command doesn't check it.
+length and must not be a common password. The policy applies when a user is created or edited,
+through the user list or the user REST API, and when a password is reset or changed: the
+reset-password form, the profile page (`PUT /api/v1/me/`) and self-service password recovery.
+
+It doesn't apply to self-registration (the `/register/form` page, available when
+`AUTH_USER_REGISTRATION` is on), nor to the `superset fab create-admin`, `superset fab create-user`
+and `superset fab reset-password` commands.
 
 ```python
 # superset_config.py
@@ -155,7 +159,7 @@ tunnel credentials and OAuth2 tokens, are encrypted with a key derived from `SEC
 
 | Value | Cipher |
 | ----- | ------ |
-| `"aes"` (default) | AES-CBC, the format every existing installation has stored its secrets in. Superset logs a warning at startup while this is selected. |
+| `"aes"` (default) | AES-CBC, the format installations have used unless they already switched. Superset logs a warning at startup while this is selected. |
 | `"aes-gcm"` | AES-GCM, authenticated encryption. Recommended for new installations. |
 
 The setting applies to every encrypted value at once, and stored values don't record which cipher
@@ -172,7 +176,7 @@ them, leaves those secrets unreadable. To switch an existing installation to AES
    ```
 
    The command re-encrypts every stored secret in one transaction and prints how many values it
-   re-encrypted, skipped, found empty or failed on. Values already in the target format are left
+   re-encrypted, skipped, found null or failed on. Values already in the target format are left
    alone, so it is safe to run again.
 4. Set `SQLALCHEMY_ENCRYPTED_FIELD_ENGINE = "aes-gcm"` in `superset_config.py` and start Superset.
 

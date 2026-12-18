@@ -872,8 +872,8 @@ for a complete Redis example.
 #### Disabling an account ends its sessions
 
 When an account is disabled, for example by clearing **Is active?** in the user list or setting
-`active` to `false` through the user REST API, every session that account signed in before that
-moment is signed out on its next request. This works with both cookie-based and server-side
+`active` to `false` through the user REST API, every browser session that account signed in before
+that moment is signed out on its next request. This works with both cookie-based and server-side
 sessions. Turning the account back on doesn't restore those sessions; the user signs in again.
 If Superset can't read the account's state, for example while the metadata database is
 unreachable, the request isn't signed out.
