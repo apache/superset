@@ -292,7 +292,7 @@ ALERT_REPORTS_SFTP_SERVERS = [
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `key` | Yes | Stored in the report to identify the server, so keep it stable. Letters, digits, `_` and `-`. |
+| `key` | Yes | Stored in the report to identify the server, so keep it stable and unique. Up to 128 letters, digits, `_` and `-`, starting with a letter or digit. |
 | `label` | Yes | The name report authors pick in the editor. |
 | `host`, `username` | Yes | Where to connect, and as which user. |
 | `port` | No | Defaults to 22. |
@@ -300,6 +300,8 @@ ALERT_REPORTS_SFTP_SERVERS = [
 | `private_key` | One of the two | Contents of the private key, not a path to it. Add `private_key_passphrase` if it has one. |
 | `host_key` | Yes | The server's public key. Nothing is sent to a server that presents another key. |
 | `base_path` | Yes | Absolute path that every upload goes under. |
+
+If any entry is invalid, the editor leaves SFTP out, saving or sending to an SFTP server fails with "Invalid SFTP server configuration", and the web server logs the reason.
 
 To get `host_key`, run `ssh-keyscan -t ed25519 sftp.example.com` and copy the line without the host name. Check it with the server's administrator before using it.
 
