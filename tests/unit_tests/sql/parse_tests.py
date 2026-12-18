@@ -2694,6 +2694,23 @@ def test_has_mutation_tsql_batch_reads_mssql(sql: str) -> None:
     assert not SQLScript(sql, "mssql").has_mutation()
 
 
+def test_has_mutation_tsql_call_after_unbalanced_paren() -> None:
+    """A `)` with no opening parenthesis is no `TOP` operand, so `CALL` runs."""
+    assert SQLScript("SET NOCOUNT ON SELECT a) CALL p", "mssql").has_mutation()
+
+
+def test_has_mutation_tsql_set_list_ends_after_comma() -> None:
+    """An option list that ends on a comma names no session-mode option."""
+    assert not SQLScript("SET NOCOUNT ON SET NOCOUNT,", "mssql").has_mutation()
+
+
+def test_tsql_before_top_operand_edges() -> None:
+    """No operand ends before the first token or at an unbalanced `)`."""
+    tokens = [Token(TokenType.VAR, "CALL"), Token(TokenType.R_PAREN, ")")]
+    assert SQLStatement._tsql_before_top_operand(tokens, -1) == -1
+    assert SQLStatement._tsql_before_top_operand(tokens, 1) == -1
+
+
 @pytest.mark.parametrize("engine", ["mysql", "sqlite"])
 def test_is_mutating_replace_function_is_read(engine: str) -> None:
     """The REPLACE() string function inside a SELECT is a read; only the
