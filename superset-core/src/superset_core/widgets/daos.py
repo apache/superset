@@ -51,5 +51,13 @@ class WidgetDAO(BaseDAO[WidgetModel]):
     @classmethod
     @abstractmethod
     def editable_widget_ids(cls, widget_ids: Iterable[str]) -> set[str]:
-        """Return the saved widget UUIDs the current principal may edit."""
+        """
+        Those of the saved widgets ``widget_ids`` (UUIDs) the current user is
+        an editor of: an admin, or an editor through their user, roles or
+        groups. Embedded guests edit none; ids that name no widget are left out.
+
+        This is the widget's own editorship. A change also needs ``can_write``
+        on the resource whose routes make it: ``Widget`` for the widget API,
+        ``Canvas`` for a canvas draft.
+        """
         ...

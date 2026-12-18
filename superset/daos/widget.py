@@ -31,7 +31,8 @@ class WidgetDAO(BaseDAO[Widget]):
         """Return saved widget UUIDs editable by the current principal.
 
         Use the same object-level editor check as widget writes, including
-        role and group subjects and the embedded-guest denial.
+        role and group subjects and the embedded-guest denial. The write
+        permission of the route making the change is the caller's to check.
         """
         if security_manager.is_guest_user():
             return set()
