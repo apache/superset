@@ -21,7 +21,7 @@ from flask import current_app as app, g, make_response, request, Response
 from flask_appbuilder.api import expose, protect, rison, safe
 from flask_appbuilder.api.schemas import get_list_schema
 from marshmallow import ValidationError
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from superset_core.semantic_layers.errors import SemanticViewConfigurationError
 
 from superset import event_logger, is_feature_enabled, security_manager
@@ -549,6 +549,22 @@ class DatasourceRestApi(BaseSupersetApi):
                 raise
             return self._database_unavailable_response(
                 datasource, database, column_name, ex
+            )
+        except DBAPIError as ex:
+            # The generated filter SQL (e.g. a type CAST) was rejected by the
+            # underlying engine/dialect rather than by Superset's own
+            # validation. That's a query-shape mismatch with this specific
+            # datasource, not a Superset bug: answer with a typed 4xx and a
+            # warning instead of letting an unhandled 500 + ERROR reach
+            # Sentry.
+            logger.warning(
+                "column-values query rejected by engine: uid=%s col=%s err=%s",
+                datasource.uid,
+                column_name,
+                ex,
+            )
+            return self.response(
+                400, message=f"Unable to compute values for column {column_name}"
             )
 
         response: Response = self.response(200, result=payload, limit=row_limit)
