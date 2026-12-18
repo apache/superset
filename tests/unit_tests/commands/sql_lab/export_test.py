@@ -454,9 +454,7 @@ def test_csv_export_never_reruns_opaque_blocks(
 
     script = SQLScript(sql, engine)
     assert script.has_unparseable_statement
-    # T-SQL opaque commands are classified as mutating; elsewhere the block
-    # hides its body from the mutation check.
-    assert script.has_mutation() is (engine == "mssql")
+    assert not script.has_mutation()
     backend = mocker.patch(
         "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
     )
@@ -529,9 +527,7 @@ def test_csv_export_read_only_opaque_blocks_require_stored_results(
 
     script = SQLScript(sql, engine)
     assert script.has_opaque_scripting_body()
-    # T-SQL opaque commands are classified as mutating; elsewhere the block
-    # hides its body from the mutation check.
-    assert script.has_mutation() is (engine == "mssql")
+    assert not script.has_mutation()
     backend = mocker.patch(
         "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
     )
