@@ -23,6 +23,7 @@ from marshmallow import ValidationError
 from pytest_mock import MockerFixture
 
 from superset.datasets.schemas import (
+    DatasetPutSchema,
     get_default_time_filter,
     validate_default_time_filter,
     validate_partition_key,
@@ -76,14 +77,24 @@ def test_get_default_time_filter(extra: Any, expected: str | None) -> None:
 
 @pytest.mark.parametrize(
     "time_range",
-    ["No filter", "Last week", "Current day", "2024-01-01 : now", "yesterday : today"],
+    [
+        "No filter",
+        "Last week",
+        "Current day",
+        "2024-01-01 : now",
+        "yesterday : today",
+        "2024-01-01T00:00:00Z : 2024-01-02",
+    ],
 )
 def test_validate_default_time_filter(time_range: str) -> None:
     """Ranges the time range parser can evaluate are accepted."""
     validate_default_time_filter(time_range)
 
 
-@pytest.mark.parametrize("time_range", ["Last dya", " ", "now : 2024-01-01"])
+@pytest.mark.parametrize(
+    "time_range",
+    ["Last dya", " ", "now : 2024-01-01", "2024-01-02T00:00:00Z : 2024-01-01"],
+)
 def test_validate_default_time_filter_raises(time_range: str) -> None:
     """Ranges the parser rejects are reported on the extra field."""
     with pytest.raises(ValidationError) as excinfo:
@@ -524,3 +535,14 @@ def test_validate_partition_key_refuses_anything_else(key: str) -> None:
     assert excinfo.value.messages == [
         "A partition key must be a whole number within the 64-bit range."
     ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("3.5", 3.5), (3.5, 3.5), ("-5.75", -5.75), ("3", 3.0), (None, None)],
+)
+def test_dataset_put_schema_accepts_fractional_offset(
+    raw: str | float | None, expected: float | None
+) -> None:
+    """The Hours offset may be fractional, sent as a number or a numeric string."""
+    assert DatasetPutSchema().load({"offset": raw})["offset"] == expected

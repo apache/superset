@@ -24,6 +24,7 @@ from typing import IO, Optional
 from zipfile import BadZipFile, ZipFile
 
 import nh3
+from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 from flask_babel import gettext as __
 from pytz import timezone
@@ -306,7 +307,7 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
             df = self._content.embedded_data
             # pylint: disable=no-member
             html_table = nh3.clean(
-                df.to_html(na_rep="", index=True, escape=True),
+                df.to_html(na_rep="", index=True, escape=True, float_format=str),
                 # pandas will escape the HTML in cells already, so passing
                 # more allowed tags here will not work
                 tags=TABLE_TAGS,
@@ -477,5 +478,7 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
             raise NotificationError(
                 ";".join([error.message for error in ex.errors])
             ) from ex
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as ex:
             raise NotificationError(str(ex)) from ex

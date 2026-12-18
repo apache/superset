@@ -38,6 +38,7 @@ import {
 } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { Drawer, EmptyState, Loading } from '@superset-ui/core/components';
 import { ErrorBoundary, BasicErrorAlert } from 'src/components';
 import { VisuallyHidden } from 'src/components/Accessibility';
@@ -212,7 +213,7 @@ const StyledContent = styled.div<{
 `;
 
 // The version-history panel lives in the dashboard CONTENT area, below the
-// header, mirroring the chart panel's placement in Explore (sc-120489): the
+// header, mirroring the chart panel's placement in Explore: the
 // page header, the global nav and the dashboard's Share / Edit / ⋯ controls
 // stay in the document flow above it and remain visible and clickable.
 //
@@ -220,7 +221,7 @@ const StyledContent = styled.div<{
 // zoom never change where it opens. It cannot be an in-flow grid column:
 // the content column cannot shrink below the dashboard's min-content width,
 // so below roughly 1450px the panel would be pushed past the page's right
-// edge (sc-119737).
+// edge.
 //
 // The column is therefore an absolutely-positioned grid item placed in the
 // content cell (column 2, row 2) — an absolutely-positioned grid item uses
@@ -249,8 +250,7 @@ const VersionHistoryColumn = styled.div<{
     /* Load-bearing contract with DashboardVersionHistory's closed state:
        it must render nothing in place (its restore modal portals out), so
        :empty hides the host and its shadow at the content's right edge.
-       Pinned by the closed-state test in DashboardVersionHistory.test.tsx
-       (sc-119737). */
+       Pinned by the closed-state test in DashboardVersionHistory.test.tsx. */
     &:empty {
       display: none;
     }
@@ -570,7 +570,7 @@ const ELEMENT_ON_SCREEN_OPTIONS = {
 };
 
 const DashboardBuilder = () => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const uiConfig = useUiConfig();
   const theme = useTheme();
   // Standalone views (standalone=1/2/3), embedded dashboards and uiConfig
@@ -1100,7 +1100,7 @@ const DashboardBuilder = () => {
                     title={t('Unable to load dashboard')}
                     body={t(
                       `The following filters have the 'Select first filter value by default'
-                    option checked and could not be loaded, which is preventing the dashboard
+                    or 'Auto-select when only one value is available' option checked and could not be loaded, which is preventing the dashboard
                     from rendering: %s`,
                       missingInitialFilters.join(', '),
                     )}

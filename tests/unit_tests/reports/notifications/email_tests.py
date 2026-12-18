@@ -595,3 +595,85 @@ def test_csv_report_attachment_extension(
     assert email_content.data == {
         f"test report.{expected_extension}": attachment,
     }
+
+
+def _make_sendable_notification() -> "EmailNotification":
+    """Build an email notification with a recipient address."""
+    notification = _make_notification(csv=b"value\n1\n")
+    notification._recipient.recipient_config_json = '{"target": "a@example.com"}'
+    return notification
+
+
+def test_send_reraises_soft_time_limit(mocker: MockerFixture) -> None:
+    """
+    A Celery soft time limit hit while the email is being sent is re-raised
+    as is, so the report task's soft-timeout handling runs.
+    """
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from superset.reports.notifications.exceptions import NotificationError
+
+    send_email_smtp = mocker.patch(
+        "superset.reports.notifications.email.send_email_smtp",
+        side_effect=SoftTimeLimitExceeded(),
+    )
+
+    with pytest.raises(SoftTimeLimitExceeded) as excinfo:
+        _make_sendable_notification().send()
+
+    assert not isinstance(excinfo.value, NotificationError)
+    send_email_smtp.assert_called_once()
+
+
+def test_send_wraps_other_errors_in_notification_error(
+    mocker: MockerFixture,
+) -> None:
+    """Other errors while sending are still reported as NotificationError."""
+    from superset.reports.notifications.exceptions import NotificationError
+
+    mocker.patch(
+        "superset.reports.notifications.email.send_email_smtp",
+        side_effect=OSError("connection refused"),
+    )
+
+    with pytest.raises(NotificationError, match="connection refused"):
+        _make_sendable_notification().send()
+
+
+def test_email_notification_embedded_data_float_format() -> None:
+    """Float formatting in email tables preserves full precision."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.email import EmailNotification
+
+    content = NotificationContent(
+        name="test float alert",
+        embedded_data=pd.DataFrame(
+            {
+                "big_float": [12345678901234.56],
+                "small_float": [0.1234567891],
+                "simple_float": [1.5],
+            }
+        ),
+        description="Float test",
+        header_data={
+            "notification_format": "PNG",
+            "notification_type": "Alert",
+            "editors": [1],
+            "notification_source": None,
+            "chart_id": None,
+            "dashboard_id": None,
+            "slack_channels": None,
+            "execution_id": "test-execution-id",
+        },
+    )
+    recipient = ReportRecipients(
+        type=ReportRecipientType.EMAIL,
+        recipient_config_json='{"target": "test@example.com"}',
+    )
+    notification = EmailNotification(recipient=recipient, content=content)
+    body = notification._get_content().body
+
+    assert "12345678901234.56" in body
+    assert "0.1234567891" in body
+    assert "<td>1.5</td>" in body

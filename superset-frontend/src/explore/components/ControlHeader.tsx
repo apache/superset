@@ -22,6 +22,7 @@ import { t } from '@apache-superset/core/translation';
 import { css, useTheme, SupersetTheme } from '@apache-superset/core/theme';
 import { FormLabel, InfoTooltip, Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { VisuallyHidden } from 'src/components/Accessibility';
 
 type ValidationError = string;
 
@@ -40,6 +41,9 @@ export type ControlHeaderProps = {
   warning?: string;
   danger?: string;
   onDescriptionHoverChange?: (hovered: boolean) => void;
+  // Id of the element describing validationErrors, shared with the control
+  // input aria-describedby so the error is programmatically associated.
+  errorId?: string;
   // Allow extra props from control spread patterns (e.g. {...this.props})
   [key: string]: unknown;
 };
@@ -75,9 +79,11 @@ const ControlHeader: FC<ControlHeaderProps> = ({
   warning,
   danger,
   onDescriptionHoverChange,
+  errorId,
 }) => {
   const theme = useTheme();
   const descriptionId = useId();
+  const fallbackErrorId = useId();
 
   if (!label) {
     return null;
@@ -226,6 +232,15 @@ const ControlHeader: FC<ControlHeaderProps> = ({
             </span>
           )}
         </FormLabel>
+        {/* Screen-reader-only; the visual presentation stays the error icon
+            and its tooltip. Not a live region: controls often start invalid,
+            so an alert would announce on load. The control input references this text
+            through aria-describedby instead. */}
+        {validationErrors?.length > 0 && (
+          <VisuallyHidden id={errorId ?? fallbackErrorId}>
+            {validationErrors.join(' ')}
+          </VisuallyHidden>
+        )}
         {renderOptionalIcons()}
       </div>
       {rightNode && <div className="pull-right">{rightNode}</div>}

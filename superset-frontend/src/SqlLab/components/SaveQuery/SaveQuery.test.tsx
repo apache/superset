@@ -242,8 +242,8 @@ test('renders the save query modal UI', async () => {
   const nameLabel = screen.getByText(/name/i);
   const descriptionLabel = screen.getByText(/description/i);
   const textBoxes = screen.getAllByRole('textbox');
-  const nameTextbox = textBoxes[0];
-  const descriptionTextbox = textBoxes[1];
+  const [nameTextbox] = textBoxes;
+  const [, descriptionTextbox] = textBoxes;
   // There are now two save buttons, the initial save button and the modal save button
   const saveBtns = screen.getAllByRole('button', { name: /save/i });
   const cancelBtn = screen.getByRole('button', { name: /cancel/i });
@@ -424,7 +424,7 @@ test('modal stays open while save is in progress and closes after completion', a
   ).toBeInTheDocument();
 
   // Click save button in the modal
-  const modalSaveBtn = screen.getAllByRole('button', { name: /save/i })[1];
+  const [, modalSaveBtn] = screen.getAllByRole('button', { name: /save/i });
   await userEvent.click(modalSaveBtn);
 
   // Modal should still be open while save is in progress
@@ -486,7 +486,7 @@ test('handles save with a new tab that has no changes', async () => {
   expect(nameInput).toHaveValue('Undefined');
 
   // Click save button
-  const modalSaveBtn = screen.getAllByRole('button', { name: /save/i })[1];
+  const [, modalSaveBtn] = screen.getAllByRole('button', { name: /save/i });
   await userEvent.click(modalSaveBtn);
 
   // Wait for save to complete and modal to close
@@ -626,7 +626,7 @@ test('has no invalid state or description while there is no error', async () => 
 
   await userEvent.click(screen.getByRole('button', { name: /save/i }));
 
-  const nameInput = screen.getAllByRole('textbox')[0];
+  const [nameInput] = screen.getAllByRole('textbox');
   expect(nameInput).not.toHaveAttribute('aria-invalid');
   expect(nameInput).not.toHaveAttribute('aria-describedby');
 });
