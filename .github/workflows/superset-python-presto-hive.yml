@@ -32,6 +32,7 @@ jobs:
       pull-requests: read
     outputs:
       python: ${{ steps.check.outputs.python }}
+      db-engines: ${{ steps.check.outputs.db-engines }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,9 +46,15 @@ jobs:
           # Covers pushes whose queued runs were replaced (see concurrency).
           since-last-run: true
 
+  # On pull requests both legs run only for changes to what they exercise (the
+  # "db-engines" group in scripts/change_detector.py); a skipped job still
+  # reports success to the required check. Pushes run them on any Python
+  # change, so a regression from outside the group still shows up on master.
   test-postgres-presto:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: >-
+      needs.changes.outputs.python == 'true' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -125,7 +132,10 @@ jobs:
 
   test-postgres-hive:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    # See test-postgres-presto.
+    if: >-
+      needs.changes.outputs.python == 'true' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -163,7 +173,7 @@ jobs:
       - name: Create csv upload directory
         run: sudo mkdir -p /tmp/.superset/uploads
       - name: Give write access to the csv upload directory
-        run: sudo chown -R $USER:$USER /tmp/.superset
+        run: sudo chown -R "$USER":"$USER" /tmp/.superset
       - name: Start hadoop and hive
         run: docker compose -f scripts/databases/hive/docker-compose.yml up -d
       - name: Setup Python
@@ -199,18 +209,3 @@ jobs:
           verbose: true
           use_oidc: true
           slug: apache/superset
-
-  actions-timeline:
-    # The timeline lists every job in the run through the GitHub API, which
-    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
-    # and manual runs keep it; pull requests skip it, and its runner slot.
-    needs: [test-postgres-presto, test-postgres-hive]
-    if: always() && github.event_name != 'pull_request'
-    runs-on: ubuntu-slim
-    # It waits out an exhausted rate limit rather than failing, which once
-    # held a runner for 50 minutes; cap it.
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0

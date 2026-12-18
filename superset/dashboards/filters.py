@@ -197,7 +197,7 @@ class DashboardAccessFilter(BaseFilter):  # pylint: disable=too-few-public-metho
                 isouter=True,
             )
             .join(Database, SqlaTable.database_id == Database.id, isouter=True)
-            # A layer-level grant covers the layer's views (sc-119501) —
+            # A layer-level grant covers the layer's views —
             # surface those dashboards too, through the same type-guarded
             # outer-join shape as the SqlaTable join.
             .join(SemanticView, semantic_view_slice_join(), isouter=True)

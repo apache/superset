@@ -81,6 +81,7 @@ from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.dataset import DatasetDAO
 from superset.databases.filters import DatabaseFilter
+from superset.datasets.column_usage import find_column_usage
 from superset.datasets.filters import (
     DatasetCertifiedFilter,
     DatasetDeletedRecencyFilter,
@@ -89,6 +90,7 @@ from superset.datasets.filters import (
     DatasetIsNullOrEmptyFilter,
 )
 from superset.datasets.schemas import (
+    ColumnUsageRequestSchema,
     DatasetCacheWarmUpRequestSchema,
     DatasetCacheWarmUpResponseSchema,
     DatasetDrillInfoSchema,
@@ -271,6 +273,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         # ``can_write`` on Dataset -- enough to store the mapping -- is denied
         # the preview of it unless an operator grants a second permission.
         "partition_mapping_preview": "write",
+        "column_usage": "write",
     }
     include_route_methods = RouteMethod.REST_MODEL_VIEW_CRUD_SET | {
         RouteMethod.EXPORT,
@@ -284,6 +287,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "purge_impact",
         "refresh",
         "related_objects",
+        "column_usage",
         "duplicate",
         "get_or_create_dataset",
         "warm_up_cache",
@@ -329,7 +333,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "changed_on_delta_humanized",
         "database.database_name",
         # Exposed so the Recently-Deleted view can sort archived datasets by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
     ]
     show_select_columns = [
@@ -539,7 +543,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "created_by",
         "changed_by",
         # Exposed so the Recently-Deleted view can filter archived datasets by a
-        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "uuid",
     ]
@@ -551,6 +555,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "get_related_objects_ids_schema": get_related_objects_ids_schema,
     }
     openapi_spec_component_schemas = (
+        ColumnUsageRequestSchema,
         DatasetCacheWarmUpRequestSchema,
         DatasetCacheWarmUpResponseSchema,
         DatasetRelatedObjectsResponse,
@@ -1491,6 +1496,83 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             },
         }
 
+    @expose("/<int:pk>/column_usage", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @requires_json
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.column_usage",
+        log_to_statsd=False,
+    )
+    def column_usage(self, pk: int) -> Response:
+        """Find what references the given columns of a dataset.
+        ---
+        post:
+          summary: List the objects that reference the given dataset columns
+          description: >-
+            Read-only. Scans the metrics and calculated columns of the dataset, and
+            the charts and dashboard native filters built on it that the
+            caller can access. A reference found inside SQL is reported with
+            certainty `possible`.
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+            description: The dataset ID
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ColumnUsageRequestSchema'
+          responses:
+            200:
+              description: >-
+                `metrics`, `calculated_columns`, `charts` and `dashboards`
+                lists; every entry maps each matched column to `exact` or
+                `possible`.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: object
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        dataset = DatasetDAO.find_by_id(pk)
+        if not dataset or not security_manager.can_access_datasource(dataset):
+            return self.response_404()
+        try:
+            security_manager.raise_for_editorship(dataset)
+        except SupersetSecurityException:
+            return self.response_403()
+        try:
+            payload = ColumnUsageRequestSchema().load(request.json)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+
+        related = DatasetDAO.get_related_objects(dataset.id)
+        charts = [c for c in related["charts"] if security_manager.can_access_chart(c)]
+        dashboards = [
+            d for d in related["dashboards"] if security_manager.can_access_dashboard(d)
+        ]
+        return self.response(
+            200,
+            result=find_column_usage(dataset, payload["columns"], charts, dashboards),
+        )
+
     @expose("/", methods=("DELETE",))
     @protect()
     @safe
@@ -2202,10 +2284,16 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 for f in detailed_rls
             ]
 
-        return set_version_etag(
+        result = set_version_etag(
             self.response(200, **response),
             entity_concurrency_token(SqlaTable, table.id, table.uuid),
         )
+        # The ETag tracks the dataset's own version, but the body also carries
+        # data that changes without a new version, such as the RLS rules
+        # linked to the dataset. Keep browsers from storing it, so that a
+        # conditional request answered 304 never brings back a stale body.
+        result.headers["Cache-Control"] = "no-store"
+        return result
 
     @expose("/<int:pk>/partition_mapping/preview/", methods=("POST",))
     @protect()
@@ -2766,6 +2854,17 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             description: >-
               Version UUID as returned by the list-versions endpoint.
               Stable across retention pruning.
+          - in: header
+            schema:
+              type: string
+            name: If-Match
+            required: false
+            description: >-
+              Optional optimistic-concurrency guard. Pass the ``ETag``
+              returned by a prior read of this dataset (or of its version
+              list); the restore is refused with 412 if the dataset has
+              changed since. Without the header the restore runs
+              unconditionally.
           responses:
             200:
               description: Dataset was restored
@@ -2784,6 +2883,20 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            412:
+              description: >-
+                The dataset changed since the version identified by the
+                request's ``If-Match`` header; nothing was restored. The
+                response's ``ETag`` carries the live version: refetch the
+                dataset before retrying, since the same request will fail
+                again.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
             422:
               $ref: '#/components/responses/422'
         """
