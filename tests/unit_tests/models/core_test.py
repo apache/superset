@@ -2610,19 +2610,24 @@ def test_apply_limit_to_sql_preserves_restrictions(
         assert connection.execute(limited).fetchall() == expected
 
 
-@pytest.mark.parametrize("top", ["50 PERCENT", "5 WITH TIES", "(1 + 4)", "0", "1", "5"])
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "top", ["10 PERCENT", "50 PERCENT", "5 WITH TIES", "(1 + 4)", "0", "1", "5"]
+)
 @pytest.mark.parametrize(
     "projection", ["COUNT(*)", "1, 2", "1 AS n, 2 AS n", "a.*, b.*"]
 )
-def test_apply_limit_to_sql_bounds_tsql_without_derived_tables(
-    top: str, projection: str, mocker: MockerFixture
+def test_apply_limit_to_sql_bounds_tsql_and_ase_without_derived_tables(
+    engine: str, top: str, projection: str, mocker: MockerFixture
 ) -> None:
     """Legacy SQL-only caps must work without relying on the executor cursor."""
-    from superset.db_engine_specs.mssql import MssqlEngineSpec
+    from superset.db_engine_specs import get_engine_spec
     from superset.sql.parse import SQLScript
 
     database = Database(database_name="test_database", sqlalchemy_uri="sqlite://")
-    mocker.patch.object(database, "get_db_engine_spec", return_value=MssqlEngineSpec)
+    mocker.patch.object(
+        database, "get_db_engine_spec", return_value=get_engine_spec(engine)
+    )
     sql = (
         f"SELECT TOP {top} {projection} "  # noqa: S608
         "FROM a JOIN b ON a.id = b.id ORDER BY 1"
@@ -2633,7 +2638,7 @@ def test_apply_limit_to_sql_bounds_tsql_without_derived_tables(
         "FROM a JOIN b ON a.id = b.id ORDER BY 1"
     )
 
-    assert database.apply_limit_to_sql(sql, 2) == SQLScript(expected, "mssql").format()
+    assert database.apply_limit_to_sql(sql, 2) == SQLScript(expected, engine).format()
 
 
 def test_database_execute_delegates_to_sql_executor(mocker: MockerFixture) -> None:

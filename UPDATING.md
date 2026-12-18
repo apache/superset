@@ -235,6 +235,19 @@ assists people when migrating to a new version.
   users who had chosen dark mode are returned to light mode. Define
   `THEME_DARK` again to keep dark mode available.
 
+- https://github.com/apache/superset/pull/47080 : SQL Server and SAP ASE
+  connections with **Allow DML** disabled reject bare stored-procedure calls
+  such as `sp_help 'x'`, as well as explicit `EXEC`/`EXECUTE` calls. Superset
+  cannot determine whether a procedure writes data. On SQL Server and SAP ASE,
+  unknown commands, incomplete queries, and unclassified opaque scripting bodies
+  are also blocked, even if a token scan finds no known writes; BigQuery opaque
+  scripting is blocked too. Enable **Allow DML** only
+  for connections where procedure execution is intended. SQL Anywhere has its
+  own engine key, `sybase_sqlany`. Operator-configured
+  `DISALLOWED_SQL_TABLES["sybase"]` entries no longer apply to SQL Anywhere
+  connections; add those entries under `DISALLOWED_SQL_TABLES["sybase_sqlany"]`
+  to retain the same restrictions.
+
 - The default Superset Docker image now uses Python 3.12.
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory

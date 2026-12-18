@@ -19,11 +19,31 @@
 import copy
 from unittest.mock import MagicMock, patch
 
+import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset.commands.importers.v1.examples import transpile_virtual_dataset_sql
 from superset.examples.utils import _normalize_dataset_schema
 from superset.utils import json as utils_json
+
+
+@pytest.mark.parametrize("source_engine", [None, "postgresql"])
+def test_transpile_virtual_dataset_sql_timestamp_to_ase(
+    mocker: MockerFixture, source_engine: str | None
+) -> None:
+    """Import date-time casts into ASE without converting them to row versions."""
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = "sybase"
+    config = {
+        "table_name": "t",
+        "sql": "SELECT CAST(x AS TIMESTAMP) FROM t",
+        "source_db_engine": source_engine,
+    }
+
+    transpile_virtual_dataset_sql(config, 1)
+
+    assert config["sql"] == "SELECT CAST(x AS DATETIME) FROM t"
 
 
 def test_transpile_virtual_dataset_sql_no_sql():

@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from pytest_mock import MockerFixture
+
 
 def test_identifier_quote_uses_square_brackets() -> None:
     """SAP ASE's `quoted_identifier` option defaults to OFF, so double quotes
@@ -27,3 +29,30 @@ def test_identifier_quote_uses_square_brackets() -> None:
         "end": "]",
         "escape_by_doubling": True,
     }
+
+
+def test_generate_yaml_docs_keeps_ase_and_sqlany_separate(
+    mocker: MockerFixture,
+) -> None:
+    """SQL Anywhere must not overwrite ASE's documentation or inherit its metadata."""
+    from superset.db_engine_specs.lib import generate_yaml_docs
+    from superset.db_engine_specs.sybase import SQLAnywhereEngineSpec, SybaseEngineSpec
+
+    mocker.patch(
+        "superset.db_engine_specs.lib.load_engine_specs",
+        return_value=[SybaseEngineSpec, SQLAnywhereEngineSpec],
+    )
+
+    docs = generate_yaml_docs()
+
+    assert docs["SAP Sybase"]["engine"] == "sybase"
+    for key, value in SybaseEngineSpec.metadata.items():
+        assert docs["SAP Sybase"]["documentation"][key] == value
+    assert docs["SAP SQL Anywhere"]["engine"] == "sybase_sqlany"
+    for key, value in SQLAnywhereEngineSpec.metadata.items():
+        assert docs["SAP SQL Anywhere"]["documentation"][key] == value
+    assert SQLAnywhereEngineSpec.metadata is not SybaseEngineSpec.metadata
+    assert "SQL Anywhere" in docs["SAP SQL Anywhere"]["documentation"]["description"]
+    assert docs["SAP SQL Anywhere"]["documentation"]["connection_string"].startswith(
+        "sybase_sqlany+"
+    )
