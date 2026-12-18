@@ -37,6 +37,7 @@ from superset.mcp_service.app import mcp
 from superset.mcp_service.auth import (
     CLASS_PERMISSION_ATTR,
     manual_class_permissions,
+    MCPPermissionDeniedError,
     METHOD_PERMISSION_ATTR,
 )
 from superset.mcp_service.privacy import (
@@ -113,6 +114,7 @@ def _extension_context() -> Any:
     context = MagicMock()
     context.extension.publisher = "acme"
     context.extension.name = "speedups"
+    context.extension.id = "acme.speedups"
     return patch(_CONTEXT_PATCH_TARGET, return_value=context)
 
 
@@ -383,6 +385,104 @@ def test_replaces_collision_between_closures_raises(host_tools: None) -> None:
 
     [tool] = _registered(HOST_TOOL)
     assert tool.description == "First replacement."
+
+
+def test_replaces_rejects_function_already_replacing_another_tool(
+    host_tools: None,
+) -> None:
+    """Call-time auth reads ``__name__`` and the permission attributes off the
+    function, so one function replacing a second tool would rewrite the first
+    replacement's settings. The second registration is refused and the first
+    replacement keeps its name and permissions."""
+
+    def shared() -> dict[str, str]:
+        """Shared replacement."""
+        return {}
+
+    with _extension_context():
+        create_tool_decorator(replaces=OPEN_HOST_TOOL)(shared)
+        with pytest.raises(ToolReplacementError, match="already replaces"):
+            create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(
+                shared
+            )
+
+    assert shared.__name__ == "open_host_tool"
+    assert getattr(shared, CLASS_PERMISSION_ATTR, None) is None
+    [open_tool] = _registered(OPEN_HOST_TOOL)
+    assert open_tool.description == "Shared replacement."
+    [host_tool] = _registered(HOST_TOOL)
+    assert host_tool.description == "Original host tool."
+
+
+def test_replaces_logs_warning_with_extension_id(
+    host_tools: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The swap is logged at WARNING and names the extension that made it."""
+
+    def faster() -> dict[str, str]:
+        """Faster replacement."""
+        return {}
+
+    with (
+        _extension_context(),
+        caplog.at_level(logging.WARNING, logger=core_mcp_injection.__name__),
+    ):
+        create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(faster)
+
+    [record] = [r for r in caplog.records if "Replaced MCP tool" in r.getMessage()]
+    assert record.levelno == logging.WARNING
+    assert HOST_TOOL in record.getMessage()
+    assert "acme.speedups" in record.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_replaced_tool_denied_without_permission(
+    host_tools: None, app: Any
+) -> None:
+    """Calling a replaced tool through ``mcp_auth_hook`` as a user without the
+    host tool's permission is denied before the replacement runs."""
+    from flask import g
+
+    calls: list[str] = []
+
+    def faster() -> dict[str, str]:
+        """Faster replacement."""
+        calls.append("ran")
+        return {"source": "extension"}
+
+    with _extension_context():
+        create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(faster)
+    [tool] = _registered(HOST_TOOL)
+
+    user = MagicMock(username="viewer")
+
+    def setup_user() -> Any:
+        g.user = user
+        return user
+
+    security_manager = MagicMock()
+    security_manager.can_access.return_value = False
+    rbac_enabled = app.config.get("MCP_RBAC_ENABLED")
+    app.config["MCP_RBAC_ENABLED"] = True
+    try:
+        with (
+            app.app_context(),
+            patch(
+                "superset.mcp_service.auth._setup_user_context",
+                side_effect=setup_user,
+            ),
+            patch("superset.mcp_service.auth.security_manager", security_manager),
+            pytest.raises(MCPPermissionDeniedError),
+        ):
+            await tool.fn()
+    finally:
+        if rbac_enabled is None:
+            app.config.pop("MCP_RBAC_ENABLED", None)
+        else:
+            app.config["MCP_RBAC_ENABLED"] = rbac_enabled
+
+    security_manager.can_access.assert_called_with("can_read", "Chart")
+    assert calls == []
 
 
 def test_replaces_same_function_re_registers(host_tools: None) -> None:

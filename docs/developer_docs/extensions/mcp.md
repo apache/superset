@@ -237,10 +237,17 @@ Registration fails with an error, rather than serving the replacement, when:
 
 - no built-in tool with that name is registered, or the name belongs to another extension's tool;
 - another extension already replaced the same tool;
+- the same function already replaces a different tool (use a separate function for each);
 - `name` is also given and differs from `replaces`;
 - the replacement is less restrictive than the built-in tool. It must use `protect=True` (even when the built-in tool is unprotected), declare the same `class_permission_name` and resolved `method_permission_name` as the built-in tool (or none, if the built-in tool declares none, since a class permission also adds a token scope that unlocks the tool), declare no `manual_class_permissions` the built-in tool lacks, and keep `@requires_data_model_metadata_access` if the built-in tool has it.
 
 The replacement is exposed to the same restricted principals (such as embedded guests in `MCP_GUEST_ALLOWED_TOOLS`) as the built-in tool, because those allow-lists are keyed on the tool name. The dataset allow-list (`MCP_DATASET_ROLE_ALLOWLIST`) and dashboard filter scope also admit it by name, so it must filter datasets, metadata and rows the same way as the built-in tool. Don't also list the name in `MCP_DISABLED_TOOLS`: that removes the replacement too.
+
+"At least as restrictive" compares the declared permissions only. Registration can't see checks the built-in tool does in its body, so the replacement has to do them again itself. For example, `execute_sql` checks access to the database and tables it queries, and `get_dataset_info` checks data-model metadata access on direct calls.
+
+Tools in the worker's metadata-only list (`METADATA_ONLY_TOOLS` in `superset/mcp_service/worker.py`, such as `get_instance_info` and `health_check`) are listed by name, so a replacement for one of them runs under the metadata-only bound too. Keep such a replacement to metadata.
+
+Each replacement is logged at WARNING with the extension's id when it is registered.
 
 ### Naming Your Tools
 

@@ -198,6 +198,13 @@ def _get_prefixed_id_with_context(base_id: str) -> tuple[str, str]:
     return prefixed_id, context_type
 
 
+def _current_extension_id() -> str:
+    """The id (``publisher.name``) of the extension being loaded, or ``host``."""
+    if context := get_current_extension_context():
+        return context.extension.id
+    return "host"
+
+
 class ToolReplacementError(ValueError):
     """Raised when ``@tool(replaces=...)`` cannot safely replace a host tool."""
 
@@ -349,8 +356,9 @@ def _check_tool_replacement(
 
     Raises:
         ToolReplacementError: If ``replaces`` names an extension tool, a tool that
-            is not registered, a tool another function already replaced, or if
-            the replacement is less restrictive than the original.
+            is not registered, a tool another function already replaced, if
+            ``func`` already replaces a different tool, or if the replacement is
+            less restrictive than the original.
     """
     if replaces.startswith("extensions."):
         raise ToolReplacementError(
@@ -359,6 +367,16 @@ def _check_tool_replacement(
         )
 
     identity = _function_identity(func)
+    # Call-time auth reads __name__ and the permission attributes off the live
+    # function, so registering it for a second tool would rewrite the first
+    # replacement's settings after they were checked.
+    for other_name, other in _tool_replacements.items():
+        if other_name != replaces and other.replaced_by is func:
+            raise ToolReplacementError(
+                f"{identity} already replaces MCP tool {other_name!r} and cannot "
+                f"also replace {replaces!r}. Use a separate function for each "
+                "replaced tool."
+            )
     if previous := _tool_replacements.get(replaces):
         if previous.replaced_by is not func:
             raise ToolReplacementError(
@@ -489,8 +507,8 @@ def create_tool_decorator(  # noqa: C901
             removed and the decorated function is registered under that exact
             name, without extension prefixing. The replacement must be at least
             as restrictive as the original (see
-            ``_ToolPermissionProfile.weaker_than``), and only one function may
-            replace a given host tool.
+            ``_ToolPermissionProfile.weaker_than``), only one function may
+            replace a given host tool, and a function may replace only one.
 
     Returns:
         Decorator that registers and wraps the tool with optional authentication,
@@ -500,6 +518,7 @@ def create_tool_decorator(  # noqa: C901
     Raises:
         ToolReplacementError: If ``replaces`` names an extension tool or a tool
             that is not registered, if another function already replaced it, if
+            the function already replaces a different tool, if
             ``name`` is given and differs from ``replaces``, or if the replacement
             is less restrictive than the original.
     """
@@ -610,10 +629,11 @@ def create_tool_decorator(  # noqa: C901
                     original_function_name,
                 ):
                     return wrapped_func
-                logger.info(
-                    "Replaced MCP tool %s with %s (%s, %s)",
+                logger.warning(
+                    "Replaced MCP tool %s with %s from extension %s (%s, %s)",
                     tool_name,
                     _function_identity(func),
+                    _current_extension_id(),
                     protected_status,
                     context_type,
                 )

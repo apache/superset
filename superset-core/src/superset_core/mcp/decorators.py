@@ -105,7 +105,12 @@ def tool(
               replacement must too.
 
             Only one extension may replace a given host tool; a second one fails
-            at registration. Replacing an extension tool is not supported.
+            at registration, and so does a function that already replaces a
+            different tool. Replacing an extension tool is not supported.
+
+            These checks compare declared permissions only. Any check the host
+            tool does in its body (e.g. database and table access in
+            execute_sql) must be done again by the replacement.
 
     Returns:
         Decorator function that registers and wraps the tool, or the wrapped function
