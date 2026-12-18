@@ -18,10 +18,8 @@
 from __future__ import annotations
 
 import copy
-import logging
 from typing import Any, cast, TYPE_CHECKING
 
-from flask_babel import gettext as _
 from marshmallow import Schema, validate  # noqa: F401
 from marshmallow.exceptions import ValidationError
 from sqlalchemy.orm import Session  # noqa: F401
@@ -30,12 +28,11 @@ from superset import db
 from superset.commands.base import BaseCommand
 from superset.commands.exceptions import CommandException, CommandInvalidError
 from superset.commands.importers.v1.utils import (
-    _is_missing_password_rejection,
-    ImportFormatValidationError,
     load_configs,
     load_metadata,
     load_yaml,  # noqa: F401
     METADATA_FILE_NAME,  # noqa: F401
+    summarize_validation_errors,
     validate_metadata_type,
 )
 from superset.daos.base import BaseDAO
@@ -45,57 +42,14 @@ from superset.utils.decorators import transaction
 if TYPE_CHECKING:
     from superset.datasets.schemas import ImportV1DatasetSchema
 
-logger = logging.getLogger(__name__)
-
-
-def _is_overwrite_rejection(errors: Any) -> bool:
-    """
-    Whether a validation error is the expected "already exists, pass
-    `overwrite=true`" rejection raised by ``_prevent_overwrite_existing_model``,
-    as opposed to a format/schema validation failure.
-    """
-    messages = errors if isinstance(errors, list) else [errors]
-    return any("overwrite=true" in str(message) for message in messages)
-
 
 def import_validation_error(
     model_name: str, exceptions: list[ValidationError]
 ) -> CommandInvalidError:
     """Build the import message and preserve the structured validation errors."""
-    detailed_errors = []
-    for ex in exceptions:
-        if hasattr(ex, "messages") and isinstance(ex.messages, dict):
-            for file_name, errors in ex.messages.items():
-                # The "already exists, pass overwrite=true" check and
-                # the "must provide a password for a masked field"
-                # check are both expected, user-recoverable outcomes
-                # (re-importing without the flag, or without
-                # supplying a replacement for a masked secret), not
-                # server-side problems, so they're logged at DEBUG;
-                # other validation failures (format/schema issues)
-                # stay at WARNING since they can be bugs.
-                log = (
-                    logger.debug
-                    if (
-                        _is_overwrite_rejection(errors)
-                        or _is_missing_password_rejection(errors)
-                    )
-                    else logger.warning
-                )
-                log("Validation failed for %s: %s", file_name, errors)
-                detailed_errors.append(f"{file_name}: {errors}")
-        else:
-            logger.warning("Import validation error: %s", ex)
-            detailed_errors.append(str(ex))
-
-    error_summary = "; ".join(detailed_errors)
-    message = f"Error importing {model_name}: {error_summary}"
-    if any(isinstance(ex, ImportFormatValidationError) for ex in exceptions):
-        message += ". " + _(
-            "Re-export the assets from a compatible Superset version, "
-            "then retry with the new file."
-        )
-    return CommandInvalidError(message, exceptions)
+    return CommandInvalidError(
+        summarize_validation_errors(model_name, exceptions), exceptions
+    )
 
 
 class ImportModelsCommand(BaseCommand):
