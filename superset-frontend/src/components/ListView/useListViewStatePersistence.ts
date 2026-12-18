@@ -62,11 +62,17 @@ function pickListParams(search: string): ListViewStateParams {
 /**
  * Append saved params to a search string the way the app's QueryParamProvider
  * writes them (query-string with `encode: false`), so restored URLs look the
- * same as ones the list wrote itself.
+ * same as ones the list wrote itself. Values get the same `%`, `&`, `+` and `#`
+ * escaping that RisonParam applies (see utils.ts).
  */
 function appendParams(search: string, params: ListViewStateParams): string {
   const parts = Object.entries(params).map(
-    ([name, value]) => `${name}=${value}`,
+    ([name, value]) =>
+      `${name}=${value
+        .replace(/%/g, '%25')
+        .replace(/&/g, '%26')
+        .replace(/\+/g, '%2B')
+        .replace(/#/g, '%23')}`,
   );
   const base = search.replace(/^\?/, '');
   return [base, ...parts].filter(Boolean).join('&');

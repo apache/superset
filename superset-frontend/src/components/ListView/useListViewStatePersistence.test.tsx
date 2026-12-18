@@ -290,3 +290,21 @@ test('switching the view mode is saved right away', async () => {
   goAwayAndBack();
   await waitFor(() => expect(search().viewMode).toBe('table'));
 });
+
+test.each(['R&D', 'C++', 'issue #5'])(
+  'a restored search of %s keeps its value',
+  async value => {
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ filters: rison.encode({ search: value }) }),
+    );
+    const { fetchData } = renderApp('/list');
+
+    await waitFor(() => expect(fetchData).toHaveBeenCalled());
+    expect(fetchData.mock.calls[0][0]).toMatchObject({
+      filters: [expect.objectContaining({ id: 'dashboard_title', value })],
+    });
+    expect(search().filters).toBe(rison.encode({ search: value }));
+    expect(history.location.search).not.toContain('#');
+  },
+);
