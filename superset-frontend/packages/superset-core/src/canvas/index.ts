@@ -23,8 +23,9 @@
  * A canvas places widget instances: inline ones, stored on the placement as a
  * widget id and props, or persisted ones, referenced by UUID. Widgets bring
  * their own renderers. This module lets a widget provider register the React component
- * that renders a widget type on a canvas, and lets tools (such as the chat)
- * know which canvas the user has open.
+ * that renders a widget type on a canvas, lets tools (such as the chat)
+ * know which canvas the user has open, and lets them read and operate a
+ * widget the way the user sees it, whatever renders it.
  *
  * @example
  * ```typescript
@@ -33,6 +34,8 @@
  * // Extension widget types are namespaced by the backend as
  * // `extensions.<publisher>.<extension>.<type>`.
  * canvas.registerWidgetRenderer('extensions.acme.kpi.kpi', KpiTile);
+ *
+ * const { outline, checks } = await canvas.inspectWidget('revenue-trend');
  * ```
  */
 
@@ -181,3 +184,95 @@ export declare function getActiveCanvas(): ActiveCanvas | undefined;
  * another canvas apart, compare `id`.
  */
 export declare const onDidChangeActiveCanvas: Event<ActiveCanvas | undefined>;
+
+/**
+ * What `inspectWidget` reads. Text comes first; a picture is taken only when
+ * asked for.
+ *
+ * - `outline`: the widget's roles, names, values and states, as text
+ * - `checks`: problems the page shows, see {@link WidgetCheck}
+ * - `picture`: a PNG of the widget
+ */
+export type InspectLayer = 'outline' | 'checks' | 'picture';
+
+export interface InspectOptions {
+  /** What to read. Defaults to `['outline', 'checks']`. */
+  layers?: InspectLayer[];
+  /**
+   * How long to wait, in milliseconds, for the widget to stop changing
+   * (loading, drawing, animating) before reading it. Defaults to 5000.
+   */
+  timeout?: number;
+}
+
+/** A problem the page shows in a widget. */
+export interface WidgetCheck {
+  /**
+   * - `empty`: nothing shows: no text, no control, no painted pixel
+   * - `overflow`: content larger than its box, which scrolls
+   * - `clipped`: content larger than its box, which cuts it off
+   * - `error`: an error shown in the widget, or a field marked invalid
+   * - `busy`: still loading or changing when the wait ran out
+   */
+  kind: 'empty' | 'overflow' | 'clipped' | 'error' | 'busy';
+  /** What was found, in plain words. */
+  message: string;
+  /** The element concerned, when the outline gives it a ref. */
+  ref?: string;
+}
+
+/** A widget as the user sees it. Each layer is there only if asked for. */
+export interface WidgetInspection {
+  /**
+   * The widget as an indented text tree in the YAML shape of Playwright's
+   * aria snapshots: `- role "name" [state]: value`. Elements that take
+   * input carry a `[ref=…]` to pass to {@link actOnWidget}.
+   */
+  outline?: string;
+  checks?: WidgetCheck[];
+  /** The widget as a PNG data URL. */
+  picture?: string;
+}
+
+/**
+ * What {@link actOnWidget} does. It fires the events a person's input fires,
+ * so React-controlled fields take the change.
+ *
+ * - `click`: presses the element
+ * - `type`: replaces a text field's value with `text`
+ * - `select`: picks options by label or value: in a select or combobox, or
+ *   the matching option, radio, tab or menu item of a listbox, radio group,
+ *   tab list or menu. Several values for a multiple select.
+ */
+export type WidgetAction =
+  | { type: 'click' }
+  | { type: 'type'; text: string }
+  | { type: 'select'; values: string[] };
+
+/**
+ * Reads a widget on the open canvas as the user sees it, whatever renders
+ * it: its outline, the problems it shows and, when asked, a picture. Waits
+ * for the widget to stop loading and drawing first, up to `timeout`.
+ *
+ * @param nodeId The placement's id, as `CanvasWidgetProps.nodeId` names it.
+ * @returns The layers asked for. Rejects when the open canvas has no such
+ *   placement.
+ */
+export declare function inspectWidget(
+  nodeId: string,
+  options?: InspectOptions,
+): Promise<WidgetInspection>;
+
+/**
+ * Acts on an element an outline gave a ref, then reads the widget again.
+ *
+ * @param ref A ref from the latest outline of the widget, such as `e12`.
+ * @returns The widget after the action settled, with the layers asked for
+ *   (`outline` and `checks` by default). Rejects when the ref no longer
+ *   names an element on the page, or the element can't take the action.
+ */
+export declare function actOnWidget(
+  ref: string,
+  action: WidgetAction,
+  options?: InspectOptions,
+): Promise<WidgetInspection>;

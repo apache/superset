@@ -128,3 +128,44 @@ test('active canvas changes fire on the open draft and a version preview', () =>
   ]);
   subscription.dispose();
 });
+
+test('inspectWidget reads a placement on the open canvas by its id', async () => {
+  document.body.innerHTML = `
+    <div data-node-id="revenue">
+      <div class="canvas-interactive">
+        <div class="canvas-content"><h3>Revenue</h3><button>Refresh</button></div>
+        <button aria-label="Move widget"></button>
+      </div>
+    </div>`;
+
+  const { outline, checks } = await canvas.inspectWidget('revenue', {
+    timeout: 0,
+  });
+
+  expect(outline).toMatch(
+    /^- heading "Revenue" \[level=3\]\n- button "Refresh" \[ref=e\d+\]$/,
+  );
+  expect(checks).toEqual(expect.any(Array));
+  await expect(canvas.inspectWidget('missing', { timeout: 0 })).rejects.toThrow(
+    'The open canvas has no placement "missing".',
+  );
+  document.body.innerHTML = '';
+});
+
+test('actOnWidget acts on a ref from the outline and reads the widget again', async () => {
+  document.body.innerHTML = `
+    <div data-node-id="notes">
+      <div class="canvas-content"><input aria-label="Note" value="" /></div>
+    </div>`;
+  const { outline } = await canvas.inspectWidget('notes', { timeout: 0 });
+  const ref = /\[ref=(e\d+)\]/.exec(outline ?? '')?.[1] ?? '';
+
+  const after = await canvas.actOnWidget(
+    ref,
+    { type: 'type', text: 'Check Q3' },
+    { timeout: 0 },
+  );
+
+  expect(after.outline).toBe(`- textbox "Note" [ref=${ref}]: Check Q3`);
+  document.body.innerHTML = '';
+});
