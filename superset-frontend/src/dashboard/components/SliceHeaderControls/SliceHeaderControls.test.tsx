@@ -44,17 +44,6 @@ jest.mock('src/components/Chart/chartAction', () => ({
 jest.mock('src/components/FullDataExport', () => ({
   isFullDataExportAvailable: () => mockFullDataExportAvailable,
 }));
-jest.mock('src/explore/components/DataTablesPane', () => ({
-  ResultsPaneOnDashboard: ({
-    columnDisplayNames,
-  }: {
-    columnDisplayNames?: Record<string, string>;
-  }) => (
-    <div data-test="results-pane">
-      {JSON.stringify(columnDisplayNames ?? {})}
-    </div>
-  ),
-}));
 jest.mock('src/utils/downloadAsImage', () =>
   jest.fn(() => jest.fn().mockResolvedValue(undefined)),
 );
