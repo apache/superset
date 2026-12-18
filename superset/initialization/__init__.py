@@ -692,8 +692,11 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             logger.info("ENABLE_EXTENSIONS is off at startup; extensions not loaded")
 
     def init_extensions(self) -> None:
+        """Load extension entrypoints and register their file importers."""
+        from superset.commands.database.uploaders.registration import (
+            load_extension_file_importers,
+        )
         from superset.extensions.utils import (
-            eager_import,
             get_extensions,
             install_in_memory_importer,
         )
@@ -720,7 +723,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             if backend and backend.entrypoint:
                 try:
                     with extension_context(extension.manifest):
-                        eager_import(backend.entrypoint)
+                        load_extension_file_importers(backend.entrypoint)
 
                 except Exception:  # pylint: disable=broad-except
                     # Surface extension-initialization failures through the

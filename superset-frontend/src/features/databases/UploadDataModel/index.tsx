@@ -20,13 +20,17 @@ import {
   FunctionComponent,
   useEffect,
   useMemo,
+  useRef,
   useState,
   ReactNode,
-  FC,
 } from 'react';
 
 import { t } from '@apache-superset/core/translation';
-import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
+import {
+  getClientErrorObject,
+  selectClientErrorMessage,
+  SupersetClient,
+} from '@superset-ui/core';
 import { SupersetTheme } from '@apache-superset/core/theme';
 import {
   Button,
@@ -58,6 +62,7 @@ import {
 } from './styles';
 import ColumnsPreview from './ColumnsPreview';
 import StyledFormItemWithTip from './StyledFormItemWithTip';
+import { isBuiltInUploadFormat } from './uploadFormats';
 
 type UploadType = 'csv' | 'excel' | 'columnar';
 
@@ -67,7 +72,8 @@ interface UploadDataModalProps {
   onHide: () => void;
   show: boolean;
   allowedExtensions: string[];
-  type: UploadType;
+  type: string;
+  formatName?: string;
   fileListOverride?: File[];
 }
 
@@ -111,8 +117,21 @@ const UploadTypeToSpecificFields: Record<UploadType, string[]> = {
   columnar: ColumnarSpecificFields,
 };
 
-const isFieldATypeSpecificField = (field: string, type: UploadType) =>
-  UploadTypeToSpecificFields[type].includes(field);
+const getSpecificFields = (type: string) =>
+  isBuiltInUploadFormat(type) ? UploadTypeToSpecificFields[type] : [];
+
+const isFieldATypeSpecificField = (field: string, type: string) =>
+  getSpecificFields(type).includes(field);
+
+interface UploadSource {
+  id: string;
+  name: string;
+}
+
+interface UploadMetadata {
+  items?: { sheet_name: string; column_names: string[] }[];
+  sources?: UploadSource[];
+}
 
 interface UploadInfo {
   table_name: string;
@@ -158,15 +177,6 @@ const defaultUploadInfo: UploadInfo = {
   column_data_types: '',
 };
 
-// Allowed extensions to accept for file upload, users can always override this
-// by selecting all file extensions on the OS file picker. Also ".txt" will
-// allow all files to be selected.
-const allowedExtensionsToAccept = {
-  csv: '.csv, .tsv',
-  excel: '.xls, .xlsx',
-  columnar: '.parquet, .zip',
-};
-
 const extensionsToLabel: Record<UploadType, string> = {
   csv: 'CSV',
   excel: 'Excel',
@@ -174,7 +184,7 @@ const extensionsToLabel: Record<UploadType, string> = {
 };
 
 export const validateUploadFileExtension = (
-  file: UploadFile<any>,
+  file: Pick<UploadFile, 'name'>,
   allowedExtensions: string[],
 ) => {
   const extensionMatch = file.name.match(/.+\.([^.]+)$/);
@@ -208,14 +218,23 @@ const SwitchContainer = ({
   </StyledSwitchContainer>
 );
 
-const UploadDataModalTitle: FC<{ type: UploadType }> = ({ type }) => {
+function UploadDataModalTitle({
+  type,
+  formatName,
+}: {
+  type: string;
+  formatName?: string;
+}) {
   const uploadTitles = {
     csv: t('CSV upload'),
     excel: t('Excel upload'),
     columnar: t('Columnar upload'),
   };
-  return <ModalTitleWithIcon title={uploadTitles[type] || t('Upload')} />;
-};
+  const title = isBuiltInUploadFormat(type)
+    ? uploadTitles[type]
+    : t('%(format)s upload', { format: formatName ?? type });
+  return <ModalTitleWithIcon title={title} />;
+}
 
 const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
   addDangerToast,
@@ -224,12 +243,17 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
   show,
   allowedExtensions,
   type = 'csv',
+  formatName,
   fileListOverride,
 }) => {
   const [form] = Form.useForm();
   const [currentDatabaseId, setCurrentDatabaseId] = useState<number>(0);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [columns, setColumns] = useState<string[]>([]);
+  const isExtension = !isBuiltInUploadFormat(type);
+  const [sources, setSources] = useState<UploadSource[]>();
+  const metadataRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => metadataRequest.current?.abort(), []);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [sheetsColumnNames, setSheetsColumnNames] = useState<
     Record<string, string[]>
@@ -322,6 +346,8 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
   };
 
   const clearModal = () => {
+    metadataRequest.current?.abort();
+    setSources(undefined);
     setFileList([]);
     setColumns([]);
     setCurrentSchema('');
@@ -332,6 +358,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     setPreviewUploadedFile(true);
     setFileLoading(false);
     setSheetsColumnNames({});
+    setCurrentDataframeIndex(false);
     form.resetFields();
   };
 
@@ -383,75 +410,94 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     [currentDatabaseId],
   );
 
+  const resetFileMetadata = () => {
+    metadataRequest.current?.abort();
+    setFileLoading(false);
+    setSources(undefined);
+    setColumns([]);
+    setSheetNames([]);
+    setSheetsColumnNames({});
+    form.setFieldsValue({ sheet_name: undefined, source_id: undefined });
+  };
+
   const loadFileMetadata = (file: File) => {
-    const fields = form.getFieldsValue();
-    const mergedValues = { ...defaultUploadInfo, ...fields };
+    resetFileMetadata();
+    if (
+      (!isExtension && !previewUploadedFile) ||
+      !validateUploadFileExtension(file, allowedExtensions)
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    metadataRequest.current = controller;
     const formData = new FormData();
     formData.append('file', file);
     if (type === 'csv') {
-      formData.append('delimiter', mergedValues.delimiter);
+      formData.append('delimiter', delimiter);
     }
     formData.append('type', type);
     setFileLoading(true);
-    return SupersetClient.post({
+    SupersetClient.post({
       endpoint: '/api/v1/database/upload_metadata/',
       body: formData,
       headers: { Accept: 'application/json' },
+      signal: controller.signal,
     })
-      .then(response => {
-        const { items } = response.json.result;
-        if (items && type !== 'excel') {
-          setColumns(items[0].column_names);
-        } else {
-          const { allSheetNames, sheetColumnNamesMap } = items.reduce(
-            (
-              acc: {
-                allSheetNames: string[];
-                sheetColumnNamesMap: Record<string, string[]>;
-              },
-              item: { sheet_name: string; column_names: string[] },
-            ) => {
-              acc.allSheetNames.push(item.sheet_name);
-              acc.sheetColumnNamesMap[item.sheet_name] = item.column_names;
-              return acc;
-            },
-            { allSheetNames: [], sheetColumnNamesMap: {} },
+      .then(({ json }) => {
+        if (controller.signal.aborted) return;
+
+        const metadata = json.result as UploadMetadata | undefined;
+        if (isExtension) {
+          setSources(metadata?.sources ?? []);
+          return;
+        }
+        const items = metadata?.items ?? [];
+        setColumns(items[0]?.column_names ?? []);
+        if (type === 'excel' && items.length) {
+          const names = items.map(item => item.sheet_name);
+          setSheetNames(names);
+          form.setFieldsValue({ sheet_name: names[0] });
+          setSheetsColumnNames(
+            Object.fromEntries(
+              items.map(item => [item.sheet_name, item.column_names]),
+            ),
           );
-          setColumns(items[0].column_names);
-          setSheetNames(allSheetNames);
-          form.setFieldsValue({ sheet_name: allSheetNames[0] });
-          setSheetsColumnNames(sheetColumnNamesMap);
         }
       })
       .catch(response =>
         getClientErrorObject(response).then(error => {
-          addDangerToast(error.error || 'Error');
-          setColumns([]);
-          form.setFieldsValue({ sheet_name: undefined });
-          setSheetNames([]);
+          if (!controller.signal.aborted) {
+            addDangerToast(
+              selectClientErrorMessage(error, t('Unable to inspect the file.')),
+            );
+          }
         }),
       )
       .finally(() => {
-        setFileLoading(false);
+        if (!controller.signal.aborted) setFileLoading(false);
       });
   };
 
   const getAllFieldsNotInType = (): string[] => {
-    const specificFields = UploadTypeToSpecificFields[type] || [];
+    const specificFields = getSpecificFields(type);
     return [...AllSpecificFields].filter(
       field => !specificFields.includes(field),
     );
   };
 
-  const appendFormData = (formData: FormData, data: Record<string, any>) => {
+  const appendFormData = (
+    formData: FormData,
+    data: Record<string, unknown>,
+  ) => {
     const allFieldsNotInType = getAllFieldsNotInType();
     Object.entries(data).forEach(([key, value]) => {
       if (
         !allFieldsNotInType.includes(key) &&
+        !(isExtension && key === 'columns_read') &&
         value !== undefined &&
         value !== null
       ) {
-        formData.append(key, value);
+        formData.append(key, String(value));
       }
     });
   };
@@ -466,6 +512,12 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     delete fields.database;
     fields.schema = currentSchema;
     const mergedValues = { ...defaultUploadInfo, ...fields };
+    if (
+      isExtension &&
+      !sources?.some(source => source.id === fields.source_id)
+    ) {
+      return;
+    }
     const formData = new FormData();
     const file = fileList[0]?.originFileObj;
     if (file) {
@@ -497,9 +549,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
 
   const onRemoveFile = (removedFile: UploadFile) => {
     setFileList(fileList.filter(file => file.uid !== removedFile.uid));
-    setColumns([]);
-    setSheetNames([]);
-    form.setFieldsValue({ sheet_name: undefined });
+    resetFileMetadata();
     return false;
   };
 
@@ -519,21 +569,15 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
       label: sheetName,
     }));
 
-  const onChangeFile = async (info: UploadChangeParam<any>) => {
-    setFileList([
-      {
-        ...info.file,
-        status: 'done',
-      },
-    ]);
-    if (!previewUploadedFile) {
-      return;
-    }
-    await loadFileMetadata(info.file.originFileObj);
+  const onChangeFile = (info: UploadChangeParam) => {
+    const file = info.file.originFileObj;
+    if (!file) return;
+    setFileList([{ ...info.file, status: 'done' }]);
+    loadFileMetadata(file);
   };
 
   useEffect(() => {
-    if (fileListOverride?.length) {
+    if (show && fileListOverride?.length) {
       setFileList(
         fileListOverride.map(file => ({
           uid: file.name,
@@ -542,22 +586,14 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
           status: 'done' as const,
         })),
       );
-      if (previewUploadedFile) {
-        loadFileMetadata(fileListOverride[0]).then(r => r);
-      }
+      loadFileMetadata(fileListOverride[0]);
     }
-  }, [fileListOverride, previewUploadedFile]);
+  }, [fileListOverride, show]);
 
   useEffect(() => {
-    if (
-      columns.length > 0 &&
-      fileList.length > 0 &&
-      fileList[0].originFileObj instanceof File
-    ) {
-      if (!previewUploadedFile) {
-        return;
-      }
-      loadFileMetadata(fileList[0].originFileObj).then(r => r);
+    const file = fileList[0]?.originFileObj;
+    if (type === 'csv' && file instanceof File && previewUploadedFile) {
+      loadFileMetadata(file);
     }
   }, [delimiter]);
 
@@ -568,23 +604,26 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     }
   }, [show]);
 
-  const validateUpload = (_: any, _value: string) => {
+  const hasInvalidExtension =
+    fileList.length > 0 &&
+    !validateUploadFileExtension(fileList[0], allowedExtensions);
+  const invalidExtensionMessage = t(
+    'Upload a file with a valid extension. Valid: [%s]',
+    allowedExtensions.join(','),
+  );
+
+  const validateUpload = () => {
     if (fileList.length === 0) {
       return Promise.reject(t('Uploading a file is required'));
     }
-    if (!validateUploadFileExtension(fileList[0], allowedExtensions)) {
-      return Promise.reject(
-        t(
-          'Upload a file with a valid extension. Valid: [%s]',
-          allowedExtensions.join(','),
-        ),
-      );
+    if (hasInvalidExtension) {
+      return Promise.reject(invalidExtensionMessage);
     }
     return Promise.resolve();
   };
 
   const validateDatabase = (
-    _: any,
+    _: unknown,
     value: { value: number; label: string } | null | undefined,
   ) => {
     if (!value?.value) {
@@ -592,6 +631,10 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     }
     return Promise.resolve();
   };
+
+  const fileLabel = isBuiltInUploadFormat(type)
+    ? extensionsToLabel[type]
+    : (formatName ?? type);
 
   return (
     <Modal
@@ -601,6 +644,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
         formStyles(theme),
       ]}
       primaryButtonLoading={isLoading}
+      disablePrimaryButton={isExtension && (fileLoading || !sources?.length)}
       name="database"
       data-test="upload-modal"
       onHandledPrimaryAction={form.submit}
@@ -609,7 +653,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
       primaryButtonName={t('Upload')}
       centered
       show={show}
-      title={<UploadDataModalTitle type={type} />}
+      title={<UploadDataModalTitle type={type} formatName={formatName} />}
     >
       <Form
         form={form}
@@ -639,17 +683,24 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
                     <Col span={24}>
                       <StyledFormItem
                         label={t('%(label)s file', {
-                          label: extensionsToLabel[type],
+                          label: fileLabel,
                         })}
                         name="file"
                         required
+                        extra={
+                          isExtension && hasInvalidExtension
+                            ? invalidExtensionMessage
+                            : undefined
+                        }
                         rules={[{ validator: validateUpload }]}
                       >
                         <Upload
                           name="modelFile"
                           id="modelFile"
                           data-test="model-file-input"
-                          accept={allowedExtensionsToAccept[type]}
+                          accept={allowedExtensions
+                            .map(ext => `.${ext}`)
+                            .join(',')}
                           fileList={fileList}
                           onChange={onChangeFile}
                           onRemove={onRemoveFile}
@@ -667,24 +718,59 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
                       </StyledFormItem>
                     </Col>
                   </Row>
-                  <Row>
-                    <Col span={24}>
-                      <StyledFormItem>
-                        <SwitchContainer
-                          label={t('Preview uploaded file')}
-                          dataTest="previewUploadedFile"
-                          onChange={onChangePreviewUploadedFile}
-                          checked={previewUploadedFile}
-                        />
-                      </StyledFormItem>
-                    </Col>
-                  </Row>
-                  {previewUploadedFile && (
+                  {isExtension ? (
                     <Row>
                       <Col span={24}>
-                        <ColumnsPreview columns={columns} />
+                        <StyledFormItem
+                          label={t('Source')}
+                          name="source_id"
+                          rules={[
+                            {
+                              required: true,
+                              message: t('Selecting a source is required'),
+                            },
+                          ]}
+                          extra={
+                            sources?.length === 0
+                              ? t('No sources were found in this file.')
+                              : undefined
+                          }
+                        >
+                          <Select
+                            ariaLabel={t('Select a source')}
+                            placeholder={t('Select a source to upload')}
+                            loading={fileLoading}
+                            disabled={!sources?.length}
+                            options={(sources ?? []).map(source => ({
+                              value: source.id,
+                              label: source.name,
+                            }))}
+                          />
+                        </StyledFormItem>
                       </Col>
                     </Row>
+                  ) : (
+                    <>
+                      <Row>
+                        <Col span={24}>
+                          <StyledFormItem>
+                            <SwitchContainer
+                              label={t('Preview uploaded file')}
+                              dataTest="previewUploadedFile"
+                              onChange={onChangePreviewUploadedFile}
+                              checked={previewUploadedFile}
+                            />
+                          </StyledFormItem>
+                        </Col>
+                      </Row>
+                      {previewUploadedFile && (
+                        <Row>
+                          <Col span={24}>
+                            <ColumnsPreview columns={columns} />
+                          </Col>
+                        </Row>
+                      )}
+                    </>
                   )}
                   <Row>
                     <Col span={24}>
@@ -913,25 +999,27 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
               label: <Typography.Text strong>{t('Columns')}</Typography.Text>,
               children: (
                 <>
-                  <Row>
-                    <Col span={24}>
-                      <StyledFormItem
-                        label={t('Columns to read')}
-                        name="columns_read"
-                      >
-                        <Select
-                          ariaLabel={t('Choose columns to read')}
-                          mode="multiple"
-                          options={columnsToOptions()}
-                          allowClear
-                          allowNewOptions
-                          placeholder={t(
-                            'List of the column names that should be read',
-                          )}
-                        />
-                      </StyledFormItem>
-                    </Col>
-                  </Row>
+                  {!isExtension && (
+                    <Row>
+                      <Col span={24}>
+                        <StyledFormItem
+                          label={t('Columns to read')}
+                          name="columns_read"
+                        >
+                          <Select
+                            ariaLabel={t('Choose columns to read')}
+                            mode="multiple"
+                            options={columnsToOptions()}
+                            allowClear
+                            allowNewOptions
+                            placeholder={t(
+                              'List of the column names that should be read',
+                            )}
+                          />
+                        </StyledFormItem>
+                      </Col>
+                    </Row>
+                  )}
                   {isFieldATypeSpecificField('column_data_types', type) && (
                     <Row>
                       <Col span={24}>

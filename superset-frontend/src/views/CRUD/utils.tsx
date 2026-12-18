@@ -41,7 +41,6 @@ import type {
   ListViewFilterValue as FilterValue,
 } from 'src/components';
 import SupersetText from 'src/utils/textUtils';
-import { findPermission } from 'src/utils/findPermission';
 import { User } from 'src/types/bootstrapTypes';
 import getBootstrapData from 'src/utils/getBootstrapData';
 import { RecentActivity, WelcomeTable } from 'src/features/home/types';
@@ -657,30 +656,6 @@ export const checkUploadExtensions = (
     return intersection(perm, cons).length > 0;
   }
   return false;
-};
-
-export const uploadUserPerms = (
-  roles: Record<string, [string, string][]>,
-  csvExt: Array<string>,
-  colExt: Array<string>,
-  excelExt: Array<string>,
-  allowedExt: Array<string>,
-) => {
-  const canUploadCSV =
-    findPermission('can_upload', 'Database', roles) &&
-    checkUploadExtensions(csvExt, allowedExt);
-  const canUploadColumnar =
-    checkUploadExtensions(colExt, allowedExt) &&
-    findPermission('can_upload', 'Database', roles);
-  const canUploadExcel =
-    checkUploadExtensions(excelExt, allowedExt) &&
-    findPermission('can_upload', 'Database', roles);
-  return {
-    canUploadCSV,
-    canUploadColumnar,
-    canUploadExcel,
-    canUploadData: canUploadCSV || canUploadColumnar || canUploadExcel,
-  };
 };
 
 export function getFilterValues(
