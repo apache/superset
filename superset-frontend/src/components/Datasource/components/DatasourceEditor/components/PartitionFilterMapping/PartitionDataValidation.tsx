@@ -47,7 +47,7 @@ interface Props {
   partitionColumn: string;
   valueTransform: string;
   isMonotonic: boolean;
-  /** The example's value; with no keys given, the partitions around it are read. */
+  /** The example's value; with no keys given, rows near it are read. */
   sampleValues: string[];
   operator: string;
 }
@@ -87,7 +87,7 @@ function useDataCheck(props: Props) {
     );
   }, [identity]);
 
-  /** Checks `keys`, or without them the partitions around the example. */
+  /** Checks `keys`, or without them the rows near the example. */
   const run = async (keys?: string[]) => {
     runs.current += 1;
     const thisRun = runs.current;
@@ -267,10 +267,9 @@ function CheckResult({
 /**
  * "Check against data": compare the conversion with stored rows, in one click.
  *
- * Reads at most 50 rows from each of up to three partitions, so only on
- * request, never on typing. The partitions are the ones around the example's
- * key, picked by the server; where they hold no rows, the owner can name
- * other keys instead.
+ * Reads up to 50 rows near the example, from about two days of partitions,
+ * so only on request, never on typing. The server picks them; where there
+ * are none, the owner can name other partition keys instead.
  */
 export default function PartitionDataValidation(props: Props) {
   const theme = useTheme();

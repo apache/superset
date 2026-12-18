@@ -19,9 +19,9 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, time, timedelta
+from datetime import timedelta
 from decimal import Decimal
-from typing import Any, cast, TYPE_CHECKING
+from typing import Any, cast, NamedTuple, TYPE_CHECKING
 
 import pandas as pd
 from flask_babel import gettext as _
@@ -50,9 +50,22 @@ from superset.utils.core import (
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
 
-# How far from the example's day its neighbouring keys are looked for: an hour
-# first, so hourly keys get the adjacent hours, then a day.
-_NEIGHBOUR_STEPS = (timedelta(hours=1), timedelta(days=1))
+# How far either side of the example the one-click check reads rows: enough to
+# find some, and clear of midnight, where day and hour buckets meet.
+_EXAMPLE_WINDOW = timedelta(hours=1)
+
+
+class _Read(NamedTuple):
+    """One sampling query, and how messages name what it read."""
+
+    filters: list[dict[str, Any]]
+    label: str
+    #: A time column and the range of it to read, as a chart's time range.
+    window: tuple[str, str] | None = None
+
+
+def _equals(column: str, key: int) -> dict[str, Any]:
+    return {"col": column, "op": "==", "val": key}
 
 
 def validate_partition_data(
@@ -68,9 +81,9 @@ def validate_partition_data(
 
     Each row's own stored key is the reference, never the transform's output:
     an output found in another partition is still wrong for this row. Without
-    ``partition_values``, the partitions read are the ones around
-    ``example_value`` (`_example_partition_keys`). Sampling is diagnostic,
-    never a persistent or universal mirror verdict.
+    ``partition_values``, the rows read are the ones near ``example_value``
+    (`_example_reads`). Sampling is diagnostic, never a persistent or
+    universal mirror verdict.
     """
     result: dict[str, Any] = {
         "status": "inconclusive",
@@ -78,7 +91,7 @@ def validate_partition_data(
         "skipped_rows": 0,
         "mismatch_count": 0,
         "partitions_checked": 0,
-        "partitions_requested": len(set(partition_values or [])),
+        "partitions_requested": 0,
         "examples": [],
     }
     target_name = partition_column or datasource.partition_column
@@ -89,115 +102,121 @@ def validate_partition_data(
         return result
     # Declined above when empty.
     transform = cast(str, value_transform)
+    target = cast(str, target_name)
 
     # After the declines: they vet the transform before the engine sees it.
-    keys = (
-        remove_duplicates(int(value) for value in partition_values)
-        if partition_values is not None
-        else _example_partition_keys(
-            datasource, mapped_column, transform, example_value
+    if partition_values is not None:
+        keys = remove_duplicates(int(value) for value in partition_values)
+        result["partitions_requested"] = len(keys)
+        reads = [_Read([_equals(target, key)], str(key)) for key in keys]
+    else:
+        reads = _example_reads(
+            datasource, mapped_column, target, transform, example_value
         )
-    )
-    if not keys:
+    if not reads:
         result["message"] = _("Couldn't work out partition keys from the example.")
         return result
-    result["partitions_requested"] = len(keys)
     context = QueryContextFactory().create(
         datasource={"type": datasource.type, "id": datasource.id},
         queries=[
             {
-                "columns": [mapped_column, target_name],
-                "filters": [{"col": target_name, "op": "==", "val": key}],
+                "columns": [mapped_column, target],
+                "filters": read.filters,
                 "row_limit": 50,
-                "time_range": "No filter",
+                "granularity": read.window[0] if read.window else None,
+                "time_range": read.window[1] if read.window else "No filter",
                 "orderby": [],
             }
-            for key in keys
+            for read in reads
         ],
         force=True,
     )
     # Editorship alone does not authorize reading the underlying data.
     context.raise_for_access()
-    empty_keys: list[int] = []
-    failed_keys: list[int] = []
-    for key, query in zip(keys, context.queries, strict=True):
+    stored_keys: set[Any] = set()
+    empty: list[str] = []
+    failed: list[str] = []
+    for read, query in zip(reads, context.queries, strict=True):
         try:
             # The raw datasource result retains exact integers and stored
             # timestamps, before display offsets/JSON datetime normalization.
             # Query assembly retains RLS; no chart cache or COUNT(*) is used.
             sample = datasource.query(query.to_dict())
             if sample.status != QueryStatus.SUCCESS:
-                failed_keys.append(key)
+                failed.append(read.label)
                 continue
             pairs = [
                 (_to_python_scalar(value), _to_python_scalar(key))
-                for value, key in sample.df[[mapped_column, target_name]]
+                for value, key in sample.df[[mapped_column, target]]
                 .head(50)
                 .itertuples(index=False, name=None)
             ]
-            checked = _check_row_pairs(datasource, transform, pairs, result)
+            checked = _check_row_pairs(
+                datasource, transform, pairs, result, stored_keys
+            )
             if checked is None:
-                empty_keys.append(key)
-            elif checked:
-                result["partitions_checked"] += 1
-            else:
-                failed_keys.append(key)
+                empty.append(read.label)
+            elif not checked:
+                failed.append(read.label)
         except Exception:  # pylint: disable=broad-except
             # Never turn an engine failure or incomplete sample into success.
-            failed_keys.append(key)
-    _record_verdict(result, keys, empty_keys, failed_keys)
+            failed.append(read.label)
+    result["partitions_checked"] = len(stored_keys)
+    _record_verdict(result, empty, failed)
     return result
 
 
 def _record_verdict(
     result: dict[str, Any],
-    keys: list[int],
-    empty_keys: list[int],
-    failed_keys: list[int],
+    empty: list[str],
+    failed: list[str],
 ) -> None:
-    """Set the status and message for the checked ``keys``."""
-    if unchecked := [key for key in keys if key in empty_keys + failed_keys]:
-        result["inconclusive_keys"] = [str(key) for key in unchecked]
+    """Set the status and message, given what had no rows and what failed."""
+    if empty or failed:
+        result["inconclusive_keys"] = failed + empty
     if result["mismatch_count"]:
         result["status"] = "mismatch"
         result["message"] = _("The conversion doesn't match the stored partition keys.")
-    elif failed_keys:
+    elif failed:
         result["message"] = _(
             "Couldn't read or convert the rows of partition keys %(keys)s.",
-            keys=", ".join(str(key) for key in failed_keys),
+            keys=", ".join(failed),
         )
     elif not result["partitions_checked"]:
         result["status"] = "no_data"
         result["message"] = _(
             "No rows to check in partition keys %(keys)s.",
-            keys=", ".join(str(key) for key in empty_keys),
+            keys=", ".join(empty),
         )
     else:
         # A partition with no rows neither supports nor contradicts the
-        # conversion -- a neighbour past the end of the data has none -- so
-        # the partitions that have rows decide.
+        # conversion -- a key past the end of the data has none -- so the
+        # partitions that have rows decide.
         result["status"] = "matched"
         result["message"] = _("Matched the sampled rows, not the whole dataset.")
 
 
-def _example_partition_keys(
+def _example_reads(
     datasource: SqlaTable,
     mapped_column: str,
+    target: str,
     transform: str,
     example_value: str | None,
-) -> list[int]:
-    """The keys to check when none are given: around the example's key.
+) -> list[_Read]:
+    """What to read when no keys are given: rows near the example.
 
-    A date example is taken at the start of its day, a boundary of hourly and
-    daily buckets alike, so a conversion that buckets by the hour where the
-    table is keyed by the day still lands on a stored key, and its rows show
-    the mismatch rather than an empty partition. Either side, the neighbour is
-    the nearest different key an hour or a day away: the adjacent hours for
-    hourly keys, the adjacent days for daily ones. Any other example gives its
-    own key alone.
+    For a date example, the rows within an hour of it, from the partitions
+    whose keys lie between what the conversion gives a day before and a day
+    after it. Rows are picked by their own time, not by the conversion's
+    output: the partitions a conversion names hold the rows it gets right. A
+    day's key on an hourly table names the midnight hour, whose rows all
+    convert to it, while rows at 10:47 sit in the 10:00 partition and show
+    the mismatch -- as do the rows of a table keyed by another timezone's
+    days. The key range keeps the read to about two days of partitions.
 
-    Probed as the preview probes, in the column's stored representation, in
-    one round trip. Empty where the conversion gives no whole-number key.
+    Any other example reads the partition of its own key. Probed as the
+    preview probes, in the column's stored representation, in one round
+    trip. Empty where the conversion gives no whole-number key.
     """
     # Imported here: `superset.models.helpers` imports `partition_mapping`.
     from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
@@ -210,12 +229,10 @@ def _example_partition_keys(
     source = next(c for c in datasource.columns if c.column_name == mapped_column)
     instant = _instant_from_filter_value(example_value) if source.is_dttm else None
     if instant is not None and instant.tzinfo is None:
-        day = datetime.combine(instant.date(), time.min)
-        offsets = [-step for step in reversed(_NEIGHBOUR_STEPS)]
-        offsets += [timedelta(0), *_NEIGHBOUR_STEPS]
+        day = timedelta(days=1)
         inputs = [
-            datasource._mirror_probe_value(day + offset, source)  # noqa: SLF001
-            for offset in offsets
+            datasource._mirror_probe_value(at, source)  # noqa: SLF001
+            for at in (instant - day, instant, instant + day)
         ]
     else:
         value = _probe_input(datasource, source, FilterOperator.EQUALS, [example_value])
@@ -230,19 +247,34 @@ def _example_partition_keys(
         inputs,
         fresh=True,
     )
-    if answers is None:
+    keys = [_whole_number(answer) for answer in answers or []]
+    if not keys or (key := keys[len(keys) // 2]) is None:
         return []
-    found = [_whole_number(answer) for answer in answers]
-    middle = len(found) // 2
-    if (key := found[middle]) is None:
-        return []
-
-    def nearest(candidates: list[int | None]) -> int | None:
-        return next((k for k in candidates if k is not None and k != key), None)
-
-    before = nearest(found[:middle][::-1])
-    after = nearest(found[middle + 1 :])
-    return remove_duplicates(k for k in (before, key, after) if k is not None)
+    if instant is None:
+        return [_Read([_equals(target, key)], str(key))]
+    low, high = keys[0], keys[-1]
+    if low is None or high is None or not low <= key <= high:
+        # Not in date order around the example: its own key alone.
+        low = high = key
+    return [
+        _Read(
+            [
+                {"col": target, "op": ">=", "val": low},
+                {"col": target, "op": "<=", "val": high},
+            ],
+            _(
+                "%(low)s to %(high)s, within an hour of %(example)s",
+                low=low,
+                high=high,
+                example=example_value,
+            ),
+            (
+                mapped_column,
+                f"{(instant - _EXAMPLE_WINDOW).isoformat()} : "
+                f"{(instant + _EXAMPLE_WINDOW).isoformat()}",
+            ),
+        )
+    ]
 
 
 def _whole_number(value: Any) -> int | None:
@@ -309,11 +341,13 @@ def _check_row_pairs(
     transform: str,
     pairs: list[tuple[Any, Any]],
     result: dict[str, Any],
+    stored_keys: set[Any],
 ) -> bool | None:
     """Record mismatches; whether the rows were checked, `None` if none could be.
 
-    `None` for a partition with no rows that have both values, `False` when the
-    conversion could not be evaluated on them.
+    `None` for a read with no rows that have both values, `False` when the
+    conversion could not be evaluated on them. The keys of the rows checked
+    go into ``stored_keys``.
     """
     checkable = []
     for value, key in pairs:
@@ -340,6 +374,7 @@ def _check_row_pairs(
         return False
     for (value, key), answer in zip(checkable, answers, strict=True):
         result["checked_rows"] += 1
+        stored_keys.add(key)
         if answer != key:
             result["mismatch_count"] += 1
             if len(result["examples"]) < 5:

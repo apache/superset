@@ -240,26 +240,28 @@ authority.
 ### Check against data
 
 For a physical dataset with a numeric epoch key, click **Check against data** under the
-Example line. It checks up to three partitions at once: the key the conversion gives for
-the start of the example's day (`1768435200` for 2026-01-15) and the nearest different key
-on each side, an hour away for hourly keys and a day away for daily ones. Midnight is a
-boundary of both, so a conversion that buckets by the hour where the table is keyed by the
-day still lands on a stored partition and shows the mismatch. The link is not shown for a
-text partition key, an unsaved dataset, or while the card shows an error. Superset reads
-at most 50 rows from each partition and compares each transformed business value with
-that same row's stored key. It applies your data-access permissions and row-level
-security, and does not run a total-count query.
+Example line. Superset reads at most 50 rows whose business value is within an hour of
+the example (2026-01-15 10:47:23), from the partitions whose keys lie between what the
+conversion gives a day before and a day after it, and compares each transformed business
+value with that same row's stored key. Rows are picked by their own time rather than by the
+conversion's output, so a conversion that buckets by the day where the table is keyed by
+the hour, or by UTC days where the keys are another timezone's, is caught: rows at 10:47
+are stored under keys it never gives. The key range keeps the read to about two days of
+partitions. The link is not shown for a text partition key, an unsaved dataset, or while
+the card shows an error. It applies your data-access permissions and row-level security,
+and does not run a total-count query.
 
 - **Matched N sampled rows in M partitions.** This is evidence about that sample, not
-  proof for all rows, backfills, or future ingestion. A partition with no rows does not
-  count either way.
+  proof for all rows, backfills, or future ingestion. With keys you enter, a partition
+  with no rows does not count either way.
 - **Mismatch** shows a business value, what the conversion turns it into, and the row's
   stored key; hover it for the other mismatched rows. An output found in another
   partition still fails the same-row comparison. A mismatch does not block Save.
-- **No data in these partitions.** None of the partitions had rows with both values;
-  hover it for the keys. A conversion that is off by a constant lands here too, since its
-  keys are not stored ones. Click **Check other keys…** and enter one to three existing
-  partition keys (whole numbers within the 64-bit range) to check those instead.
+- **No data in these partitions.** No rows near the example had both values; hover it
+  for the keys read. A conversion whose keys are far from the stored ones — epoch seconds
+  where the keys are `yyyyMMdd` numbers, say — lands here too. Click **Check other keys…**
+  and enter one to three existing partition keys (whole numbers within the 64-bit range)
+  to check those instead.
 - **The check failed.** Hover it for the reason: a partition whose query or conversion
   failed, or a conversion the mapping itself refuses, such as one that answers raw epoch
   instants. In that case no rows are sampled: rows on the hour boundary would match it

@@ -721,9 +721,10 @@ class PartitionMappingPreviewSchema(Schema):
         load_default=False,
         metadata={
             "description": (
-                "Check the partitions around the first sample value: the key "
-                "the transform gives for its day and the nearest different key "
-                "either side. Ignored when validation_partition_values is given."
+                "Check the rows within an hour of the first sample value, in "
+                "the partitions between the keys the transform gives a day "
+                "before and a day after it. Ignored when "
+                "validation_partition_values is given."
             )
         },
     )

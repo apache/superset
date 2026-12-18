@@ -211,40 +211,31 @@ def test_data_validation_checks_corresponding_rows(
 
 
 DAY = 1768435200  # 2026-01-15 00:00:00 UTC
-HOUR = 3600
 
 
 @pytest.mark.parametrize(
-    "answers,keys",
+    "answers,low,high",
     [
-        # Daily keys: an hour either side of midnight, only the hour before is
-        # another day, so the day after is a day away.
-        (
-            [DAY - 86400, DAY - 86400, DAY, DAY, DAY + 86400],
-            [DAY - 86400, DAY, DAY + 86400],
-        ),
-        # Hourly keys: the adjacent hours.
-        (
-            [DAY - 86400, DAY - HOUR, DAY, DAY + HOUR, DAY + 86400],
-            [DAY - HOUR, DAY, DAY + HOUR],
-        ),
-        # The same key all around, as monthly keys give: checked alone.
-        ([DAY] * 5, [DAY]),
-        # Whole numbers in any numeric type; others are not keys.
-        ([1.5, None, float(DAY), DAY, "x"], [DAY]),
+        # The keys a day either side bound the partitions read.
+        ([DAY - 86400, DAY, DAY + 86400], DAY - 86400, DAY + 86400),
+        # Whole numbers in any numeric type.
+        ([float(DAY - 86400), DAY, DAY + 86400], DAY - 86400, DAY + 86400),
+        # Not in date order, or no key either side: the example's key alone.
+        ([DAY + 86400, DAY, DAY - 86400], DAY, DAY),
+        ([None, DAY, "x"], DAY, DAY),
     ],
 )
-def test_without_keys_the_partitions_around_the_example_are_checked(
-    app: Flask, answers: list[Any], keys: list[int]
+def test_without_keys_rows_near_the_example_are_read(
+    app: Flask, answers: list[Any], low: int, high: int
 ) -> None:
-    """The example's day and the nearest different key either side."""
+    """Within an hour of the example, in the partitions a day either side."""
     table = _table(transform="floor(:value/3600)*3600")
     table.id = 1
     context = MagicMock()
-    context.queries = [MagicMock() for _key in keys]
+    context.queries = [MagicMock()]
     sample = SimpleNamespace(
         status=QueryStatus.SUCCESS,
-        df=pd.DataFrame({"event_time": [4000], "dt_epoch": [3600]}),
+        df=pd.DataFrame({"event_time": [4000, 4100], "dt_epoch": [3600, 3600]}),
     )
     with (
         app.app_context(),
@@ -254,7 +245,7 @@ def test_without_keys_the_partitions_around_the_example_are_checked(
         patch.object(table, "query", return_value=sample),
         patch(
             "superset.connectors.sqla.partition_validation.evaluate_transform",
-            side_effect=[answers] + [[3600]] * len(keys),
+            side_effect=[answers, [3600, 3600]],
         ) as probe,
     ):
         factory.return_value.create.return_value = context
@@ -265,20 +256,98 @@ def test_without_keys_the_partitions_around_the_example_are_checked(
             value_transform="floor(:value/3600)*3600",
             example_value="2026-01-15 10:47:23",
         )
-    # Probed at the start of the example's day, an hour and a day either side.
     assert probe.call_args_list[0].args[4] == [
-        datetime(2026, 1, 14),
-        datetime(2026, 1, 14, 23),
-        datetime(2026, 1, 15),
-        datetime(2026, 1, 15, 1),
-        datetime(2026, 1, 16),
+        datetime(2026, 1, 14, 10, 47, 23),
+        datetime(2026, 1, 15, 10, 47, 23),
+        datetime(2026, 1, 16, 10, 47, 23),
     ]
     assert probe.call_args_list[0].kwargs["fresh"] is True
-    queries = factory.return_value.create.call_args.kwargs["queries"]
-    assert [query["filters"][0]["val"] for query in queries] == keys
+    (query,) = factory.return_value.create.call_args.kwargs["queries"]
+    assert query["filters"] == [
+        {"col": "dt_epoch", "op": ">=", "val": low},
+        {"col": "dt_epoch", "op": "<=", "val": high},
+    ]
+    # Picked by their own time, not by the conversion's output.
+    assert query["granularity"] == "event_time"
+    assert query["time_range"] == "2026-01-15T09:47:23 : 2026-01-15T11:47:23"
+    assert query["row_limit"] == 50
     assert result["status"] == "matched"
-    assert result["partitions_requested"] == len(keys)
+    assert result["checked_rows"] == 2
+    # Partitions are the distinct keys of the rows checked.
+    assert result["partitions_checked"] == 1
     context.raise_for_access.assert_called_once()
+
+
+def test_rows_near_the_example_show_a_conversion_coarser_than_the_keys(
+    app: Flask,
+) -> None:
+    """
+    A day's key on an hourly table names the midnight hour, whose rows all
+    convert to it. Rows at 10:47 sit under the 10:00 key and give it away.
+    """
+    import sqlite3
+
+    from superset.common.query_context import QueryContext
+    from superset.common.query_context_factory import QueryContextFactory
+
+    table = _table(transform="day(:value)")
+    table.id = 1
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE web_events (event_time TIMESTAMP, dt_epoch BIGINT)"
+    )
+    connection.executemany(
+        "INSERT INTO web_events VALUES (?, ?)",
+        [
+            ("2026-01-15 00:20:00", DAY),
+            ("2026-01-15 10:30:00", DAY + 10 * 3600),
+            ("2026-01-15 11:15:00", DAY + 11 * 3600),
+            ("2026-01-17 10:30:00", DAY + 2 * 86400 + 10 * 3600),
+        ],
+    )
+    executed = []
+
+    def fetch(sql: str, *args: object, **kwargs: Any) -> pd.DataFrame:
+        executed.append(sql)
+        frame = pd.read_sql_query(sql, connection)
+        if mutator := kwargs.get("mutator"):
+            frame = mutator(frame)
+        return frame
+
+    def day_key(*args: Any, **kwargs: Any) -> list[int]:
+        return [
+            int(pd.Timestamp(str(value)).normalize().timestamp()) for value in args[4]
+        ]
+
+    with (
+        app.app_context(),
+        patch.object(QueryContextFactory, "_convert_to_model", return_value=table),
+        patch.object(QueryContext, "raise_for_access"),
+        patch.object(Database, "get_df", side_effect=fetch),
+        patch(
+            "superset.connectors.sqla.partition_validation._declined_before_sampling",
+            return_value=None,
+        ),
+        patch(
+            "superset.connectors.sqla.partition_validation.evaluate_transform",
+            side_effect=day_key,
+        ),
+    ):
+        result = validate_partition_data(
+            table,
+            mapped_column="event_time",
+            partition_column="dt_epoch",
+            value_transform="day(:value)",
+            example_value="2026-01-15 10:47:23",
+        )
+    connection.close()
+    (read,) = [sql for sql in executed if "FROM web_events" in sql]
+    assert "LIMIT 50" in read
+    assert result["status"] == "mismatch"
+    # The midnight row and the one two days on are outside the read.
+    assert result["checked_rows"] == 2
+    assert result["examples"][0]["stored_key"] == str(DAY + 10 * 3600)
+    assert result["examples"][0]["transformed_value"] == str(DAY)
 
 
 def test_a_non_date_example_gives_its_own_key_alone(app: Flask) -> None:
@@ -316,7 +385,7 @@ def test_a_non_date_example_gives_its_own_key_alone(app: Flask) -> None:
     assert result["status"] == "matched"
 
 
-@pytest.mark.parametrize("answers", [None, [None] * 5, ["x"] * 5])
+@pytest.mark.parametrize("answers", [None, [None] * 3, ["x"] * 3])
 def test_no_key_from_the_example_reads_no_rows(
     app: Flask, answers: list[Any] | None
 ) -> None:
