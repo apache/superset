@@ -2858,6 +2858,56 @@ def test_get_sqla_col_revalidates_rendered_jinja_expression(
         tbl_column.get_sqla_col(template_processor=template_processor)
 
 
+@pytest.mark.parametrize("strict_rls", [False, True])
+def test_get_query_str_denies_rows_under_strict_rls(
+    mocker: MockerFixture,
+    app_context: None,
+    strict_rls: bool,
+) -> None:
+    """
+    With STRICT_RLS on, a user that no RLS rule applies to gets ``(1 = 0)`` on a
+    dataset that has rules. With it off, the SQL is unchanged.
+    """
+    mocker.patch(
+        "superset.is_feature_enabled",
+        side_effect=lambda flag: flag == "STRICT_RLS" and strict_rls,
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[],
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.is_rls_exempt",
+        return_value=False,
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.rls_table_has_rules",
+        return_value=True,
+    )
+    table = SqlaTable(
+        id=42,
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+    )
+
+    sql = table.get_query_str(
+        {
+            "columns": ["a"],
+            "metrics": [],
+            "filter": [],
+            "extras": {},
+            "is_timeseries": False,
+            "row_limit": 10,
+        }
+    )
+
+    if strict_rls:
+        assert "WHERE (1 = 0)" in sql
+    else:
+        assert "WHERE" not in sql
+
+
 def test_has_extra_cache_key_calls_scans_guest_token_rls(
     mocker: MockerFixture,
 ) -> None:

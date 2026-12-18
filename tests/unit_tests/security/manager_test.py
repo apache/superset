@@ -6176,6 +6176,160 @@ def test_prefetch_rls_filters_works_for_guest_user(
     assert mock_g._rls_filter_cache[("guest_user", 20)] == []
 
 
+def _mock_strict_rls(
+    mocker: MockerFixture,
+    sm: SupersetSecurityManager,
+    *,
+    strict_rls: bool = True,
+    roles: tuple[str, ...] = ("Gamma",),
+    guest_rls: Optional[list[dict[str, Any]]] = None,
+    applicable_rules: Optional[list[Any]] = None,
+    has_rules: bool = True,
+) -> None:
+    """Mock the user, their roles and rules, and the dataset's rule lookup."""
+    mocker.patch(
+        "superset.is_feature_enabled",
+        side_effect=lambda feature: (
+            feature == "EMBEDDED_SUPERSET" or (feature == "STRICT_RLS" and strict_rls)
+        ),
+    )
+    security_manager_module.g.user = mocker.MagicMock()
+    guest = None if guest_rls is None else mocker.MagicMock(rls=guest_rls)
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=guest)
+    mocker.patch.object(
+        sm,
+        "get_user_roles",
+        return_value=[SimpleNamespace(name=role) for role in roles],
+    )
+    mocker.patch.object(sm, "get_rls_filters", return_value=applicable_rules or [])
+    query = mocker.MagicMock()
+    query.scalar.return_value = has_rules
+    mocker.patch.object(sm.session, "query", return_value=query)
+
+
+@pytest.mark.parametrize(
+    "strict_rls, roles, exempt_roles, guest_rls, applicable_rules, has_rules, denied",
+    [
+        pytest.param(False, ("Gamma",), ["Admin"], None, [], True, False, id="off"),
+        pytest.param(True, ("Gamma",), ["Admin"], None, [], True, True, id="no_rule"),
+        pytest.param(
+            True, ("Gamma",), ["Admin"], None, ["rule"], True, False, id="rule"
+        ),
+        pytest.param(
+            True, ("Gamma",), ["Admin"], None, [], False, False, id="no_rules"
+        ),
+        pytest.param(True, ("Admin",), ["Admin"], None, [], True, False, id="admin"),
+        pytest.param(
+            True,
+            ("Robot",),
+            ["Admin", "Robot"],
+            None,
+            [],
+            True,
+            False,
+            id="added_exempt_role",
+        ),
+        pytest.param(
+            True,
+            ("Gamma",),
+            ["Admin"],
+            [{"dataset": 42, "clause": "a = 1"}],
+            [],
+            True,
+            False,
+            id="guest_dataset_rule",
+        ),
+        pytest.param(
+            True,
+            ("Gamma",),
+            ["Admin"],
+            [{"clause": "a = 1"}],
+            [],
+            True,
+            False,
+            id="guest_global_rule",
+        ),
+        pytest.param(
+            True,
+            ("Admin",),
+            ["Admin"],
+            [{"dataset": 7, "clause": "a = 1"}],
+            [],
+            True,
+            True,
+            id="guest_without_rule_never_exempt",
+        ),
+    ],
+)
+def test_is_rls_denied(
+    mocker: MockerFixture,
+    app_context: None,
+    strict_rls: bool,
+    roles: tuple[str, ...],
+    exempt_roles: list[str],
+    guest_rls: Optional[list[dict[str, Any]]],
+    applicable_rules: list[Any],
+    has_rules: bool,
+    denied: bool,
+) -> None:
+    """
+    With STRICT_RLS on, a non-exempt user that no rule applies to is denied every
+    row of a dataset that has RLS rules. Guests are never exempt.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    _mock_strict_rls(
+        mocker,
+        sm,
+        strict_rls=strict_rls,
+        roles=roles,
+        guest_rls=guest_rls,
+        applicable_rules=applicable_rules,
+        has_rules=has_rules,
+    )
+    mocker.patch.dict(current_app.config, {"STRICT_RLS_EXEMPT_ROLES": exempt_roles})
+    table = mocker.MagicMock(spec=SqlaTable, id=42)
+
+    assert sm.is_rls_denied(table) is denied
+
+
+def test_is_strict_rls_enabled_reads_the_flag_once(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    The flag is read once per app context (a request or a task), so the SQL and
+    the cache key built in it always agree, including on a False value.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    is_feature_enabled = mocker.patch("superset.is_feature_enabled", return_value=False)
+
+    assert sm.is_strict_rls_enabled() is False
+    assert sm.is_strict_rls_enabled() is False
+    is_feature_enabled.assert_called_once_with("STRICT_RLS")
+
+
+def test_get_rls_cache_key_separates_denied_and_exempt_users(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    With STRICT_RLS on, an admin (no rule, all rows) and a denied user (no rule,
+    no rows) get different cache keys for the same dataset.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    _mock_strict_rls(mocker, sm, roles=("Admin",))
+    datasource = mocker.MagicMock(spec=SqlaTable, id=42, is_rls_supported=True)
+
+    admin_key = sm.get_rls_cache_key(datasource)
+    mocker.patch.object(
+        sm, "get_user_roles", return_value=[SimpleNamespace(name="Gamma")]
+    )
+    denied_key = sm.get_rls_cache_key(datasource)
+
+    assert admin_key == []
+    assert denied_key == ["strict_rls:denied"]
+
+
 def test_validate_child_in_parent_multilayer_valid(
     app_context: None, mocker: MockerFixture
 ) -> None:

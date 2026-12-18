@@ -88,6 +88,7 @@ from jinja2.exceptions import TemplateError
 from jwt.api_jwt import _jwt_global_obj
 from sqlalchemy import (
     and_,
+    exists,
     func as sa_func,
     inspect,
     or_,
@@ -413,6 +414,13 @@ class _RLSFilterRow(NamedTuple):
 
 _RLSCacheKey = tuple[str, int | str]
 _RLSCache = dict[_RLSCacheKey, list[SqlaQuery]]
+
+# Clause that replaces a dataset's row level security filters when the
+# STRICT_RLS feature flag denies the current user every row of the dataset.
+RLS_DENY_CLAUSE = "1 = 0"
+# Request/task-scoped (``flask.g``) memo keys used by STRICT_RLS.
+_STRICT_RLS_ENABLED = "_strict_rls_enabled"
+_RLS_TABLE_HAS_RULES = "_rls_table_has_rules"
 
 
 def _log_audit_event(action: str, payload: dict[str, Any]) -> None:
@@ -7440,6 +7448,97 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         return result
 
+    def is_strict_rls_enabled(self) -> bool:
+        """
+        Whether the STRICT_RLS feature flag is on, read once per app context.
+
+        The value is memoized on ``g`` (one request in the web server, one task
+        in a worker), so the SQL and the cache key built in the same request or
+        task always see the same value. The memo is not keyed by user, so the
+        flag must not be evaluated per user.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset import is_feature_enabled
+
+        if _STRICT_RLS_ENABLED not in g:
+            setattr(g, _STRICT_RLS_ENABLED, is_feature_enabled("STRICT_RLS"))
+        return bool(g.get(_STRICT_RLS_ENABLED))
+
+    def is_rls_exempt(self) -> bool:
+        """
+        Whether the current user is exempt from STRICT_RLS, i.e. holds a role
+        listed in ``STRICT_RLS_EXEMPT_ROLES`` (default: Admin).
+
+        This is the role test of ``is_admin()`` against a config list. It is kept
+        separate so that an ``is_admin()`` override that depends on the request
+        cannot change which rows a user sees. Guest users and requests without a
+        user are never exempt.
+        """
+        if not (hasattr(g, "user") and g.user is not None):
+            return False
+        if self.get_current_guest_user_if_guest() is not None:
+            return False
+        exempt_roles = set(get_conf()["STRICT_RLS_EXEMPT_ROLES"])
+        return any(role.name in exempt_roles for role in self.get_user_roles())
+
+    def rls_table_has_rules(self, table_id: int) -> bool:
+        """
+        Whether any row level security rule targets the dataset, memoized on
+        ``g`` for the request or task.
+
+        :param table_id: The dataset id
+        :returns: True if at least one RLS rule is assigned to the dataset
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.connectors.sqla.models import RLSFilterTables
+
+        cache: dict[int, bool] = g.setdefault(_RLS_TABLE_HAS_RULES, {})
+        if table_id not in cache:
+            cache[table_id] = bool(
+                self.session.query(
+                    exists().where(RLSFilterTables.c.table_id == table_id)
+                ).scalar()
+            )
+        return cache[table_id]
+
+    def is_rls_denied(self, table: "BaseDatasource | Explorable") -> bool:
+        """
+        Whether STRICT_RLS denies the current user every row of the dataset.
+
+        True when the STRICT_RLS feature flag is on, the user is not exempt, no
+        row level security rule applies to them (a Regular rule naming them, a
+        Base rule not excluding them, or a guest token rule for the dataset or
+        for all datasets) and the dataset has at least one RLS rule.
+
+        :param table: The datasource to check
+        :returns: Whether the user must get no rows from the datasource
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset import is_feature_enabled
+        from superset.connectors.sqla.models import SqlaTable
+
+        if not self.is_strict_rls_enabled():
+            return False
+        # RLS rules can only target datasets
+        if not isinstance(table, SqlaTable):
+            return False
+        if self.is_rls_exempt():
+            return False
+        if self.get_rls_filters(table):
+            return False
+        guest = self.get_current_guest_user_if_guest()
+        if (
+            guest is not None
+            and is_feature_enabled("EMBEDDED_SUPERSET")
+            and any(
+                not rule.get("dataset") or str(rule.get("dataset")) == str(table.id)
+                for rule in guest.rls
+            )
+        ):
+            return False
+        # Fail closed only on datasets that have RLS rules
+        return self.rls_table_has_rules(table.id)
+
     def prefetch_rls_filters(self, table_ids: list[int | str]) -> None:
         """
         Batch-fetches RLS filters for multiple tables in a single query and
@@ -7562,7 +7661,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 for f in self.get_rls_sorted(datasource)
             ]
         guest_rls = self.get_guest_rls_filters_str(datasource)
-        return guest_rls + rls_clauses_with_group_key
+        key = guest_rls + rls_clauses_with_group_key
+        # A denied user and an exempt user can both have no applicable rule;
+        # the marker keeps their results under different cache keys.
+        if self.is_rls_denied(datasource):
+            key.append("strict_rls:denied")
+        return key
 
     @staticmethod
     def _get_current_epoch_time() -> float:

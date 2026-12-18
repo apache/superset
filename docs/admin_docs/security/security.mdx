@@ -814,6 +814,49 @@ the physical datasets referenced in the virtual dataset's SQL, since their RLS f
 are applied at query time too.
 :::
 
+#### Strict RLS
+
+By default, RLS filters only narrow what a user sees: on a dataset with RLS rules, a
+user that no rule applies to sees **all** of its rows. Deployments that rely on RLS
+for tenant isolation can make such datasets fail closed by turning on the
+`STRICT_RLS` feature flag:
+
+```python
+FEATURE_FLAGS = {"STRICT_RLS": True}
+```
+
+The flag can also be set per request through `IS_FEATURE_ENABLED_FUNC`. Its value
+must not depend on the current user: it is read once per request or background
+task.
+
+With the flag on:
+
+- A dataset with at least one RLS rule (Regular or Base) returns **no rows** to a user
+  that no rule applies to. The query gets a `1 = 0` filter instead of the user's
+  RLS filters. A rule applies when it is a Regular rule naming one of the user's
+  subjects, a Base rule that does not exclude them, or, for embedded guest users, a
+  guest token rule for that dataset or for all datasets.
+- Datasets with no RLS rules behave exactly as before.
+- Members of a role listed in `STRICT_RLS_EXEMPT_ROLES` (default `["Admin"]`) always
+  see all rows, unless an existing RLS rule names their role. Guest users and
+  background jobs that run without a user are never exempt.
+- A user excluded from every Base rule on a dataset, with no Regular rule, has no
+  applicable rule and gets no rows. To let a role keep seeing all rows, give it a
+  Regular rule with the clause `1 = 1`.
+- Embedded guest token rules must target the physical dataset (or all datasets). A
+  token rule scoped only to a virtual dataset does not cover the physical datasets
+  its SQL reads, so those return no rows.
+- Alerts and reports run as their executor user, who needs an applicable rule or an
+  exempt role to see data.
+- Semantic views are never affected: RLS rules can't target them.
+
+Strict RLS acts on datasets, so it does not cover:
+
+- SQL Lab queries when `RLS_IN_SQLLAB` is off, SQL Lab query cost estimates, and the
+  SQL of alert conditions.
+- A second dataset on the same physical table that has no RLS rules of its own.
+- Tables that have no dataset, and database views over a table with RLS rules.
+
 ### User Sessions
 
 Superset uses [Flask](https://pypi.org/project/Flask/)

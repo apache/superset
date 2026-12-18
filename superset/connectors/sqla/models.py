@@ -140,6 +140,7 @@ from superset.models.helpers import (
 )
 from superset.models.slice import Slice
 from superset.models.sql_types.base import CurrencyType
+from superset.security.manager import RLS_DENY_CLAUSE
 from superset.sql.metric_normalization import normalize_custom_metric
 from superset.sql.parse import sanitize_clause, SQLStatement, Table
 from superset.subjects.models import sqlatable_editors, Subject
@@ -1279,6 +1280,8 @@ class BaseDatasource(
         all_filters: list[TextClause] = []
         filter_groups: dict[Union[int, str], list[TextClause]] = defaultdict(list)
         try:
+            if security_manager.is_rls_denied(self):
+                return [self.text(f"({RLS_DENY_CLAUSE})")]
             for filter_ in security_manager.get_rls_filters(self):
                 clause = self.text(
                     f"({template_processor.process_template(filter_.clause)})"

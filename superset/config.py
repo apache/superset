@@ -857,6 +857,12 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # doesn't work with all nested types.
     # @lifecycle: development
     "PRESTO_EXPAND_DATA": False,
+    # Fail closed on datasets that have row level security rules: a user that
+    # no rule applies to gets no rows instead of all rows. Members of a role in
+    # STRICT_RLS_EXEMPT_ROLES always see all rows. Datasets without rules are
+    # unchanged.
+    # @lifecycle: development
+    "STRICT_RLS": False,
     # Enable Table V2 time comparison feature
     # @lifecycle: development
     "TABLE_V2_TIME_COMPARISON_ENABLED": False,
@@ -2481,6 +2487,12 @@ CUSTOM_TEMPLATE_PROCESSORS: dict[str, type[BaseTemplateProcessor]] = {}
 # Roles that are controlled by the API / Superset and should not be changed
 # by humans.
 ROBOT_PERMISSION_ROLES = ["Public", "Gamma", "Alpha", "Admin", "sql_lab"]
+
+# Roles whose members are never denied rows by the STRICT_RLS feature flag, even
+# on a dataset with row level security rules that don't apply to them. Guest
+# users and requests without a user are never exempt. An RLS rule that names
+# one of these roles still filters its members.
+STRICT_RLS_EXEMPT_ROLES: list[str] = ["Admin"]
 
 CONFIG_PATH_ENV_VAR = "SUPERSET_CONFIG_PATH"
 

@@ -125,6 +125,12 @@
         "docs": "https://superset.apache.org/admin-docs/configuration/cache/#semantic-containment-cache"
       },
       {
+        "name": "STRICT_RLS",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Fail closed on datasets that have row level security rules: a user that no rule applies to gets no rows instead of all rows. Members of a role in STRICT_RLS_EXEMPT_ROLES always see all rows. Datasets without rules are unchanged."
+      },
+      {
         "name": "TABLE_V2_TIME_COMPARISON_ENABLED",
         "default": false,
         "lifecycle": "development",
