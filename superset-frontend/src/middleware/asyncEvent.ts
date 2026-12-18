@@ -199,10 +199,15 @@ const cancelTask = (taskId: string, tabId: string) => {
   // still watching the shared task, it keeps running and only aborts once its
   // last tab leaves. Reading getTabId() at cancel time could send a reassigned id
   // (a duplicate-tab collision) and orphan the original per-tab subscription.
+  //
+  // keepalive lets the cancel outlive the page when the abort comes from the
+  // tab being closed or reloaded (Explore aborts its running query on
+  // `pagehide`).
   SupersetClient.post({
     endpoint: `/api/v1/task/${taskId}/cancel`,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tab_id: tabId }),
+    keepalive: true,
   }).catch(error => {
     logging.warn('Failed to cancel task', taskId, error);
   });

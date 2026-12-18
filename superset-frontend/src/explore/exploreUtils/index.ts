@@ -68,6 +68,23 @@ export type EndpointType =
   | 'samples'
   | 'standalone';
 
+/**
+ * Ask the backend to cancel the database query registered under `clientId`
+ * (the id sent as `client_id` with the chart-data request). The backend only
+ * resolves ids within the requesting user's own in-flight queries, so this can
+ * only ever cancel our own query. A falsy `stopped` in the response just means
+ * nothing was running to cancel, or the engine can't cancel; not an error.
+ */
+export const stopChartQuery = (
+  clientId: string,
+  { keepalive = false }: { keepalive?: boolean } = {},
+) =>
+  SupersetClient.post({
+    endpoint: '/api/v1/chart/data/stop',
+    jsonPayload: { client_id: clientId },
+    keepalive,
+  });
+
 interface ExploreState {
   slice?: Slice | null;
   form_data?: Partial<QueryFormData>;

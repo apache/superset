@@ -242,6 +242,9 @@ test('aborting cancels the tasks and rejects with AbortError', async () => {
   const cancelBody = JSON.parse(String(cancelCalls[0].options.body));
   expect(typeof cancelBody.tab_id).toBe('string');
   expect(cancelBody.tab_id.length).toBeGreaterThan(0);
+  // keepalive, so the cancel still goes out when the abort comes from the
+  // page being closed or reloaded.
+  expect((cancelCalls[0].options as RequestInit).keepalive).toBe(true);
 });
 
 test('aborting one chart does not cancel a shared task another chart still awaits', async () => {
