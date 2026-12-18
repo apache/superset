@@ -1437,6 +1437,13 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             # serve its image under a different, merely-accessible `pk`.
             if cache_payload.get_scope() != f"chart:{chart.id}":
                 return self.response_404()
+            # Bind the served entry to the current request's render key. The
+            # cache key is caller-supplied and a chart's digest captures the
+            # rendering context (see superset.thumbnails.digest), so recompute
+            # the digest for the current request and refuse a mismatch,
+            # mirroring the thumbnail endpoint's digest binding.
+            if cache_payload.get_digest() != chart.digest:
+                return self.response_404()
             # Serve whenever a valid image is present instead of gating on
             # status == UPDATED. A failed retry leaves the entry in an
             # ERROR/COMPUTING backoff while still carrying the retained last-good
