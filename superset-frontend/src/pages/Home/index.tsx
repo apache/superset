@@ -56,6 +56,7 @@ import { TableTab } from 'src/views/CRUD/types';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import { VisuallyHidden } from 'src/components/Accessibility';
 import { userHasPermission } from 'src/dashboard/util/permissionUtils';
+import { findPermission } from 'src/utils/findPermission';
 import { WelcomePageLastTab } from 'src/features/home/types';
 import ActivityTable from 'src/features/home/ActivityTable';
 import ChartTable from 'src/features/home/ChartTable';
@@ -155,6 +156,7 @@ export const LoadingCards = ({ cover }: LoadingProps) => (
 function Welcome({ user, addDangerToast }: WelcomeProps) {
   const isNotMobile = !useIsMobile();
   const canReadSavedQueries = userHasPermission(user, 'SavedQuery', 'can_read');
+  const canSqlLab = findPermission('can_sqllab', 'Superset', user.roles);
   const userid = user.userId;
   const id = userid!.toString(); // confident that user is not a guest user
   const params = rison.encode({ page_size: 24, distinct: false });
@@ -426,6 +428,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
                     activeChild !== 'Loading' ? (
                       <ActivityTable
                         user={{ userId: user.userId! }} // user is definitely not a guest user on this page
+                        canSqlLab={canSqlLab}
                         activeChild={activeChild}
                         setActiveChild={setActiveChild}
                         activityData={activityData}
@@ -488,6 +491,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
                           <ToastedSavedQueries
                             showThumbnails={checked}
                             user={user}
+                            canSqlLab={canSqlLab}
                             mine={queryData}
                             featureFlag={isThumbnailsEnabled}
                           />

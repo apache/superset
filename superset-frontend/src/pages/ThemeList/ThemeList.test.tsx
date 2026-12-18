@@ -21,6 +21,7 @@ import {
   screen,
   userEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
 import * as hooks from 'src/views/CRUD/hooks';
@@ -596,6 +597,9 @@ test('shows export action for all themes when user has permission', async () => 
 
   const exportButtons = await screen.findAllByTestId('export-action');
   expect(exportButtons.length).toBe(3);
+  exportButtons.forEach(button =>
+    expect(within(button).getByTestId('download')).toBeInTheDocument(),
+  );
 });
 
 test('shows edit action for all themes when user has permission', async () => {

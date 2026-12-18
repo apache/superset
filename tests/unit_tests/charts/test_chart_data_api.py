@@ -49,6 +49,7 @@ from superset.jinja_context import ExtraCache
 from superset.models.core import Database
 from superset.superset_typing import AdhocColumn
 from superset.utils import json
+from superset.utils.core import DatasourceType
 from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 if TYPE_CHECKING:
@@ -1480,28 +1481,30 @@ def test_streaming_csv_response_uses_chart_name(app: SupersetApp) -> None:
     The generated streaming CSV filename (used when the client didn't
     supply one) must include the chart's name, matching the non-streaming
     path.
+
+    This exercises ``_create_streaming_csv_response`` directly, the way
+    ``_get_data_response``/``_should_stream_before_execution`` call it
+    *before* the regular query execution -- never through
+    ``_send_chart_response`` after a result is already materialized. Doing
+    the latter would re-run the chart's SQL a second time purely to stream
+    data already sitting in memory, which is exactly the redundant query
+    that let `Error in streaming CSV generator: ... InvalidCursorState`
+    reach Redshift connections restricted to a single open cursor.
     """
     query_context = MagicMock()
     query_context.result_type = ChartDataResultType.FULL
     query_context.result_format = ChartDataResultFormat.CSV
     query_context.slice_ = MagicMock(slice_name="Quarterly Revenue")
 
-    result = {
-        "query_context": query_context,
-        "queries": [{"data": "col_a,col_b\n1,2\n"}],
-    }
-
     api = ChartDataRestApi()
     with (
         app.test_request_context("/api/v1/chart/data"),
-        patch("superset.charts.data.api.security_manager") as mock_security_manager,
-        patch("superset.charts.data.api.is_feature_enabled", return_value=False),
-        patch.object(ChartDataRestApi, "_should_use_streaming", return_value=True),
         patch("superset.charts.data.api.StreamingCSVExportCommand"),
     ):
-        mock_security_manager.can_access.return_value = True
-        response = api._send_chart_response(
-            result, form_data={"viz_type": "table", "row_limit": 10}
+        response = api._create_streaming_csv_response(
+            {"query_context": query_context},
+            form_data={"viz_type": "table", "row_limit": 10},
+            slice_=query_context.slice_,
         )
 
     assert "Quarterly_Revenue" in response.headers["Content-Disposition"]
@@ -1620,6 +1623,7 @@ def _csv_export_command(
     result_format: ChartDataResultFormat = ChartDataResultFormat.CSV,
     result_type: ChartDataResultType = ChartDataResultType.FULL,
     num_queries: int = 1,
+    form_data: dict[str, Any] | None = None,
 ) -> MagicMock:
     """Build a chart-data command mock whose query context looks like an export."""
     command = MagicMock()
@@ -1627,6 +1631,7 @@ def _csv_export_command(
     command.query_context.result_type = result_type
     command.query_context.slice_ = None
     command.query_context.queries = [MagicMock() for _ in range(num_queries)]
+    command.query_context.form_data = form_data or {}
     return command
 
 
@@ -1670,6 +1675,49 @@ def test_get_data_response_streams_large_csv_without_executing(
         expected_rows=380273,
         slice_=None,
     )
+
+
+def test_get_data_response_streams_large_row_limit_without_executing(
+    app: SupersetApp,
+) -> None:
+    """
+    A large ``row_limit`` must also decide streaming before execution, even
+    when the client didn't send ``expected_rows`` (e.g. a direct API call).
+
+    Before this, that case fell through to the regular path: ``command.execute()``
+    ran and fully materialized the result, and only afterwards -- now that the
+    whole result set was already fetched -- did a post-hoc check decide to
+    stream it, which re-ran the identical SQL a second time through
+    ``StreamingCSVExportCommand``. That redundant second query is what let
+    ``psycopg2.errors.InvalidCursorState: opening multiple cursors from
+    within the same client connection is not allowed`` reach Redshift
+    connections, which do not allow a second open cursor before the first is
+    closed.
+    """
+    command = _csv_export_command(form_data={"row_limit": 380273})
+    api = ChartDataRestApi()
+    streamed: MagicMock = MagicMock()
+
+    with (
+        app.test_request_context("/api/v1/chart/data"),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+        patch(
+            "superset.charts.data.api.security_manager", new_callable=MagicMock
+        ) as mock_security_manager,
+        patch("superset.charts.data.api.is_feature_enabled", return_value=False),
+        patch.object(
+            api, "_create_streaming_csv_response", return_value=streamed
+        ) as mock_stream,
+    ):
+        mock_security_manager.can_access.return_value = True
+        response = api._get_data_response(
+            command,
+            form_data={"viz_type": "table", "row_limit": 380273},
+        )
+
+    assert response is streamed
+    command.execute.assert_not_called()
+    mock_stream.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -1807,6 +1855,62 @@ def test_get_data_response_executes_multi_query_export(
     assert response is sent
     command.execute.assert_called_once()
     mock_stream.assert_not_called()
+
+
+def test_get_data_response_executes_semantic_view_above_streaming_threshold(
+    app: SupersetApp,
+) -> None:
+    """
+    Semantic views execute via a semantic layer provider rather than SQLAlchemy
+    and cannot compile standalone SQL via ``get_query_str()``. Keep CSV exports
+    on the non-streaming path even when ``expected_rows`` exceeds the threshold.
+    """
+    command = _csv_export_command()
+    command.query_context.datasource.type = DatasourceType.SEMANTIC_VIEW
+    api = ChartDataRestApi()
+    sent = MagicMock()
+
+    with (
+        app.test_request_context("/api/v1/chart/data"),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+        patch.object(api, "_has_export_permission", return_value=True),
+        patch.object(api, "_create_streaming_csv_response") as mock_stream,
+        patch.object(api, "_send_chart_response", return_value=sent),
+    ):
+        response = api._get_data_response(command, expected_rows=380273)
+
+    assert response is sent
+    command.execute.assert_called_once()
+    mock_stream.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "datasource_type,expected",
+    [
+        (DatasourceType.TABLE, True),
+        (DatasourceType.SEMANTIC_VIEW, False),
+    ],
+)
+def test_should_stream_before_execution_excludes_semantic_view(
+    app: SupersetApp,
+    datasource_type: DatasourceType,
+    expected: bool,
+) -> None:
+    query_context = MagicMock()
+    query_context.queries = [MagicMock()]
+    query_context.result_format = ChartDataResultFormat.CSV
+    query_context.result_type = ChartDataResultType.FULL
+    query_context.datasource.type = datasource_type
+    query_context.form_data = {"row_limit": 100000}
+
+    with (
+        app.app_context(),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+    ):
+        assert (
+            ChartDataRestApi._should_stream_before_execution(query_context, 150000)
+            is expected
+        )
 
 
 @pytest.mark.parametrize(

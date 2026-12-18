@@ -206,6 +206,26 @@ class CaptureUnitOfWork(UnitOfWork):
             if operation.type == Operation.UPDATE:
                 operation.processed = False
 
+    def is_modified(self, session: Session) -> bool:
+        """Whether the session holds a versioned insert, delete or change.
+
+        Continuum's ``is_session_modified`` iterates every object in the
+        session, clean ones included, and reads the history of each one. It
+        runs several times per flush and on every autoflush, so a long unit of
+        work whose session keeps growing (an import of many datasets with
+        their columns and metrics) costs O(objects) per flush and O(objects²)
+        in total. An object with a versioned change is always in
+        ``session.new``, ``session.dirty`` or ``session.deleted``: setting an
+        attribute or editing a collection marks the object modified, and the
+        identity map tracks modified objects. Checking only those gives the
+        same answer at a cost proportional to the pending work.
+        """
+        if any(is_versioned(obj) for obj in chain(session.new, session.deleted)):
+            return True
+        return any(
+            is_versioned(obj) and is_modified(obj) for obj in session.dirty
+        ) or any(self.manager.plugins.is_session_modified(session))
+
     def _capture_enabled(self, session: Session) -> bool:
         """Use one decision for every session sharing this connection's unit."""
         if self._capture_allowed is None:

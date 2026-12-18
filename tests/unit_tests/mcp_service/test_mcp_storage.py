@@ -98,9 +98,7 @@ def test_get_mcp_store_creates_store_when_enabled():
 
                         result = get_mcp_store(prefix="test_prefix_")
 
-                        # Verify store was created
                         assert result is mock_wrapper_instance
-                        # Verify wrapper was called with correct args
                         mock_wrapper_class.assert_called_once_with(
                             key_value=mock_redis_store, prefix="test_prefix_"
                         )
@@ -130,12 +128,10 @@ def test_create_redis_store_wrap_false_returns_raw_store():
 
             # Verify raw store is returned (not wrapped)
             assert result is mock_redis_store
-            # Verify Redis client was created with correct params
             mock_redis_class.assert_called_once()
             call_kwargs = mock_redis_class.call_args[1]
             assert call_kwargs["host"] == "localhost"
             assert call_kwargs["port"] == 6379
-            # Verify RedisStore was called with the client
             mock_redis_store_class.assert_called_once_with(client=mock_redis_client)
 
 
@@ -182,7 +178,6 @@ def test_create_redis_store_handles_ssl_url():
 
             result = _create_redis_store(store_config, wrap=False)
 
-            # Verify store was created
             assert result is mock_redis_store
             # Verify Redis client was created with SSL params
             call_kwargs = mock_redis_class.call_args[1]
@@ -272,7 +267,6 @@ def test_create_redis_store_handles_url_with_only_username():
             result = _create_redis_store(store_config, wrap=False)
 
             assert result is mock_redis_store
-            # Verify Redis client was created with correct params
             call_kwargs = mock_redis_class.call_args[1]
             assert call_kwargs["host"] == "redis.example.com"
             # No password in URL means password should be None
