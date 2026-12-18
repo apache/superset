@@ -18,7 +18,7 @@
  */
 
 import { createRef } from 'react';
-import { render, fireEvent, screen } from '@superset-ui/core/spec';
+import { fireEvent, render, screen } from '../../testing';
 import { MenuDotsDropdown, NoAnimationDropdown } from '.';
 
 const props = {

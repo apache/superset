@@ -16,112 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactElement, cloneElement, forwardRef } from 'react';
-
-import { Dropdown as AntdDropdown, DropdownProps } from 'antd';
-import { styled } from '@apache-superset/core/theme';
-import { t } from '@apache-superset/core/translation';
-import { Icons } from '@superset-ui/core/components/Icons';
-import {
+export {
+  Dropdown,
   IconOrientation,
-  type NoAnimationDropdownProps,
-  type MenuDotsDropdownProps,
-} from './types';
-
-const MenuDots = styled.div`
-  width: ${({ theme }) => theme.sizeUnit * 0.75}px;
-  height: ${({ theme }) => theme.sizeUnit * 0.75}px;
-  border-radius: 50%;
-  background-color: ${({ theme }) => theme.colorFill};
-
-  font-weight: ${({ theme }) => theme.fontWeightNormal};
-  display: inline-flex;
-  position: relative;
-
-  &:hover {
-    background-color: ${({ theme }) => theme.colorPrimary};
-
-    &::before,
-    &::after {
-      background-color: ${({ theme }) => theme.colorPrimary};
-    }
-  }
-
-  &::before,
-  &::after {
-    position: absolute;
-    content: ' ';
-    width: ${({ theme }) => theme.sizeUnit * 0.75}px;
-    height: ${({ theme }) => theme.sizeUnit * 0.75}px;
-    border-radius: 50%;
-    background-color: ${({ theme }) => theme.colorFill};
-  }
-
-  &::before {
-    top: ${({ theme }) => theme.sizeUnit}px;
-  }
-
-  &::after {
-    bottom: ${({ theme }) => theme.sizeUnit}px;
-  }
-`;
-
-const MenuDotsWrapper = styled.button`
-  display: flex;
-  align-items: center;
-  padding: ${({ theme }) => theme.sizeUnit * 2}px;
-  padding-left: ${({ theme }) => theme.sizeUnit}px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-`;
-
-const RenderIcon = (
-  iconOrientation: IconOrientation = IconOrientation.Vertical,
-) => {
-  const component =
-    iconOrientation === IconOrientation.Horizontal ? (
-      <Icons.EllipsisOutlined iconSize="xl" />
-    ) : (
-      <MenuDots />
-    );
-  return component;
-};
-
-export const MenuDotsDropdown = forwardRef<
-  HTMLButtonElement,
-  MenuDotsDropdownProps
->(({ overlay, iconOrientation = IconOrientation.Vertical, ...rest }, ref) => (
-  <AntdDropdown popupRender={() => overlay} {...rest}>
-    <MenuDotsWrapper
-      ref={ref}
-      type="button"
-      aria-label={t('Actions')}
-      data-test="dropdown-trigger"
-    >
-      {RenderIcon(iconOrientation)}
-    </MenuDotsWrapper>
-  </AntdDropdown>
-));
-
-MenuDotsDropdown.displayName = 'MenuDotsDropdown';
-
-export const NoAnimationDropdown = (props: NoAnimationDropdownProps) => {
-  const { children, onBlur, onKeyDown, ...rest } = props;
-  const childrenWithProps = cloneElement(children as ReactElement, {
-    onBlur,
-    onKeyDown,
-  });
-
-  return (
-    <AntdDropdown autoFocus overlayStyle={props.overlayStyle} {...rest}>
-      {childrenWithProps}
-    </AntdDropdown>
-  );
-};
-
-export const Dropdown = (props: DropdownProps) => (
-  <AntdDropdown autoFocus {...props} />
-);
-
-export type { DropdownProps, NoAnimationDropdownProps, MenuDotsDropdownProps };
+  MenuDotsDropdown,
+  NoAnimationDropdown,
+} from '@apache-superset/core/components';
+export type {
+  DropdownProps,
+  MenuDotsDropdownProps,
+  NoAnimationDropdownProps,
+} from '@apache-superset/core/components';
