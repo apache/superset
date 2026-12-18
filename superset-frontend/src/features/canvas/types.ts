@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type Subject from 'src/types/Subject';
 import type { VersionMeta } from 'src/features/versionHistory/types';
 
 export interface GridPlacement {
@@ -267,7 +268,8 @@ export interface CanvasObject {
   certification_details?: string | null;
   changed_on_delta_humanized?: string;
   changed_by?: { id: number; first_name: string; last_name: string } | null;
-  editors?: { id: number; label: string; type: number }[];
+  editors?: Subject[];
+  viewers?: Subject[];
 }
 
 /** `GET /api/v1/canvas/<id>`. */
@@ -281,6 +283,8 @@ export interface CanvasMetadata {
   certified_by?: string | null;
   certification_details?: string | null;
   theme?: { id: number; theme_name: string; json_data: string } | null;
+  editors?: Subject[];
+  viewers?: Subject[];
 }
 
 /** `GET /api/v1/canvas/<uuid>/versions/<version_uuid>/` */
