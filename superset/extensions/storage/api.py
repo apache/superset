@@ -22,18 +22,27 @@ Provides HTTP endpoints for frontend extensions to access server-side
 ephemeral storage without direct backend code.
 
 All operations are user-scoped by default. Use `?shared=true` query param
-to access shared state visible to all users.
+to access shared state visible to all users. The extension id in these routes
+comes from the URL rather than from the extension itself, so every route goes
+through `storage_route`, and on the shared scope the DAOs serve only what
+each entry's own `frontend_access` allows (set by the extension's backend,
+default `none`). See `superset.extensions.storage.access`.
 """
 
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import wraps
 from typing import Any
 
 from flask import g, request
 from flask.wrappers import Response
 from flask_appbuilder.api import expose, protect, safe
+from superset_core.extensions.storage.access import FRONTEND_ACCESS_LEVELS
 
+from superset.extensions.storage.access import ExtensionStorageAccessDenied
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec, SAFE_CODECS
 from superset.extensions.storage.ephemeral_dao import (
     ExtensionEphemeralDAO,
@@ -86,6 +95,97 @@ def _wire_value_for_request(value: Any, is_binary: bool) -> Any:
     return value
 
 
+#: Levels a REST write may ask for; `"none"` is set only by the backend.
+REST_FRONTEND_ACCESS_LEVELS = tuple(
+    level for level in FRONTEND_ACCESS_LEVELS if level != "none"
+)
+
+
+def _parse_frontend_access(
+    body: dict[str, Any], shared: bool
+) -> tuple[str | None, str | None]:
+    """Read the optional `frontendAccess` field of a PUT body.
+
+    A REST write can only keep or narrow an entry's access (see
+    `superset.extensions.storage.access.access_for_write`), so this only
+    checks the value is a level REST may set. `"none"` is refused: an entry
+    stored with it could no longer be read or removed over REST, so only the
+    extension's backend sets it. User-scoped entries carry no frontend
+    access, so the field is ignored there.
+
+    :returns: (frontend_access, error_message)
+    """
+    if not shared:
+        return None, None
+    value = body.get("frontendAccess")
+    if value is None or value in REST_FRONTEND_ACCESS_LEVELS:
+        return value, None
+    return None, "'frontendAccess' must be one of: read, readwrite"
+
+
+def _is_shared_request() -> bool:
+    """Whether the request asks for the shared (all-users) scope."""
+    return request.args.get("shared", "false").lower() == "true"
+
+
+#: Attribute `storage_route` sets on each route, read by the guard test that
+#: checks every route registered on `ExtensionStorageRestApi` is wrapped.
+STORAGE_ROUTE_ACCESS_ATTR = "_extension_storage_access"
+
+
+@dataclass(frozen=True)
+class StorageRequest:
+    """What `storage_route` resolved for a request."""
+
+    extension_id: str
+    shared: bool
+
+    @property
+    def from_rest(self) -> bool:
+        """Passed to the DAOs, which then apply each shared entry's
+        `frontend_access`; user-scoped requests serve the caller's own
+        entries as before."""
+        return self.shared
+
+
+def storage_route(write: bool) -> Callable[..., Any]:
+    """Resolve and check a storage request before its route runs.
+
+    Every route on `ExtensionStorageRestApi` is wrapped by this, so the
+    extension lookup and the scope resolution live in one place: the
+    extension must be loaded (404 otherwise).
+
+    The route receives a `StorageRequest` as `storage`, and passes its
+    `from_rest` to the DAOs, which apply each shared entry's
+    `frontend_access`.
+    """
+
+    def decorator(func: Callable[..., Response]) -> Callable[..., Response]:
+        @wraps(func)
+        def wrapper(
+            self: ExtensionStorageRestApi,
+            publisher: str,
+            name: str,
+            *args: Any,
+            **kwargs: Any,
+        ) -> Response:
+            extension_id = f"{publisher}.{name}"
+            extension = get_extension_or_404(extension_id)
+            if not extension:
+                return self.response_404("Extension not found")
+
+            kwargs["storage"] = StorageRequest(extension_id, _is_shared_request())
+            return func(self, publisher, name, *args, **kwargs)
+
+        # Only a marker: `write` changes nothing at request time. The guard
+        # test in tests/unit_tests/extensions/test_api_registration.py reads
+        # it to check that every route is wrapped and is marked as it should.
+        setattr(wrapper, STORAGE_ROUTE_ACCESS_ATTR, "write" if write else "read")
+        return wrapper
+
+    return decorator
+
+
 class ExtensionStorageRestApi(BaseSupersetApi):
     """REST API for extension ephemeral (Tier 2) and persistent (Tier 3) storage.
 
@@ -125,8 +225,14 @@ class ExtensionStorageRestApi(BaseSupersetApi):
     @protect()
     @safe
     @expose("/<publisher>/<name>/storage/ephemeral/<key>", methods=("GET",))
+    @storage_route(write=False)
     def get_ephemeral(
-        self, publisher: str, name: str, key: str, **kwargs: Any
+        self,
+        publisher: str,
+        name: str,
+        key: str,
+        storage: StorageRequest,
+        **kwargs: Any,
     ) -> Response:
         """Get a value from ephemeral state.
         ---
@@ -182,13 +288,12 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             404:
               description: Extension not found
         """
-        extension_id = f"{publisher}.{name}"
-        extension = get_extension_or_404(extension_id)
-        if not extension:
-            return self.response_404("Extension not found")
+        extension_id = storage.extension_id
+        shared = storage.shared
 
-        shared = request.args.get("shared", "false").lower() == "true"
-        raw = ExtensionEphemeralDAO.get_raw(extension_id, key, shared=shared)
+        raw = ExtensionEphemeralDAO.get_raw(
+            extension_id, key, shared=shared, from_rest=storage.from_rest
+        )
         if raw is None:
             return self.response(200, result=None)
         value, codec = raw
@@ -204,8 +309,14 @@ class ExtensionStorageRestApi(BaseSupersetApi):
     @protect()
     @safe
     @expose("/<publisher>/<name>/storage/ephemeral/<key>", methods=("PUT",))
+    @storage_route(write=True)
     def set_ephemeral(
-        self, publisher: str, name: str, key: str, **kwargs: Any
+        self,
+        publisher: str,
+        name: str,
+        key: str,
+        storage: StorageRequest,
+        **kwargs: Any,
     ) -> Response:
         """Set a value in ephemeral state.
         ---
@@ -259,6 +370,13 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                     isBinary:
                       type: boolean
                       description: Whether 'value' is binary data
+                    frontendAccess:
+                      type: string
+                      enum: [read, readwrite]
+                      description: For shared entries, how much of the entry
+                        the REST API serves afterwards. Can keep or narrow
+                        the current level, never widen it; defaults to the
+                        current level. Ignored for user-scoped entries
                     ttl:
                       type: integer
                       description: Time-to-live in seconds (must be a positive
@@ -268,13 +386,15 @@ class ExtensionStorageRestApi(BaseSupersetApi):
               description: Value stored successfully
             400:
               description: Invalid request body, or codec not allowed over the API
+            403:
+              description: Shared scope requested, and the entry's
+                `frontend_access` allows reads but not writes over the REST
+                API
             404:
               description: Extension not found
         """
-        extension_id = f"{publisher}.{name}"
-        extension = get_extension_or_404(extension_id)
-        if not extension:
-            return self.response_404("Extension not found")
+        extension_id = storage.extension_id
+        shared = storage.shared
 
         body = request.get_json(silent=True) or {}
         if not isinstance(body, dict):
@@ -299,13 +419,25 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         if error:
             return self.response_400(error)
 
-        shared = request.args.get("shared", "false").lower() == "true"
+        frontend_access, error = _parse_frontend_access(body, shared)
+        if error:
+            return self.response_400(error)
+
         try:
             ExtensionEphemeralDAO.set(
-                extension_id, key, value, ttl, codec=codec, shared=shared
+                extension_id,
+                key,
+                value,
+                ttl,
+                codec=codec,
+                shared=shared,
+                frontend_access=frontend_access,
+                from_rest=storage.from_rest,
             )
         except (ExtensionEphemeralTTLInvalid, ExtensionEphemeralValueTooLarge) as ex:
             return self.response_400(ex.message)
+        except ExtensionStorageAccessDenied as ex:
+            return self.response(ex.status, message=ex.message)
         except (KeyValueCodecEncodeException, TypeError, ValueError):
             return self.response_400(
                 f"Value could not be encoded with codec '{codec}'."
@@ -316,8 +448,14 @@ class ExtensionStorageRestApi(BaseSupersetApi):
     @protect()
     @safe
     @expose("/<publisher>/<name>/storage/ephemeral/<key>", methods=("DELETE",))
+    @storage_route(write=True)
     def delete_ephemeral(
-        self, publisher: str, name: str, key: str, **kwargs: Any
+        self,
+        publisher: str,
+        name: str,
+        key: str,
+        storage: StorageRequest,
+        **kwargs: Any,
     ) -> Response:
         """Delete a value from ephemeral state.
         ---
@@ -351,23 +489,32 @@ class ExtensionStorageRestApi(BaseSupersetApi):
           responses:
             200:
               description: Value deleted successfully
+            403:
+              description: Shared scope requested, and the entry's
+                `frontend_access` allows reads but not writes over the REST
+                API
             404:
               description: Extension not found
         """
-        extension_id = f"{publisher}.{name}"
-        extension = get_extension_or_404(extension_id)
-        if not extension:
-            return self.response_404("Extension not found")
+        extension_id = storage.extension_id
+        shared = storage.shared
 
-        shared = request.args.get("shared", "false").lower() == "true"
-        ExtensionEphemeralDAO.delete(extension_id, key, shared=shared)
+        try:
+            ExtensionEphemeralDAO.delete(
+                extension_id, key, shared=shared, from_rest=storage.from_rest
+            )
+        except ExtensionStorageAccessDenied as ex:
+            return self.response(ex.status, message=ex.message)
 
         return self.response(200, message="Value deleted successfully")
 
     @protect()
     @safe
     @expose("/<publisher>/<name>/storage/persistent", methods=("GET",))
-    def list_persistent(self, publisher: str, name: str, **kwargs: Any) -> Response:
+    @storage_route(write=False)
+    def list_persistent(
+        self, publisher: str, name: str, storage: StorageRequest, **kwargs: Any
+    ) -> Response:
         """List entries in persistent state.
         ---
         get:
@@ -455,12 +602,9 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             404:
               description: Extension not found
         """
-        extension_id = f"{publisher}.{name}"
-        extension = get_extension_or_404(extension_id)
-        if not extension:
-            return self.response_404("Extension not found")
+        extension_id = storage.extension_id
+        shared = storage.shared
 
-        shared = request.args.get("shared", "false").lower() == "true"
         user_fk = None if shared else g.user.id
         resource_type = request.args.get("resource_type")
         resource_uuid = request.args.get("resource_uuid")
@@ -478,6 +622,7 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                 resource_uuid=resource_uuid,
                 page=page,
                 page_size=page_size,
+                from_rest=storage.from_rest,
             )
         except ExtensionStorageListPayloadTooLarge as ex:
             return self.response(ex.status, message=ex.message)
@@ -503,8 +648,14 @@ class ExtensionStorageRestApi(BaseSupersetApi):
     @protect()
     @safe
     @expose("/<publisher>/<name>/storage/persistent/<key>", methods=("GET",))
+    @storage_route(write=False)
     def get_persistent(
-        self, publisher: str, name: str, key: str, **kwargs: Any
+        self,
+        publisher: str,
+        name: str,
+        key: str,
+        storage: StorageRequest,
+        **kwargs: Any,
     ) -> Response:
         """Get a value from persistent state.
         ---
@@ -560,14 +711,13 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             404:
               description: Extension not found
         """
-        extension_id = f"{publisher}.{name}"
-        extension = get_extension_or_404(extension_id)
-        if not extension:
-            return self.response_404("Extension not found")
+        extension_id = storage.extension_id
+        shared = storage.shared
 
-        shared = request.args.get("shared", "false").lower() == "true"
         user_fk = None if shared else g.user.id
-        entry = ExtensionStorageDAO.get(extension_id, key, user_fk=user_fk)
+        entry = ExtensionStorageDAO.get(
+            extension_id, key, user_fk=user_fk, from_rest=storage.from_rest
+        )
         if entry is None:
             return self.response(200, result=None)
         if entry.codec not in SAFE_CODECS:
@@ -584,9 +734,15 @@ class ExtensionStorageRestApi(BaseSupersetApi):
     @protect()
     @safe
     @expose("/<publisher>/<name>/storage/persistent/<key>", methods=("PUT",))
+    @storage_route(write=True)
     @transaction()
     def set_persistent(
-        self, publisher: str, name: str, key: str, **kwargs: Any
+        self,
+        publisher: str,
+        name: str,
+        key: str,
+        storage: StorageRequest,
+        **kwargs: Any,
     ) -> Response:
         """Set a value in persistent state.
         ---
@@ -638,6 +794,13 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                     isBinary:
                       type: boolean
                       description: Whether 'value' is binary data
+                    frontendAccess:
+                      type: string
+                      enum: [read, readwrite]
+                      description: For shared entries, how much of the entry
+                        the REST API serves afterwards. Can keep or narrow
+                        the current level, never widen it; defaults to the
+                        current level. Ignored for user-scoped entries
                     encrypt:
                       type: boolean
                       description: If true, the value is encrypted at rest
@@ -647,15 +810,17 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             400:
               description: Invalid request body, codec not allowed over the
                 API, or value exceeds MAX_VALUE_SIZE
+            403:
+              description: Shared scope requested, and the entry's
+                `frontend_access` allows reads but not writes over the REST
+                API
             404:
               description: Extension not found
             413:
               description: Extension persistent storage quota exceeded
         """
-        extension_id = f"{publisher}.{name}"
-        extension = get_extension_or_404(extension_id)
-        if not extension:
-            return self.response_404("Extension not found")
+        extension_id = storage.extension_id
+        shared = storage.shared
 
         body = request.get_json(silent=True) or {}
         if not isinstance(body, dict):
@@ -671,7 +836,6 @@ class ExtensionStorageRestApi(BaseSupersetApi):
 
         is_binary = bool(body.get("isBinary", False))
         encrypt = bool(body.get("encrypt", False))
-        shared = request.args.get("shared", "false").lower() == "true"
         user_fk = None if shared else g.user.id
         try:
             wire_value = _wire_value_for_request(body["value"], is_binary)
@@ -685,6 +849,9 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             return self.response_400(
                 f"Value could not be encoded with codec '{codec}'."
             )
+        frontend_access, error = _parse_frontend_access(body, shared)
+        if error:
+            return self.response_400(error)
         try:
             ExtensionStorageDAO.set(
                 extension_id,
@@ -693,8 +860,11 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                 codec=codec,
                 user_fk=user_fk,
                 encrypt=encrypt,
+                frontend_access=frontend_access,
+                from_rest=storage.from_rest,
             )
         except (
+            ExtensionStorageAccessDenied,
             ExtensionStorageKeyTooLong,
             ExtensionStorageQuotaExceeded,
             ExtensionStorageValueTooLarge,
@@ -706,9 +876,15 @@ class ExtensionStorageRestApi(BaseSupersetApi):
     @protect()
     @safe
     @expose("/<publisher>/<name>/storage/persistent/<key>", methods=("DELETE",))
+    @storage_route(write=True)
     @transaction()
     def delete_persistent(
-        self, publisher: str, name: str, key: str, **kwargs: Any
+        self,
+        publisher: str,
+        name: str,
+        key: str,
+        storage: StorageRequest,
+        **kwargs: Any,
     ) -> Response:
         """Delete a value from persistent state.
         ---
@@ -742,16 +918,22 @@ class ExtensionStorageRestApi(BaseSupersetApi):
           responses:
             200:
               description: Value deleted successfully
+            403:
+              description: Shared scope requested, and the entry's
+                `frontend_access` allows reads but not writes over the REST
+                API
             404:
               description: Extension not found
         """
-        extension_id = f"{publisher}.{name}"
-        extension = get_extension_or_404(extension_id)
-        if not extension:
-            return self.response_404("Extension not found")
+        extension_id = storage.extension_id
+        shared = storage.shared
 
-        shared = request.args.get("shared", "false").lower() == "true"
         user_fk = None if shared else g.user.id
-        ExtensionStorageDAO.delete_by_key(extension_id, key, user_fk=user_fk)
+        try:
+            ExtensionStorageDAO.delete_by_key(
+                extension_id, key, user_fk=user_fk, from_rest=storage.from_rest
+            )
+        except ExtensionStorageAccessDenied as ex:
+            return self.response(ex.status, message=ex.message)
 
         return self.response(200, message="Value deleted successfully")
