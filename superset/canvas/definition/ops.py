@@ -74,7 +74,17 @@ from superset.canvas.definition.validation import (
     DefinitionValidationError,
     normalize_definition,
 )
-from superset.widgets.validation import current_props, newly_unreadable
+
+# Defined in the widget layer; the aliases re-export them from here.
+from superset.widgets.validation import (
+    bound_datasets as bound_datasets,
+    checked_props as checked_props,
+    current_props,
+    entity_props as entity_props,
+    newly_unreadable,
+    unreadable_datasets as unreadable_datasets,
+    WidgetContentError as WidgetContentError,
+)
 
 
 class FieldGroup(str, Enum):
