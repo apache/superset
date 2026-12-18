@@ -627,7 +627,6 @@ authorized_licenses = [
     "mozilla public license 2.0 (mpl 2.0)",
     "mpl-2.0",
     "osi approved",
-    "osi approved",
     "psf-2.0",
     "python software foundation",
     "simplified bsd",
@@ -645,7 +644,8 @@ numpy = "2"
 
 # TODO REMOVE THESE DEPS FROM CODEBASE
 paramiko = "5"  # GPL
-pyxlsb = "1"  # GPL
+pyxlsb = "1"    # GPL
+verlib2 = "26"  # BSD-2-Simplified but project's pyproject.toml not yet declared
 
 [tool.uv.sources]
 apache-superset-core = { path = "./superset-core", editable = true }
