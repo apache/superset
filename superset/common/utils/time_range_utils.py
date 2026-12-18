@@ -533,8 +533,27 @@ def get_explore_time_scope(
         dashboard Time Column; ``columns``, the x-axis identifiers, the x-axis
         datetime column and the main datetime column; ``time_column``, the
         chart's own Time Column; ``axis_time_column``, the x-axis column whose
-        time filter a Time Column override replaces (``get_time_column_filter``)
+        time filter a Time Column override replaces (``get_time_column_filter``);
+        for a Mixed Timeseries chart, ``secondary``, the same for query B, whose
+        own filters are ``adhoc_filters_b``
     """
+    scope: dict[str, Any] = _explore_query_time_scope(form_data, datasource)
+    if form_data.get("viz_type") == "mixed_timeseries":
+        # pylint: disable=import-outside-toplevel
+        from superset.common.form_data_query_context import (
+            retain_mixed_timeseries_secondary_form_data,
+        )
+
+        scope["secondary"] = _explore_query_time_scope(
+            retain_mixed_timeseries_secondary_form_data(form_data), datasource
+        )
+    return scope
+
+
+def _explore_query_time_scope(
+    form_data: Mapping[str, object], datasource: object
+) -> dict[str, Any]:
+    """Return the time scope of the query a chart's form data builds."""
     column_types: dict[str, bool] = get_column_types(datasource)
     adhoc_filters: object = form_data.get("adhoc_filters")
     filter_columns: set[str] = {

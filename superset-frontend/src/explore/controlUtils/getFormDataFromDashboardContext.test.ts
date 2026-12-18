@@ -432,3 +432,70 @@ test('an MCP chart time filter subject is a time column', () => {
     ['created_at', '2000-01-01 : 2001-01-01'],
   ]);
 });
+
+const comparatorsOf = (filters: unknown) =>
+  ensureIsArray(filters).map(
+    (filter: { subject: string; comparator: string }) => [
+      filter.subject,
+      filter.comparator,
+    ],
+  );
+
+test('a Mixed Timeseries query B takes the range with its own scope', () => {
+  // Query A declined its x-axis filter, query B filters the x-axis.
+  const result = getFormDataWithDashboardContext(
+    getExploreFormData({
+      viz_type: 'mixed_timeseries',
+      adhoc_filters: [temporalFilter('updated_at', '2000-01-01 : 2001-01-01')],
+      adhoc_filters_b: [
+        temporalFilter('created_at', 'No filter'),
+        temporalFilter('updated_at', '2000-01-01 : 2001-01-01'),
+      ],
+    }),
+    { extra_form_data: { time_range: 'Last week' } },
+    undefined,
+    knownScope({ known: false, secondary: knownScope() }),
+  );
+  expect(comparatorsOf(result.adhoc_filters)).toEqual([
+    ['updated_at', 'Last week'],
+  ]);
+  expect(comparatorsOf(result.adhoc_filters_b)).toEqual([
+    ['created_at', 'Last week'],
+    ['updated_at', '2000-01-01 : 2001-01-01'],
+  ]);
+});
+
+test('a Time Column override replaces each query its own time filter', () => {
+  const scope = knownScope({
+    known: false,
+    columns: ['ds'],
+    axis_time_column: null,
+  });
+  const result = getFormDataWithDashboardContext(
+    getExploreFormData({
+      viz_type: 'mixed_timeseries',
+      adhoc_filters: [temporalFilter('updated_at', '2000-01-01 : 2001-01-01')],
+      adhoc_filters_b: [
+        temporalFilter('created_at', '2002-01-01 : 2003-01-01'),
+        temporalFilter('updated_at', '2000-01-01 : 2001-01-01'),
+      ],
+    }),
+    {
+      extra_form_data: {
+        time_range: 'Last week',
+        granularity_sqla: 'created_at',
+      },
+    },
+    undefined,
+    { ...scope, secondary: scope },
+  );
+  // Query A has no created_at filter: the override replaces its first one.
+  expect(comparatorsOf(result.adhoc_filters)).toEqual([
+    ['updated_at', 'Last week'],
+  ]);
+  // Query B filters created_at: the override replaces that one only.
+  expect(comparatorsOf(result.adhoc_filters_b)).toEqual([
+    ['created_at', 'Last week'],
+    ['updated_at', '2000-01-01 : 2001-01-01'],
+  ]);
+});

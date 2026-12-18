@@ -877,3 +877,31 @@ def test_explore_time_scope(
     from superset.common.utils.time_range_utils import get_explore_time_scope
 
     assert get_explore_time_scope(form_data, _explore_dataset()) == expected
+
+
+def test_explore_time_scope_of_a_mixed_timeseries_query_b() -> None:
+    """Query B of a Mixed Timeseries chart has its own scope, from its own filters.
+
+    Query A declined its x-axis filter and has none of its own, so its time
+    columns are unknown; query B filters the x-axis, so its are known.
+    """
+    from superset.common.utils.time_range_utils import get_explore_time_scope
+
+    form_data: dict[str, Any] = {
+        "viz_type": "mixed_timeseries",
+        "x_axis": "created_at",
+        "x_axis_time_filter_declined": "created_at",
+        "adhoc_filters": [],
+        "adhoc_filters_b": [_adhoc_time_filter("created_at")],
+    }
+    scope = get_explore_time_scope(form_data, _explore_dataset())
+    assert scope["known"] is False
+    assert scope["secondary"] == {
+        "known": True,
+        "columns": ["created_at", "ds"],
+        "time_column": None,
+        "axis_time_column": "created_at",
+    }
+    assert "secondary" not in get_explore_time_scope(
+        {**form_data, "viz_type": "echarts_timeseries_line"}, _explore_dataset()
+    )

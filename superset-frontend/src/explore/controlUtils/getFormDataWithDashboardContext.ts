@@ -271,11 +271,16 @@ export const getFormDataWithDashboardContext = (
 
   const deckSlices = exploreFormData?.deck_slices;
 
-  const timeScopeColumns = getTimeScopeColumns(
-    timeScope,
-    dashboardContextFormData.extra_form_data || {},
-    ensureIsArray(exploreFormData.adhoc_filters),
-  );
+  // Each filter list belongs to one query: a Mixed Timeseries chart's query B
+  // has its own filters (adhoc_filters_b) and its own time scope.
+  const getFilterListTimeScopeColumns = (key: string) =>
+    getTimeScopeColumns(
+      key === 'adhoc_filters_b'
+        ? (timeScope?.secondary ?? timeScope)
+        : timeScope,
+      dashboardContextFormData.extra_form_data || {},
+      ensureIsArray(exploreFormData[key]),
+    );
 
   const adhocFilters = [
     ...Object.keys(exploreFormData),
@@ -299,7 +304,7 @@ export const getFormDataWithDashboardContext = (
             applyTimeRangeFilters(
               dashboardContextFormData,
               afterDuplicates,
-              timeScopeColumns,
+              getFilterListTimeScopeColumns(key),
             ),
             exploreFormData.slice_id === 0,
           );

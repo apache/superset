@@ -214,7 +214,8 @@ class ExploreContextSchema(Schema):
             "description": (
                 "The chart's own time columns, to which a dashboard time range "
                 "applies: whether they are known, the x-axis and main datetime "
-                "columns, the Time Column and the x-axis datetime column."
+                "columns, the Time Column and the x-axis datetime column; for a "
+                "Mixed Timeseries chart, the same for its query B in `secondary`."
             )
         },
         allow_none=True,

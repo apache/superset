@@ -2007,6 +2007,35 @@ def test_dataset_query_windows_every_column_the_chart_bounds(
 
 
 @pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+def test_dataset_query_windows_the_columns_of_both_mixed_timeseries_queries(
+    app_context: None, tool_name: str
+) -> None:
+    """Each Mixed Timeseries query bounds the columns of its own filters.
+
+    Query B filters ``ds`` and query A does not, so the window covers ``ds``
+    as query B's tile query bounds it.
+    """
+    from superset.common.form_data_query_context import (
+        retain_mixed_timeseries_secondary_form_data,
+    )
+
+    chart_form_data = {
+        "viz_type": "mixed_timeseries",
+        "x_axis": "created_at",
+        "adhoc_filters": [_saved("created_at")],
+        "adhoc_filters_b": [_saved("ds")],
+    }
+    efd = {"time_range": WINDOW}
+    table = _window_table()
+    rewritten = _scoped_request(tool_name, {11: chart_form_data}, efd, table)
+    assert _windows(rewritten) == dict.fromkeys({"created_at", "ds"}, WINDOW)
+    query_b = retain_mixed_timeseries_secondary_form_data(chart_form_data)
+    assert set(_windows(rewritten)) == _tile_bounds(
+        chart_form_data, efd, table
+    ) | _tile_bounds(query_b, efd, table)
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
 def test_dataset_query_keeps_one_window_on_one_bounded_column(
     app_context: None, tool_name: str
 ) -> None:

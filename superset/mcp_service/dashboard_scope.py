@@ -698,15 +698,14 @@ def _chart_time_columns(chart: Slice | None, efd: Mapping[str, Any]) -> frozense
     query does not bound with the range (the merge re-subjects or targets the
     filter, the query keeps its own range): the answer is then narrower than
     the chart's, never wider.
+
+    A Mixed Timeseries chart runs two queries, query B with its own
+    ``adhoc_filters_b``; the columns are those either query bounds.
     """
-    from superset.common.utils.time_range_utils import (
-        always_bounds_main_time_column,
-        get_column_types,
-        get_own_filter_columns,
-        infers_main_time_column,
+    from superset.common.form_data_query_context import (
+        retain_mixed_timeseries_secondary_form_data,
     )
     from superset.mcp_service.chart.chart_helpers import resolve_datasource
-    from superset.utils.core import merge_extra_form_data
 
     if chart is None:
         raise MCPDashboardScopeError(
@@ -714,14 +713,47 @@ def _chart_time_columns(chart: Slice | None, efd: Mapping[str, Any]) -> frozense
             "from which to resolve the time-filter column.",
             _USE_CHART_TOOLS,
         )
-    form_data = deepcopy(chart.form_data)
+    saved: dict[str, Any] = chart.form_data
+    queries: list[dict[str, Any]] = [saved]
+    if saved.get("viz_type") == "mixed_timeseries":
+        queries.append(retain_mixed_timeseries_secondary_form_data(saved))
+    datasource = resolve_datasource(chart.datasource_id, chart.datasource_type)
+    columns: set[str] = set()
+    for query in queries:
+        columns |= _query_time_columns(chart.id, deepcopy(query), efd, datasource)
+    if not columns:
+        raise MCPDashboardScopeError(
+            f"chart {chart.id} has no single time-filter column for the "
+            "dashboard time range.",
+            _USE_CHART_TOOLS,
+        )
+    return frozenset(columns)
+
+
+def _query_time_columns(
+    chart_id: int,
+    form_data: dict[str, Any],
+    efd: Mapping[str, Any],
+    datasource: Any,
+) -> set[str]:
+    """Return the columns one of a chart's queries bounds with the range.
+
+    :param form_data: the query's form data, a copy the merge may change
+    """
+    from superset.common.utils.time_range_utils import (
+        always_bounds_main_time_column,
+        get_column_types,
+        get_own_filter_columns,
+        infers_main_time_column,
+    )
+    from superset.utils.core import merge_extra_form_data
+
     _validate_saved_chart_filters(
-        form_data, chart_id=chart.id, append_filters=bool(efd.get("filters"))
+        form_data, chart_id=chart_id, append_filters=bool(efd.get("filters"))
     )
     form_data["extra_form_data"] = deepcopy(dict(efd))
-    datasource = resolve_datasource(chart.datasource_id, chart.datasource_type)
     applied = merge_extra_form_data(form_data, datasource, insert_filters=True)
-    columns: set[str] = _applied_filter_columns(chart.id, form_data, applied)
+    columns: set[str] = _applied_filter_columns(chart_id, form_data, applied)
     # Legacy charts carry their temporal target directly in form data. The
     # merge writes a granularity_sqla override to ``granularity``, which the
     # query object reads before the saved ``granularity_sqla``; that override
@@ -735,7 +767,7 @@ def _chart_time_columns(chart: Slice | None, efd: Mapping[str, Any]) -> frozense
             continue
         if not isinstance(column, str):
             raise MCPDashboardScopeError(
-                f"chart {chart.id} has a non-column temporal target.",
+                f"chart {chart_id} has a non-column temporal target.",
                 _USE_CHART_TOOLS,
             )
         legacy_columns.add(column)
@@ -775,13 +807,13 @@ def _chart_time_columns(chart: Slice | None, efd: Mapping[str, Any]) -> frozense
         # to the chart's Time Column.
         columns.add(cast(str, main_dttm_col))
     # Two legacy targets that disagree leave which one the query bounds open.
-    if len(legacy_columns) > 1 or not columns | legacy_columns:
+    if len(legacy_columns) > 1:
         raise MCPDashboardScopeError(
-            f"chart {chart.id} has no single time-filter column for the "
+            f"chart {chart_id} has no single time-filter column for the "
             "dashboard time range.",
             _USE_CHART_TOOLS,
         )
-    return frozenset(columns | legacy_columns)
+    return columns | legacy_columns
 
 
 def _chart_window_columns(

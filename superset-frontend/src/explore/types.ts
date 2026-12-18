@@ -108,6 +108,8 @@ export interface ExploreTimeScope {
   columns: string[];
   time_column: string | null;
   axis_time_column: string | null;
+  /** The same for query B of a Mixed Timeseries chart. */
+  secondary?: ExploreTimeScope | null;
 }
 
 export interface ExplorePageInitialData {
