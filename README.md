@@ -208,7 +208,7 @@ Interested in contributing? Check out our [Developer Guide](https://superset.apa
 - [Feature Flags](https://superset.apache.org/docs/configuration/feature-flags) - the status of Superset's Feature Flags.
 - [Standard Roles](https://github.com/apache/superset/blob/master/RESOURCES/STANDARD_ROLES.md) - How RBAC permissions map to roles.
 - [Superset Wiki](https://github.com/apache/superset/wiki) - Tons of additional community resources: best practices, community content and other information.
-- [Superset SIPs](https://github.com/orgs/apache/projects/170) - The status of Superset's SIPs (Superset Improvement Proposals) for both consensus and implementation status.
+- [Superset SIPs](https://github.com/apache/superset/discussions?discussions_q=label%3Asip) - Superset's SIPs (Superset Improvement Proposals), in GitHub Discussions. Each SIP's category shows its stage, from draft through discussion, vote, implementation and completion.
 
 Understanding the Superset Points of View
 
