@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Updating a tag through `PUT /api/v1/tag/<id>` now requires the caller to be
+  the tag's creator or an admin, matching tag deletion; system-generated tags
+  (`type:*`, `editor:*`, `favorited_by:*`) can no longer be renamed through
+  the API at all. Previously any user with `can_write` on `Tag` (including
+  the stock Gamma role) could rename any tag. A non-existent tag id now
+  returns 404 instead of 500, and a refused update returns 422.
+
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named

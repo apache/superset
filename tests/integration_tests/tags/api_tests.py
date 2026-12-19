@@ -591,6 +591,28 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
             assert rv.status_code == 422
             assert db.session.query(Tag).filter(Tag.id == tag.id).count() == 1
 
+            # the creator may rename their own tag
+            gamma = self.get_user(username=GAMMA_USERNAME)
+            own_tag = Tag(
+                name="gamma_own_tag",
+                type=TagType.custom,
+                created_by=gamma,
+                changed_by=gamma,
+            )
+            db.session.add(own_tag)
+            db.session.commit()
+            try:
+                rv = self.client.put(
+                    f"api/v1/tag/{own_tag.id}",
+                    json={"name": "gamma_renamed_own_tag", "description": "x"},
+                )
+                assert rv.status_code == 200
+            finally:
+                db.session.query(Tag).filter(Tag.id == own_tag.id).delete(
+                    synchronize_session=False
+                )
+                db.session.commit()
+
             # system-generated tags are refused outright, even for an admin
             self.logout()
             self.login(ADMIN_USERNAME)
@@ -614,6 +636,83 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         non_existent_id = max(existing_ids, default=0) + 1
         rv = self.client.delete(f"api/v1/tag/{non_existent_id}", follow_redirects=True)
         assert rv.status_code == 404
+
+    @pytest.mark.usefixtures("create_tags")
+    def test_put_tag_ownership(self):
+        """
+        Tag API: ``PUT /api/v1/tag/<pk>`` must share the ownership/system-tag
+        validation of the delete routes. Renaming rewrites the tag's name for
+        every association org-wide, so a non-admin, non-creator user (Gamma
+        holds ``can_write`` on ``Tag``) may not rename someone else's tag, and
+        system-generated tags may not be renamed at all.
+        """
+        admin = self.get_user(username=ADMIN_USERNAME)
+        tag = Tag(
+            name="owner_only_tag",
+            type=TagType.custom,
+            created_by=admin,
+            changed_by=admin,
+        )
+        system_tag = Tag(
+            name="system:put_example",
+            type=TagType.type,
+            created_by=admin,
+            changed_by=admin,
+        )
+        db.session.add_all([tag, system_tag])
+        db.session.commit()
+
+        try:
+            # a non-admin, non-creator user may not rename the tag
+            self.login(GAMMA_USERNAME)
+            rv = self.client.put(
+                f"api/v1/tag/{tag.id}",
+                json={"name": "renamed_by_gamma", "description": "x"},
+            )
+            assert rv.status_code == 422
+            db.session.expire_all()
+            assert (
+                db.session.query(Tag).filter(Tag.id == tag.id).one().name
+                == "owner_only_tag"
+            )
+
+            # system-generated tags are refused outright, even for an admin
+            self.logout()
+            self.login(ADMIN_USERNAME)
+            rv = self.client.put(
+                f"api/v1/tag/{system_tag.id}",
+                json={"name": "renamed_system_tag", "description": "x"},
+            )
+            assert rv.status_code == 422
+            db.session.expire_all()
+            assert (
+                db.session.query(Tag).filter(Tag.id == system_tag.id).one().name
+                == "system:put_example"
+            )
+
+            # an admin may rename a custom tag
+            rv = self.client.put(
+                f"api/v1/tag/{tag.id}",
+                json={"name": "renamed_by_admin", "description": "x"},
+            )
+            assert rv.status_code == 200
+            db.session.expire_all()
+            assert (
+                db.session.query(Tag).filter(Tag.id == tag.id).one().name
+                == "renamed_by_admin"
+            )
+
+            # a missing tag is a 404, not a 500
+            rv = self.client.put(
+                "api/v1/tag/999999",
+                json={"name": "missing_tag", "description": "x"},
+            )
+            assert rv.status_code == 404
+        finally:
+            db.session.query(Tag).filter(Tag.id.in_([tag.id, system_tag.id])).delete(
+                synchronize_session=False
+            )
+            db.session.commit()
 
     @pytest.mark.usefixtures("create_tags")
     def test_delete_favorite_tag(self):
