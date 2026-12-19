@@ -110,6 +110,9 @@
     "packages/**/lib/**/*",
     "packages/**/esm/**/*",
     "plugins/**/lib/**/*",
-    "plugins/**/esm/**/*"
+    "plugins/**/esm/**/*",
+    // Webpack configs of built-in extensions' .supx builds: plain JS that
+    // tsc's declaration emit can't handle, and not part of the app.
+    "packages/*/extension/frontend/webpack.config.js"
   ]
 }
