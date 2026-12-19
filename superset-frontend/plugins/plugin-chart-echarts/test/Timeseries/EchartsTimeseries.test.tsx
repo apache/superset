@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import '@testing-library/jest-dom';
 import {
   AxisType,
@@ -98,6 +104,7 @@ let mockChart: {
   dispatchAction: jest.Mock;
   setOption: jest.Mock;
   getHeight: jest.Mock;
+  getWidth: jest.Mock;
   convertToPixel: jest.Mock;
   convertFromPixel: jest.Mock;
   getModel: jest.Mock;
@@ -126,6 +133,7 @@ function setupChartMock() {
     dispatchAction: jest.fn(),
     setOption: jest.fn(),
     getHeight: jest.fn(() => 400),
+    getWidth: jest.fn(() => 800),
     // A trivial, invertible mapping so drag pixel deltas translate to
     // predictable x-data-value deltas: pixel = x * PX_PER_UNIT.
     convertToPixel: jest.fn((_finder: unknown, x: number) => x * PX_PER_UNIT),
@@ -361,6 +369,48 @@ test.each([
     screen.getByTestId('timeseries-custom-legend').closest('.with-legend'),
   ).toHaveStyle({ flexDirection });
 });
+
+test.each([LegendOrientation.Left, LegendOrientation.Right])(
+  'fits both titles to the canvas beside a %s Plain legend and restores them on resize',
+  orientation => {
+    const xAxis = { name: 'Date of observation (September 2026)' };
+    const yAxis = {
+      name: 'Number of observations per group',
+      nameLocation: 'end',
+      nameTruncate: { maxWidth: 240 },
+      tooltip: { show: true },
+    };
+    renderTimeseries({
+      width: 280,
+      customLegend: getCustomLegend(3, { orientation }),
+      echartOptions: { xAxis, yAxis },
+    });
+    const redraw = (width: number) => {
+      // A 41px left margin (including ticks) and 20px on the right.
+      const grid = { getRect: () => ({ x: 41, width: width - 61 }) };
+      mockChart.getWidth.mockReturnValue(width);
+      mockChart.getModel.mockReturnValue({
+        getComponent: () => ({ coordinateSystem: grid }),
+      });
+      act(() => getLatestEchartProps().eventHandlers?.rendered?.({}));
+    };
+    redraw(192);
+    expect(getLatestEchartProps().echartOptions).toMatchObject({
+      xAxis: {
+        ...xAxis,
+        nameTruncate: { maxWidth: 171 },
+        tooltip: { show: true },
+      },
+      yAxis: { ...yAxis, nameTruncate: { maxWidth: 151 } },
+    });
+    expect(yAxis.nameTruncate.maxWidth).toBe(240);
+    const renders = mockEchart.mock.calls.length;
+    redraw(192);
+    expect(mockEchart).toHaveBeenCalledTimes(renders);
+    redraw(512);
+    expect(getLatestEchartProps().echartOptions).toEqual({ xAxis, yAxis });
+  },
+);
 
 test('dispatches the native ECharts toggle, All, and Inverse legend actions', () => {
   renderTimeseries({
