@@ -1,0 +1,616 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { graphic, init } from 'echarts';
+import { getTimeFormatter } from '@superset-ui/core';
+import type { SupersetTheme } from '@apache-superset/core/theme';
+import {
+  categoryLabelPatch,
+  unmanagedCategoryAxes,
+  updateCategoryLabels,
+} from './categoryLabelLayout';
+import { themedOption } from './themedOption';
+import { withNumberFormats } from './numberFormat';
+
+const categories = [
+  'Classic Cars',
+  'Motorcycles',
+  'Planes',
+  'Ships',
+  'Trains',
+  'Trucks and Buses',
+  'Vintage Cars',
+];
+const measure = (text: string, font: string) =>
+  new graphic.Text({ style: { text, font } }).getBoundingRect().width;
+const theme = { sizeUnit: 4, fontFamily: 'sans-serif' } as SupersetTheme;
+const option = {
+  xAxis: { type: 'category', data: categories },
+  yAxis: { type: 'value' },
+  series: [
+    { type: 'bar', name: 'Sales', data: [390, 110, 98, 71, 23, 110, 190] },
+  ],
+};
+const context = {
+  width: 620,
+  height: 360,
+  bands: { xAxis: [80], yAxis: [40] },
+  measure,
+};
+let canvasContext: jest.SpyInstance;
+beforeAll(() => {
+  canvasContext = jest
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue(null);
+});
+afterAll(() => canvasContext.mockRestore());
+
+test.each([620, 320])(
+  'renders all seven full labels at %i px and preserves order',
+  width => {
+    const chart = init(null, null, {
+      renderer: 'svg',
+      ssr: true,
+      width,
+      height: 360,
+    });
+    const input = withNumberFormats(
+      themedOption(
+        { ...option, animation: false, legend: { show: false } },
+        theme,
+        [],
+      ),
+    );
+    const before = JSON.stringify(input);
+    try {
+      chart.setOption(input);
+      updateCategoryLabels(chart, input, measure);
+      const svg = chart.renderToSVGString();
+      // Real zrender text bounds, not the chart canvas's DOM box.
+      const texts = chart
+        .getZr()
+        .storage.getDisplayList()
+        .filter(e => e.type === 'tspan');
+      for (const label of categories) {
+        const words = label.split(' ');
+        expect(words.every(word => svg.includes(word))).toBe(true);
+      }
+      const ticks = texts.filter(
+        e => typeof e.style.text === 'string' && /[A-Za-z]/.test(e.style.text),
+      );
+      expect(ticks.length).toBeGreaterThanOrEqual(7);
+      for (const tick of ticks) {
+        const rect = tick.getBoundingRect().clone();
+        rect.applyTransform(tick.getComputedTransform());
+        // Allow subpixel rounding at the SVG viewport edge.
+        expect(rect.x).toBeGreaterThanOrEqual(-0.5);
+        expect(rect.x + rect.width).toBeLessThanOrEqual(width + 0.01);
+        expect(rect.y + rect.height).toBeLessThanOrEqual(360.01);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+      expect(chart.getOption().xAxis).toEqual([
+        expect.objectContaining({ data: categories }),
+      ]);
+    } finally {
+      chart.dispose();
+    }
+  },
+);
+
+test('grow, shrink and font remeasurement reset rotation without resetting interactions', () => {
+  const chart = init(null, null, {
+    renderer: 'svg',
+    ssr: true,
+    width: 620,
+    height: 360,
+  });
+  const input = themedOption(
+    { ...option, animation: false, legend: {}, dataZoom: [{ type: 'inside' }] },
+    theme,
+    [],
+  );
+  try {
+    chart.setOption(input);
+    chart.dispatchAction({ type: 'legendUnSelect', name: 'Sales' });
+    chart.dispatchAction({ type: 'dataZoom', start: 10, end: 90 });
+    for (const width of [320, 620, 320, 620]) {
+      chart.resize({ width });
+      updateCategoryLabels(chart, input, measure);
+      expect(chart.getOption().xAxis).toEqual([
+        expect.objectContaining({
+          axisLabel: expect.objectContaining({
+            rotate: width === 320 ? 45 : 0,
+          }),
+        }),
+      ]);
+      expect(chart.getOption().legend).toEqual([
+        expect.objectContaining({ selected: { Sales: false } }),
+      ]);
+      expect(chart.getOption().dataZoom).toEqual([
+        expect.objectContaining({ start: 10, end: 90 }),
+      ]);
+    }
+    updateCategoryLabels(chart, input, (text, font) => measure(text, font) * 3);
+    expect(chart.getOption().xAxis).toEqual([
+      expect.objectContaining({
+        axisLabel: expect.objectContaining({ rotate: 45 }),
+      }),
+    ]);
+  } finally {
+    chart.dispose();
+  }
+});
+
+test.each([
+  'interval',
+  'rotate',
+  'width',
+  'overflow',
+  'hideOverlap',
+  'inside',
+  'show',
+  'rich',
+])('keeps explicit %s untouched', key => {
+  expect(
+    categoryLabelPatch(
+      { ...option, xAxis: { ...option.xAxis, axisLabel: { [key]: 0 } } },
+      context,
+    ),
+  ).toEqual({});
+});
+
+test.each([
+  {
+    ...option,
+    xAxis: {
+      ...option.xAxis,
+      data: Array.from({ length: 30 }, (_, i) => `Category ${i}`),
+    },
+  },
+  { ...option, xAxis: { ...option.xAxis, data: ['2024-01', '2024-02'] } },
+  { ...option, xAxis: { ...option.xAxis, axisLabel: { formatter: () => '' } } },
+  { ...option, xAxis: { type: 'category' } },
+  { ...option, media: [] },
+])(
+  'leaves dense, temporal, custom or unresolved axes to ECharts (%j)',
+  input => {
+    expect(categoryLabelPatch(input, context)).toEqual({});
+  },
+);
+
+test('keeps temporal result columns and initially zero-sized charts unmanaged', () => {
+  expect(
+    categoryLabelPatch(option, {
+      ...context,
+      unmanagedAxes: { xAxis: [true] },
+    }),
+  ).toEqual({});
+  expect(categoryLabelPatch(option, { ...context, width: 0 })).toEqual({});
+  expect(
+    categoryLabelPatch(option, { ...context, measure: () => NaN }),
+  ).toEqual({});
+});
+
+test.each([false, true])(
+  'horizontal inverse=%s categories keep their orientation',
+  inverse => {
+    const chart = init(null, null, {
+      renderer: 'svg',
+      ssr: true,
+      width: 320,
+      height: 360,
+    });
+    const input = themedOption(
+      {
+        ...option,
+        animation: false,
+        xAxis: { type: 'value' },
+        yAxis: { type: 'category', data: categories, inverse },
+        legend: { show: false },
+      },
+      theme,
+      [],
+    );
+    try {
+      chart.setOption(input);
+      updateCategoryLabels(chart, input, measure);
+      const svg = chart.renderToSVGString();
+      categories.forEach(label => expect(svg).toContain(label));
+      expect(chart.getOption().yAxis).toEqual([
+        expect.objectContaining({ inverse, data: categories }),
+      ]);
+    } finally {
+      chart.dispose();
+    }
+  },
+);
+
+test.each([
+  [36, 45],
+  [22, 90],
+])(
+  'rotation follows parallel label clearance at a %i px band',
+  (band, rotate) => {
+    expect(
+      categoryLabelPatch(
+        { xAxis: { data: ['Donaudampfschifffahrt', 'Véhicules utilitaires'] } },
+        { ...context, bands: { xAxis: [band] } },
+      ),
+    ).toHaveProperty('xAxis.axisLabel.rotate', rotate);
+  },
+);
+
+test('an authored grid is not changed and template formatting is measured', () => {
+  const input = {
+    ...option,
+    grid: { left: 100, right: 100 },
+    xAxis: { ...option.xAxis, axisLabel: { formatter: '{value} category' } },
+  };
+  const patch = categoryLabelPatch(input, context);
+  expect(patch).not.toHaveProperty('grid');
+  expect(patch.xAxis).toHaveProperty('axisLabel.interval', 0);
+  expect(patch.xAxis).not.toHaveProperty('axisLabel.formatter');
+});
+
+test.each([false, true])(
+  'uses drawn spacing for boundaryGap=%s and duplicate categories',
+  boundaryGap => {
+    const chart = init(null, null, {
+      renderer: 'svg',
+      ssr: true,
+      width: 620,
+      height: 360,
+    });
+    const data = ['Classic Cars', 'Classic Cars', 'Planes'];
+    const input = themedOption(
+      {
+        ...option,
+        animation: false,
+        xAxis: { type: 'category', data, boundaryGap, inverse: true },
+        legend: { show: false },
+      },
+      theme,
+      [],
+    );
+    try {
+      chart.setOption(input);
+      updateCategoryLabels(chart, input, measure);
+      expect(
+        chart.renderToSVGString().match(/>Classic Cars<\/text>/g),
+      ).toHaveLength(2);
+      const extent = Math.abs(
+        (chart.convertToPixel({ xAxisIndex: 0 }, 0) as number) -
+          (chart.convertToPixel({ xAxisIndex: 0 }, 2) as number),
+      );
+      expect(extent).toBeGreaterThan(620 * 0.25);
+    } finally {
+      chart.dispose();
+    }
+  },
+);
+
+test.each([320, 620])(
+  'renders localized labels and leaves dense labels automatic at %i px',
+  width => {
+    const chart = init(null, null, {
+      renderer: 'svg',
+      ssr: true,
+      width,
+      height: 360,
+    });
+    try {
+      const input = themedOption(
+        {
+          ...option,
+          animation: false,
+          xAxis: { type: 'category', data: ['Voitures', 'Camions', '飛行機'] },
+          legend: { show: false },
+        },
+        theme,
+        [],
+      );
+      chart.setOption(input);
+      updateCategoryLabels(chart, input, measure);
+      for (const text of ['Voitures', 'Camions', '飛行機'])
+        expect(chart.renderToSVGString()).toContain(`>${text}</text>`);
+      const dense = {
+        ...input,
+        xAxis: {
+          type: 'category',
+          data: Array.from({ length: 50 }, (_, i) => `Category ${i}`),
+        },
+      };
+      chart.setOption(dense, { notMerge: true });
+      updateCategoryLabels(chart, dense, measure);
+      expect(chart.getOption().xAxis).toEqual([
+        expect.objectContaining({
+          axisLabel: expect.objectContaining({ interval: 'auto' }),
+        }),
+      ]);
+      expect(
+        (chart.renderToSVGString().match(/>Category /g) ?? []).length,
+      ).toBeLessThan(50);
+    } finally {
+      chart.dispose();
+    }
+  },
+);
+
+test('a zero-sized chart lays out when visible and skips identical later patches', () => {
+  const chart = init(null, null, {
+    renderer: 'svg',
+    ssr: true,
+    width: 0,
+    height: 0,
+  });
+  const input = themedOption(
+    { ...option, animation: false, legend: { show: false } },
+    theme,
+    [],
+  );
+  try {
+    chart.setOption(input);
+    expect(updateCategoryLabels(chart, input, measure)).toBe('');
+    chart.resize({ width: 320, height: 360 });
+    let key = updateCategoryLabels(chart, input, measure);
+    key = updateCategoryLabels(chart, input, measure, {}, key);
+    const spy = jest.spyOn(chart, 'setOption');
+    expect(updateCategoryLabels(chart, input, measure, {}, key)).toBe(key);
+    expect(spy).not.toHaveBeenCalled();
+    expect(chart.renderToSVGString()).toContain('Motorcycles');
+  } finally {
+    chart.dispose();
+  }
+});
+
+test.each([
+  ['2024', '2025'],
+  ['2024 Q1', '2024 Q2'],
+  ['2024-01', '2024-02'],
+  ['2024-01-01', '2024-01-02'],
+  ['2024-01-01 13:00', '2024-01-01 14:00'],
+  ['2024-01-01T13:00:00.000Z', '2024-01-01T14:00:00.000Z'],
+  ['January', 'February'],
+])('leaves temporal labels %s / %s automatic', (a, b) => {
+  expect(categoryLabelPatch({ xAxis: { data: [a, b] } }, context)).toEqual({});
+});
+
+test('nominal numeric suffixes remain eligible, but untyped y axes do not', () => {
+  const axis = { data: ['Store 1', 'Region 12'] };
+  expect(categoryLabelPatch({ xAxis: axis, yAxis: axis }, context)).toEqual({
+    xAxis: {
+      axisLabel: { interval: 0, rotate: 0, width: 74, overflow: 'break' },
+    },
+  });
+});
+
+test('only a temporal binding or a non-zero saved rotation opts an axis out', () => {
+  const raw = {
+    xAxis: [
+      { data: { $bind: { source: 'dimension', alias: 'store' } } },
+      { data: { $bind: { source: 'dimension', alias: 'date' } } },
+    ],
+  };
+  const unmanagedAxes = unmanagedCategoryAxes(raw, new Set(['date']));
+  expect(unmanagedAxes.xAxis).toEqual([false, true]);
+  expect(
+    unmanagedCategoryAxes(raw, new Set(), { xAxisRotate: 0 }).xAxis,
+  ).toEqual([false, false]);
+  expect(
+    unmanagedCategoryAxes(raw, new Set(), { xAxisRotate: 45 }).xAxis,
+  ).toEqual([true, false]);
+  expect(
+    unmanagedCategoryAxes(raw, new Set(['date']), { xAxisRotate: -30 }).xAxis,
+  ).toEqual([true, true]);
+  expect(
+    categoryLabelPatch(
+      { xAxis: [option.xAxis, option.xAxis] },
+      {
+        ...context,
+        unmanagedAxes,
+        bands: { xAxis: [80, 80] },
+      },
+    ),
+  ).toHaveProperty('xAxis', [
+    expect.objectContaining({ axisLabel: expect.anything() }),
+    {},
+  ]);
+});
+
+test('a normalized chrome payload with zero rotations keeps the automatic layout', () => {
+  const chrome = {
+    titleText: '',
+    legendShow: true,
+    legendPosition: null,
+    tooltipTrigger: null,
+    tooltipTemplate: '',
+    xAxisName: '',
+    xAxisRotate: 0,
+    xAxisFormat: '',
+    yAxisName: '',
+    yAxisRotate: 0,
+    yAxisFormat: '',
+  };
+  const unmanagedAxes = unmanagedCategoryAxes(option, new Set(), chrome);
+  expect(unmanagedAxes).toEqual({ xAxis: [false], yAxis: [false] });
+  expect(
+    categoryLabelPatch(option, { ...context, unmanagedAxes }),
+  ).toHaveProperty('xAxis.axisLabel', expect.anything());
+});
+
+test('padded category values still lay out', () => {
+  const padded = {
+    ...option,
+    xAxis: {
+      type: 'category',
+      data: [' Classic Cars ', 'Motorcycles  ', '  Trucks  and   Buses'],
+    },
+  };
+  expect(categoryLabelPatch(padded, context)).toEqual(
+    categoryLabelPatch(
+      {
+        ...option,
+        xAxis: {
+          type: 'category',
+          data: ['Classic Cars', 'Motorcycles', 'Trucks and Buses'],
+        },
+      },
+      context,
+    ),
+  );
+  expect(categoryLabelPatch(padded, context)).toHaveProperty(
+    'xAxis.axisLabel',
+    expect.anything(),
+  );
+});
+
+test('subpixel band changes do not rewrite identical rounded widths', () => {
+  expect(
+    categoryLabelPatch(option, { ...context, bands: { xAxis: [80.2] } }),
+  ).toEqual(
+    categoryLabelPatch(option, { ...context, bands: { xAxis: [80.8] } }),
+  );
+});
+
+test.each([
+  [categories],
+  [
+    ['Alpha', 'Bravo', 'Delta', 'Gamma', 'Omega', 'Sigma', 'Theta'].map(
+      suffix =>
+        `Commercial automotive distribution operations purchasing department ${suffix}`,
+    ),
+  ],
+])('horizontal category text does not overlap adjacent labels (%j)', data => {
+  const chart = init(null, null, {
+    renderer: 'svg',
+    ssr: true,
+    width: 320,
+    height: 520,
+  });
+  try {
+    const input = themedOption(
+      {
+        animation: false,
+        textStyle: { fontSize: 12, fontFamily: 'sans-serif' },
+        legend: { show: false },
+        xAxis: { type: 'value' },
+        yAxis: { type: 'category', data },
+        series: [{ type: 'bar', data: [1, 2, 3, 4, 5, 6, 7] }],
+      },
+      theme,
+      [],
+    );
+    chart.setOption(input);
+    updateCategoryLabels(chart, input, measure);
+    chart.renderToSVGString();
+    // ECharts' display tree exposes each label's Text parent; these internal
+    // geometry assertions intentionally test the real renderer, not a DOM mock.
+    const labels = new Set(
+      chart
+        .getZr()
+        .storage.getDisplayList()
+        .filter(
+          e => e.type === 'tspan' && /[A-Za-z]/.test(String(e.style.text)),
+        )
+        .map(e => e.parent),
+    );
+    expect(labels.size).toBe(7);
+    const bounds = [...labels]
+      .map(label => {
+        const rect = label!.getBoundingRect().clone();
+        rect.applyTransform(label!.getComputedTransform());
+        return rect;
+      })
+      .sort((a, b) => a.y - b.y);
+    bounds
+      .slice(1)
+      .forEach((rect, i) =>
+        expect(bounds[i].y + bounds[i].height).toBeLessThanOrEqual(rect.y),
+      );
+  } finally {
+    chart.dispose();
+  }
+});
+
+test.each([320, 620])(
+  'month display formatting survives layout at %i px',
+  width => {
+    const chart = init(null, null, {
+      renderer: 'svg',
+      ssr: true,
+      width,
+      height: 360,
+    });
+    const data = ['2003-01', '2003-02'];
+    const formatter = (value: string) =>
+      getTimeFormatter('%b %Y')(new Date(`${value}-01T00:00:00.000Z`));
+    const input = themedOption(
+      {
+        animation: false,
+        legend: { show: false },
+        xAxis: { type: 'category', data, axisLabel: { formatter } },
+        yAxis: { type: 'value' },
+        series: [{ type: 'bar', data: [1, 2] }],
+      },
+      theme,
+      [],
+    );
+    const measured = jest.fn(measure);
+    try {
+      // Temporal presentation is established before the layout pass. Callable
+      // formatters remain engine-managed, never measured as canonical strings.
+      chart.setOption(input);
+      expect(updateCategoryLabels(chart, input, measured)).toBe('');
+      expect(measured).not.toHaveBeenCalled();
+      expect(chart.renderToSVGString()).toContain('Jan 2003');
+      expect(chart.renderToSVGString()).toContain('Feb 2003');
+      expect(chart.getOption().xAxis).toEqual([
+        expect.objectContaining({
+          data,
+          axisLabel: expect.objectContaining({ formatter }),
+        }),
+      ]);
+
+      // If the input already contains presentation strings, measure those
+      // strings and emit only layout keys, without creating a formatter.
+      const displayed = {
+        ...input,
+        xAxis: { type: 'category', data: data.map(formatter) },
+      };
+      chart.setOption(displayed, { notMerge: true });
+      const patch = JSON.parse(
+        updateCategoryLabels(chart, displayed, measured),
+      );
+      expect(Object.keys(patch.xAxis.axisLabel).sort()).toEqual([
+        'interval',
+        'overflow',
+        'rotate',
+        'width',
+      ]);
+      expect(measured).toHaveBeenCalledWith('Jan 2003', expect.any(String));
+      expect(measured).not.toHaveBeenCalledWith('2003-01', expect.any(String));
+      expect(chart.renderToSVGString()).toContain('Jan 2003');
+      expect(chart.getOption().xAxis).toEqual([
+        expect.objectContaining({ data: ['Jan 2003', 'Feb 2003'] }),
+      ]);
+    } finally {
+      chart.dispose();
+    }
+  },
+);

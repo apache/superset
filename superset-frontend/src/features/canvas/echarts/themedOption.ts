@@ -66,9 +66,20 @@ const COMPONENTS: Record<string, (theme: SupersetTheme) => Option> = {
 const items = (value: unknown): Option[] =>
   (Array.isArray(value) ? value : [value]).filter(isPlainObject) as Option[];
 
+const GRID_LAYOUT_KEYS = new Set([
+  'left',
+  'right',
+  'top',
+  'bottom',
+  'width',
+  'height',
+  'containLabel',
+  'outerBounds',
+]);
+
 /**
  * A cartesian grid as tight as Superset's own ECharts charts, with axis
- * labels kept inside it and flush with the card's title on the left. Room is
+ * labels and names kept inside it and flush with the card's title on the left. Room is
  * left for a legend or a slider zoom where the option has one.
  */
 const grid = (option: Option, theme: SupersetTheme): Option => {
@@ -87,13 +98,17 @@ const grid = (option: Option, theme: SupersetTheme): Option => {
   const legendAt = (side: 'top' | 'bottom') =>
     legends.some(legend => (side === 'top') !== atBottom(legend));
   const slider = items(option.dataZoom).some(zoom => zoom.type === 'slider');
+  // Contain authored grid boxes against the chart, not the box again.
+  const hasLayout = items(option.grid).some(item =>
+    Object.keys(item).some(key => GRID_LAYOUT_KEYS.has(key)),
+  );
   return {
     top: legendAt('top') ? edge * 2 : edge,
     right: edge,
     bottom: slider || legendAt('bottom') ? edge * 3 : edge,
     left: 0,
-    outerBoundsMode: 'same',
-    outerBoundsContain: 'axisLabel',
+    outerBoundsMode: hasLayout ? 'auto' : 'same',
+    outerBoundsContain: 'all',
   };
 };
 

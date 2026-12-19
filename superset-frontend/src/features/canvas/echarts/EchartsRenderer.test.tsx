@@ -18,6 +18,7 @@
  */
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -43,13 +44,19 @@ jest.mock('../useWidgetRows', () => ({
 }));
 
 const mockSetOption = jest.fn();
+const mockResize = jest.fn();
+const mockDispose = jest.fn();
+const mockOn = jest.fn();
 
 jest.mock('echarts', () => ({
   init: () => ({
     setOption: mockSetOption,
-    dispose: jest.fn(),
-    resize: jest.fn(),
-    on: jest.fn(),
+    dispose: mockDispose,
+    resize: mockResize,
+    getWidth: () => 620,
+    getHeight: () => 360,
+    convertToPixel: (_finder: unknown, value: number) => value * 80,
+    on: mockOn,
     off: jest.fn(),
   }),
 }));
@@ -81,6 +88,7 @@ test('the chart opts its canvas out of the widget drag', () => {
 
 beforeEach(() => {
   mockSetOption.mockClear();
+  mockOn.mockClear();
   Object.assign(mockRows, {
     rows: [{ x: 1 }],
     loading: false,
@@ -156,3 +164,137 @@ test('every drawn tooltip of an array is rich text', async () => {
     expect(tooltip).not.toHaveProperty('confine'),
   );
 });
+
+test.each([true, false])(
+  'resize alone redraws; font/zoom only lay out managed=%s axes',
+  async managed => {
+    const context = jest
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({
+        measureText: () => ({ width: 20 }),
+      } as unknown as CanvasRenderingContext2D);
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let next = 0;
+    const request = jest
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation(callback => {
+        next += 1;
+        callbacks.set(next, callback);
+        return next;
+      });
+    const cancel = jest
+      .spyOn(window, 'cancelAnimationFrame')
+      .mockImplementation(id => {
+        callbacks.delete(id);
+      });
+    let resize = () => {};
+    const disconnect = jest.fn();
+    const observer = jest
+      .spyOn(window, 'ResizeObserver')
+      .mockImplementation(callback => {
+        const instance = {
+          observe: jest.fn(),
+          unobserve: jest.fn(),
+          disconnect,
+        };
+        resize = () => callback([], instance);
+        return instance;
+      });
+    const previousFonts = document.fonts;
+    const fonts = {
+      ready: Promise.resolve(),
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    };
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: fonts,
+    });
+    mockResize.mockClear();
+    mockDispose.mockClear();
+    try {
+      const { unmount } = render(
+        <EchartsRenderer
+          {...widget}
+          title="Card title"
+          props={{
+            echartsOptions: {
+              title: { text: 'Internal title' },
+              xAxis: {
+                type: 'category',
+                data: ['Cars', 'Trains'],
+                ...(managed ? {} : { axisLabel: { interval: 'auto' } }),
+              },
+              yAxis: { type: 'value' },
+              series: [{ type: 'bar', data: [1, 2] }],
+            },
+          }}
+        />,
+        { useRedux: true, useRouter: true },
+      );
+      await waitFor(() => expect(fonts.addEventListener).toHaveBeenCalled());
+      expect(mockSetOption.mock.calls[0][0].title).not.toHaveProperty('text');
+      act(() => {
+        resize();
+        resize();
+      });
+      expect(callbacks.size).toBe(1);
+      act(() => {
+        const pending = [...callbacks.values()];
+        callbacks.clear();
+        pending.forEach(callback => callback(0));
+      });
+      expect(mockResize).toHaveBeenCalledTimes(1);
+      if (managed)
+        expect(mockSetOption).toHaveBeenCalledWith(
+          expect.objectContaining({
+            xAxis: expect.objectContaining({
+              axisLabel: expect.objectContaining({ interval: 0, rotate: 0 }),
+            }),
+          }),
+        );
+      const fontLoaded = fonts.addEventListener.mock.calls[0][1] as () => void;
+      const zoom = mockOn.mock.calls.find(
+        ([event]) => event === 'datazoom',
+      )![1] as () => void;
+      expect(mockOn).not.toHaveBeenCalledWith(
+        'legendselectchanged',
+        expect.anything(),
+      );
+      mockSetOption.mockClear();
+      act(() => {
+        fontLoaded();
+        zoom();
+      });
+      expect(callbacks.size).toBe(managed ? 1 : 0);
+      act(() => {
+        const pending = [...callbacks.values()];
+        callbacks.clear();
+        pending.forEach(callback => callback(0));
+      });
+      expect(mockResize).toHaveBeenCalledTimes(1);
+      expect(mockSetOption).not.toHaveBeenCalled();
+      act(() => fontLoaded());
+      unmount();
+      expect(callbacks.size).toBe(0);
+      expect(disconnect).toHaveBeenCalled();
+      expect(mockDispose).toHaveBeenCalledTimes(1);
+      expect(fonts.removeEventListener).toHaveBeenCalledWith(
+        'loadingdone',
+        fontLoaded,
+      );
+      fontLoaded();
+      resize();
+      expect(callbacks.size).toBe(0);
+    } finally {
+      Object.defineProperty(document, 'fonts', {
+        configurable: true,
+        value: previousFonts,
+      });
+      context.mockRestore();
+      request.mockRestore();
+      cancel.mockRestore();
+      observer.mockRestore();
+    }
+  },
+);
