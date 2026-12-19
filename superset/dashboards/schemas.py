@@ -159,6 +159,8 @@ def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
 # styling (including ``url(...)`` referencing relative paths or ``data:`` image
 # URIs) is left untouched.
 _CSS_SCRIPT_SCHEME = r"(?:javascript|vbscript|livescript|mocha)\s*:"
+# An absolute (``scheme://host``) or protocol-relative (``//host``) target.
+_CSS_EXTERNAL_TARGET = r"(?:[a-z][a-z0-9+.\-]*:)?//"
 _DANGEROUS_CSS_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     # Legacy IE dynamic expressions, e.g. ``width: expression(alert(1))``.
     ("expression(", re.compile(r"expression\s*\(", re.IGNORECASE)),
@@ -172,7 +174,47 @@ _DANGEROUS_CSS_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
         "url() with script scheme",
         re.compile(r"url\(\s*['\"]?\s*" + _CSS_SCRIPT_SCHEME, re.IGNORECASE),
     ),
+    # url(...) pointing at an absolute or protocol-relative location (e.g.
+    # ``http://host/...`` or ``//host/...``). Such references are resolved by
+    # the rendering browser, so custom css is restricted to relative paths and
+    # ``data:`` URIs, consistent with the ``@import`` restriction above.
+    # Relative paths (``/static/...``) and ``data:`` URIs stay allowed.
+    (
+        "url() with external reference",
+        re.compile(r"url\(\s*['\"]?\s*" + _CSS_EXTERNAL_TARGET, re.IGNORECASE),
+    ),
+    # image-set(...) also takes bare string URLs, e.g.
+    # ``image-set("https://host/a.png" 1x)``.
+    (
+        "image-set() with external reference",
+        re.compile(
+            r"image-set\([^;{}]*?['\"]\s*" + _CSS_EXTERNAL_TARGET, re.IGNORECASE
+        ),
+    ),
 )
+_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+_CSS_ESCAPE = re.compile(
+    r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\r\n\f])|(.))",
+    re.DOTALL,
+)
+
+
+def _decode_css_escape(match: "re.Match[str]") -> str:
+    if hex_digits := match.group(1):
+        codepoint = int(hex_digits, 16)
+        if codepoint == 0 or 0xD800 <= codepoint <= 0xDFFF or codepoint > 0x10FFFF:
+            return "\ufffd"
+        return chr(codepoint)
+    if match.group(2):
+        # An escaped newline is a line continuation inside a string.
+        return ""
+    return match.group(3)
+
+
+def _normalize_css(text: str) -> str:
+    """Drop comments and expand escape sequences the way a CSS tokenizer does,
+    so the patterns above see what the browser will actually parse."""
+    return _CSS_ESCAPE.sub(_decode_css_escape, _CSS_COMMENT.sub("", text))
 
 
 def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
@@ -180,12 +222,11 @@ def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
 
     Lightweight input hardening for the user-supplied ``css`` field, which is
     persisted and re-served into the dashboard page. Blocks ``expression(``,
-    script-scheme URIs (e.g. ``javascript:``), ``@import``, and ``url(...)``
-    referencing a script scheme, while leaving ordinary styling intact.
-
-    CSS escape sequences (e.g. ``\\6a avascript:``) are not expanded before
-    matching, so this validator is a first-line filter and not a complete XSS
-    sanitiser; it should not be treated as a substitute for other defences.
+    script-scheme URIs (e.g. ``javascript:``), ``@import``, ``url(...)``
+    referencing a script scheme, and ``url(...)`` pointing at an absolute or
+    protocol-relative location, while leaving ordinary styling (relative paths
+    and ``data:`` URIs) intact. Comments are dropped and escape sequences
+    expanded before matching.
     """
     if not value:
         return
@@ -193,6 +234,7 @@ def validate_css(value: Union[bytes, bytearray, str, None]) -> None:
         text = value.decode("utf-8", errors="ignore")
     else:
         text = value
+    text = _normalize_css(text)
     for label, pattern in _DANGEROUS_CSS_PATTERNS:
         if pattern.search(text):
             raise ValidationError(f"CSS contains a disallowed construct ({label}).")

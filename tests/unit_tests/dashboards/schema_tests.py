@@ -119,6 +119,8 @@ def test_dashboard_external_url_rejects_non_http(url: str) -> None:
         "div { background: url('/static/assets/images/bg.png') no-repeat; }",
         "div { background: url(data:image/png;base64,iVBORw0KGgo=); }",
         "a { color: #fff; } /* link to https://example.com is fine */",
+        'div { background-image: image-set("/static/a.png" 1x, "/static/b.png" 2x); }',
+        "div { background-image: image-set(url(data:image/png;base64,AAAA) 1x); }",
     ],
 )
 def test_dashboard_css_accepts_legitimate_styles(css: str) -> None:
@@ -137,6 +139,15 @@ def test_dashboard_css_accepts_legitimate_styles(css: str) -> None:
         "@import url('https://evil.example.com/x.css');",
         "a { content: 'javascript:alert(1)'; }",
         "div { behavior: url(vbscript:msgbox(1)); }",
+        "body { background-image: url(http://169.254.169.254/latest/meta-data/); }",
+        'div { background: url("http://127.0.0.1:8088/internal/"); }',
+        "div { background: url(//internal.example.com/x.png); }",
+        "a { cursor: url( 'https://internal.svc/x' ), auto; }",
+        r"div { background: url(\68 ttp://example.com/a.png); }",
+        r"div { background: \75 rl(https://example.com/a.png); }",
+        r"div { background: url(/**/'https://example.com/a.png'); }",
+        'div { background-image: image-set("https://example.com/a.png" 1x); }',
+        "div { background-image: -webkit-image-set('//example.com/a.png' 1x); }",
     ],
 )
 def test_dashboard_css_rejects_dangerous_constructs(css: str) -> None:

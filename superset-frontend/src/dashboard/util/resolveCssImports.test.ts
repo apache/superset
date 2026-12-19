@@ -39,7 +39,12 @@ test('leaves css without @import untouched and fetches nothing', async () => {
   const css = '.header { color: red; }';
   const result = await resolveCssImports(css);
 
-  expect(result).toEqual({ css, resolvedCount: 0, unresolvedUrls: [] });
+  expect(result).toEqual({
+    css,
+    resolvedCount: 0,
+    unresolvedUrls: [],
+    externalUrls: [],
+  });
 });
 
 test('replaces a Google-Fonts-style @import with the fetched @font-face rules', async () => {
@@ -99,6 +104,58 @@ test('leaves absolute, protocol-relative, and data urls in the fetched styleshee
   expect(result.css).toContain("url('https://other.example.com/img/a.png')");
   expect(result.css).toContain("url('//other.example.com/img/b.png')");
   expect(result.css).toContain("url('data:image/png;base64,AAAA')");
+});
+
+test('reports absolute and protocol-relative urls left in the converted css', async () => {
+  const fontUrl = 'https://fonts.googleapis.com/css2?family=Inter';
+  const fontCss = [
+    "@font-face { font-family: 'Inter'; src: url('https://fonts.gstatic.com/s/inter/x.woff2') format('woff2'); }",
+    '.b { background: url(//cdn.example.com/b.png); }',
+    '.c { background-image: image-set("https://cdn.example.com/c.png" 1x); }',
+    ".d { background: url('data:image/png;base64,AAAA'); }",
+    ".e { background: url('../img/e.png'); }",
+  ].join('\n');
+  fetchMock.get(fontUrl, {
+    status: 200,
+    body: fontCss,
+    headers: { 'content-type': 'text/css; charset=utf-8' },
+  });
+
+  const result = await resolveCssImports(
+    `@import url('${fontUrl}');\n.f { background: url('/static/f.png'); }`,
+  );
+
+  expect(result.resolvedCount).toBe(1);
+  expect(result.externalUrls).toEqual([
+    'https://fonts.gstatic.com/s/inter/x.woff2',
+    '//cdn.example.com/b.png',
+    'https://cdn.example.com/c.png',
+    // Relative urls in the fetched stylesheet are rebased onto its host.
+    'https://fonts.googleapis.com/img/e.png',
+  ]);
+});
+
+test('lists each external url once and leaves unresolved @import urls out', async () => {
+  const fontUrl = 'https://fonts.example.com/css2?family=Inter';
+  const fontCss = [
+    ".a { background: url('https://cdn.example.com/a.png'); }",
+    ".b { background: url('https://cdn.example.com/a.png'); }",
+  ].join('\n');
+  fetchMock.get(fontUrl, {
+    status: 200,
+    body: fontCss,
+    headers: { 'content-type': 'text/css' },
+  });
+  fetchMock.get('https://no-cors.example.com/x.css', {
+    throws: new TypeError(),
+  });
+
+  const result = await resolveCssImports(
+    `@import url('${fontUrl}');\n@import url('https://no-cors.example.com/x.css');`,
+  );
+
+  expect(result.unresolvedUrls).toEqual(['https://no-cors.example.com/x.css']);
+  expect(result.externalUrls).toEqual(['https://cdn.example.com/a.png']);
 });
 
 test('leaves an @import unresolved and reports it when the fetch fails', async () => {
