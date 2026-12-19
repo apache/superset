@@ -413,6 +413,37 @@ def test_export_status_is_never_cached(
     assert "no-store" in response.headers["Cache-Control"]
 
 
+@pytest.mark.parametrize("app", [{"FAB_API_SHOW_STACKTRACE": True}], indirect=True)
+def test_get_dashboard_returns_typed_500_on_statement_timeout(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A `QueryCanceled` statement-timeout surfaces as `OperationalError`.
+
+    Without `OperationalError` handling in `handle_metadata_db_error` this escaped
+    as an unhandled 500 instead of a generic JSON 500. With
+    FAB_API_SHOW_STACKTRACE on, `@safe`'s fallback would return the traceback
+    (driver SQL included), so the generic body proves
+    `handle_metadata_db_error` answered instead.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    mocker.patch(
+        "superset.dashboards.api.DashboardDAO.get_by_id_or_slug",
+        side_effect=OperationalError(
+            "SELECT 1", {}, Exception("canceling statement due to statement timeout")
+        ),
+    )
+
+    response = client.get("/api/v1/dashboard/1")
+
+    assert response.status_code == 500
+    body = json.loads(response.data)
+    assert body == {"message": "Fatal error"}  # no driver SQL/params leaked
+
+
 def test_get_etag_tracks_the_callers_chart_access(
     session: Session,
     client: Any,
