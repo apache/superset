@@ -3580,28 +3580,55 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.delete(db.session.query(Slice).get(chart_id))
         db.session.commit()
 
-    def test_update_dashboard_position_json_non_object_is_left_intact(self) -> None:
+    def test_update_dashboard_position_json_non_object_is_rejected(self) -> None:
         """A raw ``position_json`` that is valid JSON but not an object
-        (``"[]"``, ``"null"``, a scalar) must survive the PUT unchanged, not
-        500 (the reconcile guard and the tab-diff
-        guard both tolerate a non-dict layout). Exercises the whole command,
-        where tab-diff processing runs before reconciliation."""
+        (``"[]"``, ``"null"``, a scalar) is rejected with a 400 and the stored
+        layout is left as it was."""
         admin: User = self.get_user("admin")
         self.login(ADMIN_USERNAME)
+        original_position: str = json.dumps({"ROOT_ID": {"type": "ROOT"}})
         payload: str
         for payload in ("[]", "null", "5", '"just a string"'):
             dashboard_id: int = self.insert_dashboard(
-                f"nonobj-{payload!r}", None, [admin.id]
+                f"nonobj-{payload!r}", None, [admin.id], position_json=original_position
             ).id
             rv: TestResponse = self.put_assert_metric(
                 f"api/v1/dashboard/{dashboard_id}",
                 {"position_json": payload},
                 "put",
             )
-            assert rv.status_code == 200, (payload, rv.data)
+            assert rv.status_code == 400, (payload, rv.data)
+            assert "position_json" in json.loads(rv.data)["message"]
             model: Dashboard | None = db.session.query(Dashboard).get(dashboard_id)
             assert model is not None
-            assert json.loads(model.position_json) == json.loads(payload)
+            assert model.position_json == original_position
+            db.session.delete(model)
+            db.session.commit()
+
+    def test_update_dashboard_stored_non_object_position_json_is_tolerated(
+        self,
+    ) -> None:
+        """A dashboard already stored with a non-object ``position_json``
+        (older rows, imports) can still be updated without a 500: the
+        reconcile guard and the tab-diff guard both tolerate a non-dict
+        layout. Exercises the whole command, where tab-diff processing runs
+        before reconciliation."""
+        admin: User = self.get_user("admin")
+        self.login(ADMIN_USERNAME)
+        stored: str
+        for stored in ("[]", "null", "5", '"just a string"'):
+            dashboard_id: int = self.insert_dashboard(
+                f"nonobj-{stored!r}", None, [admin.id], position_json=stored
+            ).id
+            rv: TestResponse = self.put_assert_metric(
+                f"api/v1/dashboard/{dashboard_id}",
+                {"dashboard_title": f"renamed-{stored!r}"},
+                "put",
+            )
+            assert rv.status_code == 200, (stored, rv.data)
+            model: Dashboard | None = db.session.query(Dashboard).get(dashboard_id)
+            assert model is not None
+            assert model.position_json == stored
             db.session.delete(model)
             db.session.commit()
 

@@ -209,7 +209,7 @@ excel-export = ["boto3"]
 # superset.utils.gcs, so this extra is an alternative to excel-export, not an
 # addition to it -- pick whichever matches your bucket's provider.
 # >=1.37 for ``Blob.open``, which superset.utils.gcs streams downloads through.
-excel-export-gcs = ["google-cloud-storage>=3.17.3"]
+excel-export-gcs = ["google-cloud-storage>=3.18.1"]
 fastmcp = [
     "fastmcp>=4.2.6,<5.0",
     # JWT verification imports authlib.jose directly; fastmcp 4.2.6 dropped
@@ -282,11 +282,11 @@ ocient = [
     "geojson",
 ]
 openobserve = ["sqlalchemy-openobserve>=0.1.1, <0.2"]
-opteryx = ["opteryx-sqlalchemy>=0.0.16, <0.1"]
+opteryx = ["opteryx-sqlalchemy>=0.0.17, <0.1"]
 oracle = ["oracledb>=26.2.0, <27"]
 parseable = ["sqlalchemy-parseable>=0.1.6,<0.2.0"]
 pinot = ["pinotdb[sqlalchemy]>=9.2.2, <10.0.0"]
-playwright = ["playwright>=1.65.2, <2"]
+playwright = ["playwright>=1.66.0, <2"]
 postgres = ["psycopg2-binary==2.9.13"]
 presto = ["pyhive[presto]>=0.7.0"]
 teams = ["microsoft-teams-apps==2.1.1"]
