@@ -45,6 +45,12 @@ export interface RisonFilter {
 export interface IntelligentRisonInjectionResult {
   updatedDataMask: DataMaskStateWithId;
   unmatchedFilters: RisonFilter[];
+  /**
+   * Whether any filter matched a native filter, either injected into it or
+   * routed to URL Filters under its column name. Either way the URL no longer
+   * reads the way the filters are applied, so the caller should rewrite it.
+   */
+  matchedNativeFilter: boolean;
 }
 
 /**
@@ -738,6 +744,7 @@ export function injectRisonFiltersIntelligently(
   const updatedDataMask = { ...currentDataMask };
   const unmatchedFilters: RisonFilter[] = [];
   const injectedFilterIds = new Set<string>();
+  let matchedNativeFilter = false;
 
   risonFilters.forEach(risonFilter => {
     const matchingFilterId = findMatchingNativeFilter(
@@ -749,6 +756,7 @@ export function injectRisonFiltersIntelligently(
       const matchedFilter = nativeFilters[matchingFilterId];
       const filterId = matchedFilter?.id ?? matchingFilterId;
       if (matchedFilter && filterId) {
+        matchedNativeFilter = true;
         const columnName =
           matchedFilter.targets?.[0]?.column?.name ?? risonFilter.subject;
 
@@ -802,5 +810,6 @@ export function injectRisonFiltersIntelligently(
   return {
     updatedDataMask,
     unmatchedFilters,
+    matchedNativeFilter,
   };
 }
