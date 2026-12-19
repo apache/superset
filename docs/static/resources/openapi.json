@@ -489,7 +489,7 @@
             "additionalProperties": {
               "nullable": true
             },
-            "description": "which properties should be overridable",
+            "description": "Properties of the source chart to override. A null value inherits the property from the chart drawing the layer; `filters` only accepts null, which applies that chart's dashboard filters to the source chart.",
             "nullable": true,
             "type": "object"
           },
