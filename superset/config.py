@@ -3853,10 +3853,11 @@ EXTRA_DYNAMIC_QUERY_FILTERS: ExtraDynamicQueryFilters = {}
 # Extra access query filters inject additional OR conditions into
 # ChartFilter, DashboardAccessFilter, CanvasAccessFilter and WidgetFilter,
 # enabling external systems (e.g. folder permissions) to grant asset visibility.
-# The callable receives the current user ID and returns a subquery of asset IDs.
+# The callable receives the current user ID and returns a subquery of asset IDs,
+# the integer primary keys even where the REST API addresses assets by UUID.
 # Canvases and saved widgets apply this to single fetches as well as lists,
-# since their DAOs run those filters as base filters. Embedded guests never
-# reach a saved widget's hook.
+# since their DAOs run those filters as base filters. Their hooks are never
+# called for embedded guests or anonymous users.
 class ExtraAccessQueryFilters(TypedDict, total=False):
     charts: Callable[[int], Query]
     dashboards: Callable[[int], Query]
@@ -3899,7 +3900,7 @@ class ExtraAccessQueryExclusions(TypedDict, total=False):
 
 
 # Extension hooks for deployments to plug in custom access logic.
-# Additional query filters for chart/dashboard/canvas access.
+# Additional query filters for chart/dashboard/canvas/saved widget access.
 EXTRA_ACCESS_QUERY_FILTERS: ExtraAccessQueryFilters = {}
 # Asset IDs to withhold from chart/dashboard list views, exports and
 # related-field lookups. See ``ExtraAccessQueryExclusions`` above.

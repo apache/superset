@@ -325,8 +325,16 @@ remove them:
 EXTRA_ACCESS_QUERY_FILTERS = {
     "charts": lambda user_id: ...,      # ids to additionally make visible
     "dashboards": lambda user_id: ...,
+    "canvases": lambda user_id: ...,
+    "widgets": lambda user_id: ...,     # saved widgets
 }
 ```
+
+The `canvases` and `widgets` entries are OR'd into `CanvasAccessFilter` and `WidgetFilter`.
+Those are the base filters of their DAOs, so an entry opens a canvas or a saved widget to
+single fetches as well as to lists. Neither entry is called for embedded guests or anonymous
+requests. An entry grants reading only: changing a canvas or a saved widget still takes an
+editor.
 
 `EXTRA_ACCESS_QUERY_EXCLUSIONS` is the opposite: the ids it names are withheld, as an
 `AND NOT`:
@@ -339,7 +347,9 @@ EXTRA_ACCESS_QUERY_EXCLUSIONS = {
 ```
 
 Each callable receives the current user id — or `None` on an anonymous request — and returns the
-asset ids as an ORM `Query`, a Core `select()`, or a `.subquery()`; all three are accepted.
+asset ids as an ORM `Query`, a Core `select()`, or a `.subquery()`; all three are accepted. The
+ids are the integer `id` primary keys, also for canvases and saved widgets, whose REST APIs
+address them by UUID.
 
 Three details govern the behavior:
 

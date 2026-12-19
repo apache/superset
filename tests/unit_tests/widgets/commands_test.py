@@ -20,7 +20,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, event, update
+from flask import current_app
+from pytest_mock import MockerFixture
+from sqlalchemy import create_engine, event, literal, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm.session import Session
 
@@ -189,6 +191,37 @@ def test_non_editors_cannot_update_or_delete(
             UpdateWidgetCommand(str(widget.uuid), {"name": "Mine"}).run()
         with pytest.raises(WidgetForbiddenError):
             DeleteWidgetCommand(str(widget.uuid)).run()
+
+
+def test_a_deployment_hook_grants_reading_not_editing(
+    tables: Session,
+    mocker: MockerFixture,
+    make_user: MakeUser,
+    make_widget: MakeWidget,
+) -> None:
+    _, alice = make_user("alice", "Gamma")
+    carol_user, _ = make_user("carol", "Gamma")
+    widget = make_widget("Notes", editors=[alice])
+    tables.commit()
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "EXTRA_ACCESS_QUERY_FILTERS": {
+                "widgets": lambda _: select(literal(widget.id))
+            }
+        },
+    )
+
+    # The hook makes the widget readable, so it is found; editing still needs
+    # an editor.
+    with override_user(carol_user):
+        with pytest.raises(WidgetForbiddenError):
+            UpdateWidgetCommand(str(widget.uuid), {"name": "Mine"}).run()
+        with pytest.raises(WidgetForbiddenError):
+            DeleteWidgetCommand(str(widget.uuid)).run()
+
+    tables.expire_all()
+    assert tables.get(Widget, widget.id).name == "Notes"
 
 
 def test_unreadable_widgets_are_not_found(

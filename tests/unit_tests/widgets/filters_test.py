@@ -132,3 +132,20 @@ def test_the_deployment_hook_never_reaches_guests(
     with override_user(bob_user):
         assert _visible_names() == set()
     hook.assert_not_called()
+
+
+def test_the_deployment_hook_never_reaches_anonymous_users(
+    tables: Session, mocker: MockerFixture, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    # Anonymous users take the Public role, which every deployment has.
+    tables.add(Role(name="Public"))
+    _, alice = make_user("alice", "Gamma")
+    shared = make_widget("shared by the deployment", editors=[alice])
+    hook = mocker.Mock(return_value=select(literal(shared.id)))
+    mocker.patch.dict(
+        current_app.config, {"EXTRA_ACCESS_QUERY_FILTERS": {"widgets": hook}}
+    )
+
+    with override_user(AnonymousUserMixin()):
+        assert _visible_names() == set()
+    hook.assert_not_called()
