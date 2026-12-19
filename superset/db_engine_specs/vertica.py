@@ -20,7 +20,8 @@ from typing import Any, Callable
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
-from sqlalchemy.exc import NoSuchTableError
+from sqlalchemy.engine.default import DefaultDialect
+from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.sql.elements import ColumnElement
 
 from superset.db_engine_specs.base import DatabaseCategory
@@ -59,6 +60,13 @@ class VerticaEngineSpec(PostgresBaseEngineSpec):
     }
 
 
+class InvalidSchemaNameError(SQLAlchemyError):
+    """
+    Raised by the reflection methods for a schema name they refuse. A
+    ``SQLAlchemyError`` so that callers handle it like ``NoSuchTableError``.
+    """
+
+
 # Marks methods that ``monkeypatch_dialect()`` has already replaced or wrapped.
 _PATCHED_ATTR = "_superset_vertica_patched"
 
@@ -76,6 +84,20 @@ _VALIDATED_METHODS = (
     "get_pk_constraint",
     "get_unique_constraints",
     "get_check_constraints",
+)
+
+# 0.6.3 inherits these from ``PGDialect``, whose versions query ``pg_catalog``.
+# SQLAlchemy 2.0 reflects tables (``Table(autoload_with=...)``) through them, so
+# they are pointed at ``DefaultDialect``'s, which call the single-table methods.
+_MULTI_METHODS = (
+    "get_multi_columns",
+    "get_multi_pk_constraint",
+    "get_multi_foreign_keys",
+    "get_multi_indexes",
+    "get_multi_unique_constraints",
+    "get_multi_check_constraints",
+    "get_multi_table_comment",
+    "get_multi_table_options",
 )
 
 
@@ -153,8 +175,29 @@ def _validate_reflection_names(func: Callable[..., Any]) -> Callable[..., Any]:
             if _is_invalid_name(value):
                 if param == "table_name":
                     raise NoSuchTableError(value)
-                raise ValueError(f"Invalid schema name: {value}")
+                raise InvalidSchemaNameError(f"Invalid schema name: {value}")
         return func(*args, **kwargs)
+
+    setattr(wrapper, _PATCHED_ATTR, True)
+    return wrapper
+
+
+def _with_sequence_mapping(func: Callable[..., Any]) -> Callable[..., Any]:
+    """
+    Wrap ``_get_column_info`` so the ``sequence`` row of an IDENTITY column is
+    passed as a mapping. 0.6.3 calls ``dict(sequence)``, which fails for a
+    SQLAlchemy 2.0 ``Row``.
+    """
+
+    signature = inspect.signature(func)
+
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        bound = signature.bind(*args, **kwargs)
+        sequence = bound.arguments.get("sequence")
+        if (mapping := getattr(sequence, "_mapping", None)) is not None:
+            bound.arguments["sequence"] = dict(mapping)
+        return func(*bound.args, **bound.kwargs)
 
     setattr(wrapper, _PATCHED_ATTR, True)
     return wrapper
@@ -176,8 +219,13 @@ def monkeypatch_dialect() -> None:
     The dialect's other reflection methods build their catalog queries with the
     table and schema names placed inside string literals, so a name containing a
     quote or backslash produces malformed SQL. Those methods are wrapped to
-    refuse such names (``NoSuchTableError`` for a table, ``ValueError`` for a
-    schema) before the query is built.
+    refuse such names (``NoSuchTableError`` for a table, ``InvalidSchemaNameError``
+    for a schema) before the query is built.
+
+    The dialect inherits ``PGDialect``'s ``get_multi_*`` methods, which query
+    ``pg_catalog``; SQLAlchemy 2.0 reflects tables through those, so they are
+    pointed at ``DefaultDialect``'s, which call the single-table methods above.
+    ``_get_column_info`` is wrapped so that IDENTITY columns reflect on 2.0.
 
     This is a no-op when the driver isn't installed, and safe to call more than
     once.
@@ -196,6 +244,15 @@ def monkeypatch_dialect() -> None:
         if method is None or getattr(method, _PATCHED_ATTR, False):
             continue
         setattr(VerticaDialect, name, _validate_reflection_names(method))
+
+    for name in _MULTI_METHODS:
+        default = getattr(DefaultDialect, name)
+        if getattr(VerticaDialect, name, None) is not default:
+            setattr(VerticaDialect, name, default)
+
+    method = getattr(VerticaDialect, "_get_column_info", None)
+    if method is not None and not getattr(method, _PATCHED_ATTR, False):
+        VerticaDialect._get_column_info = _with_sequence_mapping(method)
 
 
 monkeypatch_dialect()

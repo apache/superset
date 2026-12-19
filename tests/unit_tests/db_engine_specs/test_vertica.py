@@ -20,15 +20,19 @@ import types as python_types
 from typing import Any, Optional
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, MetaData, Table, text
 from sqlalchemy.dialects import registry
 from sqlalchemy.dialects.sqlite.pysqlite import SQLiteDialect_pysqlite
 from sqlalchemy.engine import Connection, Engine, reflection
-from sqlalchemy.exc import NoSuchTableError
+from sqlalchemy.engine.default import DefaultDialect
+from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 
 from superset.db_engine_specs.postgres import PostgresBaseEngineSpec
-from superset.db_engine_specs.vertica import VerticaEngineSpec
+from superset.db_engine_specs.vertica import (
+    InvalidSchemaNameError,
+    VerticaEngineSpec,
+)
 
 FAKE_DIALECT_NAME = "fakevertica"
 
@@ -46,6 +50,17 @@ VALIDATED_METHODS = {
 
 INVALID_NAMES = ["it's", "back\\slash"]
 
+MULTI_METHODS = (
+    "get_multi_columns",
+    "get_multi_pk_constraint",
+    "get_multi_foreign_keys",
+    "get_multi_indexes",
+    "get_multi_unique_constraints",
+    "get_multi_check_constraints",
+    "get_multi_table_comment",
+    "get_multi_table_options",
+)
+
 
 class _FakeReflectionMethods:
     """
@@ -54,6 +69,19 @@ class _FakeReflectionMethods:
     """
 
     calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    # 0.6.3 inherits these from ``PGDialect``, whose versions query ``pg_catalog``
+    def _pg_multi_method(self, *args: Any, **kw: Any) -> Any:
+        raise AssertionError("PGDialect get_multi_* method called")
+
+    get_multi_columns = _pg_multi_method
+    get_multi_pk_constraint = _pg_multi_method
+    get_multi_foreign_keys = _pg_multi_method
+    get_multi_indexes = _pg_multi_method
+    get_multi_unique_constraints = _pg_multi_method
+    get_multi_check_constraints = _pg_multi_method
+    get_multi_table_comment = _pg_multi_method
+    get_multi_table_options = _pg_multi_method
 
     def _record(self, method: str, *args: Any) -> list[Any]:
         self.calls.append((method, args))
@@ -167,9 +195,8 @@ def _install_fake_dialect(monkeypatch: pytest.MonkeyPatch) -> type[Any]:
     package.vertica_python = module  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "sqla_vertica_python", package)
     monkeypatch.setitem(sys.modules, "sqla_vertica_python.vertica_python", module)
-    registry.register(
-        FAKE_DIALECT_NAME, "sqla_vertica_python.vertica_python", "VerticaDialect"
-    )
+    # set through monkeypatch so the registration is undone on teardown
+    monkeypatch.setitem(registry.impls, FAKE_DIALECT_NAME, lambda: VerticaDialect)
     return VerticaDialect
 
 
@@ -308,7 +335,7 @@ def test_reflection_methods_refuse_invalid_names(
     params = VALIDATED_METHODS[method]
     values = {"table_name": "t", "schema": "s", param: name}
     args = [values[p] for p in params]
-    expected = NoSuchTableError if param == "table_name" else ValueError
+    expected = NoSuchTableError if param == "table_name" else InvalidSchemaNameError
 
     with pytest.raises(expected):
         getattr(dialect(), method)(None, *args, info_cache={})
@@ -351,9 +378,41 @@ def test_reflection_names_are_validated_through_the_inspector(
 
     with pytest.raises(NoSuchTableError):
         inspector.get_columns("it's", schema="s")
-    with pytest.raises(ValueError, match="Invalid schema name"):
+    with pytest.raises(InvalidSchemaNameError, match="Invalid schema name"):
         inspector.get_table_names(schema="it's")
     assert inspector.get_pk_constraint("t", schema="s")["name"] is None
+
+
+def test_invalid_schema_name_error_is_a_sqlalchemy_error() -> None:
+    """
+    The table metadata endpoints turn ``SQLAlchemyError`` into a 422, so a
+    refused schema name gets the same response as a refused table name.
+    """
+    assert issubclass(InvalidSchemaNameError, SQLAlchemyError)
+
+
+def test_fake_dialect_registration_is_undone() -> None:
+    with pytest.MonkeyPatch.context() as mp:
+        _install_fake_dialect(mp)
+        assert FAKE_DIALECT_NAME in registry.impls
+    assert FAKE_DIALECT_NAME not in registry.impls
+
+
+def test_monkeypatch_uses_single_table_multi_reflection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    0.6.3 inherits the ``get_multi_*`` methods from ``PGDialect``, which query
+    ``pg_catalog``. The shim points them at ``DefaultDialect``'s, which call the
+    (validated) single-table methods.
+    """
+    dialect = _install_fake_dialect(monkeypatch)
+    from superset.db_engine_specs.vertica import monkeypatch_dialect
+
+    monkeypatch_dialect()
+
+    for name in MULTI_METHODS:
+        assert getattr(dialect, name) is getattr(DefaultDialect, name)
 
 
 def test_monkeypatch_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -363,7 +422,15 @@ def test_monkeypatch_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch_dialect()
     patched = {
         name: getattr(dialect, name)
-        for name in ("has_table", "has_schema", "has_sequence", *VALIDATED_METHODS)
+        for name in (
+            "has_table",
+            "has_schema",
+            "has_sequence",
+            "_get_column_info",
+            *VALIDATED_METHODS,
+            *MULTI_METHODS,
+        )
+        if hasattr(dialect, name)
     }
     monkeypatch_dialect()
 
@@ -436,3 +503,169 @@ def test_vertica_metadata() -> None:
     assert metadata["logo"] == "vertica.png"
     assert "sqlalchemy-vertica-python" in metadata["pypi_packages"]
     assert metadata["default_port"] == 5433
+
+
+class _RecordingDBAPI:
+    """
+    A DB-API module standing in for ``vertica_python``. Its cursors record every
+    statement and answer the catalog queries sqlalchemy-vertica-python sends for
+    a table ``s.t`` with an IDENTITY column ``id`` and a ``name`` column.
+    """
+
+    paramstyle = "pyformat"
+    Error = Exception
+
+    # (substring of the statement, column names, rows), first match wins
+    RESPONSES: list[tuple[str, list[str], list[tuple[Any, ...]]]] = [
+        ("version()", ["version"], [("Vertica Analytic Database v12.0.4-0",)]),
+        ("current_schema()", ["current_schema"], [("public",)]),
+        ("isolation level", ["level"], [("read committed",)]),
+        ("v_catalog.primary_keys", ["column_name"], [("id",)]),
+        (
+            "v_catalog.columns",
+            [
+                "column_name",
+                "data_type",
+                "column_default",
+                "is_nullable",
+                "is_identity",
+                "ordinal_position",
+            ],
+            [
+                ("id", "int", None, False, True, 1),
+                ("name", "varchar(80)", None, True, False, 2),
+            ],
+        ),
+        ("v_catalog.sequences", ["name", "start", "increment"], [("t_seq", 1, 1)]),
+        ("v_catalog.comments", ["comment"], [(None,)]),
+        ("constraint_type = 'p'", ["id", "name", "column_name"], [(1, "pk", "id")]),
+    ]
+
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+
+    def connect(self, *args: Any, **kwargs: Any) -> "_RecordingConnection":
+        return _RecordingConnection(self)
+
+
+class _RecordingCursor:
+    rowcount = -1
+    arraysize = 1
+
+    def __init__(self, dbapi: _RecordingDBAPI) -> None:
+        self._dbapi = dbapi
+        self._rows: list[tuple[Any, ...]] = []
+        self.description: Any = None
+
+    def execute(self, statement: str, parameters: Any = None) -> None:
+        self._dbapi.statements.append(statement)
+        # anything else gets an empty result
+        columns, self._rows = ["value"], []
+        for fragment, response_columns, rows in self._dbapi.RESPONSES:
+            if fragment in statement:
+                columns, self._rows = response_columns, list(rows)
+                break
+        self.description = [(c, None, None, None, None, None, None) for c in columns]
+
+    def fetchone(self) -> Any:
+        return self._rows.pop(0) if self._rows else None
+
+    def fetchmany(self, size: int | None = None) -> list[Any]:
+        size = size or self.arraysize
+        rows, self._rows = self._rows[:size], self._rows[size:]
+        return rows
+
+    def fetchall(self) -> list[Any]:
+        rows, self._rows = self._rows, []
+        return rows
+
+    def close(self) -> None:
+        pass
+
+
+class _RecordingConnection:
+    def __init__(self, dbapi: _RecordingDBAPI) -> None:
+        self._dbapi = dbapi
+
+    def cursor(self) -> _RecordingCursor:
+        return _RecordingCursor(self._dbapi)
+
+    def commit(self) -> None:
+        pass
+
+    def rollback(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.fixture
+def real_vertica_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Engine, _RecordingDBAPI]:
+    """
+    An engine for the real sqlalchemy-vertica-python dialect (when installed)
+    over a recording DB-API, with the shim applied.
+    """
+    driver = pytest.importorskip("sqla_vertica_python.vertica_python")
+    from superset.db_engine_specs.vertica import monkeypatch_dialect
+
+    # the dialect's entry point is missing when the package is only importable
+    monkeypatch.setitem(
+        registry.impls, "vertica.vertica_python", lambda: driver.VerticaDialect
+    )
+
+    monkeypatch_dialect()
+    dbapi = _RecordingDBAPI()
+    engine = create_engine(
+        "vertica+vertica_python://user@host/db",
+        module=dbapi,
+        poolclass=StaticPool,
+    )
+    return engine, dbapi
+
+
+def test_real_driver_autoload_reads_v_catalog(
+    real_vertica_engine: tuple[Engine, _RecordingDBAPI],
+) -> None:
+    """
+    ``Table(autoload_with=)`` (what ``Database.get_table`` does) reflects the
+    table through the dialect's ``v_catalog`` queries, not ``pg_catalog``.
+    """
+    engine, dbapi = real_vertica_engine
+
+    table = Table("t", MetaData(), schema="s", autoload_with=engine)
+
+    assert [column.name for column in table.columns] == ["id", "name"]
+    assert table.columns["id"].primary_key
+    assert not any("pg_catalog" in statement for statement in dbapi.statements)
+
+
+def test_real_driver_get_columns_with_identity_column(
+    real_vertica_engine: tuple[Engine, _RecordingDBAPI],
+) -> None:
+    engine, _ = real_vertica_engine
+
+    columns = inspect(engine).get_columns("t", schema="s")
+
+    assert [column["name"] for column in columns] == ["id", "name"]
+    assert columns[0]["autoincrement"] is True
+    assert columns[0]["sequence"] == {"name": "t_seq", "start": 1, "increment": 1}
+    assert "sequence" not in columns[1]
+
+
+def test_real_driver_refuses_invalid_names(
+    real_vertica_engine: tuple[Engine, _RecordingDBAPI],
+) -> None:
+    engine, dbapi = real_vertica_engine
+    inspector = inspect(engine)
+    dbapi.statements.clear()
+
+    with pytest.raises(NoSuchTableError):
+        Table("it's", MetaData(), schema="s", autoload_with=engine)
+    with pytest.raises(InvalidSchemaNameError):
+        Table("t", MetaData(), schema="it's", autoload_with=engine)
+    with pytest.raises(NoSuchTableError):
+        inspector.get_columns("it's", schema="s")
+    assert not any("it's" in statement for statement in dbapi.statements)
