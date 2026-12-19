@@ -307,8 +307,9 @@ const REMOVALS_QUERY = `
  * the head a reviewer saw at the removal and `sha`: merging or rebasing onto
  * the base branch does not count. A label stays eligible (the labeler re-adds
  * it as before) when it is on the PR, was never removed, was last removed by
- * a bot (the labeler itself) or by the PR's author, or when any lookup fails:
- * a hold is the safe default.
+ * a bot (the labeler itself) or by a PR author without write access to the
+ * repository, or when any lookup fails: a hold is the safe default. A
+ * committer removing a hold from their own PR counts like any reviewer.
  *
  * The head a reviewer saw is the newest head a labeling pass had evaluated
  * before the removal (see `reviewedHead`), not just the newest one pushed:
@@ -325,15 +326,22 @@ async function removedHolds({ github, context, core }, { number, sha, rules }) {
     const pr = repository.pullRequest;
     const onPr = new Set(pr.labels.nodes.map(label => label.name));
     const author = pr.author?.login;
+    // Looked up once, and only if the author removed a hold.
+    let authorIsCommitter;
     const removedAt = new Map();
     for (const event of pr.timelineItems.nodes) {
       const label = event?.label?.name;
       if (!label || !holds.includes(label) || onPr.has(label)) continue;
-      // Timeline order: a later removal replaces an earlier one. Only someone
-      // other than the author signing off keeps a hold off.
+      // Timeline order: a later removal replaces an earlier one. Someone
+      // other than the author signing off keeps a hold off, and so does the
+      // author when they can merge to the repository (a committer).
       const actor = event.actor;
-      const reviewer = actor?.__typename === 'User' && !!actor.login && actor.login !== author;
-      removedAt.set(label, reviewer ? event.createdAt : null);
+      let signedOff = actor?.__typename === 'User' && !!actor.login;
+      if (signedOff && actor.login === author) {
+        authorIsCommitter ??= hasWriteAccess({ github, context, core }, author);
+        signedOff = await authorIsCommitter;
+      }
+      removedAt.set(label, signedOff ? event.createdAt : null);
     }
 
     // Lookups shared between labels: the reviewed head at each removal time,
@@ -368,6 +376,24 @@ async function removedHolds({ github, context, core }, { number, sha, rules }) {
     return [];
   }
   return keepOff;
+}
+
+/**
+ * Whether `login` can push to this repository (write, maintain or admin),
+ * i.e. is a committer. The PR's `authorAssociation` can't tell: it says
+ * MEMBER for anyone in the apache organization, committers of other ASF
+ * projects included. False when the lookup fails, so the hold comes back.
+ */
+async function hasWriteAccess({ github, context, core }, login) {
+  if (!login) return false;
+  try {
+    const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ ...context.repo, username: login });
+    // `permission` reports maintain as write and triage as read.
+    return ['admin', 'write'].includes(data.permission);
+  } catch (error) {
+    core.warning(`Could not read ${login}'s permission on the repository (${error.message}); so holds they removed come back.`);
+    return false;
+  }
 }
 
 /**

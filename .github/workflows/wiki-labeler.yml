@@ -20,11 +20,12 @@ name: "Wiki Labeler"
 #   the labelers there would put back a `hold:audit-*` label a reviewer just
 #   removed.
 # A full pass also leaves off a hold label that someone other than the PR's
-# author removed, unless the PR's own change to a file under that label's
+# author removed, or the author when they have write access to the repository
+# (a committer), unless the PR's own change to a file under that label's
 # paths differs from what it was at the last commit labeled before the
 # removal (see `removedHolds` in wiki-labels.js). A pass that ran late, a
-# commit elsewhere, or a merge of master doesn't bring the hold back; the
-# author removing a hold themselves lasts only until the next full pass.
+# commit elsewhere, or a merge of master doesn't bring the hold back; any
+# other author removing a hold themselves lasts only until the next full pass.
 # "Already labeled" means the commit's latest `check-hold-label` status
 # starts with "Wiki labels applied to #<this PR>,", which only the hold step
 # writes, and only after the wiki path labels were applied to that PR on that
