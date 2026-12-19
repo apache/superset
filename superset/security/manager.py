@@ -84,6 +84,7 @@ from flask_babel import lazy_gettext as _
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_login import AnonymousUserMixin, LoginManager
+from jinja2.exceptions import TemplateError
 from jwt.api_jwt import _jwt_global_obj
 from sqlalchemy import (
     and_,
@@ -124,7 +125,7 @@ from superset.security.guest_token import (
     GuestUser,
     incr_security_metric,
 )
-from superset.sql.parse import process_jinja_sql, Table
+from superset.sql.parse import JinjaSQLResult, process_jinja_sql, SQLScript, Table
 from superset.tasks.utils import get_current_user
 from superset.utils import json
 from superset.utils.core import (
@@ -1126,12 +1127,12 @@ def _native_filter_allowed_targets(
 
     allowed_columns: set[str] = set()
     allowed_metrics: set[str] = set()
-    for fltr in metadata.get("native_filter_configuration", []):
+    for fltr in metadata.get("native_filter_configuration") or []:
         if fltr.get("id") != native_filter_id:
             continue
         matching_targets: list[dict[str, Any]] = [
             target
-            for target in fltr.get("targets", [])
+            for target in fltr.get("targets") or []
             if _datasource_matches(
                 datasource,
                 target.get("datasetId"),
@@ -1693,6 +1694,12 @@ def _collect_stored_orderby_entries(
             freeze_value(entry)
             for entry in stored_chart.params_dict.get("tree_orderby") or []
         )
+    order_desc = stored_chart.params_dict.get("order_desc")
+    # An unsaved order_desc has no single default direction, so allow either.
+    directions = [not order_desc] if isinstance(order_desc, bool) else [True, False]
+    for key in ("series_limit_metric", "timeseries_limit_metric"):
+        for metric in _metric_control_values(stored_chart.params_dict.get(key)):
+            allowed.update(freeze_value([metric, asc]) for asc in directions)
     if stored_query_context:
         for query in stored_query_context.get("queries") or []:
             allowed.update(freeze_value(entry) for entry in query.get("orderby") or [])
@@ -6648,12 +6655,15 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # ``search_path`` detection).
                 typed_query = cast(Query, query)
                 executed_sql = getattr(typed_query, "executed_sql", None)
-                if (
-                    rendered_sql is None
+                stored_executed_sql: str | None = (
+                    executed_sql
+                    if rendered_sql is None
                     and isinstance(executed_sql, str)
                     and executed_sql
-                ):
-                    rendered_sql = executed_sql
+                    else None
+                )
+                if stored_executed_sql is not None:
+                    rendered_sql = stored_executed_sql
                 # Already-rendered text is checked as-is, never rendered again,
                 # so the text checked here is the text that runs.
                 use_rendered_sql = rendered_sql is not None
@@ -6673,12 +6683,37 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     parse_template_params,
                     rendered=use_rendered_sql,
                 )
-                parse_result = process_jinja_sql(
-                    typed_query.sql or "",
-                    database,
-                    parse_template_params,
-                    rendered_sql=rendered_sql,
-                )
+                if stored_executed_sql is not None:
+                    # Parse the SQL that ran without rendering it again.
+                    parsed_script = SQLScript(
+                        stored_executed_sql,
+                        engine=database.db_engine_spec.engine,
+                    )
+                    parsed_tables: set[Table] = set()
+                    for parsed_statement in parsed_script.statements:
+                        parsed_tables |= parsed_statement.tables
+                    # A query-backed chart can run the partition macros again.
+                    # Only their results appear in the executed SQL.
+                    try:
+                        parsed_tables |= process_jinja_sql(
+                            typed_query.sql or "",
+                            database,
+                            partition_macros_only=True,
+                        ).tables
+                    except TemplateError:
+                        # SQL executed with templating off can be invalid Jinja.
+                        pass
+                    parse_result = JinjaSQLResult(
+                        script=parsed_script,
+                        tables=parsed_tables,
+                    )
+                else:
+                    parse_result = process_jinja_sql(
+                        typed_query.sql or "",
+                        database,
+                        parse_template_params,
+                        rendered_sql=rendered_sql,
+                    )
                 # Under strict scoping, refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
                 # (e.g. dynamic SQL inside a stored-procedure call) and
@@ -7011,10 +7046,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                                     or DatasourceType.TABLE,
                                 )
                                 for fltr in json_metadata.get(
-                                    "native_filter_configuration",
-                                    [],
+                                    "native_filter_configuration"
                                 )
-                                for target in fltr.get("targets", [])
+                                or []
+                                for target in fltr.get("targets") or []
                                 if native_filter_id == fltr.get("id")
                             )
                         )

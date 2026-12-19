@@ -110,6 +110,11 @@ from superset.utils import json
 
 logger = logging.getLogger(__name__)
 
+_DASHBOARD_TILE_HINT: str = (
+    "Dashboard-only titles (sliceNameOverride) can differ from chart names. "
+    "get_dashboard_layout pairs each tile's slice_name with chart_id."
+)
+
 
 class ChartLike(Protocol):
     """Protocol for chart-like objects with expected attributes."""
@@ -394,8 +399,8 @@ class GetChartInfoRequest(BaseModel):
         Field(
             default=None,
             description=(
-                "Chart identifier - can be numeric ID or UUID string. "
-                "Optional when form_data_key or permalink_key is provided."
+                "ID or UUID. Optional with form_data_key or permalink_key. "
+                + _DASHBOARD_TILE_HINT
             ),
             validation_alias=AliasChoices("identifier", "id", "chart_id"),
         ),
@@ -3127,7 +3132,8 @@ class RadarChartConfig(BaseChartConfig):
     groupby: List[ColumnRef] | None = Field(
         None,
         description="Optional category columns; each row becomes one polygon. "
-        "Omit for a single-polygon radar.",
+        "Omit for a single-polygon radar. On update, omitting it keeps the "
+        "saved grouping; pass [] to clear it.",
     )
     row_limit: int = Field(10, description="Max series polygons", ge=1, le=10000)
     filters: List[FilterConfig] | None = Field(
@@ -6534,6 +6540,14 @@ class ListChartsRequest(
 
     model_config = ConfigDict(extra="forbid")
 
+    search: str | None = Field(
+        default=None,
+        description=(
+            "Search chart names and descriptions. Cannot be used together "
+            "with 'filters'. " + _DASHBOARD_TILE_HINT
+        ),
+    )
+
     order_column: Annotated[
         str | None,
         Field(
@@ -6564,13 +6578,13 @@ class ListChartsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) charts: 'only' returns just "
-                "trashed charts, 'include' returns live and trashed charts "
-                "together. Omit for live charts only (default). Trashed rows "
-                "carry a non-null deleted_at and are limited to charts the "
-                "caller can edit (admins see all); some restorable charts may "
-                "be missing. Requires the SOFT_DELETE feature flag to have "
-                "produced trashed rows."
+                "Find soft-deleted charts in Recently archived (trash). "
+                "Use 'only' for archived charts or 'include' for live and "
+                "archived charts. Omit for live charts only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "charts the caller can edit (admins see all). Some restorable "
+                "charts may be missing. Only charts deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]
@@ -7138,6 +7152,7 @@ class ChartData(BaseModel):
     # Internal handoff to the dashboard tool; not part of the public chart payload.
     _query_row_limits: list[int | None] = PrivateAttr(default_factory=list)
     _query_post_processing: list[list[str]] = PrivateAttr(default_factory=list)
+    _display_labels: dict[str, str] = PrivateAttr(default_factory=dict)
 
     # Enhanced data description
     columns: List[DataColumn] = Field(description="Rich column metadata")
@@ -7698,9 +7713,7 @@ class RestoreChartRequest(BaseModel):
 
     identifier: int | str = Field(
         ...,
-        description=(
-            "Chart identifier - numeric ID or UUID string (charts have no slug)."
-        ),
+        description=("Numeric chart ID or UUID (no slug). " + _DASHBOARD_TILE_HINT),
     )
 
     @field_validator("identifier", mode="before")
@@ -7748,9 +7761,7 @@ class DeleteChartRequest(BaseModel):
 
     identifier: int | str = Field(
         ...,
-        description=(
-            "Chart identifier - numeric ID or UUID string (charts have no slug)."
-        ),
+        description=("Numeric chart ID or UUID (no slug). " + _DASHBOARD_TILE_HINT),
     )
 
     @field_validator("identifier", mode="before")

@@ -88,7 +88,6 @@ def test_import_dashboard(mocker: MockerFixture, session_with_schema: Session) -
     assert dashboard.description is None
     assert dashboard.is_managed_externally is False
     assert dashboard.external_url is None
-    # Assert that the can write to dashboard was checked
     mock_can_access.assert_called_once_with("can_write", "Dashboard")
 
 
@@ -110,7 +109,6 @@ def test_import_dashboard_managed_externally(
     assert dashboard.is_managed_externally is True
     assert dashboard.external_url == "https://example.org/my_dashboard"
 
-    # Assert that the can write to dashboard was checked
     mock_can_access.assert_called_once_with("can_write", "Dashboard")
 
 
@@ -132,7 +130,6 @@ def test_import_dashboard_without_permission(
         == "Dashboard doesn't exist and user doesn't have permission to create dashboards"  # noqa: E501
     )
 
-    # Assert that the can write to dashboard was checked
     mock_can_access.assert_called_once_with("can_write", "Dashboard")
 
 
@@ -172,7 +169,6 @@ def test_import_existing_dashboard_without_access_permission(
             == "A dashboard already exists and user doesn't have permissions to overwrite it"  # noqa: E501
         )
 
-    # Assert that the can write to dashboard was checked
     mock_can_access.assert_called_once_with("can_write", "Dashboard")
     mock_can_access_dashboard.assert_called_once_with(dashboard)
 
@@ -213,7 +209,6 @@ def test_import_existing_dashboard_without_editor_permission(
             == "A dashboard already exists and user doesn't have permissions to overwrite it"  # noqa: E501
         )
 
-    # Assert that the can write to dashboard was checked
     mock_can_access.assert_called_once_with("can_write", "Dashboard")
     mock_can_access_dashboard.assert_called_once_with(dashboard)
 
@@ -249,7 +244,6 @@ def test_import_existing_dashboard_with_permission(
     with override_user(admin):
         import_dashboard(dashboard_config, overwrite=True)
 
-    # Assert that the can write to dashboard was checked
     mock_can_access.assert_called_once_with("can_write", "Dashboard")
     mock_can_access_dashboard.assert_called_once_with(dashboard)
 

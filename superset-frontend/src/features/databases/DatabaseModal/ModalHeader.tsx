@@ -90,6 +90,7 @@ const ModalHeader = ({
   dbModel,
   editNewDb,
   fileList,
+  pickerTitle,
 }: {
   isLoading: boolean;
   isEditMode: boolean;
@@ -102,6 +103,8 @@ const ModalHeader = ({
   fileList?: UploadFile[];
   passwordFields?: string[];
   needsOverwriteConfirm?: boolean;
+  /** Step 1's heading when the picker lists something other than databases. */
+  pickerTitle?: string;
 }) => {
   const fileCheck = fileList && fileList?.length > 0;
 
@@ -197,7 +200,7 @@ const ModalHeader = ({
             })}
           </p>
           <Typography.Title level={4}>
-            {t('Select a database to connect')}
+            {pickerTitle ?? t('Select a database to connect')}
           </Typography.Title>
         </div>
       </StyledFormHeader>

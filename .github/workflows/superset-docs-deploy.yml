@@ -23,14 +23,31 @@ permissions:
   actions: read
 
 jobs:
-  config:
+  # Master gets frequent, sometimes bursty pushes, and each one can trigger a
+  # deploy attempt. Rather than let every superseded attempt get force-killed
+  # by the build-deploy concurrency group below (which shows up as a
+  # `cancelled` — i.e. red/failing-looking — check on that commit), have each
+  # run check up front whether it's still building master's current tip and,
+  # if not, skip cleanly. Deliberately outside the docs-deploy-asf-site
+  # concurrency group so it runs immediately for every trigger without
+  # blocking or being blocked by anything. It also checks for the deploy
+  # secret, so each trigger takes one small runner instead of two.
+  #
+  # A cancelled Python-Integration run doesn't trigger a deploy: on master
+  # that run was replaced by a newer pending one, whose completion triggers
+  # its own deploy.
+  check-freshness:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
-      has-secrets: ${{ steps.check.outputs.has-secrets }}
+      has-secrets: ${{ steps.secrets.outputs.has-secrets }}
+      is-current: ${{ steps.check.outputs.is-current }}
     steps:
       - name: "Check for secrets"
-        id: check
+        id: secrets
         shell: bash
         run: |
           if [ -n "${SUPERSET_SITE_BUILD}" ]; then
@@ -39,21 +56,6 @@ jobs:
 
         env:
           SUPERSET_SITE_BUILD: ${{ (secrets.SUPERSET_SITE_BUILD != '' && secrets.SUPERSET_SITE_BUILD != '') || '' }}
-
-  # Master gets frequent, sometimes bursty pushes, and each one can trigger a
-  # deploy attempt. Rather than let every superseded attempt get force-killed
-  # by the build-deploy concurrency group below (which shows up as a
-  # `cancelled` — i.e. red/failing-looking — check on that commit), have each
-  # run check up front whether it's still building master's current tip and,
-  # if not, skip cleanly. Deliberately outside the docs-deploy-asf-site
-  # concurrency group so it runs immediately for every trigger without
-  # blocking or being blocked by anything.
-  check-freshness:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    outputs:
-      is-current: ${{ steps.check.outputs.is-current }}
-    steps:
       # Sparse checkout: this job's only job is to be fast, so it fetches
       # nothing but the freshness-check script itself.
       - name: Checkout freshness-check script
@@ -75,14 +77,14 @@ jobs:
         run: .github/workflows/scripts/check-branch-freshness.sh
 
   build-deploy:
-    needs: [config, check-freshness]
+    needs: [check-freshness]
     # Only the run for master's current tip proceeds; anything superseded
     # already skipped at check-freshness above instead of landing here.
     # For workflow_run triggers, only deploy when the triggering run originated
     # from this repository (not a fork), ensuring the checked-out code and any
     # local actions executed with deploy credentials are trusted.
     if: >-
-      needs.config.outputs.has-secrets &&
+      needs.check-freshness.outputs.has-secrets &&
       needs.check-freshness.outputs.is-current == 'true' &&
       (github.event_name != 'workflow_run' ||
        github.event.workflow_run.head_repository.full_name == github.repository)
@@ -128,7 +130,7 @@ jobs:
           distribution: "zulu"
           java-version: "21"
       - name: Install Graphviz
-        uses: awalsh128/cache-apt-pkgs-action@54581a8d1a80cd2e5c3a14980b06d1d12531a9a0 # v2.0.1
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
         with:
           packages: graphviz
           version: 1.0

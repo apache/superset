@@ -16,6 +16,7 @@
 # under the License.
 
 import copy
+import logging
 from typing import Any, cast
 
 import pytest
@@ -1017,3 +1018,77 @@ def test_validate_raises_for_dangling_chart_reference(session: Session) -> None:
     messages = caught.value.normalized_messages()
     assert chart_file in messages
     assert "11111111-2222-3333-4444-555555555555" in str(messages[chart_file])
+
+
+def test_validate_logs_and_summarizes_per_file_failures(
+    session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    """
+    Like the per-resource importers, the assets importer logs each per-file
+    validation failure and puts the per-file summary in the error message,
+    instead of a bare "Error importing assets".
+    """
+    from superset import db
+    from superset.commands.exceptions import CommandInvalidError
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    contents = {
+        "metadata.yaml": yaml.safe_dump({"version": "1.0.0", "type": "assets"}),
+        "dashboards/broken.yaml": "dashboard_title: [unclosed\n",
+    }
+    caplog.set_level(logging.WARNING)
+    with pytest.raises(CommandInvalidError) as caught:
+        ImportAssetsCommand(contents).validate()
+
+    assert caught.value.status == 422
+    assert caught.value.message.startswith(
+        "Error importing assets: dashboards/broken.yaml: "
+    )
+    assert "Not a valid YAML file" in caught.value.message
+    assert "Re-export the assets" in caught.value.message
+    assert "dashboards/broken.yaml" in caught.value.normalized_messages()
+    matching = [
+        r
+        for r in caplog.records
+        if "Validation failed for dashboards/broken.yaml" in r.getMessage()
+    ]
+    assert [r.levelno for r in matching] == [logging.WARNING]
+
+
+def test_validate_logs_overwrite_rejection_at_debug(
+    mocker: MockerFixture, session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    """
+    The "already exists, pass `overwrite=true`" rejection is an expected,
+    user-recoverable outcome, so the assets importer logs it at DEBUG, as the
+    per-resource importers do.
+    """
+    from superset import db, security_manager
+    from superset.commands.exceptions import CommandInvalidError
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    ImportAssetsCommand._import(copy.deepcopy(databases_config))
+    db.session.commit()
+
+    contents = {
+        name: yaml.safe_dump(config)
+        for name, config in copy.deepcopy(databases_config).items()
+    }
+    contents["metadata.yaml"] = yaml.safe_dump({"version": "1.0.0", "type": "assets"})
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(CommandInvalidError) as caught:
+        ImportAssetsCommand(contents, overwrite=False).validate()
+
+    assert "already exists" in caught.value.message
+    matching = [
+        r for r in caplog.records if r.getMessage().startswith("Validation failed for")
+    ]
+    assert matching
+    assert all(r.levelno == logging.DEBUG for r in matching)

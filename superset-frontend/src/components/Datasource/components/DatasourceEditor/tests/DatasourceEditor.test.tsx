@@ -596,11 +596,9 @@ test('shows the default datetime column in dropdown', async () => {
   const columnsButton = screen.getByTestId('collection-tab-Columns');
   await userEvent.click(columnsButton);
 
-  // Find the Default Column Settings section
   const defaultColumnSettings = screen.getByTestId('default-column-settings');
   expect(defaultColumnSettings).toBeInTheDocument();
 
-  // Find the default datetime column dropdown
   const defaultDatetimeDropdown = screen.getByRole('combobox', {
     name: 'Default datetime column',
   });
@@ -619,7 +617,6 @@ test('default datetime dropdown shows only temporal columns', async () => {
   const columnsButton = screen.getByTestId('collection-tab-Columns');
   await userEvent.click(columnsButton);
 
-  // Find the default datetime column dropdown
   const defaultDatetimeDropdown = screen.getByRole('combobox', {
     name: 'Default datetime column',
   });
@@ -681,7 +678,6 @@ test('resets loading state when request aborted', async () => {
   const props = createProps();
   const { unmount } = await asyncRender(props);
 
-  // Navigate to Usage tab
   const usageTab = screen.getByRole('tab', { name: /usage/i });
   await userEvent.click(usageTab);
 
@@ -784,11 +780,9 @@ test('can search metrics by metric name', async () => {
   const testProps = createProps();
   await asyncRender(testProps);
 
-  // Navigate to Metrics tab
   const metricsTab = screen.getByTestId('collection-tab-Metrics');
   await userEvent.click(metricsTab);
 
-  // Find the search input
   const searchInput = screen.getByPlaceholderText(
     'Search metrics by key or label',
   );
@@ -805,7 +799,6 @@ test('can search metrics by metric name', async () => {
   expect(screen.getByText('sum__num')).toBeInTheDocument();
   expect(screen.queryByText('avg__num')).not.toBeInTheDocument();
 
-  // Clear search
   await userEvent.clear(searchInput);
 
   // Verify all metrics are shown again
@@ -819,7 +812,6 @@ test('can search metrics by verbose name', async () => {
   const testProps = createProps();
   await asyncRender(testProps);
 
-  // Navigate to Metrics tab
   const metricsTab = screen.getByTestId('collection-tab-Metrics');
   await userEvent.click(metricsTab);
 
@@ -861,11 +853,9 @@ test('can search columns by name', async () => {
   const testProps = createProps();
   await asyncRender(testProps);
 
-  // Navigate to Columns tab
   const columnsTab = screen.getByTestId('collection-tab-Columns');
   await userEvent.click(columnsTab);
 
-  // Find the search input
   const searchInput = screen.getByPlaceholderText('Search columns by name');
   expect(searchInput).toBeInTheDocument();
 
@@ -881,7 +871,6 @@ test('can search columns by name', async () => {
     expect(filteredColumns.length).toBeLessThan(initialColumns.length);
   });
 
-  // Clear search
   await userEvent.clear(searchInput);
 
   // Verify all columns are shown again
@@ -940,7 +929,6 @@ test('can search calculated columns by name', async () => {
 
   await asyncRender(testProps);
 
-  // Navigate to Calculated Columns tab
   const calculatedColumnsTab = screen.getByTestId(
     'collection-tab-Calculated columns',
   );
@@ -952,7 +940,6 @@ test('can search calculated columns by name', async () => {
     expect(screen.getByDisplayValue('is_california')).toBeInTheDocument();
   });
 
-  // Find the search input
   const searchInput = screen.getByPlaceholderText(
     'Search calculated columns by name',
   );
@@ -970,7 +957,6 @@ test('can search calculated columns by name', async () => {
     expect(screen.queryByDisplayValue('upper_name')).not.toBeInTheDocument();
   });
 
-  // Clear search
   await userEvent.clear(searchInput);
 
   // Verify all calculated columns are shown again
@@ -1154,6 +1140,72 @@ const syncColumnsFromSource = async (
   await waitFor(() => expect(testProps.onChange).toHaveBeenCalled());
   return testProps.onChange.mock.lastCall![0].columns;
 };
+
+const previewRetypedColumn = async () => {
+  const testProps = await renderWithOneColumn();
+  const [{ column_name, is_dttm }] = testProps.datasource.columns;
+  fetchMock.removeRoute(DATASOURCE_ENDPOINT);
+  fetchMock.get(
+    DATASOURCE_ENDPOINT,
+    [{ column_name, type: 'RETYPED', is_dttm }],
+    { name: DATASOURCE_ENDPOINT },
+  );
+  await userEvent.click(screen.getByText(/sync columns from source/i));
+  return { testProps, column_name };
+};
+
+test('the sync preview lists what uses a removed or retyped column', async () => {
+  fetchMock.post('glob:*/api/v1/dataset/*/column_usage', {
+    result: {
+      charts: [{ id: 3, slice_name: 'Sales chart', columns: { x: 'exact' } }],
+      dashboards: [],
+      metrics: [{ metric_name: 'revenue', columns: { x: 'possible' } }],
+      calculated_columns: [],
+    },
+  });
+  const { testProps, column_name } = await previewRetypedColumn();
+
+  const usage = await screen.findByTestId('sync-preview-usage');
+  expect(within(usage).getByText('Used by:')).toBeInTheDocument();
+  expect(
+    within(usage).getByRole('link', { name: 'Chart "Sales chart" (x)' }),
+  ).toHaveAttribute('href', expect.stringContaining('/explore/?slice_id=3'));
+  expect(within(usage).getByText('May be affected:')).toBeInTheDocument();
+  expect(within(usage).getByText('Metric "revenue" (x)')).toBeInTheDocument();
+
+  const [call] = fetchMock.callHistory.calls(
+    'glob:*/api/v1/dataset/*/column_usage',
+  );
+  expect(call.url).toContain(
+    `/api/v1/dataset/${testProps.datasource.id}/column_usage`,
+  );
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    columns: [column_name],
+  });
+});
+
+test('the sync preview still works when the usage lookup fails', async () => {
+  fetchMock.post('glob:*/api/v1/dataset/*/column_usage', 500);
+  await previewRetypedColumn();
+
+  expect(
+    await screen.findByText('Could not check what uses these columns.'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+});
+
+test('the sync preview does not look up usage when only columns are added', async () => {
+  fetchMock.post('glob:*/api/v1/dataset/*/column_usage', {});
+  const testProps = await renderWithOneColumn();
+  await fetchSourceColumns(testProps, [
+    { column_name: 'fresh', type: 'BIGINT', is_dttm: false },
+  ]);
+
+  expect(await screen.findByTestId('sync-preview')).toBeInTheDocument();
+  expect(
+    fetchMock.callHistory.called('glob:*/api/v1/dataset/*/column_usage'),
+  ).toBe(false);
+});
 
 test('syncing columns keeps column edits made in the session', async () => {
   const testProps = await renderWithOneColumn();
