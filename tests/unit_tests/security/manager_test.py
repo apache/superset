@@ -6394,8 +6394,8 @@ def test_has_drill_access_chartless_requires_samples_permission(
     only to a principal that also holds ``can_samples`` on ``Datasource`` -- the
     permission ``/datasource/samples`` enforces for the same data (its
     ``@has_access_api`` decorator). A dashboard member datasource alone is not
-    sufficient, so the chartless ``/api/v1/chart/data`` path and
-    ``/datasource/samples`` grant this data to exactly the same principals.
+    sufficient: the chartless ``/api/v1/chart/data`` path requires the same
+    ``can_samples`` permission ``/datasource/samples`` enforces.
 
     A principal without the permission is refused; one with it keeps working.
     """
@@ -6420,6 +6420,92 @@ def test_has_drill_access_chartless_requires_samples_permission(
     )
     dashboard.has_member_datasource.assert_called_once_with(datasource)
     can_access.assert_any_call("can_samples", "Datasource")
+
+
+@pytest.mark.parametrize(
+    ("query_result_types", "default_result_type", "expected"),
+    [
+        # Dashboard display controls (dynamic group by, time column, time grain)
+        # only ask for the datasource's column or time grain options.
+        (["columns"], None, True),
+        (["timegrains"], None, True),
+        ([None], "columns", True),
+        (["columns", "timegrains"], None, True),
+        # Anything that returns rows still needs ``can_samples``.
+        (["drill_detail"], None, False),
+        (["samples"], None, False),
+        (["full"], None, False),
+        ([None], "full", False),
+        (["columns", "drill_detail"], None, False),
+        ([], "columns", False),
+    ],
+)
+def test_has_drill_access_chartless_metadata_request_skips_samples_permission(
+    mocker: MockerFixture,
+    app_context: None,
+    query_result_types: list[str | None],
+    default_result_type: str | None,
+    expected: bool,
+) -> None:
+    """
+    A guest's chartless request whose every query asks only for datasource
+    metadata (``ChartDataResultType.datasource_metadata()``) returns no rows, so
+    it does not need ``can_samples`` on ``Datasource``; any other chartless
+    request on a member datasource still does.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+    datasource: MagicMock = mocker.MagicMock()
+    query_context: SimpleNamespace = SimpleNamespace(
+        result_type=default_result_type,
+        queries=[SimpleNamespace(result_type=rt) for rt in query_result_types],
+    )
+    form_data: dict[str, Any] = {
+        "dashboardId": _DASHBOARD_ID,
+        "type": "CHART_CUSTOMIZATION",
+    }
+
+    assert (
+        sm.has_drill_access(
+            form_data,
+            dashboard,
+            datasource,
+            query_context=query_context,  # type: ignore[arg-type]
+        )
+        is expected
+    )
+
+
+def test_has_drill_access_chartless_metadata_request_non_guest_needs_samples(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    For a non-guest caller the chartless leg is decided from the datasource and
+    form data alone: a metadata-only request still needs ``can_samples`` and the
+    request's queries are never read.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+    query_context: MagicMock = mocker.MagicMock()
+    type(query_context).queries = mocker.PropertyMock(
+        side_effect=AssertionError("has_drill_access read query_context.queries")
+    )
+
+    assert not sm.has_drill_access(
+        {"dashboardId": _DASHBOARD_ID},
+        dashboard,
+        mocker.MagicMock(),
+        query_context=query_context,
+    )
 
 
 def test_dataset_delete_uses_stored_permission_identity(

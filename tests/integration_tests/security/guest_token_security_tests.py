@@ -19,7 +19,7 @@
 from unittest.mock import Mock, patch
 
 import pytest
-from flask import g
+from flask import current_app, g
 
 from superset import db, security_manager
 from superset.connectors.sqla.models import SqlaTable
@@ -359,21 +359,76 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
     def test_raise_for_access__drill_to_detail_happy_path(self):
         """
         Drill to Detail: no slice_id in form_data, datasource is on the dashboard
-        the embedded user has access to.
+        the embedded user has access to, and the guest role holds the
+        ``can_samples`` permission ``/datasource/samples`` requires.
+        """
+        guest_role = security_manager.find_role(current_app.config["GUEST_ROLE_NAME"])
+        perm_view = security_manager.find_permission_view_menu(
+            "can_samples", "Datasource"
+        )
+        security_manager.add_permission_role(guest_role, perm_view)
+        g.user = self.authorized_guest
+        try:
+            for kwarg in ["query_context"]:
+                security_manager.raise_for_access(
+                    **{
+                        kwarg: Mock(
+                            datasource=self.datasource,
+                            form_data={
+                                "dashboardId": self.dash.id,
+                            },
+                            slice_=None,
+                            queries=[],
+                        )
+                    }
+                )
+        finally:
+            security_manager.del_permission_role(guest_role, perm_view)
+
+    def test_raise_for_access__drill_to_detail_without_samples_permission(self):
+        """
+        Drill to Detail is denied when the guest role lacks ``can_samples`` on
+        ``Datasource`` (the stock guest role), even though the datasource is on
+        the dashboard.
         """
         g.user = self.authorized_guest
         for kwarg in ["query_context"]:
+            with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+                security_manager.raise_for_access(
+                    **{
+                        kwarg: Mock(
+                            datasource=self.datasource,
+                            form_data={
+                                "dashboardId": self.dash.id,
+                            },
+                            slice_=None,
+                            queries=[Mock(result_type="drill_detail")],
+                        )
+                    }
+                )
+
+    def test_raise_for_access__display_control_options_without_samples_permission(
+        self,
+    ):
+        """
+        Dashboard display controls (dynamic group by, time column, time grain)
+        look up a member datasource's column or time grain options without a
+        chart. Those lookups return no rows, so the stock guest role keeps
+        access to them.
+        """
+        g.user = self.authorized_guest
+        for result_type in ["columns", "timegrains"]:
             security_manager.raise_for_access(
-                **{
-                    kwarg: Mock(
-                        datasource=self.datasource,
-                        form_data={
-                            "dashboardId": self.dash.id,
-                        },
-                        slice_=None,
-                        queries=[],
-                    )
-                }
+                query_context=Mock(
+                    datasource=self.datasource,
+                    form_data={
+                        "dashboardId": self.dash.id,
+                        "type": "CHART_CUSTOMIZATION",
+                    },
+                    slice_=None,
+                    result_type=None,
+                    queries=[Mock(result_type=result_type)],
+                )
             )
 
     def test_raise_for_access__drill_to_detail_datasource_not_on_dashboard(self):

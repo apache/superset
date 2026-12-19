@@ -1128,6 +1128,28 @@ def _any_row_expanding_result_type(query_context: "QueryContext") -> bool:
     )
 
 
+def _datasource_metadata_only(query_context: Optional["QueryContext"]) -> bool:
+    """
+    Whether every query in the context asks only for datasource metadata
+    (``ChartDataResultType.datasource_metadata()``: column or time grain
+    options). Those result types are answered from the datasource definition
+    and return no rows. A context with no queries is not metadata-only.
+    """
+    if query_context is None or not query_context.queries:
+        return False
+    metadata_types: set[str] = {
+        result_type.value for result_type in ChartDataResultType.datasource_metadata()
+    }
+    return all(
+        _effective_result_type(
+            getattr(query, "result_type", None),
+            getattr(query_context, "result_type", None),
+        )
+        in metadata_types
+        for query in query_context.queries
+    )
+
+
 def _drill_by_row_expanding_result_type(query_context: "QueryContext") -> bool:
     """
     Whether a chartless Drill By request (``slice_id`` sentinel ``0`` plus a
@@ -3079,6 +3101,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         form_data: dict[str, Any],
         dashboard: "Dashboard",
         datasource: "BaseDatasource | Explorable",
+        query_context: Optional["QueryContext"] = None,
     ) -> bool:
         """
         Return True if the form_data is performing a supported drill operation
@@ -3087,23 +3110,30 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         :param form_data: The form_data included in the request.
         :param dashboard: The dashboard the user is drilling from.
         :param datasource: The datasource being queried
+        :param query_context: The query context of the request, if any
         :returns: Whether the user has drill access.
         """
 
         from superset.models.slice import Slice
 
         # Drill to Detail: no slice/chart context, dataset must belong to the
-        # dashboard. The chartless drill-to-detail rows are the same rows the
-        # ``/datasource/samples`` endpoint returns, and that endpoint guards
-        # them with the ``can_samples`` permission on ``Datasource`` (its
-        # ``@has_access_api`` decorator). Require the same permission here so
-        # the chartless ``/api/v1/chart/data`` path and ``/datasource/samples``
-        # grant this data to exactly the same principals.
+        # dashboard, and the caller needs the same ``can_samples`` permission
+        # on ``Datasource`` that ``/datasource/samples`` enforces
+        # (``Datasource.samples`` in ``superset/views/datasource/views.py``).
+        # Embedded dashboard display controls use this path too, for column
+        # and time grain options only; those return no rows, so a guest
+        # request made only of them keeps the dashboard-membership check alone.
+        # Queries are read for guests only: non-guest callers are authorized
+        # from the datasource and form data alone (see the chart-data
+        # semantic preflight in ``QueryContextFactory.create``).
         if (
             form_data.get("slice_id") is None
             and form_data.get("chart_id") is None
             and dashboard.has_member_datasource(datasource)
-            and self.can_access("can_samples", "Datasource")
+            and (
+                self.can_access("can_samples", "Datasource")
+                or (self.is_guest_user() and _datasource_metadata_only(query_context))
+            )
         ):
             return True
 
@@ -6647,7 +6677,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                                 )
                                 # D2D or Drill By
                                 or self.has_drill_access(
-                                    form_data, dashboard_, datasource
+                                    form_data,
+                                    dashboard_,
+                                    datasource,
+                                    query_context=query_context,
                                 )
                             )
                         )

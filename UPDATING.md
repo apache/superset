@@ -24,6 +24,16 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Chart data requests made from a dashboard without a chart (`/api/v1/chart/data`
+  with a `dashboardId` but no `slice_id`/`chart_id`, as the drill-to-detail
+  CSV/XLSX download sends) now require the `can samples on Datasource`
+  permission, the same one `/datasource/samples` requires, when the dataset is
+  reachable only through the dashboard (embedded guests, dashboard RBAC).
+  Roles without it, including the default embedded guest role
+  (`GUEST_ROLE_NAME`, `Public` by default), get a 403 on these requests; grant
+  `can samples on Datasource` to keep them working. Native filters, and the
+  column and time grain options embedded display controls (dynamic group by,
+  time column, time grain) load, are not affected.
 - Table and Interactive Table charts with server pagination compute percentage
   metrics in the default "Row limit" mode over all the rows within the row
   limit, as unpaged charts do, instead of over the current page. Such charts
