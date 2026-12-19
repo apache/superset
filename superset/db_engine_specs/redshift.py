@@ -471,11 +471,12 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         cls, raw_cost: list[dict[str, Any]]
     ) -> list[dict[str, str]]:
         """
-        Show the plan estimate with thousands separators, next to the raw numbers.
+        Show the plan estimate with thousands separators.
 
-        The raw ``cost_units`` value lets a query be compared with a rewrite of
-        it. Every row has the same keys, blank when the plan could not be
-        read, since the result is shown as one table.
+        SQL Lab renders every key as a column, so the raw numbers are left out;
+        callers that need them read ``estimate_query_cost()`` before formatting.
+        Every row has the same keys, blank when the plan could not be read,
+        since the result is shown as one table.
         """
 
         def cost(value: Any) -> str:
@@ -484,16 +485,11 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         def count(value: Any) -> str:
             return "" if value is None else humanize.intcomma(value)
 
-        def raw(value: Any) -> str:
-            return "" if value is None else str(value)
-
         return [
             {
                 "Start-up cost": cost(row.get("startup_cost_units")),
                 "Total cost": cost(row.get("cost_units")),
                 "Estimated output rows": count(row.get("rows_output")),
-                "cost_units": raw(row.get("cost_units")),
-                "rows_output": raw(row.get("rows_output")),
             }
             for row in raw_cost
         ]

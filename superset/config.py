@@ -90,6 +90,10 @@ if TYPE_CHECKING:
 # Realtime stats logger, a StatsD implementation exists
 STATS_LOGGER = DummyStatsLogger()
 
+# When True, the existing chart_data.cache.* / chart_data.query.* metrics carry a
+# ``chart_id`` tag, only if the logger sets ``supports_tags``. No new metric names.
+STATS_LOGGER_CACHE_DETAIL = False
+
 # By default will log events to the metadata database with `DBEventLogger`
 # Note that you can use `StdOutEventLogger` for debugging
 # Note that you can write your own event logger by extending `AbstractEventLogger`
@@ -923,7 +927,7 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @docs: https://superset.apache.org/user-docs/databases/supported/superset-meta-database
     "ENABLE_SUPERSET_META_DB": False,
     # Enable query cost estimation.
-    # Supported in Presto, Postgres, BigQuery, Oracle, and Redshift.
+    # Supported in Presto, Postgres, BigQuery, Oracle, Snowflake, and Redshift.
     # Requires `cost_estimate_enabled: true` in database `extra` attribute.
     # @lifecycle: testing
     "ESTIMATE_QUERY_COST": False,
@@ -1413,8 +1417,11 @@ def sync_theme_logo_href(
 
 
 # Theme behavior and user preference settings
-# To force a single theme on all users, set THEME_DARK = None
-# When both THEME_DEFAULT and THEME_DARK are defined:
+# To force a single theme on all users, set THEME_DARK = None (an empty
+# dict counts as unset too). A theme designated as the system dark theme
+# in the UI does not override this.
+# When both THEME_DEFAULT and THEME_DARK are defined (dark from here,
+# optionally replaced by a theme designated in the UI):
 # - Users can manually switch between themes
 # - OS preference detection is automatically enabled
 #
@@ -3616,7 +3623,7 @@ GLOBAL_ASYNC_QUERIES_DEFAULT = True
 # (derived from the authorized principal channel), and sends a fresh one on the
 # open socket before the current one expires. No credential rides the handshake
 # or the URL. Set a strong
-# random WEBSOCKET_JWT_SECRET (>= 32 bytes) in production.
+# random WEBSOCKET_JWT_SECRET (>= 32 characters) in production.
 # The websocket server can be configured with a previous validation secret
 # during rotations; the Flask app always mints new tickets with the current key.
 # The websocket server validates the signed ticket in-band and closes sockets

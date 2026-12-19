@@ -18,17 +18,25 @@
 import pytest
 from pydantic import TypeAdapter
 
+from superset.mcp_service.chart.chart_utils import map_config_to_form_data
 from superset.mcp_service.chart.schemas import (
     ChartConfig,
     ColumnRef,
+    FilterConfig,
+    GanttChartConfig,
     SortByConfig,
+    TableChartConfig,
     XYChartConfig,
 )
-from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
+from superset.mcp_service.chart.validation.dataset_validator import (
+    AmbiguousDatasetReferenceError,
+    DatasetValidator,
+)
 from superset.mcp_service.common.error_schemas import (
     ChartGenerationError,
     DatasetContext,
 )
+from superset.utils import json
 
 
 def _validate_sum(sql_type: str) -> list[ChartGenerationError]:
@@ -429,7 +437,7 @@ def test_nonexact_case_twins_are_actionably_ambiguous_for_every_role(
     assert valid is False
     assert error is not None
     assert error.error_type == "ambiguous_dataset_reference"
-    assert "Use the exact dataset spelling" in error.details
+    assert "Use the exact technical spelling" in error.details
     assert len(error.suggestions) == 2
 
 
@@ -491,6 +499,150 @@ def test_unicode_casefold_ambiguity_rejects_nonexact_reference() -> None:
     assert valid is False
     assert error is not None
     assert error.error_type == "ambiguous_dataset_reference"
+
+
+def _dataset_with_columns(*names: str) -> DatasetContext:
+    context = _make_sales_dataset_context()
+    context.available_columns = [{"name": name, "type": "BIGINT"} for name in names]
+    return context
+
+
+@pytest.mark.parametrize(
+    ("reference", "names", "expected"),
+    [
+        ('"amount"', ["amount"], "amount"),
+        ('"Выручка_₸"', ["Выручка_₸"], "Выручка_₸"),
+        ("[выручка_₸]", ["Выручка_₸"], "Выручка_₸"),
+        ("[amount]", ["Amount", "amount"], "amount"),
+        ("[amount]", ["amount", "[amount]"], "[amount]"),
+        ('"Amount"', ['"amount"', "Amount"], '"amount"'),
+        ('"a""b"', ['a"b'], 'a"b'),
+        ("[a]]b]", ["a]b"], "a]b"),
+    ],
+)
+def test_delimited_column_references_use_dataset_spelling(
+    reference: str, names: list[str], expected: str
+) -> None:
+    context = _dataset_with_columns(*names)
+    config = TableChartConfig(
+        chart_type="table",
+        columns=[ColumnRef(name=reference, aggregate="SUM", label="Total")],
+        filters=[FilterConfig(column=reference, op=">", value=0)],
+    )
+    assert DatasetValidator.validate_against_dataset(config, context.id, context) == (
+        True,
+        None,
+    )
+    normalized = DatasetValidator.normalize_column_names(config, context.id, context)
+    assert normalized.columns[0].name == expected
+    assert normalized.columns[0].label == "Total"
+    assert normalized.filters
+    assert normalized.filters[0].column == expected
+
+
+@pytest.mark.parametrize(
+    ("reference", "names", "error_type"),
+    [
+        ('"AMOUNT"', ["Amount", "amount"], "ambiguous_dataset_reference"),
+        ('"AMOUNT"', ["amount", "Amount"], "ambiguous_dataset_reference"),
+        ("[AMOUNT]", ["[Amount]", "[amount]", "AMOUNT"], "ambiguous_dataset_reference"),
+        ("[missing]", ["amount"], "column_not_found"),
+        ("[a].[b]", ["a].[b"], "column_not_found"),
+        ('"a"."b"', ['a"."b'], "column_not_found"),
+        ("[amount] + 1", ["amount"], "column_not_found"),
+        ("'amount'", ["amount"], "column_not_found"),
+        ("[amount", ["amount"], "column_not_found"),
+        ('"[amount]"', ["amount"], "column_not_found"),
+    ],
+)
+def test_delimited_column_references_reject_ambiguous_or_unknown_names(
+    reference: str, names: list[str], error_type: str
+) -> None:
+    context = _dataset_with_columns(*names)
+    config = TableChartConfig(chart_type="table", columns=[ColumnRef(name=reference)])
+    valid, error = DatasetValidator.validate_against_dataset(
+        config, context.id, context
+    )
+    assert not valid
+    assert error is not None
+    assert error.error_type == error_type
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize("column_key", ["column", "col"])
+def test_raw_table_sort_uses_physical_column_names(
+    viz_type: str, column_key: str
+) -> None:
+    context = _dataset_with_columns("amount", "Region")
+    config = TableChartConfig.model_validate(
+        {
+            "viz_type": viz_type,
+            "columns": [{"name": "[amount]"}, {"name": "Region"}],
+            "sort_by": ["[amount]", {column_key: '"region"', "ascending": True}],
+        }
+    )
+    normalized = DatasetValidator.normalize_column_names(config, context.id, context)
+    form_data = map_config_to_form_data(normalized, include_disabled=True)
+
+    assert form_data["all_columns"] == ["amount", "Region"]
+    assert [json.loads(key) for key in form_data["order_by_cols"]] == [
+        ["amount", False],
+        ["Region", True],
+    ]
+
+
+def test_raw_table_sort_rejects_ambiguous_column() -> None:
+    context = _dataset_with_columns("amount", "Amount")
+    config = TableChartConfig(
+        columns=[ColumnRef(name="amount")], sort_by=["[AMOUNT]"], query_mode="raw"
+    )
+    with pytest.raises(AmbiguousDatasetReferenceError):
+        DatasetValidator.normalize_column_names(config, context.id, context)
+
+
+def test_table_sort_preserves_aggregate_label() -> None:
+    context = _dataset_with_columns("amount")
+    config = TableChartConfig(
+        columns=[ColumnRef(name="amount", aggregate="SUM", label="[amount]")],
+        sort_by=["[amount]"],
+    )
+    normalized = DatasetValidator.normalize_column_names(config, context.id, context)
+    assert normalized.sort_by == ["[amount]"]
+
+
+def test_table_sort_preserves_explicit_saved_metric() -> None:
+    context = _dataset_with_columns("amount")
+    key = SortByConfig(column="[amount]", saved_metric=True)
+    config = TableChartConfig(columns=[ColumnRef(name="amount")], sort_by=[key])
+    normalized = DatasetValidator.normalize_column_names(config, context.id, context)
+    assert normalized.sort_by == [key]
+
+
+def test_saved_metric_names_are_literal() -> None:
+    context = _make_sales_dataset_context()
+    config = TableChartConfig(
+        chart_type="table",
+        columns=[ColumnRef(name='"TotalRevenue"', saved_metric=True)],
+    )
+    valid, error = DatasetValidator.validate_against_dataset(
+        config, context.id, context
+    )
+    assert not valid
+    assert error is not None
+    assert error.error_code == "INVALID_SAVED_METRIC"
+
+
+def test_gantt_normalizes_delimited_physical_roles() -> None:
+    context = _dataset_with_columns("start", "end", "task")
+    config = GanttChartConfig(
+        chart_type="gantt",
+        start_time=ColumnRef(name='"start"'),
+        end_time=ColumnRef(name="[end]"),
+        category=ColumnRef(name="[task]"),
+    )
+    normalized = DatasetValidator.normalize_column_names(config, context.id, context)
+    assert (normalized.start_time.name, normalized.end_time.name) == ("start", "end")
+    assert normalized.category.name == "task"
 
 
 def _temporal_filter_context() -> DatasetContext:

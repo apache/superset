@@ -197,15 +197,11 @@ def test_query_cost_formatter() -> None:
             "Start-up cost": "2.52",
             "Total cost": "58,653,620.93",
             "Estimated output rows": "8,712",
-            "cost_units": "58653620.93",
-            "rows_output": "8712",
         },
         {
             "Start-up cost": "",
             "Total cost": "",
             "Estimated output rows": "",
-            "cost_units": "",
-            "rows_output": "",
         },
     ]
 

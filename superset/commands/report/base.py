@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from types import SimpleNamespace
 from typing import Any, cast, TYPE_CHECKING
 
@@ -74,15 +73,29 @@ from superset.tasks.utils import get_executor
 from superset.utils import json
 from superset.utils.core import get_user, override_user
 from superset.utils.filters import is_excluded_by_extra_access
+from superset.utils.jinja_blocks import contains_jinja_block
 
 if TYPE_CHECKING:
     from flask_appbuilder.security.sqla.models import User
 
 logger = logging.getLogger(__name__)
 
-# Matches balanced Jinja blocks so templated alert SQL can be recognized and
-# its static validation deferred to execution time.
-_JINJA_BLOCK_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", re.DOTALL)
+
+def _load_json_object(raw: str | None) -> dict[str, Any] | None:
+    """
+    Parse a dashboard JSON column that should hold an object.
+
+    :param raw: The stored JSON text (``position_json`` or ``json_metadata``)
+    :returns: The parsed object (``{}`` when empty or ``null``), or ``None``
+        when the text is not valid JSON or holds a non-object such as a list
+    """
+    try:
+        data = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return None
+    if data is None:
+        return {}
+    return data if isinstance(data, dict) else None
 
 
 def resolve_save_time_executor(
@@ -147,7 +160,7 @@ class BaseReportScheduleCommand(BaseCommand):
         only parses after rendering is validated at execution time on the
         rendered query.
         """
-        contains_jinja = bool(_JINJA_BLOCK_RE.search(sql))
+        contains_jinja = contains_jinja_block(sql)
         try:
             script = SQLScript(sql, engine=database.backend)
         except SupersetParseError as ex:
@@ -366,12 +379,11 @@ class BaseReportScheduleCommand(BaseCommand):
             )
             return
 
-        try:
-            position_data = json.loads(dashboard.position_json or "{}")
-        except json.JSONDecodeError:
+        position_data = _load_json_object(dashboard.position_json)
+        if position_data is None:
             exceptions.append(
                 ValidationError(
-                    _("extra.dashboard.position_json is not valid JSON"),
+                    _("The dashboard layout (position_json) is not a JSON object"),
                     "extra",
                 )
             )
@@ -474,14 +486,18 @@ class BaseReportScheduleCommand(BaseCommand):
                 )
                 continue
             if valid_filter_ids is None:
-                try:
-                    json_metadata = json.loads(dashboard.json_metadata or "{}")
-                except json.JSONDecodeError:
+                json_metadata = _load_json_object(dashboard.json_metadata)
+                filter_config = (
+                    json_metadata.get("native_filter_configuration") or []
+                    if json_metadata is not None
+                    else None
+                )
+                if not isinstance(filter_config, list):
                     exceptions.append(
                         ValidationError(
                             _(
                                 "extra.nativeFilters could not be validated: "
-                                "dashboard metadata is not valid JSON"
+                                "dashboard metadata is not a valid JSON object"
                             ),
                             "extra",
                         )
@@ -489,8 +505,8 @@ class BaseReportScheduleCommand(BaseCommand):
                     break
                 valid_filter_ids = {
                     f["id"]
-                    for f in json_metadata.get("native_filter_configuration", [])
-                    if "id" in f
+                    for f in filter_config
+                    if isinstance(f, dict) and isinstance(f.get("id"), str)
                 }
             if filter_id not in valid_filter_ids:
                 exceptions.append(

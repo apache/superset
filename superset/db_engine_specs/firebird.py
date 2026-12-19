@@ -85,6 +85,12 @@ class FirebirdEngineSpec(BaseEngineSpec):
             "|| EXTRACT(MONTH FROM {col}) "
             "|| '-01' AS DATE)"
         ),
+        TimeGrain.QUARTER: (
+            "CAST(EXTRACT(YEAR FROM {col}) "
+            "|| '-' "
+            "|| (EXTRACT(MONTH FROM {col}) - MOD(EXTRACT(MONTH FROM {col}) - 1, 3)) "
+            "|| '-01' AS DATE)"
+        ),
         TimeGrain.YEAR: "CAST(EXTRACT(YEAR FROM {col}) || '-01-01' AS DATE)",
     }
 
