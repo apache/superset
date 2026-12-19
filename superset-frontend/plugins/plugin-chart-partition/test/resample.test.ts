@@ -206,3 +206,25 @@ test('caps the bin count like the backend MAX_RESAMPLE_ROWS', () => {
   );
   expect(MAX_RESAMPLE_BINS).toBe(1_000_000);
 });
+
+const reducerTimes = [
+  utc('2020-01-05T00:00'),
+  utc('2020-01-10T00:00'),
+  utc('2020-01-20T00:00'),
+  utc('2020-03-15T00:00'),
+];
+// January holds [3, 1, 2] so first, last, min and max all differ;
+// February is empty and March holds only [7]
+const reducerValues = [3, 1, 2, 7];
+
+test.each([
+  ['count', [3, 0, 1]],
+  ['first', [3, null, 7]],
+  ['last', [2, null, 7]],
+  ['min', [1, null, 7]],
+  ['max', [3, null, 7]],
+])('1M %s reduces each bin with its own reducer', (method, expected) => {
+  expect(
+    buildResampler(reducerTimes, '1M', method).apply(reducerValues),
+  ).toEqual(expected);
+});
