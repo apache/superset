@@ -182,7 +182,9 @@ jobs:
         # wherever it runs: on every push, and on pull requests that touch
         # routing, URL building, app setup or the Playwright suite itself
         # (see `changes`). The root leg keeps the `playwright-tests
-        # (chromium)` name either way.
+        # (chromium)` name either way. When a PR skips the prefix leg, or it
+        # fails on a break the PR didn't make, check the latest master run of
+        # this job.
         app_root: ${{ fromJSON(needs.changes.outputs.app-roots) }}
     env:
       SUPERSET_ENV: development
