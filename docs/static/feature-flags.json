@@ -135,6 +135,13 @@
         "default": false,
         "lifecycle": "development",
         "description": "Shows the Tree query mode in Table V2 (AG Grid table)"
+      },
+      {
+        "name": "TIME_RANGE_LIMITS",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Enforce the time range limits (see TIME_RANGE_LIMITS_GLOBAL) on chart data queries",
+        "docs": "https://superset.apache.org/admin-docs/configuration/time-range-limits"
       }
     ],
     "testing": [
