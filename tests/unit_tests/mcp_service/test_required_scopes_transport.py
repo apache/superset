@@ -1,0 +1,290 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""``MCP_REQUIRED_SCOPES`` at the HTTP transport, for every credential type.
+
+The default auth factory wraps the JWT verifier in ``CompositeTokenVerifier``,
+which inherits the JWT verifier's ``required_scopes``. FastMCP's
+``RequireAuthMiddleware`` then checks those scopes on *every* accepted token,
+whichever verifier admitted it. These tests send real requests through the
+streamable-HTTP ASGI app built from the default auth factory and pin what the
+docs promise: with JWT auth on and required scopes set, a JWT that lacks them
+is not accepted (401), an API key that lacks them is refused with 403, and so
+is every embedded guest token, since a guest token carries no scopes.
+"""
+
+import contextlib
+import logging
+import time
+from collections.abc import AsyncIterator, Iterator
+from typing import Any
+from unittest.mock import patch
+
+import httpx
+import jwt
+import pytest
+from fastmcp import FastMCP
+from starlette.applications import Starlette
+
+from superset.app import SupersetApp
+from superset.mcp_service.composite_token_verifier import CompositeTokenVerifier
+from superset.mcp_service.mcp_config import create_default_mcp_auth_factory
+
+JWT_SECRET = "a-strong-mcp-jwt-secret-for-scope-tests"  # noqa: S105
+JWT_AUDIENCE = "superset-mcp-scope-test"
+GUEST_SECRET = "a-strong-guest-token-secret-for-scope-tests"  # noqa: S105
+GUEST_AUDIENCE = "superset-guest-scope-test"
+REQUIRED = ["superset:read"]
+
+_INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "scope-test", "version": "0"},
+    },
+}
+_HEADERS = {
+    "Accept": "application/json, text/event-stream",
+    "Content-Type": "application/json",
+}
+
+
+@pytest.fixture(autouse=True)
+def isolate_config(app: SupersetApp) -> Iterator[None]:
+    """Restore the module-scoped app's configuration after each test."""
+    with patch.dict(app.config):
+        yield
+
+
+def _configure(app: SupersetApp, required_scopes: list[str]) -> None:
+    app.config.update(
+        {
+            "MCP_AUTH_ENABLED": True,
+            "MCP_AUTH_FACTORY": None,
+            "MCP_DEV_USERNAME": None,
+            "MCP_JWT_ALGORITHM": "HS256",
+            "MCP_JWT_SECRET": JWT_SECRET,
+            "MCP_JWT_PUBLIC_KEY": None,
+            "MCP_JWKS_URI": None,
+            "MCP_JWT_ISSUER": None,
+            "MCP_JWT_AUDIENCE": JWT_AUDIENCE,
+            "MCP_REQUIRED_SCOPES": required_scopes,
+            "MCP_API_KEY_ENABLED": True,
+            "FAB_API_KEY_PREFIXES": ["sst_"],
+            "MCP_EMBEDDED_GUEST_AUTH_ENABLED": True,
+            "GUEST_TOKEN_JWT_SECRET": GUEST_SECRET,
+            "GUEST_TOKEN_JWT_ALGO": "HS256",
+            "GUEST_TOKEN_JWT_AUDIENCE": GUEST_AUDIENCE,
+        }
+    )
+
+
+def _mint_jwt(scopes: list[str]) -> str:
+    now = int(time.time())
+    claims: dict[str, Any] = {
+        "sub": "scope-test-user",
+        "aud": JWT_AUDIENCE,
+        "iat": now,
+        "exp": now + 300,
+    }
+    if scopes:
+        claims["scope"] = " ".join(scopes)
+    return jwt.encode(claims, JWT_SECRET, algorithm="HS256")
+
+
+def _mint_guest_token() -> str:
+    now = int(time.time())
+    claims = {
+        "user": {"username": "embed-guest"},
+        "resources": [{"type": "dashboard", "id": "abc-uuid"}],
+        "rls_rules": [],
+        "iat": now,
+        "exp": now + 300,
+        "aud": GUEST_AUDIENCE,
+        "type": "guest",
+    }
+    return jwt.encode(claims, GUEST_SECRET, algorithm="HS256")
+
+
+@contextlib.asynccontextmanager
+async def _client(
+    app: SupersetApp, api_key_scopes: list[str]
+) -> AsyncIterator[httpx.AsyncClient]:
+    """Serve a FastMCP app guarded by the default auth factory's verifier.
+
+    API-key validation against FAB is stubbed to accept any ``sst_`` key with
+    ``api_key_scopes``; guest-token verification runs for real against the
+    core guest-token config, with only revocation and role lookup stubbed.
+    """
+    sm = app.appbuilder.sm
+    with (
+        patch("superset.is_feature_enabled", return_value=True),
+        patch.object(sm, "_is_guest_token_revoked", return_value=False),
+        patch.object(sm, "find_role", return_value=object()),
+        patch.object(
+            CompositeTokenVerifier,
+            "_validate_api_key_sync",
+            return_value=("api-key-user", list(api_key_scopes)),
+        ),
+    ):
+        verifier = create_default_mcp_auth_factory(app)
+        assert isinstance(verifier, CompositeTokenVerifier)
+        server = FastMCP("required-scopes-test", auth=verifier)
+        asgi_app: Starlette = server.http_app(
+            transport="streamable-http", stateless_http=True
+        )
+        async with asgi_app.router.lifespan_context(asgi_app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=asgi_app),
+                base_url="http://testserver",
+            ) as client:
+                yield client
+
+
+async def _initialize(client: httpx.AsyncClient, bearer: str) -> httpx.Response:
+    return await client.post(
+        "/mcp",
+        json=_INITIALIZE,
+        headers={**_HEADERS, "Authorization": f"Bearer {bearer}"},
+    )
+
+
+def _assert_insufficient_scope(response: httpx.Response) -> None:
+    assert response.status_code == 403
+    assert "insufficient_scope" in response.headers.get("www-authenticate", "")
+
+
+@pytest.mark.asyncio
+async def test_jwt_without_required_scope_is_refused(app: SupersetApp) -> None:
+    """The JWT verifier checks required scopes itself, so the token is not
+    accepted at all (401) rather than refused for its scopes (403)."""
+    _configure(app, REQUIRED)
+    async with _client(app, api_key_scopes=[]) as client:
+        refused = await _initialize(client, _mint_jwt([]))
+        accepted = await _initialize(client, _mint_jwt(REQUIRED))
+    assert refused.status_code == 401
+    assert accepted.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_unscoped_api_key_is_refused_when_scopes_are_required(
+    app: SupersetApp,
+) -> None:
+    _configure(app, REQUIRED)
+    async with _client(app, api_key_scopes=[]) as client:
+        _assert_insufficient_scope(await _initialize(client, "sst_unscoped_key"))
+
+
+@pytest.mark.asyncio
+async def test_api_key_missing_a_required_scope_is_refused(
+    app: SupersetApp,
+) -> None:
+    _configure(app, REQUIRED)
+    async with _client(app, api_key_scopes=["superset:dashboard:read"]) as client:
+        _assert_insufficient_scope(await _initialize(client, "sst_narrow_key"))
+
+
+@pytest.mark.asyncio
+async def test_api_key_carrying_required_scopes_is_accepted(
+    app: SupersetApp,
+) -> None:
+    _configure(app, REQUIRED)
+    async with _client(app, api_key_scopes=["superset:read", "x:y"]) as client:
+        response = await _initialize(client, "sst_scoped_key")
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_guest_token_is_refused_when_scopes_are_required(
+    app: SupersetApp,
+) -> None:
+    _configure(app, REQUIRED)
+    async with _client(app, api_key_scopes=[]) as client:
+        _assert_insufficient_scope(await _initialize(client, _mint_guest_token()))
+
+
+@pytest.mark.asyncio
+async def test_without_required_scopes_unscoped_credentials_are_accepted(
+    app: SupersetApp,
+) -> None:
+    _configure(app, [])
+    async with _client(app, api_key_scopes=[]) as client:
+        api_key = await _initialize(client, "sst_unscoped_key")
+        guest = await _initialize(client, _mint_guest_token())
+    assert api_key.status_code == 200
+    assert guest.status_code == 200
+
+
+def _startup_warnings(app: SupersetApp, caplog: pytest.LogCaptureFixture) -> list[str]:
+    with (
+        caplog.at_level(logging.WARNING, logger="superset.mcp_service.mcp_config"),
+        patch("superset.is_feature_enabled", return_value=True),
+    ):
+        create_default_mcp_auth_factory(app)
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "superset.mcp_service.mcp_config"
+    ]
+
+
+def test_startup_warning_says_unscoped_api_keys_are_refused(
+    app: SupersetApp, caplog: pytest.LogCaptureFixture
+) -> None:
+    _configure(app, REQUIRED)
+    app.config["MCP_EMBEDDED_GUEST_AUTH_ENABLED"] = False
+    warnings = _startup_warnings(app, caplog)
+    scope_warnings = [w for w in warnings if "MCP_REQUIRED_SCOPES" in w]
+    assert scope_warnings
+    assert not any("RBAC-only" in w for w in scope_warnings)
+    assert any("API key" in w and "403" in w for w in scope_warnings)
+    assert not any("guest" in w.lower() for w in scope_warnings)
+
+
+def test_startup_warning_says_guest_tokens_are_refused(
+    app: SupersetApp, caplog: pytest.LogCaptureFixture
+) -> None:
+    _configure(app, REQUIRED)
+    app.config["MCP_API_KEY_ENABLED"] = False
+    warnings = _startup_warnings(app, caplog)
+    assert any(
+        "MCP_REQUIRED_SCOPES" in w and "guest" in w.lower() and "403" in w
+        for w in warnings
+    )
+
+
+def test_no_required_scopes_warning_without_required_scopes(
+    app: SupersetApp, caplog: pytest.LogCaptureFixture
+) -> None:
+    _configure(app, [])
+    warnings = _startup_warnings(app, caplog)
+    assert not any("MCP_REQUIRED_SCOPES" in w for w in warnings)
+
+
+def test_required_scopes_without_jwt_auth_warns_they_are_not_enforced(
+    app: SupersetApp, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without JWT auth the composite verifier has no required scopes, so
+    MCP_REQUIRED_SCOPES is not enforced on API keys or guest tokens."""
+    _configure(app, REQUIRED)
+    app.config["MCP_AUTH_ENABLED"] = False
+    warnings = _startup_warnings(app, caplog)
+    scope_warnings = [w for w in warnings if "MCP_REQUIRED_SCOPES" in w]
+    assert scope_warnings
+    assert all("not enforced" in w for w in scope_warnings)
