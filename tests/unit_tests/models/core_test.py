@@ -3174,7 +3174,7 @@ def _login_rejecting_database(mocker: MockerFixture, engine: Any) -> Database:
     mocker.patch("superset.models.core.g", g)
     mocker.patch("superset.utils.oauth2.g", g)
     metadata_db = mocker.patch("superset.utils.oauth2.db")
-    metadata_db.session.query().filter_by().one_or_none.return_value = (
+    metadata_db.session.query().filter_by().order_by().limit().first.return_value = (
         mocker.MagicMock(access_token="stale-token")  # noqa: S106
     )
     return database
@@ -3452,7 +3452,7 @@ def test_get_raw_connection_survives_a_lost_refresh_race(
     metadata_db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.Session", return_value=metadata_db.session)
     # The rejected token is read first, then the winner's committed replacement.
-    metadata_db.session.query().filter_by().one_or_none.side_effect = [
+    metadata_db.session.query().filter_by().order_by().limit().first.side_effect = [
         mocker.MagicMock(access_token="stale-token"),  # noqa: S106
         mocker.MagicMock(access_token="winning-token"),  # noqa: S106
     ]
@@ -3498,7 +3498,9 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
         access_token_expiration=datetime.now() - timedelta(seconds=1),
         refresh_token="refused-token",  # noqa: S106
     )
-    metadata_db.session.query().filter_by().one_or_none.return_value = token
+    metadata_db.session.query().filter_by().order_by().limit().first.return_value = (
+        token
+    )
     # A coordination lock must not commit the caller's pending deletion.
     mocker.patch("superset.utils.oauth2.DistributedLock")
     isolated_session = mocker.patch("superset.utils.oauth2.Session")
