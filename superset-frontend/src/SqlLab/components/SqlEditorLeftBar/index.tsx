@@ -16,87 +16,93 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback } from 'react';
-import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
-
-import { resetState } from 'src/SqlLab/actions/sqlLab';
-import { Button, Icons } from '@superset-ui/core/components';
-import { t } from '@apache-superset/core/translation';
-import { styled, css } from '@apache-superset/core/theme';
-import { DatabaseSelectorPopover } from 'src/components/DatabaseSelector';
+import { useState } from 'react';
+import { css, styled } from '@apache-superset/core/theme';
+import { useViews } from 'src/core/views';
+import ExtensionPlaceholder from 'src/extensions/ExtensionPlaceholder';
+import ViewListExtension from 'src/components/ViewListExtension';
 import { EMPTY_STATE_QE_ID } from 'src/SqlLab/hooks/useQueryEditor';
-
-import useDatabaseSelector from '../SqlEditorTopBar/useDatabaseSelector';
-import TableExploreTree from '../TableExploreTree';
+import { useLeftBarLayout } from 'src/SqlLab/hooks/useLeftBarLayout';
+import DatabaseSelectorPopover from '../DatabaseSelectorPopover';
 
 export interface SqlEditorLeftBarProps {
   queryEditorId: string;
+  /**
+   * Compact mode for SqlEditorTopBar's `extra` slot while the sidebar is
+   * hidden. Renders only the database selector.
+   */
   collapsed?: boolean;
 }
 
-const LeftBarStyles = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.sizeUnit * 2}px;
-
-  ${({ theme }) => css`
-    height: 100%;
+const LeftBarContent = styled.div<{ hasRail: boolean }>`
+  ${({ theme, hasRail }) => css`
     display: flex;
     flex-direction: column;
-
-    .divider {
-      border-bottom: 1px solid ${theme.colorSplit};
-      margin: ${theme.sizeUnit * 1}px 0;
-    }
+    height: 100%;
+    min-height: 0;
+    ${hasRail && `padding-inline-start: ${theme.sizeUnit * 2}px;`}
   `}
 `;
 
-const StyledDivider = styled.div`
-  border-bottom: 1px solid ${({ theme }) => theme.colorSplit};
-  margin: 0 -${({ theme }) => theme.sizeUnit * 2.5}px 0;
+const PanelSlot = styled.div<{ active: boolean }>`
+  display: ${({ active }) => (active ? 'flex' : 'none')};
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
 `;
 
+/**
+ * A rail view's content is whatever's registered at that container's own
+ * id (Explorer and Settings included — see builtins.tsx), via the same
+ * generic mechanism any other location uses. Shows ExtensionPlaceholder
+ * until something is registered there, and follows the registry, so a view
+ * that registers after its container is already active replaces it.
+ */
+const RailPanel = ({ viewId }: { viewId: string }) =>
+  useViews(viewId)?.length ? (
+    <ViewListExtension viewId={viewId} />
+  ) : (
+    <ExtensionPlaceholder id={viewId} />
+  );
+
+/**
+ * Renders whichever panel is currently active in the left sidebar. The
+ * icon rail itself lives outside the Splitter (see AppLayout) so it stays
+ * visible regardless of this panel's collapsed/hidden state; this
+ * component only ever renders content.
+ */
 const SqlEditorLeftBar = ({
   queryEditorId,
   collapsed = false,
 }: SqlEditorLeftBarProps) => {
   const activeQEId = queryEditorId || EMPTY_STATE_QE_ID;
-  const dbSelectorProps = useDatabaseSelector(activeQEId);
-
-  const dispatch = useAppDispatch();
-  const shouldShowReset = window.location.search === '?reset=1';
-
-  const handleResetState = useCallback(() => {
-    dispatch(resetState());
-  }, [dispatch]);
-
-  const dbSelectorTrigger = (
-    <DatabaseSelectorPopover
-      {...dbSelectorProps}
-      compactMode={collapsed}
-      filterBySqlLab
-    />
-  );
+  const { activeViewId, hasRail } = useLeftBarLayout();
+  // Every rail view the user has switched to stays mounted (hidden via CSS
+  // rather than unmounted) from then on, so flipping between rail icons
+  // doesn't reset a panel's own state — adjusted during the render phase
+  // itself, so the newly active view is already in this list by the time
+  // it renders below, not a render later via an effect.
+  const [visitedIds, setVisitedIds] = useState<string[]>([activeViewId]);
+  if (!visitedIds.includes(activeViewId)) {
+    setVisitedIds(prev => [...prev, activeViewId]);
+  }
 
   if (collapsed) {
-    return dbSelectorTrigger;
+    return <DatabaseSelectorPopover queryEditorId={activeQEId} compact />;
   }
 
   return (
-    <LeftBarStyles data-test="sql-editor-left-bar">
-      {dbSelectorTrigger}
-      <StyledDivider />
-      <TableExploreTree queryEditorId={activeQEId} />
-      {shouldShowReset && (
-        <Button
-          buttonSize="small"
-          buttonStyle="danger"
-          onClick={handleResetState}
+    <LeftBarContent hasRail={hasRail} data-test="sql-editor-left-bar">
+      {visitedIds.map(viewId => (
+        <PanelSlot
+          key={viewId}
+          active={viewId === activeViewId}
+          data-test={`left-bar-panel-slot-${viewId}`}
         >
-          <Icons.ClearOutlined /> {t('Reset state')}
-        </Button>
-      )}
-    </LeftBarStyles>
+          <RailPanel viewId={viewId} />
+        </PanelSlot>
+      ))}
+    </LeftBarContent>
   );
 };
 

@@ -48,6 +48,14 @@ import { views } from 'src/core';
 import { ViewLocations } from 'src/core/viewLocations';
 import type { Action, Middleware, Store } from 'redux';
 import { useExtensionsReady } from 'src/extensions/useExtensionsReady';
+import {
+  registerTestView,
+  registerTestViewContainer,
+  cleanupExtensions,
+} from 'spec/helpers/extensionTestHelpers';
+import { resetLeftBarViews } from 'src/SqlLab/components/SqlEditorLeftBar/builtins';
+import { resetLeftBarLayoutState } from 'src/SqlLab/hooks/useLeftBarLayout';
+import { TAB_EXPLORER_ID } from 'src/SqlLab/hooks/useManageableLeftBarEntries';
 import SqlEditor, { Props } from '.';
 
 jest.mock('react-virtualized-auto-sizer', () => ({
@@ -84,6 +92,13 @@ jest.mock('src/components/DatabaseSelector', () => ({
     <div data-test="mock-database-selector" data-sqllab-mode={sqlLabMode}>
       Mock DatabaseSelector
     </div>
+  ),
+}));
+
+jest.mock('src/SqlLab/components/DatabaseSelectorPopover', () => ({
+  __esModule: true,
+  default: ({ compact }: { compact?: boolean }) => (
+    <div data-test="database-selector-trigger" data-compact={compact} />
   ),
 }));
 
@@ -628,4 +643,57 @@ test('should render loading state when its Editor is not loaded', async () => {
   } finally {
     mockIsFeatureEnabled.mockClear();
   }
+});
+
+const registerLeftBarExtension = (id: string) => {
+  registerTestViewContainer(
+    ViewLocations.sqllab.leftSidebar,
+    id,
+    id,
+    () => null,
+  );
+  registerTestView(id, id, id, () => <div>{id}</div>);
+};
+
+const compactDatabaseSelector = () =>
+  document.querySelector('.north-pane [data-test="database-selector-trigger"]');
+
+describe('compact database selector in the top bar', () => {
+  beforeEach(() => {
+    mockUseExtensionsReady.mockReturnValue(true);
+    mockIsFeatureEnabled.mockImplementation(() => false);
+    resetLeftBarViews();
+    resetLeftBarLayoutState();
+  });
+
+  afterEach(cleanupExtensions);
+
+  test('is absent while the Explorer is on screen', async () => {
+    registerLeftBarExtension('ext.panel');
+    const { findByTestId } = setup(mockedProps, store);
+    await findByTestId('react-ace');
+
+    expect(compactDatabaseSelector()).toBeNull();
+  });
+
+  test('appears when the rail collapses the sidebar', async () => {
+    registerLeftBarExtension('ext.panel');
+    resetLeftBarLayoutState({
+      activeViewId: TAB_EXPLORER_ID,
+      contentCollapsed: true,
+    });
+    const { findByTestId } = setup(mockedProps, store);
+    await findByTestId('react-ace');
+
+    expect(compactDatabaseSelector()).not.toBeNull();
+  });
+
+  test('appears when another panel is active in place of the Explorer', async () => {
+    registerLeftBarExtension('ext.panel');
+    resetLeftBarLayoutState({ activeViewId: 'ext.panel' });
+    const { findByTestId } = setup(mockedProps, store);
+    await findByTestId('react-ace');
+
+    expect(compactDatabaseSelector()).not.toBeNull();
+  });
 });

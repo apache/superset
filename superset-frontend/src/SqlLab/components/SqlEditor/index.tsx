@@ -126,6 +126,7 @@ import KeyboardShortcutButton, {
   KeyboardShortcut,
 } from '../KeyboardShortcutButton';
 import SqlEditorTopBar from '../SqlEditorTopBar';
+import { useLeftBarLayout } from 'src/SqlLab/hooks/useLeftBarLayout';
 import SqlEditorLeftBar from '../SqlEditorLeftBar';
 import { resolveView } from 'src/core/views';
 import { useExtensionsReady } from 'src/extensions/useExtensionsReady';
@@ -248,6 +249,7 @@ const SqlEditor: FC<Props> = ({
 }) => {
   const theme = useTheme();
   const dispatch = useAppDispatch();
+  const { explorerOnScreen } = useLeftBarLayout();
 
   const {
     database,
@@ -1021,7 +1023,7 @@ const SqlEditor: FC<Props> = ({
               defaultPrimaryActions={renderEditorPrimaryAction()}
               defaultSecondaryActions={getSecondaryMenuItems()}
               extra={
-                hideLeftBar && (
+                (hideLeftBar || !explorerOnScreen) && (
                   <SqlEditorLeftBar queryEditorId={queryEditor.id} collapsed />
                 )
               }

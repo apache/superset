@@ -46,7 +46,7 @@ SQL Lab provides 6 extension points where extensions can contribute custom UI co
 
 | Extension Point   | ID                    | Views | Menus | Description                                    |
 | ----------------- | --------------------- | ----- | ----- | ---------------------------------------------- |
-| **Left Sidebar**  | `sqllab.leftSidebar`  | —     | ✓     | Menu actions for the database explorer         |
+| **Left Sidebar**  | `sqllab.leftSidebar`  | ✓\*\* | ✓     | Rail panels via view containers + explorer menu actions |
 | **Editor**        | `sqllab.editor`       | ✓\*   | ✓     | Custom editors + toolbar actions               |
 | **Right Sidebar** | `sqllab.rightSidebar` | ✓     | —     | Custom panels (AI assistants, query analysis)  |
 | **Panels**        | `sqllab.panels`       | ✓     | ✓     | Custom tabs + toolbar actions (data profiling) |
@@ -55,13 +55,15 @@ SQL Lab provides 6 extension points where extensions can contribute custom UI co
 
 \*Editor views are contributed via [Editor Contributions](./editors.md), not standard view contributions.
 
+\*\*Left Sidebar panels are contributed through a view container, not by registering a view at `sqllab.leftSidebar` directly. See [Adding a Left Sidebar Panel](#adding-a-left-sidebar-panel).
+
 **North Pane** and **New Tab** work as a pair. Once any extension contributes a `primary` menu item at `sqllab.newTab`, the "+" button opens a dropdown listing the built-in SQL Editor plus each contributed command, labeled with the command's title and icon. The command's handler calls `sqlLab.createTab({ northPaneViewId })` with the ID of a view registered at `sqllab.northPane`, and that tab renders the view in place of the editor and panels. A tab created without `northPaneViewId` keeps the default layout. See [Adding a Custom Tab Type](#adding-a-custom-tab-type).
 
 ## Customization Types
 
 ### Views
 
-Extensions can add custom views (React components) to **Right Sidebar**, **Panels**, and **North Pane**. Right Sidebar and Panels views appear as new panels or tabs in their areas; a North Pane view only appears in a tab created with its ID.
+Extensions can add custom views (React components) to **Right Sidebar**, **Panels**, and **North Pane**, and, through a view container, to **Left Sidebar**. Right Sidebar and Panels views appear as new panels or tabs in their areas; a North Pane view only appears in a tab created with its ID.
 
 ### Menus
 
@@ -101,6 +103,37 @@ views.registerView(
   () => <DataProfilerPanel />,
 );
 ```
+
+### Adding a Left Sidebar Panel
+
+The left sidebar is a rail of icons, one per **view container**, next to the built-in Explorer. A container is the rail slot (icon, name, order). The panel content is a view registered at the container's `id`. Registering a view straight at `sqllab.leftSidebar` is rejected with a warning, the same as any location the host cannot render.
+
+```typescript
+import { views } from '@apache-superset/core';
+import LineagePanel from './LineagePanel';
+
+const CONTAINER_ID = 'my-extension.lineage';
+
+// The icon is the extension's own component. `@superset-ui/core` is not shared
+// with extensions, so importing its icons would bundle a second copy that
+// has no theme context.
+const LineageIcon = () => <span role="img" aria-label="Lineage">🔗</span>;
+
+views.registerViewContainer('sqllab.leftSidebar', {
+  id: CONTAINER_ID,
+  name: 'Lineage',
+  icon: LineageIcon,
+  order: 50,
+});
+
+views.registerView(
+  { id: CONTAINER_ID, name: 'Lineage' },
+  CONTAINER_ID,
+  () => <LineagePanel />,
+);
+```
+
+Register the container before the view. Users can reorder or hide containers from the sidebar's Settings panel.
 
 ### Adding Actions to the Editor
 
