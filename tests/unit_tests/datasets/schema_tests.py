@@ -56,6 +56,7 @@ from superset.datasets.schemas import (
         "%Y/%m/%dT%H:%M:%S.%f",
         "%d-%b-%Y",
         "%d/%m/%y",
+        "%d/%m/%Y %I:%M %p",
         # No directive but renders ISO 8601, accepted by the earlier rule.
         "2024-01-01",
         # Not ISO 8601 in date order, but accepted by the earlier rule, so
@@ -89,6 +90,10 @@ def test_validate_python_date_format(payload) -> None:
         "%a",
         "%I:%M %p",
         "%m/%d",
+        # ``%p`` with a 24-hour ``%H``: PostgreSQL's meridiem switches to the
+        # 12-hour clock, so it would read a different time than Python does.
+        "%d/%m/%Y %H:%M %p",
+        "%Y-%m-%d %H:%M %p",
     ],
 )
 def test_validate_python_date_format_raises(payload) -> None:

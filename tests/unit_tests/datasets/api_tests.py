@@ -1160,3 +1160,42 @@ def test_put_dataset_rejects_repoint_that_strands_a_non_iso_date_format(
     )
     assert response.status_code == 422, response.json
     assert "python_date_format" in str(response.json)
+
+
+def test_put_dataset_keeps_saving_a_column_that_omits_its_stored_date_format(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A dataset storing a format its engine can't filter on (saved before these
+    checks) still takes an update to another field of that column; setting
+    the column's format or type checks it as usual.
+    """
+    from superset.connectors.sqla.models import TableColumn
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+
+    dataset = _date_format_dataset("sqlite://")
+    column = dataset.columns[0]
+    column.python_date_format = "%d/%m/%Y"
+    db.session.commit()
+    column_id = column.id
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}",
+        json={"columns": [{"id": column_id, "column_name": "ds", "description": "x"}]},
+    )
+    assert response.status_code == 200, response.json
+    db.session.expire_all()
+    stored = db.session.get(TableColumn, column_id)
+    assert stored.description == "x"
+    assert stored.python_date_format == "%d/%m/%Y"
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}",
+        json={"columns": [{"id": column_id, "column_name": "ds", "type": "TEXT"}]},
+    )
+    assert response.status_code == 422, response.json
+    assert "python_date_format" in str(response.json)

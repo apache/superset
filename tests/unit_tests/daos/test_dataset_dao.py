@@ -174,6 +174,59 @@ def test_find_invalid_date_format_column_uses_stored_type_and_format() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "columns,match_by_id",
+    [
+        ([{"id": 1, "description": "x"}], True),
+        ([{"column_name": "ds", "description": "x"}], False),
+    ],
+)
+def test_find_invalid_date_format_column_skips_columns_that_omit_format_and_type(
+    columns: list[dict[str, Any]], match_by_id: bool
+) -> None:
+    """
+    A stored format the database can't filter on (an old ``%d/%m/%Y`` on
+    MySQL) doesn't block a write that leaves the column's format and type
+    alone, as before: an update of another field, or an overwrite import
+    that omits them.
+    """
+    dataset = _dataset("mysql://u:p@host/db", "%d/%m/%Y")
+
+    assert (
+        find_invalid_date_format_column(
+            dataset, columns, dataset.database, match_by_id=match_by_id
+        )
+        is None
+    )
+    assert (
+        find_invalid_date_format_column(
+            dataset,
+            [{**columns[0], "type": "VARCHAR(20)"}],
+            dataset.database,
+            match_by_id=match_by_id,
+        )
+        == "ds"
+    )
+
+
+def test_find_invalid_date_format_column_checks_omitted_format_on_repoint() -> None:
+    """
+    A column that keeps its stored format still moves to the new database,
+    so it is checked against that one.
+    """
+    from superset.models.core import Database
+
+    dataset = _dataset(PG, "%d/%m/%Y")
+    sqlite = Database(database_name="other", sqlalchemy_uri="sqlite://")
+
+    assert (
+        find_invalid_date_format_column(
+            dataset, [{"id": 1, "description": "x"}], sqlite
+        )
+        == "ds"
+    )
+
+
 def test_find_invalid_date_format_column_checks_untouched_columns_on_repoint() -> None:
     """Columns a repoint leaves alone move with it, so they are checked too."""
     from superset.models.core import Database

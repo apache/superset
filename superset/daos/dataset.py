@@ -1443,11 +1443,18 @@ def find_invalid_date_format_column(
     A column in ``property_columns`` keeps the stored format or type it
     omits, from the stored column it updates: matched by ``id``, ``uuid`` and
     then name, or without ``id`` when ``match_by_id=False`` (how an override
-    write and an import match them). With ``include_stored``, the stored columns
-    the write leaves alone are checked too, for an update that moves the
-    dataset to another database.
+    write and an import match them). A column that sets neither is only
+    checked when the write moves the dataset to another database, so a stored
+    format saved before these checks doesn't block an update of another field.
+    With ``include_stored``, the stored columns the write leaves alone are
+    checked too, for an update that moves the dataset to another database.
     """
     columns = list(model.columns) if model is not None else []
+    stored_database = getattr(model, "database", None)
+    same_database = stored_database is not None and (
+        database is stored_database
+        or (database.id is not None and database.id == stored_database.id)
+    )
     stored_by_id = {column.id: column for column in columns} if match_by_id else {}
     stored_by_uuid = {str(column.uuid): column for column in columns if column.uuid}
     stored_by_name = {column.column_name: column for column in columns}
@@ -1461,6 +1468,12 @@ def find_invalid_date_format_column(
         )
         if stored is not None:
             touched.add(stored.column_name)
+        if (
+            same_database
+            and "python_date_format" not in column
+            and "type" not in column
+        ):
+            continue
         effective.append(
             (
                 str(column.get("column_name") or getattr(stored, "column_name", "")),

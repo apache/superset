@@ -332,6 +332,44 @@ def test_get_time_filter_parsed_varchar_bounds_with_hour_offset(
     assert f"< CAST('{end}' AS TIMESTAMP)" in sql
 
 
+@pytest.mark.parametrize(
+    "python_date_format,start,end",
+    [
+        # Day-level formats keep the day.
+        ("%d/%m/%Y", "2024-11-18 00:00:00.000000", "2024-12-18 00:00:00.000000"),
+        # Month-only formats parse to the 1st, so the bounds go to the 1st too,
+        # as the text comparison of a ``%Y-%m`` column does.
+        ("%m/%Y", "2024-11-01 00:00:00.000000", "2024-12-01 00:00:00.000000"),
+        ("%b %Y", "2024-11-01 00:00:00.000000", "2024-12-01 00:00:00.000000"),
+        # Year-only formats parse to 1 January; within one year the range is
+        # empty, as it is for a ``%Y`` column compared as text.
+        ("%y", "2024-01-01 00:00:00.000000", "2024-01-01 00:00:00.000000"),
+    ],
+)
+def test_get_time_filter_parsed_varchar_bounds_cut_to_format_unit(
+    app: Flask, python_date_format: str, start: str, end: str
+) -> None:
+    """
+    A parsed date-only value starts the finest unit its format holds, so the
+    bounds are cut to that unit: 18 Nov to 18 Dec matches 11/2024, not 12/2024.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    table, time_col = _postgres_string_time_column(python_date_format)
+
+    with app.app_context():
+        clause = table.get_time_filter(
+            time_col=time_col,
+            start_dttm=datetime(2024, 11, 18, 13, 30),
+            end_dttm=datetime(2024, 12, 18, 13, 30),
+        )
+    assert clause is not None
+    sql = " ".join(str(clause.compile(dialect=postgresql.dialect())).split())
+
+    assert f">= CAST('{start}' AS TIMESTAMP)" in sql
+    assert f"< CAST('{end}' AS TIMESTAMP)" in sql
+
+
 @pytest.mark.parametrize("time_grain", [None, "P1D"])
 def test_get_time_filter_keeps_postgres_varchar_with_iso_date_format(
     app: Flask, time_grain: str | None

@@ -709,6 +709,38 @@ def test_import_overwrite_checks_the_stored_column_type(
         import_dataset(loaded, overwrite=True)
 
 
+def test_import_overwrite_accepts_a_format_on_the_stored_string_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The type an overwrite keeps comes from the stored column: ``%d/%m/%Y``
+    imports onto a stored ``VARCHAR(10)`` the bundle doesn't type.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+    del loaded["columns"][0]["type"]
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(
+        table_name="my_table",
+        database=target_db,
+        uuid=loaded["uuid"],
+        columns=[TableColumn(column_name="ds", type="VARCHAR(10)")],
+    )
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    imported = import_dataset(loaded, overwrite=True)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%d/%m/%Y"
+
+
 def test_import_dataset_clone_with_duplicate_child_uuid_gets_fresh_uuid(
     mocker: MockerFixture, session: Session
 ) -> None:

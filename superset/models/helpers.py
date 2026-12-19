@@ -7330,9 +7330,15 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         collapse a range.
         """
         if is_date_only_format(col.python_date_format):
-            # The parsed value is midnight; cut the bound to its day, as the text
-            # comparison of an ISO date column does.
+            # The parsed value starts the finest unit the format holds (day, month
+            # or year); cut the bound to it, as the text comparison of an ISO
+            # column in that layout does.
+            held = set(re.findall(r"%(.)", col.python_date_format or ""))
             dttm = dttm.replace(hour=0, minute=0, second=0, microsecond=0)
+            if not held & set("djV"):
+                dttm = dttm.replace(day=1)
+                if not held & set("mbB"):
+                    dttm = dttm.replace(month=1)
         return f"""CAST('{dttm.strftime("%Y-%m-%d %H:%M:%S.%f")}' AS TIMESTAMP)"""
 
     def values_for_column(  # pylint: disable=too-many-locals # noqa: C901

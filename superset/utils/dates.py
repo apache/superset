@@ -114,9 +114,10 @@ def _is_parseable_python_date_format(fmt: str) -> bool:
     Whether ``fmt`` is a ``strftime`` format made of the directives in
     ``PYTHON_DATE_FORMAT_DIRECTIVES``, with ASCII letters, digits and the
     characters in ``PYTHON_DATE_FORMAT_SEPARATORS`` between them, that has a
-    year directive and reads back with ``strptime``.
+    year directive, uses ``%p`` only alongside ``%I``, and reads back with
+    ``strptime``.
     """
-    has_year = False
+    directives: set[str] = set()
     i = 0
     while i < len(fmt):
         char = fmt[i]
@@ -124,7 +125,7 @@ def _is_parseable_python_date_format(fmt: str) -> bool:
             directive = fmt[i + 1 : i + 2]
             if directive not in PYTHON_DATE_FORMAT_DIRECTIVES:
                 return False
-            has_year = has_year or directive in _PYTHON_DATE_FORMAT_YEAR_DIRECTIVES
+            directives.add(directive)
             i += 2
         elif (char.isascii() and char.isalnum()) or (
             char in PYTHON_DATE_FORMAT_SEPARATORS
@@ -135,7 +136,13 @@ def _is_parseable_python_date_format(fmt: str) -> bool:
 
     # Without a year (``%H``, ``%p``, ``%a``, ...) every value reads back as
     # 1900-01-01.
-    if not has_year:
+    if not directives & _PYTHON_DATE_FORMAT_YEAR_DIRECTIVES:
+        return False
+
+    # ``%p`` only applies to ``%I`` in Python, but an engine's meridiem
+    # switches the whole hour to the 12-hour clock (PostgreSQL reads
+    # ``HH24:MI AM`` as ``HH12``), so the two would read different times.
+    if "p" in directives and "I" not in directives:
         return False
 
     try:
@@ -167,9 +174,9 @@ def is_valid_python_date_format(
     - a non-ISO ``strftime`` format made of the directives in
       ``PYTHON_DATE_FORMAT_DIRECTIVES``, with ASCII letters, digits and the
       characters in ``PYTHON_DATE_FORMAT_SEPARATORS`` between them, that has
-      a year directive (``%Y``, ``%y`` or ``%G``) and reads back with
-      ``strptime`` (e.g. ``%d/%m/%Y``), but only on a string ``column_type``
-      that ``engine_spec`` can convert with it
+      a year directive (``%Y``, ``%y`` or ``%G``), uses ``%p`` only with
+      ``%I``, and reads back with ``strptime`` (e.g. ``%d/%m/%Y``), but only
+      on a string ``column_type`` that ``engine_spec`` can convert with it
       (`BaseEngineSpec.get_string_to_timestamp_template`). Its text doesn't
       sort in date order, so anywhere else time range filters would compare
       it as text.
