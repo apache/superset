@@ -1441,6 +1441,8 @@ def test_get_allow_cost_estimate() -> None:
     from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
 
     assert ClickHouseConnectEngineSpec.get_allow_cost_estimate({}) is True
+
+
 def test_get_function_names_unreachable_database_logs_warning() -> None:
     """
     An unreachable database yields no function names and a warning, not an error.
