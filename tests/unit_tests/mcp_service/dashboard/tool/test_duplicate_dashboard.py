@@ -35,7 +35,7 @@ Covers:
 import logging
 from collections.abc import Iterator
 from typing import Any
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, patch, PropertyMock
 
 import pytest
 from fastmcp import Client
@@ -565,7 +565,13 @@ async def test_refetch_failure_rolls_back_and_returns_minimal_response(
     mock_copy_cmd_cls.return_value.run.return_value = new_dashboard
     mock_find_by_id.side_effect = SQLAlchemyError("connection dropped")
 
-    with patch("superset.db.session") as mock_session:
+    # Reading slices here would lazy-load through the failed session.
+    with (
+        patch("superset.db.session") as mock_session,
+        patch.object(
+            type(new_dashboard), "slices", new_callable=PropertyMock, create=True
+        ) as slices,
+    ):
         async with Client(mcp_server) as client:
             result = await client.call_tool(
                 "duplicate_dashboard",
@@ -573,6 +579,7 @@ async def test_refetch_failure_rolls_back_and_returns_minimal_response(
             )
 
     mock_session.rollback.assert_called_once()
+    slices.assert_not_called()
     content = result.structured_content
     assert content["error"] is None
     assert content["dashboard"]["id"] == 7

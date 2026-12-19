@@ -129,7 +129,6 @@ test('DateFilter should be applied the global config time_filter from the store'
 test('Open and close popover', async () => {
   render(setup());
 
-  // click "Cancel"
   await userEvent.click(screen.getByText(NO_TIME_RANGE));
   expect(defaultProps.onOpenPopover).toHaveBeenCalled();
   expect(screen.getByText('Edit time range')).toBeInTheDocument();
@@ -137,7 +136,6 @@ test('Open and close popover', async () => {
   expect(defaultProps.onClosePopover).toHaveBeenCalled();
   expect(screen.queryByText('Edit time range')).not.toBeInTheDocument();
 
-  // click "Apply"
   await userEvent.click(screen.getByText(NO_TIME_RANGE));
   expect(defaultProps.onOpenPopover).toHaveBeenCalled();
   expect(screen.getByText('Edit time range')).toBeInTheDocument();
