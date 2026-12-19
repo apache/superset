@@ -168,14 +168,6 @@ def boxplot(  # noqa: C901
         ):
             raise InvalidPostProcessingError(_("Density requires numeric values"))
         if not is_numeric_dtype(df[column]):
-            try:
-                df[column] = to_numeric(
-                    df[column].replace(r"(?i)^nan$", np.nan, regex=True),
-                    errors="coerce",
-                )
-            except (TypeError, ValueError) as ex:
-                raise InvalidPostProcessingError(
-                    _("Boxplot metrics must contain numeric values")
-                ) from ex
+            df[column] = to_numeric(df[column], errors="coerce")
 
     return aggregate(df, groupby=groupby, aggregates=aggregates)
