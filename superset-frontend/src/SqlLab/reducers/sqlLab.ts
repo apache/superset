@@ -729,6 +729,21 @@ export default function sqlLabReducer(
         ),
       };
     },
+    [actions.QUERY_EDITOR_SET_NORTH_PANE_VIEW]() {
+      return {
+        ...state,
+        ...alterUnsavedQueryEditorState(
+          state,
+          {
+            northPaneViewId: action.northPaneViewId ?? undefined,
+            // Set here as well because a non-active editor has no unsaved
+            // slot to stamp it, and without it the change is never synced.
+            updatedAt: new Date().getTime(),
+          },
+          action.queryEditor!.id!,
+        ),
+      };
+    },
     [actions.QUERY_EDITOR_TOGGLE_LEFT_BAR]() {
       return {
         ...state,

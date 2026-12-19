@@ -3112,6 +3112,130 @@ test('updates the tab state in the backend', async () => {
   }
 });
 
+test('saves the northPane view of a migrated tab', async () => {
+  // The tab state POST takes no extra_json, so the view goes up in a PUT
+  // to the tab state it just created.
+  setupAsyncActions();
+  setupBackendSync();
+  try {
+    const oldQueryEditor = {
+      ...queryEditor,
+      inLocalStorage: true,
+      northPaneViewId: 'acme.notebook',
+    };
+    const store = mockStore({ sqlLab: { queries: [], tables: [] } });
+
+    await store.dispatch(actions.syncQueryEditor(oldQueryEditor));
+
+    const put = fetchMock.callHistory
+      .calls(updateTabStateEndpoint)
+      .find(call => call.options.method === 'put');
+    expect(put?.url).toMatch(/\/tabstateview\/1$/);
+    const formData = put?.options.body as FormData;
+    expect(
+      JSON.parse(JSON.parse(formData.get('extra_json') as string)),
+    ).toEqual(expect.objectContaining({ northPaneViewId: 'acme.notebook' }));
+  } finally {
+    teardownBackendHistory();
+    teardownBackendFlag();
+    teardownDatasourceRoutes();
+    teardownAsyncHistory();
+  }
+});
+
+test('does not save a northPane view for a migrated plain tab', async () => {
+  setupAsyncActions();
+  setupBackendSync();
+  try {
+    const store = mockStore({ sqlLab: { queries: [], tables: [] } });
+
+    await store.dispatch(
+      actions.syncQueryEditor({ ...queryEditor, inLocalStorage: true }),
+    );
+
+    expect(
+      fetchMock.callHistory
+        .calls(updateTabStateEndpoint)
+        .filter(call => call.options.method === 'put'),
+    ).toHaveLength(0);
+  } finally {
+    teardownBackendHistory();
+    teardownBackendFlag();
+    teardownDatasourceRoutes();
+    teardownAsyncHistory();
+  }
+});
+
+test('fetchQueryEditor restores the northPane view saved with the tab', async () => {
+  const getTabState = 'glob:*/tabstateview/42';
+  fetchMock.get(
+    getTabState,
+    {
+      id: 42,
+      label: 'notebook',
+      sql: '',
+      table_schemas: [],
+      extra_json: { northPaneViewId: 'acme.notebook' },
+    },
+    { name: 'getTabState' },
+  );
+  try {
+    const store = mockStore({});
+    store.dispatch(
+      actions.fetchQueryEditor(
+        { ...queryEditor, id: '42' } as QueryEditor,
+        100,
+      ),
+    );
+
+    await waitFor(() =>
+      expect(store.getActions()).toContainEqual({
+        type: actions.LOAD_QUERY_EDITOR,
+        queryEditor: expect.objectContaining({
+          id: '42',
+          northPaneViewId: 'acme.notebook',
+        }),
+      }),
+    );
+  } finally {
+    fetchMock.removeRoute('getTabState');
+    fetchMock.clearHistory();
+  }
+});
+
+test('fetchQueryEditor leaves the northPane view alone when the tab saved none', async () => {
+  // An older tab state has no view saved; a view this browser already knows
+  // of for the tab must not be wiped by loading it.
+  const getTabState = 'glob:*/tabstateview/43';
+  fetchMock.get(
+    getTabState,
+    { id: 43, label: 'plain', sql: '', table_schemas: [], extra_json: {} },
+    { name: 'getTabState' },
+  );
+  try {
+    const store = mockStore({});
+    store.dispatch(
+      actions.fetchQueryEditor(
+        { ...queryEditor, id: '43' } as QueryEditor,
+        100,
+      ),
+    );
+
+    await waitFor(() =>
+      expect(store.getActions()).toContainEqual(
+        expect.objectContaining({ type: actions.LOAD_QUERY_EDITOR }),
+      ),
+    );
+    const load = store
+      .getActions()
+      .find(action => action.type === actions.LOAD_QUERY_EDITOR);
+    expect(load.queryEditor).not.toHaveProperty('northPaneViewId');
+  } finally {
+    fetchMock.removeRoute('getTabState');
+    fetchMock.clearHistory();
+  }
+});
+
 test('clears a deleted database before migrating the tab state', async () => {
   setupAsyncActions();
   setupBackendSync();
