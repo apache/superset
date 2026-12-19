@@ -16141,6 +16141,9 @@ msgstr ""
 msgid "The database is under an unusual load."
 msgstr ""
 
+msgid "The database name is invalid. Please remove any leading or trailing whitespace and try again."
+msgstr ""
+
 msgid "The database referenced in this query was not found. Please contact an administrator for further assistance or try again."
 msgstr ""
 

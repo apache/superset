@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+import re
 from typing import Any, Optional
 
 from flask_babel import gettext as _
@@ -25,6 +26,7 @@ from superset.commands.base import BaseCommand
 from superset.commands.database.exceptions import (
     DatabaseSecurityUnsafeError,
     DatabaseTestConnectionDriverError,
+    DatabaseTestConnectionInvalidDatabaseNameError,
     DatabaseTestConnectionUnexpectedError,
     DatabaseTestConnectionUnsafeRebindError,
 )
@@ -53,6 +55,13 @@ from superset.models.core import Database
 from superset.utils.ssh_tunnel import unmask_password_info
 
 logger = logging.getLogger(__name__)
+
+# Matches the raw DBAPI/driver message for a malformed database/catalog name
+# (observed e.g. with a leading-space database name such as ``" my_db"``).
+# This is deliberately engine-agnostic: multiple drivers phrase their own
+# identifier-validation failures this way, and in all of them it signals a
+# caller-supplied name the driver rejected outright, not a Superset bug.
+INVALID_DATABASE_NAME_REGEX = re.compile(r"bad database name", re.IGNORECASE)
 
 
 def get_log_connection_action(
@@ -243,6 +252,13 @@ class TestConnectionDatabaseCommand(BaseCommand):
             errors = database.db_engine_spec.extract_errors(
                 ex, self._context, database_name=database.unique_name
             )
+            if INVALID_DATABASE_NAME_REGEX.search(str(ex)):
+                # See the comment on the equivalent check below: this is an
+                # expected, caller-fixable input error, not an unanticipated
+                # failure.
+                raise DatabaseTestConnectionInvalidDatabaseNameError(
+                    errors, status=400
+                ) from ex
             raise SupersetErrorsException(errors, status=400) from ex
         except OAuth2RedirectError:
             raise
@@ -289,6 +305,17 @@ class TestConnectionDatabaseCommand(BaseCommand):
                 engine=engine_name,
             )
             errors = database.db_engine_spec.extract_errors(ex, self._context)
+            if INVALID_DATABASE_NAME_REGEX.search(str(ex)):
+                # A caller-supplied database/catalog name that the engine's
+                # driver rejects outright (e.g. leading/trailing whitespace)
+                # is an expected, caller-fixable input error -- not an
+                # unanticipated Superset-side failure -- so route it through
+                # the same dedicated, non-noisy bucket as other "test
+                # connection failed because of bad input" cases instead of
+                # the generic unexpected-error bucket.
+                raise DatabaseTestConnectionInvalidDatabaseNameError(
+                    errors, status=400
+                ) from ex
             raise DatabaseTestConnectionUnexpectedError(errors) from ex
 
     def validate(self) -> None:
