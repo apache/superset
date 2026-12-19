@@ -20,6 +20,7 @@ import {
   Children,
   cloneElement,
   FunctionComponentElement,
+  MutableRefObject,
   useMemo,
   useEffect,
   useRef,
@@ -27,7 +28,7 @@ import {
 import { JsonObject, JsonValue } from '@superset-ui/core';
 import { useTheme } from '@apache-superset/core/theme';
 import { Constants } from '@superset-ui/core/components';
-import { debounce, DebouncedFunc } from 'lodash-es';
+import { debounce, DebouncedFunc, omit } from 'lodash-es';
 import { ControlFormItemNode } from './ControlFormItem';
 
 export * from './ControlFormItem';
@@ -54,28 +55,31 @@ export function ControlFormRow({ children }: ControlFormRowProps) {
 
 type ControlFormRowNode = FunctionComponentElement<ControlFormRowProps>;
 
-export type ControlFormProps = {
+/**
+ * The pending (not yet written) form values and the debounced writers that
+ * flush them. Forms that edit the same value, such as the tabs of a column
+ * config popover, must share one store: otherwise a write from one form
+ * carries its own stale snapshot of the value and drops the other form's
+ * pending edits.
+ */
+export type ControlFormStore = {
+  latestValue: MutableRefObject<JsonObject>;
+  latestOnChange: MutableRefObject<(value: JsonObject) => void>;
   /**
-   * Form field values dict.
+   * One debounced writer per field, so a single field's pending write can be
+   * cancelled without dropping the timers of the other fields.
    */
-  value?: JsonObject;
-  onChange: (value: JsonObject) => void;
-  children: ControlFormRowNode | ControlFormRowNode[];
+  debouncedWrites: Map<string, DebouncedFunc<() => void>>;
 };
 
-/**
- * Light weight form for control panel.
- */
-export default function ControlForm({
-  onChange,
-  value,
-  children,
-}: ControlFormProps) {
-  const theme = useTheme();
+export function useControlFormStore(
+  value: JsonObject | undefined,
+  onChange: (value: JsonObject) => void,
+): ControlFormStore {
   const latestValue = useRef<JsonObject>(value ?? {});
   const latestOnChange = useRef(onChange);
-  const debouncedOnChange = useMemo(
-    () => ({}) as Record<number, DebouncedFunc<() => void>>,
+  const debouncedWrites = useMemo(
+    () => new Map<string, DebouncedFunc<() => void>>(),
     [],
   );
 
@@ -85,15 +89,51 @@ export default function ControlForm({
 
   useEffect(() => {
     latestValue.current = value ?? {};
-    Object.values(debouncedOnChange).forEach(callback => callback.cancel());
-  }, [value, debouncedOnChange]);
+    debouncedWrites.forEach(callback => callback.cancel());
+  }, [value, debouncedWrites]);
 
   useEffect(
     () => () => {
-      Object.values(debouncedOnChange).forEach(callback => callback.cancel());
+      debouncedWrites.forEach(callback => callback.cancel());
     },
-    [debouncedOnChange],
+    [debouncedWrites],
   );
+
+  return useMemo(
+    () => ({ latestValue, latestOnChange, debouncedWrites }),
+    [debouncedWrites],
+  );
+}
+
+export type ControlFormProps = {
+  /**
+   * Form field values dict.
+   */
+  value?: JsonObject;
+  onChange: (value: JsonObject) => void;
+  /**
+   * Pending-value store shared with other forms editing the same value
+   * (see `useControlFormStore`). The form keeps its own when omitted.
+   */
+  store?: ControlFormStore;
+  children: ControlFormRowNode | ControlFormRowNode[];
+};
+
+/**
+ * Light weight form for control panel.
+ */
+export default function ControlForm({
+  onChange,
+  value,
+  store: sharedStore,
+  children,
+}: ControlFormProps) {
+  const theme = useTheme();
+  const ownStore = useControlFormStore(value, onChange);
+  const { latestValue, latestOnChange, debouncedWrites } =
+    sharedStore ?? ownStore;
+  const cancelPendingWrites = () =>
+    debouncedWrites.forEach(callback => callback.cancel());
 
   const updatedChildren = Children.map(children, row => {
     if ('children' in row.props) {
@@ -107,6 +147,7 @@ export default function ControlForm({
             width,
             debounceDelay = Constants.FAST_DEBOUNCE,
             onChange: onItemValueChange,
+            onReset: onItemReset,
           } = item.props;
           return cloneElement(item, {
             width: width || defaultWidth,
@@ -125,19 +166,32 @@ export default function ControlForm({
                 [name]: fieldValue,
               };
               if (debounceDelay === 0) {
-                Object.values(debouncedOnChange).forEach(callback =>
-                  callback.cancel(),
-                );
+                cancelPendingWrites();
                 latestOnChange.current(latestValue.current);
                 return;
               }
-              if (!(debounceDelay in debouncedOnChange)) {
-                debouncedOnChange[debounceDelay] = debounce(
+              let debounced = debouncedWrites.get(name);
+              if (!debounced) {
+                debounced = debounce(
                   () => latestOnChange.current(latestValue.current),
                   debounceDelay,
                 );
+                debouncedWrites.set(name, debounced);
               }
-              debouncedOnChange[debounceDelay]();
+              debounced();
+            },
+            onReset() {
+              // Drop this field's pending write so it can't put the key back
+              // after the reset, then remove the key from the latest values,
+              // which still carry other fields' pending edits. Those edits
+              // are written out here too, so their timers are redundant.
+              debouncedWrites.get(name)?.cancel();
+              latestValue.current = omit(latestValue.current, name);
+              cancelPendingWrites();
+              latestOnChange.current(latestValue.current);
+              if (onItemReset) {
+                onItemReset();
+              }
             },
           });
         }),
