@@ -71,7 +71,12 @@ export const SortIconWrapper = styled.div`
   `}
 `;
 
-export const FilterIconWrapper = styled.div<{ isFilterActive?: boolean }>`
+export const FilterIconWrapper = styled.button<{ isFilterActive?: boolean }>`
+  appearance: none;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
   align-self: flex-end;
   margin-left: auto;
   cursor: pointer;

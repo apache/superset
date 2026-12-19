@@ -241,8 +241,13 @@ const CustomHeader: React.FC<CustomHeaderParams> = ({
         isOpen={isFilterVisible}
         onClose={() => setFilterVisible(false)}
       >
+        {/* A real button, so keyboard users can reach the filter and
+            CustomPopover can hand focus back to it on Escape. */}
         <FilterIconWrapper
+          type="button"
           className="header-filter"
+          aria-label={t('Filter')}
+          aria-expanded={isFilterVisible}
           onClick={handleFilterClick}
           isFilterActive={isFilterActive}
         >
