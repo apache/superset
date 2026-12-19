@@ -739,7 +739,6 @@ def test_get_timestamp_expr_string_column_casts_every_grain_reference() -> None:
         ("%m/%d/%Y %H:%M", "MM/DD/YYYY HH24:MI"),
         ("%d.%m.%y %I:%M:%S %p", "DD.MM.YY HH12:MI:SS AM"),
         ("%d %b %Y", "DD Mon YYYY"),
-        ("%Y", "YYYY"),
         ("%d-%m-%YT%H:%M:%S.%f", 'DD-MM-YYYY"T"HH24:MI:SS.US'),
     ],
 )
@@ -849,6 +848,35 @@ def test_get_timestamp_expr_string_column_python_date_format_unsupported_engine(
     ):
         expr = engine_spec.get_timestamp_expr(col, "%d/%m/%Y", "P1D")
         assert "TO_TIMESTAMP" not in _compile(expr)
+
+
+@pytest.mark.parametrize(
+    "col_type",
+    [types.BigInteger(), types.Float(), types.String()],
+)
+def test_get_timestamp_expr_year_pdf(col_type: Any) -> None:
+    """DB Eng Specs (postgres): a bare-year column (``python_date_format``
+    ``%Y``, e.g. the ``year`` column on the ``video_game_sales`` example
+    dataset) is converted to January 1st before the grain is applied.
+    ``DATE_TRUNC`` has no overload taking an integer, float or text year, so
+    passing the raw column through fails the query."""
+    col = column("year", type_=col_type)
+    expr = spec.get_timestamp_expr(col, "%Y", "P1Y")
+    assert _compile(expr) == (
+        "DATE_TRUNC('year', MAKE_DATE(CAST(year AS INTEGER), 1, 1))"
+    )
+
+
+def test_get_timestamp_expr_year_pdf_compound_grain() -> None:
+    """DB Eng Specs (postgres): every reference in a compound grain converts
+    the bare year, not just the first."""
+    col = column("year", type_=types.BigInteger())
+    expr = spec.get_timestamp_expr(col, "%Y", "PT5M")
+    assert _compile(expr) == (
+        "DATE_TRUNC('hour', MAKE_DATE(CAST(year AS INTEGER), 1, 1)) "
+        "+ INTERVAL '5 minutes' * "
+        "FLOOR(EXTRACT(MINUTE FROM MAKE_DATE(CAST(year AS INTEGER), 1, 1)) / 5)"
+    )
 
 
 def test_get_timestamp_expr_date_column_without_grain_not_cast() -> None:

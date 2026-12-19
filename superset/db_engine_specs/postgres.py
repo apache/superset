@@ -443,7 +443,17 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         """
         expr = super().get_timestamp_expr(col, pdf, time_grain)
         col_type = getattr(col, "type", None)
-        if time_grain and isinstance(col_type, String) and pdf not in EPOCH_FORMATS:
+        # A bare-year (``%Y``) column is already converted by
+        # ``year_to_dttm`` where the engine implements it; rewriting the
+        # ``{col}`` inside that expression into a timestamp parse would
+        # produce ``CAST(<timestamp> AS INTEGER)``, which Postgres rejects.
+        # Engines without ``year_to_dttm`` keep the string parse below.
+        if (
+            time_grain
+            and isinstance(col_type, String)
+            and pdf not in EPOCH_FORMATS
+            and not (pdf == "%Y" and cls._supports_year_to_dttm())
+        ):
             expr = TimestampExpression(
                 expr.name.replace("{col}", cls._string_to_timestamp(pdf)),
                 col,
@@ -454,6 +464,14 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         if time_grain and isinstance(col_type, Date):
             return TimestampExpression(f"CAST({expr.name} AS DATE)", col, type_=Date())
         return expr
+
+    @classmethod
+    def _supports_year_to_dttm(cls) -> bool:
+        try:
+            cls.year_to_dttm()
+        except NotImplementedError:
+            return False
+        return True
 
     @classmethod
     def _string_to_timestamp(cls, pdf: str | None) -> str:
@@ -572,6 +590,16 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             " + (({col}) - floor(({col}) / 1000000.0) * 1000000)"
             " * interval '1 microsecond')"
         )
+
+    @classmethod
+    def year_to_dttm(cls) -> str:
+        # ``DATE_TRUNC``/``EXTRACT`` have no overload taking a bare integer,
+        # float or text year, so a ``%Y`` column (e.g. ``year`` on the
+        # ``video_game_sales`` example dataset) failed every grained query.
+        # ``MAKE_DATE`` is strict, so a NULL year stays NULL. This lives on
+        # the Postgres spec rather than the shared base for the same reason
+        # as the epoch overrides above.
+        return "MAKE_DATE(CAST({col} AS INTEGER), 1, 1)"
 
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
     supports_to_timestamp_template = True
