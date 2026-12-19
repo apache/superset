@@ -492,7 +492,7 @@ test('displays chart data correctly in table rows', async () => {
 
   // Verify action buttons exist within the specific row
   expect(within(chartRow).getByTestId('delete')).toBeInTheDocument();
-  expect(within(chartRow).getByTestId('upload')).toBeInTheDocument();
+  expect(within(chartRow).getByTestId('download')).toBeInTheDocument();
   expect(within(chartRow).getByTestId('edit-alt')).toBeInTheDocument();
 });
 
@@ -510,7 +510,7 @@ test('calls export API when export button is clicked', async () => {
 
   // Click first export button
   const table = screen.getByTestId('listview-table');
-  const exportButtons = within(table).getAllByTestId('upload');
+  const exportButtons = within(table).getAllByTestId('download');
   await userEvent.click(exportButtons[0]);
 
   // Verify export functionality is triggered - check if handleResourceExport was called

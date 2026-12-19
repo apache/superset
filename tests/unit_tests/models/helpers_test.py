@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
     from superset.jinja_context import BaseTemplateProcessor
     from superset.models.core import Database
+    from superset.models.helpers import SqlaQuery
 
 
 @pytest.fixture
@@ -195,7 +196,7 @@ def test_build_like_predicate_is_case_insensitive_and_escaped() -> None:
     # unaffected by the BigQuery-specific fix.
     assert "ESCAPE" in postgres_sql
 
-    # Regression test for SUPERSET-PYTHON-176K: BigQuery's GoogleSQL has no
+    # Regression test: BigQuery's GoogleSQL has no
     # ESCAPE keyword, so the compiled predicate must not emit one.
     from sqlalchemy_bigquery import BigQueryDialect
 
@@ -775,10 +776,8 @@ def test_values_for_column_double_percents(
 
     result = table.values_for_column("starts_with_A")
 
-    # Verify the result
     assert result == ["yes", "nope"]
 
-    # Verify read_sql_query was called
     read_sql_mock.assert_called_once()
 
     # Get the SQL that was passed to read_sql_query
@@ -1312,7 +1311,6 @@ def test_process_orderby_expression_with_template_processor(
         table_name="t",
     )
 
-    # Create a mock template processor
     template_processor = Mock()
 
     # Mock the _process_sql_expression to verify it receives the prefixed expression
@@ -1865,7 +1863,6 @@ def test_process_select_expression_with_template_processor(
         table_name="t",
     )
 
-    # Create a mock template processor
     template_processor = Mock()
 
     # Mock the _process_sql_expression to verify it receives the prefixed expression
@@ -2150,11 +2147,9 @@ def test_reapply_query_filters_with_fetch_values_predicate(database: Database) -
         columns=[TableColumn(column_name="value", type="INTEGER")],
     )
 
-    # Mock fetch_values_predicate
     fetch_predicate = sa.column("value").in_([1, 2, 3])
     table.fetch_values_predicate = True
 
-    # Mock get_fetch_values_predicate method
     mock_template_processor = Mock()
     with patch.object(
         table, "get_fetch_values_predicate", return_value=fetch_predicate
@@ -2162,7 +2157,6 @@ def test_reapply_query_filters_with_fetch_values_predicate(database: Database) -
         # Create a simple query
         qry = sa.select(sa.column("value"))
 
-        # Call the method with apply_fetch_values_predicate=True
         result_qry = table._reapply_query_filters(
             qry=qry,
             apply_fetch_values_predicate=True,
@@ -2449,7 +2443,6 @@ def test_get_temporal_column_for_filter() -> None:
     from superset.connectors.sqla.models import SqlaTable
     from superset.utils.core import FilterOperator
 
-    # Create a mock SqlaTable with columns
     table = SqlaTable()
     # Test Strategy 1: Use column from existing TEMPORAL_RANGE filter
     query_object = QueryObject(
@@ -3768,7 +3761,7 @@ def test_multiple_calculated_columns_each_parenthesized(
 CALC_EXPR = "state = 'CA' OR state = 'NY'"
 
 
-def _calc_table(database: Database) -> Any:
+def _calc_table(database: Database) -> SqlaTable:
     """A table with a boolean/OR calculated column and a ``count`` metric."""
     from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 
@@ -3788,7 +3781,7 @@ def _calc_table(database: Database) -> Any:
     )
 
 
-def _compile(database: Database, sqla_query: Any) -> str:
+def _compile(database: Database, sqla_query: SqlaQuery) -> str:
     with database.get_sqla_engine() as engine:
         return str(
             sqla_query.sqla_query.compile(
@@ -4213,6 +4206,282 @@ def test_calculated_column_with_trailing_comment_closes_paren_on_new_line(
     )
 
 
+TEMPORAL_CALC_EXPR = "a + b"
+
+
+def _temporal_calc_table(
+    database: Database, expression: str = TEMPORAL_CALC_EXPR
+) -> SqlaTable:
+    """A table whose temporal column is calculated from an expression."""
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    return SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(
+                column_name="ds_calc",
+                expression=expression,
+                type="TIMESTAMP",
+                is_dttm=True,
+            ),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+
+
+def test_calculated_temporal_column_time_range_filter_with_grain_is_parenthesized(
+    database: Database,
+) -> None:
+    """
+    With a time grain, the time-range filter resolves a calculated temporal
+    column through ``TableColumn.get_timestamp_expression``; the expression is
+    parenthesized there too, so it can't mix with the grain template.
+    """
+    table = _temporal_calc_table(database)
+    time_col = table.get_column("ds_calc")
+    assert time_col is not None
+
+    time_filter = table.get_time_filter(
+        time_col=time_col,
+        start_dttm=datetime(2024, 1, 1),
+        end_dttm=datetime(2024, 2, 1),
+        time_grain="P1D",
+    )
+    assert time_filter is not None
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            time_filter.compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert f"({TEMPORAL_CALC_EXPR})" in sql, (
+        f"Time-range filter should parenthesize the expression. SQL: {sql}"
+    )
+
+
+def test_calculated_temporal_column_grain_filter_is_parenthesized(
+    database: Database,
+) -> None:
+    """
+    A temporal-range filter with a ``grain`` on a calculated temporal column
+    (the ``filter_grain`` path in ``get_sqla_query``) and the time-grain
+    SELECT expression both parenthesize the expression.
+    """
+    table = _temporal_calc_table(database)
+
+    sqla_query = table.get_sqla_query(
+        columns=[],
+        metrics=["count"],
+        granularity="ds_calc",
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 2, 1),
+        filter=[
+            {
+                "col": "ds_calc",
+                "op": "TEMPORAL_RANGE",
+                "val": "2024-01-01 : 2024-02-01",
+                "grain": "P1D",
+            }
+        ],
+        extras={"time_grain_sqla": "P1D"},
+        is_timeseries=True,
+    )
+    sql = _compile(database, sqla_query)
+
+    select, where = sql.split("WHERE", 1)
+    assert f"({TEMPORAL_CALC_EXPR})" in select, (
+        f"Time-grain SELECT expression should be parenthesized. SQL: {sql}"
+    )
+    assert f"({TEMPORAL_CALC_EXPR})" in where, (
+        f"Grain filter should parenthesize the expression. SQL: {sql}"
+    )
+    assert f"DATETIME({TEMPORAL_CALC_EXPR}," not in sql, (
+        f"Grain template must not embed the bare expression. SQL: {sql}"
+    )
+
+
+def test_calculated_temporal_column_epoch_template_is_parenthesized(
+    database: Database,
+) -> None:
+    """
+    An epoch-format calculated temporal column is embedded in the engine's
+    epoch template without a grain; it is parenthesized there as well.
+    """
+    table = _temporal_calc_table(database)
+    time_col = table.get_column("ds_calc")
+    assert time_col is not None
+    time_col.python_date_format = "epoch_s"
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            time_col.get_timestamp_expression(time_grain=None).compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert f"({TEMPORAL_CALC_EXPR})" in sql, (
+        f"Epoch template should parenthesize the expression. SQL: {sql}"
+    )
+
+
+def test_calculated_temporal_column_trailing_comment_closes_paren_on_new_line(
+    database: Database,
+) -> None:
+    """
+    A calculated temporal column ending in a single-line comment keeps its
+    closing paren out of the comment on the time-grain path too.
+    """
+    table = _temporal_calc_table(database, f"{TEMPORAL_CALC_EXPR} -- shifted")
+    time_col = table.get_column("ds_calc")
+    assert time_col is not None
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            time_col.get_timestamp_expression(time_grain="P1D").compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert "-- shifted\n)" in sql, (
+        f"Closing paren must not be swallowed by the trailing comment. SQL: {sql}"
+    )
+
+
+def test_query_timestamp_expression_is_parenthesized(database: Database) -> None:
+    """
+    ``ExploreMixin.get_timestamp_expression`` (the SQL Lab ``Query`` path)
+    parenthesizes a rendered column expression before the grain template
+    embeds it.
+    """
+    from superset.models.sql_lab import Query
+
+    query = Query(database=database, sql="SELECT a, b FROM t")
+    template_processor = MagicMock()
+    template_processor.process_template.side_effect = lambda sql, **kwargs: sql
+
+    expr = query.get_timestamp_expression(
+        {"column_name": TEMPORAL_CALC_EXPR, "type": "TIMESTAMP"},
+        time_grain="P1D",
+        template_processor=template_processor,
+    )
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            expr.compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert f"({TEMPORAL_CALC_EXPR})" in sql, (
+        f"Query timestamp expression should be parenthesized. SQL: {sql}"
+    )
+
+
+@pytest.mark.parametrize("expression", ["ds", "DATE(ds)", "(a + b)"])
+def test_calculated_temporal_column_atomic_expression_is_not_regrouped(
+    database: Database, expression: str
+) -> None:
+    """
+    A calculated temporal column that is already a single operand (a bare
+    column, one function call, or already parenthesized) is embedded in the
+    time-grain template as is, without a redundant extra pair of parentheses.
+    """
+    table = _temporal_calc_table(database, expression)
+    time_col = table.get_column("ds_calc")
+    assert time_col is not None
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            time_col.get_timestamp_expression(time_grain="P1D").compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert expression in sql, sql
+    assert f"(({expression}))" not in sql, sql
+    if not expression.startswith("("):
+        assert f"({expression})" not in sql, sql
+
+
+@pytest.mark.parametrize("expression", ["a + b", "CASE WHEN a > 0 THEN a ELSE b END"])
+def test_calculated_temporal_column_non_atomic_expression_is_grouped(
+    database: Database, expression: str
+) -> None:
+    """
+    Anything that isn't provably a single operand (a top-level operator, a
+    ``CASE``) is still parenthesized in the time-grain template.
+    """
+    table = _temporal_calc_table(database, expression)
+    time_col = table.get_column("ds_calc")
+    assert time_col is not None
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            time_col.get_timestamp_expression(time_grain="P1D").compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert f"({expression})" in sql, sql
+
+
+@pytest.mark.parametrize("comment", ["-- shifted", "# shifted", "// shifted"])
+def test_grouped_literal_column_keeps_closing_paren_out_of_line_comment(
+    comment: str,
+) -> None:
+    """
+    Every single-line comment marker (``--``, MySQL's ``#``, Snowflake's
+    ``//``) ends the expression on its own line, so the closing paren isn't
+    commented out.
+    """
+    from superset.models.helpers import grouped_literal_column
+
+    sql = str(grouped_literal_column(f"a + b {comment}").compile())
+    assert sql == f"(a + b {comment}\n)"
+
+
+def test_query_timestamp_expression_atomic_is_not_regrouped(
+    database: Database,
+) -> None:
+    """
+    ``ExploreMixin.get_timestamp_expression`` leaves a bare column name as is
+    rather than wrapping it in parentheses.
+    """
+    from superset.models.sql_lab import Query
+
+    query = Query(database=database, sql="SELECT a, b FROM t")
+    template_processor = MagicMock()
+    template_processor.process_template.side_effect = lambda sql, **kwargs: sql
+
+    expr = query.get_timestamp_expression(
+        {"column_name": "ds", "type": "TIMESTAMP"},
+        time_grain="P1D",
+        template_processor=template_processor,
+    )
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            expr.compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert "(ds)" not in sql, sql
+    assert "ds" in sql, sql
+
+
 def _run_probe(
     database: Database,
     type_probe_needs_row: bool = False,
@@ -4297,8 +4566,6 @@ def test_adhoc_column_type_probe_uses_where_false(database: Database) -> None:
 
 def test_adhoc_column_type_probe_propagates_db_error(database: Database) -> None:
     """
-    Regression test for SUPERSET-PYTHON-WE6.
-
     A real DB/connectivity failure during the type-probe (surfaced by
     get_columns_description as a SupersetGenericDBErrorException) must propagate
     unchanged. It must NOT be relabeled as ColumnNotFoundException, which would
@@ -4650,8 +4917,6 @@ def test_adhoc_column_type_probe_survives_query_mutator_comments_on_clickhouse(
     adhoc_col: AdhocColumn,
 ) -> None:
     """
-    Regression test for SC-114843.
-
     clickhouse-connect 0.14.1 only backfills ``cursor.description`` for a
     zero-row result when the executed operation string starts with
     SELECT/WITH after stripping whitespace. SQL_QUERY_MUTATOR prepends
@@ -4707,7 +4972,7 @@ def test_adhoc_column_type_probe_raises_without_comment_safe_retry_hook(
     mocker: MockerFixture,
 ) -> None:
     """
-    Companion negative-control for SC-114843: confirms the failure mode this
+    Companion negative-control for the test above: confirms the failure mode this
     fix addresses. Without an engine-spec hook to retry with a comment-safe
     query, a comment-mutated zero-row probe against a clickhouse-connect-like
     driver raises ColumnNotFoundException, exactly as it did before this fix.
@@ -5609,7 +5874,7 @@ def test_get_sqla_query_dotted_struct_column_bigquery(
     session: Session,
 ) -> None:
     """
-    SC-111745: a BigQuery STRUCT field registered with a dotted ``column_name``
+    A BigQuery STRUCT field registered with a dotted ``column_name``
     (e.g. ``forecasts.original.total_cost``) must be quoted per-segment in the
     drill-to-detail / samples SELECT (e.g. ```forecasts`.`original`.`total_cost```),
     not collapsed into a single quoted identifier (```forecasts.original```),
@@ -6230,6 +6495,158 @@ def test_like_filter_on_uuid_column_casts_to_string(
     assert any(isinstance(node, Cast) for node in iterate(whereclause)), (
         f"Expected a Cast node in the filter expression: {whereclause}"
     )
+
+
+@pytest.mark.parametrize(
+    "native_type",
+    ["TIME", "time", "TIME WITH TIME ZONE", "time(3)"],
+)
+@pytest.mark.parametrize(
+    "op",
+    ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"],
+)
+def test_like_filter_on_time_column_casts_to_string(
+    database: Database, native_type: str, op: str
+) -> None:
+    """
+    LIKE-family filters on TIME columns must cast the column to string.
+
+    TIME (time of day only) maps to ``GenericDataType.STRING`` rather than
+    temporal, so the generic-type guard alone skips the string cast, but
+    PostgreSQL rejects LIKE/ILIKE against a raw TIME column ("operator does
+    not exist: time ~~* unknown"). Like native UUID columns, it gets the cast.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="opens_at", type=native_type)],
+    )
+
+    result = table.get_sqla_query(
+        columns=["opens_at"],
+        metrics=[],
+        extras={},
+        filter=[{"col": "opens_at", "op": op, "val": "09:%"}],
+        granularity=None,
+        is_timeseries=False,
+        orderby=[],
+    )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    assert any(isinstance(node, Cast) for node in iterate(whereclause)), (
+        f"Expected a Cast node in the filter expression: {whereclause}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("native_type", "expects_cast"),
+    [("TIME", True), ("time(3)", True), ("TEXT", False)],
+)
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
+def test_like_filter_on_adhoc_column_follows_dataset_column_type(
+    database: Database, native_type: str, expects_cast: bool, op: str
+) -> None:
+    """
+    An adhoc (dict) filter column that refers to a dataset column has no native
+    type in the filter loop, so the LIKE cast decision falls back to the
+    SQLAlchemy type of the expression: a TIME column is cast, a string column
+    is not.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="opens_at", type=native_type)],
+    )
+
+    result = table.get_sqla_query(
+        columns=["opens_at"],
+        metrics=[],
+        extras={},
+        filter=[
+            {
+                "col": AdhocColumn(
+                    label="opens_at",
+                    sqlExpression="opens_at",
+                ),
+                "op": op,
+                "val": "09:%",
+            }
+        ],
+        granularity=None,
+        is_timeseries=False,
+        orderby=[],
+    )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    has_cast = any(isinstance(node, Cast) for node in iterate(whereclause))
+    assert has_cast is expects_cast, str(whereclause)
+
+
+@pytest.mark.parametrize(
+    ("probed_type", "expects_cast"),
+    [("TIME", True), ("TIME WITH TIME ZONE", True), ("VARCHAR", False)],
+)
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
+def test_like_filter_on_adhoc_expression_follows_probed_type(
+    database: Database, probed_type: str, expects_cast: bool, op: str
+) -> None:
+    """
+    An inline adhoc filter expression that isn't a dataset column (such as
+    ``CAST(ts AS TIME)``) only learns its type from the DB probe. A probed TIME
+    expression is cast to a string for LIKE/ILIKE, a probed string one is not.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="ts", type="TIMESTAMP", is_dttm=True)],
+    )
+
+    def fake_get_columns_description(
+        db: object, catalog: object, schema: object, sql: str
+    ) -> list[dict[str, object]]:
+        spec = table.db_engine_spec.get_column_spec(native_type=probed_type)
+        return [
+            {
+                "column_name": "opens_at",
+                "name": "opens_at",
+                "type": probed_type,
+                "type_generic": spec.generic_type if spec else None,
+                "is_dttm": False,
+            }
+        ]
+
+    with patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        side_effect=fake_get_columns_description,
+    ):
+        result = table.get_sqla_query(
+            columns=["ts"],
+            metrics=[],
+            extras={},
+            filter=[
+                {
+                    "col": AdhocColumn(
+                        label="opens_at",
+                        sqlExpression="CAST(ts AS TIME)",
+                    ),
+                    "op": op,
+                    "val": "09:%",
+                }
+            ],
+            granularity=None,
+            is_timeseries=False,
+            orderby=[],
+        )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    has_cast = any(isinstance(node, Cast) for node in iterate(whereclause))
+    assert has_cast is expects_cast, str(whereclause)
 
 
 def test_like_filter_on_string_column_does_not_cast(database: Database) -> None:
@@ -6880,7 +7297,6 @@ def test_get_sqla_query_calculated_column_inlined_in_raw_records(
     column in a raw-records query (no groupby/metrics) must have its stored
     SQL expression inlined, not emitted as a bare column reference."""
     from superset.connectors.sqla.models import SqlaTable, TableColumn
-    from superset.models.helpers import SqlaQuery
 
     table: SqlaTable = SqlaTable(
         database=database,
@@ -7428,6 +7844,68 @@ def test_not_in_filter_null_check_uses_the_engine_spec_hook(
     assert "IS NULL" not in kql
 
 
+@pytest.mark.parametrize("with_schema", [True, False], ids=["schema", "no-schema"])
+def test_find_existing_from_dict_finds_the_row_import_from_dict_updates(
+    session: Session, with_schema: bool
+) -> None:
+    """
+    Test `find_existing_from_dict` returns the row `import_from_dict` updates, also
+    when the dict has no `schema` (then any schema matches), without changing the
+    dict.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="t", schema="public", database=database)
+    session.add(table)
+    session.flush()
+
+    dict_rep = {"table_name": "t", "database_id": database.id, "columns": []}
+    if with_schema:
+        dict_rep["schema"] = "public"
+    before = dict(dict_rep)
+
+    assert SqlaTable.find_existing_from_dict(dict_rep) is table
+    assert Database.find_existing_from_dict({"database_name": "db"}) is database
+    assert dict_rep == before
+    assert SqlaTable.import_from_dict(dict_rep) is table
+    assert session.query(SqlaTable).count() == 1
+
+
+def test_find_existing_from_dict_parent_and_reparenting(session: Session) -> None:
+    """
+    Test the parent filter: a `uuid` in another database matches only with
+    `allow_reparenting`, as in `import_from_dict`.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    elsewhere = Database(database_name="elsewhere", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="t", database=database)
+    session.add_all([table, elsewhere])
+    session.flush()
+
+    dict_rep = {"table_name": "moved", "uuid": table.uuid}
+    assert SqlaTable.find_existing_from_dict(dict_rep, parent=elsewhere) is None
+    assert (
+        SqlaTable.find_existing_from_dict(
+            dict_rep, parent=elsewhere, allow_reparenting=True
+        )
+        is table
+    )
+    assert (
+        SqlaTable.import_from_dict(
+            dict(dict_rep), parent=elsewhere, allow_reparenting=True
+        )
+        is table
+    )
+    assert table.database_id == elsewhere.id
+
+
 def test_get_query_result_leaves_a_custom_operation_fault_unwrapped(
     database: "Database",
 ) -> None:
@@ -7735,3 +8213,228 @@ def test_date_range_and_relative_comparisons_on_a_series_chart_in_either_order(
         for day, grp in zip(df["event_ts"], df["grp"], strict=True)
     ]
     assert df[RELATIVE_COMPARISON_COLUMN].tolist() == expected
+
+
+def test_get_from_clause_aliases_unnamed_projections_for_trino(
+    mocker: MockerFixture,
+    database: Database,
+) -> None:
+    """
+    A virtual dataset saved from Trino's ``SELECT count(*) ...`` has a column
+    named ``_col0``. The inner SQL must alias the expression with that name, or
+    the outer ``SELECT _col0 FROM (...) AS virtual_table`` can't resolve it.
+    Jinja is rendered first, so the alias lands in the rendered SQL.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+    from superset.jinja_context import get_template_processor
+    from superset.models.core import Database as DatabaseModel
+
+    mocker.patch.object(
+        DatabaseModel,
+        "db_engine_spec",
+        new_callable=mocker.PropertyMock,
+        return_value=TrinoEngineSpec,
+    )
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql="SELECT b, count(*) FROM t WHERE a > {{ 0 }} GROUP BY b",
+        columns=[TableColumn(column_name="b"), TableColumn(column_name="_col1")],
+    )
+
+    from_clause, cte = table.get_from_clause(
+        get_template_processor(database=database, table=table)
+    )
+
+    assert cte is None
+    inner_sql = " ".join(str(from_clause.element).split())
+    assert inner_sql == "SELECT b, count(*) AS _col1 FROM t WHERE a > 0 GROUP BY b"
+
+
+def test_get_from_clause_leaves_sql_verbatim_by_default(database: Database) -> None:
+    """
+    Engines that don't override ``alias_unnamed_projections`` get the virtual
+    dataset SQL unchanged.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    sql = "SELECT b, count(*) FROM t GROUP BY b"
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql=sql,
+        columns=[TableColumn(column_name="b")],
+    )
+
+    from_clause, _ = table.get_from_clause()
+
+    assert str(from_clause.element).strip() == sql
+
+
+def test_group_others_preserves_orderby_limit_and_offset(database: Database) -> None:
+    """
+    When ``group_others_when_limit_reached=True`` reconstructs the outer SELECT,
+    it must preserve ``ORDER BY``, ``LIMIT`` (``row_limit``), and ``OFFSET``
+    (``row_offset``) alongside re-applied filters.
+    """
+    table = _calc_table(database)
+
+    sqla_query = table.get_sqla_query(
+        groupby=["a", "is_ca_or_ny"],
+        metrics=["count"],
+        series_columns=["a"],
+        series_limit=5,
+        group_others_when_limit_reached=True,
+        filter=[{"col": "a", "op": ">", "val": 0}],
+        orderby=[("count", False)],
+        row_limit=50,
+        row_offset=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "CASE WHEN" in sql, sql
+    assert "ELSE 'Others'" in sql, sql
+    outer_tail = sql.rsplit("GROUP BY", 1)[1]
+    assert "ORDER BY count DESC" in outer_tail, sql
+    assert "LIMIT 50" in outer_tail, sql
+    assert "OFFSET 10" in outer_tail, sql
+
+
+def test_group_others_prequery_preserves_outer_orderby_limit_and_offset(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    On non-join engines, ``group_others_when_limit_reached=True`` must preserve
+    the outer ``ORDER BY`` (even when ``series_limit_metric`` sets a prequery
+    order), ``LIMIT``, and ``OFFSET``.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.models.helpers import QueryResult
+
+    table = _calc_table(database)
+    mocker.patch.object(table.db_engine_spec, "allows_joins", False)
+    mocker.patch.object(
+        table,
+        "query",
+        return_value=QueryResult(
+            df=pd.DataFrame({"a": [1, 2], "count": [10, 5]}),
+            query="SELECT a, COUNT(*) AS count FROM t GROUP BY a LIMIT 2",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        ),
+    )
+
+    sqla_query = table.get_sqla_query(
+        groupby=["a"],
+        metrics=["count"],
+        series_columns=["a"],
+        series_limit=2,
+        series_limit_metric="count",
+        group_others_when_limit_reached=True,
+        orderby=[("a", True)],
+        row_limit=25,
+        row_offset=5,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "CASE WHEN" in sql, sql
+    outer_tail = sql.rsplit("GROUP BY", 1)[1]
+    assert "ORDER BY a ASC" in outer_tail, sql
+    assert "LIMIT 25" in outer_tail, sql
+    assert "OFFSET 5" in outer_tail, sql
+
+
+@pytest.mark.parametrize(
+    ("allows_alias_in_orderby", "allows_hidden_cc_in_orderby"),
+    [
+        (True, False),
+        (False, False),
+        (True, True),
+    ],
+)
+def test_group_others_series_column_orderby_targets_case_expression(
+    database: Database,
+    mocker: MockerFixture,
+    allows_alias_in_orderby: bool,
+    allows_hidden_cc_in_orderby: bool,
+) -> None:
+    """
+    Ordering by a series dimension with ``group_others_when_limit_reached=True``
+    must reference the rewritten CASE expression / alias rather than the raw
+    source expression that is no longer in GROUP BY.
+    """
+    table = _calc_table(database)
+    mocker.patch.object(
+        table.db_engine_spec, "allows_alias_in_orderby", allows_alias_in_orderby
+    )
+    mocker.patch.object(
+        table.db_engine_spec,
+        "allows_hidden_cc_in_orderby",
+        allows_hidden_cc_in_orderby,
+    )
+
+    sqla_query = table.get_sqla_query(
+        groupby=["is_ca_or_ny"],
+        metrics=["count"],
+        series_columns=["is_ca_or_ny"],
+        series_limit=2,
+        group_others_when_limit_reached=True,
+        orderby=[("is_ca_or_ny", False)],
+        row_limit=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    order_by = sql.rsplit("GROUP BY", 1)[1].split("ORDER BY", 1)[1]
+    if allows_alias_in_orderby:
+        assert "is_ca_or_ny" in order_by, sql
+        assert CALC_EXPR not in order_by, sql
+    else:
+        assert "CASE WHEN" in order_by, sql
+    assert "LIMIT 10" in order_by, sql
+
+
+def test_group_others_respects_supports_offset_flag(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    When an engine disables SQL ``OFFSET`` (``supports_offset=False``),
+    re-applying ordering and limits keeps ``ORDER BY`` and ``LIMIT`` without
+    emitting ``OFFSET``.
+    """
+    table = _calc_table(database)
+    mocker.patch.object(table.db_engine_spec, "supports_offset", False)
+
+    sqla_query = table.get_sqla_query(
+        groupby=["a"],
+        metrics=["count"],
+        series_columns=["a"],
+        series_limit=5,
+        group_others_when_limit_reached=True,
+        orderby=[("count", False)],
+        row_limit=50,
+        row_offset=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    outer_tail = sql.rsplit("GROUP BY", 1)[1]
+    assert "ORDER BY count DESC" in outer_tail, sql
+    assert "LIMIT 50" in outer_tail, sql
+    # SQLite always renders OFFSET 0 after LIMIT; check the statement itself
+    assert sqla_query.sqla_query._offset_clause is None, sql
+    assert "OFFSET 10" not in outer_tail, sql

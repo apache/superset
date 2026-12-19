@@ -1000,6 +1000,38 @@ test('clone path falls back to white background when theme is absent', async () 
   document.body.removeChild(container);
 });
 
+test.each([
+  ['jpeg', 'MyChart.jpg'],
+  ['png', 'MyChart.png'],
+] as const)(
+  'downloads a %s under the given filename',
+  async (format, expected) => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    let downloadName = '';
+    const clickSpy = jest
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloadName = this.download;
+      });
+
+    const handler = downloadAsImageOptimized(
+      'div',
+      'Bar Chart',
+      undefined,
+      undefined,
+      { format, filename: 'MyChart' },
+      mockAddWarningToast,
+    );
+    await handler(syntheticEventFor(container));
+
+    expect(downloadName).toBe(expected);
+
+    clickSpy.mockRestore();
+    document.body.removeChild(container);
+  },
+);
+
 // jsdom does not implement HTMLCanvasElement.getContext, so stub a minimal 2d context.
 function stubCanvasContext() {
   const drawImage = jest.fn();

@@ -672,8 +672,8 @@ class TestCompileChart:
             _required_deck_spatial_cols,
         )
 
-        mock_factory_cls.return_value.create.side_effect = (
-            lambda *args, **kwargs: _required_deck_spatial_cols({})
+        mock_factory_cls.return_value.create.side_effect = lambda *args, **kwargs: (
+            _required_deck_spatial_cols({})
         )
 
         result = _compile_chart({"metrics": []}, dataset_id=1)
@@ -691,10 +691,8 @@ class TestCompileChart:
         """A ValueError the date parser raises about the time range is kept."""
         from superset.utils.date_parser import get_since_until
 
-        mock_factory_cls.return_value.create.side_effect = (
-            lambda *args, **kwargs: get_since_until(
-                time_range="2025-01-01 : 2024-01-01"
-            )
+        mock_factory_cls.return_value.create.side_effect = lambda *args, **kwargs: (
+            get_since_until(time_range="2025-01-01 : 2024-01-01")
         )
 
         result = _compile_chart({"metrics": []}, dataset_id=1)
@@ -1221,6 +1219,33 @@ class TestGenerateBubbleWithSqlExpressionMetric:
 
 
 @pytest.mark.asyncio
+async def test_dataset_chart_may_rank_series_by_an_off_chart_metric() -> None:
+    """The semantic-view sort check leaves dataset charts unchanged."""
+    config = XYChartConfig(
+        chart_type="xy",
+        kind="line",
+        x=ColumnRef(name="ds"),
+        y=[ColumnRef(name="revenue", saved_metric=True)],
+        group_by=[ColumnRef(name="region")],
+        series_limit=5,
+        series_limit_metric=ColumnRef(name="orders", saved_metric=True),
+    )
+    with patch(
+        "superset.mcp_service.chart.tool.generate_chart."
+        "validate_semantic_view_form_data",
+        side_effect=AssertionError("Dataset charts skip semantic-view checks"),
+    ):
+        result, _chart, create_command = await _generate_saved_chart(
+            refetch=Mock(return_value=_make_mock_chart()), config=config
+        )
+    assert result.success is True, result.error
+    create_command.return_value.run.assert_called_once()
+    params = utils_json.loads(create_command.call_args.args[0]["params"])
+    assert params["metrics"] == ["revenue"]
+    assert params["series_limit_metric"] == "orders"
+
+
+@pytest.mark.asyncio
 async def test_generate_saved_chart_retains_id_after_response_size_failure() -> None:
     """The create command succeeds even when the returned form data is oversized."""
     config = TableChartConfig(
@@ -1413,3 +1438,44 @@ async def test_generate_chart_failure_keeps_chart_config_guidance() -> None:
     error = result.error
     client_text = str(error.model_dump() if hasattr(error, "model_dump") else error)
     assert "Table chart must have at least one column" in client_text
+
+
+@pytest.mark.parametrize("title", ["Sales", "", None])
+async def test_generate_mixed_native_axis_titles(title: str | None) -> None:
+    """Creation emits the same snake-case controls Explore hydrates for copies."""
+    from superset.mcp_service.chart.schemas import MixedTimeseriesChartConfig
+
+    request = GenerateChartRequest(
+        dataset_id=1,
+        config=MixedTimeseriesChartConfig(
+            x={"name": "order_date"},
+            y=[{"name": "sales", "aggregate": "SUM"}],
+            y_secondary=[{"name": "sales", "aggregate": "AVG"}],
+            y_axis={"title": title},
+            y_axis_secondary={"title": "Right"},
+        ),
+    )
+    with (
+        patch(
+            "superset.mcp_service.auth.get_user_from_request",
+            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+        ),
+        patch(
+            "superset.mcp_service.chart.validation.ValidationPipeline.validate_request_with_warnings",
+            return_value=ValidationResult(is_valid=True, request=request, warnings={}),
+        ),
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=None),
+        patch(
+            "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+            return_value=True,
+        ),
+        patch(
+            "superset.mcp_service.chart.chart_utils.generate_explore_link",
+            return_value="/explore/?form_data_key=axis",
+        ),
+    ):
+        response = await generate_chart(request, AsyncMock())
+    assert response.success, response.error
+    assert response.form_data.get("y_axis_title") == title
+    assert "yAxisTitle" not in response.form_data
+    assert response.form_data["yAxisTitleSecondary"] == "Right"

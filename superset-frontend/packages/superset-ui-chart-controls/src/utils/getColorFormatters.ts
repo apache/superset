@@ -21,7 +21,9 @@ import { isString, isBoolean } from 'lodash-es';
 import { isBlank } from '@apache-superset/core/utils';
 import { addAlpha, DataRecord, rgbaToHex } from '@superset-ui/core';
 import { type RGBColor } from '@superset-ui/core/components';
-import tinycolor from 'tinycolor2';
+import { colord, extend } from 'colord';
+import a11yPlugin from 'colord/plugins/a11y';
+import namesPlugin from 'colord/plugins/names';
 import {
   ColorFormatters,
   Comparator,
@@ -31,9 +33,13 @@ import {
   ColorSchemeEnum,
   BoundUnit,
   PercentDenominator,
+  ObjectFormattingEnum,
   ConditionJoin,
   FormattingCondition,
 } from '../types';
+
+// contrast() picks the text color; user configs can use color names such as `red`
+extend([a11yPlugin, namesPlugin]);
 
 const NO_VALUE_COMPARATORS = [
   Comparator.None,
@@ -60,6 +66,49 @@ export function isConditionComplete(condition?: FormattingCondition): boolean {
 
 export const round = (num: number, precision = 0) =>
   Number(`${Math.round(Number(`${num}e+${precision}`))}e-${precision}`);
+
+// A datasource can deliver a numeric column as strings ("1.00"). Anything
+// geometric — a bar's range, a bound's percentage of the column — has to read
+// the magnitude, so the string is parsed the same way the XLSX export reads
+// it. Infinity is not a magnitude, and it would collapse a range, so only
+// finite numbers count.
+export const parseNumericValue = (value: unknown): number | undefined => {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return undefined;
+};
+
+// These comparators only ever match text. Handing them a parsed number makes
+// them miss the very cells they were written for, so a numeric-looking string
+// must reach them unchanged.
+const STRING_COMPARATORS = new Set<string>([
+  Comparator.BeginsWith,
+  Comparator.EndsWith,
+  Comparator.Containing,
+  Comparator.NotContaining,
+]);
+
+// Whether a rule reads its cell as a magnitude. A cell bar is drawn from a
+// number, so its rule compares numerically — except for a text comparator, and
+// except when the control persisted the target as text, because a text column
+// renders a text input and Equal compares that target strictly. The renderer
+// and the bounds have to agree on this, or a bar is scaled against a range its
+// own rule never saw.
+export const comparesNumerically = (rule: {
+  objectFormatting?: ObjectFormattingEnum;
+  operator?: Comparator;
+  targetValue?: number | string;
+}): boolean =>
+  rule.objectFormatting === ObjectFormattingEnum.CELL_BAR &&
+  !(rule.operator !== undefined && STRING_COMPARATORS.has(rule.operator)) &&
+  typeof rule.targetValue !== 'string';
 
 const MIN_OPACITY_BOUNDED = 0.05;
 const MIN_OPACITY_UNBOUNDED = 0;
@@ -100,9 +149,15 @@ export const getOpacity = (
   );
 };
 
+// saved configs can hold a hex code without `#`
+const parseColor = (color: string) => {
+  const parsed = colord(color);
+  return parsed.isValid() ? parsed : colord(`#${color}`);
+};
+
 const parseColorToRgb = (color: RGBColor | string) => {
   if (typeof color === 'string') {
-    const { r, g, b } = tinycolor(color).toRgb();
+    const { r, g, b } = parseColor(color).toRgb();
     return { r, g, b };
   }
   return { r: color.r, g: color.g, b: color.b };
@@ -612,15 +667,33 @@ export const getColorFormatters: MemoizedFn<GetColorFormatters> = memoizeOne(
 
         if (isConditionComplete(config)) {
           const column = config.column!;
+          // A rule that reads its cell as a magnitude has to see the same
+          // numbers the cell renderer compares. Handing it the raw string
+          // leaves the percentage bounds without a column to measure against
+          // — every value is filtered out as non-numeric, so the rule falls
+          // back to automatic bounds and paints a different gradient than the
+          // same data delivered as numbers.
+          // The bounds domain has to hold the same magnitudes the renderer
+          // compares. A cell the rule reads numerically but whose text is not a
+          // number ("N/A") has no magnitude, and leaving its raw text in the
+          // domain turns the automatic min/max into NaN — which drops every
+          // finite row from the range instead of only the unreadable one.
+          const columnValues = comparesNumerically(config)
+            ? data
+                .map(row => parseNumericValue(row[column]))
+                .filter((value): value is number => value !== undefined)
+            : data.map(row => row[column] as number);
           const formatter: ColorFormatters[number] = {
             column,
             toAllRow: config.toAllRow,
             toTextColor: config.toTextColor,
             columnFormatting: config.columnFormatting,
             objectFormatting: config.objectFormatting,
+            operator: config.operator,
+            targetValue: config.targetValue,
             getColorFromValue: getColorFunction(
               { ...colorFunctionConfig, colorScheme: resolvedColorScheme },
-              data.map(row => row[column] as number),
+              columnValues,
               alpha,
             ),
           };
@@ -648,8 +721,8 @@ export const getReadableTextColor = (
     return undefined;
   }
 
-  const background = tinycolor(backgroundColor);
-  const surface = tinycolor(surfaceColor);
+  const background = parseColor(backgroundColor);
+  const surface = parseColor(surfaceColor);
 
   if (!background.isValid() || !surface.isValid()) {
     return undefined;
@@ -659,19 +732,18 @@ export const getReadableTextColor = (
   const { r: surfaceR, g: surfaceG, b: surfaceB } = surface.toRgb();
   const alpha = bgAlpha;
 
-  const compositeColor = tinycolor({
+  const compositeColor = colord({
     r: bgR * alpha + surfaceR * (1 - alpha),
     g: bgG * alpha + surfaceG * (1 - alpha),
     b: bgB * alpha + surfaceB * (1 - alpha),
   });
 
-  return tinycolor
-    .mostReadable(compositeColor, READABLE_TEXT_COLORS, {
-      includeFallbackColors: true,
-      level: 'AA',
-      size: 'small',
-    })
-    .toRgbString();
+  const [black, white] = READABLE_TEXT_COLORS.map(rgb => colord(rgb));
+  return (
+    compositeColor.contrast(black) >= compositeColor.contrast(white)
+      ? black
+      : white
+  ).toRgbString();
 };
 
 export const getNormalizedTextColor = (
@@ -681,12 +753,12 @@ export const getNormalizedTextColor = (
     return undefined;
   }
 
-  const parsedColor = tinycolor(color);
+  const parsedColor = parseColor(color);
   if (!parsedColor.isValid()) {
     return color;
   }
 
-  return parsedColor.setAlpha(1).toRgbString();
+  return parsedColor.alpha(1).toRgbString();
 };
 
 export const getTextColorForBackground = (
