@@ -65,6 +65,10 @@ _SNIPPET_CANVAS_DRAFTS = (
     "  token or link), edit that draft instead of starting another.\n"
     "- After changing a draft, give the user its url and say its changes stay\n"
     "  unpublished until they publish them.\n"
+    "- A token that answers DraftUnavailable is finished: that draft was\n"
+    "  discarded, published or expired, and no retry revives it. Start a new\n"
+    "  draft for the next change the user asks for, and tell them the earlier\n"
+    "  draft ended rather than that the change cannot be made.\n"
 )
 _SNIPPET_CANVAS_AGENT_PUBLISH = (
     "- Call commit_canvas_draft only when the user explicitly asks to publish\n"

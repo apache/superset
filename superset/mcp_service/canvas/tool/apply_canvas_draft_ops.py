@@ -107,6 +107,8 @@ def apply_canvas_draft_ops(
     draft changes, until it is published at the user's explicit request. Send
     the last ``draft_revision`` as ``revision``; the response carries the next
     one. On ``DraftRevisionConflict``, reload the draft before writing again.
+    On ``DraftUnavailable`` that draft has ended; start a new one with
+    ``create_canvas_draft`` and apply the change there.
 
     On any error nothing changes, and the error names the operation and the
     path at fault. ``ValidationError`` leaves the draft unchanged.

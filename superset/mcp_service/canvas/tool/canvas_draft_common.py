@@ -33,7 +33,11 @@ from superset.mcp_service.canvas.tool.canvas_ops_common import (
     payload_result,
 )
 
-NOT_FOUND = "Draft not found: it expired, was committed or discarded, or isn't yours"
+NOT_FOUND = (
+    "Draft not found: it expired, was committed or discarded, or isn't yours;"
+    " start a new draft with create_canvas_draft for the next change, and tell"
+    " the user the earlier draft ended"
+)
 
 
 def draft_url(draft: CanvasDraft) -> str | None:
