@@ -156,7 +156,7 @@ clickhouse = ["clickhouse-connect>=1.13.0, <2.0"]
 # require picking one), so pull in the same psycopg2-binary pin as the
 # `postgres` extra -- CockroachDB speaks the Postgres wire protocol.
 cockroachdb = ["sqlalchemy-cockroachdb>=2.0.0, <3", "psycopg2-binary==2.9.13"]
-crate = ["sqlalchemy-cratedb>=0.46.0, <1"]
+crate = ["sqlalchemy-cratedb>=0.46.0, <1", "crate>=2.5.0"]
 # sqlalchemy-d1 0.2.0 is its first SQLAlchemy 2.0 release (2.0-only, no
 # dual-compat release). superset-engine-d1 and dbapi-d1 are retired: the
 # engine spec lives in superset/db_engine_specs/d1.py, and sqlalchemy-d1
@@ -653,7 +653,3 @@ verlib2 = "26"  # BSD-2-Simplified but project's pyproject.toml not yet declared
 [tool.uv.sources]
 apache-superset-core = { path = "./superset-core", editable = true }
 apache-superset-extensions-cli = { path = "./superset-extensions-cli", editable = true }
-
-[tool.uv]
-# Resolve unpatched vulns of heap-based buffer overflows via CVE-2026-120505 and CVE-2026-120506
-exclude-dependencies = ["orjson"]
