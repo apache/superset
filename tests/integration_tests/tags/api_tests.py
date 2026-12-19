@@ -857,9 +857,9 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
             )
             assert rv.status_code == 422
             assert db.session.query(Tag).filter(Tag.name == "example_tag_1").count()
-            assert not db.session.query(Tag).filter(
-                Tag.name == "renamed_by_gamma"
-            ).count()
+            assert (
+                not db.session.query(Tag).filter(Tag.name == "renamed_by_gamma").count()
+            )
 
             # system-generated tags are refused outright, even for an admin
             self.logout()
@@ -869,9 +869,7 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
                 json={"name": "renamed_system", "description": "x"},
             )
             assert rv.status_code == 422
-            assert db.session.query(Tag).filter(
-                Tag.name == "type:put_example"
-            ).count()
+            assert db.session.query(Tag).filter(Tag.name == "type:put_example").count()
 
             # an admin may change a custom tag
             rv = self.client.put(
@@ -1109,14 +1107,21 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
 
         # PUT /tag/<id> must skip the inaccessible dashboard too. Create the tag
         # without a (denied) relationship first, then attempt to attach the victim.
-        put_tag = Tag(name="tag_access_put", type=TagType.custom)
+        # The Gamma user is the tag's creator, so the update itself is allowed
+        # and only the object is skipped.
+        put_tag = Tag(
+            name="tag_access_put",
+            type=TagType.custom,
+            created_by_fk=self.get_user(GAMMA_USERNAME).id,
+        )
         db.session.add(put_tag)
         db.session.commit()
         put_tag_id = put_tag.id
-        self.client.put(
+        rv = self.client.put(
             f"api/v1/tag/{put_tag_id}",
             json={"name": "tag_access_put", "objects_to_tag": [["dashboard", vid]]},
         )
+        assert rv.status_code == 200
         put_rows = (
             db.session.query(TaggedObject)
             .filter(TaggedObject.object_id == vid, TaggedObject.tag_id == put_tag_id)

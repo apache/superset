@@ -80,6 +80,28 @@ def session_with_data(session: Session):
     return session
 
 
+def _make_creator(mocker: MockerFixture, tag) -> None:
+    """Make the current user the creator of ``tag``."""
+    from flask_appbuilder.security.sqla.models import User
+
+    creator = User(
+        first_name="creator",
+        last_name="creator",
+        username="creator",
+        email="creator@x.com",
+    )
+    db.session.add(creator)
+    db.session.flush()
+    tag.created_by = creator
+    tag.created_by_fk = creator.id
+    db.session.commit()
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.current_user",
+        new_callable=PropertyMock,
+        return_value=creator,
+    )
+
+
 def test_update_command_success(session_with_data: Session, mocker: MockerFixture):
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
@@ -324,6 +346,8 @@ def test_update_command_skips_removal_of_inaccessible_objects(
     mocker.patch(
         "superset.security.SupersetSecurityManager.is_admin", return_value=False
     )
+    # The non-admin is the tag's creator, so the update itself is allowed.
+    _make_creator(mocker, tag)
 
     def can_modify(model):
         return isinstance(model, Slice)
@@ -398,6 +422,8 @@ def test_update_command_empty_objects_to_tag_only_removes_accessible(
     mocker.patch(
         "superset.security.SupersetSecurityManager.is_admin", return_value=False
     )
+    # The non-admin is the tag's creator, so the update itself is allowed.
+    _make_creator(mocker, tag)
 
     def can_modify(model):
         return isinstance(model, Slice)
@@ -441,6 +467,9 @@ def test_update_command_archived_object(
     from superset.models.dashboard import Dashboard
     from superset.tags.models import ObjectType, Tag, TaggedObject
 
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.is_admin", return_value=True
+    )
     can_modify: MagicMock = mocker.patch(
         "superset.commands.tag.update.current_user_can_modify_object",
         return_value=False,
@@ -483,6 +512,9 @@ def test_update_command_drops_association_on_missing_object(
     from superset.daos.tag import TagDAO
     from superset.tags.models import ObjectType, Tag, TaggedObject
 
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.is_admin", return_value=True
+    )
     mocker.patch(
         "superset.commands.utils.current_user_can_modify_object", return_value=True
     )
