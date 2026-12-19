@@ -28,6 +28,8 @@ from unittest.mock import patch
 import pytest
 from flask import current_app
 from flask_appbuilder.security.sqla.models import Role, User
+from sqlalchemy import event
+from sqlalchemy.dialects import postgresql
 
 from superset import db
 from superset.daos.user import UserDAO, UserDeletionBlockedError
@@ -277,6 +279,45 @@ def test_deleting_every_admin_in_one_call_is_refused(after_each: None) -> None: 
     second = _make_user("other_admin", _admin_role())
     with pytest.raises(UserDeletionBlockedError, match="administrator"):
         UserDAO.delete([first, second])
+
+
+def test_an_inactive_admin_can_be_deleted_when_no_active_admin_is_left(
+    after_each: None,  # noqa: F811
+) -> None:
+    inactive_admin = _make_user("inactive_admin", _admin_role(), active=False)
+    inactive_admin_id = inactive_admin.id
+    _delete(inactive_admin)
+    assert db.session.get(User, inactive_admin_id) is None
+
+
+def test_deleting_an_inactive_admin_still_takes_the_admin_role_lock(
+    after_each: None,  # noqa: F811
+) -> None:
+    _make_user("admin", _admin_role())
+    inactive_admin = _make_user("inactive_admin", _admin_role(), active=False)
+    statements: list[str] = []
+
+    def record(state: Any) -> None:
+        statements.append(str(state.statement.compile(dialect=postgresql.dialect())))
+
+    session = db.session()
+    event.listen(session, "do_orm_execute", record)
+    try:
+        _delete(inactive_admin)
+    finally:
+        event.remove(session, "do_orm_execute", record)
+    assert any(
+        "FROM ab_role" in sql and "FOR NO KEY UPDATE" in sql for sql in statements
+    )
+
+
+def test_deleting_the_last_active_admin_with_an_inactive_one_is_refused(
+    after_each: None,  # noqa: F811
+) -> None:
+    admin = _make_user("admin", _admin_role())
+    inactive_admin = _make_user("inactive_admin", _admin_role(), active=False)
+    with pytest.raises(UserDeletionBlockedError, match="administrator"):
+        UserDAO.delete([inactive_admin, admin])
 
 
 @pytest.mark.parametrize(
