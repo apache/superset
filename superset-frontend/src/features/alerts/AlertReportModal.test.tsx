@@ -1298,7 +1298,6 @@ test('dashboard with no tabs and no filters hides filter add link', async () => 
   await userEvent.click(screen.getByTestId('contents-panel'));
   await screen.findByText(/test dashboard/i);
 
-  // Wait for tabs fetch to complete
   await waitFor(() => {
     expect(fetchMock.callHistory.calls(tabsEndpoint).length).toBeGreaterThan(0);
   });
@@ -1619,7 +1618,6 @@ test('adding and removing dashboard filter rows', async () => {
   });
   expect(initialFilterSelects).toHaveLength(1);
 
-  // Click "Apply another dashboard filter"
   const addFilterButton = screen.getByText(/apply another dashboard filter/i);
   await userEvent.click(addFilterButton);
 
@@ -1993,7 +1991,6 @@ test('create mode submits POST and calls onAdd with response', async () => {
     { timeout: 5000 },
   );
 
-  // Click Add
   await userEvent.click(screen.getByRole('button', { name: 'Add' }));
 
   // Verify POST was called (not PUT)
@@ -2037,7 +2034,6 @@ test('create mode defaults to dashboard content type with chart null', async () 
   const props = generateMockedProps(true); // isReport, create mode
   render(<AlertReportModal {...props} />, { useRedux: true });
 
-  // Open contents panel
   await userEvent.click(screen.getByTestId('contents-panel'));
   const contentTypeSelect = await screen.findByRole('combobox', {
     name: /select content type/i,
@@ -4101,7 +4097,6 @@ test('selecting filter triggers chart data request with correct params', async (
     expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1);
   });
 
-  // Verify it was called with correct datasource and groupby
   const [[callArgs]] = mockGetChartDataRequest.mock.calls;
   expect(callArgs.formData.groupby).toEqual(['country']);
   expect(callArgs.formData.datasource).toBe('1__table');
@@ -4135,7 +4130,6 @@ test('selected filter excluded from other row dropdowns', async () => {
     { timeout: 5000 },
   );
 
-  // Wait for filter dropdown
   const filterDropdown = await waitFor(() =>
     screen.getByRole('combobox', { name: /select filter/i }),
   );
@@ -4375,7 +4369,6 @@ test('modal reopen resets local state', async () => {
   await userEvent.type(nameInput, 'Temporary Report');
   expect(nameInput).toHaveValue('Temporary Report');
 
-  // Click Cancel
   await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
 
   // Unmount and remount to simulate reopening
