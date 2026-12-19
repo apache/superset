@@ -191,20 +191,11 @@ def _is_window_totals_frame(df: Any, page: "QueryObject") -> bool:
     """Whether ``df`` has the shape only a window-totals query produces.
 
     One row of sums whose every column is one of the page's metrics -- so no
-    grouping column of any kind (ad hoc, temporal) -- holding every column the
-    page's ``contribution`` rules divide.
+    grouping column of any kind (ad hoc, temporal). A divided column it does
+    not hold (a window that left out a non-numeric metric) is refused by the
+    page's ``contribution`` step, as on the synchronous path.
     """
-    divided = {
-        column
-        for rule in page.post_processing or []
-        if rule.get("operation") == "contribution"
-        for column in (rule.get("options") or {}).get("columns") or []
-    }
-    return (
-        len(df.index) == 1
-        and set(df.columns) <= set(page.metric_names)
-        and divided <= set(df.columns)
-    )
+    return len(df.index) == 1 and set(df.columns) <= set(page.metric_names)
 
 
 def _inject_contribution_totals(
