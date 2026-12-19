@@ -343,9 +343,9 @@ def test_chart_report_update_recipient_overridden_with_owner_email(
     }
     cmd = UpdateReportScheduleCommand(model_id=1, data=data)
     with patch(_PATCH_GET_USER_EMAIL, return_value="owner@example.com"):
-        cmd.validate()
+        _, properties = cmd._validated_model_and_properties()
 
-    recipients = cmd._properties["recipients"]
+    recipients = properties["recipients"]
     assert len(recipients) == 1
     assert recipients[0]["recipient_config_json"]["target"] == "owner@example.com"
 
@@ -373,9 +373,9 @@ def test_dashboard_report_update_recipient_overridden_with_owner_email(
     }
     cmd = UpdateReportScheduleCommand(model_id=1, data=data)
     with patch(_PATCH_GET_USER_EMAIL, return_value="owner@example.com"):
-        cmd.validate()
+        _, properties = cmd._validated_model_and_properties()
 
-    recipients = cmd._properties["recipients"]
+    recipients = properties["recipients"]
     assert len(recipients) == 1
     assert recipients[0]["recipient_config_json"]["target"] == "owner@example.com"
 
@@ -410,9 +410,9 @@ def test_chart_dashboard_report_update_recipients_kept_for_admin(
     ]
     cmd = UpdateReportScheduleCommand(model_id=1, data={"recipients": recipients})
     with patch(_PATCH_GET_USER_EMAIL, return_value="admin@example.com"):
-        cmd.validate()
+        _, properties = cmd._validated_model_and_properties()
 
-    assert cmd._properties["recipients"] == recipients
+    assert properties["recipients"] == recipients
 
 
 def test_alerts_reports_update_recipient_not_overridden(
@@ -435,10 +435,10 @@ def test_alerts_reports_update_recipient_not_overridden(
         model_id=1, data={"recipients": [original_recipient]}
     )
     with patch(_PATCH_GET_USER_EMAIL, return_value="owner@example.com"):
-        cmd.validate()
+        _, properties = cmd._validated_model_and_properties()
 
     assert (
-        cmd._properties["recipients"][0]["recipient_config_json"]["target"]
+        properties["recipients"][0]["recipient_config_json"]["target"]
         == "team@example.com"
     )
 
@@ -457,9 +457,9 @@ def test_chart_report_update_no_recipients_in_payload_unchanged(
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"name": "new name"})
     with patch(_PATCH_GET_USER_EMAIL, return_value="owner@example.com"):
-        cmd.validate()
+        _, properties = cmd._validated_model_and_properties()
 
-    assert "recipients" not in cmd._properties
+    assert "recipients" not in properties
 
 
 def test_chart_report_update_no_user_email_raises(mocker: MockerFixture) -> None:
@@ -499,8 +499,8 @@ def test_deactivation_resets_working_state_to_noop(mocker: MockerFixture) -> Non
     _setup_mocks(mocker, model)
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"active": False})
-    cmd.validate()
-    assert cmd._properties["last_state"] == ReportState.NOOP
+    _, properties = cmd._validated_model_and_properties()
+    assert properties["last_state"] == ReportState.NOOP
 
 
 def test_deactivation_from_non_working_does_not_reset(mocker: MockerFixture) -> None:
@@ -510,8 +510,8 @@ def test_deactivation_from_non_working_does_not_reset(mocker: MockerFixture) -> 
     _setup_mocks(mocker, model)
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"active": False})
-    cmd.validate()
-    assert "last_state" not in cmd._properties
+    _, properties = cmd._validated_model_and_properties()
+    assert "last_state" not in properties
 
 
 # --- Editorship check ---
@@ -607,8 +607,8 @@ def test_update_accepts_retry_on_alert(mocker: MockerFixture) -> None:
     mocker.patch(_PATCH_RETRY_FLAG, return_value=True)
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"retry_on_failure": True})
-    cmd.validate()
-    assert cmd._properties["retry_on_failure"] is True
+    _, properties = cmd._validated_model_and_properties()
+    assert properties["retry_on_failure"] is True
 
 
 def test_update_rejects_send_failed_without_retry(mocker: MockerFixture) -> None:
