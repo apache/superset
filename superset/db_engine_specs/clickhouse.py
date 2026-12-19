@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from typing import Any, cast, TYPE_CHECKING
 from urllib import parse
 
+import humanize
 from flask import current_app as app, has_app_context
 from flask_babel import gettext as __
 from marshmallow import fields, Schema
@@ -316,6 +317,67 @@ class ClickHouseBaseEngineSpec(BaseEngineSpec):
             formatted_dttm: str = dttm.isoformat(sep=" ", timespec="seconds")
             return f"toDateTime('{formatted_dttm}', 'UTC')"
         return None
+
+    @classmethod
+    def get_allow_cost_estimate(cls, extra: dict[str, Any]) -> bool:
+        """ClickHouse can estimate query cost with EXPLAIN ESTIMATE."""
+        return True
+
+    @classmethod
+    def estimate_statement_cost(
+        cls, database: Database, statement: str, cursor: Any
+    ) -> dict[str, Any]:
+        """
+        Return the parts, rows and marks ClickHouse plans to read.
+
+        ``EXPLAIN ESTIMATE`` does not run the query. It returns one row per
+        MergeTree table with the columns ``database``, ``table``, ``parts``,
+        ``rows`` and ``marks``. Only MergeTree-family tables report an estimate;
+        other table engines return no row, in which case the estimate is unknown
+        rather than zero:
+        https://clickhouse.com/docs/sql-reference/statements/explain
+        """
+        cursor.execute(f"EXPLAIN ESTIMATE {statement}")
+        totals: dict[str, Any] = {
+            "parts_scanned": None,
+            "rows_scanned": None,
+            "marks_scanned": None,
+        }
+        # Columns are read by position: database, table, parts, rows, marks.
+        for row in cursor.fetchall():
+            for index, key in (
+                (2, "parts_scanned"),
+                (3, "rows_scanned"),
+                (4, "marks_scanned"),
+            ):
+                if row[index] is not None:
+                    totals[key] = (totals[key] or 0) + int(row[index])
+        return totals
+
+    @classmethod
+    def query_cost_formatter(
+        cls, raw_cost: list[dict[str, Any]]
+    ) -> list[dict[str, str]]:
+        """
+        Show the read estimate with thousands separators.
+
+        SQL Lab renders every key as a column, so the raw numbers are left out;
+        callers that need them read ``estimate_query_cost()`` before formatting.
+        Every row has the same keys, blank when ClickHouse gave no estimate,
+        since the result is shown as one table.
+        """
+        cost = []
+        for row in raw_cost:
+            formatted = {}
+            for label, key in (
+                ("Rows scanned", "rows_scanned"),
+                ("Parts scanned", "parts_scanned"),
+                ("Marks scanned", "marks_scanned"),
+            ):
+                value = row.get(key)
+                formatted[label] = "" if value is None else humanize.intcomma(value)
+            cost.append(formatted)
+        return cost
 
 
 class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
