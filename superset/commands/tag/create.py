@@ -133,26 +133,35 @@ class CreateCustomTagWithRelationshipsCommand(CreateMixin, BaseCommand):
     def __init__(self, data: dict[str, Any], bulk_create: bool = False):
         self._properties = data.copy()
         self._bulk_create = bulk_create
-        self._skipped_tagged_objects: set[tuple[str, int]] = set()
 
     @transaction(on_error=partial(on_error, reraise=TagCreateFailedError))
     def run(self) -> tuple[set[tuple[str, int]], set[tuple[str, int]]]:
-        self.validate()
+        objects_to_tag, skipped_tagged_objects = self._validate()
 
         tag_name = self._properties["name"]
         tag = TagDAO.get_by_name(tag_name.strip(), TagType.custom)
         TagDAO.create_tag_relationship(
-            objects_to_tag=self._properties.get("objects_to_tag", []),
+            objects_to_tag=objects_to_tag,
             tag=tag,
             bulk_create=self._bulk_create,
         )
 
         tag.description = self._properties.get("description", "")
-        return set(self._properties["objects_to_tag"]), self._skipped_tagged_objects
+        return objects_to_tag, skipped_tagged_objects
 
     def validate(self) -> None:
+        self._validate()
+
+    def _validate(self) -> tuple[set[Any], set[tuple[str, int]]]:
+        """
+        Validate the request and return what it decided.
+
+        Returns the objects to tag and the objects skipped because the current
+        user cannot modify them. The command state is left unchanged.
+        """
         exceptions = []
         objects_to_tag = set(self._properties.get("objects_to_tag", []))
+        skipped_tagged_objects: set[tuple[str, int]] = set()
 
         for obj_type, obj_id in objects_to_tag:
             object_type = to_object_type(obj_type)
@@ -175,13 +184,11 @@ class CreateCustomTagWithRelationshipsCommand(CreateMixin, BaseCommand):
                 # object's tags. The DAO keeps an archived object's existing
                 # association, so a restored object still has its tags.
                 if model is None or not current_user_can_modify_object(model):
-                    self._skipped_tagged_objects.add((obj_type, obj_id))
+                    skipped_tagged_objects.add((obj_type, obj_id))
             except Exception as e:
                 exceptions.append(TagInvalidError(str(e)))
 
-        self._properties["objects_to_tag"] = (
-            set(objects_to_tag) - self._skipped_tagged_objects
-        )
-
         if exceptions:
             raise TagInvalidError(exceptions=exceptions)
+
+        return objects_to_tag - skipped_tagged_objects, skipped_tagged_objects

@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import copy
 from datetime import datetime
 from unittest.mock import MagicMock
 
@@ -507,3 +508,31 @@ def test_update_command_drops_association_on_missing_object(
         .count()
         == 0
     )
+
+
+def test_update_validate_does_not_mutate_command_state(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """validate() checks the request without changing the command, so run()
+    does not depend on validate() having been called first."""
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType, Tag
+
+    mocker.patch(
+        "superset.commands.tag.update.current_user_can_modify_object",
+        return_value=False,
+    )
+    tag: Tag = TagDAO.find_by_name("test_name")
+    objects_to_tag: list[tuple[str, int]] = [(ObjectType.dashboard.name, 100)]
+    command = UpdateTagCommand(
+        tag.id, {"name": "test_name", "objects_to_tag": objects_to_tag}
+    )
+    state_before: dict[str, object] = {
+        key: copy.copy(value) for key, value in vars(command).items()
+    }
+
+    command.validate()
+
+    assert vars(command) == state_before
+    assert command._properties["objects_to_tag"] == objects_to_tag
