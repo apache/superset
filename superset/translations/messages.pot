@@ -1,4 +1,4 @@
-﻿# Licensed to the Apache Software Foundation (ASF) under one
+# Licensed to the Apache Software Foundation (ASF) under one
 # or more contributor license agreements.  See the NOTICE file
 # distributed with this work for additional information
 # regarding copyright ownership.  The ASF licenses this file
@@ -16107,6 +16107,9 @@ msgstr ""
 msgid "The following charts were omitted because they have no saved query context. To include them, open each chart in Explore and re-save."
 msgstr ""
 
+msgid "The following charts were omitted because they query two datasets. Excel export currently includes Query A only."
+msgstr ""
+
 #, python-format
 msgid "The following entries in `series_columns` are missing in `columns`: %(columns)s. "
 msgstr ""
@@ -17216,6 +17219,9 @@ msgid "This chart uses legacy color positions past the end of the selected color
 msgstr ""
 
 msgid "This chart uses the Tree query mode, which is not enabled on this Superset instance."
+msgstr ""
+
+msgid "This chart uses two datasets. This result includes Query A only; Query B and any formula series are omitted."
 msgstr ""
 
 msgid "This chart version can't be restored because the dataset it used has been permanently deleted. Restore a version that uses an existing dataset, or recreate the chart."

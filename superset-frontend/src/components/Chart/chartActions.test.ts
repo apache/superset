@@ -1236,7 +1236,13 @@ test('exploreJSON requests both datasets and combines their responses in A-B ord
       expect(buildV1ChartDataPayloadStub.mock.calls[1][0].formData).toBe(
         requestB,
       );
-      expect(buildV1ChartDataPayloadStub.mock.calls[0][0].clientId).toBe(
+      expect(buildV1ChartDataPayloadStub.mock.calls[0][0].clientId).toEqual(
+        expect.any(String),
+      );
+      expect(buildV1ChartDataPayloadStub.mock.calls[1][0].clientId).toEqual(
+        expect.any(String),
+      );
+      expect(buildV1ChartDataPayloadStub.mock.calls[0][0].clientId).not.toBe(
         buildV1ChartDataPayloadStub.mock.calls[1][0].clientId,
       );
       expect(buildV1ChartDataPayloadStub.mock.calls[0][0].setDataMask).not.toBe(

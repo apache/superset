@@ -21,6 +21,7 @@ import {
   QueryData,
   QueryFormData,
 } from '@superset-ui/core';
+import { t } from '@apache-superset/core/translation';
 import type { Dataset } from '@superset-ui/chart-controls';
 // Deep imports avoid the package barrel, which eagerly loads every echarts
 // plugin and breaks suites that mock @superset-ui/chart-controls incompletely.
@@ -55,6 +56,22 @@ export function needsMultiDatasetFanOut(formData: QueryFormData): boolean {
   }
   const target = (formData as Record<string, unknown>)[MIXED_TARGET_FIELD];
   return target !== 'A' && target !== 'B';
+}
+
+/**
+ * Warning shown when a two-dataset chart is exported, viewed as SQL, or
+ * otherwise served from a single QueryContext. Those paths still emit Query A
+ * only, so the result must not look complete.
+ */
+export function getMultiDatasetPartialResultWarning(
+  formData: QueryFormData | Record<string, unknown> | null | undefined,
+): string | undefined {
+  if (!formData || !isMultiDatasetMode(formData as QueryFormData)) {
+    return undefined;
+  }
+  return t(
+    'This chart uses two datasets. This result includes Query A only; Query B and any formula series are omitted.',
+  );
 }
 
 /**

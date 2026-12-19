@@ -212,3 +212,22 @@ def test_partition_report_refusal_follows_its_saved_time_option(
             )
     else:
         state._raise_for_semantic_chart_refusal(exceptions.ReportScheduleCsvFailedError)
+
+
+def test_multi_dataset_tabular_report_is_refused(mocker: MockerFixture) -> None:
+    """A two-dataset chart must not send a Query A-only CSV as if it were complete."""
+    from superset.commands.report import exceptions
+
+    state: BaseReportState = BaseReportState(
+        create_report_schedule(mocker), "January 1, 2021", "test-execution"
+    )
+    chart: Any = state._report_schedule.chart
+    chart.datasource_type = "table"
+    chart.viz_type = "mixed_timeseries"
+    chart.params = json.dumps(
+        {"use_secondary_dataset": True, "datasource_b": "2__table"}
+    )
+    with pytest.raises(
+        exceptions.ReportScheduleCsvFailedError, match="queries two datasets"
+    ):
+        state._raise_for_semantic_chart_refusal(exceptions.ReportScheduleCsvFailedError)

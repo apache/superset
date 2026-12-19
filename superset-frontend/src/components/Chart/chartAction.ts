@@ -68,6 +68,7 @@ import type { ThunkAction, ThunkDispatch } from 'redux-thunk';
 import type { History } from 'history';
 import type { ChartState } from 'src/explore/types';
 import {
+  getMultiDatasetPartialResultWarning,
   isMultiDatasetMode,
   MultiDatasetValidationError,
   needsMultiDatasetFanOut,
@@ -168,6 +169,9 @@ export interface ChartUpdateStartedAction {
   // Client-generated id sent with the chart-data request, so the query can be
   // cancelled server-side (not just aborted client-side) while it is running.
   latestQueryId?: string;
+  // Query B of a multi-dataset chart runs as its own request and needs its own
+  // cancel handle; the backend keeps one in-flight query per client id.
+  latestSecondaryQueryId?: string;
 }
 
 export interface ChartUpdateSucceededAction {
@@ -338,6 +342,8 @@ export interface GetChartDataRequestParams {
   // Client-generated id for this query, echoed into the chart-data payload as
   // `client_id` so the backend can register the query and later cancel it.
   clientId?: string;
+  // Distinct cancel id for Query B when a multi-dataset chart fans out.
+  secondaryClientId?: string;
   // Opt into asynchronous execution. Only set by callers that handle an HTTP 202
   // task response (via requestChartDataResolved / handleChartDataResponse);
   // direct consumers that read `response.json.result` must leave this false so
@@ -389,6 +395,7 @@ export function chartUpdateStarted(
   latestQueryFormData: QueryFormData | LatestQueryFormData,
   key: string | number,
   latestQueryId?: string,
+  latestSecondaryQueryId?: string,
 ): ChartUpdateStartedAction {
   return {
     type: CHART_UPDATE_STARTED,
@@ -396,6 +403,7 @@ export function chartUpdateStarted(
     latestQueryFormData,
     key,
     latestQueryId,
+    latestSecondaryQueryId,
   };
 }
 
@@ -829,19 +837,25 @@ export async function requestChartDataResolved(
       datasetA,
       preparedRequests: preparedMultiDatasetRequests,
       signal,
-      requestOne: (formData, pairSignal) =>
-        requestChartDataResolved(
+      requestOne: (formData, pairSignal) => {
+        const isQueryB =
+          (formData as Record<string, unknown>)._mixed_target === 'B';
+        return requestChartDataResolved(
           {
             ...rest,
             // Query B must not inherit Query A's setDataMask hook.
-            setDataMask:
-              (formData as Record<string, unknown>)._mixed_target === 'A'
-                ? setDataMask
-                : undefined,
+            setDataMask: isQueryB ? undefined : setDataMask,
+            // Each half needs its own client id: the backend keeps one cancel
+            // handle per id, so sharing A's id would leave B running after Stop.
+            clientId: isQueryB
+              ? (rest.secondaryClientId ??
+                (rest.clientId ? nanoid(11) : undefined))
+              : rest.clientId,
             formData,
           },
           pairSignal,
-        ),
+        );
+      },
     });
   }
 
@@ -955,12 +969,17 @@ export function exploreJSON(
     // Only Explore offers Stop; dashboard charts carry a dashboard id, so they
     // skip the id and the backend's per-query cancel bookkeeping.
     const clientId = dashboardId ? undefined : nanoid(11);
+    const secondaryClientId =
+      !dashboardId && needsMultiDatasetFanOut(formData as QueryFormData)
+        ? nanoid(11)
+        : undefined;
     dispatch(
       chartUpdateStarted(
         controller,
         formData,
         key as string | number,
         clientId,
+        secondaryClientId,
       ),
     );
     /**
@@ -1034,6 +1053,7 @@ export function exploreJSON(
         requestParams,
         ownState,
         clientId,
+        secondaryClientId,
         datasetA: primaryDataset,
         preparedMultiDatasetRequests,
       },
@@ -1237,6 +1257,14 @@ export function redirectSQLLab(
         if (!json.result?.[0]?.query) {
           dispatch(addDangerToast(t('No SQL query found')));
           return;
+        }
+        const partialResultWarning = getMultiDatasetPartialResultWarning(
+          formData as QueryFormData,
+        );
+        if (partialResultWarning) {
+          dispatch(
+            addWarningToast(partialResultWarning, { noDuplicate: true }),
+          );
         }
         const redirectUrl = '/sqllab/';
         const payload = {

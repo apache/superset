@@ -39,6 +39,7 @@ import { shallowEqual, useDispatch, useSelector } from 'react-redux';
 import { selectChartDatasources } from 'src/dashboard/util/charts/getIgnoredDashboardFilterIds';
 
 import { exportChart } from 'src/explore/exploreUtils';
+import { getMultiDatasetPartialResultWarning } from 'src/components/Chart/multiDatasetChartRequest';
 import ChartContainer from 'src/components/Chart/ChartContainer';
 import LastQueriedLabel from 'src/components/LastQueriedLabel';
 import {
@@ -616,6 +617,12 @@ const Chart = (props: ChartProps) => {
       const exportFormData = isFullCSV
         ? { ...formData, row_limit: maxRows }
         : formData;
+      const partialResultWarning = getMultiDatasetPartialResultWarning(
+        exportFormData as Record<string, unknown>,
+      );
+      if (partialResultWarning) {
+        boundActionCreators.addWarningToast(partialResultWarning);
+      }
       const resultType = isPivot ? 'post_processed' : 'full';
 
       let actualRowCount: number | undefined;
@@ -733,6 +740,7 @@ const Chart = (props: ChartProps) => {
       props.id,
       boundActionCreators.logEvent,
       boundActionCreators.addDangerToast,
+      boundActionCreators.addWarningToast,
       queriesResponse,
       startExport,
       resetExport,

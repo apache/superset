@@ -154,6 +154,66 @@ test('loads Dataset A metadata when the caller does not provide it', async () =>
   expect(mockedFetch).toHaveBeenNthCalledWith(2, '2__table');
 });
 
+test('Query B keeps only dashboard filters whose columns exist on Dataset B', async () => {
+  mockedFetch.mockResolvedValue(datasetB);
+
+  const result = await prepareMultiDatasetRequests(
+    formData({
+      extra_form_data: {
+        time_range: 'Last week',
+        filters: [
+          { col: 'region', op: 'IN', val: ['EMEA'] },
+          { col: 'country', op: 'IN', val: ['US'] },
+        ],
+        adhoc_filters: [
+          {
+            clause: 'WHERE',
+            expressionType: 'SIMPLE',
+            subject: 'region',
+            operator: '==',
+            comparator: 'EMEA',
+          },
+          {
+            clause: 'WHERE',
+            expressionType: 'SQL',
+            sqlExpression: "region = 'EMEA'",
+          },
+        ],
+        granularity_sqla: 'ds',
+      },
+    }),
+    datasetA,
+  );
+
+  expect(result.requestA.extra_form_data).toEqual({
+    time_range: 'Last week',
+    filters: [
+      { col: 'region', op: 'IN', val: ['EMEA'] },
+      { col: 'country', op: 'IN', val: ['US'] },
+    ],
+    adhoc_filters: [
+      {
+        clause: 'WHERE',
+        expressionType: 'SIMPLE',
+        subject: 'region',
+        operator: '==',
+        comparator: 'EMEA',
+      },
+      {
+        clause: 'WHERE',
+        expressionType: 'SQL',
+        sqlExpression: "region = 'EMEA'",
+      },
+    ],
+    granularity_sqla: 'ds',
+  });
+  expect(result.requestB.extra_form_data).toEqual({
+    time_range: 'Last week',
+    filters: [{ col: 'country', op: 'IN', val: ['US'] }],
+    adhoc_filters: [],
+  });
+});
+
 test('reports Dataset A metadata that cannot be loaded', async () => {
   mockedFetch.mockRejectedValueOnce(new Error('404'));
 

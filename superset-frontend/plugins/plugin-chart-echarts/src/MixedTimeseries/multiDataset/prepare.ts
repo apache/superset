@@ -21,6 +21,7 @@ import { QueryFormData } from '@superset-ui/core';
 import { Dataset } from '@superset-ui/chart-controls';
 import { checkCompatibility, checkTimeGrainSupport } from './compatibility';
 import { fetchDatasetMetadata } from './datasetMetadata';
+import { filterExtraFormDataForDatasetB } from './filterExtraFormData';
 import { MixedTimeseriesRequestPlanner } from './planner';
 import { MultiDatasetValidationError } from './types';
 
@@ -87,7 +88,10 @@ export async function prepareMultiDatasetRequests(
 
   return {
     requestA: planner.buildRequestA(),
-    requestB: planner.buildRequestB(),
+    // Dashboard extra_form_data is authored against Dataset A. Keep only the
+    // filters whose columns exist on Dataset B so a missing column cannot fail
+    // Query B and take the whole chart down.
+    requestB: filterExtraFormDataForDatasetB(planner.buildRequestB(), datasetB),
     datasetB,
   };
 }

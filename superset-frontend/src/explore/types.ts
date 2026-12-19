@@ -64,6 +64,8 @@ export interface ChartState {
   queryController: AbortController | null;
   /** Client-generated id of the in-flight query, used to cancel it server-side. */
   latestQueryId?: string;
+  /** Cancel id of Query B when a multi-dataset chart fans out into two requests. */
+  latestSecondaryQueryId?: string;
   queriesResponse: QueryData[] | null;
   triggerQuery: boolean;
 }

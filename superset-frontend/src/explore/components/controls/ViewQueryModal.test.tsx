@@ -513,3 +513,31 @@ test('keeps per-entry errors beside provider requests in a mixed response', () =
   expect(container.textContent).not.toContain('No provider query is available');
   expect(fetchMock.callHistory.calls()).toHaveLength(0);
 });
+
+test('warns that View query on a two-dataset chart includes Query A only', async () => {
+  fetchMock.post(
+    chartDataEndpoint,
+    {
+      result: [{ query: 'SELECT 1', language: 'sql' }],
+    },
+    { name: chartDataEndpoint },
+  );
+
+  render(
+    <ViewQueryModal
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'mixed_timeseries',
+        use_secondary_dataset: true,
+        datasource_b: '2__table',
+      }}
+    />,
+    { useRedux: true },
+  );
+
+  expect(
+    await screen.findByText(
+      'This chart uses two datasets. This result includes Query A only; Query B and any formula series are omitted.',
+    ),
+  ).toBeInTheDocument();
+});

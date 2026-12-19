@@ -179,3 +179,21 @@ def test_time_option_semantic_partition_is_listed_without_running(
 
     assert errored == {email.ERROR_UNSUPPORTED_CHART_TYPE: ["20 - Partition"]}
     mocks["ChartDataCommand"].return_value.run.assert_called_once()
+
+
+def test_multi_dataset_chart_is_listed_without_running(
+    mocks: dict[str, Any], workbook_path: str
+) -> None:
+    """A two-dataset chart is omitted rather than exported as Query A only."""
+    exported = _chart(10, "Sales")
+    refused = _chart(20, "Mixed")
+    refused.viz_type = "mixed_timeseries"
+    refused.params = json.dumps(
+        {"use_secondary_dataset": True, "datasource_b": "2__table"}
+    )
+    mocks["get_charts_in_layout_order"].return_value = [exported, refused]
+
+    errored = _build(workbook_path)
+
+    assert errored == {email.ERROR_MULTI_DATASET_PARTIAL: ["20 - Mixed"]}
+    mocks["ChartDataCommand"].return_value.run.assert_called_once()

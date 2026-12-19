@@ -76,6 +76,7 @@ export default function chartReducer(
         chartUpdateStartTime: now(),
         queryController: action.queryController,
         latestQueryId: action.latestQueryId,
+        latestSecondaryQueryId: action.latestSecondaryQueryId,
       };
     },
     [actions.CHART_UPDATE_STOPPED](state) {
