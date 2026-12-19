@@ -2879,7 +2879,12 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
                 qry = partition_query
         sql = database.compile_sqla_query(qry, table.catalog, table.schema)
         if indent:
-            sql = SQLScript(sql, engine=cls.engine).format()
+            try:
+                sql = SQLScript(sql, engine=cls.engine).format()
+            except SupersetParseError:
+                # Indenting is cosmetic. When sqlglot can't parse the dialect's own
+                # SQL (e.g. Firebird's ``ROWS 1 TO 100``), keep it as compiled.
+                pass
         return sql
 
     @classmethod
