@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
+  now take the template text as a positional-only argument
+  (`process_template(self, sql, /, **kwargs)`), so template parameters named
+  `sql` or `self` no longer collide with it. Custom template processors (set
+  through `CUSTOM_TEMPLATE_PROCESSORS`) that call `process_template(sql=...)` by
+  keyword should pass the template text positionally instead, and overrides
+  should add the `/` to match (type checkers flag an override without it).
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and
@@ -486,6 +493,27 @@ assists people when migrating to a new version.
   are removed. Clients matching error types or message prefixes should handle
   these changes.
 
+- Some semantic view refusals now say what to change. A query that groups,
+  orders or ranks by a dimension its metrics can't be combined with names that
+  dimension. A time grain that the view offers but the query's metrics don't
+  support lists the grains they do, as does a grain requested per dimension
+  (`dimension_grains`) or on a filter; a chart-level time grain the view
+  doesn't offer at all keeps its existing text. Four refusal texts changed:
+  `"Semantic dimension '...' is not supported in this query."` (still used
+  for a name the view lacks), `"The time grain is not supported for '...'."`,
+  `"The filter dimension '...' is not supported in this query."` and
+  `"The time column is not supported in this query."` (still used for a
+  column the view lacks). The HTTP responses still carry only `message` and
+  status 400, so don't match on these texts. For MCP clients, the host's own
+  refusal of an unreachable grouping dimension or time range reports
+  `error_code="UNRELATED_FIELDS"` with `error_type="ValidationError"`, from
+  both the `get_table` pre-checks and the query path; a provider-raised
+  `UNRELATED_FIELDS` still reports `"QueryValidationError"`, and a chart
+  filter on an unreachable dimension reports `INVALID_QUERY` from the query
+  path. The `get_table` refusals of an unsupported `time_grain`,
+  `dimension_grains` entry or filter grain now report
+  `error_code="INVALID_QUERY"`.
+
 - Permissions on a resource an extension registers with `@api` are now
   classified admin-only during role sync. `_is_gamma_pvm` is a denylist, so
   until now every such permission was granted to the stock Gamma and Alpha
@@ -576,6 +604,29 @@ assists people when migrating to a new version.
   while their provider session is active. Set `LOGOUT_REDIRECT_URL` (or override
   `logout` in a custom OAuth view) to send users elsewhere or end the provider
   session.
+
+- Extension shared storage (Tiers 2 and 3) is now backend-only by default.
+  The storage REST routes (`/api/v1/extensions/<publisher>/<name>/storage/...`),
+  which the frontend `ctx.storage.ephemeral.shared` and
+  `ctx.storage.persistent.shared` accessors call, serve a shared entry the
+  backend wrote only when the backend marked it frontend-readable or
+  frontend-writable: `frontend_access="read"` or `"readwrite"` on
+  `PersistentSetOptions` / `EphemeralSetOptions`. The default is `"none"`,
+  and only the backend can set or widen the level; REST writes can keep or
+  narrow it. A key the backend has never written can still be created over
+  REST, and is then `"readwrite"` (or the narrower `frontendAccess` in the
+  request) until the backend writes it. That includes keys whose backend
+  entry has expired or been removed, so backend code should treat values
+  it reads from shared storage as possibly frontend-supplied. Entries marked `"read"` or
+  `"readwrite"` can be read, or also changed, by any user who holds the
+  generic `ExtensionStorageRestApi` storage permissions. Data that should be
+  gated by the extension's own permissions should stay backend-only and be
+  served through the extension's own API, which checks those permissions.
+  A migration adds `extension_storage.frontend_access` with a default of
+  `none`, so shared rows written before this change stay with the backend
+  until it writes them again with a wider level. User-scoped storage and
+  backend `get_context().storage.*.shared` access are unchanged. See
+  [Shared Storage from the Frontend](docs/developer_docs/extensions/storage.md#shared-storage-from-the-frontend).
 
 - `list` and `pages` are now reserved extension publisher names. An
   extension already published under either will fail manifest validation
