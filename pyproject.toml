@@ -290,7 +290,7 @@ playwright = ["playwright>=1.65.2, <2"]
 postgres = ["psycopg2-binary==2.9.13"]
 presto = ["pyhive[presto]>=0.7.0"]
 teams = ["microsoft-teams-apps==2.1.1"]
-trino = ["trino>=0.340.0"]
+trino = ["trino>=0.341.0"]
 prophet = [
     "prophet>=1.5.0, <2",
     # Security: fonttools (pulled in transitively via matplotlib) < 4.62.0
