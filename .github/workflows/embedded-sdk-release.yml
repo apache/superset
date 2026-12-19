@@ -5,6 +5,13 @@ on:
     branches:
       - "master"
       - "[0-9].[0-9]*"
+    # release-if-necessary.js publishes only when superset-embedded-sdk's
+    # package.json version isn't on npm yet, so only pushes that touch the
+    # package can have anything to publish. To retry a failed publish,
+    # re-run its workflow run.
+    paths:
+      - "superset-embedded-sdk/**"
+      - ".github/workflows/embedded-sdk-release.yml"
 
 permissions:
   contents: read

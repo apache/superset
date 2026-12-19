@@ -66,6 +66,14 @@ get_delete_ids_schema = {
     "items": {"type": "integer"},
     "example": [1, 2, 3],
 }
+get_rendered_charts_schema = {
+    "type": "object",
+    "properties": {
+        "dashboard_id": {"type": "integer"},
+        "dashboard_state": {"type": "object"},
+    },
+    "required": ["dashboard_id"],
+}
 get_slack_channels_schema = {
     "type": "object",
     "properties": {
