@@ -24,6 +24,16 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Import failures on the chart, dataset, database, saved-query and
+  annotation-layer `/api/v1/*/import/` endpoints are reported the way dashboard
+  imports have been since #46394. A failure Superset recognizes (an invalid
+  asset, a missing driver, a connection, credential or catalog problem) now
+  returns 400 instead of 500, and a permission failure returns 403. The message
+  names the failing file, says how to recover, and carries a reference to the
+  server log entry. Unexpected errors still return 500. Code calling the import commands directly gets
+  `ImportAssetError` for these failures instead of `ChartImportError`,
+  `DatasetImportError`, `DatabaseImportError`, `SavedQueryImportError` or
+  `AnnotationLayerImportError`; all of them subclass `ImportFailedError`.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named
