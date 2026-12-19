@@ -26,7 +26,7 @@ the column, the REST API of the older release would serve those rows, and
 two rows under the same key would break the restored unique constraint.
 
 Revision ID: 7c3e9a1f2b64
-Revises: 1f5e57f7e953
+Revises: 9aa4bdb1ec05
 Create Date: 2026-12-18 12:00:00.000000
 """
 
@@ -47,7 +47,7 @@ from superset.migrations.shared.utils import (
 from superset.utils.core import generic_find_uq_constraint_name
 
 revision = "7c3e9a1f2b64"
-down_revision = "1f5e57f7e953"
+down_revision = "9aa4bdb1ec05"
 
 TABLE_NAME = "extension_storage"
 CONSTRAINT_NAME = "uq_extension_storage_scoped_key"
