@@ -35,3 +35,16 @@ test('parses empty cookie strings', () => {
 test('accepts an arg', () => {
   expect(parseCookie('val=foo')).toEqual({ val: 'foo' });
 });
+
+test('keeps equals signs inside cookie values', () => {
+  expect(parseCookie('session=abc==; theme=dark')).toEqual({
+    session: 'abc==',
+    theme: 'dark',
+  });
+  expect(parseCookie('token=a=b=c')).toEqual({ token: 'a=b=c' });
+});
+
+test('parses cookies with empty or missing values', () => {
+  expect(parseCookie('val=')).toEqual({ val: '' });
+  expect(parseCookie('flag')).toEqual({ flag: '' });
+});
