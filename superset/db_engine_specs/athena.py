@@ -38,6 +38,7 @@ from superset.db_engine_specs.base import (
     DatabaseCategory,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.utils.database import warm_and_release_connection
 
 if TYPE_CHECKING:
     from superset.models.core import Database
@@ -320,6 +321,9 @@ class AthenaEngineSpec(BaseEngineSpec):
                     QueryStatus.TIMED_OUT,
                 ):
                     cls.cancel_query(cursor, query, cancel_query_id)
+                # Reading the query back above reopened a metadata transaction;
+                # release it so it doesn't sit idle while the cursor polls.
+                warm_and_release_connection(query)
             except Exception:  # pylint: disable=broad-except
                 # Never fail the statement over its cancel bookkeeping, and
                 # leave the session usable for the status and result writes.

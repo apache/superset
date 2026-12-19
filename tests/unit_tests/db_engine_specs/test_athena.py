@@ -633,6 +633,9 @@ def test_cancel_query_failure_returns_false() -> None:
     cursor = _FakePyAthenaCursor()
     cursor.connection.client.stop_query_execution.side_effect = Exception("boom")
     assert AthenaEngineSpec.cancel_query(cursor, MagicMock(), ATHENA_QUERY_ID) is False
+    cursor.connection.client.stop_query_execution.assert_called_once_with(
+        QueryExecutionId=ATHENA_QUERY_ID
+    )
 
 
 @pytest.mark.parametrize("cancel_query_id", ["123", "'; DROP TABLE x; --", ""])
@@ -709,6 +712,51 @@ def test_execute_with_cursor_honours_a_stop_requested_before_the_id(
     AthenaEngineSpec.execute_with_cursor(cursor, "SELECT 1", query)
 
     cancel_query.assert_called_once_with(cursor, query, ATHENA_QUERY_ID)
+
+
+@pytest.mark.parametrize(
+    "extra,status,stops",
+    [
+        ({}, "running", False),
+        ({"early_cancel_query": True}, "running", True),
+    ],
+)
+def test_execute_with_cursor_releases_the_connection_before_polling(
+    mocker: MockerFixture, extra: dict[str, Any], status: str, stops: bool
+) -> None:
+    """
+    Reading the query back after the publish reopens a metadata transaction;
+    it is released again once the early-stop check is done, so it doesn't sit
+    idle while the cursor waits on Athena.
+    """
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+    from superset.models.sql_lab import Query
+
+    calls = MagicMock()
+    mock_db = mocker.patch("superset.db_engine_specs.athena.db")
+    calls.attach_mock(mock_db.session.commit, "commit")
+    calls.attach_mock(
+        mocker.patch.object(AthenaEngineSpec, "cancel_query"), "cancel_query"
+    )
+    calls.attach_mock(
+        mocker.patch("superset.db_engine_specs.athena.warm_and_release_connection"),
+        "release",
+    )
+    calls.attach_mock(
+        mocker.patch.object(AthenaEngineSpec, "handle_cursor"), "handle_cursor"
+    )
+    query = Query(extra_json=json.dumps(extra), status=status)
+    query.database = MagicMock()
+    cursor = _FakePyAthenaCursor()
+
+    AthenaEngineSpec.execute_with_cursor(cursor, "SELECT 1", query)
+
+    names = [name for name, *_ in calls.mock_calls]
+    expected = ["commit", "release", "handle_cursor"]
+    if stops:
+        expected.insert(1, "cancel_query")
+    assert names == expected
+    calls.release.assert_called_once_with(query)
 
 
 def test_execute_with_cursor_survives_a_failed_publish(
