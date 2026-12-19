@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 from superset import db, security_manager
@@ -36,8 +37,31 @@ logger = logging.getLogger(__name__)
 JSON_KEYS = {"position": "position_json", "metadata": "json_metadata"}
 
 
+def _iter_chart_metas(position: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield the ``meta`` dict of every ``CHART`` node that carries a string UUID.
+
+    Nodes with a missing ``type``, a missing or non-dict ``meta``, or a ``uuid``
+    that is not a string are skipped, so a malformed ``position`` entry does not
+    abort the whole import. Skipped ``CHART`` nodes are logged with their position
+    key. The exporter skips the same shapes; see
+    ``superset.commands.dashboard.export._stabilize_chart_ids``.
+    """
+    for key, child in position.items():
+        if not isinstance(child, dict) or child.get("type") != "CHART":
+            continue
+        meta = child.get("meta")
+        if isinstance(meta, dict) and isinstance(meta.get("uuid"), str):
+            yield meta
+        else:
+            logger.warning(
+                "Skipping position entry %s: CHART node without a dict meta "
+                "holding a string uuid",
+                key,
+            )
+
+
 def find_chart_uuids(position: dict[str, Any]) -> set[str]:
-    return set(build_uuid_to_id_map(position))
+    return {meta["uuid"] for meta in _iter_chart_metas(position)}
 
 
 def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
@@ -56,16 +80,24 @@ def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
     return uuids
 
 
+def _is_usable_chart_id(chart_id: Any) -> bool:
+    """
+    Whether a position ``chartId`` can serve as a key in the old => new ID map.
+    Integral floats (``101.0``) count, since they equal and hash like the int;
+    booleans don't.
+    """
+    if isinstance(chart_id, bool):
+        return False
+    if isinstance(chart_id, float):
+        return chart_id.is_integer()
+    return isinstance(chart_id, (int, str))
+
+
 def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
     return {
-        child["meta"]["uuid"]: child["meta"]["chartId"]
-        for child in position.values()
-        if (
-            isinstance(child, dict)
-            and child.get("type") == "CHART"
-            and isinstance(child.get("meta"), dict)
-            and "uuid" in child["meta"]
-        )
+        meta["uuid"]: meta["chartId"]
+        for meta in _iter_chart_metas(position)
+        if _is_usable_chart_id(meta.get("chartId"))
     }
 
 
@@ -105,7 +137,13 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     id_map = {
         old_id: chart_ids[uuid] for uuid, old_id in old_ids.items() if uuid in chart_ids
     }
-    uuid_to_new_id = {uuid: chart_ids[uuid] for uuid in old_ids if uuid in chart_ids}
+    # Built from the position metas rather than ``old_ids``, so a chart whose
+    # ``chartId`` can't key ``id_map`` still resolves by UUID.
+    uuid_to_new_id = {
+        meta["uuid"]: chart_ids[meta["uuid"]]
+        for meta in _iter_chart_metas(fixed["position"])
+        if meta["uuid"] in chart_ids
+    }
 
     # fix metadata
     metadata = fixed.get("metadata", {})
@@ -153,15 +191,9 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
 
     # fix position
     position = fixed.get("position", {})
-    for child in position.values():
-        if (
-            isinstance(child, dict)
-            and child.get("type") == "CHART"
-            and isinstance(child.get("meta"), dict)
-            and "uuid" in child["meta"]
-            and child["meta"]["uuid"] in chart_ids
-        ):
-            child["meta"]["chartId"] = chart_ids[child["meta"]["uuid"]]
+    for meta in _iter_chart_metas(position):
+        if meta["uuid"] in chart_ids:
+            meta["chartId"] = chart_ids[meta["uuid"]]
 
     # fix native filter references
     for native_filter in (
