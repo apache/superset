@@ -33,6 +33,12 @@ export interface ResolveCssImportsResult {
   css: string;
   resolvedCount: number;
   unresolvedUrls: string[];
+  /**
+   * Absolute or protocol-relative URLs still referenced by declarations in
+   * `css` (e.g. font files from a converted Google Fonts import). The
+   * backend rejects these on save, so the caller should warn about them.
+   */
+  externalUrls: string[];
 }
 
 /**
@@ -155,6 +161,35 @@ function rebaseCssUrls(css: string, baseUrl: string): string {
   });
 }
 
+// Mirrors the "url() with external reference" and "image-set() with external
+// reference" entries of _DANGEROUS_CSS_PATTERNS in
+// superset/dashboards/schemas.py: an absolute (`scheme://host`) or
+// protocol-relative (`//host`) target.
+const EXTERNAL_TARGET = String.raw`(?:[a-z][a-z0-9+.-]*:)?\/\/`;
+const EXTERNAL_URL_PATTERN = new RegExp(
+  String.raw`url\(\s*['"]?\s*(${EXTERNAL_TARGET}[^'")\s]*)`,
+  'gi',
+);
+const IMAGE_SET_PATTERN = /image-set\(([^;{}]*)\)/gi;
+const IMAGE_SET_EXTERNAL_STRING_PATTERN = new RegExp(
+  String.raw`(['"])\s*(${EXTERNAL_TARGET}[^'"]*)\1`,
+  'gi',
+);
+
+/**
+ * Lists the absolute and protocol-relative URLs referenced in a declaration
+ * value, through `url(...)` or a string inside `image-set(...)`.
+ */
+function findExternalUrls(value: string): string[] {
+  const urls = [...value.matchAll(EXTERNAL_URL_PATTERN)].map(m => m[1]);
+  [...value.matchAll(IMAGE_SET_PATTERN)].forEach(([, args]) => {
+    urls.push(
+      ...[...args.matchAll(IMAGE_SET_EXTERNAL_STRING_PATTERN)].map(m => m[2]),
+    );
+  });
+  return urls;
+}
+
 /**
  * Replaces every top-level `@import url(...)` in `css` with the fetched
  * target stylesheet's own contents, so the result can be saved without
@@ -189,7 +224,7 @@ export async function resolveCssImports(
   css: string,
 ): Promise<ResolveCssImportsResult> {
   if (!hasCssImport(css)) {
-    return { css, resolvedCount: 0, unresolvedUrls: [] };
+    return { css, resolvedCount: 0, unresolvedUrls: [], externalUrls: [] };
   }
 
   const postcss = (await import('postcss')).default;
@@ -276,5 +311,17 @@ export async function resolveCssImports(
     }),
   );
 
-  return { css: root.toString(), resolvedCount, unresolvedUrls };
+  // Declarations only: an @import left unresolved is already reported in
+  // unresolvedUrls.
+  const externalUrls = new Set<string>();
+  root.walkDecls(decl => {
+    findExternalUrls(decl.value).forEach(url => externalUrls.add(url));
+  });
+
+  return {
+    css: root.toString(),
+    resolvedCount,
+    unresolvedUrls,
+    externalUrls: [...externalUrls],
+  };
 }

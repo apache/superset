@@ -198,6 +198,15 @@ const StylingSection = ({
             result.unresolvedUrls.join(', '),
           ),
         });
+      } else if (result.resolvedCount > 0 && result.externalUrls.length > 0) {
+        setCssImportConversionMessage({
+          type: 'warning',
+          text: t(
+            'Converted %s @import rule(s), but the result still references external URLs, which cannot be saved: %s. Serve these files from the Superset host or embed them as data: URIs before saving.',
+            result.resolvedCount,
+            result.externalUrls.join(', '),
+          ),
+        });
       } else if (result.resolvedCount > 0) {
         setCssImportConversionMessage({
           type: 'success',
