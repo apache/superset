@@ -1,0 +1,62 @@
+---
+title: Layout repair runs on load and on save
+status: implemented
+supports:
+  - docs/developer_docs/knowledge/principles/stored-layout-is-untrusted.md
+scope:
+  - dashboards
+  - dashboard layout
+  - position_json
+evidence:
+  - path: superset/dashboards/layout.py
+    symbol: remove_unreachable_components
+  - path: superset/dashboards/layout.py
+    symbol: RESERVED_IDS
+  - path: superset/daos/dashboard.py
+    symbol: _repair_dangling_chart_nodes
+  - path: superset/daos/dashboard.py
+    symbol: _is_empty_chart_slot
+  - path: superset-frontend/src/dashboard/util/removeUnreachableComponents.ts
+    symbol: RESERVED_IDS
+  - path: superset-frontend/src/dashboard/actions/hydrate.ts
+    symbol: hydrateDashboard
+  - path: tests/unit_tests/dashboards/layout_test.py
+    symbol: test_detached_grid_of_a_tabbed_dashboard_is_kept
+  - path: tests/unit_tests/dashboards/layout_test.py
+    symbol: test_detached_subtree_with_a_cycle_is_removed
+  - path: superset-frontend/src/dashboard/util/removeUnreachableComponents.test.ts
+  - url: https://github.com/apache/superset/pull/44303
+---
+
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+
+## Statement
+
+The frontend repairs a dashboard layout on load: `hydrateDashboard` passes the stored layout through `removeUnreachableComponents` before it builds any dashboard state from it, so the rest of the dashboard page reads only the repaired layout. The comment above that call says why. The backend repairs it when a save goes through `DashboardDAO.set_dash_metadata` or `reconcile_position_json`: both call `_repair_dangling_chart_nodes`, which calls `repair_position`, a wrapper around `remove_unreachable_components`.
+
+Both implementations remove what cannot be reached from `ROOT_ID`, except the reserved ids and entries that are not components, and reattach detached charts, markdown, and headers instead of dropping them. The docstrings of `remove_unreachable_components` and `removeUnreachableComponents`, and the comments on their `RESERVED_IDS`, state the rules.
+
+The two differ on a detached `CHART` without a usable `chartId`. The frontend reattaches one whose `chartId` is `null`, because it tests only for `undefined`, and drops one whose `meta` has no `chartId`. `remove_unreachable_components` drops both. On save, `_repair_dangling_chart_nodes` first turns a `CHART` whose `meta` has a `null` or missing `chartId` into the missing-chart placeholder, a `MARKDOWN` node, and the repair then reattaches the placeholder.
+
+## Rationale
+
+The docstring of `remove_unreachable_components` says why a detached component is removed, naming the filter scope modal crash that [#44303](https://github.com/apache/superset/pull/44303) fixed, and why charts, markdown, and headers are reattached instead of dropped. The frontend repair handles a stored layout that already holds a detached subtree, and the backend repair keeps a dashboard update from storing one.
+
+The two implementations must stay in step. The comment on the backend `RESERVED_IDS` says it mirrors the frontend set. `layout_test.py` and `removeUnreachableComponents.test.ts` cover most of the same cases. Only `layout_test.py` tests how reattached components wrap into rows by width and a child id that has no entry, and neither file tests a `CHART` whose `chartId` is `null`. A change to the rules in one file needs the same change in the other.
