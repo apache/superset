@@ -180,6 +180,7 @@ const ExploreChartPanel = ({
   datasource,
   errorMessage,
   form_data: formData,
+  dashboardId,
   onQuery,
   actions,
   timeout,
@@ -206,6 +207,16 @@ const ExploreChartPanel = ({
       }
     },
     [dispatch, chart.id, vizType],
+  );
+
+  // The form data rebuilt from the registered controls drops
+  // `dashboardId` (it is not a control), so a dashboard-bound Explore
+  // session would send an unbound chart-data request and a dashboard
+  // viewer would be denied. Add it back for the query, the way
+  // addHistory does for the stored form data.
+  const queryFormDataWithDashboard = useMemo(
+    () => (dashboardId && formData ? { ...formData, dashboardId } : formData),
+    [dashboardId, formData],
   );
 
   const mergedOwnState = useMemo(
@@ -293,15 +304,15 @@ const ExploreChartPanel = ({
   const refreshCachedQuery = useCallback(() => {
     actions.setForceQuery(true);
     actions.postChartFormData(
-      formData,
+      queryFormDataWithDashboard,
       true,
       timeout ?? 0,
       chart.id,
       undefined,
       ownState,
     );
-    actions.updateQueryFormData(formData, chart.id);
-  }, [actions, chart.id, formData, ownState, timeout]);
+    actions.updateQueryFormData(queryFormDataWithDashboard, chart.id);
+  }, [actions, chart.id, queryFormDataWithDashboard, ownState, timeout]);
 
   const onCollapseChange = useCallback((isOpen: boolean) => {
     let splitSizes: PanelSizes;
@@ -327,12 +338,19 @@ const ExploreChartPanel = ({
   // form_data is rebuilt on every store update. Keep the previous object while
   // its contents are unchanged, so an unrelated update leaves the chart alone.
   // Each incoming object is compared once.
-  const chartFormDataRef = useRef({ incoming: formData, stable: formData });
-  if (chartFormDataRef.current.incoming !== formData) {
+  // Stabilize the dashboard-bound form data, so the chart query keeps
+  // carrying `dashboardId` for a dashboard viewer.
+  const chartFormDataRef = useRef({
+    incoming: queryFormDataWithDashboard,
+    stable: queryFormDataWithDashboard,
+  });
+  if (chartFormDataRef.current.incoming !== queryFormDataWithDashboard) {
     const { stable } = chartFormDataRef.current;
     chartFormDataRef.current = {
-      incoming: formData,
-      stable: isEqual(stable, formData) ? stable : formData,
+      incoming: queryFormDataWithDashboard,
+      stable: isEqual(stable, queryFormDataWithDashboard)
+        ? stable
+        : queryFormDataWithDashboard,
     };
   }
   const chartFormData = chartFormDataRef.current.stable;

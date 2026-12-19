@@ -103,6 +103,7 @@ class ExploreFormDataRestApi(BaseSupersetApi):
                 chart_id=item.get("chart_id"),
                 tab_id=tab_id,
                 form_data=item["form_data"],
+                dashboard_id=item.get("dashboard_id"),
             )
             key = CreateFormDataCommand(args).run()
             return self.response(201, key=key)
@@ -176,6 +177,7 @@ class ExploreFormDataRestApi(BaseSupersetApi):
                 tab_id=tab_id,
                 key=key,
                 form_data=item["form_data"],
+                dashboard_id=item.get("dashboard_id"),
             )
             result = UpdateFormDataCommand(args).run()
             if not result:
@@ -208,6 +210,10 @@ class ExploreFormDataRestApi(BaseSupersetApi):
             schema:
               type: string
             name: key
+          - in: query
+            schema:
+              type: integer
+            name: dashboard_id
           responses:
             200:
               description: Returns the stored form_data.
@@ -231,7 +237,10 @@ class ExploreFormDataRestApi(BaseSupersetApi):
               $ref: '#/components/responses/500'
         """
         try:
-            args = CommandParameters(key=key)
+            args = CommandParameters(
+                key=key,
+                dashboard_id=request.args.get("dashboard_id", type=int),
+            )
             form_data = GetFormDataCommand(args).run()
             if not form_data:
                 return self.response_404()

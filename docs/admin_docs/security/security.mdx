@@ -104,7 +104,8 @@ dashboard viewer assignments, you do not need to set `PUBLIC_ROLE_LIKE`.
   - **Subject-based dashboard access:** When `ENABLE_VIEWERS` is enabled, anonymous users can
     see published dashboards where the "Public" role subject has been explicitly added as a
     viewer. If `VIEWER_PROMISCUOUS_MODE` is enabled, viewer access can bypass dataset
-    permission checks for dashboard rendering.
+    permission checks for dashboard rendering and for opening the dashboard's charts in
+    Explore from that dashboard.
 
 - **Role synchronization:** Built-in role permissions (Admin, Alpha, Gamma, sql_lab, and Public
   when `PUBLIC_ROLE_LIKE = "Public"`) are synchronized when you run `superset init`. Any manual
@@ -418,10 +419,14 @@ going forward; the implicit fallback may be deprecated and removed in a later ma
 - Viewer access uses normal dataset checks unless `VIEWER_PROMISCUOUS_MODE` is enabled
 - With `VIEWER_PROMISCUOUS_MODE`, the listed viewers of a published dashboard can read its
   charts and their datasets while viewing that dashboard, without dataset-level permissions,
-  as with the legacy `DASHBOARD_RBAC`. The grant stays on the dashboard: it doesn't give
-  access to the charts or datasets elsewhere (for example in Explore or SQL Lab), and it
-  doesn't extend to editors, who need regular access to the data. Likewise, the listed viewers
-  of a chart can load that chart's data, and only that chart's, without dataset-level
+  as with the legacy `DASHBOARD_RBAC`. The grant is bound to that dashboard: it also covers
+  opening one of the dashboard's charts in Explore, because that Explore session is bound
+  to the dashboard the chart was opened from. The backend only sees that binding, not how
+  the user navigated there. It doesn't give access to the charts or datasets anywhere else:
+  opening the same chart in Explore without that binding, bound to a different dashboard,
+  or in SQL Lab still requires regular access. It also doesn't extend to editors, who need
+  regular access to the data. Likewise, the listed viewers of a chart can load that
+  chart's data, and only that chart's, without dataset-level
   permissions; the chart's editors need regular access. Because editors control the viewer
   list, they can share the data with anyone they add as a viewer. Enable it only if that is
   acceptable for every dashboard and chart in the deployment.
