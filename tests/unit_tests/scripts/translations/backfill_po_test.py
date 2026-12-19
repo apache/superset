@@ -779,17 +779,8 @@ def test_apply_translation_plural_cldr_keys_two_forms() -> None:
     assert entry.msgstr_plural == {0: "manzana", 1: "manzanas"}
 
 
-@pytest.mark.parametrize(
-    "response",
-    [
-        {"one": "файл", "few": "файла", "many": "файлов"},
-        # "other" stands in for the "many" the model left out.
-        {"one": "файл", "few": "файла", "other": "файлов"},
-    ],
-)
-def test_apply_translation_plural_cldr_keys_three_forms(
-    response: dict[str, str],
-) -> None:
+def test_apply_translation_plural_cldr_keys_three_forms() -> None:
+    response = {"one": "файл", "few": "файла", "many": "файлов"}
     assert _apply_cldr_response("ru", _RU_PLURAL_FORMS, 3, response) == {
         0: "файл",
         1: "файла",
@@ -876,20 +867,27 @@ def test_apply_translation_plural_single_form_rejects_a_lone_singular(
             {"one": "uno", "many": "varios"},
             {0: "uno", 1: "varios"},
         ),
-        # Czech and Slovak "many" is for fractions; same mix-up.
+        # French, Italian and Portuguese "many" is the millions form too.
         (
-            "cs",
-            _CS_PLURAL_FORMS,
-            3,
-            {"one": "soubor", "few": "soubory", "many": "souborů"},
-            {0: "soubor", 1: "soubory", 2: "souborů"},
+            "fr",
+            "nplurals=2; plural=(n > 1);",
+            2,
+            {"one": "fichier", "many": "fichiers"},
+            {0: "fichier", 1: "fichiers"},
         ),
         (
-            "sk",
-            _CS_PLURAL_FORMS,
-            3,
-            {"one": "súbor", "few": "súbory", "many": "súborov"},
-            {0: "súbor", 1: "súbory", 2: "súborov"},
+            "it",
+            _TWO_FORMS,
+            2,
+            {"one": "file", "many": "file"},
+            {0: "file", 1: "file"},
+        ),
+        (
+            "pt",
+            _TWO_FORMS,
+            2,
+            {"one": "arquivo", "many": "arquivos"},
+            {0: "arquivo", 1: "arquivos"},
         ),
     ],
 )
@@ -912,6 +910,22 @@ def test_apply_translation_plural_many_stands_in_for_a_missing_other(
         ("ru", _RU_PLURAL_FORMS, 3, {"one": "файл", "many": "файлов", "other": "x"}),
         # Two forms missing.
         ("cs", _CS_PLURAL_FORMS, 3, {"one": "soubor", "many": "souborů"}),
+        # Past two forms "many" and "other" are different words, so neither
+        # stands in for the other. Russian "other" is the fraction form ...
+        ("ru", _RU_PLURAL_FORMS, 3, {"one": "файл", "few": "файла", "other": "файла"}),
+        # ... and Czech and Slovak "many" is.
+        (
+            "cs",
+            _CS_PLURAL_FORMS,
+            3,
+            {"one": "soubor", "few": "soubory", "many": "souboru"},
+        ),
+        (
+            "sk",
+            _CS_PLURAL_FORMS,
+            3,
+            {"one": "súbor", "few": "súbory", "many": "súboru"},
+        ),
     ],
 )
 def test_apply_translation_plural_leaves_an_unfillable_gap_untranslated(
@@ -1779,6 +1793,89 @@ def test_process_batches_save_only_changes_the_filled_entry(
         "#, fuzzy",
         'msgstr "Salut"',
     ]
+
+
+def test_normalize_catalog_does_not_duplicate_adjacent_baseline_entries(
+    tmp_path: Path,
+) -> None:
+    """Two entries with no blank line between them share one baseline block;
+    filling the first must not bring the whole block back after it."""
+    po = _write_catalog(
+        tmp_path,
+        'msgid "Hello"\nmsgstr ""\nmsgid "World"\nmsgstr "Monde"\n',
+    )
+    baseline = po.read_text(encoding="utf-8")
+    cat = polib.pofile(str(po))
+    entry = cat.find("Hello")
+    assert entry is not None
+    entry.msgstr = "Salut"
+    cat.save()
+
+    backfill_po.normalize_catalog(po, baseline)
+
+    text = po.read_text(encoding="utf-8")
+    assert text.count('msgid "Hello"') == 1
+    assert text.count('msgid "World"') == 1
+    saved = polib.pofile(str(po))
+    assert saved.find("Hello").msgstr == "Salut"
+    assert saved.find("World").msgstr == "Monde"
+
+
+def test_process_batches_saves_each_batch_before_an_interrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run stopped in its second batch keeps the first batch's translation,
+    already in Babel's layout."""
+    po = _write_catalog(
+        tmp_path,
+        f'msgid "{_LONG}"\nmsgstr "{_LONG} (fr)"\n\n'
+        'msgid "Hello"\nmsgstr ""\n\nmsgid "World"\nmsgstr ""\n',
+    )
+    po.write_text(
+        backfill_po._ASF_LICENSE_HEADER + po.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    backfill_po.normalize_catalog(po)
+    before = po.read_text(encoding="utf-8").splitlines()
+    cat = polib.pofile(str(po))
+    calls: list[int] = []
+
+    def fake_translate(*_args: object) -> dict[int, str]:
+        calls.append(1)
+        if len(calls) == 1:
+            return {0: "Salut"}
+        # The first batch is already on disk, wrapped as before.
+        after = po.read_text(encoding="utf-8").splitlines()
+        diff = list(difflib.ndiff(before, after))
+        removed = [line[2:] for line in diff if line.startswith("- ")]
+        added = [line[2:] for line in diff if line.startswith("+ ")]
+        assert removed == ['msgstr ""']
+        assert added == [
+            "# Machine-translated via backfill_po.py (claude-test) [no refs]",
+            "#, fuzzy",
+            'msgstr "Salut"',
+        ]
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(backfill_po, "_resilient_translate", fake_translate)
+
+    with pytest.raises(KeyboardInterrupt):
+        backfill_po._process_batches(
+            [cat.find("Hello"), cat.find("World")],
+            index={},
+            lang="fr",
+            batch_size=1,
+            model="claude-test",
+            dry_run=False,
+            mark_fuzzy=True,
+            cat=cat,
+            po_path=po,
+        )
+
+    assert len(calls) == 2
+    saved = polib.pofile(str(po))
+    assert saved.find("Hello").msgstr == "Salut"
+    assert saved.find("World").msgstr == ""
 
 
 # --- _run_claude: retry on transient CLI failures -------------------------------

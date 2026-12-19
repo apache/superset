@@ -779,14 +779,15 @@ def _plural_forms_from_dict(
     Keys are either all form indices ("0", "1", …, without gaps) or all CLDR
     category names, which ``categories`` maps to form indices.
 
-    A category answer may swap "many" and "other": it leaves out the one the
-    catalog's general plural form takes and gives that text under the other
-    name, which the catalog has no form for. Spanish {"one", "many"}, Czech
-    {"one", "few", "many"} and Russian {"one", "few", "other"} do this, since
-    CLDR uses the spare name only for millions or fractions there. The spare
-    form then fills the missing one. A singular such as "one" never does: in a
-    one-form catalog (ja, zh, ko, th) the form serves every count. Any other
-    mismatch returns None.
+    In a two-form catalog (es, fr, it, pt) a category answer may swap "many"
+    and "other": Spanish {"one", "many"} gives the plural text under "many",
+    which CLDR keeps for millions and which is normally the same word there.
+    The spare form then fills the missing one. Past two forms the two names
+    are different words (Russian "other" and Czech "many" are the fraction
+    forms), so a swap could put a fraction form in the general plural slot;
+    those answers return None and the entry waits for the next run. A
+    singular such as "one" never stands in: in a one-form catalog (ja, zh,
+    ko, th) the form serves every count. Any other mismatch returns None.
     """
     keys = set(answer)
     if keys == {str(i) for i in range(len(keys))}:
@@ -795,7 +796,11 @@ def _plural_forms_from_dict(
         needed = set(categories.values())
         missing = needed - keys
         spare = keys - needed
-        if len(missing) == len(spare) == 1 and missing | spare <= _PLURAL_STAND_INS:
+        if (
+            len(categories) == 2
+            and len(missing) == len(spare) == 1
+            and missing | spare <= _PLURAL_STAND_INS
+        ):
             answer = {**answer, missing.pop(): answer[spare.pop()]}
         elif missing:
             return None
@@ -1028,6 +1033,7 @@ def _process_batches(
 
 _PO_KEY_LINE = re.compile(r'^(?:#~ )?(msgctxt|msgid|msgid_plural)\s+"(.*)"$')
 _PO_CONTINUATION = re.compile(r'^(?:#~ )?"(.*)"$')
+_PO_MSGID_LINE = re.compile(r"^(?:#~ )?msgid\s", re.MULTILINE)
 
 
 def _po_block_key(block: str) -> tuple[str, ...] | None:
@@ -1110,6 +1116,10 @@ def normalize_catalog(po_path: Path, baseline: str | None = None) -> None:
 
     original_blocks: dict[tuple[str, ...], str] = {}
     for block in _po_blocks(baseline):
+        # Entries with no blank line between them share a block, which can't
+        # be restored for just one of them; those take Babel's formatting.
+        if len(_PO_MSGID_LINE.findall(block)) > 1:
+            continue
         if (key := _po_block_key(block)) is not None:
             original_blocks.setdefault(key, block)
     unchanged: dict[tuple[str, ...], str] = {}
