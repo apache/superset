@@ -16,10 +16,17 @@
 # under the License.
 
 import logging
+from datetime import datetime
 from typing import Any
 
+from marshmallow import ValidationError
+
 from superset import db, security_manager
-from superset.commands.exceptions import ImportFailedError
+from superset.commands.exceptions import (
+    CommandInvalidError,
+    ForbiddenError,
+    ImportFailedError,
+)
 from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
@@ -27,6 +34,18 @@ from superset.commands.importers.v1.utils import (
 from superset.daos.dashboard import DashboardDAO
 from superset.models.dashboard import Dashboard
 from superset.subjects.models import Subject
+from superset.time_range_limits.adjustments import (
+    limit_adjustments,
+    TimeRangeAdjustment,
+    TimeRangeDefaultsInvalidError,
+)
+from superset.time_range_limits.policy import (
+    clamp_imported_dashboard_limits,
+    limits_errors,
+    stored_limits,
+    TIME_RANGE_LIMITS_KEY,
+)
+from superset.time_range_limits.save_check import fit_copy_filter_defaults
 from superset.utils import json
 from superset.utils.core import get_user
 
@@ -42,8 +61,8 @@ def find_chart_uuids(position: dict[str, Any]) -> set[str]:
 
 def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
     uuids: set[str] = set()
-    for native_filter in metadata.get("native_filter_configuration", []):
-        targets = native_filter.get("targets", [])
+    for native_filter in metadata.get("native_filter_configuration") or []:
+        targets = native_filter.get("targets") or []
         for target in targets:
             dataset_uuid = target.get("datasetUuid")
             if dataset_uuid:
@@ -62,10 +81,34 @@ def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
         for child in position.values()
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
         )
     }
+
+
+def _resolve_target_dataset_id(
+    target: dict[str, Any],
+    dataset_info: dict[str, dict[str, Any]],
+    target_label: str,
+) -> None:
+    """Resolve a filter or control target's datasetUuid to its destination ID."""
+    dataset_uuid = target.pop("datasetUuid", None)
+    if not dataset_uuid:
+        return
+    if info := dataset_info.get(dataset_uuid):
+        target["datasetId"] = info["datasource_id"]
+    else:
+        # UUID present but unresolvable — remove stale integer ID
+        # so the filter/control fails visibly rather than binding to
+        # whatever dataset happens to own that ID in this environment
+        target.pop("datasetId", None)
+        logger.warning(
+            "%s references unknown dataset UUID %s; datasetId will not be restored",
+            target_label,
+            dataset_uuid,
+        )
 
 
 def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
@@ -87,40 +130,43 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     metadata = fixed.get("metadata", {})
     if "timed_refresh_immune_slices" in metadata:
         metadata["timed_refresh_immune_slices"] = [
-            id_map[old_id] for old_id in metadata["timed_refresh_immune_slices"]
+            new_id
+            for old_id in metadata["timed_refresh_immune_slices"]
+            if (new_id := _remap_legacy_chart_id(old_id, id_map)) is not None
         ]
 
     if "filter_scopes" in metadata:
         # in filter_scopes the key is the chart ID as a string; we need to update
         # them to be the new ID as a string:
         metadata["filter_scopes"] = {
-            str(id_map[int(old_id)]): columns
+            str(new_id): columns
             for old_id, columns in metadata["filter_scopes"].items()
-            if int(old_id) in id_map
+            if (new_id := _remap_legacy_chart_id(old_id, id_map)) is not None
         }
 
         # now update columns to use new IDs:
         for columns in metadata["filter_scopes"].values():
             for attributes in columns.values():
                 attributes["immune"] = [
-                    id_map[old_id]
+                    new_id
                     for old_id in attributes["immune"]
-                    if old_id in id_map
+                    if (new_id := _remap_legacy_chart_id(old_id, id_map)) is not None
                 ]
 
     if "expanded_slices" in metadata:
         metadata["expanded_slices"] = {
-            str(id_map[int(old_id)]): value
+            str(new_id): value
             for old_id, value in metadata["expanded_slices"].items()
+            if (new_id := _remap_legacy_chart_id(old_id, id_map)) is not None
         }
 
     if "default_filters" in metadata:
         default_filters = json.loads(metadata["default_filters"])
         metadata["default_filters"] = json.dumps(
             {
-                str(id_map[int(old_id)]): value
+                str(new_id): value
                 for old_id, value in default_filters.items()
-                if int(old_id) in id_map
+                if (new_id := _remap_legacy_chart_id(old_id, id_map)) is not None
             }
         )
 
@@ -129,22 +175,19 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     for child in position.values():
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
+            and isinstance(child.get("meta"), dict)
             and "uuid" in child["meta"]
             and child["meta"]["uuid"] in chart_ids
         ):
             child["meta"]["chartId"] = chart_ids[child["meta"]["uuid"]]
 
     # fix native filter references
-    native_filter_configuration = fixed.get("metadata", {}).get(
-        "native_filter_configuration", []
-    )
-    for native_filter in native_filter_configuration:
-        targets = native_filter.get("targets", [])
-        for target in targets:
-            dataset_uuid = target.pop("datasetUuid", None)
-            if dataset_uuid:
-                target["datasetId"] = dataset_info[dataset_uuid]["datasource_id"]
+    for native_filter in (
+        fixed.get("metadata", {}).get("native_filter_configuration") or []
+    ):
+        for target in native_filter.get("targets") or []:
+            _resolve_target_dataset_id(target, dataset_info, "Native filter target")
 
         scope_excluded = native_filter.get("scope", {}).get("excluded", [])
         if scope_excluded:
@@ -158,29 +201,35 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
                 charts_in_scope, id_map, uuid_to_new_id
             )
 
-    # fix display control dataset references
+    # fix display control references
     for customization in (
         fixed.get("metadata", {}).get("chart_customization_config") or []
     ):
         for target in customization.get("targets") or []:
-            dataset_uuid = target.pop("datasetUuid", None)
-            if dataset_uuid:
-                info = dataset_info.get(dataset_uuid)
-                if info:
-                    target["datasetId"] = info["datasource_id"]
-                else:
-                    # UUID present but unresolvable — remove stale integer ID
-                    # so the control fails visibly rather than binding to
-                    # whatever dataset happens to own that ID in this environment
-                    target.pop("datasetId", None)
-                    logger.warning(
-                        "Display control target references unknown dataset UUID %s; "
-                        "datasetId will not be restored",
-                        dataset_uuid,
-                    )
+            _resolve_target_dataset_id(target, dataset_info, "Display control target")
+
+        _update_cross_filter_scope(customization, id_map, uuid_to_new_id)
 
     fixed = update_cross_filter_scoping(fixed, id_map, uuid_to_new_id)
     return fixed
+
+
+def _remap_legacy_chart_id(old_id: Any, id_map: dict[int, int]) -> int | None:
+    """Map one legacy integer chart ID to its new ID, or ``None``.
+
+    The legacy metadata fields can hold a string rather than an int, or a key
+    that is not a chart ID at all, and can name a chart that is not in the
+    bundle: nothing prunes them when a chart is deleted or leaves a dashboard,
+    and a chart in the layout is skipped at import when its dataset is
+    unresolvable. Returning ``None`` lets the caller drop an unresolvable
+    reference rather than fail the whole import. The exporter coerces the same
+    fields the same way; see
+    ``superset.commands.dashboard.export._stabilize_chart_ids``.
+    """
+    try:
+        return id_map.get(int(old_id))
+    except (TypeError, ValueError):
+        return None
 
 
 def _remap_chart_ids(
@@ -211,6 +260,8 @@ def _update_cross_filter_scope(
     uuid_to_new_id: dict[str, int] | None = None,
 ) -> None:
     """Update scope.excluded and chartsInScope in a cross-filter configuration.
+
+    Display controls hold their scope in the same two fields, so they share this.
 
     Imported dashboard metadata is loosely validated, so malformed payloads may
     supply ``null`` or non-dict values where a cross-filter config is expected.
@@ -277,13 +328,24 @@ def update_cross_filter_scoping(
     return fixed
 
 
+def _stored_metadata(text: str | None) -> dict[str, Any]:
+    """A stored ``json_metadata``, ``{}`` when it isn't a readable JSON object."""
+    try:
+        metadata = json.loads(text or "{}")
+    except (TypeError, ValueError, RecursionError):
+        return {}
+    return metadata if isinstance(metadata, dict) else {}
+
+
 def import_dashboard(  # noqa: C901
     config: dict[str, Any],
     overwrite: bool = False,
     ignore_permissions: bool = False,
     default_viewers: list[Subject] | None = None,
-) -> Dashboard:
+) -> tuple[Dashboard, list[TimeRangeAdjustment]]:
     """Import a dashboard from a config dict, handling existing matches.
+
+    Return the dashboard and the inherited limits it clamped.
 
     Permission model for an existing UUID match:
 
@@ -357,7 +419,7 @@ def import_dashboard(  # noqa: C901
                 # without write permission — that would let a dependent import
                 # (e.g. a dashboard zip referencing this dashboard) reattach to
                 # a deleted dashboard.
-                raise ImportFailedError(
+                raise ForbiddenError(
                     "Dashboard was deleted and re-import requires can_write "
                     "permission to restore it"
                 )
@@ -372,7 +434,7 @@ def import_dashboard(  # noqa: C901
                     and not security_manager.is_admin()
                 )
             ):
-                raise ImportFailedError(
+                raise ForbiddenError(
                     "A dashboard already exists and user doesn't have "
                     "permissions to restore it"
                 )
@@ -433,7 +495,7 @@ def import_dashboard(  # noqa: C901
             # write permission, return it unchanged (the pre-soft-delete
             # overwrite-without-permission behaviour).
             if not overwrite or not can_write:
-                return existing
+                return existing, []
             if user and (
                 not security_manager.can_access_dashboard(existing)
                 or (
@@ -441,13 +503,13 @@ def import_dashboard(  # noqa: C901
                     and not security_manager.is_admin()
                 )
             ):
-                raise ImportFailedError(
+                raise ForbiddenError(
                     "A dashboard already exists and user doesn't have "
                     "permissions to overwrite it"
                 )
             config["id"] = existing.id
     elif not can_write:
-        raise ImportFailedError(
+        raise ForbiddenError(
             "Dashboard doesn't exist and user doesn't "
             "have permission to create dashboards"
         )
@@ -458,6 +520,32 @@ def import_dashboard(  # noqa: C901
     # removed in https://github.com/apache/superset/pull/23228
     if "metadata" in config and "show_native_filters" in config["metadata"]:
         del config["metadata"]["show_native_filters"]
+
+    adjustments: list[TimeRangeAdjustment] = []
+    if existing:
+        stored = stored_limits(existing.json_metadata)
+        metadata = config.get("metadata")
+        metadata = (
+            _stored_metadata(existing.json_metadata)
+            if metadata is None
+            else metadata.copy()
+        )
+        raw = metadata.get(TIME_RANGE_LIMITS_KEY)
+        try:
+            clamped = clamp_imported_dashboard_limits(metadata, stored)
+        except ValidationError as ex:
+            errors = limits_errors(TIME_RANGE_LIMITS_KEY, ex.normalized_messages())
+            raise CommandInvalidError(
+                exceptions=[ValidationError({"metadata": errors})]
+            ) from ex
+        if clamped:
+            config["metadata"] = metadata
+            adjustments = limit_adjustments(
+                config.get("dashboard_title") or existing.dashboard_title or "",
+                raw,
+                metadata[TIME_RANGE_LIMITS_KEY],
+                str(config["uuid"]),
+            )
 
     # Note: theme_id handling moved to higher level import logic
 
@@ -496,4 +584,22 @@ def import_dashboard(  # noqa: C901
 
     apply_extra_import_fields(dashboard, "dashboard", extra)
 
-    return dashboard
+    return dashboard, adjustments
+
+
+def fit_imported_dashboard_defaults(
+    dashboard: Dashboard,
+    filter_keys: dict[str, str] | None = None,
+) -> list[TimeRangeAdjustment]:
+    """
+    Fit a clamped dashboard's defaults after its chart membership is set, and
+    return the defaults it changed. ``filter_keys`` maps the ids of filters
+    migrated from filter boxes to identities that stay the same across
+    attempts.
+    """
+    changes: list[TimeRangeAdjustment] = []
+    if errors := fit_copy_filter_defaults(
+        dashboard, datetime.now(), changes, filter_keys=filter_keys
+    ):
+        raise TimeRangeDefaultsInvalidError(exceptions=[ValidationError(errors)])
+    return changes

@@ -48,7 +48,14 @@ from superset.mcp_service.dashboard.schemas import (
     RemoveChartFromDashboardResponse,
     serialize_chart_summary,
 )
+from superset.mcp_service.dashboard.tool.governance_utils import (
+    managed_dashboard_refusal,
+)
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    tool_error_message,
+)
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.utils import json
 
@@ -238,6 +245,9 @@ def remove_chart_from_dashboard(  # noqa: C901 — complexity is structural (lay
     """
     Remove a chart from an existing dashboard.
 
+    Externally managed dashboards refuse mutations with
+    ``managed_externally=True``; do not retry or request more permissions.
+
     Deletes the chart's layout component(s) from the dashboard (all
     occurrences, including under tabs), prunes rows/columns left empty by
     the removal, detaches the chart from the dashboard, and cleans stale
@@ -256,6 +266,12 @@ def remove_chart_from_dashboard(  # noqa: C901 — complexity is structural (lay
             dashboard, auth_error = _find_and_authorize_dashboard(request.dashboard_id)
             if auth_error is not None:
                 return auth_error
+
+            refusal: str | None = managed_dashboard_refusal(dashboard)
+            if refusal is not None:
+                return RemoveChartFromDashboardResponse(
+                    managed_externally=True, error=refusal
+                )
 
         # Remove the chart from the layout tree
         with event_logger.log_context(action="mcp.remove_chart_from_dashboard.layout"):
@@ -475,7 +491,7 @@ def remove_chart_from_dashboard(  # noqa: C901 — complexity is structural (lay
             dashboard_url=None,
             removed_layout_keys=[],
             permission_denied=True,
-            error=f"Permission denied: {str(e)}",
+            error=tool_error_message("Permission denied", e),
         )
 
     except (CommandException, SQLAlchemyError, KeyError, ValueError) as e:
@@ -487,11 +503,12 @@ def remove_chart_from_dashboard(  # noqa: C901 — complexity is structural (lay
             logger.warning(
                 "Database rollback failed during error handling", exc_info=True
             )
-        logger.error("Error removing chart from dashboard: %s", e)
-        return RemoveChartFromDashboardResponse(
+        return internal_error_response(
+            RemoveChartFromDashboardResponse,
+            "Failed to remove chart from dashboard",
+            e,
             dashboard=None,
             dashboard_url=None,
             removed_layout_keys=[],
             permission_denied=False,
-            error=f"Failed to remove chart from dashboard: {str(e)}",
         )

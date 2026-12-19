@@ -40,6 +40,7 @@ from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from email.mime.application import MIMEApplication
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
@@ -69,13 +70,22 @@ import pandas as pd
 import sqlalchemy as sa
 from cryptography.hazmat.backends import default_backend
 from cryptography.x509 import Certificate, load_pem_x509_certificate
-from flask import current_app as app, g, request, Response, send_file
+from flask import (
+    current_app as app,
+    g,
+    has_app_context,
+    has_request_context,
+    request,
+    Response,
+    send_file,
+    session,
+)
 from flask_appbuilder.security.sqla.models import User
 from flask_babel import gettext as __
 from flask_sqlalchemy import SQLAlchemy
 from markupsafe import Markup
 from pandas.api.types import infer_dtype
-from pandas.core.dtypes.common import is_numeric_dtype
+from pandas.core.dtypes.common import is_numeric_dtype, is_object_dtype
 from sqlalchemy import event, exc, inspect, select, Text
 from sqlalchemy.dialects.mysql import LONGTEXT, MEDIUMTEXT
 from sqlalchemy.engine import Connection, Engine
@@ -84,6 +94,7 @@ from sqlalchemy.sql.type_api import Variant
 from sqlalchemy.types import TypeEngine
 from typing_extensions import TypeGuard
 
+from superset.commands.chart.exceptions import TimeDeltaAmbiguousError
 from superset.constants import (
     DEFAULT_USER_AGENT,
     EPOCH_FORMATS,
@@ -95,6 +106,7 @@ from superset.constants import (
 from superset.errors import ErrorLevel, SupersetErrorType
 from superset.exceptions import (
     CertificateException,
+    QueryObjectValidationError,
     SupersetException,
     SupersetTimeoutException,
 )
@@ -110,13 +122,20 @@ from superset.superset_typing import (
 )
 from superset.utils.backports import StrEnum
 from superset.utils.database import get_example_database
-from superset.utils.date_parser import parse_human_timedelta
+from superset.utils.date_parser import (
+    get_past_or_future,
+    is_constant_human_timedelta,
+    is_parseable_human_timedelta,
+    normalize_time_delta,
+    parse_human_timedelta,
+)
 from superset.utils.hashing import hash_from_dict, hash_from_str
 from superset.utils.pandas import detect_datetime_format
 
 if TYPE_CHECKING:
     from superset.explorables.base import ColumnMetadata, Explorable
     from superset.models.core import Database
+    from superset.models.sql_lab import Query
 
 logging.getLogger("MARKDOWN").setLevel(logging.INFO)
 logger = logging.getLogger(__name__)
@@ -295,6 +314,7 @@ class DatasourceDict(TypedDict):
 
 
 class AdhocFilterClause(TypedDict, total=False):
+    timeGrain: str | None
     clause: str
     expressionType: str
     filterOptionName: str | None
@@ -311,6 +331,7 @@ class QueryObjectFilterClause(TypedDict, total=False):
     val: FilterValues | None
     grain: str | None
     isExtra: bool | None
+    is_literal: bool
 
 
 class ExtraFiltersTimeColumnType(StrEnum):
@@ -1125,6 +1146,8 @@ def simple_filter_to_adhoc(
         "operator": filter_clause["op"],
         "subject": cast(str, filter_clause["col"]),
     }
+    if filter_clause.get("grain"):
+        result["timeGrain"] = filter_clause["grain"]
     if filter_clause.get("isExtra"):
         result["isExtra"] = True
     result["filterOptionName"] = hash_from_dict(cast(dict[Any, Any], result))
@@ -1416,9 +1439,9 @@ def get_column_name(column: Column, verbose_map: dict[str, Any] | None = None) -
         return verbose_name or column_name
 
     if isinstance(column, dict):
-        if label := column.get("label"):
+        if isinstance(label := column.get("label"), str) and label:
             return label
-        if expr := column.get("sqlExpression"):
+        if isinstance(expr := column.get("sqlExpression"), str) and expr:
             return expr
 
     if isinstance(column, str):
@@ -1439,18 +1462,26 @@ def get_metric_name(metric: Metric, verbose_map: dict[str, Any] | None = None) -
     :raises ValueError: if metric object is invalid
     """
     if is_adhoc_metric(metric):
-        if label := metric.get("label"):
+        if isinstance(label := metric.get("label"), str) and label:
             return label
         if (expression_type := metric.get("expressionType")) == "SQL":
-            if sql_expression := metric.get("sqlExpression"):
+            if (
+                isinstance(sql_expression := metric.get("sqlExpression"), str)
+                and sql_expression
+            ):
                 return sql_expression
         if expression_type == "SIMPLE":
             column: AdhocMetricColumn = metric.get("column") or {}
             column_name = column.get("column_name")
             aggregate = metric.get("aggregate")
-            if column and aggregate:
+            if (
+                column
+                and isinstance(aggregate, str)
+                and aggregate
+                and isinstance(column_name, str)
+            ):
                 return f"{aggregate}({column_name})"
-            if column_name:
+            if isinstance(column_name, str) and column_name:
                 return column_name
 
     if isinstance(metric, str):
@@ -1548,6 +1579,15 @@ def split_adhoc_filters_into_base_filters(  # pylint: disable=invalid-name
                             "col": adhoc_filter.get("subject"),
                             "op": adhoc_filter.get("operator"),
                             "val": adhoc_filter.get("comparator"),
+                            **(
+                                {"grain": adhoc_filter["timeGrain"]}
+                                if adhoc_filter.get("timeGrain")
+                                else {}
+                            ),
+                            # keep dashboard provenance for semantic-view reporting
+                            **(
+                                {"isExtra": True} if adhoc_filter.get("isExtra") else {}
+                            ),
                         }
                     )
             elif expression_type == "SQL":
@@ -1634,14 +1674,18 @@ def override_user(user: User | None, force: bool = True) -> Iterator[Any]:
         if force or g.user is None:
             current = g.user
             g.user = user
-            yield
-            g.user = current
+            try:
+                yield
+            finally:
+                g.user = current
         else:
             yield
     else:
         g.user = user
-        yield
-        delattr(g, "user")
+        try:
+            yield
+        finally:
+            delattr(g, "user")
 
 
 def parse_ssl_cert(certificate: str) -> Certificate:
@@ -1955,6 +1999,76 @@ def extract_dataframe_dtypes(
     return generic_types
 
 
+def _datasource_verbose_names(datasource: Explorable | None) -> dict[str, str]:
+    """Map dataset column and saved metric names to their display labels.
+
+    Column and metric metadata may be ORM objects or plain dicts; entries without
+    a verbose name map to their own name.
+    """
+    verbose_names: dict[str, str] = {}
+    if not datasource:
+        return verbose_names
+
+    def _items(attr: str) -> list[Any]:
+        # Only real collections count; some explorables (and test doubles) expose
+        # these attributes as non-iterable placeholders.
+        value = getattr(datasource, attr, None)
+        return list(value) if isinstance(value, (list, tuple, set)) else []
+
+    sources: list[tuple[str, list[Any]]] = [
+        ("column_name", _items("columns")),
+        ("metric_name", _items("metrics")),
+    ]
+    for name_key, items in sources:
+        for item in items:
+            if isinstance(item, dict):
+                name = item.get(name_key)
+                verbose_name = item.get("verbose_name")
+            else:
+                name = getattr(item, name_key, None)
+                verbose_name = getattr(item, "verbose_name", None)
+            if isinstance(name, str) and name and name not in verbose_names:
+                verbose_names[name] = (
+                    verbose_name if isinstance(verbose_name, str) else ""
+                ) or name
+    return verbose_names
+
+
+def extract_display_labels(
+    label_map: dict[str, list[str]],
+    colnames: list[str],
+    datasource: Explorable | None = None,
+) -> list[str]:
+    """Extract display labels for a list of column names based on a label map
+    and an optional datasource.
+
+    An output column that is itself a key of ``label_map`` is resolved by its own
+    identity (the verbose name of a matching dataset column or saved metric, else
+    the name itself), so an alias given to a different output column built from
+    the same source expression never leaks onto it.
+    """
+    if not colnames:
+        return []
+
+    label_map = label_map or {}
+
+    # Build column -> label mapping (skip self-references)
+    columns_to_label: dict[str, str] = {}
+    for label, cols in label_map.items():
+        for col in cols:
+            if label != col and col not in columns_to_label:
+                columns_to_label[col] = label
+
+    verbose_names = _datasource_verbose_names(datasource)
+
+    def resolve(col: str) -> str:
+        if col not in label_map and (alias := columns_to_label.get(col)):
+            return alias
+        return verbose_names.get(col, col)
+
+    return [resolve(col) for col in colnames]
+
+
 def extract_column_dtype(col: ColumnMetadata) -> GenericDataType:
     # Check for temporal type
     if hasattr(col, "is_temporal") and col.is_temporal:
@@ -2051,9 +2165,10 @@ def remove_duplicates(
 class DateColumn:
     col_label: str
     timestamp_format: str | None = None
-    offset: int | None = None
+    offset: float | None = None
     time_shift: str | None = None
     timezone: str | None = None  # IANA timezone name
+    date_only: bool = False  # e.g. a DATE column, which the timezone cannot move
 
     def __hash__(self) -> int:
         return hash(self.col_label)
@@ -2065,15 +2180,17 @@ class DateColumn:
     def get_legacy_time_column(
         cls,
         timestamp_format: str | None,
-        offset: int | None,
+        offset: float | None,
         time_shift: str | None,
         timezone: str | None = None,
+        date_only: bool = False,
     ) -> DateColumn:
         return cls(
             timestamp_format=timestamp_format,
             offset=offset,
             time_shift=time_shift,
             timezone=timezone,
+            date_only=date_only,
             col_label=DTTM_ALIAS,
         )
 
@@ -2085,6 +2202,12 @@ def _process_datetime_column(
     """Process a single datetime column with format detection."""
     if col.timestamp_format in EPOCH_FORMATS:
         dttm_series = df[col.col_label]
+        # A DECIMAL or NUMERIC column arrives as ``Decimal`` objects, which pandas
+        # keeps in an object column and ``pd.Timestamp`` rejects.
+        if is_object_dtype(dttm_series) and any(
+            isinstance(value, Decimal) for value in dttm_series
+        ):
+            dttm_series = pd.to_numeric(dttm_series)
         if is_numeric_dtype(dttm_series):
             # Column is formatted as a numeric value
             unit = col.timestamp_format.replace("epoch_", "")
@@ -2147,6 +2270,99 @@ def _process_datetime_column(
                 )
 
 
+def _apply_date_offset(series: pd.Series, offset: pd.DateOffset) -> pd.Series:
+    """Apply a calendar offset, tolerating DST gap/repeated-hour landings.
+
+    Tz-aware ``DateOffset`` arithmetic raises when a value lands in
+    the spring-forward gap or the repeated fall-back hour. Shifting
+    the wall-clock value and re-localizing moves gap values to the
+    first valid time and gives repeated-hour values the standard-time
+    occurrence, instead of failing the whole query.
+    """
+    try:
+        return series + offset
+    except ValueError:
+        tz = getattr(series.dtype, "tz", None)
+        if tz is None:
+            raise
+        shifted = series.dt.tz_localize(None) + offset
+        return shifted.dt.tz_localize(tz, nonexistent="shift_forward", ambiguous=False)
+
+
+def _shift_dttm_series(series: pd.Series, time_shift: str) -> pd.Series:
+    """
+    Shift a datetime series by a human-readable delta, per row.
+
+    Month, quarter and year shifts are calendar operations, not fixed
+    durations: measuring the phrase once against the current date and
+    applying the resulting timedelta lands rows on wrong dates around
+    month and leap boundaries (2024-01-31 shifted by "1 month" became
+    2024-03-02 when the query ran in December). ``DateOffset`` arithmetic
+    applies the calendar shift to each value with clamping, matching the
+    time-comparison paths. Day and week shifts are calendar operations
+    too: on tz-aware values they preserve the local clock time, so a
+    "1 day" shift across a daylight-saving boundary spans 23 or 25
+    elapsed hours rather than a fixed 24, again matching
+    ``generate_join_column`` and the offset alignment paths. Sub-day
+    shifts remain fixed durations. A shift landing in the
+    spring-forward gap moves to the first valid time, and one landing
+    in the repeated fall-back hour takes the standard-time occurrence,
+    instead of failing the query. A bare phrase (``"1 month"``) shifts
+    forward: the direction is known here, unlike in
+    ``normalize_time_delta``, which stays strict for the comparison
+    join.
+
+    Other constant phrases are applied per value through
+    ``get_past_or_future``. Anchor phrases such as ``"yesterday"`` are
+    not constant -- they resolve to a single timestamp (09:00 by
+    default) -- so they fall back to one shared delta measured against
+    the current time, preserving each row's time of day instead of
+    collapsing every row to that timestamp. A phrase nothing
+    understands raises instead of silently leaving the series
+    unshifted, which would present unshifted data as shifted. An empty
+    shift is a no-op, as in ``get_since_until``.
+
+    :param series: Datetime series to shift.
+    :param time_shift: Human-readable shift, e.g. ``"1 month"``.
+    :return: The shifted series.
+    :raises QueryObjectValidationError: If the shift cannot be parsed.
+    """
+    if not time_shift.strip():
+        return series
+
+    # normalize_time_delta requires an ago/later suffix; the bare form
+    # is unambiguous here, where the shift direction is forward.
+    phrase = time_shift.strip()
+    if re.fullmatch(
+        r"[0-9]+\s+(?:second|minute|hour|day|week|month|quarter|year)s?",
+        phrase,
+        re.IGNORECASE,
+    ):
+        phrase = f"{phrase} later"
+
+    try:
+        offset = pd.DateOffset(**normalize_time_delta(phrase))
+    except TimeDeltaAmbiguousError:
+        offset = None
+
+    if offset is not None:
+        return _apply_date_offset(series, offset)
+
+    if not is_parseable_human_timedelta(time_shift):
+        raise QueryObjectValidationError(f"Invalid time shift: {time_shift!r}")
+
+    if not is_constant_human_timedelta(time_shift):
+        return series + parse_human_timedelta(time_shift)
+
+    def shift(value: pd.Timestamp) -> pd.Timestamp:
+        if pd.isna(value):
+            return value
+        truncated = value.floor("s").to_pydatetime()
+        return value + (get_past_or_future(time_shift, truncated) - truncated)
+
+    return series.map(shift)
+
+
 def normalize_dttm_col(
     df: pd.DataFrame,
     dttm_cols: tuple[DateColumn, ...] = tuple(),  # noqa: C408
@@ -2174,13 +2390,17 @@ def normalize_dttm_col(
         if _col.timezone and isinstance(_col.timezone, str):
             try:
                 tz = ZoneInfo(_col.timezone)
-                # Data is stored in UTC, convert to the dataset's configured timezone
-                # First make the datetime UTC-aware, then convert to target timezone
+                # Naive values are assumed to be UTC; values that already carry
+                # a timezone are converted from it directly
+                # A date has no time of day, so it is left as it is
                 series = df[_col.col_label]
-                if not series.empty and series.notna().any():
-                    # Convert UTC to target timezone
+                if not _col.date_only and not series.empty and series.notna().any():
                     df[_col.col_label] = (
-                        series.dt.tz_localize("UTC")
+                        (
+                            series.dt.tz_localize("UTC")
+                            if series.dt.tz is None
+                            else series
+                        )
                         .dt.tz_convert(tz)
                         .dt.tz_localize(None)  # Remove timezone info for display
                     )
@@ -2194,7 +2414,7 @@ def normalize_dttm_col(
             df[_col.col_label] += timedelta(hours=_col.offset)
 
         if _col.time_shift is not None:
-            df[_col.col_label] += parse_human_timedelta(_col.time_shift)
+            df[_col.col_label] = _shift_dttm_series(df[_col.col_label], _col.time_shift)
 
 
 def parse_boolean_string(bool_str: str | None) -> bool:
@@ -2371,7 +2591,7 @@ def remove_extra_adhoc_filters(form_data: dict[str, Any]) -> None:
 def to_int(v: Any, value_if_invalid: int = 0) -> int:
     try:
         return int(v)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return value_if_invalid
 
 
@@ -2405,3 +2625,62 @@ def get_user_agent(database: Database, source: QuerySource | None) -> str:
         return user_agent_func(database, source)
 
     return DEFAULT_USER_AGENT
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    from superset.views.utils import loads_request_json
+
+    return value if isinstance(value, dict) else loads_request_json(value)
+
+
+def get_query_log_context(query: Query | None = None) -> dict[str, Any]:
+    from superset.views.utils import get_request_json_body
+
+    payload: Any = g.get("form_data")
+    args: dict[str, Any] = {}
+    chart_id: Any = None
+    carried: dict[str, Any] = {}
+    if has_request_context():
+        payload = get_request_json_body() or request.form.get("form_data") or payload
+        args = request.args.to_dict()
+        if request.endpoint == "ChartDataRestApi.get_data":
+            chart_id = (request.view_args or {}).get("pk")
+        carried.update(session.get("query_log_context") or {})
+    carried.update(g.get("query_log_context") or {})
+    payload = _as_dict(payload)
+    form_data = {
+        **_as_dict(payload.get("form_data")),
+        **_as_dict(args.get("form_data")),
+    }
+    context = {
+        "user": get_username(),
+        "dashboard_id": to_int(
+            args.get("dashboard_id")
+            or payload.get("dashboard_id")
+            or form_data.get("dashboardId")
+        )
+        or None,
+        "chart_id": to_int(
+            chart_id or payload.get("chart_id") or form_data.get("slice_id")
+        )
+        or None,
+        "sqllab_query_id": getattr(query, "id", None),
+        **carried,
+    }
+    return {key: value for key, value in context.items() if value is not None}
+
+
+@contextmanager
+def override_query_log_context(context: dict[str, Any] | None) -> Iterator[None]:
+    previous = g.get("query_log_context")
+    g.query_log_context = {**(previous or {}), **(context or {})}
+    try:
+        yield
+    finally:
+        g.query_log_context = previous
+
+
+def get_query_log_comment(database: Database, query: Query | None = None) -> str | None:
+    if has_app_context() and (log_comment_func := app.config["QUERY_LOG_COMMENT_FUNC"]):
+        return log_comment_func(database, get_query_log_context(query))
+    return None

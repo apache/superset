@@ -22,8 +22,9 @@ from functools import partial
 from typing import Any
 
 from flask_appbuilder.models.sqla import Model
+from sqlalchemy.exc import IntegrityError
 
-from superset import db
+from superset import db, security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.database.exceptions import (
     DatabaseConnectionFailedError,
@@ -36,6 +37,7 @@ from superset.commands.database.exceptions import (
 )
 from superset.commands.database.sync_permissions import SyncPermissionsCommand
 from superset.commands.database.utils import (
+    encrypted_extra_secrets_reused,
     engine_params_changed,
     oauth2_endpoint_rebind_unsafe,
     ssh_tunnel_rebind_unsafe,
@@ -102,6 +104,22 @@ class UpdateDatabaseCommand(BaseCommand):
         # build new DB
         database = DatabaseDAO.update(self._model, self._properties)
         database.set_sqlalchemy_uri(database.sqlalchemy_uri)
+        try:
+            # Surface the UPDATE here rather than at the transaction decorator's
+            # commit, so a duplicate name can be reported as a validation error.
+            db.session.flush()
+        except IntegrityError as ex:
+            # Only a name collision becomes the validation error; anything else
+            # (e.g. a client-supplied ``uuid`` already in use) keeps its own path.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            name = self._properties.get("database_name")
+            if name and not DatabaseDAO.validate_update_uniqueness(
+                self._model_id, name
+            ):
+                raise DatabaseInvalidError(
+                    exceptions=[DatabaseExistsValidationError()]
+                ) from ex
+            raise
 
         new_catalog = database.get_default_catalog()
 
@@ -109,8 +127,7 @@ class UpdateDatabaseCommand(BaseCommand):
         # configured with multi-catalog support; if it was enabled or is enabled in the
         # update we don't update the assets
         if (
-            force_update
-            or new_catalog != original_catalog
+            (force_update or new_catalog != original_catalog)
             and not self._model.allow_multi_catalog
             and not database.allow_multi_catalog
         ):
@@ -272,14 +289,14 @@ class UpdateDatabaseCommand(BaseCommand):
             update = {"catalog": new_catalog}
             db.session.query(model).filter_by(**predicate).update(update)
 
-    def validate(self) -> None:
-        if database_name := self._properties.get("database_name"):
-            if not DatabaseDAO.validate_update_uniqueness(
-                self._model_id,
-                database_name,
-            ):
-                raise DatabaseInvalidError(exceptions=[DatabaseExistsValidationError()])
+        # The bulk update above bypasses ``saved_query_before_update``, so
+        # re-copy the saved queries' perm strings onto their dependent charts.
+        if database := db.session.query(Database).get(database_id):
+            security_manager.sync_database_saved_query_chart_perms(
+                db.session.connection(), database
+            )
 
+    def validate(self) -> None:
         if self._model:
             self._check_no_unsafe_secret_rebind()
 
@@ -305,7 +322,10 @@ class UpdateDatabaseCommand(BaseCommand):
         if "sqlalchemy_uri" in self._properties:
             submitted_uri = self._properties["sqlalchemy_uri"] or ""
             connection_identity_changed = uri_identity_changed(
-                model.sqlalchemy_uri, submitted_uri
+                model.sqlalchemy_uri,
+                submitted_uri,
+                model.extra,
+                self._properties.get("extra", model.extra),
             )
             try:
                 submitted_password = make_url_safe(submitted_uri).password
@@ -332,21 +352,18 @@ class UpdateDatabaseCommand(BaseCommand):
                 None,
                 PASSWORD_MASK,
             )
-            # encrypted_extra is a blob with per-field masks, so "reused"
-            # means unmasking the submission against the stored value
-            # changes nothing -- including not submitting it at all, which
-            # leaves the old (real) value attached unchanged.
-            encrypted_extra_reused = model.encrypted_extra not in (
-                None,
-                "",
-                "{}",
-            ) and (
-                "masked_encrypted_extra" not in self._properties
-                or model.db_engine_spec.unmask_encrypted_extra(
-                    model.encrypted_extra,
-                    self._properties["masked_encrypted_extra"],
-                )
-                == model.encrypted_extra
+            # encrypted_extra is a blob with per-field masks, so "reused" is
+            # judged per stored secret: one the submission leaves masked (or
+            # leaves out entirely) rides along. Comparing whole blobs missed a
+            # masked secret whenever any other field changed in the same save,
+            # and refused a move where every secret was re-entered unchanged.
+            encrypted_extra_reused = bool(
+                model.encrypted_extra
+            ) and encrypted_extra_secrets_reused(
+                model.db_engine_spec.encrypted_extra_sensitive_field_paths(),
+                model.encrypted_extra,
+                self._properties.get("masked_encrypted_extra"),
+                submitted="masked_encrypted_extra" in self._properties,
             )
             if uri_password_reused or encrypted_extra_reused:
                 raise DatabaseInvalidError(

@@ -21,6 +21,7 @@ import inspect
 import re
 
 import pytest
+from fastmcp.tools import Tool
 
 from superset.mcp_service.app import mcp
 from superset.mcp_service.mcp_config import MCP_TOOL_SEARCH_CONFIG
@@ -83,6 +84,35 @@ async def test_registered_tool_calling_constraints(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("include_schemas", [True, False])
+@pytest.mark.parametrize("max_desc", [150, 250, 300])
+async def test_search_list_datasets_keeps_semantic_view_steer(
+    include_schemas: bool, max_desc: int
+) -> None:
+    """Schema and hint instructions do not consume the search prose budget."""
+    tool = await mcp.get_tool("list_datasets")
+    assert tool is not None
+    entry = _create_search_result_serializer(
+        {"include_schemas": include_schemas, "max_description_length": max_desc}
+    )([tool])[0]
+    assert (
+        "For semantic views, use list_metrics for discovery and get_table"
+        in (entry["description"])
+    )
+    assert entry["description"] == _truncate_description(
+        tool.description or "", max_desc
+    )
+    instructions = _request_instructions(tool)
+    assert instructions
+    if include_schemas:
+        assert entry["inputSchema"]["properties"]["request"]["description"] == (
+            instructions
+        )
+    else:
+        assert entry["parameters_hint"] == f"request: {instructions}"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("name", CONSTRAINTS)
 async def test_registered_constraints_have_bounded_size(name: str) -> None:
     """Critical metadata has its own fixed ceiling, not an unbounded IMPORTANT block."""
@@ -91,7 +121,7 @@ async def test_registered_constraints_have_bounded_size(name: str) -> None:
     instructions = tool.parameters["properties"]["request"]["description"]
     assert len(instructions) <= 300
     entry = _create_search_result_serializer({"include_schemas": True})([tool])[0]
-    assert len(instructions) + len(entry["description"]) <= 300
+    assert len(entry["description"]) <= 300
 
 
 @pytest.mark.asyncio
@@ -104,7 +134,9 @@ async def test_oversized_registered_description_keeps_calling_constraints(
     tool = await mcp.get_tool(name)
     assert tool is not None
     oversized = tool.model_copy(
-        update={"description": "Long introduction. " * 10_000 + tool.description}
+        update={
+            "description": "Long introduction. " * 10_000 + (tool.description or "")
+        }
     )
     entry = _create_search_result_serializer({"include_schemas": include_schemas})(
         [oversized]
@@ -119,7 +151,7 @@ async def test_oversized_registered_description_keeps_calling_constraints(
             assert all(phrase in schema_text for phrase in phrases), (name, phrases)
     else:
         assert instructions in entry["parameters_hint"]
-    assert len(entry["description"]) + len(instructions) <= 300
+    assert len(entry["description"]) <= 300
 
 
 @pytest.mark.asyncio
@@ -128,7 +160,7 @@ async def test_direct_inventory_keeps_bounded_calling_metadata() -> None:
 
     The list_tools middleware inlines each request model, copying its docstring
     onto ``properties.request``. Only authored request-parameter instructions
-    count toward the 300-character cap and the prose deduction.
+    count toward the independent 300-character instruction cap.
     """
     for tool in await mcp.list_tools(run_middleware=True):
         schema = tool.to_mcp_tool().inputSchema
@@ -486,6 +518,13 @@ async def test_default_discovery_keeps_purpose_line(
 
 
 DIRECT_CATALOG_CONSTRAINTS = {
+    "duplicate_chart": (
+        "Preview by default",
+        "save_chart=true",
+        "standalone",
+        "get_chart_info first",
+        "Display the returned URL",
+    ),
     "generate_chart": (
         "save_chart=True saves",
         "MUST display chart URL",
@@ -550,11 +589,10 @@ async def test_direct_no_query_catalog_preserves_priority_guidance(
     assert len(catalog) == len(tools)
     entry = next(item for item in catalog if item["name"] == name)
     tool = next(item for item in tools if item.name == name)
-    instructions = tool.parameters["properties"]["request"]["description"]
     text = _discovery_text(entry, include_schemas)
     assert 'Wrap as {"request": {...}}.' in text
     assert all(phrase in text for phrase in DIRECT_CATALOG_CONSTRAINTS[name]), text
-    assert len(entry["description"]) + len(instructions) <= 300
+    assert len(entry["description"]) <= 300
     # A purpose paragraph survives; any subsequent paragraphs are whole, never
     # an incomplete bullet or the misleading numbered-list fragment "Workflow: 1."
     description = inspect.cleandoc(tool.description or "")
@@ -576,7 +614,7 @@ async def test_direct_catalog_oversized_prose_keeps_bounded_guidance(name: str) 
     entry = _create_search_result_serializer({"include_schemas": True})([oversized])[0]
     instructions = entry["inputSchema"]["properties"]["request"]["description"]
     assert all(phrase in instructions for phrase in DIRECT_CATALOG_CONSTRAINTS[name])
-    assert len(entry["description"]) + len(instructions) <= 300
+    assert len(entry["description"]) <= 300
 
 
 @pytest.mark.asyncio
@@ -668,3 +706,48 @@ async def test_dashboard_datasets_served_request_describes_lookup_and_caps() -> 
         assert cap["minimum"] == 0
         assert cap["maximum"] == maximum
         assert cap["default"] == maximum
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["chart", "dashboard", "dataset"])
+async def test_archive_guidance_in_tool_discovery(kind: str) -> None:
+    """Keep archive and permanent delete distinct in compact discovery."""
+    tools: dict[str, Tool] = {
+        tool.name: tool for tool in await mcp.list_tools(run_middleware=True)
+    }
+    delete: str = _truncate_description(tools[f"delete_{kind}"].description or "", 300)
+    restore: str = _truncate_description(
+        tools[f"restore_{kind}"].description or "", 300
+    )
+    for description in (delete, restore):
+        assert "Recently archived" in description
+        assert "trash" in description
+    assert "Confirm SOFT_DELETE is on" in delete
+    assert "ask the user" in delete
+    assert "If off, deletion is permanent" in delete
+    if kind == "dashboard":
+        assert "ID, UUID or slug" in delete
+        assert "managed_externally=True" in delete
+    assert "permanent" in restore.lower()
+    assert "soft_deleted" in delete
+
+    listing: Tool = tools[f"list_{kind}s"]
+    schema: str = _schema_text(listing.to_mcp_tool().inputSchema)
+    assert "deleted_state" in schema
+    assert "Recently archived" in schema
+    assert "trash" in schema
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name",
+    ["delete_chart", "restore_chart", "get_chart_info", "list_charts"],
+)
+async def test_chart_discovery_explains_dashboard_tile_titles(name: str) -> None:
+    """Point clients from a dashboard-only title to the underlying chart ID."""
+    tool: Tool | None = await mcp.get_tool(name)
+    assert tool is not None
+    schema: str = _schema_text(tool.to_mcp_tool().inputSchema)
+    assert "sliceNameOverride" in schema
+    assert "get_dashboard_layout" in schema
+    assert "chart_id" in schema

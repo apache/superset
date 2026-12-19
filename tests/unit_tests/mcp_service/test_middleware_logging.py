@@ -32,7 +32,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastmcp.exceptions import ToolError
-from fastmcp.tools.tool import ToolResult
+from fastmcp.tools import ToolResult
 from mcp import types as mt
 from sqlalchemy.exc import OperationalError
 
@@ -110,6 +110,36 @@ class TestLoggingMiddlewareOnCallTool:
         assert call_kwargs["curated_payload"]["success"] is False
         assert call_kwargs["curated_payload"]["error_type"] == "ValueError"
         assert call_kwargs["duration_ms"] >= 0
+
+    @patch("superset.mcp_service.middleware.event_logger")
+    @patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+    @pytest.mark.asyncio
+    async def test_on_call_tool_preserves_returned_error_result(
+        self, mock_get_user_id, mock_event_logger
+    ) -> None:
+        """An error returned as a result keeps isError and is logged as failed.
+
+        The tool-search call_tool proxy forwards a call whose inner middleware
+        chain has already converted the exception into an error result, so
+        the outer chain receives a returned result rather than an exception.
+        """
+        middleware = LoggingMiddleware()
+        ctx = _make_context(name="call_tool", params={"name": "create_theme"})
+        error_result = ToolResult(
+            content=[mt.TextContent(type="text", text="Error: Permission denied")],
+            is_error=True,
+        )
+        call_next = AsyncMock(return_value=error_result)
+
+        result = await middleware.on_call_tool(ctx, call_next)
+
+        assert result.is_error is True
+        assert result.content == error_result.content
+        assert result.meta is not None
+        assert "mcp_call_id" in result.meta
+        call_kwargs = mock_event_logger.log.call_args[1]
+        assert call_kwargs["curated_payload"]["success"] is False
+        assert call_kwargs["curated_payload"]["tool"] == "call_tool"
 
     @patch("superset.mcp_service.middleware.event_logger")
     @patch("superset.mcp_service.middleware.get_user_id", return_value=42)
@@ -1064,11 +1094,13 @@ class TestOnCallToolStatsMetrics:
     @patch("superset.mcp_service.middleware.event_logger")
     @patch("superset.mcp_service.middleware.get_user_id", return_value=42)
     @pytest.mark.asyncio
-    async def test_metric_uses_resolved_tool_name_for_call_tool_proxy(
-        self, mock_get_user_id, mock_event_logger, mock_stats
+    async def test_forwarded_success_is_not_recounted_by_call_tool_proxy(
+        self,
+        mock_get_user_id: MagicMock,
+        mock_event_logger: MagicMock,
+        mock_stats: MagicMock,
     ) -> None:
-        """When invoked via the call_tool search proxy, the metric key
-        must use the real tool name, not the literal 'call_tool'."""
+        """The outer proxy must not repeat the inner tool's success metrics."""
         middleware = LoggingMiddleware()
         ctx = _make_context(
             name="call_tool",
@@ -1078,8 +1110,43 @@ class TestOnCallToolStatsMetrics:
 
         await middleware.on_call_tool(ctx, call_next)
 
+        mock_stats.instance.incr.assert_not_called()
+        mock_stats.instance.timing.assert_not_called()
+
+    @patch("superset.mcp_service.middleware.stats_logger_manager")
+    @patch("superset.mcp_service.middleware.event_logger")
+    @patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("error", "outcome"),
+        [(ValueError("bad arguments"), "warning"), (RuntimeError("boom"), "error")],
+    )
+    async def test_proxy_level_exception_is_still_counted(
+        self,
+        mock_get_user_id: MagicMock,
+        mock_event_logger: MagicMock,
+        mock_stats: MagicMock,
+        error: Exception,
+        outcome: str,
+    ) -> None:
+        """De-duplication must not suppress an exception raised by the proxy."""
+        middleware = LoggingMiddleware()
+        ctx = _make_context(
+            name="call_tool",
+            params={"name": "list_datasets", "arguments": {}},
+        )
+        call_next = AsyncMock(side_effect=error)
+
+        with pytest.raises(type(error), match=str(error)):
+            await middleware.on_call_tool(ctx, call_next)
+
         mock_stats.instance.incr.assert_called_once_with(
-            "mcp.tool.list_datasets.success"
+            f"mcp.tool.list_datasets.{outcome}"
+        )
+        mock_stats.instance.timing.assert_called_once()
+        assert (
+            mock_stats.instance.timing.call_args.args[0]
+            == "mcp.tool.list_datasets.time"
         )
 
     @patch("superset.mcp_service.middleware.logger")
@@ -1124,6 +1191,67 @@ class TestOnCallToolStatsMetrics:
 
         warning_messages = [c.args[0] for c in mock_logger.warning.call_args_list]
         assert any("Failed to emit MCP tool metrics" in m for m in warning_messages)
+
+
+class TestConfiguredCallToolProxyName:
+    """The call proxy name comes from MCP_TOOL_SEARCH_CONFIG, not a literal."""
+
+    @staticmethod
+    def _app_with_proxy(name: str) -> MagicMock:
+        app = MagicMock()
+        app.config = {"MCP_TOOL_SEARCH_CONFIG": {"call_tool_name": name}}
+        return app
+
+    def test_resolves_configured_proxy_name(self) -> None:
+        with patch(
+            "superset.mcp_service.flask_singleton.get_flask_app",
+            return_value=self._app_with_proxy("invoke_tool"),
+        ):
+            assert (
+                LoggingMiddleware._resolve_tool_name(
+                    "invoke_tool", {"name": "list_datasets"}
+                )
+                == "list_datasets"
+            )
+            # The default literal is no longer the proxy once renamed.
+            assert (
+                LoggingMiddleware._resolve_tool_name(
+                    "call_tool", {"name": "list_datasets"}
+                )
+                is None
+            )
+
+    def test_falls_back_to_default_without_a_flask_app(self) -> None:
+        with patch(
+            "superset.mcp_service.flask_singleton.get_flask_app",
+            side_effect=RuntimeError("no app"),
+        ):
+            assert LoggingMiddleware._call_tool_proxy_name() == "call_tool"
+
+    @patch("superset.mcp_service.middleware.stats_logger_manager")
+    @patch("superset.mcp_service.middleware.event_logger")
+    @patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+    @pytest.mark.asyncio
+    async def test_forwarded_failure_through_renamed_proxy_is_not_recounted(
+        self, mock_get_user_id, mock_event_logger, mock_stats
+    ) -> None:
+        middleware = LoggingMiddleware()
+        ctx = _make_context(name="invoke_tool", params={"name": "list_datasets"})
+        call_next = AsyncMock(
+            return_value=ToolResult(
+                content=[mt.TextContent(type="text", text="bad arguments")],
+                is_error=True,
+            )
+        )
+
+        with patch(
+            "superset.mcp_service.flask_singleton.get_flask_app",
+            return_value=self._app_with_proxy("invoke_tool"),
+        ):
+            await middleware.on_call_tool(ctx, call_next)
+
+        mock_stats.instance.incr.assert_not_called()
+        mock_stats.instance.timing.assert_not_called()
 
 
 class TestResolveMetricToolName:
@@ -1395,3 +1523,262 @@ class TestAppContextFixForAuditRows:
 
         mock_get_app_context_manager.assert_called_once()
         mock_event_logger.log.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["on_call_tool", "on_message"])
+@pytest.mark.parametrize("guest", [False, True])
+@pytest.mark.parametrize("raises", [False, True])
+async def test_logging_clears_guest_principal(
+    method: str, guest: bool, raises: bool
+) -> None:
+    """Neither logging entry point may leave a resolved identity for the next call."""
+    from superset.mcp_service.auth import _mcp_guest_var
+
+    async def call_next(context: Any) -> str:
+        """Simulate auth resolving a principal before completing or failing."""
+        _mcp_guest_var.set(guest)
+        if raises:
+            raise ValueError("invalid argument")
+        return "ok"
+
+    token = _mcp_guest_var.set(None)
+    try:
+        with (
+            patch("superset.mcp_service.middleware.event_logger"),
+            patch("superset.mcp_service.middleware.get_user_id", return_value=None),
+        ):
+            call = getattr(LoggingMiddleware(), method)
+            if raises:
+                with pytest.raises(ValueError, match="invalid argument"):
+                    await call(_make_context(), call_next)
+            else:
+                assert await call(_make_context(), call_next) == "ok"
+        assert _mcp_guest_var.get() is None
+    finally:
+        _mcp_guest_var.reset(token)
+
+
+_TOOL_CALL_SECRETS: dict[str, Any] = {
+    "request": {
+        "dataset_id": 7,
+        "sqlalchemy_uri": "postgresql://scott:tiger@db.example.com:5432/prod",
+        "api_key": "sk-live-1234",
+        "client_secret": "oauth-secret",
+        "encrypted_extra": '{"credentials_info": {"private_key": "-----BEGIN"}}',
+        "extra": '{"auth": {"refresh_token": "rt-5678"}}',
+    },
+    "headers": {"Authorization": "Bearer abc", "Cookie": "session=xyz"},
+    "draft_token": "draft-9",
+}
+_TOOL_CALL_SECRET_VALUES = (
+    "tiger",
+    "sk-live-1234",
+    "oauth-secret",
+    "-----BEGIN",
+    "rt-5678",
+    "Bearer abc",
+    "session=xyz",
+    "draft-9",
+)
+
+
+def _assert_params_redacted_like_event_log(params: dict[str, Any]) -> None:
+    """MCP params get the masking of the HTTP event log, not a list of their own."""
+    from superset.utils.log import REDACTION_MASK
+
+    assert not any(secret in str(params) for secret in _TOOL_CALL_SECRET_VALUES)
+    assert params["request"]["api_key"] == REDACTION_MASK
+    assert params["request"]["client_secret"] == REDACTION_MASK
+    assert params["headers"]["Authorization"] == REDACTION_MASK
+    assert params["draft_token"] == REDACTION_MASK
+    # Non-secret context stays readable.
+    assert params["request"]["dataset_id"] == 7
+
+
+@patch("superset.mcp_service.middleware.event_logger")
+@patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+@pytest.mark.asyncio
+async def test_on_call_tool_redacts_params_like_event_log(
+    mock_get_user_id, mock_event_logger
+) -> None:
+    ctx = _make_context(name="update_database", params=_TOOL_CALL_SECRETS)
+
+    await LoggingMiddleware().on_call_tool(ctx, AsyncMock(return_value="ok"))
+
+    payload = mock_event_logger.log.call_args.kwargs["curated_payload"]
+    assert payload["tool"] == "update_database"
+    assert payload["success"] is True
+    _assert_params_redacted_like_event_log(payload["params"])
+
+
+@patch("superset.mcp_service.middleware.event_logger")
+@patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+@pytest.mark.asyncio
+async def test_on_message_redacts_params_like_event_log(
+    mock_get_user_id, mock_event_logger
+) -> None:
+    ctx = _make_context(
+        method="resources/read", name="database", params=_TOOL_CALL_SECRETS
+    )
+
+    await LoggingMiddleware().on_message(ctx, AsyncMock(return_value="ok"))
+
+    payload = mock_event_logger.log.call_args.kwargs["curated_payload"]
+    _assert_params_redacted_like_event_log(payload["params"])
+
+
+@patch("superset.mcp_service.middleware.event_logger")
+@patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+@pytest.mark.asyncio
+async def test_size_exceeded_event_redacts_params_like_event_log(
+    mock_get_user_id, mock_event_logger
+) -> None:
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+
+    ctx = _make_context(name="update_database", params=_TOOL_CALL_SECRETS)
+
+    with pytest.raises(ToolError):
+        await ResponseSizeGuardMiddleware(max_bytes=100).on_call_tool(
+            ctx, AsyncMock(return_value={"data": "x" * 10000})
+        )
+
+    payload = mock_event_logger.log.call_args.kwargs["curated_payload"]
+    assert payload["tool"] == "update_database"
+    _assert_params_redacted_like_event_log(payload["params"])
+
+
+@patch("superset.mcp_service.middleware.event_logger")
+@patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+@pytest.mark.asyncio
+async def test_on_call_tool_masks_credential_objects_whole(
+    mock_get_user_id, mock_event_logger
+) -> None:
+    """The field names inside a credential object are not logged either."""
+    from superset.utils.log import REDACTION_MASK
+
+    params = {
+        "request": {
+            "credentials": {"inner-field-name": "v"},
+            "encrypted_extra": {"credentials": {"inner-key-name": "v"}},
+        }
+    }
+    ctx = _make_context(name="update_database", params=params)
+
+    await LoggingMiddleware().on_call_tool(ctx, AsyncMock(return_value="ok"))
+
+    logged = mock_event_logger.log.call_args.kwargs["curated_payload"]["params"]
+    assert logged == {
+        "request": {
+            "credentials": REDACTION_MASK,
+            "encrypted_extra": {"credentials": REDACTION_MASK},
+        }
+    }
+    assert "inner-" not in str(logged)
+
+
+_LOG_FAILURE_MARKER = "CANARY-log-failure-text-7a2e"
+
+
+async def _run_logged_path(path: str) -> None:
+    """Drive one middleware path that writes an event-log row."""
+    from superset.mcp_service.middleware import (
+        GlobalErrorHandlerMiddleware,
+        ResponseSizeGuardMiddleware,
+    )
+
+    params = {"password": _LOG_FAILURE_MARKER}
+    ok = AsyncMock(return_value={"data": "x" * 10000})
+    if path == "tool_call":
+        ctx = _make_context(name="update_database", params=params)
+        await LoggingMiddleware().on_call_tool(ctx, ok)
+    elif path == "message":
+        ctx = _make_context(name="update_database", params=params)
+        await LoggingMiddleware().on_message(ctx, ok)
+    elif path == "size_exceeded":
+        ctx = _make_context(name="update_database", params=params)
+        with pytest.raises(ToolError):
+            await ResponseSizeGuardMiddleware(max_bytes=100).on_call_tool(ctx, ok)
+    elif path == "size_exceeded_png":
+        ctx = _make_context(name="get_chart_preview", params=params)
+        png = AsyncMock(return_value={"content": {"type": "png", "data": "x" * 5000}})
+        with pytest.raises(ToolError):
+            await ResponseSizeGuardMiddleware(
+                max_bytes=10_000_000, png_max_bytes=100
+            ).on_call_tool(ctx, png)
+    elif path == "truncation":
+        ctx = _make_context(name="execute_sql", params=params)
+        row = {f"col_{i}": f"value_{i}" for i in range(10)}
+        rows = AsyncMock(
+            return_value={"status": "success", "rows": [row] * 200, "row_count": 200}
+        )
+        await ResponseSizeGuardMiddleware(max_bytes=500).on_call_tool(ctx, rows)
+    elif path == "error_event":
+        ctx = _make_context(name="update_database", params=params)
+        with pytest.raises(ToolError):
+            await GlobalErrorHandlerMiddleware().on_message(
+                ctx, AsyncMock(side_effect=ValueError("bad param"))
+            )
+    else:  # pragma: no cover
+        raise AssertionError(path)
+
+
+class _FailingEventLogger:
+    """An event sink whose writes raise, as a failing database or logger would."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+        self.calls: list[str] = []
+
+    def log(self, *args: Any, **kwargs: Any) -> None:
+        self.calls.append(kwargs.get("action", ""))
+        raise self.error
+
+
+_PARAMS_PATHS = ["tool_call", "message", "size_exceeded"]
+_SINK_PATHS = [
+    *_PARAMS_PATHS,
+    "size_exceeded_png",
+    "truncation",
+    "error_event",
+]
+
+
+@pytest.mark.parametrize(
+    ("failure", "path"),
+    [("redactor", path) for path in _PARAMS_PATHS]
+    + [("sink", path) for path in _SINK_PATHS],
+)
+@pytest.mark.asyncio
+async def test_log_failure_warning_omits_exception_text(
+    failure: str, path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failed event write is logged by exception type and a fixed message.
+
+    The exception text can quote the logged params, so it never reaches the log:
+    not in the message, and not through ``exc_info``.
+    """
+    error = RuntimeError(f"cannot write {_LOG_FAILURE_MARKER}")
+    event_logger: Any = _FailingEventLogger(error) if failure == "sink" else MagicMock()
+    with (
+        patch("superset.mcp_service.middleware.event_logger", event_logger),
+        patch("superset.mcp_service.middleware.get_user_id", return_value=42),
+        caplog.at_level("DEBUG"),
+    ):
+        if failure == "sink":
+            await _run_logged_path(path)
+        else:
+            with patch(
+                "superset.mcp_service.middleware.redact_request_payload",
+                side_effect=error,
+            ):
+                await _run_logged_path(path)
+    if failure == "sink":
+        assert event_logger.calls, "the event write was attempted"
+
+    failures = [r for r in caplog.records if "Failed to log" in r.getMessage()]
+    assert failures, "the failed write is reported"
+    assert all("RuntimeError" in r.getMessage() for r in failures)
+    assert all(r.exc_info is None and not r.exc_text for r in failures)
+    assert _LOG_FAILURE_MARKER not in caplog.text
+    assert "Traceback" not in caplog.text

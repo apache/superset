@@ -170,3 +170,44 @@ test('preserves an optional shared color scale through construction and selector
     selector({ ...config, colorScale: undefined }).colorScale,
   ).toBeUndefined();
 });
+
+test('camelizes chart display labels only at the datasource top level', () => {
+  const chartDisplayLabels = {
+    '12': { country_name: 'Country', sum__SP_POP_TOTL: 'Population' },
+  };
+  const datasource = { chart_display_labels: chartDisplayLabels };
+  const props = new ChartProps({ datasource, theme: supersetTheme });
+
+  expect(props.datasource.chartDisplayLabels).toBe(chartDisplayLabels);
+  expect(props.datasource.chartDisplayLabels?.['12']).toEqual({
+    country_name: 'Country',
+    sum__SP_POP_TOTL: 'Population',
+  });
+  expect(props.rawDatasource).toBe(datasource);
+});
+
+test.each(['Sales', '', null])(
+  'Mixed native axis titles hydrate left/right independently: %s',
+  title => {
+    const formData = {
+      viz_type: 'mixed_timeseries',
+      x_axis_title: title,
+      y_axis_title: title,
+      yAxisTitleSecondary: 'Right axis',
+      yAxisIndex: 1,
+      yAxisIndexB: 0,
+    };
+    const props = new ChartProps({
+      width: 800,
+      height: 600,
+      formData,
+      theme: supersetTheme,
+    });
+    expect(props.rawFormData.y_axis_title).toBe(title);
+    expect(props.formData.xAxisTitle).toBe(title);
+    expect(props.formData.yAxisTitle).toBe(title);
+    expect(props.formData.yAxisTitleSecondary).toBe('Right axis');
+    expect(props.formData.yAxisIndex).toBe(1);
+    expect(props.formData.yAxisIndexB).toBe(0);
+  },
+);

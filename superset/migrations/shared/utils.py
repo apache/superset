@@ -54,6 +54,11 @@ logger = logging.getLogger("alembic.env")
 DEFAULT_BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 1000))
 
 
+def is_mysql() -> bool:
+    """Return whether the migration connection uses MySQL or MariaDB."""
+    return isinstance(op.get_bind().dialect, MySQLDialect)
+
+
 def get_table_column(
     table_name: str,
     column_name: str,
@@ -103,6 +108,25 @@ def table_has_index(table: str, index: str) -> bool:
 
     try:
         return any(ind["name"] == index for ind in insp.get_indexes(table))
+    except NoSuchTableError:
+        return False
+
+
+def table_has_check_constraint(table: str, constraint: str) -> bool:
+    """
+    Checks if a check constraint exists in a given table.
+
+    :param table: A table name
+    :param constraint: A check constraint name
+    :returns: True if the check constraint exists in the table
+    """
+
+    insp = inspect(op.get_context().bind)
+
+    try:
+        return any(
+            check["name"] == constraint for check in insp.get_check_constraints(table)
+        )
     except NoSuchTableError:
         return False
 

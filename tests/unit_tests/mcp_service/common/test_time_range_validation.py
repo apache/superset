@@ -17,10 +17,8 @@
 
 """Unit tests for the shared MCP time_range validator.
 
-These cases mirror the live-testing findings from SC-114824: values that
-superset.utils.date_parser.get_since_until() silently resolves to an
-unbounded (None, today) range -- rather than raising -- must be rejected
-here instead of reaching that function.
+Malformed ranges are rejected by the shared parser; MCP preserves its field-level
+error guidance and shorthand normalization.
 """
 
 from __future__ import annotations
@@ -29,12 +27,15 @@ from datetime import datetime
 
 import pytest
 from freezegun import freeze_time
+from pydantic import ValidationError
 
 from superset.commands.chart.exceptions import TimeRangeParseFailError
 from superset.mcp_service.common.time_range_validation import (
     BRACKET_SHORTHAND_TO_TIME_RANGE,
     validate_time_range,
 )
+from superset.mcp_service.dataset.schemas import QueryDatasetRequest
+from superset.mcp_service.semantic_layer.schemas import GetTableRequest
 from superset.utils.date_parser import get_since_until
 
 
@@ -138,10 +139,8 @@ class TestValidateTimeRangeSubDayLast:
     )
     @freeze_time("2026-08-05 12:00:00")
     def test_sub_day_last_normalizes(self, value: str, expected: str) -> None:
-        # get_since_until() now resolves the raw value on its own (the
-        # since > until mismatch this rewrite worked around was fixed at
-        # the source); pin that the rewrite's explicit DATEADD form stays
-        # equivalent to what the raw value already resolves to.
+        # Keep the explicit DATEADD rewrite equivalent to get_since_until() on the
+        # original value.
         raw_since, raw_until = get_since_until(time_range=value)
         assert raw_since is not None
         assert raw_until is not None
@@ -186,6 +185,7 @@ class TestValidateTimeRangeSubDayLast:
         with pytest.raises(ValueError, match="Unrecognized time_range"):
             validate_time_range("last hour")
 
+    @pytest.mark.usefixtures("utc_timezone")
     def test_next_sub_day_passes_through_unchanged(self) -> None:
         """ "Next <sub-day unit>" doesn't hit the since/until mismatch --
         get_since_until() anchors both the "now"-based since and the
@@ -230,7 +230,7 @@ class TestValidateTimeRangeBracketShorthand:
 
 class TestValidateTimeRangeRejectsSilentFailures:
     """Regression guard: values that silently produced a full-table match
-    (SC-114824) must now raise instead."""
+    must now raise instead."""
 
     @pytest.mark.parametrize(
         "value",
@@ -244,11 +244,8 @@ class TestValidateTimeRangeRejectsSilentFailures:
         ],
     )
     def test_previously_silent_values_now_raise(self, value: str) -> None:
-        # Confirm the premise: get_since_until() really does silently
-        # discard this value (unbounded start, no exception) before
-        # asserting our validator closes the gap.
-        since, until = get_since_until(time_range=value)
-        assert since is None
+        with pytest.raises(TimeRangeParseFailError):
+            get_since_until(time_range=value)
 
         with pytest.raises(ValueError, match="Unrecognized time_range"):
             validate_time_range(value)
@@ -285,10 +282,68 @@ class TestValidateTimeRangeRejectsMalformedPrefixes:
             validate_time_range(value)
 
     def test_prefix_lookalike_that_silently_matches_is_rejected(self) -> None:
-        """'Lasagna' starts with neither prefix but shares 'Las' -- it takes
-        the silent unbounded path, not the raising one."""
-        since, _ = get_since_until(time_range="Lasagna")
-        assert since is None
+        """A prefix lookalike is rejected by both the parser and MCP."""
+        with pytest.raises(TimeRangeParseFailError):
+            get_since_until(time_range="Lasagna")
 
         with pytest.raises(ValueError, match="Unrecognized time_range"):
             validate_time_range("Lasagna")
+
+
+@pytest.mark.parametrize("request_type", [QueryDatasetRequest, GetTableRequest])
+@pytest.mark.parametrize("value", ["", "  ", "\t\n"])
+def test_temporal_filter_rejects_blank_range(
+    request_type: type[QueryDatasetRequest] | type[GetTableRequest], value: str
+) -> None:
+    """Reject blank filter values at the request boundary before query execution."""
+    with pytest.raises(ValidationError, match="non-empty"):
+        request_type.model_validate(
+            {
+                "dataset_id": 1,
+                "metrics": ["count"],
+                "filters": [{"col": "ds", "op": "TEMPORAL_RANGE", "val": value}],
+            }
+        )
+
+
+@pytest.mark.parametrize("request_type", [QueryDatasetRequest, GetTableRequest])
+@pytest.mark.parametrize("value", ["", "  "])
+def test_top_level_range_preserves_blank_default(
+    request_type: type[QueryDatasetRequest] | type[GetTableRequest], value: str
+) -> None:
+    """Optional top-level ranges still normalize blank input to the empty default."""
+    request: QueryDatasetRequest | GetTableRequest = request_type.model_validate(
+        {"dataset_id": 1, "metrics": ["count"], "time_range": value}
+    )
+    assert request.time_range == ""
+
+
+@pytest.mark.parametrize("request_type", [QueryDatasetRequest, GetTableRequest])
+@pytest.mark.parametrize("value", ["No filter", "Last week", "2024-01-01 : 2024-02-01"])
+def test_temporal_filter_preserves_valid_range(
+    request_type: type[QueryDatasetRequest] | type[GetTableRequest], value: str
+) -> None:
+    """Valid temporal filters retain the shared range grammar."""
+    request: QueryDatasetRequest | GetTableRequest = request_type.model_validate(
+        {
+            "dataset_id": 1,
+            "metrics": ["count"],
+            "filters": [{"col": "ds", "op": "TEMPORAL_RANGE", "val": value}],
+        }
+    )
+    assert request.filters[0].val == value
+
+
+@pytest.mark.parametrize("request_type", [QueryDatasetRequest, GetTableRequest])
+def test_non_temporal_filter_preserves_blank_value(
+    request_type: type[QueryDatasetRequest] | type[GetTableRequest],
+) -> None:
+    """An equality filter can intentionally match an empty string."""
+    request: QueryDatasetRequest | GetTableRequest = request_type.model_validate(
+        {
+            "dataset_id": 1,
+            "metrics": ["count"],
+            "filters": [{"col": "name", "op": "==", "val": ""}],
+        }
+    )
+    assert request.filters[0].val == ""

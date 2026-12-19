@@ -16,12 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { SemanticDimensionSupport } from '@superset-ui/chart-controls';
 import { Column } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
-import {
-  cachedSupersetGet,
-  supersetGetCache,
-} from 'src/utils/cachedSupersetGet';
+import { cachedSupersetGet } from 'src/utils/cachedSupersetGet';
 
 /**
  * Shared semantic-view structure helpers. This module is deliberately
@@ -56,7 +54,7 @@ export const mapSemanticTypeToGenericDataType = (
   }
 
   if (
-    /(\b(u?int\d*)\b|\bfloat\d*\b|\bdouble\b|\bdecimal\d*\b|\bnumber\b)/.test(
+    /(\b(u?int\d*|integer|bigint|smallint|tinyint|numeric|real|halffloat)\b|\bfloat\d*\b|\bdouble\b|\bdecimal\d*\b|\bnumber\b)/.test(
       normalized,
     )
   ) {
@@ -78,7 +76,12 @@ export const mapSemanticTypeToGenericDataType = (
 export interface SemanticViewStructure {
   name?: string;
   semantic_selection_version?: string;
-  dimensions: { name: string; type: string }[];
+  dimensions: ({
+    name: string;
+    type: string;
+    grain?: string | null;
+    verbose_name?: string | null;
+  } & Partial<SemanticDimensionSupport>)[];
   metrics: { name: string; definition: string }[];
 }
 
@@ -94,28 +97,19 @@ export const fetchSemanticViewStructure = async (
   semanticViewId: number | string,
 ): Promise<SemanticViewStructure> => {
   const endpoint = `/api/v1/semantic_view/${semanticViewId}/structure`;
-  try {
-    const response = await cachedSupersetGet({ endpoint });
-    const {
-      name,
-      dimensions = [],
-      metrics = [],
-      semantic_selection_version,
-    } = response.json?.result ?? {};
-    return {
-      name,
-      dimensions,
-      metrics,
-      semantic_selection_version: semantic_selection_version ?? undefined,
-    };
-  } catch (error) {
-    // cacheWrapper caches the promise itself and never evicts on rejection, so
-    // a single failed response would poison this endpoint for the rest of the
-    // page session. Evict on error so a later call refetches — mirroring the
-    // regular-dataset drill branch (hooks/apiResources/datasets.ts).
-    supersetGetCache.delete(endpoint);
-    throw error;
-  }
+  const response = await cachedSupersetGet({ endpoint });
+  const {
+    name,
+    dimensions = [],
+    metrics = [],
+    semantic_selection_version,
+  } = response.json?.result ?? {};
+  return {
+    name,
+    dimensions,
+    metrics,
+    semantic_selection_version: semantic_selection_version ?? undefined,
+  };
 };
 
 /**
@@ -126,11 +120,21 @@ export const fetchSemanticViewStructure = async (
  */
 export const semanticViewDimensionsToColumns = (
   dimensions: SemanticViewStructure['dimensions'],
-): Column[] =>
-  dimensions.map(dim => {
+): Column[] => {
+  type Dimension = SemanticViewStructure['dimensions'][number];
+  // Older cached structure responses can still contain grain variants.
+  const byName = new Map<string, Dimension>();
+  dimensions.forEach(dimension => {
+    const existing = byName.get(dimension.name);
+    if (!existing || (!dimension.grain && existing.grain)) {
+      byName.set(dimension.name, dimension);
+    }
+  });
+  return Array.from(byName.values(), dim => {
     const mappedType = mapSemanticTypeToGenericDataType(dim.type);
     return {
       column_name: dim.name,
+      verbose_name: dim.verbose_name ?? undefined,
       type: dim.type,
       is_dttm: mappedType === GenericDataType.Temporal,
       type_generic: mappedType,
@@ -138,3 +142,4 @@ export const semanticViewDimensionsToColumns = (
       groupby: true,
     };
   });
+};

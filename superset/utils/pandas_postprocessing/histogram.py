@@ -69,20 +69,23 @@ def histogram(
     if groupby is None:
         groupby = []
 
-    # drop empty values from the target column
-    df = df.dropna(subset=[column])
-    if df.empty:
-        return df
-
-    # convert to numeric, coercing errors to NaN
-    df.loc[:, column] = to_numeric(df[column], errors="coerce")
-
-    # check if the column contains non-numeric values
-    if df[column].isna().any():
+    # Convert to numeric, coercing errors to NaN. Null values are kept in
+    # the frame so that a group whose values are all null still appears in
+    # the result with zero counts; only non-null values that fail to parse
+    # as numbers are an error.
+    df = df.copy()
+    numeric = to_numeric(df[column], errors="coerce")
+    if (df[column].notna() & numeric.isna()).any():
         raise ValueError(f"Column '{column}' contains non-numeric values")
+    df[column] = numeric
 
-    # calculate the histogram bin edges
-    bin_edges = np.histogram_bin_edges(df[column], bins=bins)
+    # Bin edges are computed from the non-null values only. When there are
+    # none, there is nothing to bin.
+    valid = df[column].dropna()
+    if valid.empty:
+        return df.iloc[0:0]
+
+    bin_edges = np.histogram_bin_edges(valid, bins=bins)
 
     # convert the bin edges to strings
     bin_edges_str = [
@@ -91,8 +94,7 @@ def histogram(
 
     def hist_values(series: Series) -> np.ndarray:
         # we might have NaN values as the result of grouping so we need to drop them
-        result = np.histogram(series.dropna(), bins=bin_edges)[0]
-        return result if not cumulative else np.cumsum(result)
+        return np.histogram(series.dropna(), bins=bin_edges)[0]
 
     if len(groupby) == 0:
         # without grouping
@@ -101,14 +103,19 @@ def histogram(
     else:
         # with grouping
         histogram_df = (
-            df.groupby(groupby)[column]
+            df.groupby(groupby, dropna=False)[column]
             .apply(lambda x: Series(hist_values(x)))
             .unstack(fill_value=0)
         )
         histogram_df.columns = bin_edges_str
 
+    # normalize by the total count of data points before accumulating, so that a
+    # cumulative histogram shows the share of data points up to each bin
     if normalize:
         histogram_df = histogram_df / histogram_df.values.sum()
+
+    if cumulative:
+        histogram_df = histogram_df.cumsum(axis=1)
 
     # reorder the columns to have the groupby columns first
     histogram_df = histogram_df.reset_index().loc[:, groupby + bin_edges_str]

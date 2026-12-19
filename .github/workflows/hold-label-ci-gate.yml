@@ -47,8 +47,16 @@ jobs:
                 per_page: 100,
               });
 
+            // The wiki labeler trigger starts the run that turns the
+            // check-hold-label status into a failure for this hold, so
+            // leave it running. (wiki-labeler.yml itself runs on
+            // workflow_run with the default branch's head SHA, so it is
+            // never in this list.)
+            const keep = ['.github/workflows/wiki-labeler-trigger.yml'];
             const active = runs.filter(r =>
               ['in_progress', 'queued', 'waiting', 'requested', 'pending'].includes(r.status)
+              && !keep.includes(r.path)
+              && r.id !== context.runId
             );
 
             core.info(`Found ${active.length} active run(s) to cancel for SHA ${sha}`);
@@ -98,7 +106,14 @@ jobs:
                 per_page: 100,
               });
 
-            const cancelled = runs.filter(r => r.conclusion === 'cancelled');
+            // A re-run trigger would replay its original event, which can
+            // be a full wiki labeling pass that puts back a cleared
+            // hold:audit-* label. The unlabeled event already started a
+            // trigger run of its own.
+            const cancelled = runs.filter(r =>
+              r.conclusion === 'cancelled'
+              && r.path !== '.github/workflows/wiki-labeler-trigger.yml'
+            );
             core.info(`Found ${cancelled.length} cancelled run(s) to re-trigger for SHA ${sha}`);
 
             for (const run of cancelled) {

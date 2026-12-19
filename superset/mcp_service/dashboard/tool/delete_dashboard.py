@@ -39,6 +39,13 @@ from superset.mcp_service.dashboard.schemas import (
     DeleteDashboardRequest,
     DeleteDashboardResponse,
 )
+from superset.mcp_service.dashboard.tool.governance_utils import (
+    managed_dashboard_refusal,
+)
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 
 if TYPE_CHECKING:
     from superset.models.dashboard import Dashboard
@@ -86,6 +93,53 @@ def _routes_to_soft_delete() -> bool:
     return issubclass(Dashboard, SoftDeleteMixin) and is_feature_enabled("SOFT_DELETE")
 
 
+def _pre_delete_refusal(
+    dashboard: "Dashboard | None", identifier: int | str
+) -> DeleteDashboardResponse | None:
+    """Reject a missing or externally managed dashboard before deleting it."""
+    if dashboard is None:
+        display_id: str = str(identifier)[:200]
+        message: str = (
+            f"No dashboard found with identifier: {display_id}. "
+            "Use list_dashboards to get valid dashboard IDs."
+        )
+        return DeleteDashboardResponse(
+            success=False, error=message, error_type="NotFound"
+        )
+
+    refusal: str | None = managed_dashboard_refusal(dashboard)
+    if refusal is None:
+        return None
+
+    from superset import security_manager
+    from superset.exceptions import SupersetSecurityException
+
+    try:
+        security_manager.raise_for_editorship(dashboard)
+    except SupersetSecurityException:
+        return DeleteDashboardResponse(
+            success=False,
+            permission_denied=True,
+            error="You do not have permission to delete this dashboard.",
+            error_type="Forbidden",
+        )
+    except SQLAlchemyError:
+        _rollback()
+        logger.exception("Editorship check failed during delete_dashboard")
+        return DeleteDashboardResponse(
+            success=False,
+            error=(
+                "Failed to verify dashboard edit permission due to a database error."
+            ),
+            error_type="LookupFailed",
+        )
+    return DeleteDashboardResponse(
+        success=False,
+        managed_externally=True,
+        error=refusal,
+    )
+
+
 @tool(
     tags=["mutate"],
     class_permission_name="Dashboard",
@@ -100,16 +154,17 @@ def _routes_to_soft_delete() -> bool:
 async def delete_dashboard(
     request: DeleteDashboardRequest, ctx: Context
 ) -> DeleteDashboardResponse:
-    """Delete a dashboard.
+    """Delete a dashboard by ID, UUID or slug.
 
-    Identify the dashboard by numeric ID, UUID string, or slug. When the
-    ``SOFT_DELETE`` feature flag is enabled the dashboard is moved to trash and
-    can be restored by an owner or Admin; otherwise the delete is permanent and
-    cannot be undone. The ``soft_deleted`` response field reports which
-    happened. It removes the dashboard container only — the charts on it are
-    NOT deleted. The caller must be an editor of the dashboard (owners and
-    Admins qualify); dashboards with attached alerts/reports cannot be
-    deleted until those are removed.
+    Confirm SOFT_DELETE is on to archive. If unsure, ask the user.
+    If off, deletion is permanent. On success, soft_deleted is true for
+    soft deletes to Recently archived (trash), false otherwise.
+
+    If managed_externally=True, do not retry or seek permissions.
+
+    The caller must be an editor of the dashboard (owners and Admins qualify).
+    Deleting a dashboard does NOT delete its charts. Dashboards with
+    attached alerts/reports cannot be deleted until those are removed.
 
     Example:
     ```json
@@ -146,13 +201,12 @@ async def delete_dashboard(
             error="Dashboard lookup failed due to a database error.",
             error_type="LookupFailed",
         )
-    if not dashboard:
-        display_id = str(request.identifier)[:200]
-        msg = (
-            f"No dashboard found with identifier: {display_id}. "
-            "Use list_dashboards to get valid dashboard IDs."
-        )
-        return DeleteDashboardResponse(success=False, error=msg, error_type="NotFound")
+    pre_delete_refusal: DeleteDashboardResponse | None = _pre_delete_refusal(
+        dashboard, request.identifier
+    )
+    if pre_delete_refusal is not None:
+        return pre_delete_refusal
+    assert dashboard is not None
 
     dashboard_id = dashboard.id
     # Dashboard titles are user-controlled and must remain exact in responses.
@@ -217,15 +271,16 @@ async def delete_dashboard(
             )
         except (CommandException, SQLAlchemyError, ValueError) as ex:
             _rollback()
-            await ctx.error("Dashboard delete failed: %s: %s" % (type(ex).__name__, ex))
-            # Raw SQLAlchemy text can leak SQL or connection details; command
-            # and validation messages are user-facing by design.
-            if isinstance(ex, SQLAlchemyError):
-                client_error = "Dashboard delete failed due to a database error."
-            else:
-                client_error = f"Dashboard delete failed: {ex}"
-            return DeleteDashboardResponse(
+            await report_tool_error(
+                ctx,
+                "Dashboard delete failed",
+                ex,
+                dashboard_id=dashboard_id,
+            )
+            return internal_error_response(
+                DeleteDashboardResponse,
+                "Dashboard delete failed",
+                ex,
+                log=False,
                 success=False,
-                error=client_error,
-                error_type=type(ex).__name__,
             )

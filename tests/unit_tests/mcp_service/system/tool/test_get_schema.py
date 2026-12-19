@@ -20,6 +20,7 @@ Tests for the get_schema unified schema discovery tool.
 """
 
 import importlib
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -132,7 +133,6 @@ class TestModelSchemaInfo:
 
         assert info.model_type == "chart"
         assert len(info.select_columns) > 0
-        # Check default columns include required minimal set
         required_columns = {
             "id",
             "slice_name",
@@ -206,7 +206,6 @@ class TestGetSchemaToolViaClient:
             assert result.content is not None
             data = json.loads(result.content[0].text)
 
-            # Check structure
             assert "schema_info" in data
             info = data["schema_info"]
             assert info["model_type"] == "chart"
@@ -216,7 +215,6 @@ class TestGetSchemaToolViaClient:
             assert "default_select" in info
             assert "search_columns" in info
 
-            # Check default columns include required minimal set
             required_columns = {
                 "id",
                 "slice_name",
@@ -225,6 +223,16 @@ class TestGetSchemaToolViaClient:
                 "changed_on_humanized",
             }
             assert required_columns.issubset(set(info["default_select"]))
+
+    @pytest.mark.asyncio
+    async def test_get_schema_chart_datasource_id(self, mcp_server: Any) -> None:
+        """Chart discovery advertises the supported dataset ID operators."""
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "get_schema", {"request": {"model_type": "chart"}}
+            )
+        info = json.loads(result.content[0].text)["schema_info"]
+        assert info["filter_columns"]["datasource_id"] == ["eq", "ne", "in", "nin"]
 
     @patch("superset.daos.dataset.DatasetDAO.get_filterable_columns_and_operators")
     @pytest.mark.asyncio
@@ -246,11 +254,9 @@ class TestGetSchemaToolViaClient:
             info = data["schema_info"]
             assert info["model_type"] == "dataset"
 
-            # Check default columns include required minimal set
             required_columns = {"id", "table_name", "schema", "changed_on_humanized"}
             assert required_columns.issubset(set(info["default_select"]))
 
-            # Check search columns
             assert "table_name" in info["search_columns"]
             assert "description" in info["search_columns"]
 
@@ -274,7 +280,6 @@ class TestGetSchemaToolViaClient:
             info = data["schema_info"]
             assert info["model_type"] == "dashboard"
 
-            # Check default columns include required minimal set
             required_columns = {
                 "id",
                 "dashboard_title",
@@ -284,7 +289,6 @@ class TestGetSchemaToolViaClient:
             }
             assert required_columns.issubset(set(info["default_select"]))
 
-            # Check sortable columns include expected values
             assert "dashboard_title" in info["sortable_columns"]
             assert "changed_on" in info["sortable_columns"]
 
@@ -553,7 +557,6 @@ class TestGetSchemaEdgeCases:
             data = json.loads(result.content[0].text)
             info = data["schema_info"]
 
-            # Verify default sort configuration
             assert info["default_sort"] == "changed_on"
             assert info["default_sort_direction"] == "desc"
 
@@ -592,7 +595,6 @@ class TestSchemaDiscoveryConstants:
         assert len(DATASET_SEARCH_COLUMNS) >= 1
         assert len(DASHBOARD_SEARCH_COLUMNS) >= 1
 
-        # Verify key columns are searchable
         assert "slice_name" in CHART_SEARCH_COLUMNS
         assert "table_name" in DATASET_SEARCH_COLUMNS
         assert "dashboard_title" in DASHBOARD_SEARCH_COLUMNS

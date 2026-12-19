@@ -5,6 +5,13 @@ on:
     branches:
       - "master"
       - "[0-9].[0-9]*"
+    # release-if-necessary.js publishes only when superset-embedded-sdk's
+    # package.json version isn't on npm yet, so only pushes that touch the
+    # package can have anything to publish. To retry a failed publish,
+    # re-run its workflow run.
+    paths:
+      - "superset-embedded-sdk/**"
+      - ".github/workflows/embedded-sdk-release.yml"
 
 permissions:
   contents: read
@@ -31,7 +38,7 @@ jobs:
       # token, which makes npm attempt token auth and skip the OIDC
       # trusted-publishing exchange. With no .npmrc auth line, npm authenticates
       # via OIDC against the default registry (registry.npmjs.org).
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: "./superset-embedded-sdk/.nvmrc"
       - run: npm ci

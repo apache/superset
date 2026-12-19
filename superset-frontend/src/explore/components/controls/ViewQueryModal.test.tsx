@@ -17,11 +17,20 @@
  * under the License.
  */
 
-import { screen, render, waitFor } from 'spec/helpers/testing-library';
+import {
+  act,
+  createStore,
+  screen,
+  render,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
+import userEvent from '@testing-library/user-event';
+import { SupersetClient } from '@superset-ui/core';
 import * as chartAction from 'src/components/Chart/chartAction';
 import type { ChartDataRequestResponse } from 'src/components/Chart/chartAction';
-import ViewQueryModal from './ViewQueryModal';
+import ViewQueryModal, { getSemanticReportState } from './ViewQueryModal';
+import chartReducer, { chart } from 'src/components/Chart/chartReducer';
 
 const mockFormData = {
   datasource: '1__table',
@@ -39,6 +48,10 @@ const mockChartDataResponse: ChartDataRequestResponse = {
 
 const chartDataEndpoint = 'glob:*/api/v1/chart/data*';
 
+beforeAll(() => {
+  SupersetClient.configure({ csrfToken: 'test-csrf-token' });
+});
+
 afterEach(() => {
   jest.restoreAllMocks();
   jest.resetAllMocks();
@@ -51,7 +64,6 @@ test('renders Alert component when query result contains validation error', asyn
    * Verifies that validation errors from the backend are displayed in an Alert
    * component instead of showing a blank panel
    */
-  // Mock API response with validation error
   fetchMock.post(
     chartDataEndpoint,
     {
@@ -69,14 +81,13 @@ test('renders Alert component when query result contains validation error', asyn
     useRedux: true,
   });
 
-  // Wait for API call to complete
   await waitFor(() =>
     expect(fetchMock.callHistory.calls(chartDataEndpoint)).toHaveLength(1),
   );
 
-  // Assert Alert component is rendered with error message
   expect(screen.getByRole('alert')).toBeInTheDocument();
   expect(screen.getByText('Missing temporal column')).toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: 'Stats' })).not.toBeInTheDocument();
 });
 
 test('renders both Alert and SQL query when parsing error occurs', async () => {
@@ -107,17 +118,14 @@ test('renders both Alert and SQL query when parsing error occurs', async () => {
     useRedux: true,
   });
 
-  // Wait for the error message to appear
   await waitFor(() =>
     expect(
       screen.getByText("Error parsing near 'Open' at line 1:17"),
     ).toBeInTheDocument(),
   );
 
-  // Assert Alert component is rendered with error message
   expect(screen.getByRole('alert')).toBeInTheDocument();
 
-  // Assert SQL query is also displayed
   // Note: The SQL is rendered inside a syntax-highlighted code block where
   // each keyword is in a separate span element
   await waitFor(
@@ -216,4 +224,549 @@ test('falls back to empty ownState when prop is omitted', async () => {
       ownState: {},
     }),
   );
+});
+
+test('shows cached response statistics in the query inspector', async () => {
+  jest
+    .spyOn(chartAction, 'getChartDataRequest')
+    .mockResolvedValue(mockChartDataResponse);
+  const queriesResponse = [
+    { data: [{ country: 'KR' }, { country: 'US' }], is_cached: true },
+    { data: [{ rowcount: 2 }], is_cached: false },
+    { data: { total: 3 }, is_cached: false },
+  ];
+
+  render(
+    <ViewQueryModal
+      latestQueryFormData={mockFormData}
+      queriesResponse={queriesResponse}
+      chartUpdateStartTime={1000}
+      chartUpdateEndTime={1250}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
+
+  expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
+    'Queries3Returned rows3Cache hits1',
+  );
+  expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
+    'Chart load time250 ms',
+  );
+  expect(screen.getByText('Chart load time')).toHaveAttribute(
+    'title',
+    'Time from chart update start until rendering completes; this is not query execution time.',
+  );
+  expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
+    `Response size${new Blob([
+      JSON.stringify(queriesResponse),
+    ]).size.toLocaleString()} bytes`,
+  );
+});
+
+test('clamps negative chart update duration to zero', async () => {
+  jest
+    .spyOn(chartAction, 'getChartDataRequest')
+    .mockResolvedValue(mockChartDataResponse);
+
+  render(
+    <ViewQueryModal
+      latestQueryFormData={mockFormData}
+      queriesResponse={[]}
+      chartUpdateStartTime={1250}
+      chartUpdateEndTime={1000}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
+  expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
+    'Chart load time0 ms',
+  );
+  expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
+    'Queries0Returned rows0Cache hits0Response size2 bytes',
+  );
+});
+
+test('only exposes the raw response when explicitly enabled', async () => {
+  jest
+    .spyOn(chartAction, 'getChartDataRequest')
+    .mockResolvedValue(mockChartDataResponse);
+  const queriesResponse = [{ data: [{ country: 'KR' }] }];
+
+  const { rerender } = render(
+    <ViewQueryModal
+      latestQueryFormData={mockFormData}
+      queriesResponse={queriesResponse}
+    />,
+    { useRedux: true },
+  );
+
+  expect(
+    screen.queryByRole('tab', { name: 'Response' }),
+  ).not.toBeInTheDocument();
+
+  rerender(
+    <ViewQueryModal
+      latestQueryFormData={mockFormData}
+      queriesResponse={queriesResponse}
+      showResponse
+    />,
+  );
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Response' }));
+
+  expect(screen.getByRole('tabpanel')).toHaveTextContent('"country": "KR"');
+});
+
+test('preserves large integer IDs in response stats and JSON', async () => {
+  jest
+    .spyOn(chartAction, 'getChartDataRequest')
+    .mockResolvedValue(mockChartDataResponse);
+  const id = '9007199254740993';
+  const queriesResponse = [{ data: [{ id: BigInt(id) }] }];
+
+  render(
+    <ViewQueryModal
+      latestQueryFormData={mockFormData}
+      queriesResponse={queriesResponse}
+      showResponse
+    />,
+    { useRedux: true },
+  );
+
+  expect(screen.getByRole('tab', { name: 'Query' })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
+  const expected = JSON.stringify([{ data: [{ id }] }]);
+  expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
+    `Response size${new Blob([expected]).size} bytes`,
+  );
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Response' }));
+  expect(screen.getByRole('tabpanel')).toHaveTextContent(`"id": "${id}"`);
+});
+
+test('memoizes stats and formats JSON only when the Response tab is open', async () => {
+  jest
+    .spyOn(chartAction, 'getChartDataRequest')
+    .mockResolvedValue(mockChartDataResponse);
+  const queriesResponse = [{ data: [{ country: 'KR' }] }];
+  const stringifySpy = jest.spyOn(JSON, 'stringify');
+
+  const { rerender } = render(
+    <ViewQueryModal
+      latestQueryFormData={mockFormData}
+      queriesResponse={queriesResponse}
+    />,
+    { useRedux: true },
+  );
+
+  const responseStringifyCalls = () =>
+    stringifySpy.mock.calls.filter(([value]) => value === queriesResponse);
+  const compactCallCount = responseStringifyCalls().length;
+  expect(compactCallCount).toBeGreaterThan(0);
+  expect(stringifySpy).not.toHaveBeenCalledWith(
+    queriesResponse,
+    expect.any(Function),
+    2,
+  );
+
+  rerender(
+    <ViewQueryModal
+      latestQueryFormData={mockFormData}
+      queriesResponse={queriesResponse}
+      showResponse
+    />,
+  );
+  expect(responseStringifyCalls()).toHaveLength(compactCallCount);
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
+  expect(responseStringifyCalls()).toHaveLength(compactCallCount);
+  expect(stringifySpy).not.toHaveBeenCalledWith(
+    queriesResponse,
+    expect.any(Function),
+    2,
+  );
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Response' }));
+  expect(stringifySpy).toHaveBeenCalledWith(
+    queriesResponse,
+    expect.any(Function),
+    2,
+  );
+});
+
+test('uses a copyable plain-text view for large responses', async () => {
+  jest
+    .spyOn(chartAction, 'getChartDataRequest')
+    .mockResolvedValue(mockChartDataResponse);
+  const queriesResponse = [{ data: [{ value: 'x'.repeat(110_000) }] }];
+
+  render(
+    <ViewQueryModal
+      latestQueryFormData={mockFormData}
+      queriesResponse={queriesResponse}
+      showResponse
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Response' }));
+
+  expect(screen.getByTestId('query-inspector-response-plain').textContent).toBe(
+    JSON.stringify(queriesResponse, null, 2),
+  );
+  expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+});
+
+test('shows empty response and unavailable chart load time states', async () => {
+  jest
+    .spyOn(chartAction, 'getChartDataRequest')
+    .mockResolvedValue(mockChartDataResponse);
+
+  render(
+    <ViewQueryModal
+      latestQueryFormData={mockFormData}
+      queriesResponse={null}
+      showResponse
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Response' }));
+  expect(screen.getByRole('tabpanel')).toHaveTextContent(
+    'No response data is available yet.',
+  );
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
+  expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
+    'Queries0Returned rows0Cache hits0Response sizeNot availableChart load timeNot available',
+  );
+});
+
+test('shows semantic requests verbatim in entry order without fetching', async () => {
+  const getChartDataRequestSpy = jest.spyOn(chartAction, 'getChartDataRequest');
+  const requestTexts = [
+    '-- SQL\nSELECT  1\n\n-- SQL\nSELECT 2;\n',
+    '-- SQL\nSELECT 3;',
+  ];
+  const { container } = render(
+    <ViewQueryModal
+      latestQueryFormData={{
+        datasource: '12__semantic_view',
+        viz_type: 'table',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        charts: {
+          0: {
+            ...chart,
+            queriesResponse: requestTexts.map(query => ({ query })),
+          },
+        },
+      },
+    },
+  );
+
+  await waitFor(() =>
+    expect(
+      Array.from(container.querySelectorAll('pre'), pre => pre.textContent),
+    ).toEqual(requestTexts),
+  );
+  expect(screen.getAllByRole('button', { name: 'Copy' })).toHaveLength(2);
+  expect(getChartDataRequestSpy).not.toHaveBeenCalled();
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  expect(screen.queryByText('Run in SQL Lab')).not.toBeInTheDocument();
+});
+
+test('keeps the inspector tabs available for a semantic view without fetching', async () => {
+  const getChartDataRequestSpy = jest.spyOn(chartAction, 'getChartDataRequest');
+  const query = '-- SQL\nSELECT semantic_chart';
+  const queriesResponse = [
+    { query, data: [{ country: 'KR' }], is_cached: true },
+  ];
+  const { container } = render(
+    <ViewQueryModal
+      chartId={42}
+      latestQueryFormData={{
+        datasource: '12__semantic_view',
+        viz_type: 'table',
+      }}
+      queriesResponse={queriesResponse}
+      chartUpdateStartTime={1000}
+      chartUpdateEndTime={1250}
+      showResponse
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        charts: {
+          42: { ...chart, id: 42, queriesResponse },
+        },
+      },
+    },
+  );
+
+  expect(container.querySelector('pre')?.textContent).toBe(query);
+  await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
+  expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
+    'Queries1Returned rows1Cache hits1',
+  );
+  expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
+    'Chart load time250 ms',
+  );
+  await userEvent.click(screen.getByRole('tab', { name: 'Response' }));
+  expect(screen.getByRole('tabpanel')).toHaveTextContent('"country": "KR"');
+  expect(getChartDataRequestSpy).not.toHaveBeenCalled();
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
+});
+
+test('updates semantic request text when the saved chart run is replaced', async () => {
+  const getChartDataRequestSpy = jest.spyOn(chartAction, 'getChartDataRequest');
+  const store = createStore(
+    {
+      charts: {
+        42: {
+          ...chart,
+          id: 42,
+          queriesResponse: [{ query: '-- SQL\nSELECT 1' }],
+        },
+      },
+    },
+    { charts: chartReducer },
+  );
+  const { container } = render(
+    <ViewQueryModal
+      latestQueryFormData={{
+        datasource: '12__semantic_view',
+        viz_type: 'table',
+        slice_id: 42,
+      }}
+    />,
+    { store },
+  );
+  await waitFor(() =>
+    expect(container.querySelector('pre')?.textContent).toBe(
+      '-- SQL\nSELECT 1',
+    ),
+  );
+
+  act(() => {
+    store.dispatch({
+      type: chartAction.CHART_UPDATE_SUCCEEDED,
+      key: 42,
+      queriesResponse: [{ query: '-- SQL\nSELECT 2' }],
+    });
+  });
+  await waitFor(() =>
+    expect(container.querySelector('pre')?.textContent).toBe(
+      '-- SQL\nSELECT 2',
+    ),
+  );
+  expect(container.textContent).not.toContain('SELECT 1');
+  expect(getChartDataRequestSpy).not.toHaveBeenCalled();
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
+});
+
+test.each<{
+  report: { query?: string }[] | null | undefined;
+  expected: ReturnType<typeof getSemanticReportState>;
+}>([
+  { report: undefined, expected: 'not-run' },
+  { report: null, expected: 'not-run' },
+  { report: [], expected: 'not-run' },
+  { report: [{ query: '' }], expected: 'none-reported' },
+  { report: [{}], expected: 'none-reported' },
+  { report: [{ query: 'x' }], expected: 'has-requests' },
+  { report: [{}, { query: 'x' }], expected: 'has-requests' },
+])('classifies $report as $expected', ({ report, expected }) => {
+  expect(getSemanticReportState(report)).toBe(expected);
+});
+
+test.each<{
+  report: { query?: string }[] | null;
+  message: string;
+  otherMessage: string;
+}>([
+  {
+    report: null,
+    message: 'The provider query will be available after the chart runs.',
+    otherMessage: 'No provider query is available for this run.',
+  },
+  {
+    report: [{ query: '' }],
+    message: 'No provider query is available for this run.',
+    otherMessage: 'The provider query will be available after the chart runs.',
+  },
+  {
+    report: [{}],
+    message: 'No provider query is available for this run.',
+    otherMessage: 'The provider query will be available after the chart runs.',
+  },
+])(
+  'shows an honest empty state for $report',
+  ({ report, message, otherMessage }) => {
+    const getChartDataRequestSpy = jest.spyOn(
+      chartAction,
+      'getChartDataRequest',
+    );
+    render(
+      <ViewQueryModal
+        latestQueryFormData={{
+          datasource: '12__semantic_view',
+          viz_type: 'table',
+        }}
+      />,
+      {
+        useRedux: true,
+        initialState: { charts: { 0: { ...chart, queriesResponse: report } } },
+      },
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByText(otherMessage)).not.toBeInTheDocument();
+    expect(getChartDataRequestSpy).not.toHaveBeenCalled();
+    expect(fetchMock.callHistory.calls()).toHaveLength(0);
+  },
+);
+
+test('preserves empty entries alongside reported requests in a mixed run', () => {
+  const requestText = '-- graphql\nquery { measures }';
+  const { container } = render(
+    <ViewQueryModal
+      latestQueryFormData={{
+        datasource: '12__semantic_view',
+        viz_type: 'table',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        charts: {
+          0: {
+            ...chart,
+            queriesResponse: [{}, { query: requestText }, { query: '' }],
+          },
+        },
+      },
+    },
+  );
+  const entries = container.querySelectorAll('[role="alert"], pre');
+  expect(Array.from(entries, entry => entry.textContent)).toEqual([
+    'No provider query is available for this run.',
+    requestText,
+    'No provider query is available for this run.',
+  ]);
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
+});
+
+test('uses the owning chart ID when query form data has no saved-chart ID', () => {
+  const request = '-- SQL\nSELECT saved_chart';
+  const { container } = render(
+    <ViewQueryModal
+      chartId={42}
+      latestQueryFormData={{
+        datasource: '12__semantic_view',
+        viz_type: 'table',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        charts: {
+          0: {
+            ...chart,
+            queriesResponse: [{ query: '-- SQL\nSELECT unrelated' }],
+          },
+          42: { ...chart, id: 42, queriesResponse: [{ query: request }] },
+        },
+      },
+    },
+  );
+  expect(container.querySelector('pre')?.textContent).toBe(request);
+  expect(container.textContent).not.toContain('unrelated');
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
+});
+
+test.each([
+  {
+    response: [{ error: 'Provider rejected the selected dimension.' }],
+    message: 'Provider rejected the selected dimension.',
+  },
+  { response: undefined, message: 'Network error.' },
+])('shows the actual chart failure: $message', ({ response, message }) => {
+  const store = createStore(
+    {
+      charts: {
+        0: {
+          ...chart,
+          queriesResponse: [{ query: '-- SQL\nSELECT previous' }],
+        },
+      },
+    },
+    { charts: chartReducer },
+  );
+  const { container } = render(
+    <ViewQueryModal
+      latestQueryFormData={{
+        datasource: '12__semantic_view',
+        viz_type: 'table',
+      }}
+    />,
+    { store },
+  );
+  act(() => {
+    store.dispatch({
+      type: chartAction.CHART_UPDATE_FAILED,
+      key: 0,
+      queriesResponse: response,
+    });
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent(message);
+  expect(container.textContent).not.toContain('No provider query is available');
+  expect(container.textContent).not.toContain('after the chart runs');
+  expect(container.textContent).not.toContain('SELECT previous');
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
+});
+
+test('keeps per-entry errors beside provider requests in a mixed response', () => {
+  const { container } = render(
+    <ViewQueryModal
+      latestQueryFormData={{
+        datasource: '12__semantic_view',
+        viz_type: 'table',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        charts: {
+          0: {
+            ...chart,
+            queriesResponse: [
+              { query: '-- SQL\nSELECT first' },
+              { error: 'Second query failed.' },
+              { query: '-- SQL\nSELECT third', error: 'Third query failed.' },
+            ],
+          },
+        },
+      },
+    },
+  );
+  expect(
+    Array.from(
+      container.querySelectorAll('[role="alert"], pre'),
+      entry => entry.textContent,
+    ),
+  ).toEqual([
+    '-- SQL\nSELECT first',
+    'Second query failed.',
+    'Third query failed.',
+    '-- SQL\nSELECT third',
+  ]);
+  expect(container.textContent).not.toContain('No provider query is available');
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
 });

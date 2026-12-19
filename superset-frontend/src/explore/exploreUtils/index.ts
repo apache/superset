@@ -29,12 +29,23 @@ import {
   SupersetClient,
   SetDataMaskHook,
   JsonObject,
+  NO_TIME_RANGE,
 } from '@superset-ui/core';
+import {
+  Dataset,
+  getDatasetDefaultTimeFilter,
+} from '@superset-ui/chart-controls';
 import { availableDomains } from 'src/utils/hostNamesConfig';
 import { safeStringify } from 'src/utils/safeStringify';
 import { optionLabel } from 'src/utils/common';
 import { ensureAppRoot } from 'src/utils/navigationUtils';
 import { downloadBlob, getFilenameFromResponse } from 'src/utils/export';
+import {
+  DOWNLOAD_REASON_FORMATS,
+  isDownloadReasonRequired,
+  requestDownloadReason,
+  withDownloadReason,
+} from 'src/utils/downloadReason';
 import { URL_PARAMS } from 'src/constants';
 import {
   DISABLE_INPUT_OPERATORS,
@@ -90,6 +101,10 @@ interface BuildV1ChartDataPayloadParams {
   resultType?: string;
   setDataMask?: SetDataMaskHook;
   ownState?: JsonObject;
+  cachedChanges?: JsonObject;
+  // Client-generated id for this query, sent as `client_id` so the backend can
+  // register the running query and cancel it if the user hits Stop.
+  clientId?: string;
 }
 
 interface ExportChartParams {
@@ -98,6 +113,7 @@ interface ExportChartParams {
   resultType?: string;
   force?: boolean;
   ownState?: JsonObject;
+  filename?: string;
   onStartStreamingExport?:
     | ((params: {
         url: string | null;
@@ -110,6 +126,7 @@ interface ExportChartParams {
 
 interface SubjectWithColumnName {
   column_name?: string;
+  sqlExpression?: string;
 }
 
 type ComparatorValue = string | number | boolean | null;
@@ -295,6 +312,8 @@ export const buildV1ChartDataPayload = async ({
   resultType,
   setDataMask,
   ownState,
+  cachedChanges,
+  clientId,
 }: BuildV1ChartDataPayloadParams): Promise<
   ReturnType<typeof buildQueryContext>
 > => {
@@ -322,6 +341,7 @@ export const buildV1ChartDataPayload = async ({
         setDataMask: setDataMask ?? (() => {}),
         setCachedChanges: () => {},
       },
+      ...(cachedChanges && { extras: { cachedChanges } }),
     },
   );
   // Stamp each query with its forced-refresh nonce (its async task's UUID, from
@@ -335,6 +355,9 @@ export const buildV1ChartDataPayload = async ({
       }
     });
   }
+  if (clientId) {
+    payload.client_id = clientId;
+  }
   return payload;
 };
 
@@ -344,9 +367,23 @@ export const exportChart = async ({
   resultType = 'full',
   force = false,
   ownState = {},
+  filename: requestedFilename,
   onStartStreamingExport = null,
 }: ExportChartParams): Promise<void> => {
-  const url = '/api/v1/chart/data';
+  // Only tabular downloads (csv/xlsx) are gated server-side; never prompt
+  // for JSON exports.
+  let downloadReason = '';
+  if (
+    isDownloadReasonRequired() &&
+    DOWNLOAD_REASON_FORMATS.includes(resultFormat)
+  ) {
+    const reason = await requestDownloadReason();
+    if (reason === null) {
+      return; // the user cancelled the download reason dialog
+    }
+    downloadReason = reason;
+  }
+  const url = withDownloadReason('/api/v1/chart/data', downloadReason);
   const payload = await buildV1ChartDataPayload({
     formData,
     force,
@@ -355,7 +392,7 @@ export const exportChart = async ({
     ownState,
   });
 
-  // Check if streaming export handler is provided (from dashboard Chart.jsx)
+  // Check if streaming export handler is provided (from dashboard Chart.tsx)
   if (onStartStreamingExport) {
     // Streaming uses native fetch — apply appRoot prefix here since useStreamingExport
     // does not go through SupersetClient (which would add it automatically).
@@ -372,6 +409,7 @@ export const exportChart = async ({
     try {
       const response = await SupersetClient.postBlob(url as string, {
         form_data: safeStringify(payload),
+        ...(requestedFilename ? { filename: requestedFilename } : {}),
       });
 
       const extension = resultFormat === 'xlsx' ? 'xlsx' : resultFormat;
@@ -427,9 +465,10 @@ export const exploreChart = (
     allowDomainSharding: false,
     requestParams,
   });
-  SupersetClient.postForm(url as string, {
-    form_data: safeStringify(formData),
-  });
+  SupersetClient.postForm(
+    { url: url as string },
+    { form_data: safeStringify(formData) },
+  );
 };
 
 export const useDebouncedEffect = (
@@ -451,10 +490,12 @@ export const useDebouncedEffect = (
   }, [callback, delay]);
 };
 
+/** Format a filter for display, or format literals for executable SQL. */
 export const getSimpleSQLExpression = (
   subject?: string | SubjectWithColumnName,
   operator?: string,
   comparator?: ComparatorValue | ComparatorValue[],
+  { useDisplayValues = true }: { useDisplayValues?: boolean } = {},
 ): string => {
   const multiOperatorValues = [...MULTI_OPERATORS].map(
     (op: Operators) => OPERATOR_ENUM_TO_OPERATOR_TYPE[op].operation,
@@ -465,10 +506,11 @@ export const getSimpleSQLExpression = (
   );
   const showComparator =
     disableInputOperatorValues.indexOf(operator ?? '') === -1;
-  // If returned value is an object after changing dataset
+  // A dataset column carries column_name. Adhoc SQL carries sqlExpression.
+  // The filter pill picks its own label and does not use this text.
   let expression: string =
     typeof subject === 'object'
-      ? (subject?.column_name ?? '')
+      ? (subject?.column_name ?? subject?.sqlExpression ?? '')
       : (subject ?? '');
   if (subject && operator) {
     expression += ` ${operator}`;
@@ -481,17 +523,34 @@ export const getSimpleSQLExpression = (
     const quote = isString ? "'" : '';
     const [prefix, suffix] = isMulti ? ['(', ')'] : ['', ''];
     if (comparatorArray.length > 0 && showComparator) {
-      const formattedComparators = comparatorArray
-        .map(val => optionLabel(val))
-        .map(val => {
-          // Array-literal values (e.g. ['a', 'b']) are shown as-is rather than
-          // quoted/escaped as a string, so array-column filters read naturally.
-          const asString = String(val);
-          if (asString.startsWith('[') && asString.endsWith(']')) {
-            return asString;
+      const formattedComparators = comparatorArray.map(val => {
+        if (!useDisplayValues) {
+          if (typeof val === 'string') {
+            // Chart label maps and pivot keys stringify numeric dimensions
+            // (Python str(): '2024', '20.0', '1.50', '1e-05', big integers).
+            // Keep plain decimal literals bare for strict numeric comparisons.
+            if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(val)) {
+              return val;
+            }
+            return `'${val.replace(/'/g, "''")}'`;
           }
-          return `${quote}${isString ? asString.replace(/'/g, "''") : val}${quote}`;
-        });
+          if (val === null) {
+            return 'NULL';
+          }
+          if (typeof val === 'boolean') {
+            return val ? 'TRUE' : 'FALSE';
+          }
+          return String(val);
+        }
+        const label = optionLabel(val);
+        // Array-literal values (e.g. ['a', 'b']) are shown as-is rather than
+        // quoted/escaped as a string, so array-column filters read naturally.
+        const asString = String(label);
+        if (asString.startsWith('[') && asString.endsWith(']')) {
+          return asString;
+        }
+        return `${quote}${isString ? asString.replace(/'/g, "''") : label}${quote}`;
+      });
       expression += ` ${prefix}${formattedComparators.join(', ')}${suffix}`;
     }
   }
@@ -502,4 +561,22 @@ export function formatSelectOptions<T extends { toString(): string }>(
   options: T[],
 ): [T, string][] {
   return options.map(opt => [opt, opt.toString()]);
+}
+
+/**
+ * Returns the range of the time filter Explore adds while it opens a chart:
+ * the dataset's default time filter for a new chart, otherwise the instance
+ * default. A `time_range` carried in the form data (for example SQL Lab's
+ * `'No filter'`) is ignored, as it was before dataset defaults existed.
+ */
+export function getInitialTimeRange(
+  isNewChart: boolean,
+  dataset: Pick<Dataset, 'extra'> | null | undefined,
+  defaultTimeFilter?: string,
+): string {
+  return (
+    (isNewChart && getDatasetDefaultTimeFilter(dataset)) ||
+    defaultTimeFilter ||
+    NO_TIME_RANGE
+  );
 }

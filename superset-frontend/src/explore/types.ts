@@ -25,6 +25,7 @@ import {
   LatestQueryFormData,
 } from '@superset-ui/core';
 import {
+  SemanticDimensionSupport,
   ColumnMeta,
   ControlStateMapping,
   Dataset,
@@ -32,6 +33,13 @@ import {
 import { DatabaseObject } from 'src/views/CRUD/types';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { Slice } from 'src/types/Chart';
+import type {
+  ExploreLimitsPayload,
+  ExploreTimeRangeCheck,
+  ExploreTimeRangeLimits,
+  TimeRangeFocusRequest,
+  TimeRangeRunOnValid,
+} from 'src/explore/actions/timeRangeLimitsActions';
 
 export type SaveActionType = 'overwrite' | 'saveas';
 
@@ -61,6 +69,8 @@ export interface ChartState {
   latestQueryFormData: LatestQueryFormData;
   sliceFormData: QueryFormData | null;
   queryController: AbortController | null;
+  /** Client-generated id of the in-flight query, used to cancel it server-side. */
+  latestQueryId?: string;
   queriesResponse: QueryData[] | null;
   triggerQuery: boolean;
 }
@@ -70,6 +80,8 @@ export type OptionSortType = Partial<
 >;
 
 export type Datasource = Dataset & {
+  /** A dataset-scoped validation error from dashboard metadata loading. */
+  metadata_error?: string;
   database?: DatabaseObject;
   /** The parent resource that owns this datasource (database or semantic layer). */
   parent?: { name: string };
@@ -109,6 +121,7 @@ export interface ExplorePageInitialData {
     }[];
   };
   saveAction?: SaveActionType | null;
+  time_range_limits?: ExploreLimitsPayload;
 }
 
 export interface ExploreResponsePayload {
@@ -152,7 +165,17 @@ export interface ColumnPickerCapabilities {
 export type CompatibilityResult =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'verified'; metrics: string[]; dimensions: string[] }
+  | {
+      status: 'unknown';
+      dimensionSupport?: Record<string, SemanticDimensionSupport>;
+    }
+  | {
+      status: 'verified';
+      expiresAt?: number;
+      metrics: string[];
+      dimensions: string[];
+      dimensionSupport?: Record<string, SemanticDimensionSupport>;
+    }
   | { status: 'failed' };
 
 export interface ExplorePageState {
@@ -186,6 +209,10 @@ export interface ExplorePageState {
     force: boolean;
     common: JsonObject;
     compatibility?: CompatibilityResult;
+    timeRangeLimits?: ExploreTimeRangeLimits;
+    timeRangeCheck?: ExploreTimeRangeCheck;
+    timeRangeRunOnValid?: TimeRangeRunOnValid | null;
+    timeRangeFocusRequest?: TimeRangeFocusRequest | null;
   };
   sliceEntities?: JsonObject; // propagated from Dashboard view
 }

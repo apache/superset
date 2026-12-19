@@ -13,23 +13,34 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 import logging
+import lzma
+import zlib
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, Optional, Type
-from zipfile import ZipFile
+from typing import Any, Callable, Dict, IO, Iterator, Optional, Type, Union
+from zipfile import BadZipFile, ZipFile
 
 import yaml
 from flask import current_app
+from flask_babel import gettext as _
 from marshmallow import fields, Schema, validate
 from marshmallow.exceptions import ValidationError
+from marshmallow.schema import SCHEMA
 from sqlalchemy import and_, or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from werkzeug.datastructures import FileStorage
 
 from superset import db
-from superset.commands.importers.exceptions import IncorrectVersionError
+from superset.commands.importers.exceptions import (
+    IncorrectFormatError,
+    IncorrectVersionError,
+)
 from superset.databases.ssh_tunnel.models import SSHTunnel
 from superset.databases.utils import make_url_safe
+from superset.exceptions import SupersetException
 from superset.extensions import feature_flag_manager
 from superset.models.core import Database
 from superset.models.dashboard import dashboard_slices
@@ -43,6 +54,107 @@ METADATA_FILE_NAME = "metadata.yaml"
 IMPORT_VERSION = "1.0.0"
 
 logger = logging.getLogger(__name__)
+
+# What marshmallow reports for a key the schema does not declare.
+UNKNOWN_FIELD_MESSAGE: str = Schema().error_messages["unknown"]
+
+ErrorPath = tuple[Union[str, int], ...]
+
+# Key of the import error that lists the unknown fields of every file. Per-file
+# errors are keyed by bundle paths, so it cannot collide with a file name.
+UNKNOWN_FIELDS_KEY = "unknown_fields"
+
+
+def split_unknown_field_errors(
+    messages: dict[Any, Any],
+    path: ErrorPath = (),
+) -> tuple[list[ErrorPath], dict[Any, Any] | None]:
+    """
+    Separate "Unknown field." errors from the other errors of a ``Schema.load``.
+
+    :param messages: ``ValidationError.messages``; nested schemas report a dict,
+        and lists of nested schemas are keyed by item index
+    :param path: the path of ``messages`` within the loaded data
+    :returns: the path of every key whose only error is "Unknown field.", and
+        the remaining errors in the same shape (``None`` if there are none)
+    """
+    unknown_paths: list[ErrorPath] = []
+    remaining: dict[Any, Any] = {}
+    for key, value in messages.items():
+        key_path = (*path, key)
+        if key == SCHEMA:
+            remaining[key] = value
+        elif isinstance(value, dict):
+            nested_unknown, nested_remaining = split_unknown_field_errors(
+                value, key_path
+            )
+            unknown_paths.extend(nested_unknown)
+            if nested_remaining is not None:
+                remaining[key] = nested_remaining
+        elif value == [UNKNOWN_FIELD_MESSAGE]:
+            unknown_paths.append(key_path)
+        else:
+            remaining[key] = value
+
+    return unknown_paths, remaining or None
+
+
+def remove_paths(config: Any, paths: list[ErrorPath]) -> None:
+    """
+    Delete each of ``paths`` (dict keys and list indices) from ``config`` in place.
+
+    A path that does not exist in ``config`` is skipped: error paths describe
+    the data after ``@pre_load`` hooks ran, which may differ from the raw config.
+    """
+    for *parents, last in paths:
+        target = config
+        try:
+            for key in parents:
+                target = target[key]
+            del target[last]
+        except (KeyError, IndexError, TypeError):
+            continue
+
+
+def _load_config_with_schema(
+    schema: Schema,
+    file_name: str,
+    config: dict[str, Any],
+    configs: dict[str, Any],
+    *,
+    ignore_unknown_fields: bool,
+    unknown_fields: list[str],
+) -> None:
+    """
+    Validate ``config`` against ``schema`` and store it in ``configs``.
+
+    Keys the schema does not declare are appended to ``unknown_fields`` as
+    ``<file>: <field path>`` and are never raised as this file's error; any
+    other error is. With ``ignore_unknown_fields`` the keys are removed from
+    ``config``. Without it, a copy without them is validated instead, so that
+    schema-level errors (e.g. a missing password), which marshmallow skips
+    while any field error exists, are still reported.
+
+    Unknown keys are taken from the error paths rather than by comparing the
+    config with the schema, because ``@pre_load`` hooks can rename legacy keys.
+    """
+    try:
+        schema.load(config)
+    except ValidationError as ex:
+        unknown_paths, _ = split_unknown_field_errors(ex.messages)
+        if not unknown_paths:
+            raise
+        unknown_fields.extend(
+            f"{file_name}: {'.'.join(map(str, path))}" for path in unknown_paths
+        )
+        if ignore_unknown_fields:
+            target = config
+        else:
+            target = copy.deepcopy(config)
+        remove_paths(target, unknown_paths)
+        schema.load(target)
+
+    configs[file_name] = config
 
 
 def remove_root(file_path: str) -> str:
@@ -58,13 +170,87 @@ class MetadataSchema(Schema):
     timestamp = fields.DateTime()
 
 
+class ImportFormatValidationError(ValidationError):
+    """The bundle has malformed serialized content."""
+
+
+def _is_missing_password_rejection(messages: Any) -> bool:
+    """
+    Whether a validation error is the expected "must provide a password for
+    a masked field, pass the replacement value" rejection raised by
+    ``ImportV1DatabaseSchema.validate_password``, as opposed to a format/
+    schema validation failure. This is the user's recoverable mistake of
+    forgetting to supply the password for a masked field, not a bug.
+    """
+    schema_errors = messages.get("_schema", []) if isinstance(messages, dict) else []
+    schema_errors = (
+        schema_errors if isinstance(schema_errors, list) else [schema_errors]
+    )
+    return any(
+        "Must provide a password for the database" in str(message)
+        for message in schema_errors
+    )
+
+
+def _is_overwrite_rejection(messages: Any) -> bool:
+    """
+    Whether a validation error is the expected "already exists, pass
+    `overwrite=true`" rejection raised by the overwrite checks, as opposed to
+    a format/schema validation failure.
+    """
+    messages = messages if isinstance(messages, list) else [messages]
+    return any("overwrite=true" in str(message) for message in messages)
+
+
+def summarize_validation_errors(
+    model_name: str, exceptions: list[ValidationError]
+) -> str:
+    """
+    Log each per-file validation failure and return the client-facing summary,
+    ``Error importing <model_name>: <file>: <errors>; ...``.
+
+    The "already exists, pass overwrite=true" and "must provide a password for
+    a masked field" rejections are expected, user-recoverable outcomes, so
+    they're logged at DEBUG; other failures (format/schema issues) stay at
+    WARNING since they can be bugs.
+    """
+    detailed_errors = []
+    for ex in exceptions:
+        if hasattr(ex, "messages") and isinstance(ex.messages, dict):
+            for file_name, errors in ex.messages.items():
+                log = (
+                    logger.debug
+                    if _is_overwrite_rejection(errors)
+                    or _is_missing_password_rejection(errors)
+                    else logger.warning
+                )
+                log("Validation failed for %s: %s", file_name, errors)
+                detailed_errors.append(f"{file_name}: {errors}")
+        else:
+            logger.warning("Import validation error: %s", ex)
+            detailed_errors.append(str(ex))
+
+    message = f"Error importing {model_name}: {'; '.join(detailed_errors)}"
+    if any(isinstance(ex, ImportFormatValidationError) for ex in exceptions):
+        message += ". " + _(
+            "Re-export the assets from a compatible Superset version, "
+            "then retry with the new file."
+        )
+    return message
+
+
 def load_yaml(file_name: str, content: str) -> dict[str, Any]:
     """Try to load a YAML file"""
     try:
         return yaml.safe_load(content)
     except yaml.YAMLError as ex:
-        logger.exception("Invalid YAML in %s", file_name)
-        raise ValidationError({file_name: "Not a valid YAML file"}) from ex
+        # This is already correctly rejected as an invalid import below (and
+        # surfaced to the client as a 400/422, not a 500) — ``yaml.safe_load``
+        # refuses unsafe tags (e.g. ``!!python/object/apply:...``) on its own.
+        # Log at warning (no full traceback) so malformed/malicious uploads
+        # don't page anyone as an unhandled error.
+        logger.warning("Invalid YAML in %s: %s", file_name, ex)
+        raise ImportFormatValidationError({file_name: "Not a valid YAML file"}) from ex
 
 
 def load_metadata(contents: dict[str, str]) -> dict[str, str]:
@@ -145,8 +331,20 @@ def load_configs(
     ssh_tunnel_private_keys: dict[str, str],
     ssh_tunnel_priv_key_passwords: dict[str, str],
     encrypted_extra_secrets: dict[str, dict[str, str]],
+    *,
+    ignore_unknown_fields: bool = False,
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
+    """
+    Parse and validate every config file in ``contents``.
+
+    Per-file validation failures are appended to ``exceptions``. With
+    ``ignore_unknown_fields``, keys the schemas do not declare are dropped and
+    listed in ``warnings``; otherwise they are reported together in one error
+    under ``UNKNOWN_FIELDS_KEY``, apart from each file's own errors.
+    """
     configs: dict[str, Any] = {}
+    unknown_fields: list[str] = []
 
     # load existing databases so we can apply the password validation
     db_passwords: dict[str, str] = {
@@ -207,7 +405,9 @@ def load_configs(
                     # fields to validate against the schema; report it the
                     # same way as unparseable YAML instead of letting the
                     # ``.get()`` calls below raise an unhandled AttributeError.
-                    raise ValidationError({file_name: "Not a valid YAML file"})
+                    raise ImportFormatValidationError(
+                        {file_name: "Not a valid YAML file"}
+                    )
 
                 # Stored secrets are only reusable when the incoming config
                 # still points at the same endpoint as the stored one; a UUID
@@ -287,12 +487,21 @@ def load_configs(
                 if file_name in encrypted_extra_secrets and config.get(
                     "masked_encrypted_extra"
                 ):
+                    file_secrets = encrypted_extra_secrets[file_name]
+                    if not isinstance(file_secrets, dict):
+                        raise ValidationError(
+                            {
+                                "encrypted_extra_secrets": [
+                                    "Must map JSONPath expressions to their values."
+                                ]
+                            }
+                        )
                     # Normalize escape sequences (needed for PEM keys/certs)
                     normalized_secrets = {
                         path: value.replace("\\n", "\n")
                         if isinstance(value, str)
                         else value
-                        for path, value in encrypted_extra_secrets[file_name].items()
+                        for path, value in file_secrets.items()
                     }
                     temp_dict = json.loads(config["masked_encrypted_extra"])
                     temp_dict = json.set_masked_fields(temp_dict, normalized_secrets)
@@ -304,10 +513,26 @@ def load_configs(
 
                     config["data"] = normalize_example_data_url(config["data"])
 
-                schema.load(config)
-                configs[file_name] = config
+                _load_config_with_schema(
+                    schema,
+                    file_name,
+                    config,
+                    configs,
+                    ignore_unknown_fields=ignore_unknown_fields,
+                    unknown_fields=unknown_fields,
+                )
             except ValidationError as exc:
-                logger.warning(
+                # Missing password on a masked field is the expected,
+                # user-recoverable outcome of importing without supplying a
+                # replacement value, not a server-side problem, so it's
+                # logged at DEBUG; other validation failures (format/schema
+                # issues) stay at WARNING since they can be bugs.
+                log = (
+                    logger.debug
+                    if _is_missing_password_rejection(exc.messages)
+                    else logger.warning
+                )
+                log(
                     "Schema validation failed for %s (prefix: %s): %s",
                     file_name,
                     prefix,
@@ -365,6 +590,12 @@ def load_configs(
                     )
                 )
 
+    if ignore_unknown_fields:
+        if warnings is not None:
+            warnings.extend(unknown_fields)
+    elif unknown_fields:
+        exceptions.append(ValidationError({UNKNOWN_FIELDS_KEY: unknown_fields}))
+
     return configs
 
 
@@ -382,13 +613,60 @@ def is_valid_config(file_name: str) -> bool:
     return True
 
 
+@contextmanager
+def open_import_bundle(upload: Union[IO[bytes], FileStorage]) -> Iterator[ZipFile]:
+    """
+    Open an uploaded import bundle as a ZIP file.
+
+    ``zipfile.is_zipfile`` only validates the end-of-central-directory record,
+    so a corrupt or truncated archive can pass it and still fail when opened
+    or when a member is read. Depending on the damage, ``zipfile`` raises:
+
+    - ``BadZipFile`` for a corrupt central directory, header, or CRC;
+    - ``zlib.error`` for a corrupt deflate stream;
+    - ``NotImplementedError`` for an unsupported compression method;
+    - ``RuntimeError`` for an encrypted member (password required);
+    - ``EOFError`` for a truncated member;
+    - ``OSError`` for a corrupt bzip2 stream;
+    - ``lzma.LZMAError`` for a corrupt LZMA stream.
+
+    Convert those errors into ``IncorrectFormatError`` so the API returns a 422
+    instead of a 500. Because some of these exception types are broad, the
+    body of the ``with`` block should be limited to reading the bundle.
+    """
+    try:
+        with ZipFile(upload) as bundle:
+            yield bundle
+    except (
+        BadZipFile,
+        zlib.error,
+        NotImplementedError,
+        RuntimeError,
+        EOFError,
+        OSError,
+        lzma.LZMAError,
+    ) as ex:
+        raise IncorrectFormatError("Invalid or corrupted ZIP file") from ex
+
+
 def get_contents_from_bundle(bundle: ZipFile) -> dict[str, str]:
-    check_is_safe_zip(bundle)
-    return {
-        remove_root(file_name): bundle.read(file_name).decode()
-        for file_name in bundle.namelist()
-        if is_valid_config(file_name)
-    }
+    # An unsafe bundle (oversized member, oversized total, or high compress
+    # ratio) is user-fixable bad input, so surface it as a 422, not a 500.
+    try:
+        check_is_safe_zip(bundle)
+    except SupersetException as ex:
+        raise IncorrectFormatError(ex.message) from ex
+    contents: dict[str, str] = {}
+    for file_name in bundle.namelist():
+        if not is_valid_config(file_name):
+            continue
+        try:
+            contents[remove_root(file_name)] = bundle.read(file_name).decode()
+        except UnicodeDecodeError as ex:
+            raise IncorrectFormatError(
+                f"File {remove_root(file_name)} is not valid UTF-8"
+            ) from ex
+    return contents
 
 
 # pylint: disable=consider-using-transaction
@@ -413,7 +691,11 @@ def import_tag(
         try:
             tags_config = yaml.safe_load(contents["tags.yaml"])
         except yaml.YAMLError as err:
-            logger.error("Error parsing tags.yaml: %s", err)
+            # ``yaml.safe_load`` already refused anything unsafe here; this
+            # is an expected validation outcome for a malformed/malicious
+            # bundle, not a server fault, so log at warning (no traceback)
+            # instead of error to avoid paging noise.
+            logger.warning("Error parsing tags.yaml: %s", err)
             tags_config = {}
 
         for tag_info in tags_config.get("tags", []):
@@ -433,7 +715,19 @@ def import_tag(
         for tag in db_session.query(Tag).filter(Tag.name.in_(target_tag_names))
     }
 
+    # tags named by the import that already resolved to a row, whether or not this
+    # run managed to write their association
+    resolved_target_tag_ids: set[int] = set()
+
+    # begin_nested() flushes pending session state before it emits the
+    # SAVEPOINT, so a failure in the caller's unrelated pending changes would
+    # otherwise surface inside the per-tag handler below and be swallowed as a
+    # tag error. Flush here, outside that handler, so such a failure propagates
+    # to the caller as the outer-transaction error it is.
+    db_session.flush()
+
     for tag_name in target_tag_names:
+        tag = None
         try:
             # Isolate each tag operation in a SAVEPOINT so a failure (e.g. a
             # concurrent unique-constraint violation) rolls back only the failed
@@ -480,11 +774,21 @@ def import_tag(
             )
             # The SAVEPOINT was rolled back by begin_nested(); the session is
             # still usable for the remaining tags.
+            #
+            # The tag is still named by the import, so its existing association
+            # must survive the cleanup below -- losing a race is not the same as
+            # being dropped from the config.
+            if tag is not None and tag.id is not None:
+                resolved_target_tag_ids.add(tag.id)
+
+            # the rollback discarded whatever this iteration added, so a Tag
+            # cached above is stale and must not be reused
+            existing_tags.pop(tag_name, None)
             continue
 
     # Remove old tags not in the new config
     for tag in existing_assocs:
-        if tag.tag_id not in new_tag_ids:
+        if tag.tag_id not in new_tag_ids and tag.tag_id not in resolved_target_tag_ids:
             db_session.delete(tag)
 
     return new_tag_ids

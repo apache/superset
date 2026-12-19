@@ -25,10 +25,17 @@ from typing import Any, ClassVar
 from superset.mcp_service.chart.chart_utils import (
     _mixed_timeseries_what,
     _summarize_filters,
+    configure_temporal_handling,
+    is_column_truly_temporal,
     map_mixed_timeseries_config,
 )
 from superset.mcp_service.chart.plugin import BaseChartPlugin
-from superset.mcp_service.chart.schemas import ColumnRef, MixedTimeseriesChartConfig
+from superset.mcp_service.chart.schemas import (
+    ChartError,
+    ColumnRef,
+    MixedTimeseriesChartConfig,
+    VegaLitePreview,
+)
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
 from superset.mcp_service.common.error_schemas import ChartGenerationError
 
@@ -36,11 +43,24 @@ from superset.mcp_service.common.error_schemas import ChartGenerationError
 class MixedTimeseriesChartPlugin(BaseChartPlugin):
     """Plugin for mixed_timeseries chart type."""
 
+    owns_update_merge = True
+    query_role_keys = BaseChartPlugin.query_role_keys
+    resizes_saved_preview = True
     chart_type = "mixed_timeseries"
     display_name = "Mixed Timeseries"
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "mixed_timeseries": "Mixed Timeseries Chart",
     }
+
+    def vega_lite_preview(
+        self, data: list[dict[str, Any]], form_data: dict[str, Any]
+    ) -> VegaLitePreview | ChartError | None:
+        """Fold flattened grouped results instead of plotting one numeric series."""
+        from superset.mcp_service.chart.preview_utils import (
+            generate_xy_vega_lite_preview,
+        )
+
+        return generate_xy_vega_lite_preview(data, form_data)
 
     def pre_validate(
         self,
@@ -99,19 +119,35 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
         refs: list[ColumnRef] = [config.x]
         refs.extend(config.y)
         refs.extend(config.y_secondary)
+        for metric in (config.series_limit_metric_b, config.timeseries_limit_metric_b):
+            if metric is not None:
+                refs.append(metric)
         if config.group_by:
             refs.extend(config.group_by)
         if config.group_by_secondary:
             refs.extend(config.group_by_secondary)
-        if config.filters:
-            for f in config.filters:
-                refs.append(ColumnRef(name=f.column))
+        for filters in (config.filters, config.filters_secondary):
+            for filter_config in filters or []:
+                refs.append(ColumnRef(name=filter_config.column))
         return refs
 
     def to_form_data(
         self, config: Any, dataset_id: int | str | None = None
     ) -> dict[str, Any]:
         return map_mixed_timeseries_config(config, dataset_id=dataset_id)
+
+    def apply_temporal_columns(
+        self,
+        config: Any,
+        form_data: dict[str, Any],
+        temporal_columns: set[str],
+    ) -> None:
+        """Treat an unpublished time-axis type as a categorical dimension."""
+        if config.x.name is None or is_column_truly_temporal(
+            config.x.name, None, temporal_columns=temporal_columns
+        ):
+            return
+        configure_temporal_handling(form_data, False, config.time_grain)
 
     def generate_name(self, config: Any, dataset_name: str | None = None) -> str:
         what = _mixed_timeseries_what(config)
@@ -125,28 +161,30 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
         config_dict = config.model_dump(exclude_unset=True)
 
         def _norm_single(key: str) -> None:
-            if config_dict.get(key):
-                config_dict[key]["name"] = DatasetValidator.get_canonical_column_name(
-                    config_dict[key]["name"], dataset_context
-                )
+            if col := config_dict.get(key):
+                _norm_ref(col)
+
+        def _norm_ref(col: dict[str, Any]) -> None:
+            """Canonicalize saved identities without changing SQL expressions."""
+            if col.get("sql_expression"):
+                return
+            canonical = (
+                DatasetValidator.get_canonical_metric_name
+                if col.get("saved_metric")
+                else DatasetValidator.get_canonical_column_name
+            )
+            col["name"] = canonical(col["name"], dataset_context)
 
         def _norm_list(key: str) -> None:
             if config_dict.get(key):
                 for col in config_dict[key]:
-                    if col.get("sql_expression"):
-                        continue
-                    if col.get("saved_metric"):
-                        col["name"] = DatasetValidator.get_canonical_metric_name(
-                            col["name"], dataset_context
-                        )
-                    else:
-                        col["name"] = DatasetValidator.get_canonical_column_name(
-                            col["name"], dataset_context
-                        )
+                    _norm_ref(col)
 
         _norm_single("x")
         _norm_list("y")
         _norm_list("y_secondary")
+        _norm_single("series_limit_metric_b")
+        _norm_single("timeseries_limit_metric_b")
         _norm_list("group_by")
         _norm_list("group_by_secondary")
         DatasetValidator.normalize_filters(config_dict, dataset_context)
@@ -162,8 +200,11 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
             ),
             suggestions=[
                 "Ensure 'x' field has 'name' for the time axis column",
-                "Ensure 'y' is an array of primary-axis metrics",
-                "Ensure 'y_secondary' is an array of secondary-axis metrics",
+                "Ensure 'y' is an array of Query A metrics",
+                "Ensure 'y_secondary' is an array of Query B metrics",
+                "Use y_axis.title and y_axis_secondary.title for left/right axis "
+                "titles, not raw y_axis_title. Query A/B axis assignments "
+                "are separate.",
                 "Example: {'chart_type': 'mixed_timeseries', "
                 "'x': {'name': 'order_date'}, "
                 "'y': [{'name': 'revenue', 'aggregate': 'SUM'}], "
@@ -181,36 +222,68 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
         row_limit: int | None,
         order_desc: bool | None,
     ) -> list[dict[str, Any]] | None:
-        from superset.mcp_service.chart.chart_helpers import (
-            build_mixed_timeseries_secondary,
-            build_single_query_dict,
-            extract_x_axis_col,
-            resolve_metrics_and_groupby,
-            with_x_axis_column,
+        """Use the shared native builder for temporal and result operators."""
+        return None
+
+    def secondary_query_form_data(
+        self, form_data: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        from superset.common.form_data_query_context import (
+            retain_mixed_timeseries_secondary_form_data,
         )
 
-        metrics, groupby = resolve_metrics_and_groupby(form_data)
-        queries = [
-            build_single_query_dict(
-                form_data,
-                with_x_axis_column(form_data, groupby),
-                metrics,
-                row_limit=row_limit,
-                order_desc=order_desc,
-            ),
-            build_mixed_timeseries_secondary(
-                form_data,
-                extract_x_axis_col(form_data),
-                engine,
-                row_limit=row_limit,
-                order_desc=order_desc,
-            ),
-        ]
-        queries[0]["series_columns"] = groupby
-        raw_secondary_groupby = form_data.get("groupby_b") or []
-        queries[1]["series_columns"] = (
-            [raw_secondary_groupby]
-            if isinstance(raw_secondary_groupby, str)
-            else list(raw_secondary_groupby)
+        # Query B owns its suffixed filters and ordering, so it is retained
+        # before query A's filters are prepared and prepared on its own.
+        return retain_mixed_timeseries_secondary_form_data(form_data)
+
+    def prepare_update_mapping(self, config: Any) -> Any:
+        """Apply primary range instructions only against the saved predicate."""
+        if "time_range" not in config.model_fields_set:
+            return config
+        mapped_config = config.model_copy(update={"time_range": None})
+        mapped_config.model_fields_set.discard("time_range")
+        return mapped_config
+
+    def merge_update_form_data(
+        self,
+        existing_form_data: dict[str, Any],
+        new_form_data: dict[str, Any],
+        config: Any,
+        *,
+        dataset_rebind: bool,
+    ) -> dict[str, Any] | None:
+        """Overlay ordinary fields before the comparator-only primary range edit."""
+        from superset.mcp_service.chart.chart_utils import overlay_update_form_data
+
+        if dataset_rebind:
+            return None
+        merged = overlay_update_form_data(
+            existing_form_data, new_form_data, self.prepare_update_mapping(config)
         )
-        return queries
+        return self.finalize_update_form_data(
+            existing_form_data, new_form_data, merged, config
+        )
+
+    def finalize_update_form_data(
+        self,
+        existing_form_data: dict[str, Any],
+        new_form_data: dict[str, Any],
+        merged: dict[str, Any],
+        config: Any,
+    ) -> dict[str, Any]:
+        """Share native B replacement and simplified-filter retention semantics."""
+        from superset.mcp_service.chart.chart_utils import (
+            _model_path_was_set,
+            _retain_axis_time_binding,
+            finalize_mixed_timeseries_update_form_data,
+        )
+
+        if existing_form_data.get("viz_type") == new_form_data.get("viz_type"):
+            for axis, alias in (("x_axis", "xAxisTitle"), ("y_axis", "yAxisTitle")):
+                if _model_path_was_set(config, (axis, "title")):
+                    merged.pop(alias, None)
+            _retain_axis_time_binding(existing_form_data, merged, config)
+            return finalize_mixed_timeseries_update_form_data(
+                existing_form_data, new_form_data, merged, config
+            )
+        return merged

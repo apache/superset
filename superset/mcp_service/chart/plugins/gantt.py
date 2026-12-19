@@ -37,7 +37,6 @@ from superset.mcp_service.chart.validation.dataset_validator import (
     AmbiguousDatasetReferenceError,
     DatasetValidator,
     GanttSemanticNormalizationError,
-    resolve_dataset_reference,
 )
 from superset.mcp_service.common.error_schemas import ChartGenerationError
 
@@ -45,6 +44,13 @@ from superset.mcp_service.common.error_schemas import ChartGenerationError
 class GanttChartPlugin(BaseChartPlugin):
     """Plugin matching ``plugin-chart-echarts/src/Gantt``."""
 
+    query_role_keys = BaseChartPlugin.query_role_keys | {
+        "start_time",
+        "end_time",
+        "y_axis",
+        "tooltip_columns",
+        "tooltip_metrics",
+    }
     chart_type = "gantt"
     display_name = "Gantt Chart"
     native_viz_types: ClassVar[Mapping[str, str]] = {
@@ -113,28 +119,31 @@ class GanttChartPlugin(BaseChartPlugin):
             return None
 
         non_temporal: list[str] = []
-        for ref in (config.start_time, config.end_time):
-            try:
-                resolved_name = resolve_dataset_reference(
-                    ref.name or "",
-                    (column["name"] for column in dataset_context.available_columns),
-                    "physical column",
-                )
-            except AmbiguousDatasetReferenceError as ex:
-                return DatasetValidator._build_ambiguous_reference_error(ex)
-            column = next(
-                (
-                    column
-                    for column in dataset_context.available_columns
-                    if column["name"] == resolved_name
-                ),
-                None,
+        updates: dict[str, Any] = {}
+        for field, ref in (
+            ("start_time", config.start_time),
+            ("end_time", config.end_time),
+        ):
+            name = ref.name or ""
+            column, matches = DatasetValidator._resolve_column_entry(
+                name, dataset_context.available_columns
             )
+            if matches:
+                return DatasetValidator._build_ambiguous_reference_error(
+                    AmbiguousDatasetReferenceError(name, matches, "physical column")
+                )
             # Existence validation owns missing columns; avoid double-reporting.
             if column is not None and not column.get("is_temporal", False):
-                non_temporal.append(ref.name or "")
+                non_temporal.append(name)
+            elif column is not None and column["name"] != name:
+                updates[field] = ref.model_copy(update={"name": column["name"]})
+                if config.temporal_column == name:
+                    updates["temporal_column"] = column["name"]
 
         if not non_temporal:
+            if updates:
+                # Map the generated dashboard time filter with the same physical name.
+                form_data.update(map_gantt_config(config.model_copy(update=updates)))
             return None
         temporal_columns = sorted(
             column["name"]
@@ -164,13 +173,11 @@ class GanttChartPlugin(BaseChartPlugin):
     ) -> Any:
         explicit_fields = set(config.model_fields_set)
         config_dict = config.model_dump()
-        column_names = [column["name"] for column in dataset_context.available_columns]
-        metric_names = [metric["name"] for metric in dataset_context.available_metrics]
 
-        def canonical_column(name: str, _context: Any) -> str:
+        def canonical_column(name: str, context: Any) -> str:
             try:
                 return (
-                    resolve_dataset_reference(name, column_names, "physical column")
+                    DatasetValidator.get_canonical_physical_column_name(name, context)
                     or name
                 )
             except AmbiguousDatasetReferenceError as ex:
@@ -178,10 +185,7 @@ class GanttChartPlugin(BaseChartPlugin):
 
         def canonical_metric(name: str, _context: Any) -> str:
             try:
-                return (
-                    resolve_dataset_reference(name, metric_names, "saved metric")
-                    or name
-                )
+                return DatasetValidator.get_canonical_metric_name(name, dataset_context)
             except AmbiguousDatasetReferenceError as ex:
                 raise GanttSemanticNormalizationError(f"Gantt {ex}") from ex
 
@@ -302,6 +306,7 @@ class GanttChartPlugin(BaseChartPlugin):
         form_data: Mapping[str, Any],
         dataset_id: int | str | None,
         dataset_context: Callable[[], Any] | None = None,
+        update_config: Any = None,
     ) -> Any | None:
         from superset.mcp_service.chart.chart_utils import validate_gantt_form_data
 
@@ -310,3 +315,28 @@ class GanttChartPlugin(BaseChartPlugin):
             dataset_id,
             dataset_context=dataset_context() if dataset_context else None,
         )
+
+    def finalize_update_form_data(
+        self,
+        existing_form_data: dict[str, Any],
+        new_form_data: dict[str, Any],
+        merged: dict[str, Any],
+        config: Any,
+    ) -> dict[str, Any]:
+        from superset.mcp_service.chart.chart_utils import (
+            _preserve_gantt_adhoc_filters,
+        )
+
+        # The Gantt mapper owns its complete control surface: the typed schema
+        # rejects unmodeled native controls, so saved state is inherited only
+        # through the modeled controls and the presentation allowlist the
+        # update tools apply with merge_gantt_ui_config. An explicit filters
+        # list, including [], keeps the mapper's generated time binding.
+        merged = dict(new_form_data)
+        if (
+            isinstance(config, GanttChartConfig)
+            and config.filters is None
+            and existing_form_data.get("viz_type") == new_form_data.get("viz_type")
+        ):
+            _preserve_gantt_adhoc_filters(merged, existing_form_data, config)
+        return merged

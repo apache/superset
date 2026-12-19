@@ -18,22 +18,38 @@
  */
 import React from 'react';
 import { ensureIsArray } from '@superset-ui/core';
-import { views } from 'src/core';
-import { resolveView } from 'src/core/views';
+import { resolveView, useViews } from 'src/core/views';
 
+/**
+ * Renders whatever extensions have contributed at `viewId`, and nothing at
+ * all when none have -- which is the usual case, so every call site can
+ * mount this unconditionally.
+ */
 export interface ViewListExtensionProps {
   viewId: string;
+  /**
+   * Forwarded to every component registered at this location.
+   *
+   * Only locations rendered once per row or per chart pass anything here,
+   * since the host mounts many instances at once and no namespace can report
+   * a "current" one. Published as `views.ListViewItemProps`. A location
+   * rendered once passes nothing; such a component reads its state from the
+   * namespace for that surface instead.
+   */
+  viewProps?: Record<string, unknown>;
 }
 
-const ViewListExtension = ({ viewId }: ViewListExtensionProps) => {
-  const viewItems = ensureIsArray(views.getViews(viewId));
+const ViewListExtension = ({ viewId, viewProps }: ViewListExtensionProps) => {
+  const viewItems = ensureIsArray(useViews(viewId));
 
   return (
     <>
       {viewItems
         .filter(view => view && typeof view.id !== 'undefined')
         .map(view => (
-          <React.Fragment key={view.id}>{resolveView(view.id)}</React.Fragment>
+          <React.Fragment key={view.id}>
+            {resolveView(view.id, viewProps)}
+          </React.Fragment>
         ))}
     </>
   );

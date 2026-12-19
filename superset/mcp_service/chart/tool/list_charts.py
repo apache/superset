@@ -47,6 +47,7 @@ from superset.mcp_service.privacy import (
     request_uses_chart_data_model_filter,
     user_can_view_data_model_metadata,
 )
+from superset.mcp_service.utils.tool_errors import report_tool_error
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +140,8 @@ class _ChartListCore(ModelListCore[ChartList]):
         columns_to_load: list[str],
         custom_filters: dict[str, Any] | None = None,
     ) -> tuple[list[Any], int]:
+        if "datasource_type" not in columns_to_load:
+            columns_to_load = [*columns_to_load, "datasource_type"]
         name_filters = [
             item for item in (filters or []) if item.col == "datasource_name"
         ]
@@ -212,7 +215,7 @@ async def list_charts(
         list_charts(search="revenue", page=1)  # DO NOT DO THIS
 
     Valid filter columns for ``filters[].col``:
-        ``slice_name``, ``viz_type``, ``datasource_name``, ``editor``,
+        ``slice_name``, ``viz_type``, ``datasource_name``, ``datasource_id``, ``editor``,
         ``created_by_fk``, ``changed_by_fk``, ``dashboards``
 
     Sortable columns for ``order_column``:
@@ -345,5 +348,5 @@ async def list_charts(
                 mode="json", context={"select_columns": columns_to_filter}
             )
     except Exception as e:
-        await ctx.error("Failed to list charts: %s" % (str(e),))
+        await report_tool_error(ctx, "Failed to list charts", e)
         raise

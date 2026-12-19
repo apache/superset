@@ -67,6 +67,11 @@ describe('createSmartNumberFormatter(options)', () => {
         expect(formatter(0.000023)).toBe('23µ');
         expect(formatter(0.000001)).toBe('1µ');
       });
+      test('formats numbers that round up to 0.001 as 0.001, not as micron', () => {
+        expect(formatter(0.000999)).toBe('999µ');
+        expect(formatter(0.0009995)).toBe('0.001');
+        expect(formatter(0.0009999)).toBe('0.001');
+      });
       test('formats numbers that are less than 0.000001 as SI format with precision 3', () => {
         expect(formatter(0.0000001)).toBe('100n');
       });
@@ -107,6 +112,11 @@ describe('createSmartNumberFormatter(options)', () => {
         expect(formatter(-0.0002300001)).toBe('-230µ');
         expect(formatter(-0.000023)).toBe('-23µ');
         expect(formatter(-0.000001)).toBe('-1µ');
+      });
+      test('formats numbers that round down to -0.001 as -0.001, not as micron', () => {
+        expect(formatter(-0.000999)).toBe('-999µ');
+        expect(formatter(-0.0009995)).toBe('-0.001');
+        expect(formatter(-0.0009999)).toBe('-0.001');
       });
       test('formats numbers that are less than 0.000001 as SI format with precision 3', () => {
         expect(formatter(-0.0000001)).toBe('-100n');
@@ -151,9 +161,40 @@ describe('createSmartNumberFormatter(options)', () => {
         expect(formatter(0.000023)).toBe('+23µ');
         expect(formatter(0.000001)).toBe('+1µ');
       });
+      test('formats numbers that round up to 0.001 as 0.001, not as micron', () => {
+        expect(formatter(0.0009999)).toBe('+0.001');
+      });
       test('formats numbers that are less than 0.000001 as SI format with precision 3', () => {
         expect(formatter(0.0000001)).toBe('+100n');
       });
+    });
+  });
+  describe('with a locale', () => {
+    const formatter = createSmartNumberFormatter({
+      locale: { decimal: ',', thousands: '\u202F' },
+    });
+    test('uses its decimal separator', () => {
+      expect(formatter(10.23432)).toBe('10,23');
+      expect(formatter(0.0023)).toBe('0,0023');
+      expect(formatter(4560000000)).toBe('4,56B');
+      expect(formatter(10100)).toBe('10,1k');
+    });
+    test('keeps the ASCII hyphen-minus of the default locale', () => {
+      expect(formatter(-10.5)).toBe('-10,5');
+    });
+  });
+  describe('with locale numerals', () => {
+    // Fullwidth digits stand in for any `numerals` mapping: the switch to
+    // 0.001 must follow the rounded value, not the text the locale renders.
+    const formatter = createSmartNumberFormatter({
+      locale: { numerals: Array.from('０１２３４５６７８９') },
+    });
+    test('formats micro values with the locale numerals', () => {
+      expect(formatter(0.000012)).toBe('１２µ');
+      expect(formatter(0.0009994)).toBe('９９９µ');
+    });
+    test('formats numbers that round up to 0.001 as 0.001, not as micron', () => {
+      expect(formatter(0.0009999)).toBe('０.００１');
     });
   });
 });

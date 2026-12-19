@@ -40,7 +40,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import lru_cache
 from types import MappingProxyType
@@ -48,6 +48,7 @@ from typing import Any, cast, NamedTuple
 
 import sqlalchemy as sa
 from flask import current_app, has_app_context
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Mapper, Session
 
 from superset.utils.sqlalchemy_events import (
@@ -491,6 +492,7 @@ def _builtin_purge_policies() -> tuple[PurgeEntityPolicy, ...]:
     from superset.models.slice import Slice
     from superset.models.user_attributes import UserAttribute  # noqa: F401
     from superset.reports.models import ReportSchedule  # noqa: F401
+    from superset.semantic_layers.models import SemanticView
 
     def fk(
         owner: str,
@@ -628,6 +630,7 @@ def _builtin_purge_policies() -> tuple[PurgeEntityPolicy, ...]:
                     relationship(
                         "slices", "semantic_views", "manytoone", "semantic_view"
                     ),
+                    relationship("slices", "saved_query", "manytoone", "saved_query"),
                     fk("chart_editors", "slices", "chart_id", "id", "outbound"),
                     fk("chart_editors", "subjects", "subject_id", "id", "outbound"),
                     fk("chart_viewers", "slices", "chart_id", "id", "outbound"),
@@ -656,6 +659,7 @@ def _builtin_purge_policies() -> tuple[PurgeEntityPolicy, ...]:
                     DependencyClassification.ASSOCIATION,
                     DependencyClassification.BLOCK,
                     DependencyClassification.VERSION_OWNED,
+                    DependencyClassification.PRESERVE,
                     DependencyClassification.PRESERVE,
                     DependencyClassification.PRESERVE,
                     DependencyClassification.PRESERVE,
@@ -931,8 +935,140 @@ def _builtin_purge_policies() -> tuple[PurgeEntityPolicy, ...]:
             capture_permission_name=dataset_permission_name,
             cleanup_permission=cleanup_dataset_permission,
         ),
+        SemanticView: PurgeEntityPolicy(
+            model=SemanticView,
+            entity_type="semantic_view",
+            # No table references semantic_views by foreign key: charts and
+            # dashboard filters name a view by id, so the callables below
+            # detach charts and refuse while schedules depend on the view.
+            dependencies=policies(
+                (
+                    fk("semantic_views", "ab_user", "changed_by_fk", "id", "outbound"),
+                    fk("semantic_views", "ab_user", "created_by_fk", "id", "outbound"),
+                    fk(
+                        "semantic_views",
+                        "semantic_layers",
+                        "semantic_layer_uuid",
+                        "uuid",
+                        "outbound",
+                    ),
+                ),
+                (
+                    DependencyClassification.PRESERVE,
+                    DependencyClassification.PRESERVE,
+                    DependencyClassification.PRESERVE,
+                ),
+                # The same datasource-permission cleanup a dataset purge runs.
+                (
+                    replace(
+                        permission_cleanup,
+                        key=replace(
+                            permission_cleanup.key, owner_table="semantic_views"
+                        ),
+                    ),
+                ),
+            ),
+            validate=validate_semantic_view_purge,
+            count_dashboard_slices=count_dashboard_slices,
+            collect_dangling_chart_uuids=semantic_view_chart_uuids,
+            delete_associations=detach_semantic_view_charts,
+            delete_owned_children=delete_owned_children,
+            capture_permission_name=semantic_view_permission_name,
+            cleanup_permission=cleanup_semantic_view_permission,
+        ),
     }
     return tuple(registry.values())
+
+
+def validate_semantic_view_purge(
+    session: Session, policy: PurgeEntityPolicy, entity_id: int
+) -> None:
+    """Refuse while an active alert or report depends on the view.
+
+    Uses the same dependents rule as the archive, so a schedule reached through
+    a chart, a dashboard holding that chart, or a dashboard filter targeting
+    the view all block. Counted for everyone, not just what the caller sees.
+    """
+    # avoid circular import: the delete command imports the purge registry
+    from superset.commands.semantic_layer.delete import (
+        SCHEDULE_KINDS,
+        semantic_view_dependent_count,
+    )
+
+    if semantic_view_dependent_count(session, entity_id, SCHEDULE_KINDS):
+        raise PurgeBlockedError(
+            BlockerReason(REASON_REPORT_SCHEDULE, "associated alerts or reports exist")
+        )
+
+
+def _semantic_view_charts(entity_id: int) -> sa.Select:
+    """Select the charts built on one semantic view."""
+    from superset.models.slice import Slice
+
+    slices: sa.Table = Slice.__table__  # pylint: disable=no-member
+    return sa.select(slices.c.uuid).where(
+        slices.c.datasource_type == "semantic_view",
+        slices.c.datasource_id == entity_id,
+    )
+
+
+def semantic_view_chart_uuids(
+    session: Session, policy: PurgeEntityPolicy, entity_id: int
+) -> list[str]:
+    """Return the charts a purge leaves without their semantic view."""
+    return [
+        str(chart_uuid)
+        for chart_uuid in session.execute(_semantic_view_charts(entity_id)).scalars()
+    ]
+
+
+def detach_semantic_view_charts(
+    session: Session, policy: PurgeEntityPolicy, entity_id: int
+) -> None:
+    """Keep the view's charts and clear their reference, as for a dataset.
+
+    A chart left pointing at the purged id would keep its stale permission and
+    adopt any later view that reuses the id. The saved query context names the
+    id too, and the chart data endpoint replays it, so it is cleared as well.
+    """
+    from superset.models.slice import Slice
+
+    slices: sa.Table = Slice.__table__  # pylint: disable=no-member
+    session.execute(
+        sa.update(slices)
+        .where(
+            slices.c.datasource_type == "semantic_view",
+            slices.c.datasource_id == entity_id,
+        )
+        .values(
+            datasource_id=None,
+            perm=None,
+            schema_perm=None,
+            catalog_perm=None,
+            query_context=None,
+        )
+    )
+
+
+def semantic_view_permission_name(
+    session: Session, policy: PurgeEntityPolicy, entity_id: int
+) -> str | None:
+    """Capture the view's permission name under the purge row lock."""
+    views: sa.Table = sa.inspect(policy.model).local_table
+    return session.execute(
+        sa.select(views.c.perm).where(views.c.id == entity_id)
+    ).scalar_one_or_none()
+
+
+def cleanup_semantic_view_permission(
+    session: Session,
+    policy: PurgeEntityPolicy,
+    permission_name: str | None,
+    entity_id: int,
+) -> None:
+    """Remove the view's permission, if it ever had one."""
+    if permission_name is not None:
+        cleanup_dataset_permission(session, policy, permission_name, entity_id)
 
 
 def _policy_label(policy: Any) -> str:
@@ -2011,7 +2147,11 @@ def dangling_chart_uuids(
 def delete_associations(
     session: Session, policy: PurgeEntityPolicy, entity_id: int
 ) -> None:
-    """Execute declared association and tag cleanup with Core DML."""
+    """Execute declared association and tag cleanup with Core DML.
+
+    A purged dataset's charts are preserved but detached as well (see
+    ``_detach_dataset_charts``).
+    """
     _delete_declared_dependencies(
         session, policy, entity_id, DependencyClassification.ASSOCIATION
     )
@@ -2021,6 +2161,34 @@ def delete_associations(
         entity_id,
         phase=ExecutionPhase.ASSOCIATIONS,
         permission_name=None,
+    )
+    if policy.entity_type == "dataset":
+        _detach_dataset_charts(session, entity_id)
+
+
+def _detach_dataset_charts(session: Session, entity_id: int) -> None:
+    """Clear the datasource reference and permission fields of a purged
+    dataset's charts, as an ORM hard delete of the dataset leaves them.
+
+    A chart kept pointing at the purged id would keep the dataset's stale
+    permission, and would adopt any later dataset that reuses the id. Only
+    ``slices`` rows are updated; no chart is deleted. Runs after the
+    dangling-chart impact snapshot, inside the purge's transaction.
+    This system purge does not advance chart history or ETag; the purge audit's
+    ``affected_referrers`` records the detached charts instead.
+    """
+    # avoid circular import: model listener registration imports neutral event helpers
+    from superset.models.slice import Slice
+    from superset.utils.core import DatasourceType
+
+    slices: sa.Table = Slice.__table__  # pylint: disable=no-member
+    session.execute(
+        sa.update(slices)
+        .where(
+            slices.c.datasource_type == DatasourceType.TABLE.value,
+            slices.c.datasource_id == entity_id,
+        )
+        .values(datasource_id=None, perm=None, schema_perm=None, catalog_perm=None)
     )
 
 
@@ -2229,9 +2397,9 @@ def dataset_permission_name(
 ) -> str | None:
     """Capture the dataset permission identifier under the purge row lock.
 
-    Reads the identity columns from the database rather than the in-memory
-    entity, so a rename or database move committed before the purge claimed
-    the row cannot leave the cleanup targeting a stale permission name.
+    Reads the stored permission on the claimed row rather than an in-memory
+    entity, so cleanup targets the permission actually used by that row. The
+    derived name remains a fallback for rows without a stored permission.
     """
     if policy.entity_type != "dataset":
         return None
@@ -2241,14 +2409,17 @@ def dataset_permission_name(
     tables: sa.Table = metadata.tables["tables"]
     dbs: sa.Table = metadata.tables["dbs"]
     row = session.execute(
-        sa.select(tables.c.table_name, dbs.c.database_name)
+        sa.select(tables.c.perm, tables.c.table_name, dbs.c.database_name)
         .select_from(tables.join(dbs, tables.c.database_id == dbs.c.id))
         .where(tables.c.id == entity_id)
     ).one_or_none()
     if row is None:
         return None
     return str(
-        security_manager.get_dataset_perm(entity_id, row.table_name, row.database_name)
+        row.perm
+        or security_manager.get_dataset_perm(
+            entity_id, row.table_name, row.database_name
+        )
     )
 
 
@@ -2276,7 +2447,17 @@ def _delete_dataset_permission(
         raise RuntimeError("Dataset permission cleanup requires a captured name")
     from superset import security_manager
 
+    connection: Connection = session.connection()
+    # POST_DELETE runs after the dataset row is gone, so it cannot match itself.
+    if security_manager._datasource_perm_owned_elsewhere(  # pylint: disable=protected-access
+        connection, permission_name, None
+    ):
+        logger.debug(
+            "deletion_retention: retained shared dataset permission for id=%s",
+            entity_id,
+        )
+        return
     security_manager._delete_pvm_on_sqla_event(  # pylint: disable=protected-access
-        None, session.connection(), "datasource_access", permission_name
+        None, connection, "datasource_access", permission_name
     )
     logger.debug("deletion_retention: removed dataset permission for id=%s", entity_id)

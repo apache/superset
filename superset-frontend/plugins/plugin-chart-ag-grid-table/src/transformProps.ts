@@ -45,11 +45,14 @@ import {
   ConditionalFormattingConfig,
   getColorFormatters,
   ColorSchemeEnum,
+  normalizeColumnConfigKeys,
+  getKnownColumnConfigKeys,
   resolveHeaderGroups,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
 import isEqualColumns from './utils/isEqualColumns';
 import { BASIC_COLOR_FORMATTERS_ROW_KEY } from './consts';
+import { getPercentWindowRowLimit } from './buildQuery';
 import {
   DataColumnMeta,
   TableChartProps,
@@ -428,6 +431,11 @@ const processColumns = memoizePerChart(function processColumns(
   const metricsSet = new Set(metrics);
   const percentMetricsSet = new Set(percentMetrics);
   const rawPercentMetricsSet = new Set(rawPercentMetrics);
+  const normalizedColumnConfig = normalizeColumnConfigKeys(
+    columnConfig,
+    colnames || [],
+    getKnownColumnConfigKeys(colnames || [], props.datasource),
+  );
 
   const columns: DataColumnMeta[] = (colnames || [])
     .map((key: string, originalIndex: number) => ({ key, originalIndex }))
@@ -442,7 +450,7 @@ const processColumns = memoizePerChart(function processColumns(
       // an earlier column (e.g. a percent-metric-only one) got filtered
       // out, which would otherwise shift every later column's dataType.
       const dataType = coltypes[originalIndex];
-      const config = columnConfig[key] || {};
+      const config = normalizedColumnConfig[key] || {};
       // for the purpose of presentation, only numeric values are treated as metrics
       // because users can also add things like `MAX(str_col)` as a metric.
       const isMetric = metricsSet.has(key) && isNumeric(key, records);
@@ -796,9 +804,12 @@ const transformProps = (
   // silently bind to the wrong query's data (or drop the totals query
   // entirely) whenever both are present, so replicate buildQuery.ts's own
   // gating condition here to know whether to skip that extra slot.
-  const hasAllRecordsExtraQuery = Boolean(
-    formData.percent_metrics?.length &&
-    (formData.percent_metric_calculation || 'row_limit') === 'all_records',
+  // A paged "Row limit" request carries a window-totals query in that same
+  // slot instead (see getPercentWindowRowLimit).
+  const hasPercentDenominatorQuery = Boolean(
+    (formData.percent_metrics?.length &&
+      (formData.percent_metric_calculation || 'row_limit') === 'all_records') ||
+    getPercentWindowRowLimit(formData) !== undefined,
   );
 
   let baseQuery;
@@ -807,11 +818,11 @@ const transformProps = (
   let totalQuery;
   if (serverPagination) {
     [baseQuery, countQuery] = queriesData;
-    totalQuery = hasAllRecordsExtraQuery ? queriesData[3] : queriesData[2];
+    totalQuery = hasPercentDenominatorQuery ? queriesData[3] : queriesData[2];
     rowCount = (countQuery?.data?.[0]?.rowcount as number) ?? 0;
   } else {
     [baseQuery] = queriesData;
-    totalQuery = hasAllRecordsExtraQuery ? queriesData[2] : queriesData[1];
+    totalQuery = hasPercentDenominatorQuery ? queriesData[2] : queriesData[1];
     rowCount = baseQuery?.rowcount ?? 0;
   }
 

@@ -216,9 +216,11 @@ def test_timezone_series(mocker: MockerFixture) -> None:
 
 def test_out_of_bounds_datetime_coerced_to_nat(mocker: MockerFixture) -> None:
     """
-    Dates beyond ~2262-04-11 overflow pandas' int64 nanosecond representation.
-    SupersetResultSet must coerce them to NaT rather than raising OutOfBoundsDatetime
-    and logging an ERROR (which would surface as noise in observability tooling).
+    Dates beyond ~2262-04-11 overflow pandas' int64 *nanosecond* representation,
+    but pandas 3's wider non-nanosecond datetime64 dtypes (e.g. ``datetime64[us]``)
+    represent them correctly instead. SupersetResultSet must surface such a date
+    as-is rather than raising OutOfBoundsDatetime and logging an ERROR (which
+    would surface as noise in observability tooling).
     """
     logger = mocker.patch("superset.result_set.logger")
 
@@ -230,7 +232,7 @@ def test_out_of_bounds_datetime_coerced_to_nat(mocker: MockerFixture) -> None:
         BaseEngineSpec,
     )
     df = result_set.to_pandas_df()
-    assert pd.isna(df["dt"].iloc[0])
+    assert df["dt"].iloc[0] == pd.Timestamp(3118, 1, 1, tz="UTC")
     logger.exception.assert_not_called()
 
 
@@ -754,3 +756,27 @@ def test_chart_dataframe_decimal_fallback(
     df = Database.load_into_dataframe(database, description, [(v,) for v in values])
 
     assert df["value"].tolist() == expected
+
+
+def test_time_of_day_column_is_not_temporal() -> None:
+    """
+    A column of ``datetime.time`` values (no date part) is reported as TIME and
+    not flagged as a temporal column, while a datetime column still is.
+    """
+    from datetime import time
+
+    data = [
+        (time(9, 30), datetime(2024, 1, 1, 9, 30)),
+        (time(17, 0), datetime(2024, 1, 2, 17, 0)),
+    ]
+    description = [
+        ("opens_at", None, None, None, None, None, False),
+        ("created_at", None, None, None, None, None, False),
+    ]
+    result_set = SupersetResultSet(data, description, BaseEngineSpec)  # type: ignore
+
+    columns = {col["column_name"]: col for col in result_set.columns}
+    assert columns["opens_at"]["type"] == "TIME"
+    assert columns["opens_at"]["is_dttm"] is False
+    assert columns["created_at"]["type"] == "DATETIME"
+    assert columns["created_at"]["is_dttm"] is True

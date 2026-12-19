@@ -24,11 +24,12 @@ import {
   userEvent,
   within,
 } from 'spec/helpers/testing-library';
-import tinycolor from 'tinycolor2';
+import { colord } from 'colord';
 import {
   BoundUnit,
   ColorSchemeEnum,
   Comparator,
+  ConditionJoin,
   ObjectFormattingEnum,
   PercentDenominator,
 } from '@superset-ui/chart-controls';
@@ -81,22 +82,22 @@ const getBoundInputs = () => ({
 // the open dropdown via `document.querySelector('.ant-select-dropdown-list')`
 // -- the first match anywhere in the document -- which is safe only when a
 // test opens a single Select. This `Select` (from `@superset-ui/core/components`)
-// renders its popup through `getPopupContainer={trigger => trigger.parentNode}`
-// (inline, as a sibling of the trigger, rather than portaled to <body>), and
-// antd never removes a closed dropdown's list node afterward. Because "Bound
-// unit" sits earlier in the DOM than "Percent denominator", opening "Bound
-// unit" once leaves a stale, closed dropdown list that permanently wins any
-// *unscoped* "first match" query -- a later interaction with "Percent
-// denominator" via the shared helper would silently re-read "Bound unit"'s
-// stale list and time out looking for an option that was never there.
-// Scope explicitly to the target Select's own popup container (its trigger's
-// parent) to sidestep that.
+// portals its popup to <body>, and antd never removes a closed dropdown's list
+// node afterward, so a stale closed list from an earlier Select would win any
+// *unscoped* "first match" query. Scope explicitly to the target Select's own
+// open popup.
 const selectFieldOption = async (option: string, selectName: string) => {
   const trigger = await screen.findByRole('combobox', { name: selectName });
-  const container = trigger.closest('.ant-select')!
-    .parentElement as HTMLElement;
   await userEvent.click(trigger);
-  const item = await within(container).findByText(option);
+  // closed dropdowns keep a hidden node, so only an open one is a match
+  const dropdown = await waitFor(() => {
+    const open = Array.from(
+      document.querySelectorAll<HTMLElement>('.ant-select-dropdown'),
+    ).filter(el => !el.classList.contains('ant-select-dropdown-hidden'));
+    expect(open.length).toBeGreaterThan(0);
+    return open[open.length - 1];
+  });
+  const item = await within(dropdown).findByText(option);
   await userEvent.click(item);
 };
 
@@ -178,21 +179,13 @@ test('renders None for operator when Green for increase is selected', async () =
   });
 
   const presets = document.querySelectorAll('.ant-color-picker-presets-color');
-  const greenPreset = Array.from(presets).find(preset => {
-    const inner = preset.querySelector('.ant-color-picker-color-block-inner');
-    return (
-      inner && inner.getAttribute('style')?.includes('rgba(0, 150, 0, 0.2)')
-    );
-  });
+  // The extra "Colors" group (Green, Red) is last; Green renders the live
+  // theme success color rather than a fixed rgba, so locate it by position.
+  const greenPreset = presets[presets.length - 2];
 
   expect(greenPreset).toBeDefined();
   expect(greenPreset).toBeInTheDocument();
   const safeGreenPreset = greenPreset as HTMLElement;
-
-  const innerColorBlock = safeGreenPreset.querySelector(
-    '.ant-color-picker-color-block-inner',
-  );
-  expect(innerColorBlock).toHaveStyle({ background: 'rgba(0, 150, 0, 0.2)' });
 
   expect(safeGreenPreset).toBeInTheDocument();
   await userEvent.click(safeGreenPreset);
@@ -506,7 +499,7 @@ test('omits stale formatting targets on submit when metricOnly is true', async (
     expect(mockOnChange).toHaveBeenCalled();
   });
 
-  const submitted = mockOnChange.mock.calls[0][0];
+  const [[submitted]] = mockOnChange.mock.calls;
   expect(submitted).not.toHaveProperty('columnFormatting');
   expect(submitted).not.toHaveProperty('objectFormatting');
 });
@@ -698,7 +691,7 @@ test('submits typed minBound/maxBound values to onChange with the correct field 
     expect(onChange).toHaveBeenCalled();
   });
 
-  const lastCallPayload = onChange.mock.calls[0][0];
+  const [[lastCallPayload]] = onChange.mock.calls;
   expect(lastCallPayload.minBound).toBe(5);
   expect(lastCallPayload.maxBound).toBe(10);
 });
@@ -957,7 +950,7 @@ test('validates Center value against Min bound and Max bound when both are set',
 
 // Opens the given ColorPickerControl's popover, clicks the preset swatch at
 // `presetIndex`, and returns the hex color that swatch actually represents
-// (read from its own inline `style.background`, normalized via `tinycolor`
+// (read from its own inline `style.background`, normalized via `colord`
 // so it's comparable to the hex string ColorPickerControl's
 // `outputFormat="hex"` produces). Returning the *actual* clicked color
 // (rather than just asserting "some string came back") lets the caller
@@ -1002,7 +995,7 @@ const pickPresetColorAt = async (label: string, presetIndex: number) => {
     '.ant-color-picker-color-block-inner',
   ) as HTMLElement;
   expect(swatch).toBeInTheDocument();
-  const clickedColor = tinycolor(swatch.style.background).toHexString();
+  const clickedColor = colord(swatch.style.background).toHex();
 
   await userEvent.click(preset);
   return clickedColor;
@@ -1036,10 +1029,10 @@ test('selecting Low/Mid/High colors submits the exact colors clicked to onChange
     expect(onChange).toHaveBeenCalled();
   });
 
-  const payload = onChange.mock.calls[0][0];
-  expect(tinycolor(payload.lowColor).toHexString()).toEqual(lowExpected);
-  expect(tinycolor(payload.midColor).toHexString()).toEqual(midExpected);
-  expect(tinycolor(payload.highColor).toHexString()).toEqual(highExpected);
+  const [[payload]] = onChange.mock.calls;
+  expect(colord(payload.lowColor).toHex()).toEqual(lowExpected);
+  expect(colord(payload.midColor).toHex()).toEqual(midExpected);
+  expect(colord(payload.highColor).toHex()).toEqual(highExpected);
 });
 
 test('keeps Use gradient available for complete diverging configs', async () => {
@@ -1132,7 +1125,7 @@ test('submits boundUnit and percentDenominator to onChange with the correct fiel
     expect(onChange).toHaveBeenCalled();
   });
 
-  const payload = onChange.mock.calls[0][0];
+  const [[payload]] = onChange.mock.calls;
   expect(payload.boundUnit).toBe('percent');
   expect(payload.percentDenominator).toBe('sum');
 });
@@ -1159,7 +1152,7 @@ test('defaults percentDenominator to Column max once switched to percent mode wi
     expect(onChange).toHaveBeenCalled();
   });
 
-  const payload = onChange.mock.calls[0][0];
+  const [[payload]] = onChange.mock.calls;
   expect(payload.percentDenominator).toBe('max');
 });
 
@@ -1179,7 +1172,7 @@ test('defaults to Value and Column max when never touched', async () => {
     expect(onChange).toHaveBeenCalled();
   });
 
-  const payload = onChange.mock.calls[0][0];
+  const [[payload]] = onChange.mock.calls;
   expect(payload.boundUnit).toBe('value');
   expect(payload.percentDenominator).toBeUndefined();
 });
@@ -1336,4 +1329,190 @@ test('opens a saved rule with the stored operator, target value, bound unit, and
         ?.querySelector('.ant-select-content'),
     ).toHaveTextContent('Column sum');
   });
+});
+
+test('does not show Add condition without allowAdditionalCondition', () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      onChange={mockOnChange}
+    />,
+  );
+
+  expect(screen.getByText('Apply')).toBeInTheDocument();
+  expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
+});
+
+test('does not show Add condition when the main operator is None', () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.None,
+      }}
+      columns={columns}
+      onChange={mockOnChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  expect(screen.getByText('Apply')).toBeInTheDocument();
+  expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
+});
+
+test('shows Add condition for a comparison operator, and clicking it shows the second condition and hides Use gradient', async () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={mockOnChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  expect(await screen.findByText('Use gradient')).toBeInTheDocument();
+  const addButton = screen.getByText('Add condition');
+  expect(addButton).toBeInTheDocument();
+  expect(screen.queryByLabelText('Join')).not.toBeInTheDocument();
+
+  await userEvent.click(addButton);
+
+  expect(await screen.findByLabelText('Join')).toBeInTheDocument();
+  expect(screen.getByLabelText('Second column')).toBeInTheDocument();
+  expect(screen.getByLabelText('Second operator')).toBeInTheDocument();
+  expect(screen.getByText('Remove condition')).toBeInTheDocument();
+  expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
+  expect(screen.queryByText('Use gradient')).not.toBeInTheDocument();
+});
+
+test('hides the bound fields once a second condition is added', async () => {
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={mockOnChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  expect(await screen.findByLabelText('Bound unit')).toBeInTheDocument();
+
+  await userEvent.click(screen.getByText('Add condition'));
+
+  expect(await screen.findByLabelText('Join')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Bound unit')).not.toBeInTheDocument();
+});
+
+test('drops the bounds from a rule that has a second condition', async () => {
+  const onChange = jest.fn();
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+        maxBound: 50,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={onChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  await userEvent.click(await screen.findByText('Add condition'));
+  await screen.findByLabelText('Join');
+  const [, secondTarget] = screen.getAllByLabelText('Target value');
+  await userEvent.type(secondTarget, '3');
+
+  fireEvent.click(screen.getByText('Apply'));
+
+  await waitFor(() => {
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  const [[payload]] = onChange.mock.calls;
+  expect(payload.additionalCondition).toBeDefined();
+  expect(payload.maxBound).toBeUndefined();
+});
+
+test('rejects a second between condition whose left value is not smaller than the right', async () => {
+  const onChange = jest.fn();
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+      }}
+      columns={columns}
+      allColumns={columns}
+      onChange={onChange}
+      allowAdditionalCondition
+    />,
+  );
+
+  await userEvent.click(await screen.findByText('Add condition'));
+  await selectFieldOption('< x <', 'Second operator');
+  await userEvent.type(await screen.findByLabelText('Left value'), '50');
+  await userEvent.type(screen.getByLabelText('Right value'), '10');
+
+  fireEvent.click(screen.getByText('Apply'));
+
+  expect(
+    await screen.findByText(
+      'This value should be smaller than the right target value',
+    ),
+  ).toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('keeps the second condition when saved where the second condition UI is off', async () => {
+  const onChange = jest.fn();
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+        additionalCondition: {
+          column: 'column2',
+          operator: Comparator.LessThan,
+          targetValue: 3,
+        },
+        conditionJoin: ConditionJoin.Or,
+      }}
+      columns={columns}
+      onChange={onChange}
+    />,
+  );
+
+  fireEvent.click(await screen.findByText('Apply'));
+
+  await waitFor(() => {
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  const [[payload]] = onChange.mock.calls;
+  expect(payload.additionalCondition).toEqual({
+    column: 'column2',
+    operator: Comparator.LessThan,
+    targetValue: 3,
+  });
+  expect(payload.conditionJoin).toBe(ConditionJoin.Or);
 });

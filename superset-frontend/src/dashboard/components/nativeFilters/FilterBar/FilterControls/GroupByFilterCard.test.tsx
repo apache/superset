@@ -32,6 +32,7 @@ import {
 } from 'spec/helpers/testing-library';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
 import GroupByFilterCard, {
+  applyColumnAllowlist,
   createLabelSortComparator,
 } from './GroupByFilterCard';
 
@@ -68,8 +69,42 @@ test('preserves source order when sortAscending is unset', () => {
   expect(compare(banana, apple)).toBe(0);
 });
 
+const columnOptions = [
+  { label: 'Country', value: 'country' },
+  { label: 'State', value: 'state' },
+  { label: 'City', value: 'city' },
+];
+
+test('returns all options when the allowlist is unset (backwards compatible)', () => {
+  expect(applyColumnAllowlist(columnOptions, undefined)).toEqual(columnOptions);
+});
+
+test('returns all options when the allowlist is empty (no restriction)', () => {
+  expect(applyColumnAllowlist(columnOptions, [])).toEqual(columnOptions);
+});
+
+test('keeps only allowlisted columns and preserves their order', () => {
+  expect(applyColumnAllowlist(columnOptions, ['city', 'country'])).toEqual([
+    { label: 'Country', value: 'country' },
+    { label: 'City', value: 'city' },
+  ]);
+});
+
+test('keeps an applied value that the allowlist excludes', () => {
+  expect(applyColumnAllowlist(columnOptions, ['country'], ['state'])).toEqual([
+    { label: 'Country', value: 'country' },
+    { label: 'State', value: 'state' },
+  ]);
+});
+
+test('ignores allowlist entries that are not real columns', () => {
+  expect(
+    applyColumnAllowlist(columnOptions, ['state', 'does_not_exist']),
+  ).toEqual([{ label: 'State', value: 'state' }]);
+});
+
 /**
- * Characterization tests (sc-111089 T002): pin the existing regular-dataset
+ * Characterization tests: pin the existing regular-dataset
  * behaviour BEFORE the type-aware refactor, so FR-004's "byte-identical"
  * regression guard is falsifiable. Each test uses a distinct dataset id —
  * cachedSupersetGet holds a module-level cache keyed by endpoint.
@@ -117,7 +152,7 @@ test('fetches the bare dataset endpoint with no query projection', async () => {
       fetchMock.callHistory.calls('glob:*/api/v1/dataset/301'),
     ).toHaveLength(1),
   );
-  const { url } = fetchMock.callHistory.calls('glob:*/api/v1/dataset/301')[0];
+  const [{ url }] = fetchMock.callHistory.calls('glob:*/api/v1/dataset/301');
   // Characterized: the full resource, no rison ?q= column projection.
   expect(url.endsWith('/api/v1/dataset/301')).toBe(true);
 });
@@ -190,7 +225,7 @@ test('normalizes legacy datasetId shapes: plain number, string, and {value} obje
 });
 
 /**
- * sc-111089 T010: wiring-altitude tests for the type-aware card. The hook's
+ * Wiring-altitude tests for the type-aware card. The hook's
  * branch matrix is proven in useDisplayControlDatasource.test.ts — these
  * cover the card's wiring: collision rendering, target persistence through
  * user interactions, and the error affordance.
@@ -243,10 +278,10 @@ test('selecting a dimension persists a target that still carries datasourceType'
   await userEvent.click(await screen.findByText('Orders Users City'));
 
   await waitFor(() => expect(setPendingChartCustomization).toHaveBeenCalled());
-  const persisted =
+  const [persisted] =
     setPendingChartCustomization.mock.calls[
       setPendingChartCustomization.mock.calls.length - 1
-    ][0];
+    ];
   expect(persisted.targets[0]).toMatchObject({
     datasetId: 307,
     datasourceType: DatasourceType.SemanticView,
@@ -282,10 +317,10 @@ test('clearing the selection keeps the datasource binding intact', async () => {
     await screen.findByRole('option', { name: 'Orders State' }),
   );
   await waitFor(() => expect(setPendingChartCustomization).toHaveBeenCalled());
-  const cleared =
+  const [cleared] =
     setPendingChartCustomization.mock.calls[
       setPendingChartCustomization.mock.calls.length - 1
-    ][0];
+    ];
   expect(cleared.targets[0]).toMatchObject({
     datasetId: 308,
     datasourceType: DatasourceType.SemanticView,
@@ -328,7 +363,7 @@ test('switching from a failed binding to a healthy one never toasts the healthy 
   // Regression for the toast/binding mismatch: the hook clears its error one
   // render after a binding change, so the render right after the switch pairs
   // the PREVIOUS binding's error with the NEW binding's id. Un-guarded, that
-  // fires a danger toast naming the healthy datasource (sc-111089 review).
+  // fires a danger toast naming the healthy datasource.
   fetchMock.get('glob:*/api/v1/dataset/310', 500);
   fetchMock.get('glob:*/api/v1/dataset/311', {
     result: { table_name: 'Healthy', columns: [{ column_name: 'city' }] },
@@ -372,4 +407,177 @@ test('renders the column-loading spinner small and muted', async () => {
   const spinner = await screen.findByTestId('loading-indicator');
   expect(spinner).toHaveClass('inline');
   expect(spinner).toHaveStyle({ opacity: 0.25, width: '40px' });
+});
+
+/**
+ * The builder-configured column allowlist (stored on
+ * controlValues.columnsAllowlist) restricts which groupable columns a viewer
+ * may pick. Re-expressed in this suite's fetchMock idiom; the pure filtering
+ * logic is proven by the applyColumnAllowlist unit tests above.
+ */
+const allowlistDataset = {
+  result: {
+    table_name: 'cleaned_sales_data',
+    columns: [
+      { column_name: 'country', verbose_name: 'Country', filterable: true },
+      { column_name: 'state', verbose_name: 'State', filterable: true },
+      { column_name: 'city', verbose_name: 'City', filterable: true },
+    ],
+  },
+};
+
+test('only offers allowlisted columns to viewers', async () => {
+  fetchMock.get('glob:*/api/v1/dataset/320', allowlistDataset);
+
+  render(
+    <GroupByFilterCard
+      customizationItem={{
+        ...customization([{ datasetId: 320 }]),
+        controlValues: { columnsAllowlist: ['country', 'city'] },
+      }}
+    />,
+    { useRedux: true, initialState },
+  );
+
+  await userEvent.click(await screen.findByRole('combobox'));
+
+  expect(await screen.findByText('Country')).toBeInTheDocument();
+  expect(screen.getByText('City')).toBeInTheDocument();
+  expect(screen.queryByText('State')).not.toBeInTheDocument();
+});
+
+test('offers every groupable column when no allowlist is configured', async () => {
+  fetchMock.get('glob:*/api/v1/dataset/321', allowlistDataset);
+
+  renderCard([{ datasetId: 321 }]);
+
+  await userEvent.click(await screen.findByRole('combobox'));
+
+  expect(await screen.findByText('Country')).toBeInTheDocument();
+  expect(screen.getByText('State')).toBeInTheDocument();
+  expect(screen.getByText('City')).toBeInTheDocument();
+});
+
+test('keeps an applied selection that a narrowed allowlist excludes, with its label', async () => {
+  fetchMock.get('glob:*/api/v1/dataset/322', allowlistDataset);
+
+  // The viewer grouped by 'state' before the builder narrowed the allowlist to
+  // ['country']. The applied selection is kept (not silently dropped) and
+  // still renders with its verbose label rather than the raw column name.
+  render(
+    <GroupByFilterCard
+      customizationItem={{
+        ...customization([{ datasetId: 322 }]),
+        controlValues: { columnsAllowlist: ['country'] },
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        ...initialState,
+        dataMask: {
+          'cc-1': { id: 'cc-1', filterState: { value: ['state'] } },
+        },
+      },
+    },
+  );
+
+  expect(await screen.findByText('State')).toBeInTheDocument();
+  expect(screen.queryByText('state')).not.toBeInTheDocument();
+
+  // Other excluded columns are still not offered.
+  await userEvent.click(await screen.findByRole('combobox'));
+  expect(await screen.findByText('Country')).toBeInTheDocument();
+  expect(screen.queryByText('City')).not.toBeInTheDocument();
+});
+
+const allowlistGoneMessage =
+  'The columns allowed for this control are no longer in the dataset. Ask the dashboard owner to update it.';
+
+test('tells viewers when none of the allowed columns remain in the dataset', async () => {
+  fetchMock.get('glob:*/api/v1/dataset/323', allowlistDataset);
+
+  render(
+    <GroupByFilterCard
+      customizationItem={{
+        ...customization([{ datasetId: 323 }]),
+        controlValues: { columnsAllowlist: ['dropped_col'] },
+      }}
+    />,
+    { useRedux: true, initialState },
+  );
+
+  expect(await screen.findByText(allowlistGoneMessage)).toBeInTheDocument();
+  // It does not quietly open the control up to every column instead.
+  await userEvent.click(await screen.findByRole('combobox'));
+  await waitFor(() =>
+    expect(screen.queryByText('Country')).not.toBeInTheDocument(),
+  );
+});
+
+test('shows no message while at least one allowed column remains', async () => {
+  fetchMock.get('glob:*/api/v1/dataset/324', allowlistDataset);
+
+  render(
+    <GroupByFilterCard
+      customizationItem={{
+        ...customization([{ datasetId: 324 }]),
+        controlValues: { columnsAllowlist: ['country', 'dropped_col'] },
+      }}
+    />,
+    { useRedux: true, initialState },
+  );
+
+  await userEvent.click(await screen.findByRole('combobox'));
+  expect(await screen.findByText('Country')).toBeInTheDocument();
+  expect(screen.queryByText(allowlistGoneMessage)).not.toBeInTheDocument();
+});
+
+test('horizontal layout keeps the 200-400px popup width constraints', async () => {
+  // The popup portals to document.body, outside HorizontalFormItem's styled
+  // scope, so the width clamp must arrive as inline popup styles instead.
+  fetchMock.get('glob:*/api/v1/dataset/325', {
+    result: { table_name: 'Vehicle Sales', columns: [{ column_name: 'city' }] },
+  });
+
+  render(
+    <GroupByFilterCard
+      customizationItem={customization([{ datasetId: 325 }])}
+      orientation="horizontal"
+    />,
+    { useRedux: true, initialState },
+  );
+
+  await userEvent.click(await screen.findByRole('combobox'));
+  await waitFor(() => {
+    expect(document.querySelector('.ant-select-dropdown')).not.toBeNull();
+  });
+  expect(document.querySelector('.ant-select-dropdown')).toHaveStyle({
+    minWidth: '200px',
+    maxWidth: '400px',
+  });
+});
+
+test('horizontal layout portals the popup out of a scrollable ancestor', async () => {
+  fetchMock.get('glob:*/api/v1/dataset/326', {
+    result: { table_name: 'Vehicle Sales', columns: [{ column_name: 'city' }] },
+  });
+
+  render(
+    <div data-test="scroller" style={{ overflow: 'auto', maxHeight: 100 }}>
+      <GroupByFilterCard
+        customizationItem={customization([{ datasetId: 326 }])}
+        orientation="horizontal"
+      />
+    </div>,
+    { useRedux: true, initialState },
+  );
+
+  await userEvent.click(await screen.findByRole('combobox'));
+  await waitFor(() => {
+    expect(document.querySelector('.ant-select-dropdown')).not.toBeNull();
+  });
+  const popup = document.querySelector('.ant-select-dropdown') as HTMLElement;
+  expect(screen.getByTestId('scroller').contains(popup)).toBe(false);
+  expect(document.body.contains(popup)).toBe(true);
 });

@@ -25,10 +25,12 @@ from typing import Any
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app, g
 
+from superset import is_feature_enabled
 from superset.charts.data.dashboard_filter_context import (
     apply_dashboard_filter_context,
     get_dashboard_filter_context,
 )
+from superset.charts.data.form_data import set_query_context_form_data
 from superset.charts.schemas import ChartDataQueryContextSchema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
@@ -39,6 +41,15 @@ from superset.common.form_data_query_context import (
 from superset.dashboards.excel_export import email
 from superset.dashboards.excel_export.layout import get_charts_in_layout_order
 from superset.dashboards.excel_export.screenshot import render_chart_image
+from superset.semantic_layers.chart_types import (
+    saved_chart_form_data,
+    semantic_chart_refusal,
+)
+from superset.time_range_limits.policy import (
+    FEATURE_FLAG,
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
 from superset.utils import json
 from superset.utils.excel_streaming import StreamingXlsxWriter
 
@@ -105,6 +116,15 @@ def _needs_unsupported_processing(form_data: dict[str, Any]) -> bool:
     return form_data.get("aggregation") == "raw"
 
 
+def _export_form_data(form_data: dict[str, Any], viz_type: str) -> dict[str, Any]:
+    """Remove interactive table pagination before export planning and execution."""
+    if viz_type == "table":
+        # Direct downloads must budget the full-limit query that the workbook
+        # executes, without a pagination-only rowcount query or page offset.
+        return {**form_data, "server_pagination": False, "row_offset": 0}
+    return form_data
+
+
 def resolve_query_context(chart: Any) -> dict[str, Any] | None:
     """Resolve a saved, custom-built, or built-in query context for a chart."""
     if saved := _saved_query_context(chart.query_context):
@@ -142,7 +162,7 @@ def resolve_query_context(chart: Any) -> dict[str, Any] | None:
         return None
 
     return build_query_context_from_form_data(
-        form_data,
+        _export_form_data(form_data, chart.viz_type),
         {"id": chart.datasource_id, "type": chart.datasource_type or "table"},
         chart.viz_type,
     )
@@ -217,6 +237,10 @@ def _write_chart_sheets(
     g.form_data = json_body
 
     query_context = ChartDataQueryContextSchema().load(json_body)
+    if is_feature_enabled(FEATURE_FLAG):
+        set_query_context_form_data(
+            query_context, query_context.datasource.id, query_context.datasource.type
+        )
     command = ChartDataCommand(query_context)
     command.validate()
     result = command.run()
@@ -233,6 +257,44 @@ def _write_chart_sheets(
             colnames,
             (_record_to_row(record, colnames) for record in data),
         )
+
+
+def _skip_reason(chart: Any, skipped: dict[int, str]) -> str | None:
+    """Return why a chart is left out without running, or ``None``."""
+    if (reason := skipped.get(chart.id)) is not None:
+        return reason
+    if semantic_chart_refusal(
+        chart.datasource_type,
+        chart.viz_type,
+        form_data=saved_chart_form_data(chart),
+    ):
+        # An expected policy outcome, not a server error to log.
+        return email.ERROR_UNSUPPORTED_CHART_TYPE
+    return None
+
+
+def _write_chart(  # pylint: disable=too-many-arguments
+    writer: StreamingXlsxWriter,
+    chart: Any,
+    mode: str,
+    resolved: ResolvedQueryContexts,
+    dashboard: Any,
+    active_data_mask: dict[str, Any],
+    user: Any,
+) -> str | None:
+    """Write the sheets of ``chart``, or return why it has none."""
+    if renders_as_image(chart, mode):
+        # Image charts do not need a query context.
+        _write_chart_image_sheet(writer, chart, dashboard.id, active_data_mask, user)
+        return None
+    # Reuse a planned context or resolve one here.
+    json_body = (
+        resolved[chart.id] if chart.id in resolved else resolve_query_context(chart)
+    )
+    if json_body is None:
+        return email.ERROR_NO_QUERY_CONTEXT
+    _write_chart_sheets(writer, chart, json_body, dashboard.id, active_data_mask)
+    return None
 
 
 def build_workbook(  # pylint: disable=too-many-arguments
@@ -266,33 +328,27 @@ def build_workbook(  # pylint: disable=too-many-arguments
     try:
         for chart in get_charts_in_layout_order(dashboard):
             label = chart_label(chart)
-            if (reason := skipped.get(chart.id)) is not None:
+            if (reason := _skip_reason(chart, skipped)) is not None:
                 errored.setdefault(reason, []).append(label)
                 continue
             try:
-                if renders_as_image(chart, mode):
-                    # Image charts do not need a query context.
-                    _write_chart_image_sheet(
-                        writer, chart, dashboard.id, active_data_mask, user
+                if (
+                    reason := _write_chart(
+                        writer, chart, mode, resolved, dashboard, active_data_mask, user
                     )
-                else:
-                    # Reuse a planned context or resolve one here.
-                    json_body = (
-                        resolved[chart.id]
-                        if chart.id in resolved
-                        else resolve_query_context(chart)
-                    )
-                    if json_body is None:
-                        errored.setdefault(email.ERROR_NO_QUERY_CONTEXT, []).append(
-                            label
-                        )
-                        continue
-                    _write_chart_sheets(
-                        writer, chart, json_body, dashboard.id, active_data_mask
-                    )
+                ) is not None:
+                    errored.setdefault(reason, []).append(label)
             except SoftTimeLimitExceeded:
                 # Let the task handler report the timeout and clean up.
                 raise
+            except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+                logger.info(
+                    "Skipping chart %s in dashboard export %s: %s",
+                    chart.id,
+                    job_id,
+                    ex.error.message,
+                )
+                errored.setdefault(email.ERROR_TIME_RANGE_LIMITS, []).append(label)
             except ChartSkippedError:
                 logger.warning(
                     "Skipping chart %s in dashboard export %s (could not render)",

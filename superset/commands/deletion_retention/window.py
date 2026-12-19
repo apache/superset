@@ -23,6 +23,7 @@ from collections.abc import Callable
 
 from flask import current_app
 
+from superset.commands.retention import MAX_RETENTION_DAYS
 from superset.extensions import stats_logger_manager
 from superset.key_value.shared_entries import get_shared_value
 from superset.key_value.types import SharedKey
@@ -30,7 +31,6 @@ from superset.key_value.types import SharedKey
 logger: logging.Logger = logging.getLogger(__name__)
 
 _DEFAULT_RETENTION_DAYS: int = 30
-MAX_RETENTION_DAYS: int = 36500
 
 
 def _defer_invalid_window(message: str) -> int:

@@ -115,6 +115,56 @@ def test_get_eligible_native_filters_skips_missing_column() -> None:
     assert result == []
 
 
+def test_get_eligible_native_filters_skips_semantic_view_targets() -> None:
+    """Skip semantic-view targets, even one sharing a dataset's numeric id."""
+    dataset_filter: dict[str, Any] = _filter_config(
+        filter_id="dataset",
+        targets=[{"datasetId": 10, "datasourceType": "table", "column": {"name": "a"}}],
+    )
+    legacy_filter: dict[str, Any] = _filter_config(filter_id="legacy")
+    null_type_filter: dict[str, Any] = _filter_config(
+        filter_id="null-type",
+        targets=[{"datasetId": 10, "datasourceType": None, "column": {"name": "a"}}],
+    )
+    metadata: dict[str, Any] = {
+        "native_filter_configuration": [
+            _filter_config(
+                filter_id="semantic",
+                targets=[
+                    {
+                        "datasetId": 10,
+                        "datasourceType": "semantic_view",
+                        "column": {"name": "a"},
+                    }
+                ],
+            ),
+            dataset_filter,
+            legacy_filter,
+            null_type_filter,
+        ]
+    }
+
+    result: list[dict[str, Any]] = get_eligible_native_filters(
+        _dashboard(json.dumps(metadata))
+    )
+
+    assert result == [dataset_filter, legacy_filter, null_type_filter]
+
+
+def test_build_native_filter_option_form_data_skips_semantic_view_target() -> None:
+    filter_config: dict[str, Any] = _filter_config(
+        targets=[
+            {
+                "datasetId": 10,
+                "datasourceType": "semantic_view",
+                "column": {"name": "a"},
+            }
+        ],
+    )
+
+    assert build_native_filter_option_form_data(_dashboard(None), filter_config) is None
+
+
 def test_get_eligible_native_filters_malformed_json_metadata() -> None:
     result: list[dict[str, Any]] = get_eligible_native_filters(_dashboard("{"))
 

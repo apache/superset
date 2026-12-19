@@ -30,14 +30,25 @@ from superset.commands.dataset.exceptions import (
     DatasetExistsValidationError,
     DatasetInvalidError,
     DatasetNotFoundError,
+    DatasetSqlRenderValidationError,
+    TEMPLATE_RENDER_ERRORS,
+    TemplateParamsInvalidValidationError,
 )
 from superset.commands.exceptions import DatasourceTypeInvalidError
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.daos.dataset import DatasetDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetErrorException, SupersetSecurityException
+from superset.exceptions import (
+    SupersetErrorException,
+    SupersetParseError,
+    SupersetSecurityException,
+)
 from superset.extensions import db
 from superset.models.core import Database
+from superset.models.helpers import (
+    parse_template_params,
+    template_params_for_access_check,
+)
 from superset.sql.parse import Table
 from superset.utils.decorators import on_error, transaction
 
@@ -85,16 +96,24 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
             table.sql = table.sql.strip().strip(";")
         db.session.add(table)
 
+        # Copy the full portable definition of each column and metric (the
+        # same field sets import/export round-trips, minus the parent link),
+        # rather than a hand-maintained subset. A hand-listed copy silently
+        # dropped `is_active`, `advanced_data_type`, `python_date_format`,
+        # `datetime_format` and `extra`: deactivated columns became visible
+        # in the clone and custom date formats were lost. The field sets
+        # also carry the partition mapping pair (`partition_value_transform`
+        # with `partition_transform_is_monotonic`) that `override` above
+        # needs: it copies the table-level `partition_column` and
+        # `partition_mapped_column`, so the clone's columns must carry the
+        # transform and its monotonicity declaration together or the mapping
+        # looks configured in the editor and never mirrors.
         columns = [
             TableColumn(
-                column_name=c.column_name,
-                verbose_name=c.verbose_name,
-                expression=c.expression,
-                filterable=c.filterable,
-                groupby=c.groupby,
-                is_dttm=c.is_dttm,
-                type=c.type,
-                description=c.description,
+                **{
+                    field: getattr(c, field)
+                    for field in TableColumn.update_from_object_fields
+                }
             )
             for c in self._base_model.columns
         ]
@@ -103,15 +122,10 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
 
         metrics = [
             SqlMetric(
-                metric_name=m.metric_name,
-                verbose_name=m.verbose_name,
-                expression=m.expression,
-                metric_type=m.metric_type,
-                description=m.description,
-                d3format=m.d3format,
-                currency=m.currency,
-                warning_text=m.warning_text,
-                extra=m.extra,
+                **{
+                    field: getattr(m, field)
+                    for field in SqlMetric.update_from_object_fields
+                }
             )
             for m in self._base_model.metrics
         ]
@@ -134,6 +148,13 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
             except SupersetSecurityException as ex:
                 raise DatasetAccessDeniedError() from ex
             self._base_model = base_model
+            # The copy is a new dataset the caller owns that reads the base's
+            # SQL, so authorize it as the create path would: real data access
+            # to the tables that SQL reads, not editorship of the base (which
+            # the check above accepts). Otherwise the copy would outlive the
+            # caller's access to the base.
+            if base_model.sql:
+                self._validate_copy_sql_access(base_model, exceptions)
 
         if self._base_model and self._base_model.kind != "virtual":
             exceptions.append(DatasourceTypeInvalidError())
@@ -167,3 +188,31 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
 
         if exceptions:
             raise DatasetInvalidError(exceptions=exceptions)
+
+    @staticmethod
+    def _validate_copy_sql_access(
+        base_model: SqlaTable, exceptions: list[ValidationError]
+    ) -> None:
+        """Authorize the SQL the copy will run, as stored by ``run``."""
+        try:
+            template_params = parse_template_params(base_model.template_params)
+        except ValueError:
+            exceptions.append(TemplateParamsInvalidValidationError())
+            return
+        try:
+            security_manager.raise_for_access(
+                database=base_model.database,
+                sql=base_model.sql.strip().strip(";"),
+                catalog=base_model.catalog,
+                schema=base_model.schema,
+                template_params=template_params_for_access_check(template_params),
+                allow_editorship=False,
+            )
+        except SupersetSecurityException as ex:
+            raise DatasetAccessDeniedError() from ex
+        except SupersetParseError as ex:
+            exceptions.append(
+                ValidationError(f"Invalid SQL: {ex.error.message}", field_name="sql")
+            )
+        except TEMPLATE_RENDER_ERRORS as ex:
+            exceptions.append(DatasetSqlRenderValidationError(ex))
