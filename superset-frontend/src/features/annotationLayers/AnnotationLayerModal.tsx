@@ -38,7 +38,7 @@ interface AnnotationLayerModalProps {
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
   layer?: AnnotationLayerObject | null;
-  onLayerAdd?: (layer?: AnnotationLayerObject) => void;
+  onLayerAdd?: (id: number) => void;
   onHide: () => void;
   show: boolean;
 }
@@ -155,12 +155,9 @@ const AnnotationLayerModal: FunctionComponent<AnnotationLayerModalProps> = ({
           return;
         }
 
-        if (onLayerAdd) {
-          onLayerAdd(response);
-        }
-
         hide();
         addSuccessToast(t('Annotation template created'));
+        onLayerAdd?.(response);
       });
     }
   };
@@ -214,9 +211,10 @@ const AnnotationLayerModal: FunctionComponent<AnnotationLayerModalProps> = ({
 
   return (
     <Modal
-      disablePrimaryButton={disableSave}
+      disablePrimaryButton={disableSave || loading}
       onHandledPrimaryAction={onSave}
       onHide={hide}
+      primaryButtonLoading={loading}
       primaryButtonName={isEditMode ? t('Save') : t('Add')}
       show={show}
       width="55%"

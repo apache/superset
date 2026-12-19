@@ -391,6 +391,66 @@ def test_previous_calendar_quarter():
         assert result == expected
 
 
+@patch("superset.utils.date_parser.parse_human_datetime", mock_parse_human_datetime)
+def test_get_since_until_to_date() -> None:
+    # The mock pins "today" to Monday 2016-11-07. A "<unit> to date" range
+    # runs from the start of the current unit through the end of today.
+    result = get_since_until("week to date")
+    expected = datetime(2016, 11, 7), datetime(2016, 11, 8)
+    assert result == expected
+
+    result = get_since_until("month to date")
+    expected = datetime(2016, 11, 1), datetime(2016, 11, 8)
+    assert result == expected
+
+    result = get_since_until("quarter to date")
+    expected = datetime(2016, 10, 1), datetime(2016, 11, 8)
+    assert result == expected
+
+    result = get_since_until("year to date")
+    expected = datetime(2016, 1, 1), datetime(2016, 11, 8)
+    assert result == expected
+
+    # The phrases are matched case-insensitively.
+    result = get_since_until("Month to date")
+    expected = datetime(2016, 11, 1), datetime(2016, 11, 8)
+    assert result == expected
+
+    result = get_since_until("Year to date")
+    expected = datetime(2016, 1, 1), datetime(2016, 11, 8)
+    assert result == expected
+
+
+def test_get_since_until_to_date_freezegun() -> None:
+    # Real (unmocked) parser, frozen at a Sunday: weeks start on Monday,
+    # matching the DATETRUNC week semantics used by "Current week".
+    with freezegun.freeze_time("2023-01-15"):
+        result = get_since_until("week to date")
+        expected = (datetime(2023, 1, 9), datetime(2023, 1, 16))
+        assert result == expected
+
+        result = get_since_until("month to date")
+        expected = (datetime(2023, 1, 1), datetime(2023, 1, 16))
+        assert result == expected
+
+        result = get_since_until("quarter to date")
+        expected = (datetime(2023, 1, 1), datetime(2023, 1, 16))
+        assert result == expected
+
+        result = get_since_until("year to date")
+        expected = (datetime(2023, 1, 1), datetime(2023, 1, 16))
+        assert result == expected
+
+    with freezegun.freeze_time("2023, 8, 15"):
+        result = get_since_until("quarter to date")
+        expected = (datetime(2023, 7, 1), datetime(2023, 8, 16))
+        assert result == expected
+
+        result = get_since_until("month to date")
+        expected = (datetime(2023, 8, 1), datetime(2023, 8, 16))
+        assert result == expected
+
+
 def test_get_since_until_sub_day_shorthand() -> None:
     """
     Sub-day "Last <unit>" / "Next <unit>" shorthand must resolve to a bounded
@@ -967,6 +1027,15 @@ def test_normalize_time_delta() -> None:
     # matching is case-insensitive and the result uses lowercase keys
     assert normalize_time_delta("1 QUARTER ago") == {"months": -3}
     assert normalize_time_delta("1 Year AGO") == {"years": -1}
+    # a bare phrase is ambiguous here: the comparison join reads the
+    # offset through this function while the fetch reads it as a past
+    # range, so "1 year" must fail instead of joining a year forward
+    # against data fetched from the previous year. Callers that know
+    # the direction (the dttm-column shift) accept the bare form
+    # themselves.
+    for bare in ("1 month", "1 year", "2 years", " 1 quarter "):
+        with pytest.raises(TimeDeltaAmbiguousError):
+            normalize_time_delta(bare)
 
     with pytest.raises(TimeDeltaAmbiguousError):
         normalize_time_delta("one year ago")
