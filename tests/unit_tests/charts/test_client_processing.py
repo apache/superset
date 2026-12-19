@@ -19,7 +19,7 @@ import csv
 import warnings
 from io import BytesIO, StringIO
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pandas as pd
 import pytest
@@ -7829,3 +7829,56 @@ def test_pivot_table_v2_keeps_an_adhoc_max_rollup_under_its_verbose_name() -> No
     )
     # Divided by the row's MAX (3); a SUM rollup would divide by 4.
     assert result.loc[("east",), ("Peak Sales", "2020")] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("viz_type", ["pivot_table_v2", "table"])
+def test_apply_client_processing_builds_datasource_data_once(viz_type: str) -> None:
+    """
+    ``datasource.data`` serializes the whole dataset, so one call builds it once
+    and every helper that reads a key from it shares that build.
+    """
+    datasource = MagicMock()
+    datasource.columns = []
+    data = PropertyMock(
+        return_value={
+            "verbose_map": {"region": "Region", "SUM(sales)": "Sales"},
+            "column_formats": {"SUM(sales)": ",.1f"},
+            "metrics": [
+                {
+                    "metric_name": "SUM(sales)",
+                    "currency": {"symbol": "AUTO", "symbolPosition": "prefix"},
+                }
+            ],
+            "currency_code_column": "currency",
+        }
+    )
+    type(datasource).data = data
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.JSON,
+                "data": {
+                    "region": {0: "east", 1: "west"},
+                    "currency": {0: "USD", 1: "USD"},
+                    "SUM(sales)": {0: 1.0, 1: 2.0},
+                },
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": viz_type,
+        "groupbyRows": ["region"],
+        "groupbyColumns": [],
+        "groupby": ["region"],
+        "metrics": ["SUM(sales)"],
+        "aggregateFunction": "Sum",
+    }
+
+    processed = apply_client_processing(result, form_data, datasource)
+
+    assert processed["queries"][0]["rowcount"] == 2
+    data.assert_called_once_with()
+
+    # Outside apply_client_processing nothing is memoized.
+    table(pd.DataFrame({"Sales": [1.0]}), form_data, datasource)
+    assert data.call_count > 2

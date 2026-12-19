@@ -45,6 +45,7 @@ test('reuses queriesResponse from Redux and skips the results API call (v1 chart
     queriesResponse: [
       {
         colnames: ['genre'],
+        collabels: ['Genre'],
         coltypes: [1],
         data: [{ genre: 'Action' }, { genre: 'Horror' }],
         rowcount: 2,
@@ -54,7 +55,8 @@ test('reuses queriesResponse from Redux and skips the results API call (v1 chart
 
   render(<ResultsPaneOnDashboard {...props} />, { useRedux: true });
 
-  expect(await screen.findByText('Action')).toBeVisible();
+  expect(await screen.findByText('Genre')).toBeVisible();
+  expect(screen.getByText('Action')).toBeVisible();
   expect(screen.getByText('Horror')).toBeVisible();
   expect(mockedGetChartDataRequest).not.toHaveBeenCalled();
 });
@@ -66,6 +68,7 @@ test('falls back to the results API for legacy charts without a typed queriesRes
       result: [
         {
           colnames: ['genre'],
+          collabels: ['Genre'],
           coltypes: [1],
           data: [{ genre: 'Drama' }],
           rowcount: 1,
@@ -77,7 +80,8 @@ test('falls back to the results API for legacy charts without a typed queriesRes
 
   render(<ResultsPaneOnDashboard {...props} />, { useRedux: true });
 
-  expect(await screen.findByText('Drama')).toBeVisible();
+  expect(await screen.findByText('Genre')).toBeVisible();
+  expect(screen.getByText('Drama')).toBeVisible();
   expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
 });
 
