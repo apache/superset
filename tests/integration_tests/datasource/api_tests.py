@@ -25,7 +25,13 @@ from unittest.mock import ANY, MagicMock, patch, PropertyMock
 import pyarrow as pa
 import pytest
 from flask_appbuilder.security.sqla.models import PermissionView, Role
-from sqlalchemy.exc import DatabaseError, OperationalError
+from sqlalchemy.exc import (
+    DatabaseError,
+    DataError,
+    InterfaceError,
+    OperationalError,
+    ProgrammingError,
+)
 from sqlalchemy.sql.elements import TextClause
 from superset_core.semantic_layers.types import Dimension
 
@@ -549,6 +555,48 @@ class TestDatasourceApi(SupersetTestCase):
             )
         assert rv.status_code == 400
         assert "secret_sql" not in rv.data.decode("utf-8")
+
+    def _assert_engine_rejected_sql_returns_400(self, error_cls):
+        self.login(ADMIN_USERNAME)
+        table = self.get_virtual_dataset()
+        error = error_cls("SELECT 1", {}, Exception("cannot cast value"))
+        with (
+            patch.object(SqlaTable, "values_for_column", side_effect=error),
+            patch("superset.datasource.api.logger") as mock_logger,
+        ):
+            rv = self.client.get(
+                f"api/v1/datasource/table/{table.id}/column/col1/values/?force=true"
+            )
+        assert rv.status_code == 400
+        assert "Unable to compute values for column col1" in rv.data.decode("utf-8")
+        mock_logger.warning.assert_called_once()
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    def test_get_column_values_programming_error_returns_400(self):
+        """SQL the engine refuses (e.g. a bad CAST) is answered as a 400."""
+        self._assert_engine_rejected_sql_returns_400(ProgrammingError)
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    def test_get_column_values_data_error_returns_400(self):
+        """A value the engine cannot convert is answered as a 400."""
+        self._assert_engine_rejected_sql_returns_400(DataError)
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    def test_get_column_values_interface_error_not_turned_into_400(self):
+        """A driver-level InterfaceError (e.g. lost connection) stays a 500."""
+        self.login(ADMIN_USERNAME)
+        table = self.get_virtual_dataset()
+        error = InterfaceError("SELECT 1", {}, Exception("connection closed"))
+        with (
+            patch.object(SqlaTable, "values_for_column", side_effect=error),
+            patch("superset.datasource.api.logger") as mock_logger,
+        ):
+            rv = self.client.get(
+                f"api/v1/datasource/table/{table.id}/column/col1/values/?force=true"
+            )
+        assert rv.status_code == 500
+        assert "Unable to compute values" not in rv.data.decode("utf-8")
+        mock_logger.warning.assert_not_called()
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")
     def test_get_column_values_strs(self):
