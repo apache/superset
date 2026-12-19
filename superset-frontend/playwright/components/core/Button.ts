@@ -34,9 +34,6 @@ export class Button {
     }
   }
 
-  /**
-   * Gets the button element locator
-   */
   get element(): Locator {
     return this.locator;
   }
@@ -54,9 +51,6 @@ export class Button {
     await this.element.click(options);
   }
 
-  /**
-   * Gets the button text content
-   */
   async getText(): Promise<string> {
     return (await this.element.textContent()) ?? '';
   }
@@ -69,23 +63,14 @@ export class Button {
     return this.element.getAttribute(attribute);
   }
 
-  /**
-   * Checks if the button is visible
-   */
   async isVisible(): Promise<boolean> {
     return this.element.isVisible();
   }
 
-  /**
-   * Checks if the button is enabled
-   */
   async isEnabled(): Promise<boolean> {
     return this.element.isEnabled();
   }
 
-  /**
-   * Checks if the button is disabled
-   */
   async isDisabled(): Promise<boolean> {
     return this.element.isDisabled();
   }
@@ -98,9 +83,6 @@ export class Button {
     await this.element.hover(options);
   }
 
-  /**
-   * Focuses on the button
-   */
   async focus(): Promise<void> {
     await this.element.focus();
   }

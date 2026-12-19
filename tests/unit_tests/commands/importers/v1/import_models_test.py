@@ -70,6 +70,42 @@ def test_validate_logs_per_file_failures_as_warning(
     _assert_only_warnings(caplog, "Validation failed for things/thing.yaml")
 
 
+@patch.object(
+    _ImportThingsCommand,
+    "_get_uuids",
+    return_value={"6ff1d5b3-4b0f-4c6a-9d2f-9c8b7a6e5d4c"},
+)
+@patch("superset.commands.importers.v1.utils.db")
+def test_validate_logs_overwrite_rejection_at_debug(
+    mock_db: Any, mock_get_uuids: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The "already exists, pass `overwrite=true`" rejection is an expected,
+    user-recoverable outcome, so it's logged at DEBUG, while a schema failure
+    in the same import stays at WARNING."""
+    mock_db.session.query.return_value.all.return_value = []
+    contents = {
+        "metadata.yaml": METADATA,
+        "things/existing.yaml": (
+            "uuid: 6ff1d5b3-4b0f-4c6a-9d2f-9c8b7a6e5d4c\nname: existing\n"
+        ),
+        "things/broken.yaml": "uuid: 7ff1d5b3-4b0f-4c6a-9d2f-9c8b7a6e5d4c\n",
+    }
+
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(CommandInvalidError):
+        _ImportThingsCommand(contents).validate()
+
+    levels = {
+        r.getMessage().split(":")[0]: r.levelno
+        for r in caplog.records
+        if r.getMessage().startswith("Validation failed for")
+    }
+    assert levels == {
+        "Validation failed for things/existing.yaml": logging.DEBUG,
+        "Validation failed for things/broken.yaml": logging.WARNING,
+    }
+
+
 @patch.object(_ImportThingsCommand, "_get_uuids", return_value=set())
 @patch("superset.commands.importers.v1.load_configs")
 def test_validate_logs_missing_password_rejection_as_debug(

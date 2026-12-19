@@ -30,12 +30,10 @@ from superset.reports.models import (
 def test_populate_recipients_chart_creation_with_user_email() -> None:
     """Test that chart/dashboard creation methods use current user's email."""
     with patch("superset.commands.report.create.g") as mock_g:
-        # Setup user with email
         mock_user = MagicMock()
         mock_user.email = "user@example.com"
         mock_g.user = mock_user
 
-        # Create command instance
         command = CreateReportScheduleCommand({})
         command._properties = {
             "creation_method": ReportCreationMethod.CHARTS,
@@ -50,7 +48,6 @@ def test_populate_recipients_chart_creation_with_user_email() -> None:
         exceptions: list[ValidationError] = []
         command._populate_recipients(exceptions)
 
-        # Check that recipients were overridden
         assert len(command._properties["recipients"]) == 1
         assert command._properties["recipients"][0]["type"] == ReportRecipientType.EMAIL
         assert (
@@ -63,12 +60,10 @@ def test_populate_recipients_chart_creation_with_user_email() -> None:
 def test_populate_recipients_dashboard_creation_with_user_email() -> None:
     """Test that dashboard creation uses current user's email."""
     with patch("superset.commands.report.create.g") as mock_g:
-        # Setup user with email
         mock_user = MagicMock()
         mock_user.email = "dashboard_user@example.com"
         mock_g.user = mock_user
 
-        # Create command instance
         command = CreateReportScheduleCommand({})
         command._properties = {
             "creation_method": ReportCreationMethod.DASHBOARDS,
@@ -78,7 +73,6 @@ def test_populate_recipients_dashboard_creation_with_user_email() -> None:
         exceptions: list[ValidationError] = []
         command._populate_recipients(exceptions)
 
-        # Check that recipients were set
         assert len(command._properties["recipients"]) == 1
         assert command._properties["recipients"][0]["type"] == ReportRecipientType.EMAIL
         assert (
@@ -109,7 +103,6 @@ def test_populate_recipients_alerts_reports_keeps_original() -> None:
     exceptions: list[ValidationError] = []
     command._populate_recipients(exceptions)
 
-    # Check that recipients were NOT changed
     assert command._properties["recipients"] == original_recipients
     assert len(exceptions) == 0
 
@@ -130,7 +123,6 @@ def test_populate_recipients_chart_creation_no_user_email() -> None:
         exceptions: list[ValidationError] = []
         command._populate_recipients(exceptions)
 
-        # Check that validation error was added
         assert len(exceptions) == 1
         assert isinstance(exceptions[0], ReportScheduleUserEmailNotFoundError)
         # Recipients should not be set
@@ -154,7 +146,6 @@ def test_populate_recipients_dashboard_creation_no_user() -> None:
         exceptions: list[ValidationError] = []
         command._populate_recipients(exceptions)
 
-        # Check that validation error was added
         assert len(exceptions) == 1
         assert isinstance(exceptions[0], ReportScheduleUserEmailNotFoundError)
 
@@ -176,6 +167,5 @@ def test_populate_recipients_no_creation_method() -> None:
     exceptions: list[ValidationError] = []
     command._populate_recipients(exceptions)
 
-    # Check that recipients were NOT changed
     assert command._properties["recipients"] == original_recipients
     assert len(exceptions) == 0

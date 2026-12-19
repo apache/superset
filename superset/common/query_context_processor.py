@@ -31,7 +31,7 @@ from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
 
-from superset.common.chart_data import ChartDataResultFormat
+from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     QueryAcquisitionResult,
     QueryAcquisitionTiming,
@@ -46,7 +46,10 @@ from superset.common.utils.time_range_utils import (
     get_time_range_from_filters,
 )
 from superset.connectors.sqla.models import SqlaTable
-from superset.constants import CACHE_DISABLED_TIMEOUT, CacheRegion
+from superset.constants import (
+    CACHE_DISABLED_TIMEOUT,
+    CacheRegion,
+)
 from superset.daos.annotation_layer import AnnotationLayerDAO
 from superset.daos.chart import ChartDAO
 from superset.daos.datasource import DatasourceDAO
@@ -84,7 +87,11 @@ from superset.tasks.query_cancel import (
     chart_query_run,
 )
 from superset.utils import csv, excel, json
-from superset.utils.cache import generate_cache_key, set_and_log_cache
+from superset.utils.cache import (
+    default_data_cache_timeout,
+    generate_cache_key,
+    set_and_log_cache,
+)
 from superset.utils.cache_keys import embedded_guest_cache_key
 from superset.utils.core import (
     ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
@@ -104,6 +111,7 @@ from superset.utils.core import (
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.utils.timing_metrics import (
+    chart_tags,
     elapsed_ms,
     emit_incr,
     emit_timing,
@@ -137,13 +145,23 @@ def _window_rules(post_processing: Any) -> list[dict[str, Any]]:
     ]
 
 
+def sums_window_natively(datasource: Any) -> bool:
+    """Whether the datasource sums a window in SQL, over its percentage metrics
+    only. A SQL query's groups do not depend on the metrics it selects; other
+    datasources' window reads also select their pages' metrics."""
+    return isinstance(datasource, ExploreMixin)
+
+
 def declares_window(query: QueryObject) -> bool:
     """Whether the query is one page of a paged "Row limit" percentage chart."""
     return bool(_window_rules(getattr(query, "post_processing", None)))
 
 
 def _wire_window_totals(
-    queries: list[QueryObject], cache_values: dict[str, Any], window_idx: int
+    queries: list[QueryObject],
+    cache_values: dict[str, Any],
+    window_idx: int,
+    select_page_metrics: bool = False,
 ) -> list[int]:
     """Give every page that declares a window the window-totals query.
 
@@ -152,9 +170,16 @@ def _wire_window_totals(
     ``cache_values`` entry, so each page's cache key names the window its
     shares were computed over -- also when a caller overrode the limits or the
     server capped them.
+
+    With ``select_page_metrics``, the window also selects every metric of its
+    pages, on the ``QueryObject`` and in its ``cache_values`` entry: where the
+    groups a read returns depend on the metrics it selects (a semantic view
+    over several facts), only the page's metrics give the page's groups.
     """
-    limit = queries[window_idx].row_limit
+    window = queries[window_idx]
+    limit = window.row_limit
     raw_queries = cache_values.get("queries", [])
+    raw_window = raw_queries[window_idx] if window_idx < len(raw_queries) else None
     pages: list[int] = []
     for index, query in enumerate(queries):
         if index == window_idx or not declares_window(query):
@@ -168,12 +193,29 @@ def _wire_window_totals(
         ]:
             rule["options"]["window_row_limit"] = limit
         pages.append(index)
+        if select_page_metrics:
+            # The page's metrics in the page's order, then any percentage
+            # metric the page does not show.
+            page_labels = set(query.metric_names)
+            window.metrics = [
+                *(query.metrics or []),
+                *(
+                    metric
+                    for metric, label in zip(
+                        window.metrics or [], window.metric_names, strict=True
+                    )
+                    if label not in page_labels
+                ),
+            ]
+            if isinstance(raw_window, dict):
+                raw_window["metrics"] = list(window.metrics)
     return pages
 
 
 def normalize_contribution_totals(
     queries: list[QueryObject],
     cache_values: dict[str, Any],
+    select_page_metrics: bool = False,
 ) -> tuple[list[int], int | None]:
     """Identify contribution queries and normalize the totals query in place.
 
@@ -206,7 +248,10 @@ def normalize_contribution_totals(
         None,
     )
     if window_idx is not None:
-        return _wire_window_totals(queries, cache_values, window_idx), window_idx
+        pages = _wire_window_totals(
+            queries, cache_values, window_idx, select_page_metrics
+        )
+        return pages, window_idx
 
     queries_needing_totals: list[int] = []
     totals_idx: int | None = None
@@ -235,7 +280,9 @@ def normalize_contribution_totals(
     return queries_needing_totals, totals_idx
 
 
-def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame:
+def window_totals_frame(
+    df: pd.DataFrame, labels: Sequence[str], strict: bool = True
+) -> pd.DataFrame:
     """Sum each metric column of a window into a single row.
 
     Mirrors how ``contribution`` totals the rows it is given (nulls count as
@@ -244,6 +291,11 @@ def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame
     numeric strings. A missing or non-numeric metric is refused, since it
     would otherwise give a 0% share without any error. An empty window sums to
     zero.
+
+    With ``strict`` off, a non-numeric metric is left out instead: a window
+    that also selects its pages' other metrics cannot tell them from the
+    percentage metrics, and the page's ``contribution`` step refuses a
+    percentage metric with no total.
     """
     if df.empty:
         return pd.DataFrame([dict.fromkeys(labels, 0)], columns=list(labels))
@@ -260,6 +312,8 @@ def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame
         try:
             values = pd.to_numeric(df[label])
         except (TypeError, ValueError) as ex:
+            if not strict:
+                continue
             raise QueryObjectValidationError(
                 _(
                     "Cannot compute percentages over the row limit: %(column)s "
@@ -268,7 +322,7 @@ def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame
                 )
             ) from ex
         sums[label] = values.sum()
-    return pd.DataFrame([sums], columns=list(labels))
+    return pd.DataFrame([sums], columns=list(sums))
 
 
 def is_summable(series: pd.Series) -> bool:
@@ -593,17 +647,26 @@ class QueryContextProcessor:
         """Acquire a dataframe and return timing as a typed sidecar."""
         metrics_start_ns = now_ns()
         phases: dict[str, int] = {}
+        tags = self._metric_tags()
         try:
-            result = self._get_df_payload_result(query_obj, force_cached, phases)
+            result = self._get_df_payload_result(query_obj, force_cached, phases, tags)
         finally:
-            self._emit_acquisition_metrics(phases, metrics_start_ns)
+            self._emit_acquisition_metrics(phases, metrics_start_ns, tags)
         return result
+
+    def _metric_tags(self) -> dict[str, str] | None:
+        """Chart tags for the existing cache/query metrics (opt-in, see chart_tags)."""
+        if not current_app.config.get("STATS_LOGGER_CACHE_DETAIL"):
+            return None
+        slice_ = getattr(self._query_context, "slice_", None)
+        return chart_tags(getattr(slice_, "id", None))
 
     def _get_df_payload_result(
         self,
         query_obj: QueryObject,
         force_cached: bool | None,
         phases: dict[str, int],
+        tags: dict[str, str] | None = None,
     ) -> QueryAcquisitionResult:
         """
         Acquire a dataframe, recording phase starts and durations in ``phases``
@@ -647,6 +710,7 @@ class QueryContextProcessor:
             force_cached=force_cached,
             bypassed=cache_bypassed,
             start_ns=cache_resolution_start_ns,
+            tags=tags,
         )
 
         # Entries without any filter reporting predate applied/rejected metadata.
@@ -667,6 +731,7 @@ class QueryContextProcessor:
             bypassed=cache_bypassed,
             hit=cache.is_loaded,
             cache_resolution_ns=cache_resolution_ns,
+            tags=tags,
         )
 
         data_acquisition_ns: int | None = None
@@ -776,15 +841,16 @@ class QueryContextProcessor:
                         str(query_obj.metrics[idx])
                         if not is_adhoc_metric(query_obj.metrics[idx])
                         else (
-                            str(
-                                cast(AdhocMetric, query_obj.metrics[idx])[
-                                    "sqlExpression"
-                                ]
-                            )
-                            if cast(AdhocMetric, query_obj.metrics[idx])[
+                            str(sql_expression)
+                            if cast(AdhocMetric, query_obj.metrics[idx]).get(
                                 "expressionType"
-                            ]
+                            )
                             == "SQL"
+                            and (
+                                sql_expression := cast(
+                                    AdhocMetric, query_obj.metrics[idx]
+                                ).get("sqlExpression")
+                            )
                             else metric_name
                         )
                     ),
@@ -855,6 +921,7 @@ class QueryContextProcessor:
         force_cached: bool | None,
         bypassed: bool,
         start_ns: int,
+        tags: dict[str, str] | None = None,
     ) -> QueryCacheManager:
         """
         Read the results cache, counting the outcome when a forced-cache read
@@ -872,12 +939,16 @@ class QueryContextProcessor:
                 bypassed=bypassed,
                 hit=False,
                 cache_resolution_ns=max(0, time.perf_counter_ns() - start_ns),
+                tags=tags,
             )
             raise
 
     @staticmethod
     def _emit_cache_outcome(
-        bypassed: bool, hit: bool, cache_resolution_ns: int
+        bypassed: bool,
+        hit: bool,
+        cache_resolution_ns: int,
+        tags: dict[str, str] | None = None,
     ) -> None:
         """
         Count the results cache outcome and time real cache reads.
@@ -886,16 +957,21 @@ class QueryContextProcessor:
         near-zero lookup time is kept out of the cache read distribution.
         """
         if bypassed:
-            emit_incr("chart_data.cache.bypass")
+            emit_incr("chart_data.cache.bypass", tags)
             return
         emit_timing(
             "chart_data.cache.get",
             cache_resolution_ns / NANOSECONDS_PER_MILLISECOND,
+            tags,
         )
-        emit_incr("chart_data.cache.hit" if hit else "chart_data.cache.miss")
+        emit_incr("chart_data.cache.hit" if hit else "chart_data.cache.miss", tags)
 
     @staticmethod
-    def _emit_acquisition_metrics(phases: dict[str, int], started_ns: int) -> None:
+    def _emit_acquisition_metrics(
+        phases: dict[str, int],
+        started_ns: int,
+        tags: dict[str, str] | None = None,
+    ) -> None:
         """
         Emit the per-query acquisition phases as StatsD timers.
 
@@ -920,8 +996,8 @@ class QueryContextProcessor:
             ("payload_assembly", "chart_data.query.payload_assembly"),
         ):
             if (value := phase_ms(name)) is not None:
-                emit_timing(key, value)
-        emit_timing("chart_data.query.total", elapsed_ms(started_ns))
+                emit_timing(key, value, tags)
+        emit_timing("chart_data.query.total", elapsed_ms(started_ns), tags)
 
     def _is_download(self) -> bool:
         """Whether the result is downloaded rather than rendered."""
@@ -1099,14 +1175,17 @@ class QueryContextProcessor:
     def _window_totals_result(self, query_object: QueryObject) -> QueryResult:
         """Sum each metric over the first ``row_limit`` rows of the query.
 
-        The query's metrics are the percentage metrics; its grouping, filters
-        and ordering are the page's.
+        Its grouping, filters and ordering are the page's.
 
         - SQL datasources sum in the database, over the same ordered and
-          limited subquery the pages are cut from, and return one row.
+          limited subquery the pages are cut from, and return one row. The
+          query's metrics are the percentage metrics.
         - Semantic views have no "sum of the first N rows" request, so the
           grouped window is read -- the read an unpaged chart with the same row
-          limit makes -- and summed here. The read is bounded by
+          limit makes -- and summed here. The query also selects its pages'
+          metrics (see ``normalize_contribution_totals``), since the groups
+          such a read returns can depend on the metrics it selects; its
+          numeric metrics are summed. The read is bounded by
           ``SQL_MAX_ROW``, the limit unpaged charts have; a provider signals an
           incomplete result by raising, which propagates.
 
@@ -1127,13 +1206,16 @@ class QueryContextProcessor:
                     "all records, or turn off server pagination."
                 )
             )
-        if isinstance(self._qc_datasource, ExploreMixin):
+        sql = sums_window_natively(self._qc_datasource)
+        if sql:
             result = self._execute_query_object(query_object)
         else:
             result = self._read_and_sum_window(query_object)
         if result.status == QueryStatus.FAILED:
             return result
-        result.df = window_totals_frame(result.df, query_object.metric_names)
+        result.df = window_totals_frame(
+            result.df, query_object.metric_names, strict=sql
+        )
         return result
 
     def _read_and_sum_window(self, query_object: QueryObject) -> QueryResult:
@@ -1327,7 +1409,8 @@ class QueryContextProcessor:
         if self._query_context.result_format in ChartDataResultFormat.table_like():
             include_index = not isinstance(df.index, pd.RangeIndex)
             columns = list(df.columns)
-            verbose_map = self._qc_datasource.data.get("verbose_map", {})
+            datasource_data = self._qc_datasource.data
+            verbose_map = datasource_data.get("verbose_map", {})
             if verbose_map:
                 df.columns = [verbose_map.get(column, column) for column in columns]
 
@@ -1343,9 +1426,52 @@ class QueryContextProcessor:
                 )
             elif self._query_context.result_format == ChartDataResultFormat.XLSX:
                 excel.apply_column_types(df, coltypes)
-                result = excel.df_to_excel(
-                    df, index=include_index, **current_app.config["EXCEL_EXPORT"]
+                form_data = self._query_context.form_data
+                export_kwargs = {
+                    **current_app.config["EXCEL_EXPORT"],
+                    "index": include_index,
+                }
+                # Reports request a post-processed workbook. Table and Pivot
+                # XLSX are read back and written again in apply_client_processing,
+                # which is where fractions, formats, and conditional formatting
+                # belong. Decorating this copy only to throw it away wastes the
+                # openpyxl pass. An empty frame is returned unchanged, so it
+                # still needs the decorations here.
+                viz_type = (
+                    form_data.get("viz_type") if isinstance(form_data, dict) else None
                 )
+                client_rewrites_workbook = (
+                    self._query_context.result_type
+                    == ChartDataResultType.POST_PROCESSED
+                    and viz_type in {"table", "pivot_table_v2"}
+                    and len(df) > 0
+                )
+                # Explore and dashboard downloads (RESULTS / FULL) are this
+                # response. Formats and default bars are written with
+                # xlsxwriter; openpyxl runs only for custom rules on frames
+                # small enough to reload. Percent formats stay off this path:
+                # pivot percent fractions are produced later, during client
+                # processing.
+                if isinstance(form_data, dict) and not client_rewrites_workbook:
+                    from superset.utils.excel_conditional import write_explore_xlsx
+                    from superset.utils.excel_display import attach_datasource_formats
+
+                    resolved_verbose = (
+                        verbose_map if isinstance(verbose_map, dict) else None
+                    )
+                    result = write_explore_xlsx(
+                        df,
+                        attach_datasource_formats(form_data, datasource_data),
+                        include_index=include_index,
+                        number_format=None,
+                        export_kwargs=export_kwargs,
+                        verbose_map=resolved_verbose,
+                    )
+                else:
+                    result = excel.df_to_excel(
+                        df,
+                        **export_kwargs,
+                    )
             return result or ""
 
         # QueryObject post-processing has completed before this materialization
@@ -1554,16 +1680,8 @@ class QueryContextProcessor:
         if (cache_timeout := self._query_context.get_cache_timeout()) is not None:
             return cache_timeout
 
-        # Step 4: DATA_CACHE_CONFIG fallback.
-        if (
-            data_cache_timeout := current_app.config["DATA_CACHE_CONFIG"].get(
-                "CACHE_DEFAULT_TIMEOUT"
-            )
-        ) is not None:
-            return data_cache_timeout
-
-        # Step 5: Global fallback.
-        return current_app.config["CACHE_DEFAULT_TIMEOUT"]
+        # Steps 4 and 5: DATA_CACHE_CONFIG, then the global fallback.
+        return default_data_cache_timeout(current_app.config)[0]
 
     def _apply_async_min_cache_ttl(self, timeout: int) -> int:
         """Floor an async execution's result-cache TTL (no-op otherwise).
