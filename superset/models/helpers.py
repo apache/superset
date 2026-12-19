@@ -245,6 +245,15 @@ logger = logging.getLogger(__name__)
 
 VIRTUAL_TABLE_ALIAS = "virtual_table"
 SERIES_LIMIT_SUBQ_ALIAS = "series_limit"
+SERIES_LIMIT_NULL_SUBQ_ALIAS = "series_limit_null"
+# Constant marker carried by the series-limit ranking subquery: a matched
+# top series whose value is NULL is indistinguishable from an unmatched row
+# by the series column alone.
+SERIES_LIMIT_MATCH_COLUMN = "superset_series_limit_match__"
+# Whether a ranked top series contains a NULL in any series dimension. The
+# ranking subquery is joined a second time on this flag so that only
+# NULL-containing tuples pay for a null-safe comparison (see the join below).
+SERIES_LIMIT_HAS_NULL_COLUMN = "superset_series_limit_has_null__"
 
 # Offset join column suffix used for joining offset results
 OFFSET_JOIN_COLUMN_SUFFIX = "__offset_join_column_"
@@ -6161,7 +6170,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     columns_by_name,
                 )
 
-                group.append(groupby_exprs[dimension] == value)
+                if pd.isna(value):
+                    # A NULL group in the prequery result (None, NaN, NaT
+                    # or pd.NA depending on the column type): ``= NULL``
+                    # never matches, so compare with IS NULL.
+                    group.append(groupby_exprs[dimension].is_(None))
+                else:
+                    group.append(groupby_exprs[dimension] == value)
             groups.append(and_(*group))
 
         return or_(*groups)
@@ -9056,6 +9071,32 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     inner_select_exprs.append(inner)
 
                 inner_select_exprs += [inner_main_metric_expr]
+                inner_select_exprs.append(
+                    self.make_sqla_column_compatible(
+                        sa.literal(1), SERIES_LIMIT_MATCH_COLUMN
+                    )
+                )
+                inner_select_exprs.append(
+                    self.make_sqla_column_compatible(
+                        sa.case(
+                            (
+                                or_(
+                                    *(
+                                        (
+                                            inner.element
+                                            if isinstance(inner, Label)
+                                            else inner
+                                        ).is_(None)
+                                        for inner in inner_groupby_exprs
+                                    )
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        ),
+                        SERIES_LIMIT_HAS_NULL_COLUMN,
+                    )
+                )
                 subq = sa.select(*inner_select_exprs).select_from(tbl)
                 inner_time_filter = []
 
@@ -9096,40 +9137,88 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 subq = subq.order_by(direction(ob))
                 subq = subq.limit(series_limit)
 
-                on_clause = []
-                for gby_name, gby_obj in groupby_series_columns.items():
-                    # in this case the column name, not the alias, needs to be
-                    # conditionally mutated, as it refers to the column alias in
-                    # the inner query
-                    col_name = db_engine_spec.make_label_compatible(
-                        gby_name + "__", self.database
+                # A NULL group can rank in the top series, and plain ``=``
+                # never matches NULL, which dropped that series (or folded
+                # it into "Others"). Comparing with IS NOT DISTINCT FROM
+                # instead is not an option: PostgreSQL cannot hash or merge
+                # join on it, so every series-limit query degenerates to a
+                # nested loop over the whole table (measured ~20x slower
+                # than the plain-equality hash join on a 1M-row table with
+                # a limit of 100), and some engines (Redshift) do not
+                # support it at all.
+                #
+                # So join the ranking subquery twice. The first join is the
+                # plain-equality join this query always had, which matches
+                # every top series that contains no NULL. The second join
+                # only ever matches NULL-containing tuples: its first
+                # condition equates a flag that is 1 exactly when the row
+                # contains a NULL with the ranked tuple's has-NULL flag
+                # (1/0), so a row without a NULL probes a bucket no ranked
+                # tuple is in, and the null-safe comparisons behind it are
+                # only evaluated against the handful of ranked tuples that
+                # contain a NULL. Those comparisons use the portable
+                # ``= OR both IS NULL`` form rather than IS NOT DISTINCT
+                # FROM for the engines that lack the latter. The price is
+                # computing the ranking subquery twice; the alternative
+                # nested loop is far more expensive.
+                subq_alias = subq.alias(SERIES_LIMIT_SUBQ_ALIAS)
+                null_subq_alias = subq.alias(SERIES_LIMIT_NULL_SUBQ_ALIAS)
+                on_clause = [
+                    gby_obj == subq_alias.c[gby_name + "__"]
+                    for gby_name, gby_obj in groupby_series_columns.items()
+                ]
+                null_on_clause = [
+                    sa.case(
+                        (
+                            or_(
+                                *(
+                                    gby_obj.is_(None)
+                                    for gby_obj in groupby_series_columns.values()
+                                )
+                            ),
+                            1,
+                        ),
+                        else_=2,
                     )
-                    on_clause.append(gby_obj == sa.column(col_name))
+                    == null_subq_alias.c[SERIES_LIMIT_HAS_NULL_COLUMN],
+                    *(
+                        or_(
+                            gby_obj == null_subq_alias.c[gby_name + "__"],
+                            and_(
+                                gby_obj.is_(None),
+                                null_subq_alias.c[gby_name + "__"].is_(None),
+                            ),
+                        )
+                        for gby_name, gby_obj in groupby_series_columns.items()
+                    ),
+                ]
+                tbl = tbl.join(subq_alias, and_(*on_clause), isouter=True).join(
+                    null_subq_alias, and_(*null_on_clause), isouter=True
+                )
 
-                # Use LEFT JOIN when grouping others, INNER JOIN otherwise
+                def _matched_top_series() -> Any:
+                    # A row matched a top series iff either join's marker
+                    # column survived. Checking the series column itself
+                    # cannot tell a matched NULL group from an unmatched
+                    # row, and ``IS NOT NULL`` is not a safe marker test
+                    # either: engines that fill unmatched join columns with
+                    # type defaults instead of NULL (ClickHouse with
+                    # join_use_nulls=0) would keep every series.
+                    return or_(
+                        subq_alias.c[SERIES_LIMIT_MATCH_COLUMN] == 1,
+                        null_subq_alias.c[SERIES_LIMIT_MATCH_COLUMN] == 1,
+                    )
+
                 if group_others_when_limit_reached:
-                    # Create the alias once and reuse it
-                    subq_alias = subq.alias(SERIES_LIMIT_SUBQ_ALIAS)
-                    tbl = tbl.join(
-                        subq_alias,
-                        and_(*on_clause),
-                        isouter=True,
-                    )
 
-                    # Apply Others grouping using the refactored method
                     def _create_join_condition(col_name: str, expr: Any) -> Any:
-                        # The subquery keys its columns by the expected label, which
-                        # differs from the SQL alias when the engine shortened it
-                        subq_col = subq_alias.c[col_name + "__"]
-                        return subq_col.is_not(None)
+                        return _matched_top_series()
 
                     qry, select_exprs, groupby_all_columns, orderby_exprs = (
                         _reconstruct_others_query(_create_join_condition)
                     )
                 else:
-                    tbl = tbl.join(
-                        subq.alias(SERIES_LIMIT_SUBQ_ALIAS), and_(*on_clause)
-                    )
+                    qry = qry.where(_matched_top_series())
             else:
                 prequery_orderby = orderby
                 if series_limit_metric:
