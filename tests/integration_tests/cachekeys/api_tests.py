@@ -29,9 +29,13 @@ from tests.integration_tests.base_tests import (
     SupersetTestCase,
     post_assert_metric,
 )
+from tests.integration_tests.constants import ALPHA_USERNAME, GAMMA_USERNAME
 from tests.integration_tests.fixtures.birth_names_dashboard import (
     load_birth_names_dashboard_with_slices,  # noqa: F401
     load_birth_names_data,  # noqa: F401
+)
+from tests.integration_tests.fixtures.public_role import (
+    public_role_like_gamma_scoped,  # noqa: F401
 )
 
 
@@ -198,3 +202,34 @@ def test_invalidate_existing_caches(invalidate):
         .datasource_uid
         == "X__table"
     )
+
+
+@pytest.mark.usefixtures("public_role_like_gamma_scoped")
+@pytest.mark.parametrize("username", [GAMMA_USERNAME, ALPHA_USERNAME])
+def test_invalidate_forbidden_for_stock_alpha_and_gamma(
+    test_client, login_as, username
+):
+    """Stock Alpha/Gamma must not invalidate arbitrary datasource caches.
+
+    The endpoint deletes cached results for any datasource uid with no
+    per-datasource access check, so it is admin-only (like cache warm-up).
+    The ``public_role_like_gamma_scoped`` fixture re-syncs role definitions
+    (what ``superset init`` runs on upgrade) and restores the Public role's
+    exact prior state afterwards, so the sync does not leak into other tests.
+    """
+    key = CacheKey(cache_key="forbidden_cache_key", datasource_uid="3__table")
+    db.session.add(key)
+    db.session.commit()
+    key_id = key.id
+    try:
+        login_as(username)
+        rv = test_client.post(
+            "api/v1/cachekey/invalidate", json={"datasource_uids": ["3__table"]}
+        )
+
+        assert rv.status_code == 403
+        assert db.session.get(CacheKey, key_id) is not None
+    finally:
+        if row := db.session.get(CacheKey, key_id):
+            db.session.delete(row)
+            db.session.commit()
