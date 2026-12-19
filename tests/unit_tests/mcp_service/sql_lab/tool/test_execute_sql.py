@@ -22,8 +22,11 @@ These tests mock Database.execute() to test the MCP tool's parameter mapping
 and response conversion logic.
 """
 
+import asyncio
 import base64
 import logging
+import threading
+import time
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
@@ -158,6 +161,59 @@ async def test_execute_sql_limit_schema_is_a_safety_cap(mcp_server: FastMCP) -> 
     assert "Never raises stricter SQL limits" in description
     assert "Omitted: respects SQL LIMIT" in description
     assert "overrides any SQL LIMIT" not in description
+
+
+@patch("superset.security_manager")
+@patch("superset.db")
+@pytest.mark.asyncio
+async def test_execute_sql_concurrent_calls_do_not_block_event_loop(
+    mock_db: Mock, mock_security_manager: Mock, mcp_server: FastMCP
+) -> None:
+    """A blocking ``Database.execute()`` must not hold the server's event loop.
+
+    Two calls whose query sleeps 0.5s each run in parallel, and a ticker on
+    the transport loop keeps running while they do (#47714).
+    """
+    delay = 0.5
+    loop_thread = threading.get_ident()
+    execute_threads: list[int] = []
+
+    def slow_execute(sql: str, options: Any) -> QueryResult:
+        execute_threads.append(threading.get_ident())
+        time.sleep(delay)
+        return _create_select_result(rows=[{"id": 1}], columns=["id"])
+
+    mock_database = _mock_database()
+    mock_database.execute.side_effect = slow_execute
+    mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+        mock_database
+    )
+
+    ticks = 0
+
+    async def ticker() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.02)
+            ticks += 1
+
+    request = {"database_id": 1, "sql": "SELECT 1", "timeout": 5}
+    async with Client(mcp_server) as client:
+        ticking = asyncio.create_task(ticker())
+        started = time.monotonic()
+        results = await asyncio.gather(
+            client.call_tool("execute_sql", {"request": request}),
+            client.call_tool("execute_sql", {"request": request}),
+        )
+        elapsed = time.monotonic() - started
+        ticking.cancel()
+
+    assert all(result.structured_content["success"] for result in results)
+    assert len(execute_threads) == 2
+    assert loop_thread not in execute_threads
+    # Serialized on the loop this takes 2 * delay with no ticks in between.
+    assert elapsed < 2 * delay * 0.9
+    assert ticks >= 10
 
 
 class TestExecuteSql:
