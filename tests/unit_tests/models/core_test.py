@@ -22,6 +22,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event, Thread
 from typing import Any, Callable, Iterator
@@ -6572,3 +6573,32 @@ def test_default_schema_live_publication_replaces_retained_late_read(
     for _ in range(8):
         assert _read_default_schema(key) == "main"
     assert pending.expires_at == 60.25
+
+
+def test_get_pk_constraint_keeps_json_native_values(mocker: MockerFixture) -> None:
+    """
+    Reflected primary keys keep their column names, name and dialect options.
+    """
+    database = Database(
+        database_name="db",
+        sqlalchemy_uri="postgresql://user:password@host:5432/examples",
+    )
+    get_inspector = mocker.patch.object(database, "get_inspector")
+    with get_inspector() as inspector:
+        inspector.get_pk_constraint.return_value = {
+            "constrained_columns": ["id"],
+            "name": "users_pkey",
+            "comment": None,
+            "dialect_options": {"postgresql_include": []},
+            "odd": Decimal("1.5"),
+            "unserializable": object(),
+        }
+
+    assert database.get_pk_constraint(Table("users", "public")) == {
+        "constrained_columns": ["id"],
+        "name": "users_pkey",
+        "comment": None,
+        "dialect_options": {"postgresql_include": []},
+        "odd": 1.5,
+        "unserializable": None,
+    }
