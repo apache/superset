@@ -24,7 +24,10 @@ import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
 import rison from 'rison';
 import { ListView, type ListViewProps } from './ListView';
 import { ListViewFilterOperator, type ListViewFilter } from './types';
-import { getListViewStateKey } from './useListViewStatePersistence';
+import {
+  getListViewStateKey,
+  SKIP_LIST_VIEW_STATE_RESTORE,
+} from './useListViewStatePersistence';
 
 const STORAGE_KEY = 'listview_state:dashboard:1';
 
@@ -308,3 +311,20 @@ test.each(['R&D', 'C++', 'issue #5'])(
     expect(history.location.search).not.toContain('#');
   },
 );
+
+test('a link that asks to skip the restore opens the list unfiltered', async () => {
+  sessionStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({ filters: '(search:sales)', pageIndex: '2' }),
+  );
+  const { fetchData } = renderApp('/other');
+
+  act(() => history.push('/list', SKIP_LIST_VIEW_STATE_RESTORE));
+
+  await waitFor(() => expect(fetchData).toHaveBeenCalled());
+  expect(fetchData.mock.calls[0][0]).toMatchObject({ pageIndex: 0 });
+  expect(fetchData.mock.calls[0][0].filters).toEqual([]);
+  expect(search().filters).toBeUndefined();
+  // The fresh list state replaces what was saved.
+  await waitFor(() => expect(saved()?.filters).toBeUndefined());
+});

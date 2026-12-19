@@ -32,6 +32,23 @@ export const LIST_VIEW_STATE_PARAMS = [
 
 const STORAGE_PREFIX = 'listview_state:';
 
+/**
+ * Router location state for a link that should open a list page fresh rather
+ * than with the state saved for it, e.g. "View All" or the list a newly
+ * created item should appear in: `history.push(url, SKIP_LIST_VIEW_STATE_RESTORE)`.
+ */
+export const SKIP_LIST_VIEW_STATE_RESTORE = {
+  skipListViewStateRestore: true,
+} as const;
+
+function skipsRestore(state: unknown): boolean {
+  return (
+    !!state &&
+    typeof state === 'object' &&
+    (state as Record<string, unknown>).skipListViewStateRestore === true
+  );
+}
+
 type ListViewStateParams = Partial<
   Record<(typeof LIST_VIEW_STATE_PARAMS)[number], string>
 >;
@@ -154,6 +171,7 @@ function writeSavedParams(storageKey: string, params: ListViewStateParams) {
  * change, and restored into it with `history.replace` before the list mounts,
  * so the first fetch uses the restored state, Back/Forward keep working, and
  * any link that carries its own list params (shared links, tag links) wins.
+ * A link can also opt out with SKIP_LIST_VIEW_STATE_RESTORE.
  *
  * Returns true while a restore is pending; the caller should render nothing
  * until it's done.
@@ -166,7 +184,7 @@ export default function useListViewStatePersistence(
   const location = useLocation();
 
   const [restoreSearch] = useState<string | undefined>(() => {
-    if (!storageKey) return undefined;
+    if (!storageKey || skipsRestore(location.state)) return undefined;
     const current = new URLSearchParams(location.search);
     if (LIST_VIEW_STATE_PARAMS.some(name => current.has(name))) {
       return undefined;

@@ -29,6 +29,7 @@ import { Icons } from '@superset-ui/core/components/Icons';
 import { useSingleViewResource } from 'src/views/CRUD/hooks';
 import { logEvent } from 'src/logger/actions';
 import withToasts from 'src/components/MessageToasts/withToasts';
+import { SKIP_LIST_VIEW_STATE_RESTORE } from 'src/components/ListView/useListViewStatePersistence';
 import {
   LOG_ACTIONS_DATASET_CREATION_EMPTY_CANCELLATION,
   LOG_ACTIONS_DATASET_CREATION_DATABASE_CANCELLATION,
@@ -113,7 +114,7 @@ function Footer({
             addSuccessToast(t('The dataset has been saved'));
             history.push(`/chart/add/?dataset_id=${response}`);
           } else {
-            history.push('/tablemodelview/list/');
+            history.push('/tablemodelview/list/', SKIP_LIST_VIEW_STATE_RESTORE);
           }
         }
       });
