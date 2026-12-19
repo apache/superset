@@ -49,6 +49,7 @@ from superset.utils.core import (
     get_user_agent,
     is_test,
     markdown,
+    merge_custom_form_data,
     merge_extra_filters,
     merge_extra_form_data,
     merge_request_params,
@@ -1460,6 +1461,21 @@ def test_merge_extra_filters():
     }
     merge_extra_filters(form_data)
     assert form_data == expected
+
+
+def test_merge_custom_form_data():
+    base = {"existing": 1, "groupby": ["country"], "override": "base"}
+    new = {"groupby": ["region"], "override": "new", "added": True}
+    assert merge_custom_form_data(base, new) == {
+        "existing": 1,
+        "groupby": ["country", "region"],
+        "override": "new",
+        "added": True,
+    }
+    # inputs are not mutated
+    assert base == {"existing": 1, "groupby": ["country"], "override": "base"}
+    assert new == {"groupby": ["region"], "override": "new", "added": True}
+    assert merge_custom_form_data({}, {}) == {}
 
 
 def test_merge_extra_form_data_append_keys():
