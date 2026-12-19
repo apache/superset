@@ -33,12 +33,11 @@ jobs:
         id: aspen
         uses: DigitalPebble/aspen@e5a2a8d9ce9c22dbb615a2056048733b782a96c8  # v1.6.0
         with:
-          publish_badge: true
           days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: aspen-badge
-          path: ${{ steps.aspen.outputs.report-path }}
+          path: ${{ steps.aspen.outputs.badge-path }}
           retention-days: 1
 
   publish:
@@ -58,10 +57,10 @@ jobs:
         run: |
           # A shields.io endpoint file and nothing else: schema 1, a short
           # label and message. Anything else stops here.
-          jq -e '.schemaVersion == 1
+          jq -s -e 'length == 1 and (.[0] | .schemaVersion == 1
                  and (.label | type == "string" and length <= 40)
-                 and (.message | type == "string" and length <= 40)' badge.json > /dev/null
-          mkdir pub && cp badge.json pub/ && cd pub
+                 and (.message | type == "string" and length <= 40))' badge.json > /dev/null
+          mkdir pub && jq '.' badge.json > pub/badge.json && cd pub
           git init -q
           git checkout -q --orphan badges
           git config user.name "github-actions[bot]"
