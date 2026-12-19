@@ -181,7 +181,7 @@ PATTERNS = {
         r"^docs/",
     ],
     "superset-extensions-cli": [
-        r"^\.github/workflows/superset-extensions-cli\.yml",
+        r"^\.github/workflows/superset-python-checks\.yml$",
         r"^superset-extensions-cli/",
         r"^superset-core/",
     ],
