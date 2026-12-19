@@ -4259,6 +4259,41 @@ test('invalid BCC email blocks submit', async () => {
   });
 });
 
+test('CC email on a dotless or IP host does not block submit', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+
+  await screen.findByText('Edit alert');
+  await waitFor(
+    () => {
+      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+    },
+    { timeout: 5000 },
+  );
+
+  await userEvent.click(screen.getByTestId('notification-method-panel'));
+  const addCcButton = await screen.findByText(/Add CC Recipients/i);
+  await userEvent.click(addCcButton);
+
+  await addAsyncSelectValue(
+    /cc recipients/i,
+    'me@localmailserver',
+    reportUsersEndpoint,
+  );
+  await addAsyncSelectValue(
+    /cc recipients/i,
+    'me@192.168.6.7',
+    reportUsersEndpoint,
+  );
+  expect(await screen.findAllByText('me@localmailserver')).not.toHaveLength(0);
+  expect(await screen.findAllByText('me@192.168.6.7')).not.toHaveLength(0);
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+  });
+});
+
 test('invalid saved anchor is reset on dashboard load', async () => {
   fetchMock.removeRoute(tabsEndpoint);
   fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
@@ -5332,4 +5367,171 @@ test('dashboard picker marks drafts without marking published dashboards', async
   expect(
     screen.queryByText('Published example (Draft)'),
   ).not.toBeInTheDocument();
+});
+
+test('does not show general errors when a new alert opens', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+  expect(screen.queryByText('Alert name is required')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+  expect(nameInput).not.toHaveAttribute('aria-describedby');
+});
+
+test('does not show general errors when a new report opens', async () => {
+  render(<AlertReportModal {...generateMockedProps(true, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  const nameInput = screen.getByPlaceholderText(/enter report name/i);
+  expect(screen.queryByText('Report name is required')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+  expect(nameInput).not.toHaveAttribute('aria-describedby');
+});
+
+test('identifies a missing alert name after the name field is blurred', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+  await userEvent.click(nameInput);
+  await userEvent.tab();
+
+  const error = await screen.findByText('Alert name is required');
+  expect(error).toHaveAttribute('role', 'alert');
+  expect(nameInput).toHaveAttribute('aria-invalid', 'true');
+  expect(nameInput).toHaveAttribute('aria-describedby', error.id);
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+
+  await userEvent.type(nameInput, 'My alert');
+  await waitFor(() => {
+    expect(
+      screen.queryByText('Alert name is required'),
+    ).not.toBeInTheDocument();
+  });
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+  expect(nameInput).not.toHaveAttribute('aria-describedby');
+});
+
+test('does not flash a name error while typing the first character', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+
+  // Records every node added to the DOM, so an error that renders for a
+  // single commit and is removed by the next one is still caught.
+  const addedText: string[] = [];
+  const observer = new MutationObserver(mutations => {
+    mutations.forEach(mutation =>
+      mutation.addedNodes.forEach(node => {
+        addedText.push(node.textContent ?? '');
+      }),
+    );
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  await userEvent.type(nameInput, 'M');
+  await waitFor(() => expect(nameInput).toHaveValue('M'));
+  observer.takeRecords().forEach(mutation =>
+    mutation.addedNodes.forEach(node => {
+      addedText.push(node.textContent ?? '');
+    }),
+  );
+  observer.disconnect();
+
+  expect(addedText.some(text => text.includes('Alert name is required'))).toBe(
+    false,
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+});
+
+test('identifies missing editors after the pre-filled editor is removed', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+
+  await removeFirstAsyncSelectValue('editors-select');
+
+  const error = await screen.findByText('At least one editor is required');
+  expect(error).toHaveAttribute('role', 'alert');
+  const editors = screen.getByRole('combobox', { name: 'Editors' });
+  expect(editors).toHaveAttribute('aria-invalid', 'true');
+  expect(editors).toHaveAttribute('aria-describedby', error.id);
+});
+
+test('identifies a cleared name on an existing alert', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(
+      screen.queryAllByRole('img', { name: /check-circle/i }),
+    ).toHaveLength(5);
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+  await userEvent.clear(nameInput);
+
+  const error = await screen.findByText('Alert name is required');
+  expect(nameInput).toHaveAttribute('aria-describedby', error.id);
+});
+
+test('does not identify errors on a valid alert being edited', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(
+      screen.queryAllByRole('img', { name: /check-circle/i }),
+    ).toHaveLength(5);
+  });
+  expect(screen.queryByText('Alert name is required')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('At least one editor is required'),
+  ).not.toBeInTheDocument();
+  expect(screen.getByPlaceholderText(/enter alert name/i)).not.toHaveAttribute(
+    'aria-invalid',
+  );
+});
+
+test('identifies missing editors on the editors select', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(
+      screen.queryAllByRole('img', { name: /check-circle/i }),
+    ).toHaveLength(5);
+  });
+
+  await removeFirstAsyncSelectValue('editors-select');
+
+  const error = await screen.findByText('At least one editor is required');
+  expect(error).toHaveAttribute('role', 'alert');
+  const editors = screen.getByRole('combobox', { name: 'Editors' });
+  expect(editors).toHaveAttribute('aria-invalid', 'true');
+  expect(editors).toHaveAttribute('aria-describedby', error.id);
 });

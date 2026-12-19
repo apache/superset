@@ -287,16 +287,12 @@ OAUTH_PROVIDERS = [
             'client_id':'myClientId',  # Client Id (Identify Superset application)
             'client_secret':'MySecret', # Secret for this Client Id (Identify Superset application)
             'client_kwargs':{
-                'scope': 'read'               # Scope for the Authorization
-            },
-            'access_token_method':'POST',    # HTTP Method to call access_token_url
-            'access_token_params':{        # Additional parameters for calls to access_token_url
-                'client_id':'myClientId'
+                'scope': 'read',              # Scope for the Authorization
+                # How client_id/client_secret are sent to access_token_url. Defaults to
+                # 'client_secret_basic' (HTTP Basic); use 'client_secret_post' to send them in the form body
+                'token_endpoint_auth_method': 'client_secret_basic'
             },
             'jwks_uri':'https://myAuthorizationServe/adfs/discovery/keys', # may be required to generate token
-            'access_token_headers':{    # Additional headers for calls to access_token_url
-                'Authorization': 'Basic Base64EncodedClientIdAndSecret'
-            },
             'api_base_url':'https://myAuthorizationServer/oauth2AuthorizationServer/',
             'access_token_url':'https://myAuthorizationServer/oauth2AuthorizationServer/token',
             'authorize_url':'https://myAuthorizationServer/oauth2AuthorizationServer/authorize'
@@ -310,6 +306,8 @@ AUTH_USER_REGISTRATION = True
 # The default user self registration role
 AUTH_USER_REGISTRATION_ROLE = "Public"
 ```
+
+Authlib sends the client credentials to `access_token_url` according to `token_endpoint_auth_method` (HTTP Basic, `client_secret_basic`, by default). To change it, set it in `client_kwargs`, for example `"token_endpoint_auth_method": "client_secret_post"`. Don't also put `client_id` or `client_secret` in `access_token_params`, since providers reject requests that use more than one authentication method. Keys such as `access_token_headers` and `access_token_method` are not read by Authlib, so they have no effect.
 
 In case you want to assign the `Admin` role on new user registration, it can be assigned as follows:
 
