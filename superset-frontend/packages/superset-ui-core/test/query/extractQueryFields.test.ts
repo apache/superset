@@ -204,8 +204,33 @@ describe('extractQueryFields', () => {
   test('should throw error if parse orderby failed', () => {
     expect(() => {
       extractQueryFields({
-        orderby: ['ccc'],
+        orderby: ['["ccc", true'],
       });
     }).toThrow('invalid orderby');
+    expect(() => {
+      extractQueryFields({
+        order_by_cols: ['["foo", false]', '[bar'],
+      });
+    }).toThrow('invalid orderby');
+  });
+
+  test('should keep a saved metric name from a sort-by control', () => {
+    expect(extractQueryFields({ orderby: 'my_metric' }).orderby).toEqual([
+      'my_metric',
+    ]);
+    expect(extractQueryFields({ orderby: ['SUM(sales)'] }).orderby).toEqual([
+      'SUM(sales)',
+    ]);
+  });
+
+  test('should not coerce a saved metric name that is a JSON scalar', () => {
+    expect(extractQueryFields({ orderby: '2024' }).orderby).toEqual(['2024']);
+    expect(extractQueryFields({ orderby: 'true' }).orderby).toEqual(['true']);
+  });
+
+  test('should keep an ad-hoc metric from a sort-by control', () => {
+    expect(extractQueryFields({ orderby: NUM_METRIC }).orderby).toEqual([
+      NUM_METRIC,
+    ]);
   });
 });

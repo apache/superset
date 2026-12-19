@@ -120,12 +120,21 @@ export default function extractQueryFields(
         ? orderby.map(item => {
             // value can be in the format of `['["col1", true]', '["col2", false]'],
             // where the option strings come directly from `order_by_choices`.
+            // A sort-by control (`dndSortByControl`) stores a saved metric as
+            // its plain name instead, which is kept for the chart's own
+            // `buildQuery` to turn into an orderby clause.
             if (typeof item === 'string') {
+              let parsed: unknown;
               try {
-                return JSON.parse(item);
+                parsed = JSON.parse(item);
               } catch (error) {
-                throw new Error(t('Found invalid orderby options'));
+                // a broken serialized option, not a metric name
+                if (item.trimStart().startsWith('[')) {
+                  throw new Error(t('Found invalid orderby options'));
+                }
+                return item;
               }
+              return Array.isArray(parsed) ? parsed : item;
             }
             return item;
           })
