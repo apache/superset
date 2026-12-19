@@ -195,9 +195,10 @@ def handle_metadata_db_error(
     f: Callable[..., FlaskResponse],
 ) -> Callable[..., FlaskResponse]:
     """
-    Answer a Superset metadata-database schema error with a generic 500.
+    Answer a Superset metadata-database error with a generic 500.
 
-    A missing table or column in the metadata database is a server-side fault the
+    A missing table or column in the metadata database, or an operational failure
+    such as a statement timeout, is a server-side fault the
     caller cannot fix, so it stays a 500. The driver error embeds the SQL
     statement and its parameters, so only a generic message is returned. The
     session is rolled back so later work in the request (for example event
@@ -207,10 +208,10 @@ def handle_metadata_db_error(
     def wraps(self: Any, *args: Any, **kwargs: Any) -> FlaskResponse:
         try:
             return f(self, *args, **kwargs)
-        except (exc.ProgrammingError, exc.InternalError):
+        except (exc.ProgrammingError, exc.InternalError, exc.OperationalError):
             from superset import db
 
-            logger.warning("Metadata database schema error", exc_info=True)
+            logger.warning("Metadata database error", exc_info=True)
             db.session.rollback()  # pylint: disable=consider-using-transaction
             return self.response_500(message="Fatal error")
 

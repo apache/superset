@@ -672,7 +672,7 @@ test('the secure extra note lists each stored token that expired or expires soon
     const expiringIcon = within(expiringNote).getByTestId('exclamation-circle');
     expect(expiringIcon).toHaveStyle({ color: supersetTheme.colorWarning });
     expect(expiringIcon).toHaveAttribute('aria-hidden', 'true');
-    expect(screen.queryByText(/click Finish/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/click Save/)).not.toBeInTheDocument();
   } finally {
     jest.useRealTimers();
   }

@@ -30,6 +30,7 @@ from marshmallow import fields, Schema
 from marshmallow.validate import Range
 from sqlalchemy import column, func, types
 from sqlalchemy.engine.url import URL
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.expression import ColumnClause, ColumnElement, Label
 from urllib3.exceptions import NewConnectionError
 
@@ -160,12 +161,15 @@ class ClickHouseBaseEngineSpec(BaseEngineSpec):
     _time_grain_expressions = {
         None: "{col}",
         "PT1S": "toStartOfSecond(toDateTime64({col}, 3))",
+        "PT5S": "toDateTime(intDiv(toUInt32(toDateTime({col})), 5)*5)",
+        "PT30S": "toDateTime(intDiv(toUInt32(toDateTime({col})), 30)*30)",
         "PT1M": "toStartOfMinute(toDateTime({col}))",
         "PT5M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 300)*300)",
         "PT10M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 600)*600)",
         "PT15M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 900)*900)",
         "PT30M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 1800)*1800)",
         "PT1H": "toStartOfHour(toDateTime({col}))",
+        "PT6H": "toStartOfInterval(toDateTime({col}), INTERVAL 6 HOUR)",
         "P1D": "toStartOfDay(toDateTime({col}))",
         "P1W": "toMonday(toDateTime({col}))",
         "P1M": "toStartOfMonth(toDateTime({col}))",
@@ -355,12 +359,12 @@ class ClickHouseBaseEngineSpec(BaseEngineSpec):
         cls, raw_cost: list[dict[str, Any]]
     ) -> list[dict[str, str]]:
         """
-        Show the read estimate with thousands separators, next to the raw numbers.
+        Show the read estimate with thousands separators.
 
-        The raw ``rows_scanned``, ``parts_scanned`` and ``marks_scanned`` values
-        let a query be compared with a rewrite of it. Every row has the same
-        keys, blank when ClickHouse gave no estimate, since the result is shown
-        as one table.
+        SQL Lab renders every key as a column, so the raw numbers are left out;
+        callers that need them read ``estimate_query_cost()`` before formatting.
+        Every row has the same keys, blank when ClickHouse gave no estimate,
+        since the result is shown as one table.
         """
         cost = []
         for row in raw_cost:
@@ -372,9 +376,6 @@ class ClickHouseBaseEngineSpec(BaseEngineSpec):
             ):
                 value = row.get(key)
                 formatted[label] = "" if value is None else humanize.intcomma(value)
-            for key in ("rows_scanned", "parts_scanned", "marks_scanned"):
-                value = row.get(key)
-                formatted[key] = "" if value is None else str(value)
             cost.append(formatted)
         return cost
 
@@ -447,6 +448,14 @@ class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
             # if the results have a single column, use that
             if len(columns) == 1:
                 return df[columns[0]].tolist()
+        except DBAPIError as ex:
+            # an unreachable database is an expected, transient condition
+            logger.warning(
+                "Unable to fetch function names with `%s`: %s",
+                system_functions_sql,
+                str(ex),
+            )
+            return []
         except Exception as ex:  # pylint: disable=broad-except
             logger.error(
                 "Query `%s` fire error %s. ",

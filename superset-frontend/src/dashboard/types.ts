@@ -204,9 +204,11 @@ export type DashboardInfo = {
     )[];
     timed_refresh_immune_slices?: number[];
     refresh_frequency?: number;
+    show_chart_timestamps?: boolean;
     positions?: JsonObject;
     filter_scopes?: JsonObject;
     async_mode?: AsyncModeOverride;
+    custom_time_presets?: string[];
   };
   crossFiltersEnabled: boolean;
   filterBarOrientation: FilterBarOrientation;
@@ -298,6 +300,11 @@ export type Charts = { [key: number]: Chart };
 type ComponentTypesKeys = keyof typeof componentTypes;
 export type ComponentType = (typeof componentTypes)[ComponentTypesKeys];
 
+export type DynamicTitleConfig = {
+  template: string;
+  tokenMappings: Record<string, string>;
+};
+
 export type LayoutItemMeta = {
   chartId?: number;
   defaultText?: string;
@@ -305,6 +312,7 @@ export type LayoutItemMeta = {
   placeholder?: string;
   sliceName?: string;
   sliceNameOverride?: string;
+  dynamicTitle?: DynamicTitleConfig;
   text?: string;
   uuid?: string;
   width?: number;
@@ -420,6 +428,7 @@ export enum MenuKeys {
   Share = 'share',
   ShareByEmail = 'share_by_email',
   CopyLink = 'copy_link',
+  CopyTabLink = 'copy_tab_link',
   Download = 'download',
   SaveModal = 'save_modal',
   RefreshDashboard = 'refresh_dashboard',
