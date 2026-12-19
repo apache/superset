@@ -776,10 +776,8 @@ def test_values_for_column_double_percents(
 
     result = table.values_for_column("starts_with_A")
 
-    # Verify the result
     assert result == ["yes", "nope"]
 
-    # Verify read_sql_query was called
     read_sql_mock.assert_called_once()
 
     # Get the SQL that was passed to read_sql_query
@@ -1313,7 +1311,6 @@ def test_process_orderby_expression_with_template_processor(
         table_name="t",
     )
 
-    # Create a mock template processor
     template_processor = Mock()
 
     # Mock the _process_sql_expression to verify it receives the prefixed expression
@@ -1866,7 +1863,6 @@ def test_process_select_expression_with_template_processor(
         table_name="t",
     )
 
-    # Create a mock template processor
     template_processor = Mock()
 
     # Mock the _process_sql_expression to verify it receives the prefixed expression
@@ -2151,11 +2147,9 @@ def test_reapply_query_filters_with_fetch_values_predicate(database: Database) -
         columns=[TableColumn(column_name="value", type="INTEGER")],
     )
 
-    # Mock fetch_values_predicate
     fetch_predicate = sa.column("value").in_([1, 2, 3])
     table.fetch_values_predicate = True
 
-    # Mock get_fetch_values_predicate method
     mock_template_processor = Mock()
     with patch.object(
         table, "get_fetch_values_predicate", return_value=fetch_predicate
@@ -2163,7 +2157,6 @@ def test_reapply_query_filters_with_fetch_values_predicate(database: Database) -
         # Create a simple query
         qry = sa.select(sa.column("value"))
 
-        # Call the method with apply_fetch_values_predicate=True
         result_qry = table._reapply_query_filters(
             qry=qry,
             apply_fetch_values_predicate=True,
@@ -2450,7 +2443,6 @@ def test_get_temporal_column_for_filter() -> None:
     from superset.connectors.sqla.models import SqlaTable
     from superset.utils.core import FilterOperator
 
-    # Create a mock SqlaTable with columns
     table = SqlaTable()
     # Test Strategy 1: Use column from existing TEMPORAL_RANGE filter
     query_object = QueryObject(
@@ -7850,6 +7842,68 @@ def test_not_in_filter_null_check_uses_the_engine_spec_hook(
     kql = compile_not_in()
     assert "isnull(state)" in kql
     assert "IS NULL" not in kql
+
+
+@pytest.mark.parametrize("with_schema", [True, False], ids=["schema", "no-schema"])
+def test_find_existing_from_dict_finds_the_row_import_from_dict_updates(
+    session: Session, with_schema: bool
+) -> None:
+    """
+    Test `find_existing_from_dict` returns the row `import_from_dict` updates, also
+    when the dict has no `schema` (then any schema matches), without changing the
+    dict.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="t", schema="public", database=database)
+    session.add(table)
+    session.flush()
+
+    dict_rep = {"table_name": "t", "database_id": database.id, "columns": []}
+    if with_schema:
+        dict_rep["schema"] = "public"
+    before = dict(dict_rep)
+
+    assert SqlaTable.find_existing_from_dict(dict_rep) is table
+    assert Database.find_existing_from_dict({"database_name": "db"}) is database
+    assert dict_rep == before
+    assert SqlaTable.import_from_dict(dict_rep) is table
+    assert session.query(SqlaTable).count() == 1
+
+
+def test_find_existing_from_dict_parent_and_reparenting(session: Session) -> None:
+    """
+    Test the parent filter: a `uuid` in another database matches only with
+    `allow_reparenting`, as in `import_from_dict`.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    elsewhere = Database(database_name="elsewhere", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="t", database=database)
+    session.add_all([table, elsewhere])
+    session.flush()
+
+    dict_rep = {"table_name": "moved", "uuid": table.uuid}
+    assert SqlaTable.find_existing_from_dict(dict_rep, parent=elsewhere) is None
+    assert (
+        SqlaTable.find_existing_from_dict(
+            dict_rep, parent=elsewhere, allow_reparenting=True
+        )
+        is table
+    )
+    assert (
+        SqlaTable.import_from_dict(
+            dict(dict_rep), parent=elsewhere, allow_reparenting=True
+        )
+        is table
+    )
+    assert table.database_id == elsewhere.id
 
 
 def test_get_query_result_leaves_a_custom_operation_fault_unwrapped(

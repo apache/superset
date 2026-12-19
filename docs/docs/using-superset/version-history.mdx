@@ -324,8 +324,12 @@ worth knowing:
   you moved away from. Returning to one of those states depends on its history
   still being available; retention and permanent deletion can remove it.
 - **A dashboard restore may be partial.** If the version referenced charts that
-  have since been permanently deleted, they are not reattached and Superset
-  tells you how many. Their layout slots come back as the version had them.
+  are no longer available, because they were deleted or because you do not
+  have access to them, they are not reattached and Superset tells you how many.
+  A chart that was permanently purged from the archive is the exception: the
+  purge also removes the chart from the dashboard's version history, so the
+  version no longer references it and the restore does not count it. Layout
+  slots come back as the version had them.
   Archived charts are not skipped: they are linked to the dashboard as in the
   version, so restoring one from the archive later puts it back on that
   dashboard. An archived chart that was not in the version is unlinked, so
@@ -337,6 +341,17 @@ worth knowing:
 Restoring is offered to the same users who may edit the entity, and is withheld
 from externally managed entities, whose source of truth lives outside Superset
 and would overwrite the restore on the next sync.
+
+API clients can guard a restore against edits they haven't seen: send the
+`ETag` from an earlier read of the entity (or of its version list) as an
+`If-Match` header on `POST /api/v1/{chart,dashboard,dataset}/<uuid>/versions/<version_uuid>/restore`.
+If someone saved the entity in the meantime, the restore is refused with
+`412 Precondition Failed`, nothing changes, and the response's `ETag` names the
+current version. Without the header, the restore runs unconditionally.
+The check only notices saves that create a new version of the entity itself.
+Adding a chart to a dashboard or removing it, for example from the chart's
+save dialog, doesn't create a new dashboard version, so a dashboard restore
+with an older `ETag` still goes ahead and undoes that change.
 
 ## Opening a version as something new
 

@@ -31,7 +31,7 @@ The downgrade drops the constraint. Rows deleted by the upgrade are not
 restored; they were exact duplicates of a row that is kept.
 
 Revision ID: 2b6281b2a760
-Revises: 5a779852c303
+Revises: 9aa4bdb1ec05
 Create Date: 2026-12-16 12:00:00.000000
 
 """
@@ -46,7 +46,7 @@ from superset.migrations.shared.utils import create_index
 
 # revision identifiers, used by Alembic.
 revision = "2b6281b2a760"
-down_revision = "5a779852c303"
+down_revision = "9aa4bdb1ec05"
 
 logger = logging.getLogger("alembic.env")
 
