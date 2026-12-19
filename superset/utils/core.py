@@ -1201,6 +1201,26 @@ def _create_temporal_filter(
     return new_filter
 
 
+def merge_custom_form_data(
+    base: dict[str, Any],
+    new: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Merge two ``custom_form_data`` dicts into a new dict.
+
+    List values present in both dicts are concatenated (base first); any
+    other value from ``new`` overrides the one in ``base``. Neither input
+    is mutated.
+    """
+    merged = dict(base)
+    for key, value in new.items():
+        if key in merged and isinstance(merged[key], list) and isinstance(value, list):
+            merged[key] = merged[key] + value
+        else:
+            merged[key] = value
+    return merged
+
+
 def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
     """
     Merge extra form data (appends and overrides) into the main payload
@@ -1220,16 +1240,10 @@ def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
         if key == "custom_form_data":
             if not isinstance(extra_value, dict):
                 continue
-            merged = dict(form_value) if isinstance(form_value, dict) else {}
-            for sub_key, sub_value in extra_value.items():
-                if (
-                    sub_key in merged
-                    and isinstance(merged[sub_key], list)
-                    and isinstance(sub_value, list)
-                ):
-                    merged[sub_key] = merged[sub_key] + sub_value
-                else:
-                    merged[sub_key] = sub_value
+            merged = merge_custom_form_data(
+                form_value if isinstance(form_value, dict) else {},
+                extra_value,
+            )
             if merged:
                 form_data[key] = merged
         elif isinstance(extra_value, list):
