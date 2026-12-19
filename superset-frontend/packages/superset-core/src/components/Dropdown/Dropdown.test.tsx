@@ -19,7 +19,8 @@
 
 import { createRef } from 'react';
 import { fireEvent, render, screen } from '../../testing';
-import { MenuDotsDropdown, NoAnimationDropdown } from '.';
+import { supersetTheme } from '../../theme';
+import { IconOrientation, MenuDotsDropdown, NoAnimationDropdown } from '.';
 
 const props = {
   overlay: <div>Test Overlay</div>,
@@ -94,4 +95,16 @@ describe('NoAnimationDropdown', () => {
     fireEvent.keyDown(screen.getByText('Test Button'));
     expect(onKeyDown).toHaveBeenCalled();
   });
+});
+
+test('MenuDotsDropdown shows a horizontal ellipsis when asked', () => {
+  render(
+    <MenuDotsDropdown
+      {...props}
+      iconOrientation={IconOrientation.Horizontal}
+    />,
+  );
+  const icon = screen.getByTestId('ellipsis');
+  expect(icon).toHaveAttribute('aria-label', 'ellipsis');
+  expect(icon).toHaveStyle({ fontSize: `${supersetTheme.fontSizeXL}px` });
 });

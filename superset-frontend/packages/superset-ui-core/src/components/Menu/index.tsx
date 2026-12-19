@@ -17,20 +17,35 @@
  * under the License.
  */
 import { css, styled } from '@apache-superset/core/theme';
+import { ReactElement } from 'react';
 import { Menu as AntdMenu } from 'antd';
 import { Menu } from '@apache-superset/core/components';
 
-export { Menu, MenuItemKeyEnum } from '@apache-superset/core/components';
+export { Menu } from '@apache-superset/core/components';
 export type {
-  AntdMenuItemType,
-  AntdMenuTypeRef,
   ItemType,
   MenuItem,
-  MenuItemChildType,
   MenuItemType,
   MenuMode,
   MenuProps,
 } from '@apache-superset/core/components';
+
+export enum MenuItemKeyEnum {
+  MenuItem = 'menu-item',
+  SubMenu = 'submenu',
+  SubMenuItem = 'submenu-item',
+}
+
+export type AntdMenuTypeRef = {
+  current: { props: { parentMenu: typeof AntdMenu } };
+};
+
+export type AntdMenuItemType = ReactElement & {
+  ref: AntdMenuTypeRef;
+  type: { displayName: string; isSubMenu: number };
+};
+
+export type MenuItemChildType = AntdMenuItemType;
 
 const StyledNav = styled(AntdMenu)`
   ${({ theme }) => css`

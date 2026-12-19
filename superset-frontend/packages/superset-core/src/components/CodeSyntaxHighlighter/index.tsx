@@ -152,9 +152,12 @@ export const CodeSyntaxHighlighter: React.FC<CodeSyntaxHighlighterProps> = ({
       `}
     >
       {copied ? (
-        <CheckOutlined style={{ fontSize: theme.fontSizeSM }} />
+        <CheckOutlined
+          style={{ fontSize: theme.fontSizeSM }}
+          data-test="check"
+        />
       ) : (
-        <CopyOutlined style={{ fontSize: theme.fontSizeSM }} />
+        <CopyOutlined style={{ fontSize: theme.fontSizeSM }} data-test="copy" />
       )}
     </button>
   );

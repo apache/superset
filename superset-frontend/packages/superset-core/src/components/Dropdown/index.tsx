@@ -78,7 +78,10 @@ const MenuDotsWrapper = styled.button`
 const HorizontalDots = () => {
   const theme = useTheme();
   return (
-    <EllipsisOutlined style={{ fontSize: `${getFontSize(theme, 'xl')}px` }} />
+    <EllipsisOutlined
+      style={{ fontSize: `${getFontSize(theme, 'xl')}px` }}
+      data-test="ellipsis"
+    />
   );
 };
 

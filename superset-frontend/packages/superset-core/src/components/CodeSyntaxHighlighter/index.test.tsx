@@ -160,6 +160,7 @@ describe('CodeSyntaxHighlighter', () => {
     );
 
     expect(screen.getByTitle('Copy to clipboard')).toBeInTheDocument();
+    expect(screen.getByTestId('copy')).toBeInTheDocument();
   });
 
   test('hides copy button when showCopyButton is false', () => {

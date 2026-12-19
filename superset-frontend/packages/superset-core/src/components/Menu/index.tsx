@@ -17,29 +17,11 @@
  * under the License.
  */
 import { css, styled } from '../../theme';
-import { ReactElement } from 'react';
 import { Menu as AntdMenu } from 'antd';
 import { MenuProps as AntdMenuProps } from 'antd/es/menu';
 
 export type MenuProps = AntdMenuProps;
 export type { ItemType, MenuItemType } from 'antd/es/menu/interface';
-
-export enum MenuItemKeyEnum {
-  MenuItem = 'menu-item',
-  SubMenu = 'submenu',
-  SubMenuItem = 'submenu-item',
-}
-
-export type AntdMenuTypeRef = {
-  current: { props: { parentMenu: typeof AntdMenu } };
-};
-
-export type AntdMenuItemType = ReactElement & {
-  ref: AntdMenuTypeRef;
-  type: { displayName: string; isSubMenu: number };
-};
-
-export type MenuItemChildType = AntdMenuItemType;
 
 const StyledMenuItem = styled(AntdMenu.Item)`
   ${({ theme }) => css`

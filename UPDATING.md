@@ -24,10 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
-- `Modal`, `Tabs`, `Table` and `CodeSyntaxHighlighter` are now published from
-  `@apache-superset/core/components`, beside `Alert`, `Button` and `Tooltip`,
-  so an extension can build a dialog the way Superset's data dialogs are built.
-  `@superset-ui/core/components` re-exports them, and `copyTextToClipboard`
+- `Modal`, `Tabs`, `Table`, `CodeSyntaxHighlighter`, `Dropdown` (with
+  `MenuDotsDropdown` and `NoAnimationDropdown`) and `Menu` are now published
+  from `@apache-superset/core/components`, beside `Alert`, `Button` and
+  `Tooltip`, so an extension can build a dialog or an actions menu the way
+  Superset builds its own. `@superset-ui/core/components` re-exports them,
+  and keeps `MainNav` and the antd menu helper types. `copyTextToClipboard`
   moved to `@apache-superset/core/utils`, which `@superset-ui/core` re-exports.
   `@apache-superset/core` now depends on `@ant-design/icons`, `re-resizable`,
   `react-draggable` and `react-syntax-highlighter`. `Table` takes two things

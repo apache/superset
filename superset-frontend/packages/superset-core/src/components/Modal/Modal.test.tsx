@@ -20,6 +20,7 @@
 import { useState } from 'react';
 import { fireEvent, render, screen } from '../../testing';
 import { Input } from 'antd';
+import { supersetTheme } from '../../theme';
 import { mergeResizableConfig, Modal } from './Modal';
 
 const drag = (
@@ -241,4 +242,16 @@ describe('Modal draggable', () => {
 
     expect(isDragged()).toBe(false);
   });
+});
+
+test('Modal keeps its close icon out of the accessible name of the close button', () => {
+  render(
+    <Modal show onHide={() => {}} title="Edit Dataset">
+      content
+    </Modal>,
+  );
+  const icon = screen.getByTestId('close-modal-btn');
+  expect(icon).toHaveAttribute('aria-hidden', 'true');
+  expect(icon).toHaveStyle({ fontSize: `${supersetTheme.fontSizeLG}px` });
+  expect(screen.getByRole('button', { name: 'Close' })).toContainElement(icon);
 });
