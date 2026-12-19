@@ -24,6 +24,7 @@ from flask import current_app
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.attributes import flag_modified
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
@@ -115,7 +116,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
             # and reconcile it against membership: a layout node referencing a
             # chart that no longer resolves to any Slice row (hard-deleted) is
             # swapped for a placeholder so ``position_json`` cannot keep
-            # accumulating dangling chart references (sc-115325).
+            # accumulating dangling chart references.
             #
             # Precedence: when ``json_metadata`` carries a non-null ``positions``
             # (the frontend always sends them there), ``set_dash_metadata``
@@ -437,6 +438,8 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
             if not new_json_metadata:
                 return []
             new_metadata = json.loads(new_json_metadata)
+            if "native_filter_configuration" not in new_metadata:
+                return []
             new_filter_ids = {
                 f["id"]
                 for f in (new_metadata.get("native_filter_configuration") or [])
@@ -546,6 +549,8 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
     def validate(self) -> None:
         super().validate()
         assert self._model
+        # Compare authoritative colors against the same locked state we merge.
+        DashboardDAO.lock_metadata(self._model)
         if self._model.is_managed_externally and self._changes_authoritative_colors():
             raise DashboardForbiddenError()
 
@@ -581,13 +586,11 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
         self.validate()
         assert self._model
 
-        original_changed_on = self._model.changed_on
+        DashboardDAO.merge_colors_config(self._model, self._properties)
 
-        DashboardDAO.update_colors_config(self._model, self._properties)
-
-        if not self._mark_updated:
-            db.session.commit()  # pylint: disable=consider-using-transaction
-            # restore the original changed_on value
-            self._model.changed_on = original_changed_on
+        if not self._mark_updated and db.session.is_modified(self._model):
+            # Pin the locked audit time in the metadata UPDATE, keeping the lock
+            # until the transaction commits without exposing an intermediate time.
+            flag_modified(self._model, "changed_on")
 
         return self._model

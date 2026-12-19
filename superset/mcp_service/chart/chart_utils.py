@@ -51,6 +51,7 @@ from superset.mcp_service.chart.schemas import (
     ColumnRef,
     CurrencyFormat,
     FilterConfig,
+    FunnelChartConfig,
     GanttChartConfig,
     GaugeChartConfig,
     HandlebarsChartConfig,
@@ -2167,6 +2168,19 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "innerRadius": (("inner_radius",),),
         "currency_format": (("currency_format",),),
     },
+    "RadarChartConfig": {
+        "groupby": (("groupby",),),
+        "row_limit": (("row_limit",),),
+        "color_scheme": (("color_scheme",),),
+    },
+    "HeatmapChartConfig": {
+        "normalize_across": (("normalize_across",),),
+        "normalized": (("normalized",),),
+        "row_limit": (("row_limit",),),
+    },
+    "FunnelChartConfig": {
+        key: ((key,),) for key in ("sort_by_metric", "row_limit", "color_scheme")
+    },
     "TableChartConfig": {
         "order_by_cols": (("sort_by",),),
         "row_limit": (("row_limit",),),
@@ -3149,6 +3163,25 @@ def scrub_dataset_bound_form_data(
     }
 
 
+def map_funnel_config(config: FunnelChartConfig) -> Dict[str, Any]:
+    """Map funnel config to Superset form_data (viz_type ``funnel``).
+
+    Matches the frontend Funnel buildQuery contract: a single ``groupby``
+    dimension (the funnel stages) and one ``metric``; when ``sort_by_metric``
+    is set the query orders by that metric descending.
+    """
+    form_data: Dict[str, Any] = {
+        "viz_type": "funnel",
+        "groupby": [config.dimension.name],
+        "metric": create_metric_object(config.metric),
+        "sort_by_metric": config.sort_by_metric,
+        "row_limit": config.row_limit,
+        "color_scheme": config.color_scheme or "supersetColors",
+    }
+    _add_adhoc_filters(form_data, config.filters)
+    return form_data
+
+
 def map_heatmap_config(config: HeatmapChartConfig) -> Dict[str, Any]:
     """Map heatmap config to Superset form_data (viz_type ``heatmap_v2``).
 
@@ -3863,6 +3896,15 @@ def _bubble_chart_what(config: BubbleChartConfig) -> str:
     x_label = config.x.label or config.x.name or config.x.sql_expression
     y_label = config.y.label or config.y.name or config.y.sql_expression
     return f"{config.entity.name}: {x_label} vs {y_label}"
+
+
+def _funnel_chart_what(config: FunnelChartConfig) -> str:
+    """Build the 'what' portion for a funnel chart name."""
+    dim = config.dimension.name
+    metric_label = (
+        config.metric.label or config.metric.name or config.metric.sql_expression
+    )
+    return f"{dim} by {metric_label}"
 
 
 def _heatmap_chart_what(config: HeatmapChartConfig) -> str:

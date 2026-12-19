@@ -32,8 +32,10 @@ from superset.charts.data.dashboard_filter_context import (
     apply_warm_up_time_grain,
     DashboardFilterContext,
     DashboardFilterStatus,
+    DORMANT_DURATION_TIME_GRAINS,
     get_dashboard_filter_context,
 )
+from superset.constants import TimeGrain
 from superset.utils import json
 
 CHART_TIME_RANGE = "2000-01-01 : 2005-01-01"
@@ -942,7 +944,17 @@ def test_warm_up_time_grain_keeps_calendar_heatmap_grain(
     assert query_context["queries"] == [saved]
 
 
-def test_warm_up_time_grain_leaves_dormant_sunburst_grain_out() -> None:
+def test_dormant_duration_time_grains_match_unanchored_time_grains() -> None:
+    """Warm-up recognizes every duration grain, excluding anchored weeks."""
+    assert DORMANT_DURATION_TIME_GRAINS == {
+        grain.value for grain in TimeGrain if "/" not in grain.value
+    }
+
+
+@pytest.mark.parametrize(
+    "time_grain", ["P1M", "PT5S", "PT30S", "PT0.5H", "PT6H", "P0.25Y"]
+)
+def test_warm_up_time_grain_leaves_dormant_sunburst_grain_out(time_grain: str) -> None:
     """A Sunburst without a temporal level or time subject drops the grain."""
     query: dict[str, Any] = {"columns": ["gender", "state"]}
     saved = json.loads(json.dumps(query))
@@ -954,7 +966,7 @@ def test_warm_up_time_grain_leaves_dormant_sunburst_grain_out() -> None:
         "queries": [query],
     }
 
-    apply_warm_up_time_grain(query_context, "P1M")
+    apply_warm_up_time_grain(query_context, time_grain)
 
     assert query_context["queries"] == [saved]
 
@@ -998,8 +1010,12 @@ def test_warm_up_time_grain_keeps_sunburst_grain_with_time_column() -> None:
 
 
 @pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize(
+    "time_grain", ["P1M", "PT5S", "PT30S", "PT0.5H", "PT6H", "P0.25Y"]
+)
 def test_warm_up_time_grain_omits_dormant_semantic_table_grain(
     viz_type: str,
+    time_grain: str,
 ) -> None:
     """Table builders drop a duration grain from an aggregate semantic view query
     whose columns are all non-temporal, and keep it otherwise."""
@@ -1016,11 +1032,11 @@ def test_warm_up_time_grain_omits_dormant_semantic_table_grain(
         ],
     }
 
-    apply_warm_up_time_grain(query_context, "P1M", viz_type=viz_type)
+    apply_warm_up_time_grain(query_context, time_grain, viz_type=viz_type)
 
     dormant, temporal = query_context["queries"]
     assert dormant["extras"] == {}
-    assert temporal["extras"] == {"time_grain_sqla": "P1M"}
+    assert temporal["extras"] == {"time_grain_sqla": time_grain}
 
 
 _MISSING = object()
@@ -1028,8 +1044,12 @@ _MISSING = object()
 
 @pytest.mark.parametrize("lookup", [_MISSING, None, "malformed", ["gender"]])
 @pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize(
+    "time_grain", ["P1M", "PT5S", "PT30S", "PT0.5H", "PT6H", "P0.25Y"]
+)
 def test_warm_up_time_grain_omits_dormant_grain_without_columns_or_lookup(
     viz_type: str,
+    time_grain: str,
     lookup: Any,
 ) -> None:
     """``[].every(...)`` is true, so a query without columns loses a dormant grain
@@ -1044,11 +1064,11 @@ def test_warm_up_time_grain_omits_dormant_grain_without_columns_or_lookup(
         "queries": [{"columns": []}, {"columns": ["gender"]}],
     }
 
-    apply_warm_up_time_grain(query_context, "P1M", viz_type=viz_type)
+    apply_warm_up_time_grain(query_context, time_grain, viz_type=viz_type)
 
     empty, with_columns = query_context["queries"]
     assert "time_grain_sqla" not in empty.get("extras", {})
-    assert with_columns["extras"] == {"time_grain_sqla": "P1M"}
+    assert with_columns["extras"] == {"time_grain_sqla": time_grain}
 
 
 def test_warm_up_time_grain_keeps_tree_table_grain_on_semantic_views() -> None:
@@ -1211,3 +1231,26 @@ def test_dashboard_warm_up_context_tree_table_ignores_time_column() -> None:
     (query,) = query_context["queries"]
     assert "granularity" not in query
     assert query["extras"] == {"time_grain_sqla": "P1M"}
+
+
+@patch("superset.charts.data.dashboard_filter_context._check_dashboard_access")
+@patch("superset.charts.data.dashboard_filter_context.db")
+def test_get_dashboard_filter_context_accepts_null_native_filters(
+    mock_db: MagicMock,
+    mock_check_access: MagicMock,
+) -> None:
+    """A null filter list applies no filters to the chart."""
+    slice_obj = MagicMock()
+    slice_obj.id = 10
+    dashboard = MagicMock()
+    dashboard.slices = [slice_obj]
+    dashboard.json_metadata = json.dumps({"native_filter_configuration": None})
+    dashboard.position_json = "{}"
+    (
+        mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value
+    ) = dashboard
+
+    context = get_dashboard_filter_context(dashboard_id=42, chart_id=10)
+
+    assert context.filters == []
+    assert context.extra_form_data == {}

@@ -17,13 +17,15 @@
 import re
 from typing import Any, Mapping, Union
 
-from marshmallow import fields, post_dump, post_load, pre_load, Schema
+from marshmallow import fields, post_dump, post_load, pre_load, Schema, validates
 from marshmallow.validate import Length, OneOf, ValidationError
 
 from superset import security_manager
+from superset.exceptions import SupersetException
 from superset.subjects.schemas import SubjectReferenceField, SubjectResponseSchema
 from superset.tags.models import TagType
 from superset.utils import json
+from superset.utils.date_parser import get_since_until
 from superset.utils.schema import (
     DiscardIsManagedExternallyMixin,
     validate_external_url,
@@ -115,12 +117,26 @@ openapi_spec_methods_override = {
     },
 }
 
+CUSTOM_TIME_PRESET_REGEX = re.compile(
+    r"^(Last) [1-9][0-9]{0,3} (second|minute|hour|day|week|month|quarter|year)s?$"
+)
 
-def validate_json(value: Union[bytes, bytearray, str]) -> None:
+
+def validate_position_json(value: Union[bytes, bytearray, str]) -> None:
+    """
+    ``position_json`` holds the dashboard layout, a mapping of component id to
+    component. Every reader treats it as one, so a value that parses to a list,
+    ``null`` or a scalar is rejected here rather than stored. An empty value is
+    still accepted, as before.
+    """
+    if not value:
+        return
     try:
-        json.validate_json(value)
+        value_obj = json.loads(value)
     except json.JSONDecodeError as ex:
         raise ValidationError("JSON not valid") from ex
+    if not isinstance(value_obj, dict):
+        raise ValidationError("position_json must be a JSON object")
 
 
 def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
@@ -130,6 +146,8 @@ def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
         value_obj = json.loads(value)
     except json.JSONDecodeError as ex:
         raise ValidationError("JSON not valid") from ex
+    if not isinstance(value_obj, dict):
+        raise ValidationError("JSON metadata must be an object")
     errors = DashboardJSONMetadataSchema().validate(value_obj, partial=False)
     if errors:
         raise ValidationError(errors)
@@ -233,6 +251,48 @@ class DashboardJSONMetadataSchema(Schema):
     cross_filters_enabled = fields.Boolean(dump_default=True)
     # controls visibility of "last queried at" timestamp on charts in dashboard view
     show_chart_timestamps = fields.Boolean(dump_default=False)
+    # used for time range presets
+    custom_time_presets = fields.List(
+        fields.Str(),
+        validate=Length(max=50),
+        allow_none=True,
+        metadata={
+            "description": "List of custom time range presets for this dashboard."
+        },
+    )
+
+    @validates("custom_time_presets")
+    def validate_custom_time_presets(self, presets: list[str], **kwargs: Any) -> None:
+        if not presets:
+            return
+        seen_presets: set[str] = set()
+        for preset in presets:
+            # if not valid time range string, raise ValidationError
+            if not preset or not preset.strip():
+                raise ValidationError("Time range preset cannot be empty.")
+            if not CUSTOM_TIME_PRESET_REGEX.fullmatch(preset):
+                raise ValidationError(
+                    f"Invalid time range preset '{preset}'. "
+                    'Use the format "Last <number> <unit>", e.g. "Last 5 minutes".'
+                )
+            if preset in seen_presets:
+                raise ValidationError(f"Duplicate time range preset '{preset}'.")
+            seen_presets.add(preset)
+            try:
+                since, until = get_since_until(preset)
+            except (ValueError, OverflowError, SupersetException) as e:
+                raise ValidationError(
+                    f"Invalid time range preset '{preset}': {e}"
+                ) from e
+            # A preset that matches the format can only fail to resolve by
+            # reaching back past the earliest representable date, e.g.
+            # "Last 9999 years" or "Last 9999 quarters".
+            if since is None or until is None or since >= until:
+                raise ValidationError(
+                    f"Time range preset '{preset}' reaches before year 1. "
+                    "Use a smaller number or a smaller unit."
+                )
+
     # used for v0 import/export
     import_time = fields.Integer()
     remote_id = fields.Integer()
@@ -489,7 +549,8 @@ class DashboardPostSchema(BaseDashboardSchema):
         SubjectReferenceField(metadata={"description": viewers_description})
     )
     position_json = fields.String(
-        metadata={"description": position_json_description}, validate=validate_json
+        metadata={"description": position_json_description},
+        validate=validate_position_json,
     )
     css = fields.String(
         metadata={"description": css_description}, validate=validate_css
@@ -570,7 +631,7 @@ class DashboardPutSchema(DiscardIsManagedExternallyMixin, BaseDashboardSchema):
     position_json = fields.String(
         metadata={"description": position_json_description},
         allow_none=True,
-        validate=validate_json,
+        validate=validate_position_json,
     )
     # Not validated here: a dashboard PUT sends the full object on every save
     # (renaming, moving a chart, editing a filter all resend the unchanged
@@ -646,6 +707,15 @@ class DashboardScreenshotPostSchema(Schema):
             (fields.Str(), fields.Str()),
         ),
         metadata={"description": "A list of tuples, each containing two strings."},
+    )
+    chartStates = fields.Dict(  # noqa: N815
+        allow_none=True,
+        metadata={
+            "description": (
+                "An object mapping chart ids to their client-side state, such as "
+                "table sort order, so the rendered screenshot matches the dashboard."
+            )
+        },
     )
 
 
@@ -735,6 +805,7 @@ class CacheScreenshotSchema(Schema):
         fields.List(fields.Str(), validate=lambda x: len(x) == 2), required=False
     )
     permalinkKey = fields.Str(required=False)  # noqa: N815
+    chartStates = fields.Dict(required=False, allow_none=True)  # noqa: N815
 
 
 class DashboardExportXlsxPostSchema(Schema):

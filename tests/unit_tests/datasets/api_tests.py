@@ -625,7 +625,7 @@ def test_put_dataset_rejects_stale_if_match(
 
     assert response.status_code == 412
     # Pins the endpoint wiring: a conditional write must ask for the
-    # locking validator read (sc-120050) -- without this, dropping the
+    # locking validator read -- without this, dropping the
     # lock_for_stale_check kwarg at the call site survives every test.
     assert version_info.call_args.kwargs["lock_for_stale_check"] is True
     assert response.headers["ETag"] == '"new"'
@@ -638,7 +638,7 @@ def test_put_dataset_maps_lock_contention_to_retryable_409(
     client: FlaskClient,
     full_api_access: None,
 ) -> None:
-    """sc-120050: a deadlock at the locked validator read is a 409, not 412.
+    """A deadlock at the locked validator read is a 409, not 412.
 
     A lock race lost at the locking read proves concurrent contention, not
     that this request's If-Match token is stale -- 412's refetch-the-token
@@ -794,7 +794,7 @@ def test_put_dataset_keeps_422_when_sql_text_merely_mentions_a_lock(
 ) -> None:
     """Response boundary: a contaminated non-lock failure stays a 422.
 
-    sc-120050 review (Richard Fogaça): an unrelated ``DataError`` whose
+    An unrelated ``DataError`` whose
     SQL or bound parameters happen to contain "deadlock" used to be
     classified as contention and answered 409 "Retry the same request"
     — advice that can never succeed, because nothing is contending. The
@@ -984,6 +984,114 @@ def test_get_dataset_shows_rls_details_to_rls_readers(
     assert response.status_code == 200
     rls_filters = response.json["result"]["rls_filters"]
     assert [f["clause"] for f in rls_filters] == ["region = 'east'"]
+
+
+def test_bulk_create_datasets_success(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """POST /api/v1/dataset/bulk returns 200 with per-table results."""
+    expected_results = [
+        {
+            "schema": "public",
+            "table_name": "orders",
+            "status": "created",
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "message": "",
+        }
+    ]
+    mock_cmd = mocker.patch("superset.datasets.api.BulkCreateDatasetsCommand")
+    mock_cmd.return_value.run.return_value = expected_results
+
+    response = client.post(
+        "/api/v1/dataset/bulk",
+        json={"database": 1, "tables": [{"schema": "public", "table_name": "orders"}]},
+    )
+
+    assert response.status_code == 200
+    assert response.json == {"results": expected_results}
+
+
+def test_bulk_create_datasets_validation_error(
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """POST /api/v1/dataset/bulk returns 400 on invalid request payloads."""
+    response = client.post(
+        "/api/v1/dataset/bulk",
+        json={"database": 1, "tables": []},
+    )
+
+    assert response.status_code == 400
+
+
+def test_bulk_create_datasets_propagates_oauth2_redirect(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """POST /api/v1/dataset/bulk preserves OAuth2RedirectError details."""
+    from superset.exceptions import OAuth2RedirectError
+
+    mock_cmd = mocker.patch("superset.datasets.api.BulkCreateDatasetsCommand")
+    mock_cmd.return_value.run.side_effect = OAuth2RedirectError(
+        url="https://accounts.example.com/auth",
+        tab_id="tab-123",
+        redirect_uri="https://superset.example.com/oauth2",
+    )
+
+    response = client.post(
+        "/api/v1/dataset/bulk",
+        json={"database": 1, "tables": [{"table_name": "orders"}]},
+    )
+
+    assert response.status_code == 403
+    errors = response.json["errors"]
+    assert errors[0]["extra"]["url"] == "https://accounts.example.com/auth"
+    assert errors[0]["extra"]["tab_id"] == "tab-123"
+
+
+def test_bulk_create_datasets_timeout_returns_408(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """POST /api/v1/dataset/bulk keeps the single create's 408 for timeouts."""
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+
+    mock_cmd = mocker.patch("superset.datasets.api.BulkCreateDatasetsCommand")
+    mock_cmd.return_value.run.side_effect = SupersetTimeoutException(
+        error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+        message="timed out",
+        level=ErrorLevel.ERROR,
+    )
+
+    response = client.post(
+        "/api/v1/dataset/bulk",
+        json={"database": 1, "tables": [{"table_name": "orders"}]},
+    )
+
+    assert response.status_code == 408
+
+
+def test_bulk_create_datasets_unexpected_error_returns_500(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """POST /api/v1/dataset/bulk returns 500 without leaking internal details."""
+    mock_cmd = mocker.patch("superset.datasets.api.BulkCreateDatasetsCommand")
+    mock_cmd.return_value.run.side_effect = RuntimeError("internal db secret")
+
+    response = client.post(
+        "/api/v1/dataset/bulk",
+        json={"database": 1, "tables": [{"table_name": "orders"}]},
+    )
+
+    assert response.status_code == 500
+    assert response.json == {"message": "Fatal error"}
 
 
 def test_get_dataset_is_not_stored_by_browsers(
