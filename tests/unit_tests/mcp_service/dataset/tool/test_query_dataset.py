@@ -1520,9 +1520,14 @@ async def test_query_dataset_unparsable_time_range(
     parser's text for a signed-in user, not an internal error.
 
     ``"foo : bar"`` carries the separator, so the request guard leaves it to
-    the parser, which raises ``TimeRangeParseFailError``.
+    the parser, which raises ``TimeRangeParseFailError``. The client is also
+    notified, as for the request guard's ValueError.
     """
     dataset: Any = _make_dataset(main_dttm_col="order_date")
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
 
     def create_with_real_parser(**kwargs: Any) -> MagicMock:
         for query in kwargs.get("queries", []):
@@ -1546,7 +1551,7 @@ async def test_query_dataset_unparsable_time_range(
             side_effect=create_with_real_parser,
         ),
     ):
-        async with Client(mcp_server) as client:
+        async with Client(mcp_server, log_handler=log_handler) as client:
             result: Any = await client.call_tool(
                 "query_dataset",
                 {
@@ -1561,6 +1566,7 @@ async def test_query_dataset_unparsable_time_range(
     data: dict[str, Any] = json.loads(result.content[0].text)
     assert data["error_type"] == "ValidationError"
     guidance: str = "Cannot parse time string [foo"
+    assert any(data["error"] in text for text in notifications)
     if guest:
         assert str(GENERIC_ERROR_MESSAGE) in data["error"]
         assert guidance not in data["error"]

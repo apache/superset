@@ -785,7 +785,9 @@ async def _query_dataset(  # noqa: C901
         # The date parser's errors are marshmallow ValidationErrors, which
         # the handlers above and below do not recognise.
         logger.warning("Time range rejected: %s", exc)
-        return _time_range_error(exc)
+        time_range_error = _time_range_error(exc)
+        await ctx.warning(time_range_error.error)
+        return time_range_error
 
     except ValueError as exc:
         if raised_by_host_validation(exc):

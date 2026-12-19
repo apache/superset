@@ -61,6 +61,7 @@ from superset.mcp_service.chart.tool.get_chart_data import (
     _GENERIC_TYPE_MAP,
     _is_expected_json_load_error,
     _MAX_RECOMMENDATIONS,
+    _query_context_validation_error,
     _query_from_form_data,
     _recommend_visualizations,
 )
@@ -7053,3 +7054,28 @@ def test_gauge_exports_and_docs_describe_nonfinite_as_blank(engine: str) -> None
     assert "non-finite floats to null before export" in guide
     assert "indistinguishable from SQL NULL" in guide
     assert "matching CSV and distinguishing them from blank NULL cells" not in guide
+
+
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+def test_time_range_error_raised_by_a_semantic_provider_hides_its_text(
+    guest: bool,
+) -> None:
+    """A date-parser error a semantic provider raised is the provider's fault,
+    not the caller's, so its text is not reported as the caller's guidance."""
+    from superset.commands.chart.exceptions import TimeRangeParseFailError
+    from superset.semantic_layers.exceptions import provider_code
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    provider_text: str = "provider says the warehouse quota is spent"
+    with pytest.raises(TimeRangeParseFailError) as raised, provider_code():
+        raise TimeRangeParseFailError(provider_text)
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        error: Any = _query_context_validation_error(raised.value)
+
+    assert provider_text not in error.error
+    assert str(GENERIC_ERROR_MESSAGE) in error.error
+    assert error.error_type == "DataError"

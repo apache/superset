@@ -98,6 +98,7 @@ from superset.mcp_service.utils.response_utils import (
     format_data_quality,
 )
 from superset.mcp_service.utils.tool_errors import (
+    contains_provider_fault,
     internal_error_response,
     report_tool_error,
     safe_error,
@@ -191,8 +192,15 @@ def _query_context_validation_error(exc: MarshmallowValidationError) -> ChartErr
     """Report a query context that failed validation, such as an unparsable
     time range, in the category of the chart-data API's 400.
 
-    Embedded guests get the generic message.
+    Embedded guests get the generic message. Provenance comes first, as in
+    ``safe_error``: a semantic provider that calls the host's date parser
+    must not have its text reported as the caller's guidance.
     """
+    if contains_provider_fault(exc):
+        return ChartError(
+            error=safe_error(exc, query=True, semantic=True).message,
+            error_type="DataError",
+        )
     detail: str = sanitize_error_message(str(exc.normalized_messages()))
     return ChartError(
         error=f"Invalid chart query data: {detail}", error_type="ValidationError"
