@@ -727,3 +727,97 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
 ```
 
 See [Semantic Layers Extension Point](./extension-points/semantic-layers.md) for implementation details.
+
+#### Personal OAuth2 connections
+
+Standard OAuth requires a provider registered by an extension. Superset binds
+private credential storage to that extension's identity; saving or authorizing a
+standard OAuth configuration for a provider without an extension owner is refused.
+
+Declare `OAuth2Config` through `get_oauth2_config(configuration)` and include
+`ExecutionMethod.PERSONAL_OAUTH2` in `supported_execution_methods` to use the
+host's authorization-code flow:
+
+```python
+from superset_core.semantic_layers.context import ExecutionMethod
+from superset_core.semantic_layers.layer import SemanticLayer
+from superset_core.semantic_layers.oauth2 import OAuth2Config, OAuth2Credentials
+
+class PersonalLayer(SemanticLayer):
+    supported_execution_methods = frozenset({ExecutionMethod.PERSONAL_OAUTH2})
+
+    @classmethod
+    def get_oauth2_config(cls, configuration):
+        return OAuth2Config(
+            authorization_url="https://identity.example/authorize",
+            token_url="https://identity.example/token",
+            client_id=configuration.client_id,
+            client_secret=configuration.client_secret.get_secret_value(),
+            resource_origins=(configuration.api_origin,),
+            scopes=("read",),
+        )
+```
+
+Declare every destination that receives a credential in `resource_origins`,
+including API destinations distinct from the authorization server. The host
+fingerprints the issuer, client, secret, scopes, audience and protected resource
+origins. `client_auth` accepts `client_secret_basic` (default),
+`client_secret_post`, or `none` for a public client. Configure the provider's
+redirect URI as `<Superset public origin>/api/v1/semantic_layer/oauth2/callback`.
+
+The host creates opaque one-use state, stores the PKCE verifier encrypted for
+five minutes, exchanges the code using a bounded form POST, and stores tokens
+in a [dedicated server-only table](./storage.md#backend-only-secrets). State is
+bound to the active metastore, extension, signed-in user, resource UUID,
+configuration and credential generation. Superset rechecks access before the
+exchange. Anonymous and embedded guest callers receive a non-interactive
+refusal. Tokens never appear in action responses or completion notifications.
+
+`from_configuration` receives an `OAuth2Credentials` instance through its
+`credentials` argument. Configuration and runtime schema hooks also receive
+this typed channel for providers declaring personal OAuth. Use its
+`access_token` for authorized provider requests; never include credentials in
+configuration, results, logs, exceptions or cache identity material. Refresh
+runs under a database transaction lock and reads the latest committed token.
+Rotated tokens commit independently of the chart/query transaction. An omitted
+refresh token preserves the previous refresh token. A refused refresh requires
+a new connection; ambiguous network failures are not retried automatically.
+
+The configuration modal supports Connect before Save using an owned private
+draft (`POST /api/v1/semantic_layer/drafts`). Update its configuration with
+`PUT /drafts/<uuid>`, then start authorization with
+`POST /drafts/<uuid>/actions/oauth2`. Schema enrichment accepts `draft_uuid`.
+Save also supplies `draft_uuid`: new connections reuse the draft UUID; edits
+promote staged credentials in the save transaction. With an unchanged
+configuration, promotion replaces only staged secret keys and preserves the
+user's other saved keys. Cancel deletes the draft.
+Failed saves leave the saved connection untouched. Drafts expire after 24 hours.
+Changing a saved configuration rotates its credential generation, invalidating
+old grants and callbacks. Stale editing dialogs must reopen before saving.
+
+Saved connections expose personal action/status endpoints to authorized readers,
+including readers granted access through one specific semantic view. Connecting
+an account grants no access to sibling views and no connection-edit capability.
+The completion page signals only `tab_id` over `BroadcastChannel` and the storage
+event fallback. The initiating tab then refreshes discovery or retries its query.
+Personal results retain a host identity partition even if a provider declares a
+global containment cache; cache tokens include the credential generation.
+Personal result, filter-value and compatibility caches always isolate users.
+Layers using shared credentials follow `CACHE_QUERY_BY_USER` for those caches.
+
+Personal authentication requires the standard host-managed OAuth2 flow declared
+by `get_oauth2_config`. The `get_configuration_actions` and
+`execute_configuration_action` hooks customize configuration UI actions; they
+do not establish a supported custom personal-credential execution flow.
+Raise `SemanticLayerAuthenticationRequiredError("oauth2")` when a provider
+operation needs a personal connection; Superset translates it to the existing
+`OAUTH2_REDIRECT` contract for authenticated users.
+
+Clearing or rejecting a grant prevents further use of its tokens. Results already
+cached for that same user can remain available until their cache TTL expires.
+Reconnecting rotates the credential identity so the new grant does not reuse
+results cached under the previous identity.
+
+Operators must configure their reverse proxy, forwarded headers and allowed
+hosts so Superset sees its trusted public HTTPS origin. See the
+[reverse proxy configuration](/admin-docs/configuration/configuring-superset#configuration-behind-a-load-balancer).

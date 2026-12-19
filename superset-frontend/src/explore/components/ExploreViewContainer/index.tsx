@@ -44,6 +44,8 @@ import {
   MatrixifyFormData,
   DatasourceType,
   ensureIsArray,
+  QueryFormColumn,
+  QueryFormMetric,
 } from '@superset-ui/core';
 import {
   ControlStateMapping,
@@ -92,7 +94,11 @@ import {
   selectRestoreTarget,
   toChartStateHistoryState,
 } from 'src/explore/exploreUtils/exploreHistory';
-import { getFormDataFromControls } from 'src/explore/controlUtils';
+import {
+  getFormDataFromControls,
+  sharedColumnsKey,
+  sharedMetricsKey,
+} from 'src/explore/controlUtils';
 import * as exploreActions from 'src/explore/actions/exploreActions';
 import * as saveModalActions from 'src/explore/actions/saveModalActions';
 import { useTabId } from 'src/hooks/useTabId';
@@ -515,22 +521,34 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     [theme?.brandAppName, theme?.brandLogoAlt],
   );
 
-  // M3 + M4: fire compatibility check on mount and whenever the metric /
-  // dimension selection changes.  Only semantic views use the endpoint;
-  // SQL datasets short-circuit to null inside fetchCompatibility.
+  // Chart types use different control names for the same members, such as
+  // Table's metrics and Pie's metric. Read the shared fields from the active
+  // controls so switching visualizations preserves compatibility constraints.
   const selectedMetrics = useMemo(
-    () =>
-      ensureIsArray(props.form_data.metrics).filter(
-        (m): m is string => typeof m === 'string',
+    () => [
+      ...new Set(
+        [...sharedMetricsKey, 'percent_metrics']
+          .flatMap(name =>
+            ensureIsArray<QueryFormMetric>(props.form_data[name]),
+          )
+          .filter((metric): metric is string => typeof metric === 'string'),
       ),
+    ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [JSON.stringify(props.form_data.metrics)],
+    [
+      JSON.stringify(
+        [...sharedMetricsKey, 'percent_metrics'].map(
+          name => props.form_data[name],
+        ),
+      ),
+    ],
   );
   const selectedDimensions = useMemo(
     () =>
       [
-        ...ensureIsArray(props.form_data.groupby),
-        ...ensureIsArray(props.form_data.columns),
+        ...sharedColumnsKey.flatMap(name =>
+          ensureIsArray<QueryFormColumn>(props.form_data[name]),
+        ),
         ...(props.form_data.x_axis ? [props.form_data.x_axis] : []),
         ...(props.form_data.is_timeseries &&
         typeof props.form_data.granularity_sqla === 'string'
@@ -547,8 +565,7 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         .filter((d): d is string => typeof d === 'string'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
-      JSON.stringify(props.form_data.groupby),
-      JSON.stringify(props.form_data.columns),
+      JSON.stringify(sharedColumnsKey.map(name => props.form_data[name])),
       props.form_data.x_axis,
       props.form_data.is_timeseries,
       props.form_data.granularity_sqla,

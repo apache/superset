@@ -54,6 +54,22 @@ alternatives disagree or use unsupported constructs (such as list-valued `type`
 or conditional schemas), even an unchanged masked resend is refused; re-enter all
 credentials explicitly.
 A name-only edit that omits configuration does not require that schema.
+The connection editor preserves your personal OAuth connection when reopening
+unchanged settings. Renaming a connection does not require reconnecting your
+account or changing its settings.
+When a personal access token expires and cannot be refreshed, **Connect account**
+becomes available again.
+If metadata discovery rejects your personal credentials, the editor keeps the
+connection form available and enables **Connect account** again.
+The editor checks the configuration version loaded when you opened it. If another
+manager changes the connection before you finish, reopen the dialog to load their
+changes before saving your own.
+API clients can use the returned `credential_generation` as `base_generation`
+when updating configuration. Edit drafts require this baseline, including an
+explicit `null` for a connection whose generation has not been initialized.
+Reading a connection leaves this generation and its audit history unchanged.
+Connecting an account or updating settings initializes a legacy connection's
+generation when needed.
 Changing connection dependencies can clear
 dependent selections, so check those fields before saving.
 
@@ -78,6 +94,11 @@ the submitted configuration before saving it. If lookup fails or returns no view
 the API reports that the view may not exist or the semantic layer may be
 unreachable, and does not add it. Other valid views in the same request can still
 be added. This check does not guarantee that later queries will succeed.
+If adding views requires OAuth authorization, completing authorization resumes
+the pending request automatically. Views already added before the authorization
+prompt are excluded from the retry. Closing the dialog, switching layers,
+changing the selected views, or changing runtime settings cancels this automatic
+retry.
 
 One request can add at most `SEMANTIC_VIEW_BULK_CREATE_MAX_VIEWS` views (100 by
 default); larger requests are refused before any lookup. Lookups for one request

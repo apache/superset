@@ -98,7 +98,12 @@ async function setup(
           result:
             endpoint === '/api/v1/semantic_layer/types'
               ? [{ id: 'example', name: 'Example' }]
-              : { name: 'Example', type: 'example', configuration },
+              : {
+                  name: 'Example',
+                  type: 'example',
+                  configuration,
+                  credential_generation: '22222222-2222-2222-2222-222222222222',
+                },
         },
       }) as never,
   );
@@ -113,13 +118,27 @@ function change(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
-async function save(expected: Record<string, unknown>) {
+async function save(
+  expected: Record<string, unknown>,
+  configurationChanged = true,
+) {
+  await settle();
+  // Discovery blocks Save through both the debounce and its response.
+  await act(async () => jest.advanceTimersByTime(500));
   await settle();
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(put).toHaveBeenCalledWith({
     endpoint: `/api/v1/semantic_layer/${props.semanticLayerUuid}`,
-    jsonPayload: { name: 'Example', configuration: expected },
+    jsonPayload: {
+      name: 'Example',
+      ...(configurationChanged
+        ? {
+            configuration: expected,
+            base_generation: '22222222-2222-2222-2222-222222222222',
+          }
+        : {}),
+    },
   });
   await settle();
 }
@@ -201,6 +220,7 @@ test('dependency edits clear children before discovery and validate the cleared 
     endpoint: '/api/v1/semantic_layer/schema/configuration',
     jsonPayload: {
       type: 'example',
+      semantic_layer_uuid: props.semanticLayerUuid,
       configuration: {
         account: 'changed',
         warehouse: 'wh',
@@ -283,7 +303,10 @@ test.each(['', 'replacement', 'XXXXXXXXXX'])(
       if (password !== 'XXXXXXXXXX') change('Password', password);
       resolve({ json: { result: dynamicSchema } });
     });
-    await save({ account: 'initial', warehouse: 'wh', password });
+    await save(
+      { account: 'initial', warehouse: 'wh', password },
+      password !== 'XXXXXXXXXX',
+    );
   },
 );
 
@@ -300,7 +323,10 @@ test('close and reopen hydrate the saved configuration, not unsaved secret edits
   await settle();
   view.rerender(<SemanticLayerSetup {...props} />);
   await settle();
-  await save({ account: 'initial', warehouse: 'wh', password: 'XXXXXXXXXX' });
+  await save(
+    { account: 'initial', warehouse: 'wh', password: 'XXXXXXXXXX' },
+    false,
+  );
 });
 
 const backfillCases: {
@@ -345,7 +371,7 @@ const backfillCases: {
 
 test.each(backfillCases)(
   '$label backfill keeps saved database and schema on edit',
-  async ({ properties, dependency, before, after }) => {
+  async ({ label, properties, dependency, before, after }) => {
     expect.hasAssertions();
     const dependent = {
       type: 'string',
@@ -364,11 +390,14 @@ test.each(backfillCases)(
         },
       },
     );
-    await save({ warehouse: 'wh', database: 'db', schema: 'public', ...after });
+    await save(
+      { warehouse: 'wh', database: 'db', schema: 'public', ...after },
+      label === 'nested const',
+    );
   },
 );
 
-test('a read-only advanced default is saved while the section is collapsed', async () => {
+test('a read-only advanced default does not rewrite an unchanged connection', async () => {
   expect.hasAssertions();
   await setup({ warehouse: 'wh' }, {
     type: 'object',
@@ -384,7 +413,7 @@ test('a read-only advanced default is saved while the section is collapsed', asy
     },
   } as JsonSchema);
   expect(screen.queryByRole('textbox', { name: 'Region' })).toBeNull();
-  await save({ warehouse: 'wh', region: 'us-east-1' });
+  await save({ warehouse: 'wh', region: 'us-east-1' }, false);
   expect(screen.queryByRole('textbox', { name: 'Region' })).toBeNull();
 });
 
@@ -515,6 +544,10 @@ test('create mode still clears dependent selections on a real edit after backfil
   await settle();
   change('Account', 'b');
   await settle();
+  expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+  await act(async () => jest.advanceTimersByTime(500));
+  await settle();
+  expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
   expect(post).toHaveBeenLastCalledWith({
     endpoint: '/api/v1/semantic_layer/',
@@ -552,7 +585,7 @@ test('a successful edit save reports the update and closes', async () => {
   post.mockResolvedValue({ json: { result: schema } } as never);
   render(<SemanticLayerSetup {...props} onUpdated={onUpdated} />);
   await settle();
-  await save({ account: 'a', warehouse: 'w' });
+  await save({ account: 'a', warehouse: 'w' }, false);
   expect(onUpdated).toHaveBeenCalledTimes(1);
   expect(props.addSuccessToast).toHaveBeenCalledWith('Semantic layer updated');
   expect(props.onHide).toHaveBeenCalledTimes(1);

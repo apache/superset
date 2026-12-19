@@ -653,40 +653,43 @@ test.each(['broadcast', 'storage'] as const)(
   },
 );
 
-test('retries a predecessor completion after the replacement prompt remounts', () => {
-  const retry = jest.fn();
-  const props = {
-    source: 'crud',
-    oauth2RetryKey: 'operation-a',
-    errorMitigationFunction: retry,
-  };
-  const first = render(setup(props));
-  followAuthorizationLink(first.getByText);
-  setVisibility('hidden');
-  setVisibility('visible');
-  first.unmount();
-  retry.mockClear();
-  const nextProps = {
-    ...props,
-    error: {
-      ...defaultProps.error,
-      extra: { ...defaultProps.error.extra, tab_id: 'replacement-id' },
-    },
-  };
-  render(setup(nextProps));
-  const unrelatedRetry = jest.fn();
-  render(
-    setup({
-      ...nextProps,
-      oauth2RetryKey: 'operation-b',
-      errorMitigationFunction: unrelatedRetry,
-    }),
-  );
-  simulateBroadcastMessage({ tabId: 'tabId' });
-  simulateStorageMessage({ tabId: 'tabId' });
-  expect(retry).toHaveBeenCalledTimes(1);
-  expect(unrelatedRetry).not.toHaveBeenCalled();
-});
+test.each(['crud', 'explore'])(
+  'retries only the matching %s operation after the replacement prompt remounts',
+  source => {
+    const retry = jest.fn();
+    const props = {
+      source,
+      oauth2RetryKey: 'operation-a',
+      errorMitigationFunction: retry,
+    };
+    const first = render(setup(props));
+    followAuthorizationLink(first.getByText);
+    setVisibility('hidden');
+    setVisibility('visible');
+    first.unmount();
+    retry.mockClear();
+    const nextProps = {
+      ...props,
+      error: {
+        ...defaultProps.error,
+        extra: { ...defaultProps.error.extra, tab_id: 'replacement-id' },
+      },
+    };
+    render(setup(nextProps));
+    const unrelatedRetry = jest.fn();
+    render(
+      setup({
+        ...nextProps,
+        oauth2RetryKey: 'operation-b',
+        errorMitigationFunction: unrelatedRetry,
+      }),
+    );
+    simulateBroadcastMessage({ tabId: 'tabId' });
+    simulateStorageMessage({ tabId: 'tabId' });
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(unrelatedRetry).not.toHaveBeenCalled();
+  },
+);
 
 test('expires retained completion listeners after an abandoned speculative retry', () => {
   const first = render(setup({ source: 'dashboard' }));

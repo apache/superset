@@ -51,6 +51,7 @@ def test_configuration_paths_inject_transport_preserving_static_gate(
         return_value=capability,
     )
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.configuration_class.model_json_schema.return_value = {"properties": {}}
     provider.get_configuration_schema.side_effect = (
         [OSError("safe fake failure"), {"type": "object"}]
@@ -100,6 +101,7 @@ def test_runtime_schema_injects_transport_after_access(
     )
     layer: MagicMock = MagicMock(type="test", configuration='{"account": "fixture"}')
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.get_runtime_schema.return_value = {"type": "object"}
     mocker.patch(
         "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
@@ -125,6 +127,7 @@ def test_masking_static_schema_receives_transport(mocker: MockerFixture) -> None
         return_value=capability,
     )
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.get_configuration_schema.return_value = {
         "type": "object",
         "properties": {"plain": {"type": "string"}},
@@ -159,6 +162,7 @@ def test_binding_injects_transport_only_on_memo_miss(mocker: MockerFixture) -> N
         return_value="generation",
     )
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     mocker.patch.dict("superset.semantic_layers.execution.registry", {"test": provider})
     layer: SemanticLayer = SemanticLayer(type="test", configuration="{}")
     memo: SemanticBindingMemo = SemanticBindingMemo()

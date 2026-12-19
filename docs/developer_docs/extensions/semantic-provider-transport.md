@@ -116,7 +116,8 @@ preserving the original hostname for TLS SNI and certificate verification.
 
 Operators can set `SEMANTIC_LAYER_ALLOW_INTERNAL_HOSTS = True` in
 `superset_config.py` to allow private addresses and HTTP for these providers.
-This setting does not change OAuth or webhook policy. It never disables budgets,
+This setting also permits HTTP OAuth authorization, token, and resource URLs for
+semantic-layer providers. It does not change database OAuth or webhook policy. It never disables budgets,
 TLS verification or redirect restrictions. Both settings ignore environment proxy
 variables and never discover credentials from `.netrc`. Configure a reachable
 provider endpoint rather than relying on a proxy.

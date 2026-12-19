@@ -35,6 +35,8 @@ import {
   type UISchemaElement,
 } from '@jsonforms/core';
 import type { ErrorObject } from 'ajv';
+import useOAuth2Completion from 'src/hooks/useOAuth2Completion';
+import { navigateOpenedTab, openBlankTab } from 'src/utils/navigationUtils';
 import {
   sanitizeSchema,
   buildUiSchema,
@@ -92,6 +94,14 @@ const configurationErrorMessage = () =>
   t(
     'Could not refresh metadata. Check the connection details and your permissions.',
   );
+
+interface SemanticLayerAction {
+  id: string;
+  label: string;
+  status: 'required' | 'connected' | 'expired' | 'error';
+  required: boolean;
+  message?: string | null;
+}
 
 export interface SemanticLayerConnectOptions {
   show: boolean;
@@ -157,6 +167,7 @@ export default function useSemanticLayerConnect({
   const initialTypeHandledRef = useRef(false);
   const typeRequestRef = useRef(0);
   const saveRequestRef = useRef(0);
+  const baseGenerationRef = useRef<string | null>(null);
   const onCreatedRef = useRef(onCreated);
   const onUpdatedRef = useRef(onUpdated);
   const addDangerToastRef = useRef(addDangerToast);
@@ -167,6 +178,10 @@ export default function useSemanticLayerConnect({
   }, [onCreated, onUpdated, addDangerToast]);
   const [loading, setLoading] = useState(false);
   const [configSchema, setConfigSchema] = useState<JsonSchema | null>(null);
+  const [configurationActions, setConfigurationActions] = useState<
+    SemanticLayerAction[]
+  >([]);
+  const [runningActionId, setRunningActionId] = useState<string | null>(null);
   const [uiSchema, setUiSchema] = useState<UISchemaElement | undefined>(
     undefined,
   );
@@ -188,16 +203,17 @@ export default function useSemanticLayerConnect({
     if (backfilledValue !== undefined)
       savedConfiguration[field] = backfilledValue;
   }
-  const dirty =
-    !savedForm ||
-    name !== savedForm.name ||
-    !isEqual(formData, savedConfiguration);
+  const configurationDirty =
+    !savedForm || !isEqual(formData, savedConfiguration);
+  const dirty = !savedForm || name !== savedForm.name || configurationDirty;
   const [hasErrors, setHasErrors] = useState(true);
   const [refreshingSchema, setRefreshingSchema] = useState(false);
   const [validationMode, setValidationMode] =
     useState<ValidationMode>('ValidateAndHide');
   const errorsRef = useRef<ErrorObject[]>([]);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [oauthTabId, setOauthTabId] = useState<string>();
+  const oauthPopupRef = useRef<Window | null>(null);
   const lastDepSnapshotRef = useRef<string>('');
   const dynamicDepsRef = useRef<Record<string, string[]>>({});
   const [formSnapshots] = useState(() => new WeakSet<object>());
@@ -251,6 +267,77 @@ export default function useSemanticLayerConnect({
     dynamicDepsRef.current = getDynamicDependencies(rawSchema);
   }, []);
 
+  const draftRef = useRef<string>();
+  const draftQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  const discardDraft = useCallback(() => {
+    const identifier = draftRef.current;
+    draftRef.current = undefined;
+    if (identifier) {
+      SupersetClient.delete({
+        endpoint: `/api/v1/semantic_layer/drafts/${identifier}`,
+      }).catch(() => undefined);
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      formSessionRef.current += 1;
+      discardDraft();
+    },
+    [discardDraft, semanticLayerUuid],
+  );
+
+  const ensureDraft = useCallback(
+    (type: string, configuration: Record<string, unknown>): Promise<string> => {
+      const session = formSessionRef.current;
+      const pending = draftQueueRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (session !== formSessionRef.current)
+            throw new Error('Dialog closed');
+          const identifier = draftRef.current;
+          const request = {
+            endpoint: identifier
+              ? `/api/v1/semantic_layer/drafts/${identifier}`
+              : '/api/v1/semantic_layer/drafts',
+            jsonPayload: {
+              type,
+              configuration,
+              ...(layerUuid
+                ? {
+                    semantic_layer_uuid: layerUuid,
+                    base_generation: baseGenerationRef.current,
+                  }
+                : {}),
+            },
+          };
+          const { json } = identifier
+            ? await SupersetClient.put(request)
+            : await SupersetClient.post(request);
+          const draft: unknown = json.result?.uuid;
+          if (typeof draft !== 'string')
+            throw new Error('Invalid configuration draft');
+          if (session !== formSessionRef.current) {
+            SupersetClient.delete({
+              endpoint: `/api/v1/semantic_layer/drafts/${draft}`,
+            }).catch(() => undefined);
+            throw new Error('Dialog closed');
+          }
+          if (layerUuid && !identifier) {
+            const baseline: unknown = json.result?.base_generation;
+            if (typeof baseline === 'string')
+              baseGenerationRef.current = baseline;
+          }
+          draftRef.current = draft;
+          return draft;
+        });
+      draftQueueRef.current = pending;
+      return pending;
+    },
+    [layerUuid],
+  );
+
   const fetchConfigSchema = useCallback(
     async (type: string, configuration?: Record<string, unknown>) => {
       schemaRequestRef.current += 1;
@@ -259,12 +346,27 @@ export default function useSemanticLayerConnect({
       if (isInitialFetch) setLoading(true);
       else setRefreshingSchema(true);
       try {
+        const draft =
+          configuration && draftRef.current
+            ? await ensureDraft(type, configuration)
+            : undefined;
         const { json } = await SupersetClient.post({
           endpoint: '/api/v1/semantic_layer/schema/configuration',
-          jsonPayload: { type, configuration },
+          jsonPayload: {
+            type,
+            configuration,
+            ...(draft
+              ? {
+                  draft_uuid: draft,
+                  base_generation: baseGenerationRef.current,
+                }
+              : {}),
+            ...(layerUuid ? { semantic_layer_uuid: layerUuid } : {}),
+          },
         });
         if (request !== schemaRequestRef.current) return;
         applySchema(json.result);
+        setConfigurationActions(json.actions ?? []);
         if (json.warning) {
           addDangerToastRef.current(configurationErrorMessage());
         }
@@ -283,7 +385,7 @@ export default function useSemanticLayerConnect({
         }
       }
     },
-    [applySchema],
+    [applySchema, ensureDraft, layerUuid],
   );
 
   const fetchExistingLayer = useCallback(
@@ -297,6 +399,7 @@ export default function useSemanticLayerConnect({
         });
         if (request !== schemaRequestRef.current) return;
         const layer = json.result;
+        baseGenerationRef.current = layer.credential_generation ?? null;
         setName(layer.name ?? '');
         setSelectedType(layer.type);
         setFormData(layer.configuration ?? {});
@@ -308,12 +411,18 @@ export default function useSemanticLayerConnect({
         // Providers decide whether the saved configuration can enrich the schema.
         const { json: schemaJson } = await SupersetClient.post({
           endpoint: '/api/v1/semantic_layer/schema/configuration',
-          jsonPayload: { type: layer.type, configuration: layer.configuration },
+          jsonPayload: {
+            type: layer.type,
+            configuration: layer.configuration,
+            semantic_layer_uuid: uuid,
+          },
         });
         if (request !== schemaRequestRef.current) return;
         applySchema(schemaJson.result);
         if (schemaJson.warning)
           addDangerToastRef.current(configurationErrorMessage());
+
+        setConfigurationActions(schemaJson.actions ?? []);
         setStep('config');
       } catch {
         if (request !== schemaRequestRef.current) return;
@@ -336,9 +445,12 @@ export default function useSemanticLayerConnect({
         fetchTypes();
       }
     } else {
+      discardDraft();
       formSessionRef.current += 1;
       typeRequestRef.current += 1;
       schemaRequestRef.current += 1;
+      setOauthTabId(undefined);
+      oauthPopupRef.current = null;
       setCreated(null);
       setSaveError(null);
       lastFormDataRef.current = null;
@@ -352,6 +464,8 @@ export default function useSemanticLayerConnect({
       setLoading(false);
       setSaving(false);
       setConfigSchema(null);
+      setConfigurationActions([]);
+      setRunningActionId(null);
       setUiSchema(undefined);
       setFormData({});
       setSavedForm(null);
@@ -372,6 +486,7 @@ export default function useSemanticLayerConnect({
     isEditMode,
     semanticLayerUuid,
     fetchExistingLayer,
+    discardDraft,
   ]);
 
   useEffect(
@@ -411,6 +526,25 @@ export default function useSemanticLayerConnect({
     }
   };
 
+  useOAuth2Completion(oauthTabId, () => {
+    setOauthTabId(undefined);
+    setRunningActionId(null);
+    oauthPopupRef.current = null;
+    if (selectedType) fetchConfigSchema(selectedType, formData);
+  });
+
+  useEffect(() => {
+    if (!oauthTabId) return undefined;
+    const timer = window.setInterval(() => {
+      if (oauthPopupRef.current?.closed) {
+        setOauthTabId(undefined);
+        setRunningActionId(null);
+        oauthPopupRef.current = null;
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [oauthTabId]);
+
   const selectType = (typeId: string) => {
     setSelectedType(typeId);
     setSaveError(null);
@@ -444,6 +578,10 @@ export default function useSemanticLayerConnect({
 
   /** Unmounts the form so its queued notifications are rejected. */
   const leaveForm = (next: SemanticLayerStep) => {
+    discardDraft();
+    setOauthTabId(undefined);
+    oauthPopupRef.current = null;
+    setRunningActionId(null);
     formSessionRef.current += 1;
     // Cancels any pending schema or layer fetch, which can no longer clear
     // its own loading state.
@@ -452,6 +590,7 @@ export default function useSemanticLayerConnect({
     setRefreshingSchema(false);
     setStep(next);
     setConfigSchema(null);
+    setConfigurationActions([]);
     setUiSchema(undefined);
     setFormData({});
     setValidationMode('ValidateAndHide');
@@ -472,11 +611,17 @@ export default function useSemanticLayerConnect({
   };
 
   /** POSTs a new layer, then shows the finish step. */
-  const createLayer = async (request: number) => {
+  const createLayer = async (request: number, draft?: string) => {
     const { json } = await SupersetClient.post({
       endpoint: '/api/v1/semantic_layer/',
-      jsonPayload: { name, type: selectedType, configuration: formData },
+      jsonPayload: {
+        name,
+        type: selectedType,
+        configuration: formData,
+        ...(draft ? { draft_uuid: draft } : {}),
+      },
     });
+    if (draftRef.current === draft) draftRef.current = undefined;
     // The server created the layer even if this dialog was closed. Only
     // the parent may refresh the picker; stale dialog UI remains ignored.
     onCreatedRef.current?.();
@@ -497,11 +642,23 @@ export default function useSemanticLayerConnect({
    * PUTs an existing layer. Edit mode closes; re-editing a layer this
    * dialog created returns to its finish step.
    */
-  const updateLayer = async (uuid: string, request: number) => {
+  const updateLayer = async (uuid: string, request: number, draft?: string) => {
     await SupersetClient.put({
       endpoint: `/api/v1/semantic_layer/${uuid}`,
-      jsonPayload: { name, configuration: formData },
+      jsonPayload: {
+        name,
+        ...(configurationDirty
+          ? {
+              configuration: formData,
+              base_generation: baseGenerationRef.current,
+            }
+          : {}),
+        ...(draft
+          ? { draft_uuid: draft, base_generation: baseGenerationRef.current }
+          : {}),
+      },
     });
+    if (draftRef.current === draft) draftRef.current = undefined;
     // The parent refreshes even if this dialog was closed meanwhile.
     onUpdatedRef.current?.();
     if (request !== saveRequestRef.current) return;
@@ -520,8 +677,12 @@ export default function useSemanticLayerConnect({
     setSaving(true);
     setSaveError(null);
     try {
-      if (layerUuid) await updateLayer(layerUuid, request);
-      else await createLayer(request);
+      const draft =
+        draftRef.current && selectedType
+          ? await ensureDraft(selectedType, formData)
+          : undefined;
+      if (layerUuid) await updateLayer(layerUuid, request, draft);
+      else await createLayer(request, draft);
     } catch (error) {
       if (request !== saveRequestRef.current) return;
       const clientError = await getClientErrorObject(error);
@@ -538,10 +699,51 @@ export default function useSemanticLayerConnect({
     }
   };
 
+  const handleConfigurationAction = async (action: SemanticLayerAction) => {
+    if (!selectedType) return;
+    const popup = openBlankTab();
+    if (!popup) {
+      addDangerToastRef.current(
+        t('Allow popups to connect this semantic layer'),
+      );
+      return;
+    }
+
+    setRunningActionId(action.id);
+    try {
+      const draft = await ensureDraft(selectedType, formData);
+      const { json } = await SupersetClient.post({
+        endpoint: `/api/v1/semantic_layer/drafts/${draft}/actions/${encodeURIComponent(action.id)}`,
+        jsonPayload: {},
+      });
+      const redirectUrl = json.result?.redirect_url;
+      if (typeof redirectUrl !== 'string') {
+        throw new Error(t('The connection action did not return a URL'));
+      }
+      const tabId = json.result?.tab_id;
+      if (typeof tabId !== 'string') {
+        throw new Error(t('The connection action did not return a tab ID'));
+      }
+      oauthPopupRef.current = popup;
+      setOauthTabId(tabId);
+      navigateOpenedTab(popup, redirectUrl);
+    } catch (error) {
+      popup.close();
+      const clientError = await getClientErrorObject(error);
+      addDangerToastRef.current(
+        clientError.error ||
+          (error instanceof Error
+            ? error.message
+            : t('An error occurred while starting the connection')),
+      );
+      setRunningActionId(null);
+    }
+  };
+
   const handleSave = () => {
-    // Trigger validation UI and submit only from explicit save action.
+    if (loading || saving || clearing || refreshingSchema) return;
     setValidationMode('ValidateAndShow');
-    if (errorsRef.current.length === 0) {
+    if ((layerUuid && !configurationDirty) || errorsRef.current.length === 0) {
       saveLayer();
     }
   };
@@ -661,6 +863,10 @@ export default function useSemanticLayerConnect({
   );
 
   return {
+    configurationDirty,
+    configurationActions,
+    runningActionId,
+    handleConfigurationAction,
     view,
     created,
     name,

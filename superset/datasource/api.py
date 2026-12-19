@@ -17,6 +17,7 @@
 import logging
 import math
 import time
+from functools import partial
 from typing import Any, cast
 
 from flask import current_app as app, g, make_response, request, Response
@@ -89,6 +90,7 @@ from superset.utils.error_sanitization import (
 )
 from superset.utils.hashing import hash_from_dict
 from superset.views.base_api import BaseSupersetApi, protect_read, statsd_metrics
+from superset.views.error_handling import handle_api_exception
 
 logger = logging.getLogger(__name__)
 
@@ -199,9 +201,12 @@ def get_cached_column_values(
     those of the tables its SQL reads), by OAuth2 caller identity when impersonation
     is enabled, and, when per-user caching is enabled (``CACHE_QUERY_BY_USER``,
     ``CACHE_IMPERSONATION`` with impersonation, or the database's
-    ``per_user_caching``), by user. None of these partitions is an access check;
-    authorization still happens before any lookup. ``search`` must already be
-    stripped, with ``None`` for "no search", so equal queries produce equal keys.
+    ``per_user_caching``), by user. Personal semantic views always include their
+    credential identity in ``metadata_generation``; shared semantic views follow
+    ``CACHE_QUERY_BY_USER``. These partitions are not access checks; authorization
+    happens before any lookup.
+    ``search`` must already be stripped, with ``None`` for "no search", so equal
+    queries produce equal keys.
 
     Returns ``(values, cache_hit)``. ``force`` skips the read and refreshes
     the entry.
@@ -288,7 +293,7 @@ class DatasourceRestApi(BaseSupersetApi):
         methods=("GET",),
     )
     @protect()
-    @safe
+    @partial(handle_api_exception, expose_unexpected=False)
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: (
@@ -505,7 +510,9 @@ class DatasourceRestApi(BaseSupersetApi):
         # - ``uid`` / ``col`` / ``limit`` / ``denorm`` — basic query-shape
         #   isolation so different inputs never collide.
         # - ``semantic_result_version`` — opt-in producer guarantee, omitted
-        #   for SDK-default providers to preserve their legacy key bytes.
+        #   for SDK-default providers.
+        # - ``metadata_generation`` — personal OAuth credential identity, so users
+        #   and reconnections cannot share results from different grants.
         force: bool = parse_boolean_string(request.args.get("force"))
         try:
             payload, cache_hit = get_cached_column_values(
@@ -730,7 +737,7 @@ class DatasourceRestApi(BaseSupersetApi):
         methods=("POST",),
     )
     @protect()
-    @safe
+    @partial(handle_api_exception, expose_unexpected=False)
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.compatible",
@@ -952,16 +959,18 @@ class DatasourceRestApi(BaseSupersetApi):
 
         # Build a stable cache key from the datasource identity and the
         # (sorted) selection so that order differences don't cause cache misses.
-        cache_key: str = "compatible:v4:" + hash_from_dict(
-            {
-                "uid": datasource_uid,
-                "changed_on": str(getattr(datasource, "changed_on", "")),
-                "metadata_version": metadata_version,
-                "m": sorted(selected_metrics),
-                "d": sorted(selected_dimensions),
-                "grains": dimension_grains,
-            }
-        )
+        material: dict[str, Any] = {
+            "uid": datasource_uid,
+            "changed_on": str(getattr(datasource, "changed_on", "")),
+            "metadata_version": metadata_version,
+            "m": sorted(selected_metrics),
+            "d": sorted(selected_dimensions),
+            "grains": dimension_grains,
+        }
+        if isinstance(datasource, SemanticView):
+            if (partition := user_cache_partition()) is not None:
+                material["semantic_user"] = partition
+        cache_key = "compatible:v4:" + hash_from_dict(material)
 
         timeout: int = datasource.cache_timeout or app.config.get(
             "CACHE_DEFAULT_TIMEOUT", 300

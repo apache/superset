@@ -17,6 +17,15 @@
 from marshmallow import fields, Schema
 
 
+class SemanticLayerDraftSchema(Schema):
+    """Validate private draft input before provider or database work."""
+
+    type = fields.String()
+    configuration = fields.Dict(required=True)
+    semantic_layer_uuid = fields.UUID()
+    base_generation = fields.UUID(allow_none=True)
+
+
 class SemanticViewPutSchema(Schema):
     configuration: fields.Dict = fields.Dict()
     description = fields.String(allow_none=True)
@@ -24,6 +33,7 @@ class SemanticViewPutSchema(Schema):
 
 
 class SemanticLayerPostSchema(Schema):
+    draft_uuid = fields.UUID()
     name = fields.String(required=True)
     description = fields.String(allow_none=True)
     type = fields.String(required=True)
@@ -32,6 +42,8 @@ class SemanticLayerPostSchema(Schema):
 
 
 class SemanticLayerPutSchema(Schema):
+    draft_uuid = fields.UUID()
+    base_generation = fields.UUID(allow_none=True)
     name = fields.String()
     description = fields.String(allow_none=True)
     configuration = fields.Dict()

@@ -89,6 +89,7 @@ def test_provider_failure_logs_identify_target_without_credentials(
         "https://private-provider.example/?token=private-token"
     )
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.configuration_class = PreviewConfiguration
     layer: MagicMock = MagicMock(
         uuid=layer_uuid, type="test", configuration=json.dumps({"password": sentinel})
@@ -149,7 +150,7 @@ def test_provider_failure_logs_identify_target_without_credentials(
         assert "Traceback (exception text and source omitted):" in record.message
         api_operation: str = {
             "structure": "structure",
-            "preview": "configuration_schema",
+            "preview": "_enrich_configuration_schema",
             "runtime": "runtime_schema",
         }[endpoint]
         assert f"in {api_operation}" in record.message
@@ -240,6 +241,7 @@ def test_preview_readiness_uses_raw_input_not_client_assertion(
 ) -> None:
     """Normalize before dropped fields, without looking up saved credentials."""
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.configuration_class = PreviewConfiguration
     provider.get_configuration_schema.return_value = {"type": "object"}
     mocker.patch.dict("superset.semantic_layers.api.registry", {"test": provider})
@@ -289,6 +291,7 @@ def test_preview_defaults_preserve_readiness_and_write_permission(
 ) -> None:
     """Only writers with an explicit object may discover default-only choices."""
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.configuration_class = PreviewConfiguration
 
     def configuration_schema(
@@ -340,6 +343,7 @@ def test_configuration_fallback_is_explicitly_unresolved(
 ) -> None:
     """A failed enrichment retries only a static unresolved schema."""
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.configuration_class = PreviewConfiguration
     provider.get_configuration_schema.side_effect = [
         ValueError("fixture error"),
@@ -378,6 +382,7 @@ def test_runtime_readiness_uses_saved_raw_configuration(
     )
     layer.implementation.configuration = PreviewConfiguration(account="fixture")
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.get_runtime_schema.return_value = {"type": "object"}
     mocker.patch(
         "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
@@ -399,6 +404,7 @@ def test_runtime_readiness_uses_saved_raw_configuration(
 def test_masking_schema_is_explicitly_unresolved(mocker: MockerFixture) -> None:
     """Masking asks for a static schema with unresolved readiness."""
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.get_configuration_schema.return_value = {
         "properties": {"password": {"writeOnly": True}}
     }
@@ -426,6 +432,7 @@ def test_default_configuration_can_load_runtime_choices(
     layer: MagicMock = MagicMock(type="test", configuration=json.dumps(configuration))
     layer.implementation.configuration = PreviewConfiguration(**configuration)
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
 
     def runtime_schema(
         config: PreviewConfiguration,
@@ -613,6 +620,7 @@ def test_transport_errors_rebuilt_at_every_public_boundary(
             message = str(captured.value)
         else:
             provider: MagicMock = MagicMock()
+            provider.get_oauth2_config.return_value = None
             layer: MagicMock = MagicMock(
                 type="test", configuration='{"account":"fixture"}'
             )
@@ -695,6 +703,7 @@ def test_failed_partial_preview_downgrades_readiness(
 ) -> None:
     """Non-masked input that cannot form a partial config remains unresolved."""
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.configuration_class = PreviewConfiguration
     provider.get_configuration_schema.return_value = {"type": "object"}
     mocker.patch.dict("superset.semantic_layers.api.registry", {"test": provider})
@@ -729,6 +738,7 @@ def test_preview_typed_failure_does_not_log_chain(
     )
     error.__cause__ = ValueError("private-provider-cause")
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.configuration_class = PreviewConfiguration
     provider.get_configuration_schema.side_effect = [error, {"type": "object"}]
     mocker.patch.dict("superset.semantic_layers.api.registry", {"test": provider})

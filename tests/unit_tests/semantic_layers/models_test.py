@@ -67,6 +67,7 @@ from superset.semantic_layers.models import (
     SemanticLayer,
     SemanticView,
 )
+from superset.semantic_layers.registry import ContextualSemanticLayer
 from superset.superset_typing import ExplorableData
 from superset.utils.core import GenericDataType
 
@@ -384,14 +385,23 @@ def test_semantic_layer_implementation_is_scoped_to_owning_session(
         assert first_layer is not None
         assert second_layer is not None
         assert first_layer is not second_layer
-        first: LegacyLayer = cast(LegacyLayer, first_layer.implementation)
-        assert first_layer.implementation is first
-        second: LegacyLayer = cast(LegacyLayer, second_layer.implementation)
-        assert second_layer.implementation is second
-        assert first_layer.implementation is first
+        first: Any = first_layer.implementation
+        assert (
+            cast(ContextualSemanticLayer, first_layer.implementation)._implementation
+            is first._implementation
+        )
+        second: Any = second_layer.implementation
+        assert (
+            cast(ContextualSemanticLayer, second_layer.implementation)._implementation
+            is second._implementation
+        )
+        assert (
+            cast(ContextualSemanticLayer, first_layer.implementation)._implementation
+            is first._implementation
+        )
         assert first.context == second.context
         assert first.context.principal_id == "7"
-        assert first is not second
+        assert first._implementation is not second._implementation
         assert factory.call_count == 2
 
 
@@ -409,6 +419,7 @@ def test_semantic_layer_implementation(mocker: MockerFixture) -> None:
     mock_class: MagicMock = MagicMock(
         supported_execution_methods={ExecutionMethod.CONNECTION}
     )
+    mock_class.get_oauth2_config.return_value = None
     mock_impl: MagicMock = mock_class.from_configuration.return_value
     with patch.dict(
         "superset.semantic_layers.models.registry", {"test_type": mock_class}
@@ -1627,14 +1638,14 @@ def test_semantic_view_implementation(mocker: MockerFixture) -> None:
     memo: SemanticBindingMemo = SemanticBindingMemo()
     mocker.patch.object(SemanticBindingMemo, "for_layer", return_value=memo)
     mocker.patch.object(memo, "bind", return_value=(provider, {}))
-    assert view.implementation is first
-    assert view.implementation is first
-    assert equivalent.implementation is first
+    assert view.implementation._implementation is first
+    assert view.implementation._implementation is first
+    assert equivalent.implementation._implementation is first
     provider.get_semantic_view.assert_called_once_with(
         "Test View", {"tenant": "A", "key": "value"}
     )
-    assert different.implementation is second
-    assert different.implementation is not first
+    assert different.implementation._implementation is second
+    assert different.implementation._implementation is not first
     assert provider.get_semantic_view.call_count == 2
     provider.get_semantic_view.assert_called_with(
         "Test View", {"tenant": "B", "key": "value"}
@@ -3464,3 +3475,35 @@ def test_temporal_preference_survives_catalog_order(
         ("order_date", "order_date"),
         ("ship_date", "ship_date"),
     ]
+
+
+def test_personal_results_have_distinct_query_cache_keys(
+    mocker: MockerFixture, explicit_model_namespace: None
+) -> None:
+    """Two users cannot reuse each other's provider data or shared query task."""
+    from superset.common.query_object import QueryObject
+    from tests.unit_tests.semantic_layers.conftest import make_execution_context
+
+    provider = MagicMock()
+    provider.result_cache_version = None
+    mocker.patch.dict(
+        "superset.semantic_layers.models.registry", {"personal": provider}
+    )
+    view = SemanticView(id=1, semantic_layer=SemanticLayer(type="personal"))
+    query = QueryObject(columns=["country"])
+    mocker.patch(
+        "superset.semantic_layers.execution.personal_authorization_epoch",
+        return_value="grant-epoch",
+    )
+    context = mocker.patch(
+        "superset.semantic_layers.execution.current_host_execution_context",
+        return_value=make_execution_context(principal_id="42", identity_digest="alice"),
+    )
+    first = query.cache_key(extra_cache_keys=view.get_extra_cache_keys({}))
+    repeated = query.cache_key(extra_cache_keys=view.get_extra_cache_keys({}))
+    context.return_value = make_execution_context(
+        principal_id="43", identity_digest="bob"
+    )
+    second = query.cache_key(extra_cache_keys=view.get_extra_cache_keys({}))
+    assert first == repeated
+    assert first != second

@@ -20,7 +20,13 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { logging } from '@apache-superset/core/utils';
 import { styled } from '@apache-superset/core/theme';
-import { SupersetClient } from '@superset-ui/core';
+import {
+  ErrorTypeEnum,
+  getClientErrorObject,
+  SupersetClient,
+  SupersetError,
+} from '@superset-ui/core';
+import { OAuth2RedirectMessage } from 'src/components/ErrorMessage';
 import { Button, List, Select } from '@superset-ui/core/components';
 import { Alert } from '@apache-superset/core/components';
 import { Spin } from '@superset-ui/core/components/Spin';
@@ -209,6 +215,8 @@ export default function AddSemanticViewModal({
     UISchemaElement | undefined
   >();
   const [runtimeData, setRuntimeData] = useState<Record<string, unknown>>({});
+  const runtimeDataRef = useRef(runtimeData);
+  runtimeDataRef.current = runtimeData;
   const [loadingRuntime, setLoadingRuntime] = useState(false);
   const [refreshingSchema, setRefreshingSchema] = useState(false);
   const [staleSchemaOptions, setStaleSchemaOptions] = useState(false);
@@ -235,6 +243,51 @@ export default function AddSemanticViewModal({
   // Bumped whenever dependent options go stale, so views queued or in
   // flight for a previous dependency state never land.
   const viewsGenRef = useRef(0);
+  const selectionGenRef = useRef(0);
+
+  const [authentication, setAuthentication] = useState<{
+    error: SupersetError<{
+      url: string;
+      tab_id: string;
+      redirect_uri?: string;
+    }>;
+    retry: () => void;
+  }>();
+  const captureAuthenticationError = useCallback(
+    async (
+      error: Parameters<typeof getClientErrorObject>[0],
+      retry: () => void,
+      isCurrent: () => boolean,
+    ): Promise<boolean> => {
+      const parsed = await getClientErrorObject(error);
+      if (!isCurrent()) return true;
+      const oauthError = parsed.errors?.find(
+        item => item.error_type === ErrorTypeEnum.OAUTH2_REDIRECT,
+      );
+      if (
+        oauthError &&
+        typeof oauthError.extra?.url === 'string' &&
+        typeof oauthError.extra?.tab_id === 'string'
+      ) {
+        setAuthentication({
+          error: {
+            ...oauthError,
+            extra: {
+              url: oauthError.extra.url,
+              tab_id: oauthError.extra.tab_id,
+              ...(typeof oauthError.extra.redirect_uri === 'string'
+                ? { redirect_uri: oauthError.extra.redirect_uri }
+                : {}),
+            },
+          },
+          retry,
+        });
+        return true;
+      }
+      return false;
+    },
+    [],
+  );
 
   // =========================================================================
   // Fetch helpers
@@ -284,14 +337,24 @@ export default function AddSemanticViewModal({
         });
         if (!isCurrent()) return;
         setAvailableViews(json.result ?? []);
-      } catch {
+      } catch (error) {
         if (!isCurrent()) return;
+        if (
+          await captureAuthenticationError(
+            error,
+            () => {
+              fetchViews(uuid, runtimeDataRef.current, gen);
+            },
+            isCurrent,
+          )
+        )
+          return;
         addDangerToast(t('An error occurred while fetching available views'));
       } finally {
         if (isCurrent()) setLoadingViews(false);
       }
     },
-    [addDangerToast],
+    [addDangerToast, captureAuthenticationError],
   );
 
   const lastSchemaJsonRef = useRef('');
@@ -359,12 +422,14 @@ export default function AddSemanticViewModal({
   // =========================================================================
 
   const handleLayerChange = useCallback(
-    async (uuid: string) => {
+    async (uuid: string): Promise<void> => {
       fetchGenRef.current += 1;
       const gen = fetchGenRef.current;
 
       setSelectedLayerUuid(uuid);
       setCreationErrors([]);
+
+      setAuthentication(undefined);
       if (schemaTimerRef.current) clearTimeout(schemaTimerRef.current);
       if (viewsTimerRef.current) clearTimeout(viewsTimerRef.current);
       setRuntimeSchema(null);
@@ -403,8 +468,18 @@ export default function AddSemanticViewModal({
         } else {
           applyRuntimeSchema(schema);
         }
-      } catch {
+      } catch (error) {
         if (gen !== fetchGenRef.current) return;
+        if (
+          await captureAuthenticationError(
+            error,
+            () => {
+              handleLayerChange(uuid);
+            },
+            () => gen === fetchGenRef.current,
+          )
+        )
+          return;
         addDangerToast(
           t('An error occurred while fetching the runtime schema'),
         );
@@ -412,7 +487,12 @@ export default function AddSemanticViewModal({
         if (gen === fetchGenRef.current) setLoadingRuntime(false);
       }
     },
-    [applyRuntimeSchema, fetchViews, addDangerToast],
+    [
+      applyRuntimeSchema,
+      fetchViews,
+      addDangerToast,
+      captureAuthenticationError,
+    ],
   );
 
   const initialLayerAppliedRef = useRef<string>();
@@ -444,6 +524,7 @@ export default function AddSemanticViewModal({
       if (stableSerialize(data) !== stableSerialize(runtimeData)) {
         setCreationErrors([]);
       }
+      runtimeDataRef.current = data;
       setRuntimeData(data);
       errorsRef.current = errors ?? [];
 
@@ -519,6 +600,22 @@ export default function AddSemanticViewModal({
                 refreshGen !== schemaRefreshGenRef.current
               )
                 return;
+              if (
+                await captureAuthenticationError(
+                  error,
+                  () => {
+                    lastDepSnapshotRef.current = '';
+                    handleRuntimeFormChange({
+                      data: runtimeDataRef.current,
+                      errors: errorsRef.current,
+                    });
+                  },
+                  () =>
+                    gen === fetchGenRef.current &&
+                    refreshGen === schemaRefreshGenRef.current,
+                )
+              )
+                return;
               logging.error('Runtime schema refresh failed', error);
               // Allow exactly one retry per dependency state: clearing the
               // committed snapshot lets the next change event re-attempt
@@ -578,6 +675,7 @@ export default function AddSemanticViewModal({
       addDangerToast,
       staleSchemaOptions,
       runtimeData,
+      captureAuthenticationError,
     ],
   );
 
@@ -642,6 +740,7 @@ export default function AddSemanticViewModal({
       if (schemaTimerRef.current) clearTimeout(schemaTimerRef.current);
       if (viewsTimerRef.current) clearTimeout(viewsTimerRef.current);
       setLayers([]);
+      setAuthentication(undefined);
       setSelectedLayerUuid(null);
       layerRequestRef.current += 1;
       setLayerStatus('loading');
@@ -679,9 +778,14 @@ export default function AddSemanticViewModal({
         v => selectedViewNames.includes(v.name) && !v.already_added,
       ).length;
 
-  const handleSave = async () => {
+  const handleSave = async (
+    pendingNames = selectedViewNames,
+  ): Promise<void> => {
     if (!selectedLayerUuid || newViewCount === 0) return;
     const gen = fetchGenRef.current;
+    const viewsGen = viewsGenRef.current;
+    const selectionGen = selectionGenRef.current;
+    const configurationSnapshot = JSON.stringify(runtimeData);
     setSaving(true);
     setCreationErrors([]);
     try {
@@ -696,7 +800,7 @@ export default function AddSemanticViewModal({
         return;
       }
       const viewsToCreate = availableViews
-        .filter(v => selectedViewNames.includes(v.name) && !v.already_added)
+        .filter(v => pendingNames.includes(v.name) && !v.already_added)
         .map(v => ({
           name: v.name,
           semantic_layer_uuid: selectedLayerUuid,
@@ -704,6 +808,8 @@ export default function AddSemanticViewModal({
         }));
 
       let body: unknown;
+      let authenticationRequired = false;
+      let remainingNames = viewsToCreate.map(view => view.name);
       try {
         const { json } = await SupersetClient.post({
           endpoint: '/api/v1/semantic_view/',
@@ -711,25 +817,55 @@ export default function AddSemanticViewModal({
         });
         body = json;
       } catch (error) {
-        // SupersetClient rejects non-2xx responses before parsing their body.
-        if (!isRecord(error) || typeof error.json !== 'function') {
-          throw error;
+        authenticationRequired = await captureAuthenticationError(
+          error,
+          () => {
+            if (
+              gen === fetchGenRef.current &&
+              viewsGen === viewsGenRef.current &&
+              selectionGen === selectionGenRef.current &&
+              configurationSnapshot ===
+                JSON.stringify(runtimeDataRef.current) &&
+              remainingNames.length > 0
+            ) {
+              handleSave(remainingNames);
+            }
+          },
+          () => gen === fetchGenRef.current,
+        );
+        if (authenticationRequired) {
+          const parsed = await getClientErrorObject(error);
+          body = parsed;
+        } else {
+          // SupersetClient rejects non-2xx responses before parsing their body.
+          if (!isRecord(error) || typeof error.json !== 'function') {
+            throw error;
+          }
+          if (error.status === 400) {
+            // The whole batch was refused before any lookup (for example, more
+            // views than the configured limit): explain why and keep the
+            // selection so the user can trim it and retry.
+            const refusal = batchRefusalMessage(await error.json());
+            if (!refusal) throw error;
+            if (gen !== fetchGenRef.current) return;
+            setCreationErrors([{ name: '', message: refusal }]);
+            addDangerToast(refusal);
+            return;
+          }
+          if (error.status !== 422) throw error;
+          body = await error.json();
         }
-        if (error.status === 400) {
-          // The whole batch was refused before any lookup (for example, more
-          // views than the configured limit): explain why and keep the
-          // selection so the user can trim it and retry.
-          const refusal = batchRefusalMessage(await error.json());
-          if (!refusal) throw error;
-          if (gen !== fetchGenRef.current) return;
-          setCreationErrors([{ name: '', message: refusal }]);
-          addDangerToast(refusal);
-          return;
-        }
-        if (error.status !== 422) throw error;
-        body = await error.json();
       }
-      const { created, errors, failedCount } = parseCreationResult(body);
+      const {
+        created,
+        errors: parsedErrors,
+        failedCount,
+      } = parseCreationResult(body);
+      // An OAuth response can include views committed before authorization
+      // became necessary. Retry only the unfinished part of that request.
+      remainingNames = remainingNames.filter(name => !created.includes(name));
+      const errors =
+        authenticationRequired && failedCount === 0 ? [] : parsedErrors;
       // Committed creations must refresh the parent even after this modal closes.
       if (created.length > 0) {
         addSuccessToast(t('%s semantic view(s) added', created.length));
@@ -766,7 +902,11 @@ export default function AddSemanticViewModal({
         );
       }
 
-      if (created.length > 0 && errors.length === 0) {
+      if (
+        !authenticationRequired &&
+        created.length > 0 &&
+        errors.length === 0
+      ) {
         onHide();
       }
     } catch {
@@ -842,7 +982,7 @@ export default function AddSemanticViewModal({
     <StandardModal
       show={show}
       onHide={onHide}
-      onSave={handleSave}
+      onSave={() => handleSave()}
       title={
         existingView
           ? t('Re-select fields for %s', existingView.name)
@@ -898,6 +1038,16 @@ export default function AddSemanticViewModal({
                 />
               </FailureDetails>
             }
+          />
+        )}
+        {authentication && (
+          <OAuth2RedirectMessage
+            error={authentication.error}
+            source="crud"
+            errorMitigationFunction={() => {
+              setAuthentication(undefined);
+              authentication.retry();
+            }}
           />
         )}
         {/* COPY-TBD: semantic setup guidance, pending product copy. */}
@@ -1005,7 +1155,10 @@ export default function AddSemanticViewModal({
                 loading={loadingViews}
                 disabled={viewsDisabled || saving}
                 value={selectedViewNames}
-                onChange={values => setSelectedViewNames(values as string[])}
+                onChange={values => {
+                  selectionGenRef.current += 1;
+                  setSelectedViewNames(values as string[]);
+                }}
                 options={viewOptions}
                 getPopupContainer={() => document.body}
               />

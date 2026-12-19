@@ -220,11 +220,15 @@ def handle_metadata_db_error(
 
 def handle_api_exception(  # noqa: C901
     f: Callable[..., FlaskResponse],
+    *,
+    expose_unexpected: bool = True,
 ) -> Callable[..., FlaskResponse]:
     """
     A decorator to catch superset exceptions. Use it after the @api decorator above
     so superset exception handler is triggered before the handler for generic
     exceptions.
+
+    Set expose_unexpected=False when provider exceptions may include saved secrets.
     """
 
     def wraps(self: BaseSupersetView, *args: Any, **kwargs: Any) -> FlaskResponse:  # noqa: C901
@@ -268,8 +272,15 @@ def handle_api_exception(  # noqa: C901
             logger.warning("Api failed- no authorization", exc_info=True)
             return json_error_response(str(ex), status=401)
         except Exception as ex:  # pylint: disable=broad-except
-            logger.exception(ex)
-            return json_error_response(utils.error_msg_from_exception(ex))
+            if expose_unexpected:
+                logger.exception(ex)
+            else:
+                logger.error("Unexpected API exception: %s", type(ex).__name__)
+            return json_error_response(
+                utils.error_msg_from_exception(ex)
+                if expose_unexpected
+                else "Fatal error"
+            )
 
     return functools.update_wrapper(wraps, f)
 

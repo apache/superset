@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 from collections.abc import Hashable
-from typing import Any
+from typing import Any, cast
 from unittest.mock import ANY, call, Mock, patch, PropertyMock
 from uuid import uuid4
 
@@ -32,6 +32,10 @@ from superset_core.semantic_layers.context import ExecutionMethod
 from superset.commands.semantic_layer.exceptions import SemanticLayerUpdateFailedError
 from superset.commands.semantic_layer.update import UpdateSemanticLayerCommand
 from superset.semantic_layers.models import SemanticLayer, SemanticView
+from superset.semantic_layers.registry import (
+    ContextualSemanticLayer,
+    ContextualSemanticView,
+)
 
 pytestmark: pytest.MarkDecorator = pytest.mark.parametrize(
     "app", [{"FEATURE_FLAGS": {"SEMANTIC_LAYERS": True}}], indirect=True
@@ -209,11 +213,15 @@ def test_generation_binding_precedes_provider_construction(
         result_cache_version=None,
         supported_execution_methods={ExecutionMethod.CONNECTION},
     )
+    factory.get_oauth2_config.return_value = None
     with (
         app.app_context(),
         patch.dict("superset.semantic_layers.models.registry", {"test": factory}),
     ):
-        assert layer.implementation is factory.from_configuration.return_value
+        assert (
+            cast(ContextualSemanticLayer, layer.implementation)._implementation
+            is factory.from_configuration.return_value
+        )
         factory.from_configuration.assert_called_once_with(
             {},
             cache_token=layer.metadata_generation,
@@ -693,10 +701,15 @@ def test_clear_preserves_loaded_views_of_other_layers(
     from tests.unit_tests.semantic_layers.conftest import LegacyLayer
 
     with patch.dict("superset.semantic_layers.models.registry", {"test": LegacyLayer}):
-        implementation: Any = view.implementation
+        implementation = cast(
+            ContextualSemanticView, view.implementation
+        )._implementation
         before: str = view.metadata_generation
         layer.clear_metadata_cache()
-        assert view.implementation is implementation
+        assert (
+            cast(ContextualSemanticView, view.implementation)._implementation
+            is implementation
+        )
     assert view.metadata_generation == before
 
 
@@ -710,7 +723,11 @@ def test_cache_keys_compose_metadata_and_producer_versions(
     from superset.models.slice import Slice
 
     view: SemanticView = SemanticView(name="view", semantic_layer=layer)
-    provider: Mock = Mock(result_cache_version="v1")
+    provider: Mock = Mock(
+        result_cache_version="v1",
+        supported_execution_methods=frozenset({ExecutionMethod.CONNECTION}),
+    )
+    provider.get_oauth2_config.return_value = None
     chart: Slice = Slice(
         datasource_type="semantic_view", datasource_id=17, semantic_view=view
     )
@@ -835,6 +852,7 @@ def test_field_reselection_keeps_references_and_rotates_atomically(
     )
     session.commit()
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.prepare_view_configuration.return_value = prepared
     update: Any = SemanticViewDAO.update
     with (
