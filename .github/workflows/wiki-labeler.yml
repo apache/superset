@@ -59,9 +59,11 @@ on: # zizmor: ignore[dangerous-triggers] - needs workflow_run for a writable
 # so the pending run that survives can be for an earlier event. Holds stay
 # right, because each run picks its pass and reads the labels when it
 # starts, but review requests from a replaced `ready_for_review` pass wait
-# for the next full pass.
+# for the next full pass. A run that follows a `skipped` trigger run does no
+# work, so it gets a group of its own: in the commit's group it would cancel
+# a pending run and leave that event unhandled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.event.issue.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.conclusion == 'skipped' && github.run_id || github.event.workflow_run.head_sha || github.event.issue.number || github.run_id }}
   cancel-in-progress: false
 
 permissions:
@@ -70,7 +72,12 @@ permissions:
 jobs:
   wiki-labeler:
     name: wiki-labeler
-    if: github.event_name != 'workflow_dispatch'
+    # A trigger run ends `skipped` when its job skipped a label event that
+    # can't change the hold status (see wiki-labeler-trigger.yml). Every
+    # other conclusion, `cancelled` included, still names a real event.
+    if: >-
+      github.event_name != 'workflow_dispatch'
+      && github.event.workflow_run.conclusion != 'skipped'
     permissions:
       actions: read # to find the PR's head when a hold label was removed
       contents: read
