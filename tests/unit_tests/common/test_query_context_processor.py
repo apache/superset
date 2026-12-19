@@ -2021,6 +2021,92 @@ def test_ensure_totals_available_contribution_without_options():
     }
 
 
+@pytest.mark.parametrize(
+    ("query_result_type", "context_result_type", "runs_totals"),
+    [
+        (None, "full", True),
+        ("full", "columns", True),
+        ("columns", "full", False),
+        ("timegrains", "full", False),
+        (None, "columns", False),
+    ],
+)
+def test_ensure_totals_available_skips_datasource_metadata_queries(
+    query_result_type: str | None, context_result_type: str, runs_totals: bool
+) -> None:
+    """
+    A contribution query typed as datasource metadata (column or time grain
+    options) is answered from the datasource and never runs its
+    post-processing, so no totals query is run for it.
+    """
+    import pandas as pd
+
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object import QueryObject
+
+    mock_datasource = MagicMock()
+    mock_datasource.uid = "test_datasource"
+    mock_datasource.database.db_engine_spec.engine = "postgresql"
+    mock_datasource.cache_timeout = None
+    mock_datasource.changed_on = None
+
+    main_query = QueryObject(
+        datasource=mock_datasource,
+        result_type=query_result_type and ChartDataResultType(query_result_type),
+        columns=["brokerage"],
+        metrics=["Amount In"],
+        post_processing=[{"operation": "contribution"}],
+    )
+    totals_query = QueryObject(
+        datasource=mock_datasource,
+        result_type=query_result_type and ChartDataResultType(query_result_type),
+        columns=[],
+        metrics=["Amount In"],
+        post_processing=[],
+    )
+
+    mock_query_context = MagicMock()
+    mock_query_context.force = False
+    mock_query_context.datasource = mock_datasource
+    mock_query_context.queries = [main_query, totals_query]
+    mock_query_context.result_type = ChartDataResultType(context_result_type)
+    mock_query_context.cache_values = {
+        "datasource": {"type": "table", "id": 1},
+        "queries": [
+            {
+                "columns": ["brokerage"],
+                "metrics": ["Amount In"],
+                "post_processing": [{"operation": "contribution"}],
+            },
+            {"columns": [], "metrics": ["Amount In"], "post_processing": []},
+        ],
+        "result_type": context_result_type,
+        "result_format": "json",
+    }
+    mock_query_context.is_async_execution = False
+    _wire_contribution_totals(mock_query_context)
+
+    processor = QueryContextProcessor(mock_query_context)
+    processor._qc_datasource = mock_datasource
+
+    mock_query_result = MagicMock()
+    mock_query_result.df = pd.DataFrame({"Amount In": [10.0]})
+
+    with patch.object(
+        mock_query_context, "get_query_result", return_value=mock_query_result
+    ) as get_query_result:
+        processor.ensure_totals_available()
+
+    if runs_totals:
+        get_query_result.assert_called_once_with(totals_query)
+        assert main_query.post_processing[0]["options"]["contribution_totals"] == {
+            "Amount In": 10.0
+        }
+    else:
+        get_query_result.assert_not_called()
+        assert main_query.post_processing == [{"operation": "contribution"}]
+
+
 def test_get_df_payload_validates_before_cache_key_generation():
     """
     Test that get_df_payload calls validate() before generating cache key.

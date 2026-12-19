@@ -1520,6 +1520,19 @@ class QueryContextProcessor:
                 self._query_context.prepare_contribution_totals()
             )
 
+        # A query typed as datasource metadata (column or time grain options)
+        # is answered from the datasource and never runs its post-processing,
+        # so it needs no totals; don't run a totals query on its behalf.
+        queries_needing_totals = [
+            idx
+            for idx in queries_needing_totals or []
+            if (
+                self._query_context.queries[idx].result_type
+                or self._query_context.result_type
+            )
+            not in ChartDataResultType.datasource_metadata()
+        ]
+
         if not queries_needing_totals or totals_idx is None:
             return
 

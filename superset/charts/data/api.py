@@ -1148,8 +1148,10 @@ class ChartDataRestApi(ChartRestApi):
 
         The frontend only sends ``expected_rows`` when it has decided to stream,
         comparing its row count against the same ``CSV_STREAMING_ROW_THRESHOLD``.
-        Only raw data (``FULL``) qualifies: post-processed results such as pivot
-        tables need the regular execution path. Multi-query contexts also stay
+        Only raw data (``FULL``) qualifies, on the context and on the query
+        itself: post-processed results such as pivot tables, and queries typed
+        as anything else (column or time grain options, samples), need the
+        regular execution path. Multi-query contexts also stay
         on the regular path: the streaming command exports a single query,
         while the regular path bundles every query into a zip.
 
@@ -1171,6 +1173,15 @@ class ChartDataRestApi(ChartRestApi):
         if query_context.result_format != ChartDataResultFormat.CSV:
             return False
         if query_context.result_type != ChartDataResultType.FULL:
+            return False
+        # A query can carry a result type of its own. The streaming command
+        # compiles the query as a row query whatever its type, so only a query
+        # that is itself ``FULL`` qualifies; any other type keeps the regular
+        # path, which dispatches on it.
+        if any(
+            (query.result_type or query_context.result_type) != ChartDataResultType.FULL
+            for query in query_context.queries
+        ):
             return False
         if not ChartDataRestApi._supports_streaming_csv(query_context):
             return False

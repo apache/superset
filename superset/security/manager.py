@@ -1223,23 +1223,21 @@ def _any_row_expanding_result_type(query_context: "QueryContext") -> bool:
 
 def _datasource_metadata_only(query_context: Optional["QueryContext"]) -> bool:
     """
-    Whether every query in the context asks only for datasource metadata
-    (``ChartDataResultType.datasource_metadata()``: column or time grain
-    options). Those result types are answered from the datasource definition
-    and return no rows. A context with no queries is not metadata-only.
+    Whether every query in the context asks only for datasource metadata and
+    selects nothing (``QueryObject.is_datasource_metadata_request``: column or
+    time grain options, with no columns, metrics, filters, ordering or time
+    column of its own). Such a query is answered from the datasource
+    definition on every execution path. A context with no queries, or a query
+    that does not carry the property, is not metadata-only.
     """
-    if query_context is None or not query_context.queries:
+    if query_context is None:
         return False
-    metadata_types: set[str] = {
-        result_type.value for result_type in ChartDataResultType.datasource_metadata()
-    }
+    queries = getattr(query_context, "queries", None)
+    if not isinstance(queries, (list, tuple)) or not queries:
+        return False
     return all(
-        _effective_result_type(
-            getattr(query, "result_type", None),
-            getattr(query_context, "result_type", None),
-        )
-        in metadata_types
-        for query in query_context.queries
+        getattr(query, "is_datasource_metadata_request", False) is True
+        for query in queries
     )
 
 
@@ -3529,11 +3527,16 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         # on ``Datasource`` that ``/datasource/samples`` enforces
         # (``Datasource.samples`` in ``superset/views/datasource/views.py``).
         # Embedded dashboard display controls use this path too, for column
-        # and time grain options only; those return no rows, so a guest
-        # request made only of them keeps the dashboard-membership check alone.
+        # and time grain options only. A guest request whose every query is
+        # typed that way and selects nothing
+        # (``QueryObject.is_datasource_metadata_request``) keeps the
+        # dashboard-membership check alone; without a query context the
+        # permission is required.
         # Queries are read for guests only: non-guest callers are authorized
         # from the datasource and form data alone (see the chart-data
-        # semantic preflight in ``QueryContextFactory.create``).
+        # semantic preflight in ``QueryContextFactory.create``), so a
+        # non-guest viewer who reaches the dataset only through the dashboard
+        # needs ``can_samples`` for these option lookups as well.
         if (
             form_data.get("slice_id") is None
             and form_data.get("chart_id") is None

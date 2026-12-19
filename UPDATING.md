@@ -28,12 +28,17 @@ assists people when migrating to a new version.
   with a `dashboardId` but no `slice_id`/`chart_id`, as the drill-to-detail
   CSV/XLSX download sends) now require the `can samples on Datasource`
   permission, the same one `/datasource/samples` requires, when the dataset is
-  reachable only through the dashboard (embedded guests, dashboard RBAC).
-  Roles without it, including the default embedded guest role
-  (`GUEST_ROLE_NAME`, `Public` by default), get a 403 on these requests; grant
-  `can samples on Datasource` to keep them working. Native filters, and the
-  column and time grain options embedded display controls (dynamic group by,
-  time column, time grain) load, are not affected.
+  reachable only through the dashboard (embedded guests, and listed viewers
+  under `ENABLE_VIEWERS` with `VIEWER_PROMISCUOUS_MODE`). Roles without it,
+  including the default embedded guest role (`GUEST_ROLE_NAME`, `Public` by
+  default), get a 403 on these requests; grant `can samples on Datasource` to
+  keep them working. Native filters are not affected, and embedded guests can
+  still load the column and time grain options of display controls (dynamic
+  group by, time column, time grain). For non-guest viewers who reach the
+  dataset only through the dashboard, those display controls now need
+  `can samples on Datasource` as well: without it (`Gamma` does not include
+  it) they show "Cannot load filter". A later change is expected to lift that
+  for column and time grain options.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
