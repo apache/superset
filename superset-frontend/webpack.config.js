@@ -43,8 +43,6 @@ const { BundleAnalyzerPlugin } = webpackBundleAnalyzer;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const resolveEsmModule = specifier =>
-  fileURLToPath(import.meta.resolve(specifier));
 
 const packageConfig = JSON.parse(
   fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
@@ -126,7 +124,6 @@ if (!isDevMode) {
 const plugins = [
   new webpack.ProvidePlugin({
     process: 'process/browser.js',
-    ...(isDevMode ? { Buffer: ['buffer', 'Buffer'] } : {}), // Fix plugin-chart-paired-t-test broken Story
   }),
 
   // creates a manifest.json mapping of name to hashed output used in template files
@@ -462,8 +459,6 @@ const config = {
       fs: false,
       vm: false,
       path: false,
-      stream: resolveEsmModule('stream-browserify'),
-      ...(isDevMode ? { buffer: resolveEsmModule('buffer/') } : {}), // Fix plugin-chart-paired-t-test broken Story
     },
   },
   context: APP_DIR, // to automatically find tsconfig.json
