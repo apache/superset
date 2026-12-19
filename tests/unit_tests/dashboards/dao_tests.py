@@ -21,6 +21,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 
@@ -46,7 +47,14 @@ def session_with_data(session: Session) -> Iterator[Session]:
     session.rollback()
 
 
-def test_add_favorite(session_with_data: Session) -> None:
+@pytest.fixture
+def current_user_id(mocker: MockerFixture) -> int:
+    """Patch the current user, since favorites belong to a user."""
+    mocker.patch("superset.daos.dashboard.get_user_id", return_value=1)
+    return 1
+
+
+def test_add_favorite(session_with_data: Session, current_user_id: int) -> None:
     from superset.daos.dashboard import DashboardDAO
 
     dashboard = DashboardDAO.find_by_id(100, skip_base_filter=True)
@@ -60,7 +68,7 @@ def test_add_favorite(session_with_data: Session) -> None:
     assert len(DashboardDAO.favorited_ids([dashboard])) == 1
 
 
-def test_remove_favorite(session_with_data: Session) -> None:
+def test_remove_favorite(session_with_data: Session, current_user_id: int) -> None:
     from superset.daos.dashboard import DashboardDAO
 
     dashboard = DashboardDAO.find_by_id(100, skip_base_filter=True)
@@ -75,6 +83,100 @@ def test_remove_favorite(session_with_data: Session) -> None:
 
     DashboardDAO.remove_favorite(dashboard)
     assert len(DashboardDAO.favorited_ids([dashboard])) == 0
+
+
+def _favstar_rows(session: Session) -> int:
+    from superset.models.core import FavStar, FavStarClassName
+
+    return (
+        session.query(FavStar)
+        .filter(FavStar.class_name == FavStarClassName.DASHBOARD)
+        .count()
+    )
+
+
+def test_add_favorite_twice_keeps_one_row(
+    session_with_data: Session, current_user_id: int
+) -> None:
+    """
+    Favoriting twice stores one row, does not raise, and leaves the session
+    usable with earlier pending changes intact.
+    """
+    from superset.daos.dashboard import DashboardDAO
+
+    dashboard = DashboardDAO.find_by_id(100, skip_base_filter=True)
+    assert dashboard is not None
+    dashboard.dashboard_title = "renamed"
+
+    DashboardDAO.add_favorite(dashboard)
+    DashboardDAO.add_favorite(dashboard)
+    session_with_data.commit()
+
+    assert _favstar_rows(session_with_data) == 1
+    assert (
+        DashboardDAO.find_by_id(100, skip_base_filter=True).dashboard_title == "renamed"
+    )
+
+
+def test_add_favorite_without_user_is_a_noop(session_with_data: Session) -> None:
+    """
+    With no user id nothing is stored: NULL user ids never collide in the
+    unique constraint, so they would pile up.
+    """
+    from superset.daos.dashboard import DashboardDAO
+
+    dashboard = DashboardDAO.find_by_id(100, skip_base_filter=True)
+    assert dashboard is not None
+
+    DashboardDAO.add_favorite(dashboard)
+    DashboardDAO.add_favorite(dashboard)
+
+    assert _favstar_rows(session_with_data) == 0
+
+
+def test_remove_favorite_removes_duplicate_rows(
+    session_with_data: Session, current_user_id: int
+) -> None:
+    """
+    remove_favorite deletes every matching row, so duplicates left on a
+    database without the unique constraint do not make it raise.
+    """
+    from sqlalchemy import Column, MetaData, Table
+
+    from superset.daos.dashboard import DashboardDAO
+    from superset.models.core import FavStar, FavStarClassName
+
+    # Rebuild favstar without the unique constraint, as on a database that has
+    # not run the migration adding it.
+    engine = session_with_data.get_bind()
+    FavStar.__table__.drop(engine)  # pylint: disable=no-member
+    unconstrained = MetaData()
+    Table(
+        "favstar",
+        unconstrained,
+        *(
+            Column(c.name, c.type, primary_key=c.primary_key)
+            for c in FavStar.__table__.columns  # pylint: disable=no-member
+        ),
+    )
+    unconstrained.create_all(engine)
+
+    dashboard = DashboardDAO.find_by_id(100, skip_base_filter=True)
+    assert dashboard is not None
+    for _ in range(2):
+        session_with_data.add(
+            FavStar(
+                class_name=FavStarClassName.DASHBOARD,
+                obj_id=dashboard.id,
+                user_id=current_user_id,
+            )
+        )
+    session_with_data.commit()
+    assert _favstar_rows(session_with_data) == 2
+
+    DashboardDAO.remove_favorite(dashboard)
+
+    assert _favstar_rows(session_with_data) == 0
 
 
 @pytest.mark.parametrize(
