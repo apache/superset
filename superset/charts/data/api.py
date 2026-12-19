@@ -34,7 +34,7 @@ from flask_appbuilder.api import expose, protect
 from flask_babel import gettext as _
 from flask_caching.backends import NullCache
 from marshmallow import Schema, ValidationError
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from werkzeug.utils import secure_filename
 
 from superset import is_feature_enabled, security_manager
@@ -45,7 +45,10 @@ from superset.charts.data.dashboard_filter_context import (
     DashboardFilterContext,
     get_dashboard_filter_context,
 )
-from superset.charts.data.form_data import set_form_data
+from superset.charts.data.form_data import (
+    set_form_data,
+    set_query_context_form_data,
+)
 from superset.charts.data.tree_export import (
     apply_tree_export,
     resolve_tree_export_parents,
@@ -80,7 +83,7 @@ from superset.exceptions import (
     SemanticViewGuestRLSUnsupportedError,
     SupersetSecurityException,
 )
-from superset.extensions import cache_manager, event_logger
+from superset.extensions import cache_manager, db, event_logger
 from superset.models.sql_lab import Query
 from superset.semantic_layers.access import (
     CHART_VIEW_UNAVAILABLE_MESSAGE,
@@ -91,6 +94,7 @@ from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
 from superset.tasks.async_queries import submit_chart_data_query_tasks
 from superset.tasks.guest import get_current_guest_subscriber_key
 from superset.tasks.query_cancel import cancel_chart_query_for_user
+from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from superset.utils.core import (
     create_zip,
@@ -145,6 +149,22 @@ class ChartDataRestApi(ChartRestApi):
         ):
             return self.response(404, message=CHART_VIEW_UNAVAILABLE_MESSAGE)
         return self.response_404()
+
+    def _metadata_db_unavailable_response(self, ex: OperationalError) -> Response:
+        """
+        Build a 503 for a statement timeout or connection-level failure while
+        querying Superset's own metadata database. This is a transient
+        availability issue, so it is logged as a warning and not surfaced as
+        an unhandled 500.
+        """
+        logger.warning("Metadata database error while serving chart data: %s", ex)
+        # Postgres leaves the transaction aborted after a timeout; roll back so
+        # later writes in this request (e.g. the event logger) can succeed.
+        db.session.rollback()  # pylint: disable=consider-using-transaction
+        return self.response(
+            503,
+            message=_("A database error occurred. Please try again shortly."),
+        )
 
     @expose("/<int:pk>/data/", methods=("GET",))
     @start_pre_handler_timer
@@ -234,9 +254,14 @@ class ChartDataRestApi(ChartRestApi):
               $ref: '#/components/responses/404'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: Metadata database temporarily unavailable
         """
-        with timed("chart_data.chart_lookup"):
-            chart = self.datamodel.get(pk, self._base_filters)
+        try:
+            with timed("chart_data.chart_lookup"):
+                chart = self.datamodel.get(pk, self._base_filters)
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
         if not chart:
             return self.response_404()
 
@@ -300,6 +325,8 @@ class ChartDataRestApi(ChartRestApi):
                 return self.response_400(message=str(error))
             except SupersetSecurityException:
                 return self.response_403()
+            except OperationalError as ex:
+                return self._metadata_db_unavailable_response(ex)
 
         try:
             with timed("chart_data.query_context.build"):
@@ -310,6 +337,16 @@ class ChartDataRestApi(ChartRestApi):
                         json_body,
                         dashboard_filter_context=dashboard_filter_context,
                     )
+            if is_feature_enabled(FEATURE_FLAG):
+                set_query_context_form_data(
+                    query_context,
+                    query_context.datasource.id,
+                    query_context.datasource.type,
+                )
+            query_context.limit_slice_id = chart.id
+            if dashboard_filter_context is not None:
+                # get_dashboard_filter_context checked the chart is on it.
+                query_context.limit_dashboard_id = filters_dashboard_id
             if query_context.datasource.type == "semantic_view":
                 query_context.slice_ = chart
             command = ChartDataCommand(query_context)
@@ -336,6 +373,8 @@ class ChartDataRestApi(ChartRestApi):
                     "Request is incorrect: %(error)s", error=error.normalized_messages()
                 )
             )
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
 
         # TODO: support CSV, SQL query and other non-JSON types
         if self._should_run_async(json_body, query_context):
@@ -418,6 +457,8 @@ class ChartDataRestApi(ChartRestApi):
               $ref: '#/components/responses/403'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: Metadata database temporarily unavailable
         """
         json_body = None
         is_download = False
@@ -475,6 +516,8 @@ class ChartDataRestApi(ChartRestApi):
                     "Request is incorrect: %(error)s", error=error.normalized_messages()
                 )
             )
+        except OperationalError as ex:
+            return self._metadata_db_unavailable_response(ex)
 
         # TODO: support CSV, SQL query and other non-JSON types
         if self._should_run_async(json_body, query_context):
@@ -590,9 +633,15 @@ class ChartDataRestApi(ChartRestApi):
         ``CACHE_DISABLED_TIMEOUT`` should refuse async, whereas the floored
         :meth:`QueryContextProcessor.get_cache_timeout` also folds in config
         fallbacks and the async minimum TTL that the scheduled task later applies.
+
+        A value list the time range limits gave a window of its own runs
+        synchronously too. Its window depends on the clock, so the task and the
+        client's read-back could pick different windows and cache keys, and the
+        read-back would run the query again.
         """
         return (
-            bool(json_body.get("async_mode"))
+            not query_context.limit_value_list_window
+            and bool(json_body.get("async_mode"))
             and is_feature_enabled("GLOBAL_ASYNC_QUERIES")
             and query_context.result_format == ChartDataResultFormat.JSON
             and query_context.result_type == ChartDataResultType.FULL
@@ -638,6 +687,12 @@ class ChartDataRestApi(ChartRestApi):
                     return self._send_chart_response(result)
             except ChartDataCacheLoadError:
                 pass
+            except (
+                ChartDataQueryFailedError,
+                SemanticLayerQueryRejectedError,
+                QueryObjectValidationError,
+            ) as exc:
+                return self.response_400(message=sanitize_error_message(exc.message))
         # Otherwise, kick off background GTF tasks (one per QueryObject) to run the
         # chart query. The client polls /api/v1/task/status_changes, aggregates the
         # tasks' statuses, and on success re-issues this same request — now served
