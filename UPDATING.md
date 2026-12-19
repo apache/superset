@@ -31,6 +31,11 @@ assists people when migrating to a new version.
   through `CUSTOM_TEMPLATE_PROCESSORS`) that call `process_template(sql=...)` by
   keyword should pass the template text positionally instead, and overrides
   should add the `/` to match (type checkers flag an override without it).
+- Role export and import are new Admin-only permissions, `can_export_roles` and
+  `can_import_roles`, added to the role export and import endpoints. Run
+  `superset init` after upgrading to register them; grant them to a custom role
+  only where an RBAC-write capability is intended, since an import can change
+  the permissions of any non-built-in role.
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and

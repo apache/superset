@@ -18,6 +18,8 @@
 """Tests for security api methods"""
 
 from unittest.mock import patch
+import io
+from uuid import uuid4
 
 import jwt
 import pytest
@@ -28,8 +30,12 @@ from superset import db, security_manager
 from superset.commands.dashboard.embedded.exceptions import (
     EmbeddedDashboardAccessDeniedError,
 )
+from superset.commands.security.import_roles import MAX_ROLES_PER_IMPORT
 from superset.daos.dashboard import EmbeddedDashboardDAO
+from superset.daos.role import RoleDAO
+from superset.daos.subject import SubjectDAO
 from superset.models.dashboard import Dashboard
+from superset.security.api import MAX_ROLE_EXPORT_IDS, MAX_ROLE_ID
 from superset.utils.urls import get_url_host
 from superset.utils import json
 from tests.conftest import with_config
@@ -536,6 +542,8 @@ class TestSecurityGuestTokenApiTokenValidator(SupersetTestCase):
 class TestSecurityRolesApi(SupersetTestCase):
     uri = "api/v1/security/roles/"  # noqa: F541
     show_uri = "api/v1/security/roles/search/"
+    export_uri = "api/v1/security/roles/export/"
+    import_uri = "api/v1/security/roles/import/"
 
     @with_config({"FAB_ADD_SECURITY_API": True})
     def test_get_security_roles_admin(self):
@@ -674,6 +682,740 @@ class TestSecurityRolesApi(SupersetTestCase):
         assert sorted(role2_api["user_ids"]) == role2_expected["user_ids"]
         assert sorted(role2_api["permission_ids"]) == role2_expected["permission_ids"]
         assert role2_api["group_ids"] == role2_expected["group_ids"]
+
+    @patch("superset.security.api._log_audit_event")
+    def test_export_roles_admin(self, audit_event):
+        """
+        Security API: Admin should be able to export roles
+        """
+        self.login(ADMIN_USERNAME)
+        response = self.client.get(self.export_uri)
+        self.assert200(response)
+
+        roles = response.json["result"]
+        assert any(role["name"] == "Admin" for role in roles)
+        audit_action, audit_payload = audit_event.call_args.args
+        assert audit_action == "RolesExported"
+        assert audit_payload["role_count"] == len(roles)
+        assert audit_payload["role_names"] == sorted(role["name"] for role in roles)
+        assert all(
+            set(role) == {"name", "permissions"}
+            and all(
+                permission["permission"]["name"] and permission["view_menu"]["name"]
+                for permission in role["permissions"]
+            )
+            for role in roles
+        )
+
+        # The export is a full RBAC map; it must not be cacheable.
+        cache_control = response.headers.get("Cache-Control", "")
+        assert "no-store" in cache_control
+        assert "no-cache" in cache_control
+
+    def test_export_roles_gamma(self):
+        """
+        Security API: Gamma should not be able to export roles
+        """
+        self.login(GAMMA_USERNAME)
+        response = self.client.get(self.export_uri)
+        self.assert403(response)
+
+    def test_export_selected_roles(self):
+        """
+        Security API: Export only the roles requested by ID
+        """
+        self.login(ADMIN_USERNAME)
+        role = security_manager.add_role(
+            f"export_test_{uuid4().hex}",
+            [security_manager.add_permission_view_menu("can_read", "Dashboard")],
+        )
+        try:
+            response = self.client.get(f"{self.export_uri}?ids={role.id}")
+            self.assert200(response)
+
+            assert response.json["result"] == [
+                {
+                    "name": role.name,
+                    "permissions": [
+                        {
+                            "permission": {"name": "can_read"},
+                            "view_menu": {"name": "Dashboard"},
+                        }
+                    ],
+                }
+            ]
+        finally:
+            security_manager.delete_role(role)
+
+    def test_export_roles_invalid_ids(self):
+        """
+        Security API: Reject malformed role IDs
+        """
+        self.login(ADMIN_USERNAME)
+        response = self.client.get(f"{self.export_uri}?ids=not-a-number")
+        self.assert400(response)
+
+        response = self.client.get(f"{self.export_uri}?ids=999999999")
+        self.assert404(response)
+
+        # An ID outside the signed 64-bit range cannot exist and would make the
+        # database driver raise OverflowError, so it must be rejected as input
+        # rather than surface as a 500.
+        response = self.client.get(f"{self.export_uri}?ids={MAX_ROLE_ID + 1}")
+        self.assert400(response)
+
+        response = self.client.get(f"{self.export_uri}?ids=0")
+        self.assert400(response)
+
+    def test_export_roles_rejects_too_many_ids(self):
+        """
+        Security API: Bound the role IDs a single export can ask for
+        """
+        self.login(ADMIN_USERNAME)
+        ids = ",".join(str(role_id) for role_id in range(1, MAX_ROLE_EXPORT_IDS + 2))
+        response = self.client.get(f"{self.export_uri}?ids={ids}")
+        self.assert400(response)
+
+    def test_export_roles_deduplicates_ids(self):
+        """
+        Security API: A repeated role ID does not count against the cap
+        """
+        self.login(ADMIN_USERNAME)
+        role = security_manager.add_role(f"export_dup_{uuid4().hex}")
+        try:
+            ids = ",".join([str(role.id)] * (MAX_ROLE_EXPORT_IDS + 1))
+            response = self.client.get(f"{self.export_uri}?ids={ids}")
+            self.assert200(response)
+            assert [entry["name"] for entry in response.json["result"]] == [role.name]
+        finally:
+            security_manager.delete_role(role)
+
+    def test_export_roles_rejects_export_exceeding_import_limits(self):
+        """
+        Security API: An export that the import endpoint would refuse is
+        rejected instead of returning a file that cannot be imported.
+        """
+        self.login(ADMIN_USERNAME)
+        with patch("superset.security.api.MAX_ROLE_IMPORT_BYTES", 10):
+            response = self.client.get(self.export_uri)
+        self.assert400(response)
+        assert "exceed the import limits" in response.json["message"]
+
+    def test_import_roles_admin(self):
+        """
+        Security API: Admin should be able to import roles
+        """
+        self.login(ADMIN_USERNAME)
+        role_name = f"imported_role_{uuid4().hex}"
+        payload = [
+            {
+                "name": role_name,
+                "permissions": [
+                    {
+                        "permission": {"name": "can_read"},
+                        "view_menu": {"name": "Dashboard"},
+                    }
+                ],
+            }
+        ]
+        response = self.client.post(
+            self.import_uri,
+            data={
+                "file": (
+                    io.BytesIO(json.dumps(payload).encode()),
+                    "roles.json",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assert200(response)
+        assert response.json["result"]["roles_created"] == 1
+        assert response.json["result"]["permissions_added"] == 1
+
+        role = security_manager.find_role(role_name)
+        assert role
+        try:
+            assert [
+                (permission.permission.name, permission.view_menu.name)
+                for permission in role.permissions
+            ] == [("can_read", "Dashboard")]
+        finally:
+            RoleDAO.delete([role])
+            db.session.commit()
+
+    def test_import_roles_is_additive(self):
+        """
+        Security API: Importing a role again adds missing permissions without
+        removing existing ones
+        """
+        self.login(ADMIN_USERNAME)
+        role = security_manager.add_role(
+            f"imported_additive_{uuid4().hex}",
+            [security_manager.add_permission_view_menu("can_write", "Dashboard")],
+        )
+        payload = [
+            {
+                "name": role.name,
+                "permissions": [
+                    {
+                        "permission": {"name": "can_read"},
+                        "view_menu": {"name": "Dashboard"},
+                    }
+                ],
+            }
+        ]
+        try:
+            response = self.client.post(
+                self.import_uri,
+                data={
+                    "file": (
+                        io.BytesIO(json.dumps(payload).encode()),
+                        "roles.json",
+                    )
+                },
+                content_type="multipart/form-data",
+            )
+            self.assert200(response)
+            assert response.json["result"]["roles_created"] == 0
+            assert response.json["result"]["roles_updated"] == 1
+            assert response.json["result"]["permissions_added"] == 1
+
+            db.session.refresh(role)
+            assert {
+                (permission.permission.name, permission.view_menu.name)
+                for permission in role.permissions
+            } == {
+                ("can_read", "Dashboard"),
+                ("can_write", "Dashboard"),
+            }
+        finally:
+            RoleDAO.delete([role])
+            db.session.commit()
+
+    def test_import_roles_keeps_case_distinct_roles(self):
+        """
+        Security API: On a case-sensitive database, importing a role whose name
+        differs only in case from an existing role creates a new role instead
+        of merging its permissions into the existing one.
+        """
+        self.login(ADMIN_USERNAME)
+        existing_name = f"CaseRole_{uuid4().hex}"
+        variant_name = existing_name.lower()
+        existing_role = security_manager.add_role(existing_name)
+        if security_manager.find_role(variant_name) is not None:
+            RoleDAO.delete([existing_role])
+            db.session.commit()
+            pytest.skip("Metadata database compares role names case-insensitively")
+
+        payload = [
+            {"name": existing_name, "permissions": []},
+            {
+                "name": variant_name,
+                "permissions": [
+                    {
+                        "permission": {"name": "can_read"},
+                        "view_menu": {"name": "Dashboard"},
+                    }
+                ],
+            },
+        ]
+        try:
+            response = self.client.post(
+                self.import_uri,
+                data={
+                    "file": (
+                        io.BytesIO(json.dumps(payload).encode()),
+                        "roles.json",
+                    )
+                },
+                content_type="multipart/form-data",
+            )
+            self.assert200(response)
+            assert response.json["result"]["roles_created"] == 1
+            assert response.json["result"]["roles_updated"] == 0
+            assert response.json["result"]["permissions_added"] == 1
+
+            variant_role = security_manager.find_role(variant_name)
+            assert variant_role
+            db.session.refresh(existing_role)
+            assert {
+                (permission.permission.name, permission.view_menu.name)
+                for permission in existing_role.permissions
+            } == set()
+            assert [
+                (permission.permission.name, permission.view_menu.name)
+                for permission in variant_role.permissions
+            ] == [("can_read", "Dashboard")]
+        finally:
+            roles = [
+                role
+                for role in (
+                    security_manager.find_role(existing_name),
+                    security_manager.find_role(variant_name),
+                )
+                if role
+            ]
+            if roles:
+                RoleDAO.delete(roles)
+            db.session.commit()
+
+    def test_import_roles_merges_case_insensitive_names(self):
+        """
+        Security API: On a case-insensitive database, importing a role whose
+        name differs only in case from an existing role adds the permissions to
+        that role instead of rejecting the import.
+        """
+        self.login(ADMIN_USERNAME)
+        existing_name = f"CaseRole_{uuid4().hex}"
+        variant_name = existing_name.lower()
+        existing_role = security_manager.add_role(existing_name)
+        if security_manager.find_role(variant_name) is None:
+            RoleDAO.delete([existing_role])
+            db.session.commit()
+            pytest.skip("Metadata database compares role names case-sensitively")
+
+        payload = [
+            {
+                "name": variant_name,
+                "permissions": [
+                    {
+                        "permission": {"name": "can_read"},
+                        "view_menu": {"name": "Dashboard"},
+                    }
+                ],
+            }
+        ]
+        try:
+            response = self.client.post(
+                self.import_uri,
+                data={
+                    "file": (
+                        io.BytesIO(json.dumps(payload).encode()),
+                        "roles.json",
+                    )
+                },
+                content_type="multipart/form-data",
+            )
+            self.assert200(response)
+            assert response.json["result"]["roles_created"] == 0
+            assert response.json["result"]["roles_updated"] == 1
+            assert response.json["result"]["permissions_added"] == 1
+            assert response.json["result"]["created_role_names"] == []
+            assert response.json["result"]["updated_role_names"] == [existing_role.name]
+
+            db.session.refresh(existing_role)
+            assert {
+                (permission.permission.name, permission.view_menu.name)
+                for permission in existing_role.permissions
+            } == {("can_read", "Dashboard")}
+        finally:
+            roles = [
+                role
+                for role in (
+                    security_manager.find_role(existing_name),
+                    security_manager.find_role(variant_name),
+                )
+                if role
+            ]
+            if roles:
+                RoleDAO.delete(roles)
+            db.session.commit()
+
+    def test_import_roles_gamma(self):
+        """
+        Security API: Gamma should not be able to import roles
+        """
+        self.login(GAMMA_USERNAME)
+        role_name = f"imported_role_{uuid4().hex}"
+        payload = [{"name": role_name, "permissions": []}]
+        response = self.client.post(
+            self.import_uri,
+            data={
+                "file": (
+                    io.BytesIO(json.dumps(payload).encode()),
+                    "roles.json",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assert403(response)
+        assert security_manager.find_role(role_name) is None
+
+    @patch("superset.security.api._log_audit_event")
+    def test_import_roles_creates_missing_permission_view(self, audit_event):
+        """
+        Security API: Import creates permissions and view menus that don't
+        exist on this instance
+        """
+        self.login(ADMIN_USERNAME)
+        role_name = f"imported_permission_{uuid4().hex}"
+        permission_name = f"can_test_{uuid4().hex}"
+        view_menu_name = f"TestViewMenu_{uuid4().hex}"
+        payload = [
+            {
+                "name": role_name,
+                "permissions": [
+                    {
+                        "permission": {"name": permission_name},
+                        "view_menu": {"name": view_menu_name},
+                    }
+                ],
+            }
+        ]
+        try:
+            response = self.client.post(
+                self.import_uri,
+                data={
+                    "file": (
+                        io.BytesIO(json.dumps(payload).encode()),
+                        "roles.json",
+                    )
+                },
+                content_type="multipart/form-data",
+            )
+            self.assert200(response)
+
+            role = security_manager.find_role(role_name)
+            assert role
+            assert [
+                (permission.permission.name, permission.view_menu.name)
+                for permission in role.permissions
+            ] == [(permission_name, view_menu_name)]
+
+            # Imported roles bypass the FAB hooks, so the command creates the
+            # Subject row and the endpoint records the change itself. The audit
+            # payload must name the role that was actually created.
+            assert SubjectDAO.find_one_or_none(role_id=role.id)
+            audit_action, audit_payload = audit_event.call_args.args
+            assert audit_action == "RolesImported"
+            assert audit_payload["created_role_names"] == [role_name]
+            assert audit_payload["updated_role_names"] == []
+        finally:
+            role = security_manager.find_role(role_name)
+            if role:
+                RoleDAO.delete([role])
+            permission_view = security_manager.find_permission_view_menu(
+                permission_name, view_menu_name
+            )
+            if permission_view:
+                db.session.delete(permission_view)
+            permission = security_manager.find_permission(permission_name)
+            if permission:
+                db.session.delete(permission)
+            view_menu = security_manager.find_view_menu(view_menu_name)
+            if view_menu:
+                db.session.delete(view_menu)
+            db.session.commit()
+
+    @patch("superset.commands.security.import_roles._NAME_LOOKUP_CHUNK", 2)
+    @patch("superset.commands.security.import_roles._PERMISSION_VIEW_LOOKUP_CHUNK", 2)
+    def test_import_roles_chunks_lookups(self):
+        """
+        Security API: Lookups are spread across bounded chunks and still apply
+        every role and permission in the file
+        """
+        self.login(ADMIN_USERNAME)
+        role_names = [f"chunked_{uuid4().hex}" for _ in range(3)]
+        payload = [
+            {
+                "name": role_name,
+                "permissions": [
+                    {
+                        "permission": {"name": "can_read"},
+                        "view_menu": {"name": "Dashboard"},
+                    },
+                    {
+                        "permission": {"name": "can_write"},
+                        "view_menu": {"name": "Dashboard"},
+                    },
+                ],
+            }
+            for role_name in role_names
+        ]
+        try:
+            response = self.client.post(
+                self.import_uri,
+                data={
+                    "file": (
+                        io.BytesIO(json.dumps(payload).encode()),
+                        "roles.json",
+                    )
+                },
+                content_type="multipart/form-data",
+            )
+            self.assert200(response)
+            assert response.json["result"]["roles_created"] == len(role_names)
+            assert response.json["result"]["permissions_added"] == 2 * len(role_names)
+            assert response.json["result"]["created_role_names"] == sorted(role_names)
+            assert response.json["result"]["updated_role_names"] == []
+
+            for role_name in role_names:
+                role = security_manager.find_role(role_name)
+                assert role
+                assert {
+                    (permission.permission.name, permission.view_menu.name)
+                    for permission in role.permissions
+                } == {("can_read", "Dashboard"), ("can_write", "Dashboard")}
+        finally:
+            roles = [
+                role
+                for role in (security_manager.find_role(name) for name in role_names)
+                if role
+            ]
+            if roles:
+                RoleDAO.delete(roles)
+            db.session.commit()
+
+    def test_import_roles_skips_managed_roles(self):
+        """
+        Security API: Import must not modify any Superset-managed role, whether
+        its name is hard-coded or comes from FAB configuration
+        """
+        self.login(ADMIN_USERNAME)
+        fab_roles = sorted(app.config.get("FAB_ROLES", {}))
+        assert fab_roles, "test config defines a FAB_ROLES role"
+        managed_role_names = [
+            "Admin",
+            "Alpha",
+            "Gamma",
+            "Public",
+            "sql_lab",
+            *fab_roles,
+        ]
+
+        for role_name in managed_role_names:
+            with self.subTest(role_name=role_name):
+                role = security_manager.find_role(role_name)
+                original_permissions = (
+                    {
+                        (permission.permission.name, permission.view_menu.name)
+                        for permission in role.permissions
+                    }
+                    if role
+                    else None
+                )
+                permission_name = f"can_test_{uuid4().hex}"
+                view_menu_name = f"TestViewMenu_{uuid4().hex}"
+                payload = [
+                    {
+                        "name": role_name,
+                        "permissions": [
+                            {
+                                "permission": {"name": permission_name},
+                                "view_menu": {"name": view_menu_name},
+                            }
+                        ],
+                    }
+                ]
+
+                response = self.client.post(
+                    self.import_uri,
+                    data={
+                        "file": (
+                            io.BytesIO(json.dumps(payload).encode()),
+                            "roles.json",
+                        )
+                    },
+                    content_type="multipart/form-data",
+                )
+                self.assert200(response)
+                assert response.json["result"]["roles_skipped"] == 1
+                assert response.json["result"]["skipped_role_names"] == [role_name]
+                assert response.json["result"]["roles_created"] == 0
+                assert response.json["result"]["permissions_added"] == 0
+                assert response.json["result"]["created_role_names"] == []
+                assert response.json["result"]["updated_role_names"] == []
+
+                if role:
+                    db.session.refresh(role)
+                    assert {
+                        (permission.permission.name, permission.view_menu.name)
+                        for permission in role.permissions
+                    } == original_permissions
+                # Skipped roles must not create the role, its permission, or
+                # its view menu.
+                assert (
+                    security_manager.find_permission_view_menu(
+                        permission_name, view_menu_name
+                    )
+                    is None
+                )
+                assert security_manager.find_permission(permission_name) is None
+                assert security_manager.find_view_menu(view_menu_name) is None
+
+    def test_import_roles_skips_managed_roles_case_insensitively(self):
+        """
+        Security API: Import must not reach a managed role through a name that
+        only differs in case or padding (MySQL compares both case-insensitively
+        and with PAD SPACE)
+        """
+        self.login(ADMIN_USERNAME)
+        gamma_role = security_manager.find_role("Gamma")
+        assert gamma_role
+        original_permissions = {
+            (permission.permission.name, permission.view_menu.name)
+            for permission in gamma_role.permissions
+        }
+        permission_name = f"can_test_{uuid4().hex}"
+        view_menu_name = f"TestViewMenu_{uuid4().hex}"
+
+        for role_name in ("gamma", " Gamma "):
+            payload = [
+                {
+                    "name": role_name,
+                    "permissions": [
+                        {
+                            "permission": {"name": permission_name},
+                            "view_menu": {"name": view_menu_name},
+                        }
+                    ],
+                }
+            ]
+
+            response = self.client.post(
+                self.import_uri,
+                data={
+                    "file": (
+                        io.BytesIO(json.dumps(payload).encode()),
+                        "roles.json",
+                    )
+                },
+                content_type="multipart/form-data",
+            )
+            self.assert200(response)
+            assert response.json["result"]["roles_skipped"] == 1
+            assert response.json["result"]["skipped_role_names"] == [role_name]
+            assert response.json["result"]["roles_created"] == 0
+            # On a case-insensitive database find_role(role_name) resolves to
+            # the existing Gamma row; what matters is that no new role was
+            # created under the differently spelled name.
+            found_role = security_manager.find_role(role_name)
+            assert found_role is None or found_role.id == gamma_role.id
+
+        db.session.refresh(gamma_role)
+        assert {
+            (permission.permission.name, permission.view_menu.name)
+            for permission in gamma_role.permissions
+        } == original_permissions
+        assert (
+            security_manager.find_permission_view_menu(permission_name, view_menu_name)
+            is None
+        )
+
+    def test_import_roles_invalid_payload(self):
+        """
+        Security API: Reject malformed import files
+        """
+        self.login(ADMIN_USERNAME)
+        response = self.client.post(
+            self.import_uri,
+            data={
+                "file": (
+                    io.BytesIO(b"not json"),
+                    "roles.json",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assert400(response)
+
+        # An integer literal beyond Python's digit limit raises a plain
+        # ValueError inside the parser; it must be a 400 like other bad JSON.
+        response = self.client.post(
+            self.import_uri,
+            data={
+                "file": (
+                    io.BytesIO(b"[1" + b"0" * 5000 + b"]"),
+                    "roles.json",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assert400(response)
+
+        response = self.client.post(
+            self.import_uri,
+            data={
+                "file": (
+                    io.BytesIO(b'[{"name": "missing-permissions"}]'),
+                    "roles.json",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assert400(response)
+
+        # A saved export response is an object wrapping the array; name the
+        # problem instead of returning a bare schema error.
+        response = self.client.post(
+            self.import_uri,
+            data={
+                "file": (
+                    io.BytesIO(b'{"result": []}'),
+                    "roles.json",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assert400(response)
+        assert "JSON array of roles" in json.dumps(response.json)
+
+        # Control and format characters cannot be stored on every backend and
+        # make one name read like another, so they are rejected as input.
+        for name in ("\\ud800", "\\u0000", "\\u200b"):
+            response = self.client.post(
+                self.import_uri,
+                data={
+                    "file": (
+                        io.BytesIO(
+                            f'[{{"name": "{name}", "permissions": []}}]'.encode()
+                        ),
+                        "roles.json",
+                    )
+                },
+                content_type="multipart/form-data",
+            )
+            self.assert400(response)
+
+        response = self.client.post(self.import_uri, json=[])
+        self.assert400(response)
+
+        # A whitespace-only name is not a usable role name and normalizes to
+        # the empty string used by the managed-role comparison.
+        response = self.client.post(
+            self.import_uri,
+            data={
+                "file": (
+                    io.BytesIO(b'[{"name": "   ", "permissions": []}]'),
+                    "roles.json",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assert400(response)
+
+    def test_import_roles_rejects_too_many_roles(self):
+        """
+        Security API: Bound the number of roles one import can describe
+        """
+        self.login(ADMIN_USERNAME)
+        payload = [
+            {"name": f"role_{index}", "permissions": []}
+            for index in range(MAX_ROLES_PER_IMPORT + 1)
+        ]
+        response = self.client.post(
+            self.import_uri,
+            data={
+                "file": (
+                    io.BytesIO(json.dumps(payload).encode()),
+                    "roles.json",
+                )
+            },
+            content_type="multipart/form-data",
+        )
+        self.assert400(response)
+        # Rejected before any write, so none of the roles exist.
+        assert security_manager.find_role("role_0") is None
 
 
 class TestLogoutSessionInvalidation(SupersetTestCase):

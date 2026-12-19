@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-12 11:14-0800\n"
+"POT-Creation-Date: 2026-12-18 20:54-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,49 +33,6 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
-
-msgid "Base chart title"
-msgstr ""
-
-msgid "Base title"
-msgstr ""
-
-msgid "Choose a filter or the base title"
-msgstr ""
-
-msgid "Configure chart title"
-msgstr ""
-
-msgid "Enter a title template."
-msgstr ""
-
-msgid "Example: {{chart_title}} - {{country}}"
-msgstr ""
-
-msgid "Insert token"
-msgstr ""
-
-msgid "No native filters affect this chart."
-msgstr ""
-
-msgid "Save the dashboard to persist these changes."
-msgstr ""
-
-msgid "The base title is shown when a referenced filter has no value or no longer affects this chart."
-msgstr ""
-
-msgid "Title template"
-msgstr ""
-
-#, python-format
-msgid "Update or remove invalid tokens: %s"
-msgstr ""
-
-msgid "Use a dynamic title"
-msgstr ""
-
-msgid "Use tokens in the format {{filter_name}}."
-msgstr ""
 
 #, python-format
 msgid ""
@@ -1131,6 +1088,9 @@ msgstr ""
 msgid "A Big Number"
 msgstr ""
 
+msgid "A JSON file is required."
+msgstr ""
+
 #, python-brace-format
 msgid "A JavaScript object that adheres to the ECharts options specification, overriding other control options with higher precedence. (i.e. { title: { text: \"My Chart\" }, tooltip: { trigger: \"item\" } }). Details: https://echarts.apache.org/en/option.html. "
 msgstr ""
@@ -1300,6 +1260,9 @@ msgid "A report named \"%(name)s\" already exists"
 msgstr ""
 
 msgid "A reusable dataset will be saved with your chart."
+msgstr ""
+
+msgid "A role, permission, or view menu in the file conflicts with an existing one."
 msgstr ""
 
 msgid "A rule with this name already exists."
@@ -2136,6 +2099,7 @@ msgstr ""
 msgid "An error occurred"
 msgstr ""
 
+#, python-format
 msgid "An error occurred (status %s)"
 msgstr ""
 
@@ -2345,6 +2309,10 @@ msgstr ""
 
 #, python-format
 msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
+
+#, python-format
+msgid "An error occurred while importing roles: %s"
 msgstr ""
 
 msgid "An error occurred while loading SQL Lab. This may be caused by a corrupted query state."
@@ -2819,6 +2787,21 @@ msgstr ""
 msgid "At least one editor is required"
 msgstr ""
 
+msgid "At least one role must be provided."
+msgstr ""
+
+#, python-format
+msgid "At most %(max)s permission entries can be imported at once."
+msgstr ""
+
+#, python-format
+msgid "At most %(max)s role IDs can be exported at once."
+msgstr ""
+
+#, python-format
+msgid "At most %(max)s roles can be imported at once."
+msgstr ""
+
 msgid "Athena work group to run queries against"
 msgstr ""
 
@@ -2951,10 +2934,10 @@ msgstr ""
 msgid "Back to current"
 msgstr ""
 
-msgid "Back to sign in"
+msgid "Back to execution log"
 msgstr ""
 
-msgid "Back to execution log"
+msgid "Back to sign in"
 msgstr ""
 
 #. i18n: the kind of system behind a connection: a database engine
@@ -2989,6 +2972,9 @@ msgstr ""
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 msgid "Base exponent"
 msgstr ""
 
@@ -3006,6 +2992,9 @@ msgid "Base layer map style. See MapLibre documentation: %s"
 msgstr ""
 
 msgid "Base slope"
+msgstr ""
+
+msgid "Base title"
 msgstr ""
 
 msgid "Base width"
@@ -3197,9 +3186,6 @@ msgid "By value: use metric values as sorting key"
 msgstr ""
 
 msgid "CC recipients"
-msgstr ""
-
-msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 msgid "CREATE TABLE AS"
@@ -3930,6 +3916,9 @@ msgstr ""
 msgid "Choose a delimiter"
 msgstr ""
 
+msgid "Choose a filter or the base title"
+msgstr ""
+
 msgid "Choose a metric for right axis"
 msgstr ""
 
@@ -4409,6 +4398,9 @@ msgstr ""
 msgid "Column name [%s] is duplicated"
 msgstr ""
 
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
+msgstr ""
+
 #, python-format
 msgid "Column referenced by aggregate is undefined: %(column)s"
 msgstr ""
@@ -4594,6 +4586,9 @@ msgid "Configure automatic dashboard refresh"
 msgstr ""
 
 msgid "Configure caching and performance settings"
+msgstr ""
+
+msgid "Configure chart title"
 msgstr ""
 
 msgid "Configure custom time range"
@@ -6668,6 +6663,15 @@ msgstr ""
 msgid "Each metric's own"
 msgstr ""
 
+msgid "Each permission must include a permission name and a view menu name."
+msgstr ""
+
+msgid "Each role must have a list of permissions."
+msgstr ""
+
+msgid "Each role must have a name."
+msgstr ""
+
 msgid "Edge length"
 msgstr ""
 
@@ -7046,6 +7050,9 @@ msgstr ""
 msgid "Enter a part of the object name"
 msgstr ""
 
+msgid "Enter a title template."
+msgstr ""
+
 msgid "Enter a value transform before validating against data."
 msgstr ""
 
@@ -7316,6 +7323,9 @@ msgstr ""
 msgid "Example export does not support charts or filters using semantic views."
 msgstr ""
 
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
+
 msgid "Examples"
 msgstr ""
 
@@ -7469,6 +7479,9 @@ msgstr ""
 msgid "Export YAML"
 msgstr ""
 
+msgid "Export all"
+msgstr ""
+
 msgid "Export as Example"
 msgstr ""
 
@@ -7539,6 +7552,12 @@ msgstr ""
 
 msgid "Export to pivoted .CSV"
 msgstr ""
+
+#, python-format
+msgid "Exported %s role(s)"
+msgid_plural "Exported %s role(s)"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Exporting images to Excel requires background exports. Ask an administrator to enable them, or export the dashboard's data instead."
 msgstr ""
@@ -8762,6 +8781,9 @@ msgstr ""
 msgid "Import queries"
 msgstr ""
 
+msgid "Import roles"
+msgstr ""
+
 msgid "Import saved query failed for an unknown reason."
 msgstr ""
 
@@ -8776,6 +8798,10 @@ msgid "Imported %(num)d CSS template"
 msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "Imported %(roles_created)s new role(s), updated %(roles_updated)s role(s), added %(permissions_added)s permission(s), and skipped %(roles_skipped)s built-in role(s)."
+msgstr ""
 
 #, python-format
 msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
@@ -8881,6 +8907,9 @@ msgid "Insert Layer URL"
 msgstr ""
 
 msgid "Insert Layer title"
+msgstr ""
+
+msgid "Insert token"
 msgstr ""
 
 msgid "Inside"
@@ -9104,8 +9133,14 @@ msgstr ""
 msgid "Invalid resample rule: %(rule)s"
 msgstr ""
 
+msgid "Invalid response from the server"
+msgstr ""
+
 #, python-format
 msgid "Invalid result type: %(result_type)s"
+msgstr ""
+
+msgid "Invalid role IDs."
 msgstr ""
 
 #, python-format
@@ -10646,6 +10681,9 @@ msgstr ""
 msgid "Named instances can't be entered as the host. Enter only the host and the port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Names must not contain control or format characters."
+msgstr ""
+
 msgid "Native"
 msgstr ""
 
@@ -10895,6 +10933,9 @@ msgstr ""
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr ""
 
+msgid "No native filters affect this chart."
+msgstr ""
+
 msgid "No partition column is set."
 msgstr ""
 
@@ -10926,6 +10967,9 @@ msgid "No results were returned for this query"
 msgstr ""
 
 msgid "No results were returned for this query. If you expected results to be returned, ensure any filters are configured properly and the datasource contains data for the selected time range."
+msgstr ""
+
+msgid "No role IDs were provided."
 msgstr ""
 
 msgid "No roles"
@@ -11353,6 +11397,9 @@ msgid "One or more parameters specified in the query are malformed."
 msgstr ""
 
 msgid "One or more parameters specified in the query are missing."
+msgstr ""
+
+msgid "One or more roles were not found."
 msgstr ""
 
 msgid "Only Total"
@@ -11882,6 +11929,9 @@ msgid "Periods must not exceed %(max)s"
 msgstr ""
 
 msgid "Permissions"
+msgstr ""
+
+msgid "Permissions are added to existing custom roles; existing permissions are not removed. Permissions and view menus missing from this instance are created. Built-in roles (Admin, Alpha, Gamma, Public, sql_lab) and roles defined in FAB_ROLES are skipped. User and group memberships are not imported."
 msgstr ""
 
 #, python-format
@@ -12951,6 +13001,9 @@ msgstr ""
 msgid "Request Access"
 msgstr ""
 
+msgid "Request MIME type is not 'multipart/form-data'"
+msgstr ""
+
 msgid "Request a new link"
 msgstr ""
 
@@ -13244,6 +13297,9 @@ msgstr ""
 msgid "Role"
 msgstr ""
 
+msgid "Role IDs must be comma-separated integers."
+msgstr ""
+
 msgid "Role Name"
 msgstr ""
 
@@ -13251,6 +13307,9 @@ msgid "Role name is required"
 msgstr ""
 
 msgid "Roles"
+msgstr ""
+
+msgid "Roles imported"
 msgstr ""
 
 msgid "Rolling Function"
@@ -13612,6 +13671,9 @@ msgstr ""
 msgid "Save query"
 msgstr ""
 
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
 msgid "Save the dataset before validating against data."
 msgstr ""
 
@@ -13948,6 +14010,9 @@ msgstr ""
 msgid "Select a CSS template"
 msgstr ""
 
+msgid "Select a JSON file"
+msgstr ""
+
 msgid "Select a column"
 msgstr ""
 
@@ -14038,6 +14103,7 @@ msgstr ""
 msgid "Select all items"
 msgstr ""
 
+#, python-format
 msgid "Select all tables in the loaded schemas that match your search, up to %s tables."
 msgstr ""
 
@@ -15951,6 +16017,9 @@ msgstr ""
 msgid "The background color of the charts."
 msgstr ""
 
+msgid "The base title is shown when a referenced filter has no value or no longer affects this chart."
+msgstr ""
+
 #, python-format
 msgid "The bundle is missing a %(asset_type)s required by an imported asset. Re-export the dashboard with its dependencies from a compatible Superset version, then retry."
 msgstr ""
@@ -16218,6 +16287,9 @@ msgid "The engine_params object gets unpacked into the sqlalchemy.create_engine 
 msgstr ""
 
 msgid "The exponent to compute all sizes from. \"EXP\" only"
+msgstr ""
+
+msgid "The exported roles exceed the import limits. Export fewer roles."
 msgstr ""
 
 #, python-format
@@ -16814,6 +16886,18 @@ msgstr ""
 msgid "The unit of measure for the specified point radius"
 msgstr ""
 
+msgid "The uploaded file contains no roles."
+msgstr ""
+
+msgid "The uploaded file is not valid JSON."
+msgstr ""
+
+msgid "The uploaded file is too large (maximum 10 MB)."
+msgstr ""
+
+msgid "The uploaded file must contain a JSON array of roles. Use the array under `result` from an export response."
+msgstr ""
+
 msgid "The upper limit of the threshold range of the Isoband"
 msgstr ""
 
@@ -17151,6 +17235,10 @@ msgstr ""
 
 #, python-format
 msgid "There was an issue duplicating the selected %s: %s"
+msgstr ""
+
+#, python-format
+msgid "There was an issue exporting roles: %s"
 msgstr ""
 
 #, python-format
@@ -17922,9 +18010,7 @@ msgstr ""
 msgid "Time format"
 msgstr ""
 
-msgid ""
-"Time from chart update start until rendering completes; this is not query "
-"execution time."
+msgid "Time from chart update start until rendering completes; this is not query execution time."
 msgstr ""
 
 msgid "Time grain"
@@ -18029,6 +18115,9 @@ msgid "Title is required"
 msgstr ""
 
 msgid "Title or Slug"
+msgstr ""
+
+msgid "Title template"
 msgstr ""
 
 msgid "To enable multiple column sorting, hold down the ⇧ Shift key while clicking the column header."
@@ -18662,6 +18751,10 @@ msgstr ""
 msgid "Update chart"
 msgstr ""
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 msgid "Updating chart was stopped"
 msgstr ""
 
@@ -18734,6 +18827,9 @@ msgid "Use Area Proportions"
 msgstr ""
 
 msgid "Use Handlebars syntax to create custom tooltips. Available variables are based on your tooltip contents selection above."
+msgstr ""
+
+msgid "Use a dynamic title"
 msgstr ""
 
 msgid "Use a log scale"
@@ -18811,6 +18907,9 @@ msgid "Use this section if you want to query atomic rows"
 msgstr ""
 
 msgid "Use this to define a static color for all circles"
+msgstr ""
+
+msgid "Use tokens in the format {{filter_name}}."
 msgstr ""
 
 msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
@@ -19169,9 +19268,6 @@ msgstr ""
 msgid "WFS"
 msgstr ""
 
-msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
-msgstr ""
-
 #. do-not-translate
 msgid "WMS"
 msgstr ""
@@ -19367,6 +19463,9 @@ msgid "When using this option, default value can't be set. Using this option may
 msgstr ""
 
 msgid "Where to place the ellipsis when a tooltip label is too long. Choose Off to always show the full label, or Start when labels share a common prefix."
+msgstr ""
+
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
 msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
