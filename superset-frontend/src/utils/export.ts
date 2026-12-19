@@ -25,11 +25,6 @@ import { parse as parseContentDisposition } from 'content-disposition';
 const MAX_BLOB_SIZE = 100 * 1024 * 1024;
 
 /**
- * Downloads a blob as a file using a temporary anchor element
- * @param blob - The blob to download
- * @param fileName - The filename to use for the download
- */
-/**
  * Derives a download filename from response headers, falling back when absent.
  */
 export function getFilenameFromResponse(
@@ -57,6 +52,11 @@ export function getFilenameFromResponse(
   return fallback;
 }
 
+/**
+ * Downloads a blob as a file using a temporary anchor element
+ * @param blob - The blob to download
+ * @param fileName - The filename to use for the download
+ */
 export function downloadBlob(blob: Blob, fileName: string): void {
   const url = window.URL.createObjectURL(blob);
   try {
