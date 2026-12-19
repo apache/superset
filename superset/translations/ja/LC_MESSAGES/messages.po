@@ -19588,7 +19588,7 @@ msgid ""
 "mydatabase.com). For a named instance (host\\INSTANCE), enter only the "
 "host here and the port the instance listens on below, or connect with a "
 "SQLAlchemy URI instead."
-msgstr "IP アドレス (例: 127.0.0.1) またはドメイン名 (例: mydatabase.com) のいずれかを指定できます。名前付きインスタンス (host\INSTANCE) の場合は、ここにはホストのみを入力し、インスタンスがリッスンしているポートを下に入力するか、代わりに SQLAlchemy URI で接続してください。"
+msgstr "IP アドレス (例: 127.0.0.1) またはドメイン名 (例: mydatabase.com) のいずれかを指定できます。名前付きインスタンス (host\\INSTANCE) の場合は、ここにはホストのみを入力し、インスタンスがリッスンしているポートを下に入力するか、代わりに SQLAlchemy URI で接続してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
