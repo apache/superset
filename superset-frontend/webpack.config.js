@@ -313,11 +313,6 @@ function createSwcLoader(syntax = 'typescript', tsx = true) {
             [
               '@swc/plugin-transform-imports',
               {
-                lodash: {
-                  transform: 'lodash/{{member}}',
-                  preventFullImport: true,
-                  skipDefaultConversion: false,
-                },
                 'lodash-es': {
                   transform: 'lodash-es/{{member}}',
                   preventFullImport: true,
@@ -364,22 +359,7 @@ const config = {
   },
   output,
   stats: 'minimal',
-  /*
-   Silence warning for missing export in @data-ui's internal structure. This
-   issue arises from an internal implementation detail of @data-ui. As it's
-   non-critical, we suppress it to prevent unnecessary clutter in the build
-   output. For more context, refer to:
-   https://github.com/williaster/data-ui/issues/208#issuecomment-946966712
-   */
-  ignoreWarnings: [
-    {
-      message:
-        /export 'withTooltipPropTypes' \(imported as 'vxTooltipPropTypes'\) was not found/,
-    },
-    {
-      message: /Can't resolve.*superset_text/,
-    },
-  ],
+  ignoreWarnings: [{ message: /Can't resolve.*superset_text/ }],
   performance: {
     assetFilter(assetFilename) {
       // don't throw size limit warning on geojson and font files
@@ -467,8 +447,6 @@ const config = {
       path.resolve(APP_DIR, 'plugins'),
     ],
     alias: {
-      '@storybook-shared': path.resolve(APP_DIR, '.storybook/shared'),
-      react: path.resolve(path.join(APP_DIR, './node_modules/react')),
       // TODO: remove Handlebars alias once Handlebars NPM package has been updated to
       // correctly support webpack import (https://github.com/handlebars-lang/handlebars.js/issues/953)
       handlebars: 'handlebars/dist/handlebars.js',
@@ -511,7 +489,6 @@ const config = {
           ...['./src', './.storybook', './plugins', './packages'].map(p =>
             path.resolve(__dirname, p),
           ), // redundant but required for windows
-          /@encodable/,
         ],
         use: [createSwcLoader('ecmascript')],
       },
