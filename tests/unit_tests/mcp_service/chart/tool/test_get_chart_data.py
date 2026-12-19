@@ -4684,6 +4684,140 @@ async def test_chart_data_time_range_error_keeps_date_parser_guidance(
         assert "From date cannot be larger than to date" in data["error"]
 
 
+class _ParsingQueryContextFactory:
+    """QueryContextFactory stand-in that resolves each query's time range
+    with the real date parser, as the real factory does."""
+
+    def create(self, **kwargs: Any) -> object:
+        from superset.utils.date_parser import get_since_until
+
+        for query in kwargs.get("queries", []):
+            get_since_until(time_range=query.get("time_range"))
+        return SimpleNamespace(queries=[], form_data={})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@pytest.mark.parametrize(
+    "path",
+    ["saved-query-context", "extra-form-data", "saved-form-data", "unsaved"],
+)
+async def test_unparsable_time_range_is_validation_error(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    guest: bool,
+) -> None:
+    """A time range the date parser cannot read is a ValidationError with the
+    parser's text for a signed-in user, on every way the tool builds a query
+    context.
+
+    The parser raises a marshmallow ``ValidationError``. On the saved query
+    context path the real query-context schema loads the context, so its
+    ``post_load`` re-raises the parser's error as marshmallow does in
+    production.
+    """
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    bad_range: str = "foo : bar"
+    routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
+    chart: Any = routing._make_chart()
+    request: dict[str, Any] = {"identifier": 1}
+    if path in ("saved-query-context", "extra-form-data"):
+        chart.query_context = json.dumps(
+            {
+                "datasource": {"id": 1, "type": "table"},
+                "queries": [
+                    {
+                        "metrics": ["count"],
+                        "time_range": (
+                            bad_range if path == "saved-query-context" else None
+                        ),
+                    }
+                ],
+                "result_format": "json",
+                "result_type": "full",
+            }
+        )
+        if path == "extra-form-data":
+            request["extra_form_data"] = {"time_range": bad_range}
+    elif path == "saved-form-data":
+        chart.params = json.dumps(
+            {
+                "viz_type": "table",
+                "metrics": ["count"],
+                "groupby": ["gender"],
+                "time_range": bad_range,
+            }
+        )
+    routing._patch_query_path(monkeypatch, chart, _engine_query_failure())
+    monkeypatch.setattr(
+        importlib.import_module("superset.common.query_context_factory"),
+        "QueryContextFactory",
+        _ParsingQueryContextFactory,
+    )
+    if path == "unsaved":
+        _patch_unsaved_query_path(monkeypatch, _engine_query_failure())
+        monkeypatch.setattr(
+            importlib.import_module("superset.mcp_service.chart.tool.get_chart_data"),
+            "build_query_context_from_form_data",
+            lambda *args, **kwargs: _ParsingQueryContextFactory().create(
+                queries=[{"time_range": bad_range}]
+            ),
+        )
+        request = {"form_data_key": "cached-key"}
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        async with Client(mcp_server) as client:
+            result: Any = await client.call_tool("get_chart_data", {"request": request})
+            data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["error_type"] == "ValidationError"
+    # The parser names the failing half on its own, or the whole range when
+    # it reports both halves' failures together.
+    guidance: str = "Cannot parse time string [foo"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+        assert guidance not in data["error"]
+    else:
+        assert guidance in data["error"]
+
+
+@pytest.mark.asyncio
+async def test_other_marshmallow_error_while_querying_is_not_validation_error(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the date parser's errors become the caller's ValidationError.
+
+    A marshmallow ValidationError raised while the query runs, such as a
+    database's invalid stored OAuth2 configuration, is a server fault: its
+    text must not reach the caller as validation guidance.
+    """
+    from marshmallow import ValidationError as MarshmallowValidationError
+
+    routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
+    routing._patch_query_path(
+        monkeypatch,
+        routing._make_chart(),
+        MarshmallowValidationError({"secret": ["Missing data for required field."]}),
+    )
+
+    async with Client(mcp_server) as client:
+        result: Any = await client.call_tool(
+            "get_chart_data", {"request": {"identifier": 1}}
+        )
+        data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["error_type"] != "ValidationError"
+    assert "secret" not in data["error"]
+
+
 MISSING_VALUE_QUERY: dict[str, Any] = {
     "columns": ["STATUS"],
     "metrics": ["ORDER_COUNT"],

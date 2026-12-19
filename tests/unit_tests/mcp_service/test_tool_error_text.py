@@ -191,6 +191,25 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "normalized messages follow the guest redaction rule"
     ),
     (
+        "chart/tool/get_chart_data.py",
+        "_query_context_validation_error",
+        "parameter MarshmallowValidationError",
+        0,
+    ): (
+        "query-context schema validation, such as the date parser's text "
+        "about an unparsable time range; normalized messages follow the "
+        "guest redaction rule"
+    ),
+    (
+        "dataset/tool/query_dataset.py",
+        "_time_range_error",
+        "parameter TimeRangeAmbiguousError | TimeRangeParseFailError",
+        0,
+    ): (
+        "the date parser's text about the caller's unparsable time range; "
+        "normalized messages follow the guest redaction rule"
+    ),
+    (
         "chart/validation/dataset_validator.py",
         "_build_ambiguous_reference_error",
         "parameter AmbiguousDatasetReferenceError",
