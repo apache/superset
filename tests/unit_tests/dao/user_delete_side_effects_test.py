@@ -243,6 +243,7 @@ def test_report_shared_by_two_users_deleted_together_is_deactivated(
     with _executors(ExecutorType.CREATOR, ExecutorType.MODIFIER):
         UserDAO.delete([creator, modifier])
         db.session.flush()
+    assert schedule.active is False
     assert _active(schedule.id) is False
 
 
