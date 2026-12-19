@@ -209,3 +209,14 @@ class ExploreContextSchema(Schema):
     message = fields.String(
         metadata={"description": "Any message related to the processed request."}
     )
+    time_scope = fields.Dict(
+        metadata={
+            "description": (
+                "The chart's own time columns, to which a dashboard time range "
+                "applies: whether they are known, the x-axis and main datetime "
+                "columns, the Time Column and the x-axis datetime column; for a "
+                "Mixed Timeseries chart, the same for its query B in `secondary`."
+            )
+        },
+        allow_none=True,
+    )

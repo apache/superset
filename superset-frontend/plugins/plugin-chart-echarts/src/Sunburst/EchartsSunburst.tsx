@@ -94,7 +94,8 @@ export default function EchartsSunburst(props: SunburstTransformedProps) {
         dataMask: {
           extraFormData: {
             filters: [filter],
-            // Target queries rewrite temporal filter bounds from time_range.
+            // Target queries apply time_range to the cross-filtered column and
+            // their own time columns.
             ...(filter.op === 'TEMPORAL_RANGE' && {
               time_range: String(filter.val),
             }),

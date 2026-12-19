@@ -105,7 +105,7 @@ from superset.superset_typing import (
     OrderBy,
     QueryObjectDict,
 )
-from superset.utils.core import FilterOperator
+from superset.utils.core import FilterOperator, QueryObjectFilterClause
 
 # Alias for convenience
 Feature = SemanticViewFeature
@@ -6935,6 +6935,91 @@ def test_group_limit_requires_projected_enum_grant(
         validate_query_object(query)
 
 
+def test_axis_range_matches_the_factory_for_a_categorical_axis(
+    app_context: None,
+) -> None:
+    """The mapper selects the axis range with the factory's arguments.
+
+    It passes on master by design: it guards the shared selection signature.
+    """
+    from types import SimpleNamespace
+
+    from superset.semantic_layers.mapper import _get_adhoc_filters
+
+    query = QueryObject(
+        columns=[
+            {
+                "columnType": "BASE_AXIS",
+                "label": "category",
+                "sqlExpression": "category",
+            }
+        ],
+        filters=[{"col": "order_date", "op": "TEMPORAL_RANGE", "val": "Last week"}],
+    )
+    query.datasource = cast(
+        Any,
+        SimpleNamespace(
+            columns=[
+                SimpleNamespace(column_name="order_date", is_dttm=True),
+                SimpleNamespace(column_name="category", is_dttm=False),
+            ]
+        ),
+    )
+    dimensions = {
+        "order_date": Dimension("orders.order_date", "order_date", pa.date32())
+    }
+    assert (
+        _get_adhoc_filters(cast(ValidatedQueryObject, query), dimensions, "order_date")
+        == set()
+    )
+
+
+def test_axis_range_matches_the_factory_for_a_temporal_axis(
+    app_context: None,
+) -> None:
+    """The mapper takes the x-axis column's range, not another column's.
+
+    The x-axis label has no filter of its own and another column's range comes
+    first: master's rule picks that range, so the axis predicate would survive
+    next to the factory's bounds. The factory's arguments (x-axis, column
+    types, declined answer) pick the range on the column the axis reads.
+    """
+    from types import SimpleNamespace
+
+    from superset.semantic_layers.mapper import _get_adhoc_filters
+
+    axis: dict[str, str] = {"label": "day", "sqlExpression": "order_date"}
+    query = QueryObject(
+        columns=[cast(Any, {"columnType": "BASE_AXIS", **axis})],
+        filters=[
+            {"col": "ship_date", "op": "TEMPORAL_RANGE", "val": "Last week"},
+            {"col": "order_date", "op": "TEMPORAL_RANGE", "val": "Last month"},
+        ],
+    )
+    query.x_axis = cast(Any, {"expressionType": "SQL", **axis})
+    query.datasource = cast(
+        Any,
+        SimpleNamespace(
+            columns=[
+                SimpleNamespace(column_name="order_date", is_dttm=True),
+                SimpleNamespace(column_name="ship_date", is_dttm=True),
+            ]
+        ),
+    )
+    dimensions = {
+        "order_date": Dimension("orders.order_date", "order_date", pa.date32()),
+        "ship_date": Dimension("orders.ship_date", "ship_date", pa.date32()),
+    }
+    filters = _get_adhoc_filters(
+        cast(ValidatedQueryObject, query), dimensions, "order_date"
+    )
+    assert {
+        condition.column.dimension.id
+        for condition in filters
+        if isinstance(condition, Filter) and condition.column
+    } == {"orders.ship_date"}
+
+
 class ContextView(AbcOnlyView):
     """A view whose metric/dimension context narrows the catalog."""
 
@@ -7085,3 +7170,124 @@ def test_missing_range_value_reported_before_grain(mocker: MockerFixture) -> Non
 
     with pytest.raises(QueryObjectValidationError, match="Must specify a value"):
         map_query_object(query)
+
+
+@pytest.mark.parametrize("axis_filtered", [False, True])
+def test_offset_query_bounds_the_x_axis_as_the_main_query_does(
+    mocker: MockerFixture, axis_filtered: bool
+) -> None:
+    """An offset query bounds the x-axis only when the main query does.
+
+    Without a time range, a temporal x-axis without a filter of its own is
+    unbounded in the main query, so the offset query must not bound it with
+    the range of another column's filter; with its own filter, the offset
+    query bounds it with that range, shifted.
+    """
+    from types import SimpleNamespace
+
+    order_date: Dimension = Dimension("order_date", "order_date", pa.timestamp("us"))
+    ship_date: Dimension = Dimension("ship_date", "ship_date", pa.timestamp("us"))
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.implementation = AbcOnlyView({order_date, ship_date}, set())
+    datasource.fetch_values_predicate = None
+    datasource.columns = [
+        SimpleNamespace(column_name="order_date", is_dttm=True),
+        SimpleNamespace(column_name="ship_date", is_dttm=True),
+    ]
+    ship_range: QueryObjectFilterClause = {
+        "col": "ship_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "2024-01-01 : 2024-02-01",
+    }
+    axis_range: QueryObjectFilterClause = {
+        "col": "order_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "2024-03-01 : 2024-04-01",
+    }
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=[
+            {
+                "columnType": "BASE_AXIS",
+                "isColumnReference": True,
+                "sqlExpression": "order_date",
+                "label": "order_date",
+            }
+        ],
+        metrics=[],
+        filters=[ship_range, axis_range] if axis_filtered else [ship_range],
+        time_offsets=["1 week ago"],
+    )
+    # The query object factory sets the form data x-axis after construction.
+    query.x_axis = "order_date"
+    _, offset = map_query_object(query)
+    axis_bounds = {
+        (filter_.operator, filter_.value)
+        for filter_ in offset.filters
+        if isinstance(filter_, Filter)
+        and filter_.column.dimension.name == "order_date"
+        and filter_.value in (datetime(2024, 2, 23), datetime(2024, 3, 25))
+    }
+    assert {
+        filter_.column.dimension.name
+        for filter_ in offset.filters
+        if isinstance(filter_, Filter)
+    } == ({"ship_date", "order_date"} if axis_filtered else {"ship_date"})
+    assert axis_bounds == (
+        {
+            (Operator.GREATER_THAN_OR_EQUAL, datetime(2024, 2, 23)),
+            (Operator.LESS_THAN, datetime(2024, 3, 25)),
+        }
+        if axis_filtered
+        else set()
+    )
+
+
+def test_mapper_reads_the_column_types_the_query_recorded(
+    mocker: MockerFixture,
+) -> None:
+    """The time comparison reuses the column types read when the query was
+    created rather than reading them again: each read of a semantic view's
+    columns asks its provider."""
+    from types import SimpleNamespace
+
+    from superset.common.utils import time_range_utils
+
+    order_date: Dimension = Dimension("order_date", "order_date", pa.timestamp("us"))
+    ship_date: Dimension = Dimension("ship_date", "ship_date", pa.timestamp("us"))
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.implementation = AbcOnlyView({order_date, ship_date}, set())
+    datasource.fetch_values_predicate = None
+    datasource.columns = [
+        SimpleNamespace(column_name="order_date", is_dttm=True),
+        SimpleNamespace(column_name="ship_date", is_dttm=True),
+    ]
+    column_types_read = mocker.spy(time_range_utils, "get_column_types")
+    ship_range: QueryObjectFilterClause = {
+        "col": "ship_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "2024-01-01 : 2024-02-01",
+    }
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=[
+            {
+                "columnType": "BASE_AXIS",
+                "isColumnReference": True,
+                "sqlExpression": "order_date",
+                "label": "order_date",
+            }
+        ],
+        metrics=[],
+        filters=[ship_range],
+        time_offsets=["1 week ago"],
+    )
+    query.x_axis = "order_date"
+    query.column_types = {"order_date": True, "ship_date": True}
+    _, offset = map_query_object(query)
+    assert {
+        filter_.column.dimension.name
+        for filter_ in offset.filters
+        if isinstance(filter_, Filter)
+    } == {"ship_date"}
+    column_types_read.assert_not_called()

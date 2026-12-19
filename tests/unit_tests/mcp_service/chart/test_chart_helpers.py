@@ -22,6 +22,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from sqlalchemy.orm.session import Session
 
+from superset.charts.data.dashboard_filter_context import (
+    attach_dashboard_time_range,
+)
 from superset.exceptions import QueryObjectValidationError
 from superset.mcp_service.chart.chart_helpers import (
     _deck_gl_null_filters,
@@ -588,14 +591,38 @@ def test_merge_extra_time_range_marks_only_unbounded_saved_ranges(
         "val": "2024-01-01 : 2024-06-01",
     }
     query: dict[str, Any] = {"filters": [unbounded, bounded, None]}
+    query_context: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [query],
+    }
 
     merge_extra_form_data_filters_into_query(
         query, {"time_range": "Last week"}, 1, "table"
     )
-
+    # As MCP get_chart_data does: the query context factory marks the filters
+    # the range lands on, so it gets the range from the form data.
+    attach_dashboard_time_range(query_context, {"time_range": "Last week"})
     assert query["time_range"] == "Last week"
-    assert unbounded["isExtra"] is True
-    assert "isExtra" not in bounded
+
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from superset.common.query_context_factory import QueryContextFactory
+
+    query["filters"] = [flt for flt in query["filters"] if flt]
+    dataset = SimpleNamespace(
+        columns=[SimpleNamespace(column_name="ds", is_dttm=True)],
+        main_dttm_col="ds",
+        always_filter_main_dttm=False,
+        currency_code_column=None,
+    )
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=dataset
+    ):
+        context = QueryContextFactory().create(**query_context)
+    marked = context.queries[0].filter
+    assert marked[0]["isExtra"] is True
+    assert "isExtra" not in marked[1]
 
 
 def test_merge_extra_form_data_time_grain_override_lands_in_extras(monkeypatch):
@@ -2490,3 +2517,76 @@ def test_build_query_dicts_from_form_data_passes_enum_values_as_strings(
     assert type(grain) is str
     assert form_data["time_grain_sqla"] is TimeGrain.MONTH
     assert form_data["future_option"][0]["nested"] is _FutureEnum.VALUE
+
+
+def test_prepare_form_data_for_query_applies_the_range_to_the_time_columns(
+    monkeypatch,
+):
+    """M36: MCP chart data scopes a dashboard range like the dashboard tile."""
+    from types import SimpleNamespace
+
+    dataset = SimpleNamespace(
+        columns=[
+            SimpleNamespace(column_name=name, is_dttm=True)
+            for name in ("ds", "created_at")
+        ],
+        main_dttm_col="ds",
+        always_filter_main_dttm=False,
+    )
+    monkeypatch.setattr(
+        "superset.mcp_service.chart.chart_helpers.resolve_datasource",
+        lambda datasource_id, datasource_type: dataset,
+    )
+    form_data = {
+        "x_axis": "ds",
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "expressionType": "SIMPLE",
+                "subject": subject,
+                "operator": "TEMPORAL_RANGE",
+                "comparator": comparator,
+            }
+            for subject, comparator in (
+                ("ds", "No filter"),
+                ("created_at", "2000-01-01 : 2001-01-01"),
+            )
+        ],
+    }
+    query: dict[str, Any] = {}
+    prepare_form_data_for_query(
+        form_data, 1, "table", {"time_range": "Last week"}, datasource_engine="base"
+    )
+    apply_form_data_filters_to_query(query, form_data)
+    assert [(flt["col"], flt["val"]) for flt in query["filters"]] == [
+        ("ds", "Last week"),
+        ("created_at", "2000-01-01 : 2001-01-01"),
+    ]
+
+
+def test_resolve_datasource_warns_once_per_failure_kind(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Expected lookup failures fall back with one warning; others propagate."""
+    from unittest.mock import patch
+
+    from superset.daos.exceptions import DatasourceNotFound
+    from superset.mcp_service.chart import chart_helpers
+
+    chart_helpers._DATASOURCE_LOOKUP_FAILURES.clear()
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        side_effect=DatasourceNotFound(),
+    ):
+        with caplog.at_level("WARNING", logger=chart_helpers.logger.name):
+            assert chart_helpers.resolve_datasource(1, "table") is None
+            assert chart_helpers.resolve_datasource(2, "table") is None
+    assert [r.levelname for r in caplog.records if "datasource" in r.message] == [
+        "WARNING"
+    ]
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        side_effect=RuntimeError("boom"),
+    ):
+        with pytest.raises(RuntimeError):
+            chart_helpers.resolve_datasource(1, "table")

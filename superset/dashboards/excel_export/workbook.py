@@ -27,6 +27,7 @@ from flask import current_app, g
 
 from superset.charts.data.dashboard_filter_context import (
     apply_dashboard_filter_context,
+    fill_chart_form_data,
     get_dashboard_filter_context,
 )
 from superset.charts.schemas import ChartDataQueryContextSchema
@@ -207,6 +208,9 @@ def _write_chart_sheets(
     json_body["result_type"] = ChartDataResultType.FULL
     json_body.pop("force", None)
 
+    # The dashboard time range is scoped by the chart's x-axis, in the form
+    # data a saved context may lack.
+    fill_chart_form_data(json_body, chart.form_data)
     # Guest authorization links a chart to its dashboard through
     # ``form_data.dashboardId`` (raise_for_access); saved contexts don't carry
     # it, so stamp it the way the browser does on interactive requests.

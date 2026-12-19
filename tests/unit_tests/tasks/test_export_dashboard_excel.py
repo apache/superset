@@ -1516,3 +1516,31 @@ def test_rebuilt_paginated_table_executes_full_limit(
     )
     mocks["ChartDataCommand"].return_value.run.assert_called_once_with()
     assert json.loads(chart.params) == form_data
+
+
+def test_saved_context_without_form_data_reads_the_chart_form_data(
+    mocks: dict[str, Any],
+) -> None:
+    """A saved context without form data gets the chart's own, so the factory
+    scopes the dashboard time range to the chart's x-axis, as the tile does."""
+    chart = _chart(10, "Good")
+    chart.form_data = {"x_axis": "ds", "viz_type": "line", "slice_id": 10}
+    mocks["get_charts_in_layout_order"].return_value = [chart]
+    mocks["get_dashboard_filter_context"].return_value.extra_form_data = {
+        "time_range": "Last week"
+    }
+    mocks["ChartDataCommand"].return_value.run.return_value = {
+        "queries": [{"colnames": ["a"], "data": [{"a": 1}]}]
+    }
+
+    _run()
+
+    (payload,), _ = mocks["ChartDataQueryContextSchema"].return_value.load.call_args
+    assert payload["form_data"] == {
+        "x_axis": "ds",
+        "viz_type": "line",
+        "slice_id": 10,
+        "dashboardId": 1,
+        "extra_form_data": {"time_range": "Last week"},
+    }
+    assert "dashboardId" not in chart.form_data

@@ -127,6 +127,28 @@ test('closes modal on cancel', async () => {
   });
 });
 
+test('calls onCancel when the modal is closed without confirming', async () => {
+  const onConfirm = jest.fn();
+  const onCancel = jest.fn();
+  const { result } = renderHook(() => useConfirmModal());
+
+  act(() => {
+    result.current.showConfirm({
+      title: 'Test',
+      body: 'Test',
+      onConfirm,
+      onCancel,
+    });
+  });
+
+  renderWithTheme(<>{result.current.ConfirmModal}</>);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(onConfirm).not.toHaveBeenCalled();
+});
+
 test('supports custom button text', () => {
   const { result } = renderHook(() => useConfirmModal());
 

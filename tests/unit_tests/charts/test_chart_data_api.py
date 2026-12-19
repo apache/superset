@@ -2126,6 +2126,35 @@ def test_stop_data_rejects_invalid_bodies(body: dict[str, Any]) -> None:
     cancel.assert_not_called()
 
 
+def test_apply_dashboard_filter_context_gives_the_factory_the_time_range() -> None:
+    """M38: the factory sees the dashboard range and cross-filters to scope them."""
+    cross_filter = {"col": "ds", "op": "TEMPORAL_RANGE", "val": "Last week"}
+    query_context_json: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [
+            {"filters": [{"col": "created_at", "op": "TEMPORAL_RANGE", "val": None}]}
+        ],
+        "form_data": {"x_axis": "ds"},
+    }
+    apply_dashboard_filter_context(
+        query_context_json,
+        {
+            "time_range": "Last week",
+            "filters": [cross_filter, {"col": "country", "op": "IN", "val": ["USA"]}],
+        },
+    )
+    assert query_context_json["form_data"] == {
+        "x_axis": "ds",
+        "extra_form_data": {"time_range": "Last week", "filters": [cross_filter]},
+    }
+    # The factory, not this function, marks the filters the range lands on.
+    assert query_context_json["queries"][0]["filters"][0] == {
+        "col": "created_at",
+        "op": "TEMPORAL_RANGE",
+        "val": None,
+    }
+
+
 # Coercing a filter value is the documented templating pattern, and the
 # ``None`` arrives whenever that filter is absent.
 UNEVALUABLE = "{{ ('abc'|int(default=none)) + 1 }}"
@@ -2365,3 +2394,50 @@ def test_data_logs_async_read_back_marker(
     else:
         assert "async_read_back" not in log_kwargs["records"][0]
         assert "async_read_back" not in log_kwargs["curated_payload"]
+
+
+@pytest.mark.parametrize("datasource_type", ["table", "semantic_view"])
+def test_get_data_with_a_dashboard_reads_the_chart_form_data(
+    app: SupersetApp, datasource_type: str
+) -> None:
+    """A saved context without form data gets the chart's own, so the factory
+    scopes a dashboard time range to the chart's x-axis, as the tile does."""
+    from superset.charts.data.dashboard_filter_context import DashboardFilterContext
+
+    chart = MagicMock(slice_name="Saved Chart", id=1, viz_type="line")
+    chart.datasource_type = datasource_type
+    chart.query_context = json.dumps(
+        {"datasource": {"id": 1, "type": datasource_type}, "queries": [{}]}
+    )
+    chart.form_data = {"x_axis": "ds", "viz_type": "line", "slice_id": 1}
+
+    api = ChartDataRestApi()
+    api.datamodel = MagicMock()
+    api.datamodel.get.return_value = chart
+    api._base_filters = []
+    get_data = inspect.unwrap(ChartDataRestApi.get_data)
+
+    with (
+        app.test_request_context("/api/v1/chart/1/data/?filters_dashboard_id=5"),
+        patch(
+            "superset.charts.data.api.get_dashboard_filter_context",
+            return_value=DashboardFilterContext(
+                extra_form_data={"time_range": "Last week"}
+            ),
+        ),
+        patch("superset.charts.data.api.ChartDataQueryContextSchema") as schema,
+        patch("superset.charts.data.api.ChartDataCommand"),
+        patch("superset.charts.data.api.is_feature_enabled", return_value=False),
+        patch.object(ChartDataRestApi, "_get_data_response"),
+    ):
+        get_data(api, 1)
+
+    (payload,), _ = schema.return_value.load.call_args
+    assert payload["form_data"] == {
+        "x_axis": "ds",
+        "viz_type": "line",
+        "slice_id": 1,
+        "extra_form_data": {"time_range": "Last week"},
+    }
+    # The chart's form data itself is not mutated.
+    assert "extra_form_data" not in chart.form_data

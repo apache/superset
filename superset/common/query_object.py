@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import inspect
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pprint import pformat
 from typing import Any, cast, NamedTuple, TYPE_CHECKING
@@ -232,6 +232,19 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.time_compare_full_range = kwargs.get("time_compare_full_range", False)
         self.inner_from_dttm = kwargs.get("inner_from_dttm")
         self.inner_to_dttm = kwargs.get("inner_to_dttm")
+        # Where a time range lands (#39681), set by the query context factory:
+        # the chart's form data x-axis and the x-axis whose filter its author
+        # declined, whether ``granularity`` was inferred rather than chosen,
+        # the identifiers of the filters that took ``time_range``, the
+        # columns of the chart's own temporal filters (not a dashboard's), and
+        # the datasource's column types, read once per query creation (on a
+        # semantic view each read asks the provider for its dimensions).
+        self.column_types: Mapping[str, bool] | None = None
+        self.x_axis: Column | None = None
+        self.x_axis_time_filter_declined: str | None = None
+        self.granularity_inferred: bool = False
+        self.time_range_targets: frozenset[str] | None = None
+        self.time_range_filter_columns: frozenset[str] | None = None
         self._rename_deprecated_fields(kwargs)
         self._move_deprecated_extra_fields(kwargs)
 
@@ -800,6 +813,11 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             cache_dict["post_processing"] = post_processing_for_cache
         if self.time_offsets:
             cache_dict["time_offsets"] = self.time_offsets
+            # Which filters the range replaced decides the comparison columns
+            # joined onto the main result, so queries differing only here must
+            # not share a cache entry.
+            if self.time_range_targets is not None:
+                cache_dict["time_range_targets"] = sorted(self.time_range_targets)
 
         # Resolved bounds are normally excluded so a relative range ("Last 7
         # days") keeps one key as time passes; ``time_range`` stands in for them.

@@ -79,3 +79,19 @@ test('applies the control overrides of the control panel', () => {
 
   expect(getDisplayControlNames(VIZ_TYPE)).toEqual(['groupby']);
 });
+
+test('names the declined x-axis answer, which does not change the query', () => {
+  getChartControlPanelRegistry().registerValue(VIZ_TYPE, {
+    controlPanelSections: [
+      {
+        label: 'Query',
+        expanded: true,
+        controlSetRows: [['x_axis_time_filter_declined', 'groupby']],
+      },
+    ],
+  });
+
+  expect(getDisplayControlNames(VIZ_TYPE)).toEqual([
+    'x_axis_time_filter_declined',
+  ]);
+});

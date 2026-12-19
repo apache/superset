@@ -54,3 +54,85 @@ test('carries the chart url_params so url_param() renders like the chart', () =>
   } as QueryFormData);
   expect(payload?.url_params).toEqual({ tenant: 'zenda' });
 });
+
+test('carries the chart x-axis so the time range lands on it like the chart', () => {
+  const xAxis = { label: 'day', sqlExpression: 'DATE(created_at)' };
+  const payload = getDrillPayload({
+    datasource: '1__table',
+    viz_type: 'echarts_timeseries_bar',
+    x_axis: xAxis,
+  } as QueryFormData);
+  expect(payload?.x_axis).toEqual(xAxis);
+});
+
+test('omits the x-axis for charts without one', () => {
+  const payload = getDrillPayload({
+    datasource: '1__table',
+    viz_type: 'table',
+  } as QueryFormData);
+  expect(payload).not.toHaveProperty('x_axis');
+});
+
+test('carries the dashboard time range and temporal cross-filters', () => {
+  const bucket = '2004-03-01T00:00:00 : 2004-04-01T00:00:00';
+  const crossFilter = {
+    col: 'updated_at',
+    op: 'TEMPORAL_RANGE' as const,
+    val: bucket,
+  };
+  const payload = getDrillPayload({
+    datasource: '1__table',
+    viz_type: 'echarts_timeseries_bar',
+    x_axis: 'created_at',
+    extra_form_data: {
+      time_range: bucket,
+      filters: [
+        crossFilter,
+        { col: 'country', op: 'IN' as const, val: ['FR'] },
+      ],
+    },
+  } as QueryFormData);
+  expect(payload?.extra_form_data).toEqual({
+    time_range: bucket,
+    filters: [crossFilter],
+  });
+});
+
+test('sends no extra_form_data without a dashboard time range', () => {
+  const payload = getDrillPayload({
+    datasource: '1__table',
+    viz_type: 'table',
+    extra_form_data: {
+      filters: [{ col: 'country', op: 'IN' as const, val: ['FR'] }],
+    },
+  } as QueryFormData);
+  expect(payload).not.toHaveProperty('extra_form_data');
+});
+
+test('carries the x-axis whose time filter the author declined', () => {
+  const payload = getDrillPayload({
+    datasource: '1__table',
+    viz_type: 'echarts_timeseries_bar',
+    x_axis: 'created_at',
+    x_axis_time_filter_declined: 'created_at',
+  } as QueryFormData);
+  expect(payload?.x_axis_time_filter_declined).toBe('created_at');
+});
+
+test('carries the column an MCP-generated chart binds its time filter to', () => {
+  const payload = getDrillPayload({
+    datasource: '1__table',
+    viz_type: 'country_map',
+    _mcp_dashboard_time_filter_subject: 'ds',
+  } as QueryFormData);
+  expect(payload?._mcp_dashboard_time_filter_subject).toBe('ds');
+});
+
+test('omits an empty MCP time filter column', () => {
+  const payload = getDrillPayload({
+    datasource: '1__table',
+    viz_type: 'country_map',
+    _mcp_dashboard_time_filter_subject: '',
+  } as QueryFormData);
+  expect(payload).not.toHaveProperty('_mcp_dashboard_time_filter_subject');
+});
