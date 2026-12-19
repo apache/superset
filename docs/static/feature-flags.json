@@ -139,6 +139,12 @@
     ],
     "testing": [
       {
+        "name": "ACCESSIBLE_CHART_RENDERING",
+        "default": false,
+        "lifecycle": "testing",
+        "description": "Accessibility option: render ECharts visualizations with the SVG renderer instead of canvas, so chart text stays real text that scales cleanly, follows theme colors and can be inspected by assistive tech. Not required for WCAG conformance (browser zoom covers resize text, and text in charts is exempt from images of text). Default is off because SVG has higher overhead than canvas on dashboards with very large series."
+      },
+      {
         "name": "ALERT_REPORTS",
         "default": false,
         "lifecycle": "testing",
