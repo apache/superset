@@ -65,6 +65,8 @@ const PAGES = {
     entries: 'globs',
     prefixes: ['hold:audit-'],
     allows: 'labels starting with `hold:audit-`',
+    // Only a listed reviewer can clear one of these (see `mayClear`).
+    needsReviewers: true,
   },
 };
 
@@ -149,7 +151,7 @@ function readLine(line) {
  * problems; the lint job fails on them.
  */
 function parse(kind, text) {
-  const { page, entries, allows } = PAGES[kind];
+  const { page, entries, allows, needsReviewers = false } = PAGES[kind];
   const lines = text.split('\n').map(line => line.trimEnd());
   const problems = [];
   const sections = [];
@@ -206,6 +208,7 @@ function parse(kind, text) {
 
   const rules = new Map();
   const reviewers = new Map();
+  const firstLine = new Map();
   for (const { label, line, values, reviewers: people } of sections) {
     if (!mayAssign(kind, label)) {
       problems.push({
@@ -227,9 +230,20 @@ function parse(kind, text) {
       });
       continue;
     }
+    if (!firstLine.has(label)) firstLine.set(label, line);
     rules.set(label, [...new Set([...(rules.get(label) ?? []), ...values])]);
     if (people.length) {
       reviewers.set(label, [...new Set([...(reviewers.get(label) ?? []), ...people])]);
+    }
+  }
+
+  if (needsReviewers) {
+    for (const label of rules.keys()) {
+      if (reviewers.has(label)) continue;
+      problems.push({
+        line: firstLine.get(label),
+        message: `"${label}" lists no reviewers, so nobody can clear it from a PR. Add a "Reviewers:" list.`,
+      });
     }
   }
 
@@ -298,6 +312,9 @@ function globMatches(glob, file) {
 // GitHub's compare API lists at most this many files.
 const COMPARE_FILE_LIMIT = 300;
 
+// How many of a PR's latest label removals REMOVALS_QUERY reads.
+const REMOVALS_WINDOW = 100;
+
 const REMOVALS_QUERY = `
   query($owner: String!, $repo: String!, $number: Int!) {
     repository(owner: $owner, name: $repo) {
@@ -307,16 +324,12 @@ const REMOVALS_QUERY = `
         headRefName
         headRepository { nameWithOwner }
         labels(first: 100) { nodes { name } }
-        timelineItems(last: 100, itemTypes: [UNLABELED_EVENT]) {
+        timelineItems(last: ${REMOVALS_WINDOW}, itemTypes: [UNLABELED_EVENT]) {
           nodes { ... on UnlabeledEvent { createdAt label { name } actor { __typename login } } }
         }
       }
     }
   }`;
-
-// The labeler's own login: it removes a hold label when a PR stops touching
-// that label's paths, which needs nobody's sign-off.
-const LABELER_LOGIN = 'github-actions';
 
 /**
  * Whether `actor` (a timeline event's actor) may take `label` off a PR by
@@ -328,13 +341,6 @@ function mayClear(reviewers, label, actor, author) {
   const login = actor.login.toLowerCase();
   if (login === author?.toLowerCase()) return false;
   return (reviewers.get(label) ?? []).includes(login);
-}
-
-/** Whether `actor` is the labeler itself, which may always remove a label. */
-function isLabeler(actor) {
-  const login = actor?.login?.toLowerCase() ?? '';
-  return actor?.__typename === 'Bot'
-    && (login === LABELER_LOGIN || login === `${LABELER_LOGIN}${BOT_SUFFIX}`);
 }
 
 /**
@@ -361,9 +367,9 @@ function latestRemovals(pr, holds) {
  * the base branch does not count. Only a removal by someone `mayClear`
  * accepts (on the label's wiki reviewer list, and not the PR's author) keeps
  * a label off. A label stays eligible (the labeler re-adds it as before) when
- * it is on the PR, was never removed, was last removed by a bot (the labeler
- * itself), by the PR's author or by anyone not on its reviewer list, or when
- * any lookup fails: a hold is the safe default.
+ * it is on the PR, was never removed, was last removed by a bot, by the PR's
+ * author or by anyone not on its reviewer list, or when any lookup fails: a
+ * hold is the safe default.
  *
  * The head a reviewer saw is the newest head a labeling pass had evaluated
  * before the removal (see `reviewedHead`), not just the newest one pushed:
@@ -517,42 +523,199 @@ function ownChangeDiffers(before, after, globs) {
 const PR_FILE_LIMIT = 3000;
 
 /**
- * The `hold:audit-*` labels from the wiki that are off PR `number` because
- * someone who may not clear them took them off: [{ label, by, reason }].
- * A label counts when its latest removal was not made by a listed reviewer
- * other than the PR's author (`mayClear`) nor by the labeler itself, and the
- * PR still changes a file under its paths (renamed-from paths included), so
- * the hold still applies. Throws if the wiki page or the PR can't be read;
- * the caller fails the check then.
+ * The paths PR `number` changes: `current` names, `previous` names of
+ * renamed files, and `capped` when the list reached the API's limit, so it
+ * may be incomplete.
  */
-async function unclearedHolds({ github, context, core }, { number }) {
-  const { rules, reviewers } = await readPage('holds', { context, core });
-  const holds = [...rules.keys()].filter(label => label.toLowerCase().includes('hold'));
-  if (!holds.length) return [];
-  const { owner, repo } = context.repo;
-  const { repository } = await github.graphql(REMOVALS_QUERY, { owner, repo, number });
-  const pr = repository.pullRequest;
-  const author = pr.author?.login;
-  const suspect = [...latestRemovals(pr, holds)]
-    .filter(([label, { actor }]) => !isLabeler(actor) && !mayClear(reviewers, label, actor, author));
-  if (!suspect.length) return [];
-
+async function changedPaths({ github, context }, number) {
   const files = await github.paginate(github.rest.pulls.listFiles, {
     ...context.repo,
     pull_number: number,
     per_page: 100,
   });
-  const paths = files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
-  // Past the API's limit the list is incomplete, so every hold applies.
-  const touches = globs => files.length >= PR_FILE_LIMIT
-    || paths.some(file => globs.some(glob => globMatches(glob, file)));
-  return suspect
-    .filter(([label]) => touches(rules.get(label)))
-    .map(([label, { actor }]) => {
-      const by = actor?.login ?? 'unknown';
-      const isAuthor = !!author && by.toLowerCase() === author.toLowerCase();
-      return { label, by, reason: isAuthor ? 'the PR author' : 'not a listed reviewer' };
+  return {
+    current: files.map(file => file.filename),
+    previous: files.map(file => file.previous_filename).filter(Boolean),
+    capped: files.length >= PR_FILE_LIMIT,
+  };
+}
+
+function anyMatch(globs, files) {
+  return files.some(file => globs.some(glob => globMatches(glob, file)));
+}
+
+function isAuditHold(label) {
+  return PAGES.holds.prefixes.some(prefix => label.startsWith(prefix));
+}
+
+/**
+ * The hold labels from the wiki that PR `number` needs and that nobody who
+ * may clear them has cleared: [{ label, reason, reviewers }]. A hold counts
+ * when the PR changes a file under its paths (renamed-from paths included;
+ * every hold, past the files API's limit), the label is off the PR, and its
+ * latest removal is not one `mayClear` accepts: by a reviewer listed for the
+ * label, other than the PR's author. A hold that was never applied, or
+ * whose removal is not among the latest REMOVALS_WINDOW, counts too, since
+ * nothing shows that a reviewer cleared it.
+ *
+ * `page` is the parsed Audit-Hold-Paths page ({ rules, reviewers }) when the
+ * caller has read it. Without it, this reads the PR's removals first and
+ * fetches the page only if a `hold:audit-*` label was removed and is still
+ * off, or the removals read may be incomplete: a pass with nothing to check
+ * does not depend on the wiki being reachable.
+ *
+ * `keptOff` is `removedHolds`' answer in a full pass. A hold that a
+ * reviewer cleared, but that is not in it, counts as well: the PR's change
+ * under its paths differs since, and the labeler did not put it back
+ * (it matches a renamed file's new name only).
+ *
+ * Throws if the PR or the page can't be read; the caller fails the check.
+ */
+async function unclearedHolds({ github, context, core }, { number, page = null, keptOff = null }) {
+  const { owner, repo } = context.repo;
+  const { repository } = await github.graphql(REMOVALS_QUERY, { owner, repo, number });
+  const pr = repository.pullRequest;
+  const onPr = new Set(pr.labels.nodes.map(label => label.name));
+  const events = pr.timelineItems.nodes;
+  const windowFull = events.length >= REMOVALS_WINDOW;
+
+  let hold = page;
+  if (!hold) {
+    const removed = events.some(event => {
+      const label = event?.label?.name;
+      return !!label && isAuditHold(label) && !onPr.has(label);
     });
+    if (!removed && !windowFull) return [];
+    hold = await readPage('holds', { context, core });
+  }
+  const off = [...hold.rules.keys()].filter(label => label.toLowerCase().includes('hold') && !onPr.has(label));
+  if (!off.length) return [];
+
+  const { current, previous, capped } = await changedPaths({ github, context }, number);
+  const needed = off.filter(label => capped || anyMatch(hold.rules.get(label), [...current, ...previous]));
+  const author = pr.author?.login;
+  const removals = latestRemovals(pr, needed);
+  const uncleared = [];
+  for (const label of needed) {
+    const removal = removals.get(label);
+    let reason;
+    if (!removal) {
+      reason = windowFull
+        ? `its removal is not among the PR's latest ${REMOVALS_WINDOW} label removals`
+        : 'never applied';
+    } else if (!mayClear(hold.reviewers, label, removal.actor, author)) {
+      const by = removal.actor?.login;
+      if (!by) reason = 'removed by an unknown account';
+      else if (by.toLowerCase() === author?.toLowerCase()) reason = `removed by @${by}, the PR author`;
+      else reason = `removed by @${by}, not a listed reviewer`;
+    } else if (keptOff && !keptOff.includes(label)) {
+      reason = 'its files changed since it was cleared';
+    } else {
+      continue;
+    }
+    uncleared.push({ label, reason, reviewers: hold.reviewers.get(label) ?? [] });
+  }
+  return uncleared;
+}
+
+// GitHub cuts a commit status description at this length.
+const STATUS_LIMIT = 140;
+
+/**
+ * `head + items + tail` within STATUS_LIMIT: items that do not fit become
+ * "+N more", so the head (which carries the labeling marker) and the tail
+ * (which says what to do) are never cut.
+ */
+function fitStatus(head, items, tail) {
+  const text = shown => {
+    const more = items.length - shown;
+    return `${head}${[...items.slice(0, shown), ...(more ? [`+${more} more`] : [])].join(', ')}${tail}`;
+  };
+  let shown = items.length;
+  while (shown > 1 && text(shown).length > STATUS_LIMIT) shown -= 1;
+  const whole = text(shown);
+  if (whole.length <= STATUS_LIMIT) return whole;
+  const list = whole.slice(head.length, whole.length - tail.length);
+  const room = Math.max(0, STATUS_LIMIT - head.length - tail.length - 3);
+  return `${head}${list.slice(0, room)}...${tail}`;
+}
+
+/**
+ * The `check-hold-label` status for PR `number`: { state, description }.
+ * `labeled` says the wiki path labels were applied to the commit; `held`
+ * are the hold labels on the PR(s) of the commit; `uncleared` are
+ * `unclearedHolds`' entries ({ label, reason }).
+ *
+ * Every description but "Not evaluated" starts with "Wiki labels applied to
+ * #<number>,": wiki-labeler.yml's "Find the pull request" step keys the
+ * status-only pass on that prefix, and `reviewedHead` reads it.
+ */
+function holdStatus({ number, labeled, held = [], uncleared = [] }) {
+  const marker = `Wiki labels applied to #${number}, `;
+  if (!labeled) {
+    return {
+      state: 'failure',
+      description: 'Not evaluated: the wiki hold labels were not applied; re-run the Wiki Labeler',
+    };
+  }
+  if (uncleared.length) {
+    // With the reasons when they fit, else the labels alone; the run's
+    // notice and the PR comment carry the reasons either way.
+    const tail = '; a listed reviewer must clear it';
+    const reasoned = `${marker}${uncleared.map(({ label, reason }) => `${label} ${reason}`).join('; ')}${tail}`;
+    return {
+      state: 'failure',
+      description: reasoned.length <= STATUS_LIMIT
+        ? reasoned
+        : fitStatus(`${marker}not cleared: `, uncleared.map(({ label }) => label), tail),
+    };
+  }
+  if (held.length) {
+    return {
+      state: 'failure',
+      description: fitStatus(`${marker}hold label present (`, held, '), merge is blocked'),
+    };
+  }
+  return { state: 'success', description: `${marker}no hold label` };
+}
+
+/**
+ * Put `uncleared` holds back on PR `number` and say why in one comment, so
+ * the PR shows what blocks it and who can clear it. The workflow's token
+ * adds the label, which starts no other workflow. Only warns on a failure:
+ * the status fails for these holds either way.
+ */
+async function putBackHolds({ github, context, core }, { number, uncleared }) {
+  if (!uncleared.length) return;
+  const { owner, repo } = context.repo;
+  try {
+    await github.rest.issues.addLabels({
+      ...context.repo,
+      issue_number: number,
+      labels: uncleared.map(({ label }) => label),
+    });
+  } catch (error) {
+    core.warning(`Could not put ${uncleared.map(({ label }) => label).join(', ')} back on #${number}: ${error.message}`);
+    return;
+  }
+  const lines = uncleared.map(({ label, reason, reviewers }) => {
+    const who = reviewers.length
+      ? `Listed reviewers: ${reviewers.map(login => `\`${login}\``).join(', ')}.`
+      : 'No reviewers are listed for it yet.';
+    return `- \`${label}\` (${reason}). ${who}`;
+  });
+  const body = [
+    `CI put ${uncleared.length > 1 ? 'these hold labels' : 'this hold label'} back on the PR:`,
+    '',
+    ...lines,
+    '',
+    `Only a reviewer listed for a label on the [${PAGES.holds.page}](https://github.com/${owner}/${repo}/wiki/${PAGES.holds.page}) wiki page, other than the PR's author, can clear it by removing the label.`,
+  ].join('\n');
+  try {
+    await github.rest.issues.createComment({ ...context.repo, issue_number: number, body });
+  } catch (error) {
+    core.warning(`Could not comment on #${number} about its hold labels: ${error.message}`);
+  }
 }
 
 /** Path rules in the shape actions/labeler reads as its configuration. */
@@ -568,14 +731,31 @@ function pageUrl({ owner, repo }, kind) {
   return `https://raw.githubusercontent.com/wiki/${owner}/${repo}/${PAGES[kind].page}.md`;
 }
 
+const FETCH_ATTEMPTS = 3;
+const FETCH_RETRY_MS = 500;
+
+/** The text at `url`, trying again after a network error or a 5xx answer. */
+async function fetchText(url) {
+  let failure;
+  for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt += 1) {
+    if (attempt > 1) await new Promise(resolve => setTimeout(resolve, FETCH_RETRY_MS * (attempt - 1)));
+    try {
+      const response = await fetch(url);
+      if (response.ok) return await response.text();
+      failure = new Error(`Could not read ${url} (HTTP ${response.status})`);
+      if (response.status < 500) break;
+    } catch (error) {
+      failure = new Error(`Could not read ${url} (${error.message})`);
+    }
+  }
+  throw failure;
+}
+
 /** Fetch and parse a page, warning about its problems. Throws if it cannot be read. */
 async function readPage(kind, { context, core }) {
   const url = pageUrl(context.repo, kind);
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Could not read ${url} (HTTP ${response.status})`);
-  }
-  const parsed = parse(kind, await response.text());
+  const text = await fetchText(url);
+  const parsed = parse(kind, text);
   for (const { line, message } of parsed.problems) {
     core.warning(`${PAGES[kind].page} line ${line}: ${message}`);
   }
@@ -615,8 +795,9 @@ async function labelRosterAuthor({ github, context, core }) {
 
 /**
  * wiki-labeler.yml: turn the path pages into a configuration file for
- * actions/labeler. Sets the outputs `config` (the file) and `reviewers`
- * (label -> handles, as JSON).
+ * actions/labeler. Sets the outputs `config` (the file), `reviewers`
+ * (label -> handles, as JSON) and `holds` (what `setHoldCheck` needs from
+ * this pass, as JSON: every rule, the reviewers, and `keptOff`).
  *
  * A page whose labels gate merges (`required`) must be readable and yield
  * rules, or this throws: the labeler removes a label whose paths no longer
@@ -625,8 +806,12 @@ async function labelRosterAuthor({ github, context, core }) {
  * skipping an optional page removes nothing.
  *
  * With `pull` ({ number, sha }), leaves out the hold labels `removedHolds`
- * finds a listed reviewer took off that PR, so the labeler does not put them
- * back.
+ * finds a listed reviewer took off that PR (`keptOff`), so the labeler does
+ * not put them back. It also leaves out a hold the labeler can't decide: one
+ * that matches the PR only through a renamed file's old name, which the
+ * labeler does not read, and every hold when the PR's file list is capped.
+ * The labeler then neither adds nor removes those, and `setHoldCheck`
+ * applies them unless a listed reviewer cleared them.
  */
 async function writePathConfig({ github, context, core }, { required = ['holds'], optional = [], pull = null } = {}) {
   const rules = new Map();
@@ -640,17 +825,117 @@ async function writePathConfig({ github, context, core }, { required = ['holds']
     page.rules.forEach((globs, label) => rules.set(label, globs));
     page.reviewers.forEach((people, label) => reviewers.set(label, people));
   }
+  const forLabeler = new Map(rules);
+  let keptOff = [];
   if (pull) {
-    for (const label of await removedHolds({ github, context, core }, { ...pull, rules, reviewers })) {
-      rules.delete(label);
+    keptOff = await removedHolds({ github, context, core }, { ...pull, rules, reviewers });
+    for (const label of keptOff) forLabeler.delete(label);
+    const { current, previous, capped } = await changedPaths({ github, context }, pull.number);
+    for (const [label, globs] of rules) {
+      if (!label.toLowerCase().includes('hold')) continue;
+      if (capped || (!anyMatch(globs, current) && anyMatch(globs, previous))) forLabeler.delete(label);
     }
   }
 
   // JSON is valid YAML, so the labeler reads this file as-is.
   const file = path.join(process.env.RUNNER_TEMP, 'wiki-path-labels.yml');
-  fs.writeFileSync(file, JSON.stringify(labelerConfig(rules), null, 2));
+  fs.writeFileSync(file, JSON.stringify(labelerConfig(forLabeler), null, 2));
   core.setOutput('config', file);
   core.setOutput('reviewers', JSON.stringify(Object.fromEntries(reviewers)));
+  core.setOutput('holds', JSON.stringify({
+    rules: Object.fromEntries(rules),
+    reviewers: Object.fromEntries(reviewers),
+    keptOff,
+  }));
+}
+
+/**
+ * wiki-labeler.yml: set the `check-hold-label` status on commit `sha`, the
+ * head of PR `number`. Fails while a PR of that commit carries any label
+ * containing "hold", while a hold it needs was not cleared by a listed
+ * reviewer (`unclearedHolds`; those labels are put back on the PR), and when
+ * `labeled` is false, since then the hold labels were not evaluated. Labels
+ * are read live, after the labelers ran.
+ *
+ * `holds` is `writePathConfig`'s output of that name in a full pass, and
+ * empty in a status-only pass. Returns { state, description }, or null when
+ * the PR's head moved on. A failed read fails the status, without the
+ * labeling marker, so the next event gets a full pass.
+ */
+async function setHoldCheck({ github, context, core }, { number, sha, labeled, holds = '' }) {
+  const { owner, repo } = context.repo;
+  const setStatus = (state, description) => github.rest.repos.createCommitStatus({
+    ...context.repo,
+    sha,
+    state,
+    context: 'check-hold-label',
+    description: description.slice(0, STATUS_LIMIT),
+    target_url: `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
+  });
+  try {
+    // The labeler read the PR's files at whatever head it had then.
+    // If the head moved, the run for the new commit sets its status.
+    const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+    if (pr.head.sha !== sha) {
+      core.notice(`PR #${number} moved past ${sha} while labeling; leaving its status to the newer run.`);
+      return null;
+    }
+    // Statuses belong to a commit, not a PR, so a commit that heads
+    // more than one open PR is held if any of them is. Listed from
+    // the open PRs, since the commit-to-PR lookup misses fork heads.
+    const open = await github.paginate(github.rest.pulls.list, {
+      ...context.repo,
+      state: 'open',
+      per_page: 100,
+    });
+    const others = open.filter(other => other.number !== number && other.head.sha === sha);
+    const passed = holds ? JSON.parse(holds) : null;
+    const page = passed && {
+      rules: new Map(Object.entries(passed.rules)),
+      reviewers: new Map(Object.entries(passed.reviewers)),
+    };
+    const held = [];
+    const uncleared = [];
+    for (const each of [pr, ...others]) {
+      const where = each.number === number ? '' : ` on #${each.number}`;
+      // Not evaluated without the labels: nothing is put back then.
+      if (labeled) {
+        const found = await unclearedHolds({ github, context, core }, {
+          number: each.number,
+          page,
+          // `keptOff` is about this PR at this pass only.
+          keptOff: each.number === number ? passed?.keptOff ?? null : null,
+        });
+        await putBackHolds({ github, context, core }, { number: each.number, uncleared: found });
+        uncleared.push(...found.map(({ label, reason }) => ({ label: `${label}${where}`, reason })));
+      }
+      const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+        ...context.repo,
+        issue_number: each.number,
+        per_page: 100,
+      });
+      for (const { name } of labels) {
+        if (name.toLowerCase().includes('hold')) held.push(`${name}${where}`);
+      }
+    }
+    const status = holdStatus({ number, labeled, held, uncleared });
+    await setStatus(status.state, status.description);
+    if (uncleared.length) {
+      core.notice(`${uncleared.map(({ label, reason }) => `${label} ${reason}`).join('; ')}. Only a reviewer listed for the label on https://github.com/${owner}/${repo}/wiki/${PAGES.holds.page}, other than the PR's author, can clear a hold.`);
+    }
+    // An ordinary hold is carried by check-hold-label; failing this
+    // job for it would add a failed check to the default branch's
+    // head commit, which workflow_run runs report on.
+    if (!labeled) core.setFailed(status.description);
+    else if (status.state !== 'success') core.notice(status.description);
+    return status;
+  } catch (error) {
+    // Fail closed, without the marker, so the next event labels again.
+    const description = 'Not evaluated: could not read the hold labels; re-run the Wiki Labeler';
+    await setStatus('failure', description);
+    core.setFailed(`Could not set the hold check: ${error.message}`);
+    return { state: 'failure', description };
+  }
 }
 
 /**
@@ -781,6 +1066,8 @@ module.exports = {
   withPayload,
   removedHolds,
   rosterLabels,
+  setHoldCheck,
+  holdStatus,
   unclearedHolds,
   writePathConfig,
 };
