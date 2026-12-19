@@ -85,6 +85,7 @@ from superset.security.api_key_scopes import (
     RESOURCE_SCOPE_NAME as RESOURCE_SCOPE_NAME,
 )
 from superset.security.guest_token import GuestUser
+from superset.security.session_invalidation import is_credential_invalidated
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -786,6 +787,21 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
         raise MCPValidationError(
             "JWT authenticated user not found in Superset database. "
             "Ensure the user exists before granting MCP access."
+        )
+
+    # Same rule as browser sessions and Superset's own JWTs: a token issued
+    # before the user's invalidation epoch is not accepted.
+    issued_at = claims.get("iat") if isinstance(claims, dict) else None
+    if is_credential_invalidated(user, issued_at):
+        if issued_at is None:
+            # Without an ``iat`` claim the issue time is unknown, so the token
+            # is handled like a session with no recorded login time.
+            raise MCPValidationError(
+                "JWT has no iat claim, which is required for users with a "
+                "recorded sign-out. Configure the issuer to include iat."
+            )
+        raise MCPValidationError(
+            "JWT was issued before the user's most recent sign-out. Obtain a new token."
         )
 
     return user
