@@ -29,6 +29,7 @@ from superset.common.chart_data_timing import (
 from superset.common.query_context_processor import (
     normalize_contribution_totals,
     QueryContextProcessor,
+    sums_window_natively,
 )
 from superset.common.query_object import QueryObject
 from superset.explorables.base import Explorable
@@ -187,7 +188,11 @@ class QueryContext:
         shared totals row, and the index of the totals query itself (or ``None``).
         The normalization is idempotent and runs at construction time as well.
         """
-        return normalize_contribution_totals(self.queries, self.cache_values)
+        return normalize_contribution_totals(
+            self.queries,
+            self.cache_values,
+            select_page_metrics=not sums_window_natively(self.datasource),
+        )
 
     def get_df_payload(
         self,

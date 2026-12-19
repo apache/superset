@@ -5,6 +5,17 @@ on:
     branches:
       - "master"
       - "[0-9].[0-9]*"
+    # `lerna publish from-package` publishes a package only when the version
+    # in its package.json isn't on the registry yet, so a push that touches
+    # none of these files has nothing to publish. The globs mirror the
+    # `packages` list in superset-frontend/lerna.json. To retry a failed
+    # publish, re-run its workflow run.
+    paths:
+      - "superset-frontend/lerna.json"
+      - "superset-frontend/packages/*/package.json"
+      - "superset-frontend/plugins/*/package.json"
+      - "superset-frontend/src/setup/*/package.json"
+      - ".github/workflows/release.yml"
 
 permissions:
   contents: read
