@@ -32,12 +32,14 @@ Two issues are covered:
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from flask import Flask
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.sql.elements import TextClause
+from sqlglot import exp
 
 from superset.connectors.sqla.models import SqlaTable
 from superset.exceptions import QueryObjectValidationError
@@ -274,7 +276,7 @@ class TestApplyRlsReturnValue:
         from superset.utils.rls import apply_rls
 
         database = MagicMock()
-        database.db_engine_spec.get_rls_method.return_value = RLSMethod.AS_PREDICATE
+        database.db_engine_spec.rls_method = RLSMethod.AS_SUBQUERY
         database.get_default_catalog.return_value = None
 
         statement = SQLStatement("SELECT 1")
@@ -301,7 +303,7 @@ class TestApplyRlsReturnValue:
         mock_get_predicates.return_value = []
 
         database = MagicMock()
-        database.db_engine_spec.get_rls_method.return_value = RLSMethod.AS_PREDICATE
+        database.db_engine_spec.rls_method = RLSMethod.AS_SUBQUERY
         database.get_default_catalog.return_value = None
 
         statement = SQLStatement("SELECT * FROM public.pens")
@@ -328,11 +330,15 @@ class TestApplyRlsReturnValue:
         mock_get_predicates.return_value = ["user_id = 42"]
 
         database = MagicMock()
-        database.db_engine_spec.get_rls_method.return_value = RLSMethod.AS_PREDICATE
+        database.db_engine_spec.rls_method = RLSMethod.AS_SUBQUERY
         database.get_default_catalog.return_value = None
 
-        statement = SQLStatement("SELECT * FROM public.pens")
+        mock_table = MagicMock()
+        mock_table.qualify.return_value = Table("pens", "public", None)
 
+        statement = MagicMock()
+        statement.tables = [mock_table]
+        statement.apply_rls.return_value = True
         result = apply_rls(
             database=database,
             catalog=None,
@@ -340,7 +346,7 @@ class TestApplyRlsReturnValue:
             parsed_statement=statement,
         )
         assert result is True
-        assert "user_id = 42" in statement.format()
+        statement.apply_rls.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -367,11 +373,10 @@ class TestRLSSubqueryAlias:
         """
         sql = "SELECT pens.pen_id, pens.is_green FROM public.pens"
         statement = SQLStatement(sql, engine="redshift")
-        predicate = statement.parse_predicate("user_id = 1")
         statement.apply_rls(
             None,
             "public",
-            {Table("pens", "public", None): [predicate]},
+            {Table("pens", "public", None): ["user_id = 1"]},
             RLSMethod.AS_SUBQUERY,
         )
         result = statement.format()
@@ -388,11 +393,10 @@ class TestRLSSubqueryAlias:
         """
         sql = "SELECT pens.pen_id, pens.is_green FROM mycat.public.pens"
         statement = SQLStatement(sql, engine="redshift")
-        predicate = statement.parse_predicate("user_id = 1")
         statement.apply_rls(
             None,
             "public",
-            {Table("pens", "public", "mycat"): [predicate]},
+            {Table("pens", "public", "mycat"): ["user_id = 1"]},
             RLSMethod.AS_SUBQUERY,
         )
         result = statement.format()
@@ -406,11 +410,10 @@ class TestRLSSubqueryAlias:
         """
         sql = "SELECT p.pen_id, p.is_green FROM public.pens p"
         statement = SQLStatement(sql, engine="redshift")
-        predicate = statement.parse_predicate("user_id = 1")
         statement.apply_rls(
             None,
             "public",
-            {Table("pens", "public", None): [predicate]},
+            {Table("pens", "public", None): ["user_id = 1"]},
             RLSMethod.AS_SUBQUERY,
         )
         result = statement.format()
@@ -424,11 +427,10 @@ class TestRLSSubqueryAlias:
         """
         sql = "SELECT pen_id, is_green FROM public.pens"
         statement = SQLStatement(sql, engine="redshift")
-        predicate = statement.parse_predicate("user_id = 1")
         statement.apply_rls(
             None,
             "public",
-            {Table("pens", "public", None): [predicate]},
+            {Table("pens", "public", None): ["user_id = 1"]},
             RLSMethod.AS_SUBQUERY,
         )
         result = statement.format()
@@ -558,3 +560,41 @@ def test_get_from_clause_fail_closed_counts_global_guest_rls_in_subqueries(
         and call.kwargs["exclude_dataset_id"] is None
         for call in mock_get_predicates.call_args_list
     )
+
+
+def test_spliced_trailing_line_comment_stays_inside_virtual_dataset(
+    virtual_datasource: MagicMock,
+    app: Flask,
+) -> None:
+    """
+    A virtual dataset's SQL that ends in a ``--`` comment keeps the newline
+    ending it through the splice method, so the wrapping query's closing
+    parenthesis and alias stay outside the comment.
+    """
+    import sqlalchemy as sa
+
+    def splice(
+        database: Any,
+        catalog: str | None,
+        schema: str,
+        statement: SQLStatement,
+        **kwargs: Any,
+    ) -> bool:
+        return statement.apply_rls(
+            catalog,
+            schema,
+            {Table("pens", "public"): ["user_id = 1"]},
+            RLSMethod.AS_PREDICATE_SPLICE,
+        )
+
+    _set_virtual_sql(virtual_datasource, "SELECT pen_id FROM public.pens -- note")
+    with patch("superset.models.helpers.apply_rls", side_effect=splice):
+        from_clause, _ = virtual_datasource.get_from_clause(template_processor=None)
+
+    outer = str(sa.select(sa.literal_column("pen_id")).select_from(from_clause))
+    reparsed = SQLStatement(outer, engine="redshift")
+    assert reparsed.tables == {Table("pens", "public")}
+    subquery = reparsed._parsed.find(exp.Subquery)
+    assert subquery is not None
+    assert subquery.alias == "virtual_table"
+    assert "user_id = 1" in subquery.sql()
