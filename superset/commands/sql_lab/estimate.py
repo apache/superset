@@ -66,7 +66,7 @@ class QueryEstimationCommand(BaseCommand):
     _template_params: dict[str, Any]
     _schema: str
     # Set by callers that invoke ``_apply_sql_security`` on its own.
-    # ``validate()`` returns the database and does not assign this.
+    # ``run()`` passes the database it loaded and does not assign this.
     _database: Database
     _catalog: str | None
 
@@ -77,7 +77,11 @@ class QueryEstimationCommand(BaseCommand):
         self._schema = params.get("schema") or ""
         self._catalog = params.get("catalog")
 
-    def validate(self) -> tuple[Database, str]:  # type: ignore[override]
+    def validate(self) -> None:
+        self._load_database_and_render()
+
+    def _load_database_and_render(self) -> tuple[Database, str]:
+        """Load the database and render and authorize the SQL to estimate."""
         # Load the database through the DAO so ``DatabaseFilter`` scopes
         # visibility the same way it does on the SQL Lab execution path.
         database = DatabaseDAO.find_by_id(self._database_id)
@@ -121,7 +125,7 @@ class QueryEstimationCommand(BaseCommand):
         enabled), so the cost estimate reflects the same constrained query the
         user would actually be allowed to run.
 
-        ``database`` is the one ``validate()`` loaded. When it is omitted, the
+        ``database`` is the one ``run()`` loaded. When it is omitted, the
         database previously supplied on the command is used.
         """
         if database is None:
@@ -209,7 +213,7 @@ class QueryEstimationCommand(BaseCommand):
     def run(
         self,
     ) -> list[dict[str, Any]]:
-        database, sql = self.validate()
+        database, sql = self._load_database_and_render()
 
         # Apply the same SQL security controls used by the execution path
         # (sql_lab.execute_sql_statements) so cost estimation cannot be used to
