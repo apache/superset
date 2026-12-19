@@ -1119,3 +1119,28 @@ def test_get_dataset_is_not_stored_by_browsers(
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "exception_name, expected_status",
+    [("DatasetAccessDeniedError", 403), ("DatasetDuplicateFailedError", 422)],
+)
+def test_duplicate_dataset_maps_command_errors(
+    client: Any,
+    full_api_access: None,
+    exception_name: str,
+    expected_status: int,
+) -> None:
+    """Duplicate errors get their own status instead of a 500 "Fatal error"."""
+    from superset.commands.dataset import exceptions
+
+    with patch(
+        "superset.datasets.api.DuplicateDatasetCommand.run",
+        side_effect=getattr(exceptions, exception_name)(),
+    ):
+        response = client.post(
+            "/api/v1/dataset/duplicate",
+            json={"base_model_id": 1, "table_name": "copy"},
+        )
+
+    assert response.status_code == expected_status
