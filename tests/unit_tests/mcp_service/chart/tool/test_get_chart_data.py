@@ -7411,3 +7411,60 @@ async def test_saved_chart_data_returns_the_limit_error_counted_under_mcp(
     assert response.error_type == "TIME_RANGE_LIMIT_ERROR"
     assert response.error == message
     assert counted == ["time_range_limit.rejected.mcp.max_span.global"]
+
+
+class _ProviderParsingQueryContextFactory:
+    """QueryContextFactory stand-in whose semantic provider calls the host's
+    date parser and fails, as a provider fault."""
+
+    def create(self, **kwargs: Any) -> object:
+        from superset.commands.chart.exceptions import TimeRangeParseFailError
+        from superset.semantic_layers.exceptions import provider_code
+
+        with provider_code():
+            raise TimeRangeParseFailError("provider says the warehouse quota is spent")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+async def test_saved_semantic_query_context_hides_provider_time_range_text(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    guest: bool,
+) -> None:
+    """Loading a saved query context, marshmallow replaces the provider's
+    date-parser error and drops its mark, so a semantic view's error gets the
+    generic message rather than the provider's text."""
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
+    chart: Any = routing._make_chart()
+    chart.query_context = json.dumps(
+        {
+            "datasource": {"id": 1, "type": "semantic_view"},
+            "queries": [{"metrics": ["count"], "time_range": "Last week"}],
+            "result_format": "json",
+            "result_type": "full",
+        }
+    )
+    routing._patch_query_path(monkeypatch, chart, _engine_query_failure())
+    monkeypatch.setattr(
+        importlib.import_module("superset.common.query_context_factory"),
+        "QueryContextFactory",
+        _ProviderParsingQueryContextFactory,
+    )
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        async with Client(mcp_server) as client:
+            result: Any = await client.call_tool(
+                "get_chart_data", {"request": {"identifier": 1}}
+            )
+            data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert "warehouse quota" not in data["error"]
+    assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+    assert data["error_type"] == "DataError"

@@ -115,7 +115,10 @@ from superset.time_range_limits.policy import (
 )
 from superset.time_range_limits.telemetry import limit_path
 from superset.utils.core import DatasourceType, GenericDataType
-from superset.utils.error_sanitization import sanitize_error_message
+from superset.utils.error_sanitization import (
+    GENERIC_ERROR_MESSAGE,
+    sanitize_error_message,
+)
 from superset.utils.json import JSONDecodeError
 
 logger = logging.getLogger(__name__)
@@ -194,17 +197,23 @@ _TIME_RANGE_ERRORS: tuple[type[MarshmallowValidationError], ...] = (
 )
 
 
-def _query_context_validation_error(exc: MarshmallowValidationError) -> ChartError:
+def _query_context_validation_error(
+    exc: MarshmallowValidationError, *, provenance_unknown: bool = False
+) -> ChartError:
     """Report a query context that failed validation, such as an unparsable
     time range, in the category of the chart-data API's 400.
 
     Embedded guests get the generic message. Provenance comes first, as in
     ``safe_error``: a semantic provider that calls the host's date parser
-    must not have its text reported as the caller's guidance.
+    must not have its text reported as the caller's guidance. Pass
+    ``provenance_unknown`` when the error may come from a provider but its
+    mark is lost, as when marshmallow replaces an error raised in post_load.
     """
-    if contains_provider_fault(exc):
+    if provenance_unknown or contains_provider_fault(exc):
         return ChartError(
-            error=safe_error(exc, query=True, semantic=True).message,
+            error=str(GENERIC_ERROR_MESSAGE)
+            if provenance_unknown
+            else safe_error(exc, query=True, semantic=True).message,
             error_type="DataError",
         )
     detail: str = sanitize_error_message(str(exc.normalized_messages()))
@@ -1081,7 +1090,14 @@ async def _get_chart_data(  # noqa: C901
                         chart_id,
                         ex,
                     )
-                    return _query_context_validation_error(ex)
+                    # marshmallow drops a provider's mark, so a semantic
+                    # view's error gets the generic message.
+                    return _query_context_validation_error(
+                        ex,
+                        provenance_unknown=_is_semantic_view(
+                            (query_context_json.get("datasource") or {}).get("type")
+                        ),
+                    )
 
             await ctx.report_progress(3, 4, "Executing data query")
             await ctx.debug(
