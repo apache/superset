@@ -21,6 +21,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
@@ -76,6 +77,67 @@ function sectionTitle(
   if (label) return label;
   if (item.type === 'tabs') return t('Tab %s', index + 1);
   return undefined;
+}
+
+function PrintLeaf({
+  item,
+  snapshot,
+  onStatusChange,
+}: {
+  item: PrintItem;
+  snapshot: CanvasSnapshot;
+  onStatusChange: (id: string, status: PrintReadiness) => void;
+}) {
+  const node = snapshot.nodes[item.nodeId];
+  const title = widgetLabel(node.type, node.props);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [titleHeight, setTitleHeight] = useState<number>();
+  const fixed = item.height.policy === 'fixed';
+  useLayoutEffect(() => {
+    const element = heading.current;
+    if (!fixed || !element) return undefined;
+    const measure = () =>
+      setTitleHeight(Math.ceil(element.getBoundingClientRect().height));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [fixed, title, item.widthPx]);
+
+  const height =
+    item.height.policy === 'fixed' && title
+      ? { policy: 'fixed' as const, px: item.height.px - (titleHeight ?? 0) }
+      : item.height;
+  const tooSmall = height.policy === 'fixed' && height.px <= 0;
+  useLayoutEffect(() => {
+    if (tooSmall) onStatusChange(node.id, 'failed');
+  }, [tooSmall, node.id, onStatusChange]);
+
+  return (
+    <>
+      {title && (
+        <h2 className="canvas-print-title" ref={heading}>
+          {title}
+        </h2>
+      )}
+      {tooSmall ? (
+        <div role="alert">
+          {t('The chart title exceeds the available height.')}
+        </div>
+      ) : (
+        (!fixed || !title || titleHeight !== undefined) && (
+          <PrintWidget
+            node={node}
+            snapshot={snapshot}
+            widthPx={item.widthPx}
+            height={height}
+            onStatusChange={onStatusChange}
+          />
+        )
+      )}
+    </>
+  );
 }
 
 function PrintRows({
@@ -135,7 +197,6 @@ function PrintRows({
             }
 
             if (!item.sections) {
-              const title = widgetLabel(node.type, node.props);
               return (
                 <section
                   className={`canvas-print-block ${
@@ -147,16 +208,13 @@ function PrintRows({
                   key={item.nodeId}
                   style={itemStyle}
                 >
-                  {title && <h2 className="canvas-print-title">{title}</h2>}
                   <ErrorBoundary
                     showMessage={false}
                     onError={() => onStatusChange(node.id, 'failed')}
                   >
-                    <PrintWidget
-                      node={node}
+                    <PrintLeaf
+                      item={item}
                       snapshot={snapshot}
-                      widthPx={item.widthPx}
-                      height={item.height}
                       onStatusChange={onStatusChange}
                     />
                   </ErrorBoundary>
@@ -278,7 +336,9 @@ function printStyles(layout: PrintLayout): string {
     }
 
     .canvas-print-title {
-      margin: 0 0 8px;
+      margin: 0;
+      padding-bottom: 8px;
+      overflow-wrap: anywhere;
       font-size: 1.15em;
       break-after: avoid-page;
     }

@@ -63,12 +63,10 @@ export default function PrintEchartsCanvas({
   }, []);
 
   useEffect(() => {
-    chartRef.current?.resize({ width, height });
-  }, [width, height]);
-
-  useEffect(() => {
-    pendingRender.current = true;
+    pendingRender.current = false;
     try {
+      chartRef.current?.resize({ width, height });
+      pendingRender.current = true;
       chartRef.current?.setOption({ ...option, animation: false }, true);
     } catch (error) {
       pendingRender.current = false;
@@ -76,7 +74,7 @@ export default function PrintEchartsCanvas({
         error instanceof Error ? error.message : String(error),
       );
     }
-  }, [option]);
+  }, [option, width, height]);
 
   return <div ref={divRef} style={{ width, height }} />;
 }

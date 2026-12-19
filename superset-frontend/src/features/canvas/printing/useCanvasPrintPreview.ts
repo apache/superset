@@ -32,7 +32,6 @@ import type { CanvasPrintSession } from './types';
 export type { CanvasPrintSession } from './types';
 
 interface PreviewResult extends GeneratedCanvasPdf {
-  objectUrl: string;
   settings: PrintSettings;
 }
 
@@ -48,7 +47,7 @@ export function defaultPrintSettings(sourceRowUnitPx: number): PrintSettings {
   };
 }
 
-/** Own requests and object URLs for one immutable Canvas/filter snapshot. */
+/** Manage requests and results for one immutable Canvas/filter snapshot. */
 export default function useCanvasPrintPreview(session: CanvasPrintSession) {
   const [result, setResult] = useState<PreviewResult>();
   const [generating, setGenerating] = useState(false);
@@ -56,7 +55,6 @@ export default function useCanvasPrintPreview(session: CanvasPrintSession) {
   const [failure, setFailure] = useState<CanvasPrintError>();
   const requestId = useRef(0);
   const controller = useRef<AbortController>();
-  const objectUrl = useRef<string>();
   const snapshotId = useRef<string>();
 
   const generate = useCallback(
@@ -105,11 +103,7 @@ export default function useCanvasPrintPreview(session: CanvasPrintSession) {
         ]);
         if (id !== requestId.current || pending.signal.aborted) return;
         snapshotId.current = pdf.snapshotId;
-        const url = URL.createObjectURL(pdf.blob);
-        const previousUrl = objectUrl.current;
-        objectUrl.current = url;
-        setResult({ ...pdf, objectUrl: url, settings });
-        if (previousUrl) URL.revokeObjectURL(previousUrl);
+        setResult({ ...pdf, settings });
       } catch (failure) {
         if (id === requestId.current) {
           const detail = canvasPrintError(failure);
@@ -140,8 +134,6 @@ export default function useCanvasPrintPreview(session: CanvasPrintSession) {
     return () => {
       requestId.current += 1;
       controller.current?.abort();
-      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-      objectUrl.current = undefined;
     };
   }, [generate, session.sourceRowUnitPx]);
 

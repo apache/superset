@@ -24,6 +24,7 @@ import type { CanvasPdfRequest, PrintDocument } from './types';
 
 export interface GeneratedCanvasPdf {
   blob: Blob;
+  previewUrl: string;
   filename: string;
   snapshotId: string;
 }
@@ -163,6 +164,8 @@ export async function generateCanvasPdf(
       throw new CanvasPrintError(t('The server returned an invalid PDF.'));
     return {
       blob,
+      // Preserve the application root and keep the iframe on the API origin.
+      previewUrl: response.url,
       snapshotId,
       filename: getFilenameFromResponse(response, 'Canvas report.pdf'),
     };

@@ -22,6 +22,8 @@ from uuid import uuid4
 import pytest
 from pytest_mock import MockerFixture
 
+from tests.unit_tests.conftest import with_feature_flags
+
 pytestmark = pytest.mark.parametrize(
     "app",
     [
@@ -34,11 +36,16 @@ pytestmark = pytest.mark.parametrize(
 )
 
 
-def test_submit_returns_accepted_with_bounded_celery_job(
-    client: Any, full_api_access: None, mocker: MockerFixture
+@with_feature_flags(CANVAS=True, CANVAS_PDF_EXPORT=True, GRANULAR_EXPORT_CONTROLS=True)
+@pytest.mark.parametrize("allowed", [False, True])
+def test_submit_respects_image_permission_before_queueing(
+    client: Any, full_api_access: None, mocker: MockerFixture, allowed: bool
 ) -> None:
+    access = mocker.patch(
+        "superset.canvas_print.api.security_manager.can_access", return_value=allowed
+    )
     job_key = uuid4()
-    mocker.patch(
+    create = mocker.patch(
         "superset.canvas_print.api.create_job",
         return_value=(job_key, {"ownerId": 3, "snapshotId": str(job_key)}),
     )
@@ -55,6 +62,12 @@ def test_submit_returns_accepted_with_bounded_celery_job(
             },
         },
     )
+    access.assert_any_call("can_export_image", "Superset")
+    if not allowed:
+        assert response.status_code == 403
+        create.assert_not_called()
+        submit.assert_not_called()
+        return
     assert response.status_code == 202
     assert response.json["job_id"] == str(job_key)
     assert submit.call_args.kwargs["args"] == [str(job_key), 3]
@@ -79,5 +92,18 @@ def test_result_streams_the_cached_pdf_without_regeneration(
     response = client.get(f"/api/v1/canvas_print/jobs/{key}/result")
     assert response.status_code == 200
     assert response.mimetype == "application/pdf"
+    assert response.headers["Content-Disposition"] == 'inline; filename="Sales.pdf"'
     assert response.data == b"%PDF-1.7"
     assert response.headers["Cache-Control"] == "no-store"
+
+
+@with_feature_flags(CANVAS=True, CANVAS_PDF_EXPORT=True, GRANULAR_EXPORT_CONTROLS=True)
+def test_revoked_image_permission_blocks_cached_result(
+    client: Any, full_api_access: None, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "superset.canvas_print.api.security_manager.can_access", return_value=False
+    )
+    read = mocker.patch("superset.canvas_print.api.cache_manager.data_cache.get")
+    assert client.get(f"/api/v1/canvas_print/jobs/{uuid4()}/result").status_code == 403
+    read.assert_not_called()

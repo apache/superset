@@ -218,7 +218,8 @@ function DataWidget(props: Props) {
   const { node, snapshot, onStatusChange, widthPx, height } = props;
   const query = usePrintQuery(node, snapshot);
   const theme = useTheme();
-  const [chartReady, setChartReady] = useState(false);
+  const [renderedHeight, setRenderedHeight] = useState<number>();
+  const chartHeight = height.policy === 'fixed' ? height.px : 240;
   const [chartFailed, setChartFailed] = useState(false);
   const rows = query.data?.rows ?? EMPTY_ROWS;
   const isChart = node.type === 'echarts';
@@ -227,7 +228,8 @@ function DataWidget(props: Props) {
   const status: PrintReadiness =
     query.status === 'failed' || chartFailed
       ? 'failed'
-      : query.status === 'loading' || (hasChartContent && !chartReady)
+      : query.status === 'loading' ||
+          (hasChartContent && renderedHeight !== chartHeight)
         ? 'loading'
         : 'ready';
   useEffect(
@@ -271,9 +273,9 @@ function DataWidget(props: Props) {
     return (
       <PrintEchartsCanvas
         width={widthPx}
-        height={height.policy === 'fixed' ? height.px : 240}
+        height={chartHeight}
         option={option}
-        onFinished={() => setChartReady(true)}
+        onFinished={() => setRenderedHeight(chartHeight)}
         onError={() => setChartFailed(true)}
       />
     );

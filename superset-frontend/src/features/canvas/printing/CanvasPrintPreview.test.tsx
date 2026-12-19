@@ -48,7 +48,7 @@ beforeEach(() => {
       blob,
       filename: 'report.pdf',
       snapshotId: 'snapshot-1',
-      objectUrl: 'blob:fixture',
+      previewUrl: '/pdf/fixture',
       settings,
     },
   });
@@ -78,7 +78,7 @@ test('downloads exactly the preview Blob without generating another PDF', async 
   expect(generate).not.toHaveBeenCalled();
   expect(screen.getByTitle('Generated Canvas PDF preview')).toHaveAttribute(
     'src',
-    'blob:fixture',
+    '/pdf/fixture',
   );
 });
 
@@ -140,7 +140,7 @@ test('generation errors leave the old PDF visible but disable download', () => {
       blob,
       filename: 'report.pdf',
       snapshotId: 'snapshot-1',
-      objectUrl: 'blob:fixture',
+      previewUrl: '/pdf/fixture',
       settings,
     },
   });

@@ -51,12 +51,10 @@ afterEach(() => {
 
 test('waits while a job is pending and fetches its PDF once', async () => {
   jest.useFakeTimers();
-  jest
-    .spyOn(SupersetClient, 'post')
-    .mockResolvedValue({
-      response: new Response(),
-      json: { job_id: jobId, snapshot_id: jobId },
-    } as Awaited<ReturnType<typeof SupersetClient.post>>);
+  jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    response: new Response(),
+    json: { job_id: jobId, snapshot_id: jobId },
+  } as Awaited<ReturnType<typeof SupersetClient.post>>);
   const bytes = new Uint8Array([37, 80, 68, 70, 45]);
   const blob = { slice: () => ({ arrayBuffer: async () => bytes.buffer }) };
   const fetch = jest
@@ -71,6 +69,7 @@ test('waits while a job is pending and fetches its PDF once', async () => {
     } as Awaited<ReturnType<typeof SupersetClient.get>>)
     .mockResolvedValueOnce({
       ok: true,
+      url: `https://example.org/analytics/api/v1/canvas_print/jobs/${jobId}/result`,
       headers: new Headers({ 'Content-Type': 'application/pdf' }),
       blob: async () => blob,
     } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>);
@@ -78,6 +77,9 @@ test('waits while a job is pending and fetches its PDF once', async () => {
   await jest.advanceTimersByTimeAsync(750);
   const result = await pending;
   expect(result.blob).toBe(blob);
+  expect(result.previewUrl).toBe(
+    `https://example.org/analytics/api/v1/canvas_print/jobs/${jobId}/result`,
+  );
   expect(result.snapshotId).toBe(jobId);
   expect(fetch.mock.calls.map(([config]) => config.endpoint)).toEqual([
     `/api/v1/canvas_print/jobs/${jobId}`,
@@ -87,22 +89,18 @@ test('waits while a job is pending and fetches its PDF once', async () => {
 });
 
 test('a failed job reports diagnostics and never requests a PDF', async () => {
-  jest
-    .spyOn(SupersetClient, 'post')
-    .mockResolvedValue({
-      response: new Response(),
-      json: { job_id: jobId, snapshot_id: jobId },
-    } as Awaited<ReturnType<typeof SupersetClient.post>>);
-  const fetch = jest
-    .spyOn(SupersetClient, 'get')
-    .mockResolvedValue({
-      response: new Response(),
-      json: {
-        status: 'failed',
-        error_status: 504,
-        blocks: [{ node_id: 'chart', reason: 'not_ready' }],
-      },
-    } as Awaited<ReturnType<typeof SupersetClient.get>>);
+  jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    response: new Response(),
+    json: { job_id: jobId, snapshot_id: jobId },
+  } as Awaited<ReturnType<typeof SupersetClient.post>>);
+  const fetch = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    response: new Response(),
+    json: {
+      status: 'failed',
+      error_status: 504,
+      blocks: [{ node_id: 'chart', reason: 'not_ready' }],
+    },
+  } as Awaited<ReturnType<typeof SupersetClient.get>>);
   await expect(generateCanvasPdf(request)).rejects.toMatchObject({
     status: 504,
     referenceId: jobId,

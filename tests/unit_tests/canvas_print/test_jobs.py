@@ -72,3 +72,34 @@ def test_job_is_inaccessible_to_non_owner() -> None:
         pytest.raises(CanvasPdfSnapshotNotFoundError),
     ):
         get_job(uuid4())
+
+
+@pytest.mark.parametrize("existing_context", [False, True])
+def test_worker_uses_flask_context_for_job(existing_context: bool) -> None:
+    """Spawned workers need a context and eager tasks must retain their session."""
+    from types import SimpleNamespace
+
+    from flask import current_app, Flask
+
+    from superset.tasks.canvas_print import generate_canvas_pdf
+
+    worker_app = Flask("worker")
+    key = uuid4()
+    observed: list[str] = []
+    with (
+        Flask("caller").app_context(),
+        patch.dict(
+            "sys.modules",
+            {"superset.tasks.celery_app": SimpleNamespace(flask_app=worker_app)},
+        ),
+        patch(
+            "superset.tasks.canvas_print.has_app_context", return_value=existing_context
+        ),
+        patch(
+            "superset.tasks.canvas_print._generate_canvas_pdf",
+            side_effect=lambda *_: observed.append(current_app.name),
+        ) as run,
+    ):
+        generate_canvas_pdf.run(str(key), 42)
+        run.assert_called_once_with(key, 42)
+        assert observed == ["caller" if existing_context else "worker"]

@@ -20,18 +20,18 @@
 import { render, screen } from 'spec/helpers/testing-library';
 import CanvasPdfViewer from './CanvasPdfViewer';
 
-test('shows and replaces the generated object URL with an accessible title and fallback', () => {
-  const { rerender } = render(<CanvasPdfViewer objectUrl="blob:first" />);
+test('shows and replaces the generated PDF URL with an accessible title and fallback', () => {
+  const { rerender } = render(<CanvasPdfViewer previewUrl="/pdf/first" />);
   expect(screen.getByTitle('Generated Canvas PDF preview')).toHaveAttribute(
     'src',
-    'blob:first',
+    '/pdf/first',
   );
   expect(
     screen.getByText(/If your browser cannot display/),
   ).toBeInTheDocument();
-  rerender(<CanvasPdfViewer objectUrl="blob:second" />);
+  rerender(<CanvasPdfViewer previewUrl="/pdf/second" />);
   expect(screen.getByTitle('Generated Canvas PDF preview')).toHaveAttribute(
     'src',
-    'blob:second',
+    '/pdf/second',
   );
 });

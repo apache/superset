@@ -23,7 +23,7 @@ from datetime import datetime
 from uuid import UUID
 
 from celery.exceptions import SoftTimeLimitExceeded
-from flask import current_app
+from flask import current_app, has_app_context
 
 from superset import security_manager
 from superset.canvas_print.jobs import artifact_key, get_job, save_job
@@ -39,7 +39,19 @@ logger = logging.getLogger(__name__)
 @celery_app.task(name="canvas_pdf", soft_time_limit=60, time_limit=75)
 def generate_canvas_pdf(key_string: str, owner_id: int) -> None:
     """Render a committed snapshot as its requester and publish cached bytes."""
-    key = UUID(key_string)
+    if has_app_context():
+        _generate_canvas_pdf(UUID(key_string), owner_id)
+        return
+
+    # Spawned Celery workers can call run() without Superset's task wrapper.
+    from superset.tasks.celery_app import flask_app
+
+    with flask_app.app_context():
+        _generate_canvas_pdf(UUID(key_string), owner_id)
+
+
+def _generate_canvas_pdf(key: UUID, owner_id: int) -> None:
+    """Process a queued job within the worker's Flask application context."""
     user = security_manager.get_user_by_id(owner_id)
     if user is None or not user.is_active:
         return
@@ -58,7 +70,7 @@ def generate_canvas_pdf(key_string: str, owner_id: int) -> None:
             if timeout <= 0:
                 raise SoftTimeLimitExceeded()
             pdf = render_canvas_pdf(
-                get_url_path("CanvasView.print_view", key=key_string),
+                get_url_path("CanvasView.print_view", key=str(key)),
                 user,
                 job["area"],
                 timeout,

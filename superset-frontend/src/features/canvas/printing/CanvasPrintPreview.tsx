@@ -171,8 +171,8 @@ export default function CanvasPrintPreview({
         )}
         {result && (
           <CanvasPdfViewer
-            key={result.objectUrl}
-            objectUrl={result.objectUrl}
+            key={result.previewUrl}
+            previewUrl={result.previewUrl}
           />
         )}
       </Flex>

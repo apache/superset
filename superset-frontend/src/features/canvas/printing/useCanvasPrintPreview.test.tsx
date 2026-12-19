@@ -34,21 +34,10 @@ const pdf = {
   blob: new Blob(['%PDF-fixture']),
   filename: 'report.pdf',
   snapshotId: 'snapshot-1',
+  previewUrl: '/pdf/first',
 };
-const createUrl = jest.fn();
-const revokeUrl = jest.fn();
-const originalCreate = URL.createObjectURL;
-const originalRevoke = URL.revokeObjectURL;
-
 beforeEach(() => {
   generatePdf.mockReset();
-  createUrl
-    .mockReset()
-    .mockReturnValueOnce('blob:first')
-    .mockReturnValue('blob:second');
-  revokeUrl.mockReset();
-  URL.createObjectURL = createUrl;
-  URL.revokeObjectURL = revokeUrl;
 });
 
 function session() {
@@ -89,11 +78,6 @@ test('a stalled request times out with a reference ID and can be retried', async
   }
 });
 
-afterEach(() => {
-  URL.createObjectURL = originalCreate;
-  URL.revokeObjectURL = originalRevoke;
-});
-
 function deferred() {
   let resolve!: (value: GeneratedCanvasPdf) => void;
   let reject!: (reason: Error) => void;
@@ -104,12 +88,14 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-test('reuses the snapshot, replaces the URL, and cleans up on close', async () => {
-  generatePdf.mockResolvedValue(pdf);
+test('reuses the snapshot and replaces the preview URL', async () => {
+  generatePdf
+    .mockResolvedValueOnce(pdf)
+    .mockResolvedValue({ ...pdf, previewUrl: '/pdf/second' });
   const captured = session();
   const { result, unmount } = renderHook(() => useCanvasPrintPreview(captured));
   await waitFor(() =>
-    expect(result.current.result?.objectUrl).toBe('blob:first'),
+    expect(result.current.result?.previewUrl).toBe('/pdf/first'),
   );
   await act(async () =>
     result.current.generate({
@@ -120,10 +106,9 @@ test('reuses the snapshot, replaces the URL, and cleans up on close', async () =
   expect(generatePdf.mock.calls[0][0].snapshotId).toBeUndefined();
   expect(generatePdf.mock.calls[1][0].snapshotId).toBe(pdf.snapshotId);
   expect(generatePdf.mock.calls[1][0].values).toBe(captured.values);
-  expect(revokeUrl).toHaveBeenCalledWith('blob:first');
+  expect(result.current.result?.previewUrl).toBe('/pdf/second');
   expect(result.current.result?.blob).toBe(pdf.blob);
   unmount();
-  expect(revokeUrl).toHaveBeenCalledWith('blob:second');
 });
 
 test('a superseded success cannot replace a newer result or clear its loading state', async () => {
@@ -142,7 +127,7 @@ test('a superseded success cannot replace a newer result or clear its loading st
     first.resolve(pdf);
   });
   expect(result.current.generating).toBe(true);
-  expect(createUrl).not.toHaveBeenCalled();
+  expect(result.current.result).toBeUndefined();
   await act(async () => {
     second.resolve(pdf);
     await replacement;
@@ -163,7 +148,7 @@ test('a late failure cannot overwrite newer success', async () => {
   expect(result.current.result?.blob).toBe(pdf.blob);
 });
 
-test('close aborts and ignores results without creating a URL', async () => {
+test('close aborts the active request', async () => {
   const pending = deferred();
   generatePdf.mockReturnValue(pending.promise);
   const captured = session();
@@ -174,7 +159,6 @@ test('close aborts and ignores results without creating a URL', async () => {
   await act(async () => {
     pending.resolve(pdf);
   });
-  expect(createUrl).not.toHaveBeenCalled();
 });
 
 test('a failed regeneration keeps the old result and allows retry', async () => {

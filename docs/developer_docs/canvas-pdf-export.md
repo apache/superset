@@ -6,7 +6,8 @@ Enable `CANVAS` and `CANVAS_PDF_EXPORT` in `FEATURE_FLAGS`. Open a published
 Canvas and choose **Print / Export PDF** in its toolbar menu. Change the paper,
 orientation, or margins, then select **Apply settings** to regenerate. **Download
 PDF** saves the exact bytes shown in the preview. Drafts and historical version
-previews are not supported.
+previews are not supported. When `GRANULAR_EXPORT_CONTROLS` is enabled, users
+need `can_export_image` on `Superset` to generate or retrieve a PDF.
 
 ## Deployment
 
@@ -19,10 +20,10 @@ the corresponding Chromium version on the worker with
 reach Superset at `WEBDRIVER_BASEURL`.
 
 Set `DATA_CACHE_CONFIG` to a shared backend, such as Redis. In-memory and null
-caches cannot deliver the worker's PDF to the web process. If your Content
-Security Policy blocks the preview iframe, allow `blob:` in `frame-src` for the
-PDF viewer. The download button is available even in browsers that cannot show
-a PDF inline.
+caches cannot deliver the worker's PDF to the web process. The preview iframe loads
+the authenticated, same-origin PDF result URL. Allow same-origin frames if
+you customize your Content Security Policy. The download button is available
+even in browsers that cannot show a PDF inline.
 
 Queue expiry and worker rendering time are controlled by
 `CANVAS_PDF_QUEUE_TIMEOUT` and `CANVAS_PDF_RENDER_TIMEOUT`. Job and result expiry
@@ -37,7 +38,7 @@ The server captures published widget configuration and resolves filter scopes
 at submission. Applying new print settings reuses that snapshot and reruns data
 queries under the requesting user's permissions. The metastore retains job and
 snapshot records until expiry and pruning. PDF bytes expire in the shared cache;
-the browser keeps its downloaded copy for preview and download.
+the browser retains a copy for download while the preview is open.
 
 Supported content includes Markdown, ECharts, metric tiles, tables, filters,
 groups, and all panes in tabs. Tables use printable HTML and repeat headers across
