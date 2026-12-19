@@ -10890,6 +10890,9 @@ msgstr ""
 msgid "No items"
 msgstr ""
 
+msgid "No limit"
+msgstr ""
+
 msgid "No mapping"
 msgstr ""
 
@@ -11525,6 +11528,9 @@ msgid "Optional dimension used to split the chart into multiple candlestick seri
 msgstr ""
 
 msgid "Optional if your workgroup sets a result location."
+msgstr ""
+
+msgid "Optional maximum width in pixels for row header labels. Long labels will be truncated with an ellipsis and shown in a tooltip on hover."
 msgstr ""
 
 msgid "Optional metric drawn as a target tick on each row, using that row's own value, e.g. a per-region quota."
@@ -13321,6 +13327,9 @@ msgid "Row containing the headers to use as column names (0 is first line of dat
 msgstr ""
 
 msgid "Row height"
+msgstr ""
+
+msgid "Row label max width (px)"
 msgstr ""
 
 msgid "Row limit"
