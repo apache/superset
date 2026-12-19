@@ -7300,24 +7300,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
 
         if self.is_calendar_date_column(time_col):
-            # Calendar-date columns hold whole days -- a DATE column, or a
-            # string column stored in a date-only python_date_format -- so
-            # bounds round outward here, where the direction of each bound
-            # is known, rather than in convert_dttm or the strftime
-            # rendering, which render both bounds the same way and would
-            # truncate the end bound's day away (or, on SQLite/D1, keep a
-            # time of day that drops the start bound's day).
-            # Only a bound that already carried a time of day before
-            # adjustment rounds. A native DATE bound keeps its calendar
-            # date through the shift, but a date-only string column's naive
-            # bounds move with the dataset timezone or Hour Offset, and
-            # rounding a shifted midnight bound would widen a date-picker
-            # range by a day; leaving it unrounded renders it exactly as
-            # it rendered before whole-day rounding.
-            # adjust_time_bounds stays exact for callers that compare
-            # scopes against the unrounded instants; the partition mirror
-            # rounds the adjusted bounds through the same helper in
-            # _round_bounds_outward, so it stays at least as wide.
+            # Calendar-date columns hold whole days, so round here, where each
+            # bound's direction is known. Only bounds that carried a time of
+            # day before adjust_time_bounds round, so a midnight bound the
+            # dataset shift moved renders as it did before.
             start_dttm, end_dttm = round_date_bounds_outward(
                 start_dttm,
                 end_dttm,

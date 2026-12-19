@@ -47,7 +47,9 @@ assists people when migrating to a new version.
   In the Jinja `get_time_filter` macro this applies where the bounds
   render as date-typed literals — a `DATE` column or
   `target_type="DATE"` — and without `strftime`, compare `from_expr` with
-  `>=` and `to_expr` with `<`, as `to_expr` is exclusive. Bounds rendered
+  `>=` and `to_expr` with `<`, as `to_expr` is exclusive. Templates that
+  follow the old `<= {{ tf.to_expr }}` example now also include the day
+  after the range, so switch them to `<`. Bounds rendered
   through a custom Jinja `strftime` format are not rounded, so a date-only
   format compared with `<` drops the end day; use `target_type="DATE"`
   without `strftime` for whole-day bounds. Because each period keeps every
