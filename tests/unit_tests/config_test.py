@@ -892,3 +892,152 @@ def test_mysql_disallowed_tables_cover_mariadb_credentials() -> None:
     from superset.config import DISALLOWED_SQL_TABLES
 
     assert {"mysql.user", "mysql.global_priv"} <= DISALLOWED_SQL_TABLES["mysql"]
+
+
+def test_send_mime_email_uses_static_credentials(
+    mocker: MockerFixture,
+) -> None:
+    """
+    String SMTP_USER / SMTP_PASSWORD settings are used as-is to log in.
+    """
+    from email.mime.multipart import MIMEMultipart
+
+    from superset.utils import core as utils
+
+    smtp = mocker.patch("smtplib.SMTP")
+
+    utils.send_mime_email(
+        "from",
+        ["to"],
+        MIMEMultipart(),
+        _smtp_config(SMTP_USER="static_user", SMTP_PASSWORD="static_pw"),  # noqa: S106
+        dryrun=False,
+    )
+
+    smtp.return_value.login.assert_called_once_with("static_user", "static_pw")
+
+
+def test_send_mime_email_callable_password_is_read_on_every_send(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A callable SMTP_PASSWORD is called on every send, so a rotated password is
+    used without a restart, while a string SMTP_USER is still used as-is.
+    """
+    from email.mime.multipart import MIMEMultipart
+
+    from superset.utils import core as utils
+
+    smtp = mocker.patch("smtplib.SMTP")
+    password = mocker.Mock(side_effect=["old_pw", "new_pw"])
+    config = _smtp_config(SMTP_USER="static_user", SMTP_PASSWORD=password)
+
+    utils.send_mime_email("from", ["to"], MIMEMultipart(), config, dryrun=False)
+    utils.send_mime_email("from", ["to"], MIMEMultipart(), config, dryrun=False)
+
+    assert password.call_count == 2
+    assert smtp.return_value.login.call_args_list == [
+        mocker.call("static_user", "old_pw"),
+        mocker.call("static_user", "new_pw"),
+    ]
+
+
+def test_send_mime_email_callable_user_and_password(
+    mocker: MockerFixture,
+) -> None:
+    """
+    SMTP_USER and SMTP_PASSWORD can both be callables.
+    """
+    from email.mime.multipart import MIMEMultipart
+
+    from superset.utils import core as utils
+
+    smtp = mocker.patch("smtplib.SMTP")
+
+    utils.send_mime_email(
+        "from",
+        ["to"],
+        MIMEMultipart(),
+        _smtp_config(
+            SMTP_USER=lambda: "dynamic_user",
+            SMTP_PASSWORD=lambda: "dynamic_pw",
+        ),
+        dryrun=False,
+    )
+
+    smtp.return_value.login.assert_called_once_with("dynamic_user", "dynamic_pw")
+
+
+def test_send_mime_email_callable_returning_empty_skips_login(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A callable returning an empty password behaves like an empty string
+    setting: the server is treated as unauthenticated and login is skipped.
+    """
+    from email.mime.multipart import MIMEMultipart
+
+    from superset.utils import core as utils
+
+    smtp = mocker.patch("smtplib.SMTP")
+
+    utils.send_mime_email(
+        "from",
+        ["to"],
+        MIMEMultipart(),
+        _smtp_config(SMTP_USER="user", SMTP_PASSWORD=lambda: ""),
+        dryrun=False,
+    )
+
+    smtp.return_value.login.assert_not_called()
+    smtp.return_value.sendmail.assert_called_once()
+
+
+def test_send_mime_email_callable_error_closes_connection(
+    mocker: MockerFixture,
+) -> None:
+    """
+    If a credentials callable raises, the error propagates without sending
+    and the SMTP connection is still closed.
+    """
+    from email.mime.multipart import MIMEMultipart
+
+    from superset.utils import core as utils
+
+    smtp = mocker.patch("smtplib.SMTP")
+    password = mocker.Mock(side_effect=RuntimeError("secret store unavailable"))
+
+    with pytest.raises(RuntimeError, match="secret store unavailable"):
+        utils.send_mime_email(
+            "from",
+            ["to"],
+            MIMEMultipart(),
+            _smtp_config(SMTP_USER="user", SMTP_PASSWORD=password),
+            dryrun=False,
+        )
+
+    smtp.return_value.sendmail.assert_not_called()
+    smtp.return_value.quit.assert_called_once_with()
+
+
+def test_send_mime_email_dryrun_does_not_call_credentials(
+    mocker: MockerFixture,
+) -> None:
+    """
+    In dry-run mode no connection is opened, so credentials are never fetched.
+    """
+    from email.mime.multipart import MIMEMultipart
+
+    from superset.utils import core as utils
+
+    password = mocker.Mock(return_value="p")
+
+    utils.send_mime_email(
+        "from",
+        ["to"],
+        MIMEMultipart(),
+        _smtp_config(SMTP_USER="u", SMTP_PASSWORD=password),
+        dryrun=True,
+    )
+
+    password.assert_not_called()

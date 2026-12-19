@@ -2497,9 +2497,20 @@ FLASK_APP_MUTATOR = None
 SMTP_HOST = "localhost"
 SMTP_STARTTLS = True
 SMTP_SSL = False
-SMTP_USER = "superset"
 SMTP_PORT = 25
-SMTP_PASSWORD = "superset"  # noqa: S105
+# SMTP credentials, each either a string or a callable returning a string
+# (mirroring SLACK_API_TOKEN). A callable is called on every email send, so
+# rotated credentials (read from a file, a secrets endpoint, a database...) are
+# picked up without editing this file or restarting Superset. It runs in web and
+# Celery worker processes alike, so keep it fast (use a timeout on network calls)
+# and never log the returned secret. If it raises, the email is not sent and the
+# error propagates to the caller (e.g. the report execution is marked as failed).
+# example:
+#   def SMTP_PASSWORD() -> str:
+#       with open("/run/secrets/smtp_password") as f:
+#           return f.read().strip()
+SMTP_USER: Callable[[], str] | str | None = "superset"
+SMTP_PASSWORD: Callable[[], str] | str | None = "superset"  # noqa: S105
 SMTP_MAIL_FROM = "superset@superset.com"
 # If True creates a default SSL context with ssl.Purpose.SERVER_AUTH using the
 # default system root CA certificates. This makes STARTTLS/SSL connections to the
