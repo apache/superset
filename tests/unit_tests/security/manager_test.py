@@ -4414,6 +4414,7 @@ def _saved_sort_metric_query_context(
     *,
     sort_metric_key: str = "timeseries_limit_metric",
     order_desc: Optional[bool] = False,
+    viz_type: str = "handlebars",
 ) -> Any:
     """
     Build a guest query context for a chart with no saved query_context whose
@@ -4425,7 +4426,7 @@ def _saved_sort_metric_query_context(
         "label": "cnt",
     }
     params: dict[str, Any] = {
-        "viz_type": "handlebars",
+        "viz_type": viz_type,
         "query_mode": "aggregate",
         "groupby": ["status"],
         "metrics": [count_metric],
@@ -4435,6 +4436,7 @@ def _saved_sort_metric_query_context(
         params["order_desc"] = order_desc
     query_context = mocker.MagicMock()
     query_context.slice_.id = 1
+    query_context.slice_.viz_type = viz_type
     query_context.slice_.query_context = None
     query_context.slice_.params_dict = params
     query_context.form_data = {
@@ -4467,21 +4469,87 @@ def test_query_context_modified_orderby_saved_sort_metric_allowed(
     assert not query_context_modified(query_context)
 
 
-@pytest.mark.parametrize("ascending", [True, False])
+@pytest.mark.parametrize(
+    "viz_type,ascending",
+    [
+        ("handlebars", False),
+        ("pie", False),
+        ("pivot_table_v2", False),
+        ("echarts_timeseries_bar", False),
+        ("table", True),
+        ("ag-grid-table", True),
+        ("partition", True),
+        ("para", True),
+    ],
+)
 def test_query_context_modified_orderby_saved_sort_metric_unset_direction_allowed(
     mocker: MockerFixture,
+    viz_type: str,
     ascending: bool,
 ) -> None:
     """
-    Test that either default direction is allowed when order_desc is not saved.
+    Test that the chart's default direction is allowed when order_desc is not saved.
     """
     query_context = _saved_sort_metric_query_context(
         mocker,
         [(_SAVED_SORT_METRIC, ascending)],
         order_desc=None,
+        viz_type=viz_type,
     )
 
     assert not query_context_modified(query_context)
+
+
+@pytest.mark.parametrize(
+    "viz_type,ascending",
+    [
+        ("handlebars", True),
+        ("pie", True),
+        ("pivot_table_v2", True),
+        ("echarts_timeseries_bar", True),
+        ("table", False),
+        ("ag-grid-table", False),
+        ("partition", False),
+        ("para", False),
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_unset_direction_blocked(
+    mocker: MockerFixture,
+    viz_type: str,
+    ascending: bool,
+) -> None:
+    """
+    Test that the non-default direction is blocked when order_desc is not saved.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, ascending)],
+        order_desc=None,
+        viz_type=viz_type,
+    )
+
+    assert query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("viz_type", ["handlebars", "table"])
+def test_query_context_modified_orderby_saved_sort_metric_null_direction_uses_default(
+    mocker: MockerFixture,
+    viz_type: str,
+) -> None:
+    """
+    Test that a saved null order_desc is treated like an unsaved one.
+    """
+    default_ascending = viz_type == "table"
+    for ascending in (True, False):
+        query_context = _saved_sort_metric_query_context(
+            mocker,
+            [(_SAVED_SORT_METRIC, ascending)],
+            order_desc=None,
+            viz_type=viz_type,
+        )
+        query_context.slice_.params_dict["order_desc"] = None
+
+        assert query_context_modified(query_context) is (ascending != default_ascending)
 
 
 def test_query_context_modified_orderby_saved_sort_metric_direction_blocked(
