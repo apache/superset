@@ -492,8 +492,11 @@ def last_evaluated_sha(
     "evaluated": a run that failed before its suites ran (a checkout or runner
     failure) still counts as covering its head. It shows as failed on the
     branch, and re-running it recomputes the base. With `skip_failed`, only a
-    run that succeeded (or is still running) counts, for workflows whose
-    output a failed run never produced, such as published images.
+    run that succeeded counts, for workflows whose output a failed run never
+    produced, such as published images. A run with no conclusion does not
+    count either: with one concurrency group per branch, an earlier push run
+    still pending is a re-run (it keeps its run id), and it has published
+    nothing yet.
 
     Returns `EVALUATE_ALL` when no earlier run listed counts, or
     when the API cannot answer: either way the last run that covered anything
@@ -523,9 +526,7 @@ def last_evaluated_sha(
     earlier_runs = [run for run in runs if run["id"] < int(run_id)]
     for run in earlier_runs:
         conclusion = run.get("conclusion")
-        if conclusion == "cancelled" or (
-            skip_failed and conclusion not in (None, "success")
-        ):
+        if conclusion == "cancelled" or (skip_failed and conclusion != "success"):
             continue
         if run["head_sha"] in (sha, before_sha):
             return before_sha

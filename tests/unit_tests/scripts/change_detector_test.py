@@ -892,6 +892,29 @@ def test_last_evaluated_sha_skip_failed_passes_over_failed_runs(
     assert base == "built"
 
 
+def test_last_evaluated_sha_skip_failed_passes_over_a_queued_rerun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A re-run of a failed build keeps its run id and has no conclusion while
+    it waits behind this run, so it has published nothing yet: the diff starts
+    at the last run that succeeded, not at the re-run's head."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "rerun-of-failed", "conclusion": None},
+            {"id": 498, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    assert base == "built"
+
+
 def test_main_push_skip_failed_runs_rebuilds_after_a_failed_code_push(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

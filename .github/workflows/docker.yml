@@ -54,22 +54,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Master (and each release branch) gets frequent, sometimes bursty pushes,
-      # and docker-build's per-preset concurrency groups below are keyed on the
-      # branch, not the run: with cancel-in-progress: false, a burst queues
-      # several runs behind each other in the same group, and GitHub
-      # force-cancels all but the newest queued one regardless of
-      # cancel-in-progress — that shows up as a failing "Cancelled" check on an
-      # otherwise-fine commit instead of a clean "Skipped" one. Check up front
-      # whether this run is still building its branch's current tip and, if not,
-      # skip the whole matrix cleanly before it ever joins that queue. This job
-      # is outside the job-level groups, so it runs as soon as its run starts;
-      # push runs on one branch still wait for each other in the workflow-level
-      # group (see concurrency). Mirrors check-freshness in
-      # superset-docs-deploy.yml, which hit the same cancelled-vs-skipped
-      # problem first. A push run it finds stale is then cancelled by
-      # cancel-if-superseded, so the next run's change detection still covers
-      # this commit.
+      # Master (and each release branch) gets frequent, sometimes bursty pushes.
+      # Push runs on one branch share one workflow-level concurrency group (see
+      # concurrency above) with cancel-in-progress: false, so a burst queues
+      # behind the running run and GitHub keeps only the newest pending one,
+      # cancelling the runs it replaces. Those cancelled pushes are covered
+      # because change detection diffs from the last run that built (the
+      # since-last-run and skip-failed-runs inputs below). A run that does
+      # start can still be behind the branch tip by then, so check up front
+      # whether it is still building its branch's current commit and, if not,
+      # skip the matrix cleanly instead of publishing an older commit's
+      # images. Mirrors
+      # check-freshness in superset-docs-deploy.yml. A push run it finds stale
+      # is then cancelled by cancel-if-superseded, so the next run's change
+      # detection still covers this commit.
       - name: "Check whether this is still the branch's current commit"
         id: freshness
         env:
@@ -690,9 +688,12 @@ jobs:
       matrix:
         build_preset: ${{fromJson(needs.setup.outputs.matrix_config)}}
       fail-fast: false
-    # Apply concurrency after change detection. A docs-only push has no
-    # docker-build job and cannot replace a pending publisher. Publishing
-    # pushes queue so a slower run cannot overwrite mutable tags, while
+    # Push runs are already serialized per branch by the workflow-level
+    # group, where any newer push, docs-only included, replaces a pending
+    # run; the next run's change detection diffs from the last run that
+    # built, so a replaced code push is still built. This job-level group
+    # keeps publishing pushes queued so a slower run cannot overwrite
+    # mutable tags, while
     # superseded pull_request validation builds are cancelled as before --
     # otherwise every new commit on a PR would wait behind the abandoned
     # merge ref's build for up to the 60 minute job timeout.
