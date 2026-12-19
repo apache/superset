@@ -40,7 +40,7 @@ The purpose is to separate problem from possible solutions.
 
 In general, small PRs are always easier to review than large PRs. The best practice is to break your work into smaller independent PRs and refer to the same issue. This will greatly reduce turnaround time.
 
-If you wish to share your work which is not ready to merge yet, create a [Draft PR](https://github.blog/2019-02-14-introducing-draft-pull-requests/). This will enable maintainers and the CI runner to prioritize mature PR's.
+If you wish to share your work which is not ready to merge yet, create a [Draft PR](https://github.blog/2019-02-14-introducing-draft-pull-requests/). This will enable maintainers and the CI runner to prioritize mature PR's. Draft PRs skip the heavy CI workflows (unit, integration, Presto/Hive, Playwright, frontend and Docker builds). Marking the PR ready for review runs them in full.
 
 Finally, never submit a PR that will put master branch in broken state. If the PR is part of multiple PRs to complete a large feature and cannot work on its own, you can create a feature branch and merge all related PRs into the feature branch before creating a PR from feature branch to master.
 
@@ -163,7 +163,7 @@ Some labels are applied by CI rather than by hand, from rules kept on the projec
 
 - [Labeling Automation](https://github.com/apache/superset/wiki/Labeling-Automation) lists every wiki page that drives labels.
 - [Label Rosters](https://github.com/apache/superset/wiki/Label-Rosters) maps labels to GitHub handles, for labels that depend on who opened the PR or issue (for example `utsc2026`, for students contributing through a university course).
-- [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) maps `hold:audit-*` labels to file paths. A PR that changes one of those paths is held from merging until a reviewer listed in that label's section, other than the PR's author, has checked the risk described on that page and removed the label. If anyone else removes it, `check-hold-label` keeps failing and the next push puts the label back.
+- [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) maps `hold:audit-*` labels to file paths. A PR that changes one of those paths is held from merging until a reviewer has checked the risk described on that page and removed the label.
 
 A section on any of these pages can also list reviewers. CI requests a review from them when a PR gets that section's label (once the PR is out of draft), which is how path-based review requests work without a `CODEOWNERS` entry.
 
