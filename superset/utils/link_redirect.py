@@ -22,6 +22,7 @@ External links are rewritten to go through a redirect warning page so that
 recipients see a confirmation before navigating to an external site.
 """
 
+import html
 import logging
 import re
 from urllib.parse import quote, urlparse
@@ -58,13 +59,55 @@ def _get_redirect_base() -> str:
     return ""
 
 
-def _is_external(href: str, base_hosts: set[str]) -> bool:
-    """Return True if *href* points to an external host."""
-    parsed = urlparse(href)
-    # Only rewrite http(s) links with a host that differs from ours
-    if parsed.scheme not in ("http", "https"):
-        return False
-    return bool(parsed.netloc) and parsed.netloc.lower() not in base_hosts
+def _canonical_external_target(
+    href: str,
+    base_hosts: set[str],
+    default_scheme: str,
+) -> str | None:
+    """
+    Return the absolute http(s) URL *href* navigates to, if it is external.
+
+    The href is read the way a browser reads it, not the way
+    :func:`urllib.parse.urlparse` does. A protocol-relative href
+    (``//host/path``) and its backslash spellings (``\\\\host/path``,
+    ``/\\host/path``) name a host despite carrying no scheme, and a
+    special-scheme href with missing slashes (``https:host/path``) names
+    one despite carrying no authority for urlparse to find. Checking only
+    ``scheme in ("http", "https") and netloc`` lets every one of those
+    spellings reach the recipient unwarned.
+
+    The returned target is canonicalised to an absolute http(s) URL: the
+    redirect warning page refuses protocol-relative and backslash targets,
+    so handing it the href as written would strand the recipient on a
+    blocked page instead of warning them. A protocol-relative href takes
+    the scheme of the redirect base, which is the scheme the deployment
+    itself is reached over.
+
+    Internal and relative hrefs return ``None`` and are left untouched;
+    that includes a link already pointing at this deployment's own
+    redirect page, so no separate double-redirect guard is needed. An
+    external URL whose path merely contains a ``/redirect/`` segment is
+    still external and is rewritten like any other.
+    """
+    # The href as written in HTML encodes characters such as the query
+    # separator (``&amp;``); decode before classifying so the target is
+    # the URL the browser would have followed.
+    normalized = normalize_redirect_url(html.unescape(href.strip()))
+    parsed = urlparse(normalized)
+
+    if parsed.scheme in ("http", "https"):
+        scheme = parsed.scheme
+        rest = normalized[len(scheme) + 1 :].lstrip("/")
+    elif not parsed.scheme and normalized.startswith("//"):
+        scheme = default_scheme
+        rest = normalized.lstrip("/")
+    else:
+        return None
+
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    if not authority or authority.lower() in base_hosts:
+        return None
+    return f"{scheme}://{rest}"
 
 
 def _replace_href(
@@ -74,16 +117,13 @@ def _replace_href(
 ) -> str:
     """Regex replacer: rewrite external hrefs to go through the redirect page."""
     prefix, quote_char, href = match.group(1), match.group(2), match.group(3)
-    href = href.strip()
 
-    # Don't double-redirect
-    if "/redirect/" in href:
+    default_scheme = urlparse(redirect_base).scheme or "https"
+    target = _canonical_external_target(href, base_hosts, default_scheme)
+    if target is None:
         return match.group(0)
 
-    if not _is_external(href, base_hosts):
-        return match.group(0)
-
-    redirect_url = f"{redirect_base}/redirect/?url={quote(href, safe='')}"
+    redirect_url = f"{redirect_base}/redirect/?url={quote(target, safe='')}"
     return f"{prefix}{quote_char}{redirect_url}{quote_char}"
 
 
@@ -125,21 +165,37 @@ def process_html_links(html_content: str) -> str:
 # encoded TAB only disappears after the browser parses the URL.
 _URL_STRIPPED_CONTROL_CHARS = re.compile(r"[\t\n\r]|%09|%0[ADad]")
 
+# Leading/trailing C0 controls and space, which the WHATWG URL parser also
+# removes before parsing. ``str.strip()`` alone leaves most C0 controls in
+# place, so a href like ``\x01//host`` would not read as protocol-relative
+# here even though the recipient's browser navigates to ``//host``; and
+# urllib, which does skip leading C0 controls when reading the scheme,
+# would report ``https`` for ``\x01https://host`` while the string still
+# carries the control character.
+_URL_EDGE_CONTROL_CHARS = re.compile(r"^[\s\x00-\x1f]+|[\s\x00-\x1f]+$")
+
 
 def normalize_redirect_url(url: str) -> str:
     """
     Return *url* in the form a browser will parse it, so the safety check and
     the value that is ultimately emitted agree on a single string.
 
-    Browsers (per the WHATWG URL spec) drop the TAB/LF/CR characters that the
-    URL parser removes (plus their percent-encoded forms, which some browsers
-    also strip when following a ``Location`` header) and treat backslashes as
-    forward slashes in special schemes, while urllib does neither. Applying
-    both transformations up front means :func:`is_safe_redirect_url` inspects
-    the same string a caller should emit, rather than a stricter normalized
-    form diverging from a looser original.
+    Browsers (per the WHATWG URL spec) remove leading/trailing C0 controls
+    and space, drop the TAB/LF/CR characters that the URL parser removes
+    (plus their percent-encoded forms, which some browsers also strip when
+    following a ``Location`` header), and treat backslashes as forward
+    slashes in special schemes, while urllib does neither consistently.
+    Applying these transformations up front means
+    :func:`is_safe_redirect_url` inspects the same string a caller should
+    emit, rather than a stricter normalized form diverging from a looser
+    original.
     """
-    stripped = _URL_STRIPPED_CONTROL_CHARS.sub("", url.strip())
+    # Strip the edges again after removing TAB/LF/CR: deleting a
+    # percent-encoded TAB at the edge can expose a C0 control behind it
+    # (``%09\x01//host``), which the browser would then also remove.
+    stripped = _URL_EDGE_CONTROL_CHARS.sub("", url)
+    stripped = _URL_STRIPPED_CONTROL_CHARS.sub("", stripped)
+    stripped = _URL_EDGE_CONTROL_CHARS.sub("", stripped)
     return stripped.replace("\\", "/")
 
 
