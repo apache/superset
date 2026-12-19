@@ -491,6 +491,25 @@ def test_render_and_authorize_sql_templating_off(app_context: None) -> None:
     assert security_manager.raise_for_access.call_args.kwargs["rendered_sql"] == sql
 
 
+@pytest.mark.parametrize("name", ["a.b.c.d", ""])
+def test_render_and_authorize_sql_rejects_a_malformed_partition_table(
+    name: str, app_context: None
+) -> None:
+    """A malformed partition macro table name is a parse error."""
+    from superset.exceptions import SupersetParseError
+
+    database = _presto_database()
+    sql = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('NAME') }}'"
+    sql = sql.replace("NAME", name)
+    with (
+        mock.patch("superset.security_manager"),
+        pytest.raises(SupersetParseError, match="Invalid table name"),
+    ):
+        render_and_authorize_sql(database, sql, {}, catalog=None, schema="main")
+
+    database.db_engine_spec.latest_partition.assert_not_called()
+
+
 def test_scan_partition_macros_returns_tables_and_unresolvable_flag(
     app_context: None,
 ) -> None:

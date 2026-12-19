@@ -511,7 +511,7 @@ def test_delayed_confirmation_executes_original_template_once(
     renders = []
 
     class ChangingProcessor(BaseTemplateProcessor):
-        def process_template(self, sql: str, **kwargs: Any) -> str:
+        def process_template(self, sql: str, /, **kwargs: Any) -> str:
             renders.append(sql)
             return f"SELECT {len(renders)}"
 
@@ -690,6 +690,29 @@ def test_sql_lab_api_reports_access_denial(
     assert response.status_code == 403, response.json
     assert response.json["errors"][0]["error_type"] == denial.error_type
     assert session.query(Query).one().status == status
+    estimate.assert_not_called()
+
+
+def test_warning_access_check_failure_discards_preparation(
+    preparation: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """An internal validator failure must not be reported as a permission denial."""
+    _, database, estimate = preparation
+    mocker.patch(
+        "superset.sqllab.api.CanAccessQueryValidatorImpl.validate",
+        side_effect=RuntimeError("unexpected"),
+    )
+    query = {"database_id": database.id, "sql": "SELECT 1"}
+    response = client.post(
+        "/api/v1/sqllab/warning/",
+        json={**query, "execution": {**query, "client_id": "http001"}},
+    )
+    assert response.status_code == 500, response.json
+    assert session.query(Query).one().status == QueryStatus.DISCARDED
     estimate.assert_not_called()
 
 

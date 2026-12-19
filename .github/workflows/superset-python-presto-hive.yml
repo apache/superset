@@ -32,6 +32,7 @@ jobs:
       pull-requests: read
     outputs:
       python: ${{ steps.check.outputs.python }}
+      db-engines: ${{ steps.check.outputs.db-engines }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,9 +46,15 @@ jobs:
           # Covers pushes whose queued runs were replaced (see concurrency).
           since-last-run: true
 
+  # On pull requests both legs run only for changes to what they exercise (the
+  # "db-engines" group in scripts/change_detector.py); a skipped job still
+  # reports success to the required check. Pushes run them on any Python
+  # change, so a regression from outside the group still shows up on master.
   test-postgres-presto:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: >-
+      needs.changes.outputs.python == 'true' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -125,7 +132,10 @@ jobs:
 
   test-postgres-hive:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    # See test-postgres-presto.
+    if: >-
+      needs.changes.outputs.python == 'true' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:

@@ -255,6 +255,7 @@ def render_and_authorize_sql(
     :raises SupersetSecurityException: If the user cannot access the SQL
     :raises jinja2.exceptions.TemplateError: If the template could not be rendered
     :raises SupersetParseError: If the SQL could not be parsed for the check
+    :raises SupersetTemplateException: If the template could not be rendered
     """
     # pylint: disable=import-outside-toplevel
     from superset import security_manager

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from flask_babel import lazy_gettext as _
 
 from superset.errors import SupersetError, SupersetErrorType
-from superset.exceptions import SupersetException
+from superset.exceptions import SupersetException, SupersetSecurityException
 
 if TYPE_CHECKING:
     from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
@@ -90,8 +90,6 @@ QUERY_IS_FORBIDDEN_TO_ACCESS_REASON_MESSAGE = "can not access the query"
 
 
 class QueryIsForbiddenToAccessException(SqlLabException):
-    status = 403
-
     def __init__(
         self,
         sql_json_execution_context: SqlJsonExecutionContext,
@@ -103,3 +101,5 @@ class QueryIsForbiddenToAccessException(SqlLabException):
             QUERY_IS_FORBIDDEN_TO_ACCESS_REASON_MESSAGE,
             exception,
         )
+        if isinstance(exception, SupersetSecurityException):
+            self.status = 403
