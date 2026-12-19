@@ -3388,9 +3388,6 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "alias",
                 exp.TableAlias(this=exp.to_identifier("__superset_limit")),
             )
-            # Keep CTEs at statement level rather than inside the derived table.
-            if cte := subquery.this.args.pop("with_", None):
-                self._parsed.set("with_", cte)
         else:
             super().cap_limit_value(limit, method)
 
@@ -3481,7 +3478,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # modifiers stay in the subquery, where ClickHouse keeps honoring
             # them: a wrapped `WITH TOTALS` query still emits its totals block,
             # and `WITH ROLLUP`/`WITH CUBE` still emit their extra rows.
-            for modifier in ("format", "settings"):
+            # Keep CTEs and top-level modifiers at statement level rather than
+            # inside the derived table.
+            for modifier in ("with_", "format", "settings"):
                 if value := inner.args.pop(modifier, None):
                     wrapper.set(modifier, value)
 

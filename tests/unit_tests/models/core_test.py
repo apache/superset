@@ -2637,6 +2637,32 @@ def test_apply_limit_to_sql_bounds_tsql_without_derived_tables(
     assert database.apply_limit_to_sql(sql, 2) == SQLScript(expected, "mssql").format()
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_apply_limit_to_sql_wrap_sql_hoists_cte(
+    force: bool, mocker: MockerFixture
+) -> None:
+    """Hoist CTEs out of WRAP_SQL derived tables so the wrapped SQL executes."""
+    db = Database(database_name="test_database", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(
+        db,
+        "get_db_engine_spec",
+        return_value=mocker.Mock(
+            engine="sqlite",
+            limit_method=LimitMethod.WRAP_SQL,
+            get_limit_method=mocker.Mock(return_value=LimitMethod.WRAP_SQL),
+        ),
+    )
+    sql = (
+        "WITH numbers AS (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3) "
+        "SELECT n FROM numbers"
+    )
+    limited = db.apply_limit_to_sql(sql, 2, force=force)
+
+    assert limited.startswith("WITH numbers AS (")
+    with sqlite3.connect(":memory:") as connection:
+        assert connection.execute(limited).fetchall() == [(1,), (2,)]
+
+
 def test_database_execute_delegates_to_sql_executor(mocker: MockerFixture) -> None:
     """Test that Database.execute() delegates to SQLExecutor.execute()."""
     from unittest.mock import MagicMock
