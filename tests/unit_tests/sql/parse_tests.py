@@ -2517,6 +2517,26 @@ def test_is_mutating_keyword_only_statements(
     assert SQLStatement(sql, engine).is_mutating() is expected
 
 
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("MOVE c", "postgresql"),
+        ("CLOSE c", "postgresql"),
+        ("DEALLOCATE x", "postgresql"),
+        ("HELP 'contents'", "mysql"),
+        ("XA RECOVER", "mysql"),
+        ("EXISTS t", "clickhouse"),
+    ],
+)
+def test_is_mutating_keyword_only_reads_are_mutating(sql: str, engine: str) -> None:
+    """
+    These statements only read, but they are keyword-only and get the same
+    treatment as other commands. This is intended: keyword-only statements are
+    treated as commands and fail closed, so don't "fix" these to non-mutating.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is True
+
+
 @pytest.mark.parametrize("engine", ["hive", "spark"])
 def test_load_data_target_table_is_extracted(engine: str) -> None:
     """
