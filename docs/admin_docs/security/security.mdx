@@ -873,6 +873,40 @@ sessions. Turning the account back on doesn't restore those sessions; the user s
 If Superset can't read the account's state, for example while the metadata database is
 unreachable, the request isn't signed out.
 
+### Deleting users
+
+An Admin can delete a user from the user list or with the user REST API
+(`DELETE /api/v1/security/users/<pk>`), including a user who has created or changed charts,
+dashboards, datasets or other objects. If you only want to stop someone from signing in,
+disabling the account (above) keeps the user and everything that refers to it.
+
+When a user is deleted:
+
+- **Personal state is deleted with the user:** their favorites, SQL Lab tabs, user attributes
+  and favorite tags.
+- **Audit references are cleared and the rows are kept.** The objects the user created or
+  changed stay, but their created by, changed by and last saved by fields become empty.
+  The same goes for the user's entries in the action log and query history, and for the owner
+  of their saved queries.
+- **Saved queries with no owner can be edited and deleted by Admins**, so the deleted user's
+  saved queries remain manageable.
+- **Alerts and reports are checked.** An active alert or report that would have nobody left
+  to run as is deactivated. One that can still resolve an executor stays active and may run
+  as a different user from then on, such as its creator. Review the alerts and reports the
+  user was involved in after deleting the account.
+
+A delete is refused, with HTTP 422 from the API and a message that gives the reason, for:
+
+- Your own account.
+- The last active administrator. An inactive administrator can be deleted, since that
+  doesn't change how many active administrators there are.
+- An account named as a `FixedExecutor` in `ALERT_REPORTS_EXECUTORS`, `THUMBNAIL_EXECUTORS`
+  or `CACHE_WARMUP_EXECUTORS`, or as `SUPERSET_CACHE_WARMUP_USER`. Change the setting first.
+  Usernames are compared without regard to case unless `AUTH_USERNAME_CI` is `False`.
+
+Deleting several users at once from the user list deletes them one at a time. A user whose
+delete is refused is reported with its reason, and the others are still deleted.
+
 ### Reset a user password from the command line
 
 For accounts that use Superset's database authentication (`AUTH_TYPE = AUTH_DB`),
