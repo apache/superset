@@ -23,7 +23,7 @@ from marshmallow.exceptions import ValidationError
 
 from superset.commands.base import BaseCommand
 from superset.commands.dashboard.importers import v1
-from superset.commands.exceptions import CommandInvalidError
+from superset.commands.exceptions import CommandException, CommandInvalidError
 from superset.commands.importers.exceptions import IncorrectVersionError
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,17 @@ class ImportDashboardsCommand(BaseCommand):
             except (CommandInvalidError, ValidationError):
                 # found right version, but file is invalid
                 logger.info("Command failed validation")
+                raise
+            except CommandException as ex:
+                # already classified by the inner command (e.g. a 403
+                # ForbiddenError wrapped as ImportAssetError); only
+                # re-escalate to Sentry-triggering ERROR level for true
+                # 5xx failures, matching the status-based logging in
+                # superset/commands/importers/v1/errors.py
+                if getattr(ex, "status", 500) >= 500:
+                    logger.exception("Error running import command")
+                else:
+                    logger.warning("Error running import command", exc_info=True)
                 raise
             except Exception:
                 # validation succeeded but something went wrong
