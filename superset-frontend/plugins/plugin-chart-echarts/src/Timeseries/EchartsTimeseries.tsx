@@ -38,7 +38,12 @@ import type {
   ECElementEvent,
   ViewRootGroup,
 } from 'echarts/types/src/util/types';
-import type { YAxisComponentOption } from 'echarts';
+import type {
+  EChartsType,
+  XAxisComponentOption,
+  YAxisComponentOption,
+} from 'echarts';
+import type GridModel from 'echarts/types/src/coord/cartesian/GridModel';
 import type GlobalModel from 'echarts/types/src/model/Global';
 import type ComponentModel from 'echarts/types/src/model/Component';
 import {
@@ -73,7 +78,11 @@ import {
   TimeseriesChartTransformedProps,
   TimeseriesCustomLegend,
 } from './types';
-import { applyHighlightOpacity, formatSeriesName } from '../utils/series';
+import {
+  applyHighlightOpacity,
+  formatSeriesName,
+  measureTextWidth,
+} from '../utils/series';
 import {
   getCategoryAxisValues,
   getTemporalBucketDrillByFilter,
@@ -93,6 +102,30 @@ const TIMER_DURATION = 300;
 const MAX_CUSTOM_LEGEND_HEIGHT = 160;
 const MAX_CUSTOM_LEGEND_HEIGHT_RATIO = 0.3;
 const MIN_TIMESERIES_PLOT_HEIGHT = 80;
+
+function getGridRect(chart: EChartsType) {
+  try {
+    const model = (
+      chart as unknown as { getModel: () => GlobalModel }
+    ).getModel();
+    const grid = model.getComponent('grid', 0) as GridModel | undefined;
+    return grid?.coordinateSystem?.getRect();
+  } catch {
+    // The grid may not be available during initialization or disposal.
+    return undefined;
+  }
+}
+
+function fitAxisTitle(
+  axis: XAxisComponentOption | YAxisComponentOption,
+  maxWidth: number,
+) {
+  return {
+    ...axis,
+    nameTruncate: { ...axis.nameTruncate, maxWidth },
+    tooltip: { ...axis.tooltip, show: true },
+  };
+}
 
 const ScrollLegendControlsOverlay = styled.div<{
   controlBottomOffset: number;
@@ -312,29 +345,11 @@ export default function EchartsTimeseries({
     const drawHandle = () => {
       // Cap the handle to the plot area so it doesn't run through the
       // legend above or the axis labels below.
-      let gridRect = { top: 0, height: chart.getHeight() };
-      try {
-        const rect = (
-          chart as unknown as {
-            getModel: () => {
-              getComponent: (
-                type: string,
-                index: number,
-              ) => {
-                coordinateSystem: {
-                  getRect: () => { y: number; height: number };
-                };
-              };
-            };
-          }
-        )
-          .getModel()
-          .getComponent('grid', 0)
-          .coordinateSystem.getRect();
-        gridRect = { top: rect.y, height: rect.height };
-      } catch {
-        // fall back to the full chart height
-      }
+      const rect = getGridRect(chart);
+      const gridRect = {
+        top: rect?.y ?? 0,
+        height: rect?.height ?? chart.getHeight(),
+      };
       let px: number;
       try {
         [px] = [chart.convertToPixel({ xAxisIndex: 0 }, baselineX) as number];
@@ -1010,6 +1025,45 @@ export default function EchartsTimeseries({
   const yAxis = Array.isArray(echartOptions.yAxis)
     ? undefined
     : (echartOptions.yAxis as YAxisComponentOption | undefined);
+  const bottomAxis = Array.isArray(echartOptions.xAxis)
+    ? undefined
+    : (echartOptions.xAxis as XAxisComponentOption | undefined);
+  const topAxis = yAxis?.nameLocation === 'end' ? yAxis : undefined;
+  const [titleWidths, setTitleWidths] = useState<{ x?: number; y?: number }>(
+    {},
+  );
+  const fitSideTitles = isVerticalLegend && renderedXAxis === 'xAxis';
+  if (customLegend) {
+    // WithLegend takes space from the canvas and containLabel shifts the
+    // axes for tick labels. Only redraw if a title's available width changes.
+    const labelWidth = (axis?: XAxisComponentOption | YAxisComponentOption) =>
+      axis?.name
+        ? Math.min(
+            measureTextWidth(axis.name, theme),
+            axis.nameTruncate?.maxWidth ?? Infinity,
+          )
+        : 0;
+    const xWidth = labelWidth(bottomAxis);
+    const yWidth = labelWidth(topAxis);
+    eventHandlers.rendered = () => {
+      if (!fitSideTitles || (!xWidth && !yWidth)) return;
+      const chart = echartRef.current?.getEchartInstance();
+      if (!chart) return;
+      const rect = getGridRect(chart);
+      if (!rect) return;
+      // X is centered over the plot. Long top Y titles start at the Y axis.
+      const center = rect.x + rect.width / 2;
+      const width = chart.getWidth();
+      const xRoom = Math.max(
+        1,
+        Math.floor(2 * Math.min(center, width - center)),
+      );
+      const yRoom = Math.max(1, Math.floor(width - rect.x));
+      const x = xWidth > xRoom ? xRoom : undefined;
+      const y = yWidth > yRoom ? yRoom : undefined;
+      if (x !== titleWidths.x || y !== titleWidths.y) setTitleWidths({ x, y });
+    };
+  }
   const rightHeaderHeight = formData.zoomable
     ? TIMESERIES_CONSTANTS.legendRightTopOffset
     : yAxis?.name && yAxis.nameLocation === 'end' && yAxis.axisLabel?.width
@@ -1161,7 +1215,21 @@ export default function EchartsTimeseries({
       refs={refs}
       height={chartHeight}
       width={chartWidth}
-      echartOptions={chartEchartOptions}
+      echartOptions={
+        fitSideTitles && (titleWidths.x || titleWidths.y)
+          ? {
+              ...chartEchartOptions,
+              ...(bottomAxis &&
+                titleWidths.x && {
+                  xAxis: fitAxisTitle(bottomAxis, titleWidths.x),
+                }),
+              ...(topAxis &&
+                titleWidths.y && {
+                  yAxis: fitAxisTitle(topAxis, titleWidths.y),
+                }),
+            }
+          : chartEchartOptions
+      }
       eventHandlers={eventHandlers}
       queryEventHandlers={queryEventHandlers}
       zrEventHandlers={zrEventHandlers}
