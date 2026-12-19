@@ -437,3 +437,33 @@ test('removedHolds: re-adds the hold when no trigger run or too many files are f
   const tooMany = fakeGitHub({ removals: [['hold:audit-config']], after: [CONFIG_CHANGE, ...many] }).github;
   assert.deepEqual(await removedHoldsFor(tooMany), []);
 });
+
+test('writePathConfig writes the informational path labels to their own file', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-labels-'));
+  const saved = { fetch: global.fetch, temp: process.env.RUNNER_TEMP };
+  process.env.RUNNER_TEMP = temp;
+  const outputs = {};
+  const core = { setOutput: (name, value) => (outputs[name] = value), warning: () => {} };
+  const context = { repo: { owner: 'o', repo: 'r' } };
+  try {
+    global.fetch = async () => ({ ok: true, status: 200, text: async () => '## doc\n- `docs/**`\n' });
+    await wiki.writePathConfig({ github: null, context, core }, { required: [], optional: ['paths'], file: 'info.yml' });
+    assert.equal(outputs.config, path.join(temp, 'info.yml'));
+    assert.equal(outputs.labels, '1');
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(outputs.config, 'utf8'))), ['doc']);
+
+    // An unreadable Path-Labels page only warns and writes an empty config.
+    global.fetch = async () => ({ ok: false, status: 404, text: async () => '' });
+    await wiki.writePathConfig({ github: null, context, core }, { required: [], optional: ['paths'], file: 'info.yml' });
+    assert.equal(outputs.labels, '0');
+    assert.deepEqual(JSON.parse(fs.readFileSync(outputs.config, 'utf8')), {});
+  } finally {
+    global.fetch = saved.fetch;
+    if (saved.temp === undefined) delete process.env.RUNNER_TEMP;
+    else process.env.RUNNER_TEMP = saved.temp;
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});

@@ -560,8 +560,16 @@ async function labelRosterAuthor({ github, context, core }) {
  *
  * With `pull` ({ number, sha }), leaves out the hold labels `removedHolds`
  * finds a person took off that PR, so the labeler does not put them back.
+ *
+ * `file` names the configuration file in RUNNER_TEMP, so the gating hold
+ * labels and the informational path labels can each get their own file and
+ * their own labeler step. Also sets the output `labels`, the number of
+ * labels in the file.
  */
-async function writePathConfig({ github, context, core }, { required = ['holds'], optional = [], pull = null } = {}) {
+async function writePathConfig(
+  { github, context, core },
+  { required = ['holds'], optional = [], pull = null, file = 'wiki-path-labels.yml' } = {},
+) {
   const rules = new Map();
   const reviewers = new Map();
   for (const kind of [...optional, ...required]) {
@@ -580,9 +588,10 @@ async function writePathConfig({ github, context, core }, { required = ['holds']
   }
 
   // JSON is valid YAML, so the labeler reads this file as-is.
-  const file = path.join(process.env.RUNNER_TEMP, 'wiki-path-labels.yml');
-  fs.writeFileSync(file, JSON.stringify(labelerConfig(rules), null, 2));
-  core.setOutput('config', file);
+  const config = path.join(process.env.RUNNER_TEMP, file);
+  fs.writeFileSync(config, JSON.stringify(labelerConfig(rules), null, 2));
+  core.setOutput('config', config);
+  core.setOutput('labels', String(rules.size));
   core.setOutput('reviewers', JSON.stringify(Object.fromEntries(reviewers)));
 }
 
