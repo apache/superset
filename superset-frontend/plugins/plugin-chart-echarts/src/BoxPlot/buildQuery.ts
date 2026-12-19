@@ -46,6 +46,11 @@ export default function buildQuery(formData: BoxPlotQueryFormData) {
               sqlExpression: col,
               label: col,
               expressionType: 'SQL',
+              // A semantic view accepts only its own dimensions, so mark the
+              // grained column as a reference to one rather than custom SQL.
+              ...(formData.datasource?.endsWith('__semantic_view')
+                ? { isColumnReference: true }
+                : {}),
             } as AdhocColumn;
           }
           return col;

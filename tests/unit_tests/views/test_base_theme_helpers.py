@@ -707,7 +707,6 @@ class TestBrandAppNameFallback:
 
         result = get_spa_template_context("app")
 
-        # Should use the theme's brandAppName
         assert result["default_title"] == "My Custom App"
         # Theme tokens should have brandAppName
         theme_tokens = result["theme_tokens"]
@@ -775,7 +774,6 @@ class TestBrandAppNameFallback:
 
         result = get_spa_template_context("app")
 
-        # Should use default "Superset"
         assert result["default_title"] == "Superset"
         # Theme tokens should keep "Superset"
         theme_tokens = result["theme_tokens"]
@@ -901,10 +899,8 @@ class TestBrandAppNameFallback:
 
         mock_payload.return_value = {"common": {"theme": original_theme_data}}
 
-        # Call get_spa_template_context
         result = get_spa_template_context("app")
 
-        # Verify the function result has the updated brandAppName
         assert result["default_title"] == "Test App"
         theme_tokens = result["theme_tokens"]
         assert theme_tokens["brandAppName"] == "Test App"
