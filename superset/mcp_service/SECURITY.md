@@ -246,6 +246,8 @@ MCP_EMBEDDED_GUEST_AUTH_ENABLED = True        # opt-in for the MCP transport (de
   source, so a guest is never downgraded to API-key / `MCP_DEV_USERNAME` / `g.user`.
 - Data access is scoped by core's existing `raise_for_access` (dataset allowlist,
   dashboard access, RLS) — guests only reach their token's resources.
+- Guest tokens carry no scopes, so they are refused (HTTP 403) when
+  `MCP_REQUIRED_SCOPES` is set with `MCP_AUTH_ENABLED` (see Required Scopes).
 - Guests are default-deny: they may call only the tools in `MCP_GUEST_ALLOWED_TOOLS`
   (dashboard and chart read tools, scoped to the token's dashboards), enforced at
   both tool listing and call time regardless of `MCP_RBAC_ENABLED`. Every other
@@ -415,40 +417,29 @@ except SupersetSecurityException as e:
     raise ValueError(f"Access denied: {e}")
 ```
 
-### JWT Scope Validation
+### Required Scopes
 
-Future implementation will support scope-based authorization:
+`MCP_REQUIRED_SCOPES` lists scopes every token must carry to be accepted at the
+transport:
 
 ```python
 # superset_config.py
-MCP_REQUIRED_SCOPES = ["superset:read"]  # Minimum scopes required
+MCP_REQUIRED_SCOPES = ["superset:read"]
 ```
 
-**Scope Hierarchy**:
-- `superset:read`: List and view resources
-- `superset:chart:create`: Create new charts
-- `superset:chart:update`: Update existing charts
-- `superset:chart:delete`: Delete charts
-- `superset:dashboard:create`: Create dashboards
-- `superset:sql:execute`: Execute SQL queries
-- `superset:admin`: Full administrative access
+It is enforced only when JWT auth is on (`MCP_AUTH_ENABLED = True`):
 
-**Scope Enforcement** (future):
+- **JWT**: the JWT verifier rejects a token missing any required scope (HTTP 401).
+- **API key**: `CompositeTokenVerifier` inherits the JWT verifier's required
+  scopes, and FastMCP's transport refuses (HTTP 403) a key whose stored scopes
+  don't include all of them, including a key with no scopes.
+- **Embedded guest token**: guest tokens carry no scopes, so every guest token is
+  refused (HTTP 403) while `MCP_REQUIRED_SCOPES` is set.
 
-```python
-@mcp.tool
-@mcp_auth_hook
-@require_scopes(["superset:chart:create"])
-def generate_chart(...) -> ChartResponse:
-    # Only proceeds if JWT contains required scope
-    ...
-```
-
-**Scope Validation Logic**:
-1. Extract `scopes` array from JWT payload
-2. Check if all required scopes present
-3. Deny access if any scope missing
-4. Log denied attempts for audit
+With `MCP_AUTH_ENABLED = False` the setting is not enforced on API keys or guest
+tokens. The startup log states which of these applies. Per-tool scope checks
+(`superset:read`, `superset:<resource>:<action>`, ...) are separate and are
+described in the admin docs under "Token scopes and tool access".
 
 ## Session and CSRF Handling
 

@@ -235,9 +235,11 @@ class CompositeTokenVerifier(TokenVerifier):
                     token=token,
                     client_id="api_key",
                     validated_username=username,
-                    # Preserve the key's own scopes exactly. An empty list
-                    # means "no scopes advertised" and therefore retains the
-                    # RBAC-only behavior for existing unscoped API keys.
+                    # Preserve the key's own scopes exactly. FastMCP's
+                    # transport refuses (HTTP 403) a key that lacks any of
+                    # ``self.required_scopes``, including an unscoped key.
+                    # When none are required, an empty list means "no scopes
+                    # advertised" and per-tool checks use RBAC only.
                     scopes=key_scopes,
                     claims={
                         API_KEY_PASSTHROUGH_CLAIM: True,
