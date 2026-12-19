@@ -836,6 +836,63 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
 
         assert rv.status_code == 400
 
+    @pytest.mark.usefixtures("create_tags")
+    def test_put_tag_follows_delete_rules(self):
+        """
+        Tag API: ``PUT /api/v1/tag/<pk>`` applies the same ownership and
+        system-tag rules as ``DeleteTagsCommand``.
+        """
+        tag = db.session.query(Tag).filter(Tag.name == "example_tag_1").one()
+        system_tag = Tag(name="type:put_example", type=TagType.type)
+        db.session.add(system_tag)
+        db.session.commit()
+        tag_id, system_tag_id = tag.id, system_tag.id
+
+        try:
+            # a non-admin, non-creator user may not change the tag
+            self.login(GAMMA_USERNAME)
+            rv = self.client.put(
+                f"api/v1/tag/{tag_id}",
+                json={"name": "renamed_by_gamma", "description": "x"},
+            )
+            assert rv.status_code == 422
+            assert db.session.query(Tag).filter(Tag.name == "example_tag_1").count()
+            assert not db.session.query(Tag).filter(
+                Tag.name == "renamed_by_gamma"
+            ).count()
+
+            # system-generated tags are refused outright, even for an admin
+            self.logout()
+            self.login(ADMIN_USERNAME)
+            rv = self.client.put(
+                f"api/v1/tag/{system_tag_id}",
+                json={"name": "renamed_system", "description": "x"},
+            )
+            assert rv.status_code == 422
+            assert db.session.query(Tag).filter(
+                Tag.name == "type:put_example"
+            ).count()
+
+            # an admin may change a custom tag
+            rv = self.client.put(
+                f"api/v1/tag/{tag_id}",
+                json={"name": "renamed_by_admin", "description": "x"},
+            )
+            assert rv.status_code == 200
+        finally:
+            db.session.query(Tag).filter(Tag.id == system_tag_id).delete()
+            db.session.commit()
+
+    def test_put_tag_not_found(self):
+        self.login(ADMIN_USERNAME)
+        existing_ids = [tag_id for (tag_id,) in db.session.query(Tag.id).all()]
+        non_existent_id = max(existing_ids, default=0) + 1
+        rv = self.client.put(
+            f"api/v1/tag/{non_existent_id}",
+            json={"name": "missing", "description": "x"},
+        )
+        assert rv.status_code == 404
+
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     def test_post_bulk_tag(self):
         self.login(ADMIN_USERNAME)
