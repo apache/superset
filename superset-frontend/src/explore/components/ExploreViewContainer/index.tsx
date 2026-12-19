@@ -1363,14 +1363,14 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
           )}
           data-test="explore-chart-version-history-gate"
           // The history overlay covers the column's right edge: reserve its
-          // width so nothing in the column sits under it, without growing the
-          // column's outer minimum width. Inline, so it beats the class rule.
+          // width inside the border-box so nothing in the column sits under it
+          // without changing the column's outer width. Inline, so it beats the
+          // class rule.
           style={
             reservesVersionHistorySpace
               ? {
                   paddingRight:
                     VERSION_HISTORY_PANEL_WIDTH + theme.sizeUnit * 4,
-                  minWidth: theme.sizeUnit * 128 - VERSION_HISTORY_PANEL_WIDTH,
                 }
               : undefined
           }
