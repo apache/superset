@@ -78,8 +78,6 @@ colorama==0.4.6
     # via
     #   apache-superset (pyproject.toml)
     #   flask-appbuilder
-crate==2.5.0
-    # via -r requirements/base.in
 cron-descriptor==1.4.5
     # via apache-superset (pyproject.toml)
 croniter==6.2.4
@@ -239,8 +237,6 @@ marshmallow-union==0.1.15.post1
     # via apache-superset (pyproject.toml)
 mdurl==0.1.2
     # via markdown-it-py
-meteorjson==3.13.0
-    # via crate
 msgpack==1.2.4
     # via
     #   -r requirements/base.in
@@ -435,11 +431,8 @@ url-normalize==2.2.1
 urllib3==2.8.0
     # via
     #   -r requirements/base.in
-    #   crate
     #   requests
     #   requests-cache
-verlib2==26.2
-    # via crate
 vine==5.1.0
     # via
     #   amqp

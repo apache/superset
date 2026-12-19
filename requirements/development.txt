@@ -194,7 +194,7 @@ coverage==7.6.8
     # via pytest-cov
 crate==2.5.0
     # via
-    #   -c requirements/base-constraint.txt
+    #   apache-superset
     #   sqlalchemy-cratedb
 cron-descriptor==1.4.5
     # via
@@ -629,9 +629,7 @@ mdurl==0.1.2
     #   -c requirements/base-constraint.txt
     #   markdown-it-py
 meteorjson==3.13.0
-    # via
-    #   -c requirements/base-constraint.txt
-    #   crate
+    # via crate
 microsoft-teams-api==2.1.1
     # via microsoft-teams-apps
 microsoft-teams-apps==2.1.1
@@ -1266,7 +1264,6 @@ uvicorn==0.37.0
     #   microsoft-teams-apps
 verlib2==26.2
     # via
-    #   -c requirements/base-constraint.txt
     #   crate
     #   sqlalchemy-cratedb
 vine==5.1.0
