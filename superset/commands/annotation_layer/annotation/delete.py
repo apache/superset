@@ -34,20 +34,22 @@ class DeleteAnnotationCommand(BaseCommand):
     def __init__(self, model_ids: list[int], layer_id: Optional[int] = None):
         self._model_ids = model_ids
         self._layer_id = layer_id
-        self._models: Optional[list[Annotation]] = None
 
     @transaction(on_error=partial(on_error, reraise=AnnotationDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        assert self._models
-        AnnotationDAO.delete(self._models)
+        models = self._validate()
+        AnnotationDAO.delete(models)
 
     def validate(self) -> None:
+        self._validate()
+
+    def _validate(self) -> list[Annotation]:
         # Validate/populate model exists
-        self._models = AnnotationDAO.find_by_ids(self._model_ids)
-        if not self._models or len(self._models) != len(self._model_ids):
+        models = AnnotationDAO.find_by_ids(self._model_ids)
+        if not models or len(models) != len(self._model_ids):
             raise AnnotationNotFoundError()
         if self._layer_id is not None and any(
-            model.layer_id != self._layer_id for model in self._models
+            model.layer_id != self._layer_id for model in models
         ):
             raise AnnotationNotFoundError()
+        return models
