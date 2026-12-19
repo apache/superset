@@ -741,6 +741,49 @@ def test_update_virtual_dataset_keeps_schema_when_derived_one_is_too_long(
     assert raise_for_access.call_args.kwargs["schema"] == "public"
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"sql": "SELECT * FROM SALES.ORDERS"},
+        {"sql": "SELECT * FROM SALES.ORDERS", "schema": "sales"},
+    ],
+)
+def test_update_virtual_dataset_keeps_schema_differing_from_derived_only_by_case(
+    mocker: MockerFixture, payload: dict[str, Any]
+) -> None:
+    """
+    A derived schema that matches the stored or submitted one except for case
+    keeps that spelling, so an edit doesn't rebind the dataset (and its
+    ``schema_perm``) to an upper-case copy of the same schema.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "sales"
+
+    UpdateDatasetCommand(1, payload).run()
+
+    assert _updated_attributes(mock_dataset_dao).get("schema", "sales") == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_keeps_catalog_differing_from_derived_only_by_case(
+    mocker: MockerFixture,
+) -> None:
+    """The catalog gets the same case-only guard as the schema."""
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=True
+    )
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM CATALOG.PUBLIC.ORDERS"}).run()
+
+    attributes = _updated_attributes(mock_dataset_dao)
+    assert attributes.get("catalog", "catalog") == "catalog"
+    assert attributes.get("schema", "public") == "public"
+    assert raise_for_access.call_args.kwargs["schema"] == "public"
+
+
 def test_update_virtual_dataset_metadata_edit_does_not_derive_schema(
     mocker: MockerFixture,
 ) -> None:
