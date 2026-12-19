@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The built-in Gamma role receives `can get column values`,
+  `can validate expression` and `can compatible` on `Datasource` when
+  `superset init` next syncs role definitions. These are the read operations
+  behind Explore filter value suggestions, SQL expression validation and
+  compatible metric/dimension discovery; each endpoint still requires access
+  to the specific datasource, so no dataset becomes visible that was not
+  already granted. Custom roles are unchanged.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named
