@@ -390,6 +390,8 @@ def test_column_values_cache_key_tracks_oauth_identity(
     assert _column_values_cache_key(datasource, {**query, "q": "west"}) != second
 
     cache: dict[str, list[str]] = {}
+    # The unit-test cache is a NullCache, which ``_set_data_cache`` skips.
+    mocker.patch("superset.datasource.api.is_null_cache", return_value=False)
     mocker.patch("superset.datasource.api.cache_manager.data_cache.get", cache.get)
     mocker.patch(
         "superset.datasource.api.cache_manager.data_cache.set",
