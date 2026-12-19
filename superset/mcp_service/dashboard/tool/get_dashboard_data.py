@@ -216,6 +216,13 @@ def _summarize_chart_data(
             "and truncated to assess retrieval coverage."
         ),
         columns=columns,
+        column_labels={
+            c: label
+            for c in dict.fromkeys(
+                [*columns, *(c for layer in layers for c in layer.columns)]
+            )
+            if (label := result._display_labels.get(c))
+        },
         sample_data=sample_data,
         row_count=row_count,
         total_rows=total_rows,
@@ -365,6 +372,7 @@ async def get_dashboard_data(
                     chart_type=slc.viz_type or "unknown",
                     filtered=bool(extra),
                     error=result.message,
+                    error_type=result.error_type,
                 )
             )
 

@@ -17,6 +17,7 @@
 
 import io
 import struct
+import threading
 from dataclasses import replace
 from unittest.mock import ANY, MagicMock, patch
 from uuid import UUID
@@ -40,6 +41,7 @@ from superset.utils.screenshot_utils import (
     validate_report_screenshot,
 )
 from superset.utils.webdriver import (
+    _PlaywrightBrowserManager,
     check_playwright_availability,
     PLAYWRIGHT_AVAILABLE,
     PLAYWRIGHT_INSTALL_MESSAGE,
@@ -90,6 +92,33 @@ def mock_app():
         "SCREENSHOT_LOAD_WAIT": 10,
     }
     return app
+
+
+def test_non_timeout_navigation_error_propagates_without_logging_url(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Navigation errors bypass the post-navigation screenshot error logger."""
+    manager = MagicMock()
+    context = manager.get_browser.return_value.new_context.return_value
+    page = context.new_page.return_value
+    url = "https://fixture:synthetic@host.invalid/?token=example#fragment"
+    error = PlaywrightError(f"Page.goto failed navigating to {url}")
+    page.goto.side_effect = error
+    driver = WebDriverPlaywright("", (80, 60), browser_manager=manager)
+
+    with (
+        patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True),
+        patch("superset.utils.webdriver.logger") as logger,
+        pytest.raises(PlaywrightError) as caught,
+    ):
+        driver.get_screenshot(url, "chart-container")
+
+    assert caught.value is error
+    page.goto.assert_called_once()
+    page.locator.assert_not_called()
+    context.close.assert_called_once()
+    logger.exception.assert_not_called()
+    assert url not in caplog.text
 
 
 class TestPlaywrightAvailabilityCheck:
@@ -701,8 +730,8 @@ class TestWebDriverPlaywrightFallback:
     @patch("superset.utils.webdriver._browser_manager")
     @patch("superset.utils.webdriver.logger")
     def test_get_screenshot_handles_playwright_timeout(
-        self, mock_logger, mock_browser_manager
-    ):
+        self, mock_logger: MagicMock, mock_browser_manager: MagicMock
+    ) -> None:
         """Test WebDriverPlaywright handles PlaywrightTimeout gracefully."""
         from superset.utils.webdriver import PlaywrightTimeout
 
@@ -745,9 +774,13 @@ class TestWebDriverPlaywrightFallback:
         # continues to the element waits, which succeed here, so a screenshot
         # is taken and returned (not None).
         assert result is not None
-        mock_logger.exception.assert_called()
-        exception_call = mock_logger.exception.call_args[0][0]
-        assert "Web event %s not detected" in exception_call
+        mock_logger.exception.assert_not_called()
+        mock_logger.warning.assert_any_call(
+            "Web event %s not detected. Page %s might not have been fully loaded%s",
+            "networkidle",
+            "http://example.com",
+            "",
+        )
 
 
 class TestWebDriverConstantsWithImportError:
@@ -1009,6 +1042,49 @@ class TestWebDriverPlaywrightErrorHandling:
             c for c in mock_page.locator.call_args_list if c.args == (".loading",)
         ]
         assert loading_locator_calls == []
+
+    @pytest.mark.parametrize(
+        "option_args, ignore_https_errors",
+        [([], False), (["--ignore-certificate-errors"], True)],
+    )
+    @patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True)
+    @patch("superset.utils.webdriver._browser_manager")
+    @patch("superset.utils.webdriver.app")
+    def test_context_skips_certificate_checks_with_the_chromium_flag(
+        self,
+        mock_app: MagicMock,
+        mock_browser_manager: MagicMock,
+        option_args: list[str],
+        ignore_https_errors: bool,
+    ) -> None:
+        """Requests the context sends itself (``route.fetch``) skip certificate
+        checks exactly when Chromium is told to."""
+        mock_app.config = {
+            "WEBDRIVER_OPTION_ARGS": option_args,
+            "WEBDRIVER_WINDOW": {"pixel_density": 1},
+            "SCREENSHOT_PLAYWRIGHT_DEFAULT_TIMEOUT": 30000,
+            "SCREENSHOT_PLAYWRIGHT_WAIT_EVENT": "networkidle",
+            "SCREENSHOT_SELENIUM_HEADSTART": 0,
+            "SCREENSHOT_SELENIUM_ANIMATION_WAIT": 0,
+            "SCREENSHOT_REPLACE_UNEXPECTED_ERRORS": False,
+            "SCREENSHOT_TILED_ENABLED": False,
+            "SCREENSHOT_LOCATE_WAIT": 10,
+            "SCREENSHOT_LOAD_WAIT": 60,
+        }
+        mock_browser = MagicMock()
+        mock_browser_manager.get_browser.return_value = mock_browser
+        mock_context = mock_browser.new_context.return_value
+        mock_context.new_page.return_value.locator.return_value.screenshot.return_value = b"x"  # noqa: E501
+
+        with patch.object(WebDriverPlaywright, "auth", return_value=mock_context):
+            WebDriverPlaywright("chrome").get_screenshot(
+                "http://example.com", "test-element", MagicMock()
+            )
+
+        assert (
+            mock_browser.new_context.call_args.kwargs["ignore_https_errors"]
+            is ignore_https_errors
+        )
 
     @patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True)
     @patch("superset.utils.webdriver._browser_manager")
@@ -2724,6 +2800,119 @@ class TestWebDriverPlaywrightAnimationWaitOrder:
         )
 
 
+class TestWebDriverPlaywrightScreenshotLock:
+    """Screenshots and browser cleanup in one process run one at a time
+    (#46302)."""
+
+    CONFIG = {
+        "WEBDRIVER_OPTION_ARGS": [],
+        "SCREENSHOT_LOCATE_WAIT": 10,
+        "SCREENSHOT_LOAD_WAIT": 10,
+    }
+
+    @staticmethod
+    def _lock_is_free(manager: _PlaywrightBrowserManager) -> bool:
+        """Probe the manager lock from another thread, where a non-blocking
+        acquire fails while the test thread holds it."""
+        probe: list[bool] = []
+
+        def attempt() -> None:
+            lock = manager.exclusive()
+            acquired = lock.acquire(blocking=False)
+            probe.append(acquired)
+            if acquired:
+                lock.release()
+
+        thread = threading.Thread(target=attempt)
+        thread.start()
+        thread.join()
+        return probe == [True]
+
+    @patch("superset.utils.webdriver.app")
+    def test_get_screenshot_holds_the_lock_while_capturing(self, mock_app):
+        mock_app.config = dict(self.CONFIG)
+        manager = _PlaywrightBrowserManager()
+        driver = WebDriverPlaywright("chrome", browser_manager=manager)
+        lock_free_during_capture: list[bool] = []
+
+        def capture(*_args, **_kwargs):
+            lock_free_during_capture.append(self._lock_is_free(manager))
+            return b"png"
+
+        with patch.object(
+            WebDriverPlaywright, "_get_screenshot_locked", side_effect=capture
+        ):
+            result = driver.get_screenshot("http://example.com", "standalone")
+
+        assert result == b"png"
+        assert lock_free_during_capture == [False]
+        assert self._lock_is_free(manager)
+
+    @patch("superset.utils.webdriver.app")
+    def test_get_screenshot_releases_the_lock_on_failure(self, mock_app):
+        mock_app.config = dict(self.CONFIG)
+        manager = _PlaywrightBrowserManager()
+        driver = WebDriverPlaywright("chrome", browser_manager=manager)
+
+        with (
+            patch.object(
+                WebDriverPlaywright,
+                "_get_screenshot_locked",
+                side_effect=RuntimeError("browser gone"),
+            ),
+            pytest.raises(RuntimeError, match="browser gone"),
+        ):
+            driver.get_screenshot("http://example.com", "standalone")
+
+        assert self._lock_is_free(manager)
+
+    def test_cleanup_waits_for_a_capture_in_progress(self):
+        """The cache warmup task cleans the shared browser up when it is done;
+        that must not close the browser under a report still capturing."""
+        manager = _PlaywrightBrowserManager()
+        manager._browser = MagicMock()
+        manager._playwright = MagicMock()
+
+        with manager.exclusive():
+            cleanup = threading.Thread(target=manager._cleanup)
+            cleanup.start()
+            cleanup.join(timeout=0.2)
+            assert cleanup.is_alive()
+            manager._browser.close.assert_not_called()
+
+        cleanup.join(timeout=5)
+        assert not cleanup.is_alive()
+        assert manager._browser is None
+        # Another thread started Playwright, so the driver is kept for reuse.
+        manager._playwright.stop.assert_not_called()
+
+    def test_cleanup_at_exit_gives_up_on_a_held_lock(self):
+        """Interpreter shutdown must not hang on a lock an abandoned task
+        still holds."""
+        manager = _PlaywrightBrowserManager()
+        manager._browser = MagicMock()
+        held_elsewhere = threading.Event()
+        release = threading.Event()
+
+        def hold() -> None:
+            with manager.exclusive():
+                held_elsewhere.set()
+                release.wait(timeout=5)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        assert held_elsewhere.wait(timeout=5)
+        try:
+            manager._cleanup_at_exit(timeout=0.1)
+            manager._browser.close.assert_not_called()
+        finally:
+            release.set()
+            holder.join(timeout=5)
+
+        manager._cleanup_at_exit(timeout=0.1)
+        assert manager._browser is None
+
+
 def _layout_ready_then(error: Exception):
     """Let the dashboard layout wait pass, then raise ``error`` on any other wait."""
 
@@ -3071,3 +3260,18 @@ class TestEmptyTabReportCapture:
 
         predicates = [call.args[0] for call in page.wait_for_function.call_args_list]
         assert CHART_HOLDERS_MOUNTED_JS not in predicates
+
+
+def test_browser_manager_starts_and_reuses_driver() -> None:
+    """The default lifecycle hook preserves shared-browser startup and cleanup."""
+    manager = _PlaywrightBrowserManager()
+    with patch("superset.utils.webdriver.sync_playwright") as factory:
+        playwright = factory.return_value.start.return_value
+        browser = playwright.chromium.launch.return_value
+        assert manager.get_browser(["--example"]) is browser
+        assert manager.get_browser(["--example"]) is browser
+        factory.return_value.start.assert_called_once_with()
+        playwright.chromium.launch.assert_called_once_with(args=["--example"])
+        manager._cleanup()
+        browser.close.assert_called_once_with()
+        playwright.stop.assert_called_once_with()

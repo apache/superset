@@ -1677,6 +1677,14 @@
             "nullable": true,
             "type": "array"
           },
+          "dimension_grains": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "description": "Explicit semantic dimension grains; null selects native.",
+            "type": "object"
+          },
           "having": {
             "description": "HAVING clause to be added to aggregate queries using AND operator.",
             "type": "string"
@@ -1732,8 +1740,9 @@
             "example": "country"
           },
           "grain": {
-            "description": "Optional time grain for temporal filters",
+            "description": "Optional time grain for temporal filters. Omit it to use the dimension's default; null compares the native value.",
             "example": "PT1M",
+            "nullable": true,
             "type": "string"
           },
           "isExtra": {
@@ -2304,7 +2313,7 @@
             "type": "string"
           },
           "time_shift": {
-            "description": "A human-readable date/time string. Please refer to [parsdatetime](https://github.com/bear/parsedatetime) documentation for details on valid values.",
+            "description": "A human-readable date/time shift, applied per row as calendar arithmetic (e.g. `1 month ago`). An empty value applies no shift. Please refer to [parsedatetime](https://github.com/bear/parsedatetime) documentation for details on valid values.",
             "nullable": true,
             "type": "string"
           },
@@ -2400,6 +2409,13 @@
             "description": "Cache timestamp",
             "nullable": true,
             "type": "string"
+          },
+          "collabels": {
+            "description": "A list of column labels, for display purposes",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "colnames": {
             "description": "A list of column names",
@@ -3527,6 +3543,8 @@
           },
           "datasource_uuid": {
             "format": "uuid",
+            "nullable": true,
+            "readOnly": true,
             "type": "string"
           },
           "description": {
@@ -4261,6 +4279,25 @@
         },
         "type": "object"
       },
+      "ColumnUsageRequestSchema": {
+        "properties": {
+          "columns": {
+            "description": "Names of the dataset columns to look up",
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns"
+        ],
+        "type": "object"
+      },
       "CssTemplateRestApi.get": {
         "properties": {
           "changed_by": {
@@ -4686,7 +4723,7 @@
             "type": "boolean"
           },
           "offset": {
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "items": {
@@ -5515,6 +5552,11 @@
           "anchor": {
             "description": "A string representing the anchor.",
             "type": "string"
+          },
+          "chartStates": {
+            "description": "An object mapping chart ids to their client-side state, such as table sort order, so the rendered screenshot matches the dashboard.",
+            "nullable": true,
+            "type": "object"
           },
           "dataMask": {
             "additionalProperties": {},
@@ -6684,7 +6726,7 @@
           },
           "offset": {
             "description": "Dataset offset.",
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "description": "List of order by columns.",
@@ -6755,6 +6797,78 @@
             "type": "object"
           }
         },
+        "type": "object"
+      },
+      "DatasetBulkCreateResultSchema": {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "schema": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "created",
+              "skipped",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "table_name": {
+            "type": "string"
+          },
+          "uuid": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DatasetBulkCreateSchema": {
+        "properties": {
+          "catalog": {
+            "maxLength": 250,
+            "nullable": true,
+            "type": "string"
+          },
+          "database": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetBulkCreateTable"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "database",
+          "tables"
+        ],
+        "type": "object"
+      },
+      "DatasetBulkCreateTable": {
+        "properties": {
+          "schema": {
+            "maxLength": 250,
+            "nullable": true,
+            "type": "string"
+          },
+          "table_name": {
+            "maxLength": 250,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_name"
+        ],
         "type": "object"
       },
       "DatasetCacheWarmUpRequestSchema": {
@@ -7370,7 +7484,7 @@
           },
           "offset": {
             "nullable": true,
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "readOnly": true
@@ -8062,7 +8176,7 @@
           },
           "offset": {
             "nullable": true,
-            "type": "integer"
+            "type": "number"
           },
           "partition_column": {
             "maxLength": 250,
@@ -10690,7 +10804,7 @@
           "log_retention": {
             "description": "How long to keep the logs around for this report (in days)",
             "example": 90,
-            "minimum": 1,
+            "minimum": 0,
             "type": "integer"
           },
           "name": {
@@ -12977,6 +13091,9 @@
             "nullable": true,
             "type": "integer"
           },
+          "configuration": {
+            "type": "object"
+          },
           "description": {
             "nullable": true,
             "type": "string"
@@ -13130,6 +13247,23 @@
             "type": "string"
           },
           "secondary_label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "SubjectResponse1": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "img": {
+            "type": "string"
+          },
+          "label": {
             "type": "string"
           },
           "type": {
@@ -14544,6 +14678,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TagPostBulkResponseObject": {
@@ -14738,6 +14875,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TagRestApi.put": {
@@ -14756,6 +14896,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TaggedObjectEntityResponseSchema": {
@@ -14793,6 +14936,12 @@
           },
           "url": {
             "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectResponse1"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -17742,6 +17891,10 @@
                     "description": "JSON map of secret values for masked encrypted_extra fields. Each key is a database file path and the value is a map of JSONPath expressions to secret values. For example: `{\"databases/db.yaml\": {\"$.credentials_info.secret\": \"foo\"}}`.",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing assets? Defaults to ``true`` for backwards compatibility. When ``false``, the import fails if any of the assets already exist.",
                     "type": "boolean"
@@ -17781,6 +17934,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -18293,6 +18453,31 @@
           }
         ],
         "summary": "Commit a canvas draft",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
+    "/api/v1/canvas/draft/notes": {
+      "get": {
+        "description": "For each widget the draft named by the `X-Canvas-Draft` header would save, the plain-text notes its widget type gives the editor before saving, such as what it asks of viewers. Read-only; they never block a commit.",
+        "responses": {
+          "200": {
+            "description": "The widgets that give notes, with their notes"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get a canvas draft's save notes",
         "tags": [
           "Canvases"
         ]
@@ -19822,6 +20007,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing charts?",
                     "type": "boolean"
@@ -19857,6 +20046,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -20970,6 +21166,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional optimistic-concurrency guard. Pass the ``ETag`` returned by a prior read of this chart (or of its version list); the restore is refused with 412 if the chart has changed since. Without the header the restore runs unconditionally.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -20999,6 +21204,21 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The chart changed since the version identified by the request's ``If-Match`` header; nothing was restored. The response's ``ETag`` carries the live version: refetch the chart before retrying, since the same request will fail again."
           },
           "422": {
             "$ref": "#/components/responses/422"
@@ -22350,6 +22570,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing dashboards?",
                     "type": "boolean"
@@ -22389,6 +22613,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -24817,6 +25048,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional optimistic-concurrency guard. Pass the ``ETag`` returned by a prior read of this dashboard (or of its version list); the restore is refused with 412 if the dashboard has changed since. Without the header the restore runs unconditionally.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -24861,6 +25101,21 @@
               }
             },
             "description": "A chart the restore was linking or unlinking was permanently deleted while the restore ran. Nothing was changed; retry the same request."
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The dashboard changed since the version identified by the request's ``If-Match`` header; nothing was restored. The response's ``ETag`` carries the live version: refetch the dashboard before retrying, since the same request will fail again."
           },
           "422": {
             "$ref": "#/components/responses/422"
@@ -25417,6 +25672,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing databases?",
                     "type": "boolean"
@@ -25452,6 +25711,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -26460,6 +26726,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
           },
           "500": {
             "$ref": "#/components/responses/500"
@@ -27575,6 +27844,64 @@
         ]
       }
     },
+    "/api/v1/dataset/bulk": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetBulkCreateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "results": {
+                      "items": {
+                        "$ref": "#/components/schemas/DatasetBulkCreateResultSchema"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Batch processed; inspect each result for its outcome"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Register multiple tables or views as datasets",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
     "/api/v1/dataset/distinct/{column_name}": {
       "get": {
         "parameters": [
@@ -27830,6 +28157,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing datasets?",
                     "type": "boolean"
@@ -27873,6 +28204,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -28473,6 +28811,76 @@
           }
         ],
         "summary": "Delete a dataset column",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/dataset/{pk}/column_usage": {
+      "post": {
+        "description": "Read-only. Scans the metrics and calculated columns of the dataset, and the charts and dashboard native filters built on it that the caller can access. A reference found inside SQL is reported with certainty `possible`.",
+        "parameters": [
+          {
+            "description": "The dataset ID",
+            "in": "path",
+            "name": "pk",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ColumnUsageRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`metrics`, `calculated_columns`, `charts` and `dashboards` lists; every entry maps each matched column to `exact` or `possible`."
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List the objects that reference the given dataset columns",
         "tags": [
           "Datasets"
         ]
@@ -29106,6 +29514,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional optimistic-concurrency guard. Pass the ``ETag`` returned by a prior read of this dataset (or of its version list); the restore is refused with 412 if the dataset has changed since. Without the header the restore runs unconditionally.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -29135,6 +29552,21 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The dataset changed since the version identified by the request's ``If-Match`` header; nothing was restored. The response's ``ETag`` carries the live version: refetch the dataset before retrying, since the same request will fail again."
           },
           "422": {
             "$ref": "#/components/responses/422"
@@ -29639,6 +30071,14 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "dimension_grains": {
+                    "additionalProperties": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "description": "Selected dimension names mapped to ISO durations; null explicitly requests native values.",
+                    "type": "object"
+                  },
                   "selected_dimensions": {
                     "items": {
                       "type": "string"
@@ -29666,6 +30106,30 @@
                   "properties": {
                     "result": {
                       "properties": {
+                        "compatibility_evidence": {
+                          "description": "Optional finite authority for member suggestions. Absent for legacy providers. Unknown or expired evidence must not disable member choices.",
+                          "properties": {
+                            "format_version": {
+                              "type": "integer"
+                            },
+                            "metadata_generation": {
+                              "type": "string"
+                            },
+                            "quality": {
+                              "enum": [
+                                "known",
+                                "partial",
+                                "unknown"
+                              ],
+                              "type": "string"
+                            },
+                            "valid_for_ms": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "compatible_dimensions": {
                           "items": {
                             "type": "string"
@@ -29677,6 +30141,13 @@
                             "type": "string"
                           },
                           "type": "array"
+                        },
+                        "dimension_support": {
+                          "additionalProperties": {
+                            "type": "object"
+                          },
+                          "description": "Per-dimension supported grains and omission defaults.",
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -29699,6 +30170,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "description": "Saved semantic configuration needs field re-selection; includes error_type and recovery identifiers."
           }
         },
         "security": [
@@ -33749,6 +34223,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing saved queries?",
                     "type": "boolean"
@@ -33784,6 +34262,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -38229,6 +38714,43 @@
       "get": {
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "items": {
+                        "properties": {
+                          "description": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "logo_url": {
+                            "description": "Path of the provider's logo on this server, relative to the application root (clients prefix it as they do other API paths), or null when the provider declares none.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "short_name": {
+                            "description": "Short display name the provider declares, for compact UI such as a provider picker.",
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
             "description": "A list of semantic layer types"
           },
           "401": {
@@ -41269,6 +41791,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "type": "string"
                   }
@@ -41287,6 +41813,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"

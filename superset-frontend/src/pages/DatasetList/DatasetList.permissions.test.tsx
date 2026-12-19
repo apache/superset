@@ -344,7 +344,7 @@ test('action buttons respect user permissions', async () => {
   // Setup API with full admin permissions
   setupApiPermissions(['can_read', 'can_write', 'can_export', 'can_duplicate']);
 
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -360,7 +360,7 @@ test('action buttons respect user permissions', async () => {
 
   // Verify specific action buttons are present
   const deleteButton = within(row!).queryByTestId('delete');
-  const exportButton = within(row!).queryByTestId('upload');
+  const exportButton = within(row!).queryByTestId('download');
 
   expect(deleteButton).toBeInTheDocument();
   expect(exportButton).toBeInTheDocument();
@@ -370,7 +370,7 @@ test('read-only user sees no delete or duplicate buttons in row', async () => {
   // Setup API with read-only permissions
   setupApiPermissions(['can_read']);
 
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -422,7 +422,7 @@ test('write user sees edit, delete, and export actions', async () => {
   expect(deleteButton).toBeInTheDocument();
 
   // Should have export button
-  const exportButton = within(row!).getByTestId('upload');
+  const exportButton = within(row!).getByTestId('download');
   expect(exportButton).toBeInTheDocument();
 
   // Should have edit button (user is editor)
@@ -439,7 +439,7 @@ test('export-only user has no Actions column (no write/duplicate permissions)', 
   // Note: Export action alone doesn't render Actions column - it's in toolbar/bulk select
   setupApiPermissions(['can_read', 'can_export']);
 
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -463,7 +463,7 @@ test('export-only user has no Actions column (no write/duplicate permissions)', 
   const duplicateButton = within(row!).queryByTestId('copy');
   expect(duplicateButton).not.toBeInTheDocument();
 
-  const exportButton = within(row!).queryByTestId('upload');
+  const exportButton = within(row!).queryByTestId('download');
   expect(exportButton).not.toBeInTheDocument();
 });
 
@@ -471,8 +471,8 @@ test('user with can_duplicate sees duplicate button only for virtual datasets', 
   // Setup API with duplicate permission
   setupApiPermissions(['can_read', 'can_duplicate']);
 
-  const physicalDataset = mockDatasets[0]; // kind: 'physical'
-  const virtualDataset = mockDatasets[1]; // kind: 'virtual'
+  const [physicalDataset] = mockDatasets; // kind: 'physical'
+  const [, virtualDataset] = mockDatasets; // kind: 'virtual'
 
   mockDatasetListEndpoints({
     result: [physicalDataset, virtualDataset],
@@ -543,7 +543,7 @@ test('layer writers can switch dialogs and cancel back to a fresh layer list', a
   renderDatasetList(configure(true));
   await openView();
   await userEvent.click(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   );
   expect(
     await screen.findByText(
@@ -556,7 +556,7 @@ test('layer writers can switch dialogs and cancel back to a fresh layer list', a
     keyCode: 27,
   });
   expect(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   ).toBeInTheDocument();
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   expect(fetchMock.callHistory.calls('setup-layers')).toHaveLength(2);
@@ -580,7 +580,7 @@ test('dataset writers without layer-write permission get administrator guidance'
     ),
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole('button', { name: 'Create semantic layer' }),
+    screen.queryByRole('button', { name: 'Connect a semantic layer' }),
   ).not.toBeInTheDocument();
 });
 
@@ -603,20 +603,12 @@ test.each([true, false])(
     renderDatasetList(user);
     await openView();
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Create semantic layer' }),
+      await screen.findByRole('button', { name: 'Connect a semantic layer' }),
     );
-    const typePicker = await screen.findByRole('combobox', {
-      name: 'Semantic layer type',
-    });
-    await waitFor(() => expect(typePicker).toBeEnabled());
-    fireEvent.mouseDown(typePicker);
     await userEvent.click(
-      await screen.findByText('Example provider', {
-        selector: '.ant-select-item-option-content',
-      }),
+      await screen.findByRole('button', { name: 'Example provider' }),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
-    const create = await screen.findByRole('button', { name: 'Create' });
+    const create = await screen.findByRole('button', { name: 'Connect' });
     await waitFor(() => expect(create).toBeEnabled());
     fetchMock.removeRoutes({ names: ['setup-layers'] });
     fetchMock.get(
@@ -629,27 +621,28 @@ test.each([true, false])(
       expect(fetchMock.callHistory.calls('create-layer')).toHaveLength(1),
     );
     if (succeeds) {
+      // The finish step, then back to the view dialog with the new layer.
+      expect(
+        await screen.findByText('Semantic layer connected'),
+      ).toBeInTheDocument();
+      expect(screen.getAllByRole('dialog')).toHaveLength(1);
+      await userEvent.click(screen.getByRole('button', { name: 'Finish' }));
       await waitFor(() =>
         expect(fetchMock.callHistory.calls('refreshed-layers')).toHaveLength(1),
       );
       const layerPicker = await screen.findByRole('combobox', {
         name: 'Semantic layer',
       });
-      const layerSelect = layerPicker.closest('.ant-select');
-      expect(layerSelect).toHaveTextContent('Select a semantic layer');
+      await waitFor(() =>
+        expect(layerPicker.closest('.ant-select')).toHaveTextContent(
+          'Example provider',
+        ),
+      );
       expect(
-        layerSelect?.querySelector('.ant-select-selection-item'),
-      ).toBeNull();
-      expect(
-        fetchMock.callHistory
-          .calls()
-          .filter(call =>
-            /\/api\/v1\/semantic_layer\/[^/]+\/(schema\/runtime|views)/.test(
-              String(call.url),
-            ),
-          ),
-      ).toHaveLength(0);
-      expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+        fetchMock.callHistory.calls(
+          'glob:*/api/v1/semantic_layer/new-layer/schema/runtime',
+        ),
+      ).toHaveLength(1);
     } else {
       await waitFor(() => expect(create).toBeEnabled());
       expect(
@@ -691,39 +684,35 @@ test('late layer creation cannot replace a newer setup session', async () => {
   renderDatasetList(user);
   await openView();
   await userEvent.click(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   );
-  const typePicker = await screen.findByRole('combobox', {
-    name: 'Semantic layer type',
-  });
-  await waitFor(() => expect(typePicker).toBeEnabled());
-  fireEvent.mouseDown(typePicker);
   await userEvent.click(
-    await screen.findByText('Example provider', {
-      selector: '.ant-select-item-option-content',
-    }),
+    await screen.findByRole('button', { name: 'Example provider' }),
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Add' }));
-  const create = await screen.findByRole('button', { name: 'Create' });
+  const create = await screen.findByRole('button', { name: 'Connect' });
   await waitFor(() => expect(create).toBeEnabled());
   await userEvent.click(create);
   await waitFor(() =>
     expect(fetchMock.callHistory.calls('pending-create')).toHaveLength(1),
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  // The modal's own close icon.
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }));
   await userEvent.click(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   );
   expect(
-    await screen.findByRole('combobox', { name: 'Semantic layer type' }),
+    await screen.findByRole('button', { name: 'Example provider' }),
   ).toBeInTheDocument();
   await act(async () => {
     finishSave({ result: { uuid: 'old-layer' } });
     await fetchMock.callHistory.flush(true);
   });
   expect(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
+    screen.getByRole('button', { name: 'Example provider' }),
   ).toBeInTheDocument();
+  expect(
+    screen.queryByText('Semantic layer connected'),
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('combobox', { name: 'Semantic layer' }),
   ).not.toBeInTheDocument();
@@ -752,26 +741,19 @@ test('late layer creation refreshes the view picker after cancel without stale U
   renderDatasetList(user, { addSuccessToast });
   await openView();
   await userEvent.click(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   );
-  const typePicker = await screen.findByRole('combobox', {
-    name: 'Semantic layer type',
-  });
-  await waitFor(() => expect(typePicker).toBeEnabled());
-  fireEvent.mouseDown(typePicker);
   await userEvent.click(
-    await screen.findByText('Example provider', {
-      selector: '.ant-select-item-option-content',
-    }),
+    await screen.findByRole('button', { name: 'Example provider' }),
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Add' }));
-  const create = await screen.findByRole('button', { name: 'Create' });
+  const create = await screen.findByRole('button', { name: 'Connect' });
   await waitFor(() => expect(create).toBeEnabled());
   await userEvent.click(create);
   await waitFor(() =>
     expect(fetchMock.callHistory.calls('pending-create')).toHaveLength(1),
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  // The modal's own close icon.
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(
     await screen.findByText(/No semantic layers are available to you/),
   ).toBeInTheDocument();
