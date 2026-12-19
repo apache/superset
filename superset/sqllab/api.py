@@ -459,9 +459,9 @@ class SqlLabRestApi(BaseSupersetApi):
         # TODO: Make chunk size configurable via SUPERSET_CONFIG
         chunk_size = 1024
         command = StreamingSqlResultExportCommand(client_id, chunk_size)
-        # validate() returns the query and does not store it. Pass it into
-        # run() so the export does not load or authorize the query again.
-        query = command.validate()
+        # run() loads and authorizes the query before returning, so a missing
+        # or inaccessible query fails here, before any response is built.
+        csv_generator_callable = command.run()
 
         if filename:
             # Sanitize the user-supplied filename before it is used in the
@@ -474,9 +474,6 @@ class SqlLabRestApi(BaseSupersetApi):
         if not filename:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             filename = secure_filename(f"sqllab_{client_id}_{timestamp}.csv")
-
-        # Get the callable that returns the generator
-        csv_generator_callable = command.run(query)
 
         # Get encoding from config
         encoding = app.config.get("CSV_EXPORT", {}).get("encoding", "utf-8")

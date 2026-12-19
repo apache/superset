@@ -53,7 +53,11 @@ class SqlExecutionResultsCommand(BaseCommand):
         self._key = key
         self._rows = rows
 
-    def validate(self) -> tuple[Query, Any]:  # type: ignore[override]
+    def validate(self) -> None:
+        self._load_query_and_blob()
+
+    def _load_query_and_blob(self) -> tuple[Query, Any]:
+        """Load the query, check access, and read its results blob."""
         if not results_backend:
             raise SupersetErrorException(
                 SupersetError(
@@ -160,7 +164,7 @@ class SqlExecutionResultsCommand(BaseCommand):
         self,
     ) -> dict[str, Any]:
         """Runs arbitrary sql and returns data as json"""
-        query, blob = self.validate()
+        query, blob = self._load_query_and_blob()
         payload = utils.zlib_decompress(blob, decode=not results_backend_use_msgpack)
         try:
             obj = _deserialize_results_payload(

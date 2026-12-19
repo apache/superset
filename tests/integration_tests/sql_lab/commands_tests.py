@@ -517,7 +517,7 @@ class TestSqlExecutionResultsCommand(SupersetTestCase):
     ) -> None:
         # ``run`` needs ``query.database.db_engine_spec`` after the connection
         # has been released by ``validate``. The relationship must therefore
-        # already be loaded on the query ``validate`` returns, and that query
+        # already be loaded on the query ``validate`` loads, and that query
         # must stay attached to the session (unlike a full ``db.session.close()``,
         # which would detach every object in the session -- including
         # ``g.user`` -- not just the query), or accessing it later would
@@ -540,7 +540,7 @@ class TestSqlExecutionResultsCommand(SupersetTestCase):
         admin = self.get_user("admin")
         with current_app.test_request_context():
             with override_user(admin):
-                query, _blob = command.validate()
+                query, _blob = command._load_query_and_blob()
 
         assert object_session(query) is not None
         assert "database" not in sa_inspect(query).unloaded

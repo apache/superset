@@ -16,8 +16,8 @@
 # under the License.
 """``validate()`` must not leave command state changed.
 
-SIP-99C: ``run()`` consumes what validation returns. A later ``validate()``
-must not be required for that data to exist on the command.
+SIP-99C: ``validate()`` checks access and does not store what it loaded.
+``run()`` loads that data itself.
 """
 
 from __future__ import annotations
@@ -37,11 +37,10 @@ from superset.commands.sql_lab.streaming_export_command import (
 from superset.exceptions import SupersetErrorException
 
 
-def _assert_unchanged(command: Any) -> Any:
+def _assert_unchanged(command: Any) -> None:
     before = copy.deepcopy(command.__dict__)
-    result = command.validate()
+    assert command.validate() is None
     assert command.__dict__ == before
-    return result
 
 
 def _stub_query_lookup(mocker: MockerFixture, module: str, query: Any) -> None:
@@ -62,7 +61,8 @@ def test_results_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
     mocker.patch("superset.commands.sql_lab.results.warm_and_release_connection")
 
     command = SqlExecutionResultsCommand("key", 10)
-    loaded_query, blob = _assert_unchanged(command)
+    _assert_unchanged(command)
+    loaded_query, blob = command._load_query_and_blob()
 
     assert loaded_query is query
     assert blob == b"blob"
@@ -93,7 +93,8 @@ def test_export_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
     _stub_query_lookup(mocker, "superset.commands.sql_lab.export", query)
 
     command = SqlResultExportCommand("client_id")
-    assert _assert_unchanged(command) is query
+    _assert_unchanged(command)
+    assert command._load_query() is query
     assert "_query" not in command.__dict__
 
 
@@ -118,7 +119,8 @@ def test_streaming_export_validate_does_not_mutate_state(
     )
 
     command = StreamingSqlResultExportCommand("client_id")
-    assert _assert_unchanged(command) is query
+    _assert_unchanged(command)
+    assert command._load_query() is query
     assert command._query is None  # noqa: SLF001
 
 
@@ -156,7 +158,8 @@ def test_estimate_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
             "schema": None,
         }
     )
-    loaded_database, rendered_sql = _assert_unchanged(command)
+    _assert_unchanged(command)
+    loaded_database, rendered_sql = command._load_database_and_render()
 
     assert loaded_database is database
     assert rendered_sql == "SELECT 1"
@@ -184,3 +187,23 @@ def test_estimate_validate_leaves_state_when_database_is_missing(
     with pytest.raises(SupersetErrorException):
         command.validate()
     assert command.__dict__ == before
+
+
+def test_streaming_export_run_loads_and_authorizes_once(
+    mocker: MockerFixture,
+) -> None:
+    query = mocker.MagicMock()
+    query.select_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    lookup = mocker.patch.object(
+        StreamingSqlResultExportCommand,
+        "_load_query",
+        autospec=True,
+        return_value=query,
+    )
+
+    command = StreamingSqlResultExportCommand("client_id")
+    command.run()
+
+    lookup.assert_called_once_with(command)
+    assert command._query is query  # noqa: SLF001

@@ -102,27 +102,24 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
             ) from ex
         return query
 
-    def validate(self) -> Query:  # type: ignore[override]
+    def validate(self) -> None:
         """Validate permissions and query existence."""
-        return self._load_query()
+        self._load_query()
 
-    def _query_for_export(self, query: Query | None = None) -> Query:
-        """Return the query this export reads.
+    def _query_for_export(self) -> Query:
+        """Return the query this export reads, loading it on first use.
 
-        ``validate()`` returns the query and does not store it. ``run()``
-        binds the query it was given so the base exporter's hooks, which
-        take no arguments, read the same object. A query already bound on
-        the command is kept.
+        ``run()`` loads the query once, so the base exporter's hooks, which
+        take no arguments, read the same object without loading or
+        authorizing it again.
         """
-        if query is not None:
-            self._query = query
-        elif self._query is None:
+        if self._query is None:
             self._query = self._load_query()
         return self._query
 
-    def run(self, query: Query | None = None) -> Callable[[], Iterator[str]]:
+    def run(self) -> Callable[[], Iterator[str]]:
         """Stream reads, but buffer stored rows for scripts unsafe to rerun."""
-        query = self._query_for_export(query)
+        query = self._query_for_export()
         sql = query.select_sql or query.executed_sql
         if not is_export_sql_read_only(sql, query.database.db_engine_spec.engine):
             result = SqlResultExportCommand(self._client_id).run()

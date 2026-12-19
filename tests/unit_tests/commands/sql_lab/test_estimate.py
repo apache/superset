@@ -392,7 +392,7 @@ def test_run_blocks_inherited_function_before_cost_estimation(
     def _validated() -> tuple[MagicMock, str]:
         return database, rendered["sql"]
 
-    with patch.object(command, "validate", side_effect=_validated):
+    with patch.object(command, "_load_database_and_render", side_effect=_validated):
         assert command.run() == [{"value": 100}]
         spec.estimate_query_cost.assert_called_once()
         spec.estimate_query_cost.reset_mock()
