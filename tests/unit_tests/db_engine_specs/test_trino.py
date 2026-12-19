@@ -2835,15 +2835,19 @@ def test_execute_with_cursor_reraises_base_exception_from_worker(
 ) -> None:
     """
     A worker that dies with a ``BaseException`` is not reported as a successful
-    query: the error is recorded and re-raised in the calling thread.
-    ``SystemExit`` stands in for ``KeyboardInterrupt``, which pytest would treat
-    as a request to abort the whole session.
+    query. The caller raises it as a ``RuntimeError`` chained from the original,
+    so SQL Lab's ``except Exception`` handlers mark the query failed instead of
+    the error escaping them. ``SystemExit`` stands in for ``KeyboardInterrupt``
+    and gevent's ``Timeout``; pytest would treat the former as a request to
+    abort the whole session.
     """
     _record_query_ids_seen_by_handle_cursor(mocker)
     mock_cursor = mocker.MagicMock(query_id="myQueryId")
 
-    with pytest.raises(SystemExit):
+    with pytest.raises(RuntimeError) as excinfo:
         _run_execute_with_cursor(app, mock_cursor, SystemExit)
+
+    assert isinstance(excinfo.value.__cause__, SystemExit)
 
 
 def test_update_params_from_encrypted_extra_malformed_json_reraises() -> None:

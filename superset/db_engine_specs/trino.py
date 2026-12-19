@@ -699,7 +699,12 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         # Unfortunately we'll mangle the stack trace due to the thread, but
         # throwing the original exception allows mapping database errors as normal
         if err := execute_result.get("error"):
-            raise err
+            if isinstance(err, Exception):
+                raise err
+            # A non-Exception (SystemExit, gevent's Timeout) would skip the
+            # callers' ``except Exception`` handlers, leaving the query unmarked
+            # and possibly ending a Celery worker, so fail it the normal way.
+            raise RuntimeError("Trino query thread exited unexpectedly") from err
 
     @classmethod
     def get_chart_cursor(cls, connection: Any, database: Database) -> Cursor:
