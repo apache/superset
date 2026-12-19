@@ -17,21 +17,54 @@
 """Unit tests for GTF timeout handling."""
 
 import threading
-import time
+from collections.abc import Iterator
+from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import pytest
 from superset_core.tasks.types import TaskOptions, TaskScope
 
+from superset.coordination.types import SignalListener
 from superset.tasks.context import TaskContext
 from superset.tasks.decorators import TaskWrapper
+from superset.tasks.manager import TaskManager
 
 TEST_UUID = UUID("b8b61b7b-1cd3-4a31-a74a-0a95341afc06")
 
 # =============================================================================
 # Fixtures
 # =============================================================================
+
+
+@pytest.fixture(autouse=True)
+def stop_abort_listeners() -> Iterator[None]:
+    """Stop every abort listener a test started, even when the test fails.
+
+    A listener left running polls the task table from its own thread for the
+    rest of the process and breaks unrelated tests that share the session.
+    """
+    listeners: list[SignalListener] = []
+    listen_for_abort = TaskManager.listen_for_abort
+
+    def tracked_listen_for_abort(*args: Any, **kwargs: Any) -> SignalListener:
+        listener = listen_for_abort(*args, **kwargs)
+        listeners.append(listener)
+        return listener
+
+    with patch.object(TaskManager, "listen_for_abort", tracked_listen_for_abort):
+        yield
+
+    for listener in listeners:
+        listener.stop()
+
+
+def wait_for_timeout(ctx: TaskContext) -> None:
+    """Block until the context's timeout timer has fired and its callback ended."""
+    timer = ctx._timeout_timer
+    assert timer is not None
+    timer.join(timeout=30)
+    assert not timer.is_alive()
 
 
 @pytest.fixture
@@ -297,7 +330,7 @@ class TestTimeoutTrigger:
             ctx.start_timeout_timer(1)
 
             # Wait for timeout to fire
-            time.sleep(1.5)
+            wait_for_timeout(ctx)
 
             # Abort handler should have been called
             assert abort_called
@@ -354,7 +387,7 @@ class TestTimeoutTrigger:
             assert ctx._properties_cache.get("is_abortable") is True
 
             ctx.start_timeout_timer(1)
-            time.sleep(1.5)
+            wait_for_timeout(ctx)
 
             assert abort_called
             assert ctx._timeout_triggered
@@ -399,7 +432,7 @@ class TestTimeoutTrigger:
             ctx.start_timeout_timer(1)
 
             # Wait for timeout to fire
-            time.sleep(1.5)
+            wait_for_timeout(ctx)
 
             # Should have logged a warning that the task can't be cancelled…
             mock_logger.warning.assert_called()
@@ -446,7 +479,7 @@ class TestTimeoutTrigger:
             ctx.start_timeout_timer(1)
 
             # Wait for timeout to fire
-            time.sleep(1.5)
+            wait_for_timeout(ctx)
 
             # Handler should NOT have been called since already aborting
             assert abort_count == 0
@@ -551,7 +584,7 @@ class TestTimeoutTerminalState:
             ctx.start_timeout_timer(1)
 
             # Wait for timeout to fire
-            time.sleep(1.5)
+            wait_for_timeout(ctx)
 
             # Should be set after timeout
             assert ctx.timeout_triggered is True
