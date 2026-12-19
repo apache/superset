@@ -34,6 +34,7 @@ import {
   getSSHPasswordsNeeded,
   getSSHPrivateKeysNeeded,
   getSSHPrivateKeyPasswordsNeeded,
+  getUnknownFields,
   hasTerminalValidation,
   isAlreadyExists,
   isNavigationHandledByLink,
@@ -813,6 +814,69 @@ test.each([true, false])(
 
 test('treats import errors without extra metadata as terminal', () => {
   expect(hasTerminalValidation([{ message: 'Import failed' }])).toBe(true);
+});
+
+test('getUnknownFields reads only the top-level unknown_fields lists', () => {
+  expect(
+    getUnknownFields([
+      {
+        message: 'Error importing dashboard',
+        extra: {
+          'databases/x.yaml': { cluster: ['Unknown field.'] },
+          unknown_fields: [
+            'databases/x.yaml: extra.cluster',
+            'datasets/y.yaml: columns.2.foo',
+          ],
+        },
+      },
+      { message: 'Import failed' },
+      { message: 'Import failed', extra: null },
+    ]),
+  ).toEqual([
+    'databases/x.yaml: extra.cluster',
+    'datasets/y.yaml: columns.2.foo',
+  ]);
+});
+
+test.each([
+  {
+    name: 'unknown fields alone',
+    fileErrors: {},
+    terminal: false,
+  },
+  {
+    name: 'unknown fields with already-exists and password errors',
+    fileErrors: {
+      'dashboards/z.yaml':
+        'Dashboard already exists and `overwrite=true` was not passed',
+      'databases/x.yaml': {
+        _schema: ['Must provide a password for the database'],
+      },
+    },
+    terminal: false,
+  },
+  {
+    name: 'unknown fields with a real error in a file',
+    fileErrors: {
+      'databases/x.yaml': {
+        database_name: ['Missing data for required field.'],
+      },
+    },
+    terminal: true,
+  },
+])('hasTerminalValidation: $name -> $terminal', ({ fileErrors, terminal }) => {
+  expect(
+    hasTerminalValidation([
+      {
+        message: 'Error importing database',
+        extra: {
+          ...fileErrors,
+          unknown_fields: ['databases/x.yaml: cluster'],
+          issue_codes: [{ code: 1010, message: 'Issue 1010' }],
+        },
+      },
+    ]),
+  ).toBe(terminal);
 });
 
 // A write the server accepted without applying: `202` with `deferred: true`

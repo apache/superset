@@ -212,6 +212,7 @@ const DatasetPanelWrapper = ({
       columnList={columnList}
       error={error}
       errorMitigationFunction={retryGetTableMetadata}
+      oauth2RetryKey={JSON.stringify([dbId, catalog, schema, tableName])}
       loading={loading}
       tableName={tableName}
       datasets={datasets}

@@ -37,6 +37,7 @@ from superset.exceptions import (
     SupersetGenericDBErrorException,
     SupersetSecurityException,
 )
+from tests.unit_tests.conftest import with_feature_flags
 
 
 def _make_params(**kwargs: object) -> EstimateQueryCostType:
@@ -66,7 +67,7 @@ def _security_exception() -> SupersetSecurityException:
 # ---------------------------------------------------------------------------
 
 
-@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.security_manager", new_callable=MagicMock)
 @patch("superset.commands.sql_lab.estimate.DatabaseDAO")
 def test_validate_raises_when_database_not_found(
     mock_dao: MagicMock,
@@ -88,7 +89,7 @@ def test_validate_raises_when_database_not_found(
 # ---------------------------------------------------------------------------
 
 
-@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.security_manager", new_callable=MagicMock)
 @patch("superset.commands.sql_lab.estimate.DatabaseDAO")
 def test_validate_raises_when_database_access_denied(
     mock_dao: MagicMock,
@@ -111,7 +112,7 @@ def test_validate_raises_when_database_access_denied(
 # ---------------------------------------------------------------------------
 
 
-@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.security_manager", new_callable=MagicMock)
 @patch("superset.commands.sql_lab.estimate.DatabaseDAO")
 def test_validate_succeeds_for_authorised_user(
     mock_dao: MagicMock,
@@ -134,7 +135,7 @@ def test_validate_succeeds_for_authorised_user(
 # ---------------------------------------------------------------------------
 
 
-@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.security_manager", new_callable=MagicMock)
 @patch("superset.commands.sql_lab.estimate.DatabaseDAO")
 def test_raise_for_access_called_with_correct_database(
     mock_dao: MagicMock,
@@ -158,7 +159,7 @@ def test_raise_for_access_called_with_correct_database(
 # ---------------------------------------------------------------------------
 
 
-@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.security_manager", new_callable=MagicMock)
 @patch("superset.commands.sql_lab.estimate.DatabaseDAO")
 def test_validate_authorizes_the_sql_to_be_estimated(
     mock_dao: MagicMock,
@@ -183,6 +184,7 @@ def test_validate_authorizes_the_sql_to_be_estimated(
         schema="main",
         template_params={},
         force_dataset_match=True,
+        rendered_sql="SELECT * FROM secret_table",
     )
 
 
@@ -213,6 +215,7 @@ def _make_command_with_db(
     engine_spec: type[BaseEngineSpec] = PostgresEngineSpec,
 ) -> QueryEstimationCommand:
     command = QueryEstimationCommand(_make_params(sql=sql))
+    command._rendered_sql = sql
     command._database = MagicMock()
     command._database.db_engine_spec = engine_spec
     command._database.allow_dml = allow_dml
@@ -309,14 +312,16 @@ def test_apply_sql_security_denylist_runs_schema_gate(
         "DISALLOWED_SQL_FUNCTIONS": {},
         "DISALLOWED_SQL_TABLES": {"postgresql": {"secrets"}},
     }
+    # The estimated text is clean; the resolver's own check (here, of a render
+    # of the source) is what rejects it.
     command = _make_command_with_db(
-        "SET search_path = secret; SELECT * FROM t", allow_dml=True
+        "{{ 'SET search_path = other;' }} SELECT * FROM t", allow_dml=True
     )
     database = cast(MagicMock, command._database)
     database.resolve_query_default_schema.side_effect = _security_exception()
 
     with pytest.raises(SupersetSecurityException):
-        command._apply_sql_security("SET search_path = secret; SELECT * FROM t")
+        command._apply_sql_security("SELECT * FROM t")
 
     database.resolve_query_default_schema.assert_called_once()
 
@@ -389,7 +394,7 @@ def test_run_blocks_inherited_function_before_cost_estimation(
         spec.estimate_query_cost.assert_called_once()
         spec.estimate_query_cost.reset_mock()
 
-        command._sql = "SELECT * FROM url('http://example.com/data', 'CSV')"
+        command._rendered_sql = "SELECT * FROM url('http://example.com/data', 'CSV')"
         with pytest.raises(SupersetDisallowedSQLFunctionException):
             command.run()
 
@@ -557,13 +562,51 @@ def test_apply_sql_security_propagates_engine_schema_gate(
     mock_apply_rls.assert_not_called()
 
 
+@patch("superset.commands.sql_lab.estimate.apply_rls")
+@patch("superset.commands.sql_lab.estimate.is_feature_enabled", return_value=True)
+@patch("superset.commands.sql_lab.estimate.app")
+def test_apply_sql_security_schema_gate_reads_rendered_sql_as_is(
+    mock_app: MagicMock,
+    mock_is_feature_enabled: MagicMock,
+    mock_apply_rls: MagicMock,
+    app_context: None,
+) -> None:
+    """The SQL estimated is already rendered, so the engine's schema gate reads
+    it as-is rather than rendering it again into text without the ``SET``."""
+    from superset.models.core import Database
+    from tests.unit_tests.conftest import with_feature_flags
+
+    mock_app.config = {"DISALLOWED_SQL_FUNCTIONS": {}, "DISALLOWED_SQL_TABLES": {}}
+    command = QueryEstimationCommand(_make_params())
+    command._database = Database(
+        id=1,
+        database_name="pg",
+        sqlalchemy_uri="postgresql://u:p@h/analytics",
+        allow_dml=True,
+    )
+    command._schema = ""
+    command._catalog = None
+    rendered = (
+        "SELECT 1; /* {% if 0 %} */ SET search_path TO s; /* {% endif %} */ "
+        "SELECT * FROM t"
+    )
+
+    @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+    def apply() -> None:
+        command._apply_sql_security(rendered)
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        apply()
+    mock_apply_rls.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # process_template() error handling: raw jinja2 errors must not leak from run()
 # ---------------------------------------------------------------------------
 
 
-@patch("superset.commands.sql_lab.estimate.get_template_processor")
-@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.jinja_context.get_template_processor")
+@patch("superset.security_manager", new_callable=MagicMock)
 @patch("superset.commands.sql_lab.estimate.DatabaseDAO")
 def test_run_wraps_raw_jinja_undefined_error(
     mock_dao: MagicMock,
@@ -601,7 +644,7 @@ def test_run_wraps_raw_jinja_undefined_error(
 # ---------------------------------------------------------------------------
 
 
-@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.security_manager", new_callable=MagicMock)
 @patch("superset.commands.sql_lab.estimate.DatabaseDAO")
 def test_run_wraps_raw_jsondecodeerror_from_cost_estimation(
     mock_dao: MagicMock,
@@ -643,7 +686,7 @@ def test_run_wraps_raw_jsondecodeerror_from_cost_estimation(
 
 
 @patch("superset.commands.sql_lab.estimate.app")
-@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.security_manager", new_callable=MagicMock)
 @patch("superset.commands.sql_lab.estimate.DatabaseDAO")
 def test_run_wraps_raw_dbapi_error_from_cost_estimation(
     mock_dao: MagicMock,
@@ -686,7 +729,7 @@ def test_run_wraps_raw_dbapi_error_from_cost_estimation(
 
 
 @patch("superset.commands.sql_lab.estimate.app")
-@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.security_manager", new_callable=MagicMock)
 @patch("superset.commands.sql_lab.estimate.DatabaseDAO")
 def test_run_reraises_oauth2_redirect_error_from_cost_estimation(
     mock_dao: MagicMock,
@@ -720,3 +763,86 @@ def test_run_reraises_oauth2_redirect_error_from_cost_estimation(
         command.run()
 
     assert exc_info.value.status == 403
+
+
+# ---------------------------------------------------------------------------
+# The estimated text is the text the checks see
+# ---------------------------------------------------------------------------
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@patch("superset.commands.sql_lab.estimate.app")
+@patch("superset.security_manager", new_callable=MagicMock)
+@patch("superset.commands.sql_lab.estimate.DatabaseDAO")
+def test_run_reads_partitions_in_the_selected_schema(
+    mock_dao: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_app: MagicMock,
+    app_context: None,
+) -> None:
+    """
+    The access check qualifies a table named in ``latest_partition`` with the
+    request's schema, so rendering reads the partitions of that same table,
+    not of the connection's default schema.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.models.core import Database
+    from superset.sql.parse import Table
+
+    mock_app.config = {
+        "DISALLOWED_SQL_FUNCTIONS": {},
+        "DISALLOWED_SQL_TABLES": {},
+        "SQLLAB_QUERY_COST_ESTIMATE_TIMEOUT": 10,
+        "QUERY_COST_FORMATTERS_BY_ENGINE": {},
+    }
+    mock_dao.find_by_id.return_value = Database(
+        database_name="presto_db", sqlalchemy_uri="presto://host/hive"
+    )
+    command = QueryEstimationCommand(
+        _make_params(
+            sql="SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'",
+            template_params={"x": 1},
+            catalog="hive",
+            schema="selected",
+        )
+    )
+    with (
+        patch.object(
+            PrestoEngineSpec,
+            "latest_partition",
+            return_value=(["ds"], ["2024-01-01"]),
+        ) as latest_partition,
+        patch.object(PrestoEngineSpec, "estimate_query_cost", return_value=[]),
+    ):
+        command.run()
+
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@patch("superset.commands.sql_lab.estimate.is_feature_enabled", return_value=False)
+@patch("superset.commands.sql_lab.estimate.app")
+def test_estimate_checks_the_estimated_text_for_search_path_changes(
+    mock_app: MagicMock,
+    mock_is_feature_enabled: MagicMock,
+    app_context: None,
+) -> None:
+    """
+    Without template parameters the estimate runs the SQL as written, so the
+    Postgres ``search_path`` check runs on that text too, not only on a render
+    of it, which can drop a statement the estimate still sees.
+    """
+    from superset.models.core import Database
+
+    mock_app.config = {
+        "DISALLOWED_SQL_FUNCTIONS": {},
+        "DISALLOWED_SQL_TABLES": {"postgresql": {"blocked_table"}},
+    }
+    sql = "/* {% if 0 %} */ SET search_path TO other; /* {% endif %} */ SELECT * FROM t"
+    command = QueryEstimationCommand(_make_params(sql=sql, schema="public"))
+    command._database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        command._apply_sql_security(sql)

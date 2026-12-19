@@ -61,6 +61,16 @@ from tests.unit_tests.fixtures.common import dttm  # noqa: F401
                 "|| '-01' AS DATE)"
             ),
         ),
+        (
+            "P3M",
+            (
+                "CAST(EXTRACT(YEAR FROM timestamp_column) "
+                "|| '-' "
+                "|| (EXTRACT(MONTH FROM timestamp_column) "
+                "- MOD(EXTRACT(MONTH FROM timestamp_column) - 1, 3)) "
+                "|| '-01' AS DATE)"
+            ),
+        ),
         ("P1Y", "CAST(EXTRACT(YEAR FROM timestamp_column) || '-01-01' AS DATE)"),
     ],
 )
@@ -78,9 +88,14 @@ def test_time_grain_expressions(time_grain: Optional[str], expected: str) -> Non
 def test_epoch_to_dttm() -> None:
     from superset.db_engine_specs.firebird import FirebirdEngineSpec
 
-    assert (
-        FirebirdEngineSpec.epoch_to_dttm().format(col="timestamp_column")
-        == "DATEADD(second, timestamp_column, CAST('00:00:00' AS TIMESTAMP))"
+    # the base timestamp needs a date part: Firebird rejects the time-only
+    # string '00:00:00' when casting to TIMESTAMP
+    assert FirebirdEngineSpec.epoch_to_dttm().format(col="epoch_column") == (
+        "DATEADD(second, epoch_column, CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
+    )
+    assert FirebirdEngineSpec.epoch_ms_to_dttm().format(col="epoch_column") == (
+        "DATEADD(second, ((epoch_column)/1000), "
+        "CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
     )
 
 

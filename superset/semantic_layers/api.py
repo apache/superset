@@ -39,6 +39,7 @@ from marshmallow import ValidationError
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import load_only, Query
 from superset_core.semantic_layers.config import SemanticCredentialReadiness
+from superset_core.semantic_layers.errors import SemanticViewConfigurationError
 from superset_core.semantic_layers.transport import ProviderRequestError
 
 from superset import db, event_logger, is_feature_enabled, security_manager
@@ -83,13 +84,16 @@ from superset.daos.semantic_layer import SemanticLayerDAO, SemanticViewDAO
 from superset.databases.filters import DatabaseFilter
 from superset.datasets.schemas import get_delete_ids_schema
 from superset.exceptions import SupersetSecurityException
+from superset.explorables.base import TimeGrainDict
 from superset.models.core import Database
 from superset.models.helpers import skip_visibility_filter
 from superset.semantic_layers.access import is_semantic_layers_enabled
-from superset.semantic_layers.dimension_resolution import grain_preference
+from superset.semantic_layers.dimension_resolution import dimension_support
 from superset.semantic_layers.exceptions import (
+    configuration_recovery_message,
     log_provider_failure,
     provider_request_message,
+    SemanticLayerConfigurationError,
 )
 from superset.semantic_layers.filters import (
     SemanticViewAccessFilter,
@@ -395,18 +399,18 @@ class SemanticViewRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             return self.response(403, message=ex.message)
 
         try:
-            dimensions = [
+            dimensions: list[dict[str, Any]] = [
                 {
                     "name": dim.name,
                     "type": str(dim.type),
                     "definition": dim.definition,
                     "description": dim.description,
-                    "grain": dim.grain.name if dim.grain else None,
+                    **dimension_support(dim),
                     "verbose_name": dim.verbose_name,
                 }
                 for dim in sorted(
                     view.implementation.get_dimensions(),
-                    key=lambda d: (d.name, grain_preference(d)),
+                    key=lambda d: d.name,
                 )
             ]
             metrics = [
@@ -420,8 +424,20 @@ class SemanticViewRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     view.implementation.get_metrics(), key=lambda m: m.name
                 )
             ]
+            time_grains: list[TimeGrainDict] = view.get_time_grains()
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
+        except (SemanticViewConfigurationError, SemanticLayerConfigurationError):
+            return self.response(
+                422,
+                message=configuration_recovery_message(),
+                error_type="SemanticViewConfigurationError",
+                recovery={
+                    "id": view.id,
+                    "name": view.name,
+                    "semantic_layer_uuid": str(view.semantic_layer_uuid),
+                },
+            )
         except Exception as ex:  # pylint: disable=broad-except
             log_provider_failure(
                 "Error fetching semantic view structure",
@@ -445,6 +461,7 @@ class SemanticViewRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 "description": view.description,
                 "cache_timeout": view.cache_timeout,
                 "dimensions": dimensions,
+                "time_grains": time_grains,
                 "metrics": metrics,
             },
         )
@@ -1108,11 +1125,49 @@ class SemanticLayerRestApi(BaseSupersetApi):
           responses:
             200:
               description: A list of semantic layer types
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type: string
+                            description:
+                              type: string
+                              nullable: true
+                            short_name:
+                              type: string
+                              nullable: true
+                              description: >-
+                                Short display name the provider declares,
+                                for compact UI such as a provider picker.
+                            logo_url:
+                              type: string
+                              nullable: true
+                              description: >-
+                                Path of the provider's logo on this server,
+                                relative to the application root (clients
+                                prefix it as they do other API paths), or
+                                null when the provider declares none.
             401:
               $ref: '#/components/responses/401'
         """
         result = [
-            {"id": key, "name": cls.name, "description": cls.description}  # type: ignore[attr-defined]
+            {
+                "id": key,
+                "name": cls.name,  # type: ignore[attr-defined]
+                "description": cls.description,  # type: ignore[attr-defined]
+                # Classes registered without the decorator lack these fields.
+                "short_name": getattr(cls, "short_name", None),
+                "logo_url": getattr(cls, "logo_url", None),
+            }
             for key, cls in registry.items()
         ]
         return self.response(200, result=result)
@@ -1323,6 +1378,15 @@ class SemanticLayerRestApi(BaseSupersetApi):
 
         try:
             views = layer.implementation.get_semantic_views(runtime_data)
+            prepared_keys: dict[str, str] = {
+                view.name: json.dumps(
+                    layer.implementation.prepare_view_configuration(
+                        view.name, runtime_data or {}
+                    ),
+                    sort_keys=True,
+                )
+                for view in views
+            }
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
         except Exception as ex:  # pylint: disable=broad-except
@@ -1346,12 +1410,16 @@ class SemanticLayerRestApi(BaseSupersetApi):
             if isinstance(config, str):
                 config = json.loads(config)
             existing_views[(v.name, json.dumps(config or {}, sort_keys=True))] = v
-        runtime_key = json.dumps(runtime_data or {}, sort_keys=True)
 
         result: list[dict[str, Any]] = []
-        for v in sorted(views, key=lambda v: v.name):
-            twin: SemanticView | None = existing_views.get((v.name, runtime_key))
-            item: dict[str, Any] = {"name": v.name, "already_added": twin is not None}
+        for view in sorted(views, key=lambda v: v.name):
+            twin: SemanticView | None = existing_views.get(
+                (view.name, prepared_keys[view.name])
+            )
+            item: dict[str, Any] = {
+                "name": view.name,
+                "already_added": twin is not None,
+            }
             if (
                 twin is not None
                 and twin.deleted_at is not None

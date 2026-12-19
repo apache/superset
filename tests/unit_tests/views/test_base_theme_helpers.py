@@ -18,6 +18,8 @@
 import base64
 from unittest.mock import MagicMock, mock_open, patch
 
+import pytest
+
 from superset.themes.types import ThemeMode
 from superset.utils import json
 from superset.views.base import (
@@ -575,6 +577,49 @@ class TestGetThemeBootstrapData:
         # The theme's own tokens are still honored in both slots
         assert result["theme"]["dark"]["token"]["colorPrimary"] == "#db1"
 
+    @pytest.mark.parametrize("config_theme_dark", [None, {}])
+    @patch("superset.views.base.app")
+    @patch("superset.views.base.get_config_value")
+    @patch("superset.views.base.ThemeDAO")
+    def test_theme_dark_unset_ignores_system_dark_theme(
+        self,
+        mock_dao,
+        mock_get_config,
+        mock_app,
+        config_theme_dark,
+    ):
+        """``THEME_DARK`` unset disables dark mode even with a system dark theme.
+
+        Unsetting it is the documented way to force a single theme on all users,
+        and a system dark theme left in the database (set through the UI
+        before ``THEME_DARK`` was unset) must not re-enable dark mode behind
+        the operator's back. The light slot keeps coming from the database.
+        """
+        mock_app.config = MagicMock()
+        mock_app.config.get.side_effect = lambda k, d=None: {
+            "ENABLE_UI_THEME_ADMINISTRATION": True,
+        }.get(k, d)
+
+        mock_get_config.side_effect = lambda k: {
+            "THEME_DEFAULT": {"token": {"colorPrimary": "#config1"}},
+            "THEME_DARK": config_theme_dark,
+        }.get(k)
+
+        default_theme = MagicMock()
+        default_theme.json_data = '{"token": {"colorPrimary": "#db1"}}'
+        dark_theme = MagicMock()
+        dark_theme.json_data = '{"token": {"colorPrimary": "#db2"}}'
+
+        mock_dao.find_system_default.return_value = default_theme
+        mock_dao.find_system_dark.return_value = dark_theme
+
+        result = get_theme_bootstrap_data()
+
+        # An empty dark slot is how the frontend learns that dark mode is
+        # unavailable: no theme mode selector, no OS preference detection.
+        assert result["theme"]["dark"] == {}
+        assert result["theme"]["default"]["token"]["colorPrimary"] == "#db1"
+
     @patch("superset.views.base.app")
     @patch("superset.views.base.get_config_value")
     def test_partial_theme_override_preserves_base_tokens(
@@ -662,7 +707,6 @@ class TestBrandAppNameFallback:
 
         result = get_spa_template_context("app")
 
-        # Should use the theme's brandAppName
         assert result["default_title"] == "My Custom App"
         # Theme tokens should have brandAppName
         theme_tokens = result["theme_tokens"]
@@ -730,7 +774,6 @@ class TestBrandAppNameFallback:
 
         result = get_spa_template_context("app")
 
-        # Should use default "Superset"
         assert result["default_title"] == "Superset"
         # Theme tokens should keep "Superset"
         theme_tokens = result["theme_tokens"]
@@ -856,10 +899,8 @@ class TestBrandAppNameFallback:
 
         mock_payload.return_value = {"common": {"theme": original_theme_data}}
 
-        # Call get_spa_template_context
         result = get_spa_template_context("app")
 
-        # Verify the function result has the updated brandAppName
         assert result["default_title"] == "Test App"
         theme_tokens = result["theme_tokens"]
         assert theme_tokens["brandAppName"] == "Test App"

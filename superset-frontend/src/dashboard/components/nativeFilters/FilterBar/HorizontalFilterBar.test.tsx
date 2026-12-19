@@ -113,7 +113,7 @@ test('should render the loading icon', async () => {
 });
 
 // --- Tests migrated from disabled Cypress spec
-//     `_skip.horizontalFilterBar.test.ts` (sc-107387). ---
+//     `_skip.horizontalFilterBar.test.ts`. ---
 
 const buildStateWithFilters = (
   filters: ReturnType<typeof createSelectNativeFilter>[],

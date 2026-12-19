@@ -86,7 +86,7 @@ class PrunedChildHistoryError(Exception):
     ``version_transaction`` rows) once they age out; a restore that
     proceeded anyway would persist an INCOMPLETE column/metric set for a
     ``SqlaTable`` — a durable partial write. Restore fails closed
-    instead (sc-120012). The message is user-facing.
+    instead. The message is user-facing.
     """
 
     def __init__(self, model_name: str, detail: str) -> None:
@@ -275,9 +275,9 @@ def _verify_child_history_complete(entity: Any, target_tx: int) -> None:
     :func:`_child_state_provable_at` for the interval semantics.
 
     Anything else means a pruned row MAY have covered ``target_tx`` —
-    fail closed (sc-120012).
+    fail closed.
 
-    Known limitation (ratified, sc-120012): the fail-closed guard refuses
+    Known limitation: the fail-closed guard refuses
     every DETECTABLE pruning of needed child history, including a pruned
     closed row whose successor survives, and protects all restores
     targeting versions within the retention window. Missing evidence can
@@ -305,8 +305,8 @@ def _verify_child_history_complete(entity: Any, target_tx: int) -> None:
     from_value / to_value columns), never a full child set, so replay
     cannot reconstruct what pruning erased. Only reachable for targets
     older than the retention window (the closing DELETE row's own tx must
-    itself have been prunable). Dependency-closure retention is the
-    separate post-GA sc-120945 follow-up, not implemented by this guard.
+    itself have been prunable). Dependency-closure retention is a
+    separate concern, not implemented by this guard.
     """
     # pylint: disable=import-outside-toplevel
     # Local imports: the models pull in the initialised-app graph (same
@@ -425,7 +425,7 @@ def _child_state_provable_at(
       be distinguished if earlier history was erased);
     * a DELETE → provably absent, UNCONDITIONALLY — even with a closed
       end whose closer row no longer survives. Two invariants make this
-      sound (ratified, sc-120012): retention cannot erase the closer of
+      sound: retention cannot erase the closer of
       a surviving closed DELETE (the pruner deletes rows whose CLOSE
       transaction is pruned, so this DELETE row would have gone with
       it), and purge never touches the live parent's own rows — so a
@@ -439,13 +439,13 @@ def _child_state_provable_at(
       survives under ANOTHER parent (``foreign_closers``): the id was
       reassigned at that transaction, so absence is proved.
 
-    Known limitation (ratified): a same-parent re-birth whose window
+    Known limitation: a same-parent re-birth whose window
     ``[X, e)`` was retention-pruned via ``e`` while ``X`` survived is
     observationally identical to a purged foreign closer, and is
     accepted as absence. Only reachable for targets inside a
     retention-pruned window (older than the cutoff); the consequence is
     a silently omitted column that existed only in that window. Closing
-    it is sc-120945's separate post-GA dependency-closure retention work.
+    it would take dependency-closure retention, which is separate work.
     Similarly, if only a later re-insertion INSERT survives, the born-after
     branch cannot distinguish it from the child's original birth.
     """
@@ -576,7 +576,7 @@ class RestoreResult:
     ``skipped_slice_ids`` is only ever populated for dashboard restores:
     member charts referenced by the snapshot that no longer exist and were
     therefore not reattached (they stay deleted — restore never revives
-    entities).
+    entities), or that the restoring user cannot access.
     """
 
     entity: Any
@@ -683,7 +683,7 @@ def restore_version(
     # race, and so the change-records listener sees the complete state in
     # one ``after_flush`` pass. See ``single_flush_scope`` for the full
     # rationale.
-    # SC-120012 (fail closed): ``revert(relations=...)`` reconstructs
+    # Fail closed: ``revert(relations=...)`` reconstructs
     # children from the child shadow rows valid at the target transaction,
     # and retention can have pruned exactly those rows while the parent's
     # row survives — proceeding would persist an incomplete column/metric
@@ -782,16 +782,22 @@ def _restore_dashboard_membership(
     so that filter would re-attach a chart that had been removed before T
     (attached@1, removed@5, restore to tx10 → the chart wrongly returns).
     ``shadow_rows_valid_at`` stays correct for parent/child shadows, whose
-    ``end_transaction_id`` the validity backfill does close (sc-119907).
+    ``end_transaction_id`` the validity backfill does close.
 
-    Returns the ids of snapshot members that no longer exist and were
-    skipped, and the ids of charts whose membership the restore changes:
+    Returns the ids of snapshot members that are no longer available and
+    were skipped, and the ids of charts whose membership the restore changes:
     those it attaches and those it unlinks. Live charts' content is never
     touched — restoring a chart's content is the chart's own restore
     endpoint's job.
 
     An archived (soft-deleted) chart still exists: it stays a recoverable
     member, so its membership follows the snapshot like any other chart's.
+
+    A chart the restore would newly attach goes through the same chart access
+    check as a dashboard update (``DashboardDAO.set_dash_metadata``): one the
+    caller cannot read is left unlinked and reported as skipped, the same as a
+    chart that no longer exists. A chart on an archived dataset is checked
+    against that dataset's permissions. Current members are kept without a check.
     """
     # pylint: disable=import-outside-toplevel
     # Local imports: models.slice transitively imports models.core, which needs
@@ -800,6 +806,8 @@ def _restore_dashboard_membership(
     # imported lazily for the same reason: it pulls the window helpers, whose
     # package transitively imports the versioning.changes listener graph, so a
     # module-top import here would re-enter that same bootstrap cycle.
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.dashboard import DashboardDAO
     from superset.models.dashboard import dashboard_slices
     from superset.models.helpers import skip_visibility_filter
     from superset.models.slice import Slice
@@ -808,7 +816,7 @@ def _restore_dashboard_membership(
     # chart_attachment_windows_for_dashboard owns the association-shadow read and the
     # attach/detach window pairing (the single place that must never filter the
     # M2M shadow by end_transaction_id — Continuum never closes it). A slice was
-    # a member at transaction_id iff one of its windows contains it (sc-119907).
+    # a member at transaction_id iff one of its windows contains it.
     member_ids = sorted(
         {
             slice_id
@@ -821,8 +829,10 @@ def _restore_dashboard_membership(
     # loaded through ``dashboard.slices`` misses archived members, even inside
     # the bypass, because the dashboard's own load carried the filter, so the
     # flush would keep or re-insert their rows. Read it from the association
-    # table instead and diff against that.
-    with skip_visibility_filter(db.session, Slice):
+    # table instead and diff against that. Archived datasets are bypassed too,
+    # so a chart on one is checked against the dataset it still points to
+    # instead of being treated as having none.
+    with skip_visibility_filter(db.session, Slice, SqlaTable):
         current_slices: list[Slice] = (
             db.session.query(Slice)
             .join(dashboard_slices, dashboard_slices.c.slice_id == Slice.id)
@@ -834,6 +844,11 @@ def _restore_dashboard_membership(
             if member_ids
             else []
         )
+        current_ids: set[int] = {slc.id for slc in current_slices}
+        unreadable_ids: set[int] = DashboardDAO.unreadable_new_chart_ids(
+            live_slices, current_ids
+        )
+        live_slices = [slc for slc in live_slices if slc.id not in unreadable_ids]
     # Installing the baseline drops any unflushed change to the collection.
     # There is none here: the dashboard revert restores no relationships, and
     # single_flush_scope holds back autoflush until the restore is done. Fail
@@ -847,12 +862,11 @@ def _restore_dashboard_membership(
     dashboard.slices = live_slices
     live_ids = {slc.id for slc in live_slices}
     skipped = sorted(set(member_ids) - live_ids)
-    current_ids: set[int] = {slc.id for slc in current_slices}
     changed: list[int] = sorted(live_ids ^ current_ids)
     if skipped:
         logger.warning(
             "versioning: dashboard id=%s restore to tx=%s skipped %d "
-            "member chart(s) that no longer exist: %s",
+            "member chart(s) that no longer exist or are not accessible: %s",
             dashboard.id,
             transaction_id,
             len(skipped),

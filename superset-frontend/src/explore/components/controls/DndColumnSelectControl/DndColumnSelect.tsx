@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useMemo, useState } from 'react';
+import { ReactNode, useCallback, useMemo, useState } from 'react';
 import { t, tn } from '@apache-superset/core/translation';
 import { AdhocColumn, QueryFormColumn, isAdhocColumn } from '@superset-ui/core';
 import { ColumnMeta, isColumnMeta } from '@superset-ui/chart-controls';
@@ -34,6 +34,7 @@ export type DndColumnSelectProps = DndControlProps<QueryFormColumn> & {
   options: ColumnMeta[];
   isTemporal?: boolean;
   disabledTabs?: Set<string>;
+  popoverTitle?: ReactNode;
 };
 
 function DndColumnSelect(props: DndColumnSelectProps) {
@@ -48,6 +49,7 @@ function DndColumnSelect(props: DndColumnSelectProps) {
     label,
     isTemporal,
     disabledTabs,
+    popoverTitle,
   } = props;
 
   // Provider-specific mode rules (for example semantic views disabling
@@ -157,6 +159,7 @@ function DndColumnSelect(props: DndColumnSelectProps) {
             editedColumn={column}
             isTemporal={isTemporal}
             disabledTabs={disabledTabs}
+            popoverTitle={popoverTitle}
           >
             <OptionWrapper
               key={idx}
@@ -182,6 +185,8 @@ function DndColumnSelect(props: DndColumnSelectProps) {
       onShiftOptions,
       optionSelector,
       options,
+      disabledTabs,
+      popoverTitle,
     ],
   );
 
@@ -247,6 +252,7 @@ function DndColumnSelect(props: DndColumnSelectProps) {
         visible={newColumnPopoverVisible}
         isTemporal={isTemporal}
         disabledTabs={disabledTabs}
+        popoverTitle={popoverTitle}
       >
         <div />
       </ColumnSelectPopoverTrigger>
