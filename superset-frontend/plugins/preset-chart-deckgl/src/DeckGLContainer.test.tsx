@@ -255,11 +255,11 @@ test('DeckGLContainer preserves map canvases on Safari', () => {
   );
 });
 
-test('DeckGLContainer does not preserve or interleave canvases outside Safari', () => {
+test('DeckGLContainer preserves map canvases but does not interleave outside Safari', () => {
   renderContainer({ mapProvider: 'maplibre' });
   expect(screen.getByTestId('maplibre-map')).toHaveAttribute(
     'data-preserve-drawing-buffer',
-    'false',
+    'true',
   );
   expect(screen.getByTestId('maplibre-overlay')).toHaveAttribute(
     'data-interleaved',
@@ -269,7 +269,7 @@ test('DeckGLContainer does not preserve or interleave canvases outside Safari', 
   renderContainer({ mapProvider: 'mapbox', mapboxApiKey: 'pk.test' });
   expect(screen.getByTestId('mapbox-map')).toHaveAttribute(
     'data-preserve-drawing-buffer',
-    'false',
+    'true',
   );
   expect(screen.getByTestId('mapbox-overlay')).toHaveAttribute(
     'data-interleaved',

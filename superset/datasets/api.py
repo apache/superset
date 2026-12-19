@@ -37,6 +37,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm.exc import MultipleResultsFound
 
 from superset import db, event_logger, is_feature_enabled, security_manager
+from superset.commands.dataset.bulk_create import BulkCreateDatasetsCommand
 from superset.commands.dataset.create import CreateDatasetCommand
 from superset.commands.dataset.delete import DeleteDatasetCommand
 from superset.commands.dataset.duplicate import DuplicateDatasetCommand
@@ -81,6 +82,7 @@ from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.dataset import DatasetDAO
 from superset.databases.filters import DatabaseFilter
+from superset.datasets.column_usage import find_column_usage
 from superset.datasets.filters import (
     DatasetCertifiedFilter,
     DatasetDeletedRecencyFilter,
@@ -89,6 +91,9 @@ from superset.datasets.filters import (
     DatasetIsNullOrEmptyFilter,
 )
 from superset.datasets.schemas import (
+    ColumnUsageRequestSchema,
+    DatasetBulkCreateResultSchema,
+    DatasetBulkCreateSchema,
     DatasetCacheWarmUpRequestSchema,
     DatasetCacheWarmUpResponseSchema,
     DatasetDrillInfoSchema,
@@ -151,7 +156,10 @@ from superset.views.base_api import (
     statsd_metrics,
     validate_feature_flags,
 )
-from superset.views.error_handling import handle_api_exception
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_api_exception,
+)
 from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedUsers,
@@ -259,6 +267,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
     method_permission_name = {
         **MODEL_API_RW_METHOD_PERMISSION_MAP,
         "restore": "write",
+        "bulk_create": "write",
         "restore_version": "write",
         "purge": "write",
         "purge_impact": "write",
@@ -268,6 +277,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         # ``can_write`` on Dataset -- enough to store the mapping -- is denied
         # the preview of it unless an operator grants a second permission.
         "partition_mapping_preview": "write",
+        "column_usage": "write",
     }
     include_route_methods = RouteMethod.REST_MODEL_VIEW_CRUD_SET | {
         RouteMethod.EXPORT,
@@ -275,12 +285,14 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         RouteMethod.RELATED,
         RouteMethod.DISTINCT,
         "bulk_delete",
+        "bulk_create",
         "bulk_related_objects",
         "restore",
         "purge",
         "purge_impact",
         "refresh",
         "related_objects",
+        "column_usage",
         "duplicate",
         "get_or_create_dataset",
         "warm_up_cache",
@@ -326,7 +338,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "changed_on_delta_humanized",
         "database.database_name",
         # Exposed so the Recently-Deleted view can sort archived datasets by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
     ]
     show_select_columns = [
@@ -536,7 +548,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "created_by",
         "changed_by",
         # Exposed so the Recently-Deleted view can filter archived datasets by a
-        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "uuid",
     ]
@@ -548,6 +560,9 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "get_related_objects_ids_schema": get_related_objects_ids_schema,
     }
     openapi_spec_component_schemas = (
+        DatasetBulkCreateSchema,
+        DatasetBulkCreateResultSchema,
+        ColumnUsageRequestSchema,
         DatasetCacheWarmUpRequestSchema,
         DatasetCacheWarmUpResponseSchema,
         DatasetRelatedObjectsResponse,
@@ -587,7 +602,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     ]
                     rls_map = DatasetDAO.get_rls_filters_for_datasets(dataset_ids)
                     can_read_rls = security_manager.can_access(
-                        "can_read", "RowLevelSecurity"
+                        "can_read", "Row Level Security"
                     )
                     for item in payload[API_RESULT_RES_KEY]:
                         filters = rls_map.get(item.get("id"), [])
@@ -703,6 +718,65 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             # (ORM/driver error text, connection info) back to the caller.
             logger.exception("Unexpected error in DatasetRestApi.post")
             return self.response_500(message="Fatal error")
+
+    @expose("/bulk", methods=("POST",))
+    @protect()
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.bulk_create",
+        log_to_statsd=False,
+    )
+    @requires_json
+    def bulk_create(self) -> Response:
+        """Register up to 100 tables or views, preserving individual results.
+        ---
+        post:
+          summary: Register multiple tables or views as datasets
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/DatasetBulkCreateSchema'
+          responses:
+            200:
+              description: Batch processed; inspect each result for its outcome
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      results:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/DatasetBulkCreateResultSchema'
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        try:
+            data = DatasetBulkCreateSchema().load(request.json)
+        except ValidationError as ex:
+            return self.response_400(message=ex.messages)
+        try:
+            results = BulkCreateDatasetsCommand(data).run()
+        except OAuth2RedirectError:
+            raise
+        except SupersetTimeoutException as ex:
+            # Same mapping as the single create: the timeout keeps its 408,
+            # while ``SupersetDBAPIError`` subclasses fall through to the
+            # generic 500 below so driver text isn't echoed to the client.
+            logger.warning("Error creating datasets: %s", ex, exc_info=True)
+            return self.response(ex.status, message=str(ex))
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Unexpected error in DatasetRestApi.bulk_create")
+            return self.response_500(message="Fatal error")
+        return self.response(200, results=results)
 
     def _lock_contention_response(self) -> Response:
         """The shared retryable 409 for a conditional save losing a lock race.
@@ -1488,6 +1562,83 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             },
         }
 
+    @expose("/<int:pk>/column_usage", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @requires_json
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.column_usage",
+        log_to_statsd=False,
+    )
+    def column_usage(self, pk: int) -> Response:
+        """Find what references the given columns of a dataset.
+        ---
+        post:
+          summary: List the objects that reference the given dataset columns
+          description: >-
+            Read-only. Scans the metrics and calculated columns of the dataset, and
+            the charts and dashboard native filters built on it that the
+            caller can access. A reference found inside SQL is reported with
+            certainty `possible`.
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+            description: The dataset ID
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ColumnUsageRequestSchema'
+          responses:
+            200:
+              description: >-
+                `metrics`, `calculated_columns`, `charts` and `dashboards`
+                lists; every entry maps each matched column to `exact` or
+                `possible`.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: object
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        dataset = DatasetDAO.find_by_id(pk)
+        if not dataset or not security_manager.can_access_datasource(dataset):
+            return self.response_404()
+        try:
+            security_manager.raise_for_editorship(dataset)
+        except SupersetSecurityException:
+            return self.response_403()
+        try:
+            payload = ColumnUsageRequestSchema().load(request.json)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+
+        related = DatasetDAO.get_related_objects(dataset.id)
+        charts = [c for c in related["charts"] if security_manager.can_access_chart(c)]
+        dashboards = [
+            d for d in related["dashboards"] if security_manager.can_access_dashboard(d)
+        ]
+        return self.response(
+            200,
+            result=find_column_usage(dataset, payload["columns"], charts, dashboards),
+        )
+
     @expose("/", methods=("DELETE",))
     @protect()
     @safe
@@ -1837,6 +1988,11 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                         "databases/db.yaml") and values are JSON objects mapping
                         JSONPath expressions to secrets.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Dataset import result
@@ -1847,6 +2003,13 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -1871,6 +2034,9 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         sync_columns = request.form.get("sync_columns") == "true"
         sync_metrics = request.form.get("sync_metrics") == "true"
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -1884,6 +2050,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             sync_columns=sync_columns,
             sync_metrics=sync_metrics,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
@@ -1891,8 +2058,12 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
-        command.run()
-        return self.response(200, message="OK")
+        try:
+            command.run()
+        except CommandException as ex:
+            # CommandException handler for expected, client-caused failures.
+            return command_exception_response(ex)
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/get_or_create/", methods=("POST",))
     @protect()
@@ -1966,7 +2137,11 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         if schema:
             try:
                 table = DatasetDAO.get_table_by_catalog_schema_and_name(
-                    database_id, schema, table_name, catalog=catalog
+                    database_id,
+                    table_name,
+                    schema=schema,
+                    catalog=catalog,
+                    skip_base_filter=True,
                 )
             except MultipleResultsFound:
                 return self.response_400(
@@ -2162,7 +2337,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 return self.response(ex.status, message=str(ex))
 
         detailed_rls = DatasetDAO.get_rls_filters_for_dataset(table.id)
-        if security_manager.can_access("can_read", "RowLevelSecurity"):
+        if security_manager.can_access("can_read", "Row Level Security"):
             response[API_RESULT_RES_KEY]["rls_filters"] = detailed_rls
         else:
             response[API_RESULT_RES_KEY]["rls_filters"] = [
@@ -2175,10 +2350,16 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 for f in detailed_rls
             ]
 
-        return set_version_etag(
+        result = set_version_etag(
             self.response(200, **response),
             entity_concurrency_token(SqlaTable, table.id, table.uuid),
         )
+        # The ETag tracks the dataset's own version, but the body also carries
+        # data that changes without a new version, such as the RLS rules
+        # linked to the dataset. Keep browsers from storing it, so that a
+        # conditional request answered 304 never brings back a stale body.
+        result.headers["Cache-Control"] = "no-store"
+        return result
 
     @expose("/<int:pk>/partition_mapping/preview/", methods=("POST",))
     @protect()
@@ -2739,6 +2920,17 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             description: >-
               Version UUID as returned by the list-versions endpoint.
               Stable across retention pruning.
+          - in: header
+            schema:
+              type: string
+            name: If-Match
+            required: false
+            description: >-
+              Optional optimistic-concurrency guard. Pass the ``ETag``
+              returned by a prior read of this dataset (or of its version
+              list); the restore is refused with 412 if the dataset has
+              changed since. Without the header the restore runs
+              unconditionally.
           responses:
             200:
               description: Dataset was restored
@@ -2757,6 +2949,20 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            412:
+              description: >-
+                The dataset changed since the version identified by the
+                request's ``If-Match`` header; nothing was restored. The
+                response's ``ETag`` carries the live version: refetch the
+                dataset before retrying, since the same request will fail
+                again.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
             422:
               $ref: '#/components/responses/422'
         """

@@ -28,6 +28,7 @@ import {
 } from '@superset-ui/core';
 import {
   coerceTemporalMs,
+  createPaddedExtentFloorFormatter,
   createSpacedXAxisFormatter,
   getBoundaryTimeFormatter,
   getPercentFormatter,
@@ -53,6 +54,7 @@ test.each([
   [TimeGranularity.WEEK, 'Mon 17 Aug 2026'],
   [TimeGranularity.MONTH, 'Aug 2026'],
   [TimeGranularity.QUARTER, '2026 Q3'],
+  [TimeGranularity.QUARTER_YEAR, '2026 Q3'],
   [TimeGranularity.YEAR, '2026'],
   [TimeGranularity.HOUR, '2026-08-17 09:30'],
 ])(
@@ -855,4 +857,88 @@ describe('getXAxisDomain', () => {
       undefined,
     ]);
   });
+});
+
+test('smart date x-axis formatter ignores sub-second noise on padded-extent ticks', () => {
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    Date.UTC(2004, 0, 1),
+    Date.UTC(2009, 0, 1),
+  );
+  // The artificial 943 ms offset would select a millisecond label (#44698).
+  const paddedBoundary = Date.UTC(2009, 0, 1) + 943;
+  expect(formatter(paddedBoundary)).toBe('2009');
+  const genuine = Date.UTC(2006, 0, 1) + 500;
+  expect(formatter(genuine)).toBe(base.format(genuine));
+});
+
+test('keeps sub-second precision at both edges of the data extent', () => {
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const firstSecond = Date.UTC(2004, 0, 1);
+  const domainMin = firstSecond + 300;
+  const domainMax = Date.UTC(2009, 0, 1) + 500;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    domainMin,
+    domainMax,
+  );
+  // Fractional bounds expose any rounding of the first or last real tick.
+  expect(formatter(domainMin)).toBe(base.format(domainMin));
+  expect(formatter(domainMax)).toBe(base.format(domainMax));
+  const paddedMin = firstSecond - 943;
+  expect(formatter(paddedMin)).toBe(base.format(firstSecond - 1000));
+});
+
+test('createPaddedExtentFloorFormatter with no domain falls back to formatting as-is', () => {
+  // Without bounds the formatter has no way to identify padding.
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    undefined,
+    undefined,
+  );
+  const noisy = Date.UTC(2009, 0, 1) + 943;
+  expect(formatter(noisy)).toBe(base.format(noisy));
+  expect(typeof formatter('2009-01-01')).toBe('string');
+});
+
+test('keeps the formatter ID ECharts uses to cache labels', () => {
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(base, 0, 1000);
+
+  expect(formatter).toHaveProperty('id', SMART_DATE_ID);
+});
+
+test.each([
+  [Date.UTC(2020, 0, 1), '2020 Q1'],
+  [Date.UTC(2020, 3, 1), '2020 Q2'],
+  [Date.UTC(2020, 9, 1), '2020 Q4'],
+  [Date.UTC(2021, 0, 1), '2021 Q1'],
+] as const)(
+  'P0.25Y and P3M have identical smart labels at %s',
+  (date, expected) => {
+    for (const grain of [
+      TimeGranularity.QUARTER,
+      TimeGranularity.QUARTER_YEAR,
+    ]) {
+      expect(getSmartDateFormatter(grain)(date)).toBe(expected);
+      expect(getXAxisFormatter(SMART_DATE_ID, grain)?.(date)).toBe(expected);
+      expect(getTooltipTimeFormatter(SMART_DATE_ID, grain)(date)).toBe(
+        expected,
+      );
+      expect(getBoundaryTimeFormatter(SMART_DATE_ID, grain)(date)).toBe(
+        expected,
+      );
+    }
+  },
+);
+
+test('explicit axis formats take precedence over the quarter-year grain', () => {
+  expect(
+    getXAxisFormatter(
+      '%Y-%m-%d',
+      TimeGranularity.QUARTER_YEAR,
+    )?.(Date.UTC(2020, 3, 1)),
+  ).toBe('2020-04-01');
 });

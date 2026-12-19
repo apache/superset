@@ -978,9 +978,9 @@ test('a legacy filter whose column changed stays blocked after remove and restor
   await openColumnOptions();
   await pickOpenOption('Orders.amount');
   expect(await screen.findByText(SAVE_BLOCKED_TEXT)).toBeInTheDocument();
-  const firstTab = within(
+  const [firstTab] = within(
     screen.getByTestId('filter-title-container'),
-  ).getAllByRole('tab')[0];
+  ).getAllByRole('tab');
   await userEvent.click(
     within(firstTab).getByRole('button', { name: /remove filter/i }),
   );

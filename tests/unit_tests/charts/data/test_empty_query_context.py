@@ -73,3 +73,12 @@ def test_query_context_schema_rejects_missing_required_fields(
     """
     with pytest.raises(ValidationError):
         ChartDataQueryContextSchema().load(payload)
+
+
+def test_query_context_schema_requires_datasource_type(app_context: Any) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        ChartDataQueryContextSchema().load({"datasource": {"id": 1}, "queries": []})
+
+    assert excinfo.value.messages["datasource"]["type"] == [
+        "Missing data for required field."
+    ]

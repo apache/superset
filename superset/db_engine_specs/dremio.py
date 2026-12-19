@@ -67,20 +67,27 @@ class DremioEngineSpec(BaseEngineSpec):
         },
         "drivers": [
             {
-                "name": "Arrow Flight (Recommended)",
+                "name": "Arrow Flight (Dremio Software)",
+                "pypi_package": "sqlalchemy_dremio",
+                "connection_string": (
+                    "dremio+flight://{username}:{password}@{host}:32010/{schema}"
+                    "?UseEncryption=false"
+                ),
+                "is_recommended": True,
+                "notes": (
+                    "For self-hosted Dremio. 32010 is Dremio's default Arrow Flight "
+                    "port. Set UseEncryption=true if TLS is enabled."
+                ),
+            },
+            {
+                "name": "Arrow Flight (Dremio Cloud)",
                 "pypi_package": "sqlalchemy_dremio",
                 "connection_string": (
                     "dremio+flight://data.dremio.cloud:443/"
                     "?Token={token}&UseEncryption=true"
                 ),
                 "is_recommended": True,
-            },
-            {
-                "name": "ODBC",
-                "pypi_package": "sqlalchemy_dremio",
-                "connection_string": "dremio+pyodbc://{token}@{host}:31010/dremio",
-                "is_recommended": False,
-                "notes": "Requires Dremio ODBC drivers installed.",
+                "notes": "Authenticates with a Personal Access Token (PAT).",
             },
         ],
     }
@@ -99,7 +106,8 @@ class DremioEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
-        return "TO_DATE({col})"
+        # TO_DATE drops the time of day; TO_TIMESTAMP keeps it
+        return "TO_TIMESTAMP({col})"
 
     @classmethod
     def get_allows_alias_in_select(cls, database: Database) -> bool:

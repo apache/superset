@@ -100,7 +100,7 @@ export default function DashboardVersionHistory() {
   const urlParamHandledRef = useRef(false);
   useEffect(() => {
     // Match the menu entry's gating: version history is only offered to
-    // users who could restore (sc-107604) — the URL param must not open
+    // users who could restore — the URL param must not open
     // it for read-only viewers.
     if (
       !urlParamHandledRef.current &&

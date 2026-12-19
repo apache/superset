@@ -109,6 +109,7 @@ jobs:
 
       - name: Backfill catalogs
         if: steps.pending.outputs.skip == 'false'
+        id: backfill
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           LLMAO_KEY: ${{ secrets.LLMAO_KEY }}
@@ -126,10 +127,16 @@ jobs:
             provider="llmao"
           fi
           # backfill_all.sh validates the provider, model and language codes.
+          # The step records a non-zero exit instead of failing, so the next
+          # steps still open a PR for the languages that finished. The last
+          # step fails the job.
+          set -o pipefail
+          status=0
           # shellcheck disable=SC2086 # word-split the language list
           scripts/translations/backfill_all.sh --provider "$provider" \
             ${INPUT_MODEL:+--model "$INPUT_MODEL"} $INPUT_LANGUAGES \
-            | tee "$RUNNER_TEMP/backfill-summary.txt"
+            | tee "$RUNNER_TEMP/backfill-summary.txt" || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
 
       - name: Check for changes
         if: steps.pending.outputs.skip == 'false'
@@ -172,3 +179,11 @@ jobs:
             --title "feat(i18n): backfill missing translations (AI-generated, needs review)" \
             --body-file "$RUNNER_TEMP/pr-body.md" \
             --base master --head "$BRANCH"
+
+      - name: Fail if the backfill exited non-zero
+        if: steps.pending.outputs.skip == 'false' && steps.backfill.outputs.status != '0'
+        env:
+          STATUS: ${{ steps.backfill.outputs.status }}
+        run: |
+          echo "backfill_all.sh exited with status $STATUS. The \"Backfill catalogs\" step log shows the reason."
+          exit 1

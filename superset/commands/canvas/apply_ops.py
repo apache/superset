@@ -164,9 +164,9 @@ def apply_batches(
     before anything is resolved, so none of them sees where another pushed the
     widgets, while a later batch sees all of it. Resolving at any other
     boundary lays the canvas out differently from the plan that was approved --
-    once for the whole log, and a widget dragged over another and back stops
-    pushing it aside; once per operation, and a widget moved by a later
-    operation in the same request pushes a third one it never touched.
+    once for the whole log, and pushes an earlier request saw
+    are skipped; once per operation, and a widget moved by a later operation
+    in the same request pushes a third one it never touched.
 
     One resolve per batch rather than one for the log, which is why this is
     kept to the commit path.
@@ -385,7 +385,7 @@ def save_widgets(
         by_uuid = {UUID(widget_id): widget_id for widget_id in saved}
         rows = {
             by_uuid[UUID(str(row.uuid))]: row
-            for row in db.session.query(Widget).filter(Widget.uuid.in_(by_uuid))
+            for row in db.session.query(Widget).filter(Widget.uuid.in_(by_uuid))  # type: ignore[attr-defined,unused-ignore]
         }
     # A conflict first: a stale copy may also fail its type's check, and the
     # fix for a conflict is a fresh draft, not a fix to the widget.
