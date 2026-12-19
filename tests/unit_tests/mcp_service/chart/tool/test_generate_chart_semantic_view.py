@@ -432,6 +432,90 @@ async def test_generate_view_never_looks_up_colliding_table(
         assert link.call_args.kwargs["datasource_type"] == "semantic_view"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sort_metric,expected_error",
+    [
+        (
+            "orders",
+            "Cannot sort by metric Order count because it is not among the "
+            "chart's metrics. Add it to the chart's metrics or change the sort.",
+        ),
+        ("revenue", None),
+    ],
+)
+async def test_generate_refuses_off_chart_sort_metric_before_preview(
+    mocker: MockerFixture, sort_metric: str, expected_error: str | None
+) -> None:
+    """The series ranking metric becomes ``orderby``, so it must be on the chart."""
+    view: Mock = Mock(id=1)
+    view.name = "Semantic revenue"
+    view.columns = [
+        Mock(column_name="region", type="STRING", is_dttm=False),
+        Mock(column_name="metric_time", type="TIMESTAMP", is_dttm=True),
+    ]
+    view.metrics = [
+        Mock(
+            metric_name="revenue",
+            expression="revenue",
+            description=None,
+            verbose_name=None,
+        ),
+        Mock(
+            metric_name="orders",
+            expression="orders",
+            description=None,
+            verbose_name="Order count",
+        ),
+    ]
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+    mocker.patch(
+        "superset.mcp_service.auth.get_user_from_request",
+        return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+    )
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    compile_query: MagicMock = mocker.patch(
+        "superset.mcp_service.chart.tool.generate_chart._compile_chart",
+        return_value=CompileResult(success=True),
+    )
+    mocker.patch(
+        "superset.mcp_service.chart.chart_utils.generate_explore_link",
+        return_value="http://localhost/explore/?form_data_key=semantic-key",
+    )
+    ctx: MagicMock = MagicMock(
+        info=AsyncMock(),
+        debug=AsyncMock(),
+        warning=AsyncMock(),
+        error=AsyncMock(),
+        report_progress=AsyncMock(),
+    )
+    request: GenerateChartRequest = GenerateChartRequest(
+        view_id=1,
+        save_chart=False,
+        generate_preview=True,
+        config=XYChartConfig(
+            chart_type="xy",
+            kind="line",
+            x=ColumnRef(name="metric_time"),
+            y=[ColumnRef(name="revenue", saved_metric=True)],
+            group_by=[ColumnRef(name="region")],
+            series_limit=5,
+            series_limit_metric=ColumnRef(name=sort_metric, saved_metric=True),
+        ),
+    )
+    response: GenerateChartResponse = await generate_chart(request, ctx=ctx)
+    if expected_error is None:
+        assert response.success, response.error
+        compile_query.assert_called_once()
+        return
+    assert response.success is False
+    assert response.error is not None
+    assert response.error.message == expected_error
+    compile_query.assert_not_called()
+
+
 @pytest.mark.parametrize("preview", [False, True])
 def test_query_boundary_preserves_semantic_family(
     mocker: MockerFixture, preview: bool
