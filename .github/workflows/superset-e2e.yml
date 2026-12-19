@@ -34,6 +34,10 @@ permissions:
 
 jobs:
   changes:
+    # Draft PRs skip this workflow's jobs; marking the PR ready for review
+    # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
+    # no runner, and the jobs that `needs` it are skipped with it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
@@ -41,8 +45,19 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
+      # Every event but a pull request runs the GAQ suite; a pull request
+      # runs it only when its change touches the "e2e-async-queries" paths
+      # in scripts/change_detector.py.
+      async-queries: >-
+        ${{ github.event_name != 'pull_request' || steps.check.outputs.e2e-async-queries == 'true' }}
       python: ${{ steps.check.outputs.python }}
       frontend: ${{ steps.check.outputs.frontend }}
+      # Every event but a pull request runs the `/app/prefix` leg of
+      # playwright-tests; a pull request runs it only when its change touches
+      # the "e2e-app-root" paths in scripts/change_detector.py.
+      app-roots: >-
+        ${{ (github.event_name != 'pull_request' || steps.check.outputs.e2e-app-root == 'true')
+        && '["", "/app/prefix"]' || '[""]' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -152,7 +167,8 @@ jobs:
       !cancelled() && needs.changes.result == 'success' &&
       (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
-    # Soft-delete, Canvas, Embedded and Mobile each add their own gunicorn
+    # Soft-delete, Canvas, Partition Filter Mapping, Embedded and Mobile each
+    # add their own gunicorn
     # boot + spec run on top of the Required step.
     timeout-minutes: 40
     permissions:
@@ -162,9 +178,12 @@ jobs:
       fail-fast: false
       matrix:
         browser: ["chromium"]
-        # Subdirectory deployment (APPLICATION_ROOT) is a required-to-pass
-        # dimension, so it runs on every event.
-        app_root: ["", "/app/prefix"]
+        # Subdirectory deployment (APPLICATION_ROOT). Required to pass
+        # wherever it runs: on every push, and on pull requests that touch
+        # routing, URL building, app setup or the Playwright suite itself
+        # (see `changes`). The root leg keeps the `playwright-tests
+        # (chromium)` name either way.
+        app_root: ${{ fromJSON(needs.changes.outputs.app-roots) }}
     env:
       SUPERSET_ENV: development
       SUPERSET_CONFIG: tests.integration_tests.superset_test_config
@@ -383,6 +402,22 @@ jobs:
           PLAYWRIGHT_REQUIRE_SEMANTIC_STUB: "true"
         with:
           run: playwright-run-semantic "${{ matrix.app_root }}"
+      - name: Run Playwright (Partition Filter Mapping Tests)
+        # Same ./ form as the steps above: cached-dependencies is a submodule.
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+          # Scoped to this step's gunicorn, like Soft-delete above. The flag
+          # alone is not enough: the feature applies only on engines that opt
+          # in, and PostgreSQL does not, so this config opts the examples
+          # database's engine in for this server only. Every other step keeps
+          # the plain test config, where these specs skip themselves.
+          SUPERSET_CONFIG: tests.integration_tests.superset_test_config_partition_mapping
+          SUPERSET_FEATURE_PARTITION_FILTER_MAPPING: "true"
+          # Fail rather than skip when the backend came up without either.
+          PLAYWRIGHT_REQUIRE_PARTITION_FILTER_MAPPING: "true"
+        with:
+          run: playwright-run "${{ matrix.app_root }}" dataset/partition-filter-mapping.spec.ts dashboard/native-filters-partition.spec.ts
       - name: Run Playwright (Embedded Tests)
         # cached-dependencies is a submodule (not a plain directory), and
         # the $/ self-repository syntax resolves action files directly from
@@ -463,6 +498,7 @@ jobs:
     needs: [changes, testdata]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.async-queries == 'true' &&
       (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -688,7 +724,9 @@ jobs:
     # Required status checks only gate pull requests, so a push run has no
     # use for this anchor; skipping it on push saves a runner slot and a
     # queue wait. A job skipped by its `if:` takes no runner.
-    if: always() && github.event_name != 'push'
+    # Skipped on draft PRs along with the jobs it checks; the run started
+    # by `ready_for_review` reports it.
+    if: always() && github.event_name != 'push' && !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:

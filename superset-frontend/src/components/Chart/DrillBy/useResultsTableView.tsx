@@ -53,6 +53,7 @@ export const useResultsTableView = (
       <ResultContainer data-test="drill-by-results-table">
         <SingleQueryResultPane
           colnames={chartDataResult[0].colnames}
+          collabels={chartDataResult[0].collabels}
           coltypes={chartDataResult[0].coltypes}
           rowcount={chartDataResult[0].rowcount}
           data={chartDataResult[0].data}
@@ -78,6 +79,7 @@ export const useResultsTableView = (
           <ResultContainer>
             <SingleQueryResultPane
               colnames={res.colnames}
+              collabels={res.collabels}
               coltypes={res.coltypes}
               data={res.data}
               rowcount={res.rowcount}

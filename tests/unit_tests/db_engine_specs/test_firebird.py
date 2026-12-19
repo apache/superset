@@ -62,6 +62,16 @@ from tests.unit_tests.fixtures.common import dttm  # noqa: F401
                 "|| '-01' AS DATE)"
             ),
         ),
+        (
+            "P3M",
+            (
+                "CAST(EXTRACT(YEAR FROM timestamp_column) "
+                "|| '-' "
+                "|| (EXTRACT(MONTH FROM timestamp_column) "
+                "- MOD(EXTRACT(MONTH FROM timestamp_column) - 1, 3)) "
+                "|| '-01' AS DATE)"
+            ),
+        ),
         ("P1Y", "CAST(EXTRACT(YEAR FROM timestamp_column) || '-01-01' AS DATE)"),
     ],
 )
