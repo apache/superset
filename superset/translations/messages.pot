@@ -4021,6 +4021,10 @@ msgstr ""
 msgid "Circular"
 msgstr ""
 
+#, python-format
+msgid "Circular metric reference: %(cycle)s"
+msgstr ""
+
 msgid "Classic row-by-column spreadsheet like view of a dataset. Use tables to showcase a view into the underlying data or to show aggregated metrics."
 msgstr ""
 

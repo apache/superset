@@ -1864,7 +1864,7 @@ def test_metric_macro_recursive_cyclic(mocker: MockerFixture) -> None:
     processor = get_template_processor(database=database)
     with pytest.raises(SupersetTemplateException) as excinfo:
         processor.process_template("{{ metric('c') }}")
-    assert str(excinfo.value) == "Infinite recursion detected in template"
+    assert str(excinfo.value) == "Circular metric reference: c → b → a → c"
 
 
 def test_metric_macro_recursive_infinite(mocker: MockerFixture) -> None:
@@ -1893,7 +1893,37 @@ def test_metric_macro_recursive_infinite(mocker: MockerFixture) -> None:
     processor = get_template_processor(database=database)
     with pytest.raises(SupersetTemplateException) as excinfo:
         processor.process_template("{{ metric('a') }}")
-    assert str(excinfo.value) == "Infinite recursion detected in template"
+    assert str(excinfo.value) == "Circular metric reference: a → a"
+
+    dataset.metrics[0].expression = "COUNT(*)"
+    assert processor.process_template("{{ metric('a') }}") == "COUNT(*)"
+
+
+def test_metric_macro_reuses_same_name_across_datasets(mocker: MockerFixture) -> None:
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    first = SqlaTable(
+        id=1,
+        database=database,
+        metrics=[
+            SqlMetric(
+                metric_name="a",
+                expression="{{ metric('a', 2) }} + {{ metric('a', 2) }}",
+            )
+        ],
+    )
+    second = SqlaTable(
+        id=2,
+        database=database,
+        metrics=[SqlMetric(metric_name="a", expression="COUNT(*)")],
+    )
+    datasets = {1: first, 2: second}
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.find_by_id",
+        side_effect=lambda dataset_id, **_: datasets[dataset_id],
+    )
+
+    processor = get_template_processor(database=database)
+    assert processor.process_template("{{ metric('a', 1) }}") == "COUNT(*) + COUNT(*)"
 
 
 @pytest.mark.parametrize(
