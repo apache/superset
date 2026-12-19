@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+import math
+import time
 from typing import Any, cast
 
 from flask import current_app as app, g, make_response, request, Response
@@ -23,6 +25,7 @@ from flask_appbuilder.api.schemas import get_list_schema
 from marshmallow import ValidationError
 from sqlalchemy.exc import OperationalError
 from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+from superset_core.semantic_layers.view import CompatibilityEvidence
 
 from superset import event_logger, is_feature_enabled, security_manager
 from superset.commands.datasource.list import GetCombinedDatasourceListCommand
@@ -50,7 +53,7 @@ from superset.exceptions import (
     SupersetGenericDBErrorException,
     SupersetSecurityException,
 )
-from superset.extensions import cache_manager, feature_flag_manager
+from superset.extensions import cache_manager
 from superset.models.sql_lab import Query
 from superset.semantic_layers.access import SemanticLayersDisabledError
 from superset.semantic_layers.capabilities import supported_view_features
@@ -66,7 +69,7 @@ from superset.semantic_layers.exceptions import (
     SemanticLayerExecutionError,
     SemanticLayerQueryRejectedError,
 )
-from superset.semantic_layers.execution import current_host_execution_context
+from superset.semantic_layers.execution import user_cache_partition
 from superset.semantic_layers.mapper import SUPPORTED_FILTER_OPERATORS
 from superset.semantic_layers.models import SemanticView
 from superset.superset_typing import FlaskResponse
@@ -135,12 +138,10 @@ def _column_values_cache_key(
         if discriminator is not None:
             material["semantic_result_version"] = discriminator
         # Semantic views have no database, so the per-user key below never
-        # applies to them; partition by the server principal instead, the
-        # same way the chart result cache does.
-        if feature_flag_manager.is_feature_enabled("CACHE_QUERY_BY_USER"):
-            context = current_host_execution_context()
-            if not context.is_guest:
-                material["semantic_user"] = context.principal_id
+        # applies to them; partition with the same rule as the chart result
+        # cache so the two caches cannot drift apart.
+        if (partition := user_cache_partition()) is not None:
+            material["semantic_user"] = partition
     elif isinstance(datasource, (SqlaTable, Query)) and datasource.database:
         # Honor optional impersonation/user partitions as well as the
         # mandatory OAuth connection identity partition below.
@@ -799,6 +800,23 @@ class DatasourceRestApi(BaseSupersetApi):
                               Per-dimension supported grains and omission defaults.
                             additionalProperties:
                               type: object
+                          compatibility_evidence:
+                            type: object
+                            description: >-
+                              Optional finite authority for member suggestions.
+                              Absent for legacy providers. Unknown or expired
+                              evidence must not disable member choices.
+                            properties:
+                              format_version:
+                                type: integer
+                              quality:
+                                type: string
+                                enum: [known, partial, unknown]
+                              metadata_generation:
+                                type: string
+                              valid_for_ms:
+                                type: integer
+                                minimum: 0
             422:
               description: >-
                 Saved semantic configuration needs field re-selection;
@@ -934,7 +952,7 @@ class DatasourceRestApi(BaseSupersetApi):
 
         # Build a stable cache key from the datasource identity and the
         # (sorted) selection so that order differences don't cause cache misses.
-        cache_key: str = "compatible:v3:" + hash_from_dict(
+        cache_key: str = "compatible:v4:" + hash_from_dict(
             {
                 "uid": datasource_uid,
                 "changed_on": str(getattr(datasource, "changed_on", "")),
@@ -948,12 +966,58 @@ class DatasourceRestApi(BaseSupersetApi):
         timeout: int = datasource.cache_timeout or app.config.get(
             "CACHE_DEFAULT_TIMEOUT", 300
         )
+        evidence_started: float = time.monotonic()
+        created_at: float = time.time()
+        evidence: CompatibilityEvidence | None = (
+            datasource.get_compatibility_evidence()
+            if isinstance(datasource, SemanticView)
+            else None
+        )
+        # An invalid opted-in capability cannot supply negative evidence.
+        if evidence is not None and not isinstance(evidence, CompatibilityEvidence):
+            evidence = CompatibilityEvidence("unknown", 0)
         cached: dict[str, Any] | None
         if (
             timeout != CACHE_DISABLED_TIMEOUT
             and (cached := cache_manager.data_cache.get(cache_key)) is not None
         ):
-            return self.response(200, result=cached)
+            if evidence is None and "compatibility_evidence" not in cached:
+                return self.response(200, result=cached)
+            if evidence is not None:
+                cached_evidence: Any = cached.get("compatibility_evidence", {})
+                cache_read_at: float = time.time()
+                expires_at: Any = cached.get("_expires_at")
+                cached_at: Any = cached.get("_created_at")
+                if (
+                    isinstance(cached_evidence, dict)
+                    and cached_evidence.get("format_version") == 1
+                    and cached_evidence.get("metadata_generation") == metadata_version
+                    and evidence.quality in ("known", "partial")
+                    # Exclusions proven under one quality are not reused under
+                    # another, even within the same metadata generation.
+                    and cached_evidence.get("quality") == evidence.quality
+                    and type(expires_at) in (int, float)
+                    and type(cached_at) in (int, float)
+                    and math.isfinite(expires_at)
+                    and math.isfinite(cached_at)
+                    and cached_at <= cache_read_at < expires_at
+                ):
+                    remaining: int = min(
+                        int((expires_at - cache_read_at) * 1000),
+                        evidence.valid_for_ms
+                        - int((time.monotonic() - evidence_started) * 1000),
+                    )
+                    if remaining > 0:
+                        result_from_cache: dict[str, Any] = {
+                            key: value
+                            for key, value in cached.items()
+                            if key not in ("_expires_at", "_created_at")
+                        }
+                        result_from_cache["compatibility_evidence"] = {
+                            **cached_evidence,
+                            "valid_for_ms": remaining,
+                        }
+                        return self.response(200, result=result_from_cache)
 
         try:
             result: dict[str, Any] = {}
@@ -985,7 +1049,42 @@ class DatasourceRestApi(BaseSupersetApi):
         except (SemanticLayerQueryRejectedError, SemanticLayerExecutionError) as ex:
             return self.response(ex.status, message=ex.message)
 
-        if timeout != CACHE_DISABLED_TIMEOUT:
+        if evidence is not None:
+            valid_for_ms: int = max(
+                0,
+                evidence.valid_for_ms
+                - int((time.monotonic() - evidence_started) * 1000),
+            )
+            quality: str = evidence.quality if valid_for_ms > 0 else "unknown"
+            if quality == "unknown":
+                valid_for_ms = 0
+                # Member suggestions are advisory. Preserve the separate grain
+                # declarations; unknown member evidence never grants a grain.
+                result["compatible_metrics"] = sorted(
+                    metric.metric_name for metric in datasource.metrics
+                )
+                result["compatible_dimensions"] = sorted(
+                    column.column_name for column in datasource.columns
+                )
+            result["compatibility_evidence"] = {
+                "format_version": 1,
+                "quality": quality,
+                "metadata_generation": metadata_version,
+                "valid_for_ms": valid_for_ms,
+            }
+            if timeout != CACHE_DISABLED_TIMEOUT and valid_for_ms > 0:
+                cache_manager.data_cache.set(
+                    cache_key,
+                    {
+                        **result,
+                        "_created_at": created_at,
+                        # The entry never outlives its TTL; bound before float math.
+                        "_expires_at": created_at
+                        + min(evidence.valid_for_ms, timeout * 1000) / 1000,
+                    },
+                    timeout=min(timeout, max(1, valid_for_ms // 1000)),
+                )
+        elif timeout != CACHE_DISABLED_TIMEOUT:
             cache_manager.data_cache.set(cache_key, result, timeout=timeout)
 
         return self.response(200, result=result)

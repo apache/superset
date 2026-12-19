@@ -322,6 +322,82 @@ test.each([
   },
 );
 
+test('keeps the top axis title clear of the right legend controls', () => {
+  const props = {
+    ...defaultProps,
+    width: 174,
+    echartOptions: {
+      legend: { data: ['Alpha', 'Beta'] },
+      yAxis: {
+        name: 'Number of observations per group',
+        nameLocation: 'end',
+        nameTruncate: { maxWidth: 85 },
+      },
+    },
+    formData: {
+      ...defaultFormData,
+      vizType: VizType.Line,
+      legendOrientation: LegendOrientation.Right,
+      legendType: LegendType.Scroll,
+      showLegend: true,
+    },
+  };
+  const { rerender } = render(<EchartsTimeseries {...props} />);
+  expect(getLatestEchartProps().echartOptions.yAxis).toMatchObject({
+    nameTruncate: { maxWidth: 74 },
+  });
+  rerender(
+    <EchartsTimeseries
+      {...props}
+      formData={{ ...props.formData, showHighlightLegend: true }}
+    />,
+  );
+  expect(getLatestEchartProps().echartOptions.yAxis).toMatchObject({
+    nameTruncate: { maxWidth: 42 },
+  });
+  expect(props.echartOptions.yAxis.nameTruncate.maxWidth).toBe(85);
+});
+
+test('reserves a row for a top title that moves with wide Y ticks', () => {
+  const yAxis = {
+    name: 'Number of observations per group',
+    nameLocation: 'end',
+    axisLabel: { width: 69, overflow: 'truncate' },
+    nameTruncate: { maxWidth: 85 },
+  };
+  const props = {
+    ...defaultProps,
+    width: 174,
+    echartOptions: { legend: { data: ['Alpha', 'Beta'] }, yAxis },
+    formData: {
+      ...defaultFormData,
+      legendOrientation: LegendOrientation.Right,
+      legendType: LegendType.Scroll,
+      showLegend: true,
+    },
+  };
+  const { rerender } = render(<EchartsTimeseries {...props} />);
+  expect(screen.getByTestId('scroll-legend-controls')).toHaveStyle({
+    top: '28px',
+  });
+  expect(getLatestEchartProps().echartOptions.legend).toMatchObject({
+    top: 64,
+  });
+
+  // Multi-axis options use their own layout and must remain an array.
+  const axes = [yAxis, { position: 'right' }];
+  rerender(
+    <EchartsTimeseries
+      {...props}
+      echartOptions={{ ...props.echartOptions, yAxis: axes }}
+    />,
+  );
+  expect(getLatestEchartProps().echartOptions.yAxis).toEqual(axes);
+  expect(screen.getByTestId('scroll-legend-controls')).toHaveStyle({
+    top: '0px',
+  });
+});
+
 test('observes extra control height changes when ResizeObserver is available', async () => {
   const disconnectSpy = jest.fn();
   const observeSpy = jest.fn();

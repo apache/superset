@@ -20,6 +20,7 @@
 import { useCallback, useState } from 'react';
 import { useSelector } from 'react-redux';
 import {
+  DatasourceType,
   JsonObject,
   LatestQueryFormData,
   QueryFormData,
@@ -164,8 +165,15 @@ export const useExploreDataExport = ({
       actualRowCount = latestQueryFormData?.row_limit;
     }
 
+    const isSemanticView =
+      typeof latestQueryFormData?.datasource === 'string' &&
+      latestQueryFormData.datasource.endsWith(
+        `__${DatasourceType.SemanticView}`,
+      );
+
     const shouldUseStreaming =
-      actualRowCount && actualRowCount >= streamingThreshold;
+      !isSemanticView &&
+      Boolean(actualRowCount && actualRowCount >= streamingThreshold);
 
     let filename: string | undefined;
     if (shouldUseStreaming) {

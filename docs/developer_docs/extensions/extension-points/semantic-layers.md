@@ -115,7 +115,9 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
     ...
 ```
 
-`GET /api/v1/semantic_layer/types` returns them for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none or Superset refused the value. Clients should fall back to `name` and to a generic icon in that case. Superset's own UI does not use these fields yet.
+`GET /api/v1/semantic_layer/types` returns them for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none or Superset refused the value. Clients should fall back to `name` and to a generic icon in that case.
+
+Superset's connection picker shows each provider as a tile labelled with `short_name` (or `name`) and showing the logo, and uses `short_name` as the default display name for a new connection. A provider without a usable logo gets a neutral icon. An operator can replace any provider's logo with a `DB_IMAGES` entry in `superset_text.yml`, which the frontend build reads, keyed by the provider's full id (for example `extensions.my-publisher.my-extension.my_platform`) or by its last segment (`my_platform`).
 
 - **`short_name`** is non-empty plain text. Anything else is ignored with a warning.
 - **`logo`** is a path to an image inside the extension's own bundle, relative to `frontend/dist` (here, `frontend/dist/images/my-platform.svg`). Superset returns it as `/api/v1/extensions/<publisher>/<name>/<logo>?v=<extension version>`, so the browser never loads a provider logo from another host. Like other API paths, `logo_url` is relative to the application root.
@@ -710,7 +712,10 @@ roles, guest-token claims, and row-level-security cache key. Returning `None` fr
 either identity method bypasses containment. Use `GLOBAL` only when results are
 provably identical across principals and tenants; containment is bypassed for a
 `GLOBAL` view whenever Superset row-level security applies to the request, since
-that variation is invisible to the provider. Declare only filter capabilities
+that variation is invisible to the provider. With the `CACHE_QUERY_BY_USER`
+feature flag enabled, `GLOBAL` containment entries are also partitioned by user
+(embedded guests share one guest partition and anonymous requests share another),
+so they are not shared between logged-in users. Declare only filter capabilities
 whose provider semantics exactly match Superset's post-processing semantics.
 
 `comparisons=True` assumes binary (codepoint) string ordering and equality;
@@ -855,3 +860,22 @@ Table and Interactive Table omit a dormant duration grain from semantic aggregat
 requests when current metadata proves that all selected columns are non-temporal.
 The saved grain is retained for later temporal selections. Unknown metadata and
 explicit temporal requests continue through normal semantic validation.
+
+### Finite compatibility evidence
+
+`SemanticView.get_compatibility_evidence()` is an optional cache-only SDK method.
+Its default `None` preserves legacy providers. An opted-in provider returns a
+frozen `CompatibilityEvidence(quality, valid_for_ms)`: `known` for complete
+profiles, `partial` when complete profiles prove only some exclusions, and
+`unknown` when no exclusions are established. The non-negative integer lifetime
+is the remaining lifetime of the immutable catalog snapshot, not its original
+TTL. Expired opted-in providers return unknown, never the legacy `None` fallback.
+This method must not fetch metadata or renew its lifetime.
+
+Core attaches its own metadata generation to the `compatibility_evidence` API
+sibling (format version 1), validates cache generation and expiry, and subtracts
+elapsed processing time. Explore subtracts request duration and expires member
+restrictions locally. `dimension_support` and explicit `dimension_grains` keep
+their separate contracts; freshness is not a grant of grain support. Compatibility
+cache revision v4 excludes older cached representations. Deploy this SDK, API and
+expiry-aware UI together before enabling a provider that relies on finite evidence.

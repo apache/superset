@@ -285,13 +285,13 @@ class ListDashboardsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) dashboards: 'only' returns "
-                "just trashed dashboards, 'include' returns live and trashed "
-                "together. Omit for live dashboards only (default). Trashed "
-                "rows carry a non-null deleted_at and are limited to "
-                "dashboards the caller can edit (admins see all); some "
-                "restorable dashboards may be missing. Requires the "
-                "SOFT_DELETE feature flag to have produced trashed rows."
+                "Find soft-deleted dashboards in Recently archived (trash). "
+                "Use 'only' for archived dashboards or 'include' for live and "
+                "archived dashboards. Omit for live dashboards only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "dashboards the caller can edit (admins see all). Some restorable "
+                "dashboards may be missing. Only dashboards deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]
@@ -2453,15 +2453,9 @@ def _extract_layout_from_position(
                 if isinstance(child_id, str):
                     stack.append((child_id, next_ancestry))
 
-    tab_order = [
-        node_id
-        for node_id in position
-        if isinstance(position.get(node_id), dict)
-        and position[node_id].get("type") == "TAB"
-        and node_id in tabs_by_id
-    ]
-    tabs = [tabs_by_id[node_id] for node_id in tab_order]
-    return tabs, charts
+    # Recorded depth first in ``children`` order, the order the dashboard shows
+    # its tabs in; position_json's key order is not.
+    return list(tabs_by_id.values()), charts
 
 
 def _build_omitted_fields(
@@ -4389,6 +4383,13 @@ class DashboardChartData(BaseModel):
     chart_name: str = Field(..., description="Chart name")
     chart_type: str = Field(..., description="Chart viz type")
     columns: list[str] = Field(default_factory=list, description="Result column names")
+    column_labels: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Display label for each returned column that has one; "
+            "use these names when talking to the user"
+        ),
+    )
     sample_data: JsonSafeRows = Field(
         default_factory=list, description="A few example data rows"
     )

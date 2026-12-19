@@ -43,6 +43,32 @@ flowchart LR
 
 ## Tool deadlines and concurrency
 
+PNG chart previews require `MCP_PNG_PREVIEW_ENABLED = True`, Playwright with
+Chromium installed, and a `WEBDRIVER_BASEURL` reachable from the MCP host's
+browser. A refused connection or unresolvable host returns `ConfigurationError`
+naming that setting without exposing the internal URL. Only the boolean `True`
+enables PNG; environment-variable strings must be converted explicitly. The host
+also needs psutil, included in `apache-superset[fastmcp]`. Other navigation failures
+return `NavigationError`, browser launch failures return `BrowserUnavailable`,
+and page or chart readiness timeouts return
+`Timeout`. The default `http://0.0.0.0:8080/` may need an override for the deployment.
+
+Each user may run at most one PNG capture per MCP process, within the global
+`MCP_PNG_PREVIEW_MAX_CONCURRENT` cap. Excess requests return `ServerBusy` without
+queuing or consuming rate quota. The capture pool's capacity is fixed by the
+first admission or pool initialization. Lowering the configured concurrency cap
+takes effect for subsequent admissions; raising it above that initial capacity
+requires restarting the MCP process.
+Concurrency must be a positive integer, the per-user rate limit a
+nonnegative integer (`0` disables it), and the rate window positive and finite.
+Count limits reject strings, booleans, and floats, including whole-number floats.
+Invalid numeric limits return `ConfigurationError` without reserving a capture.
+
+Each PNG capture closes its own browser and reaps its tracked orphaned descendants
+after normal completion as well as forced teardown when the MCP process is their
+reaper (for example, PID 1). If another process is PID 1, it must reap orphans;
+use an init such as `docker run --init` or tini.
+
 Protected synchronous and asynchronous MCP tools run in isolated thread workers,
 each with its own Flask app
 context and metadata database session. Warehouse I/O does not run on the
@@ -303,7 +329,7 @@ key through the dashboard's authorized permalink load path.
 
 Live browser updates require `WEBSOCKET_ENABLE = True`, a configured
 `DISTRIBUTED_COORDINATION_CONFIG` backend, a running `superset-websocket`
-server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 bytes.
+server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 characters.
 `WEBSOCKET_URL` must also point at a `ws://`/`wss://` endpoint the browser can
 reach. Its default, `ws://127.0.0.1:8080/`, resolves to the browser's own
 loopback, so a remote deployment that leaves it unchanged has every
@@ -312,7 +338,8 @@ The browser user also needs
 `can_read` on `Realtime`. With the default configuration the realtime half
 is inert, but the tool still creates and returns a permalink URL.
 The MCP process and websocket transport must use the same
-`REALTIME_CHANNEL_PREFIX`. This publisher does not require the Global Task
+`REALTIME_CHANNEL_PREFIX` (see
+[Channel prefix](/admin-docs/configuration/async-chart-queries#channel-prefix)). This publisher does not require the Global Task
 Framework feature flag.
 
 The response's `live_update_pushed` field reports publication success, not
@@ -449,6 +476,14 @@ support ([#44169](https://github.com/apache/superset/pull/44169)). MCP delegates
 writes to the existing chart commands and does not bypass that prerequisite or
 chart edit permissions. Link generation alone does not establish that a chart
 was saved or that a provider query executed successfully.
+
+## Chart cache performance
+
+`get_chart_performance` (`read` on `Chart`, read-only, runs no chart query)
+returns the effective data cache timeout of a chart and where it is set
+(`chart`, `dataset` for the dataset's own timeout or its database's,
+`DATA_CACHE_CONFIG` or `CACHE_DEFAULT_TIMEOUT`) and the `DATA_CACHE_CONFIG`
+cache type. It reads the same fallback chain as the chart data query path.
 
 ## Canvas authoring and recovery
 
@@ -710,6 +745,20 @@ MCP_JWT_SECRET = os.environ.get("MCP_JWT_SECRET")
 
 :::
 
+#### Startup checks
+
+With `MCP_AUTH_ENABLED = True` and no `MCP_AUTH_FACTORY` set, the MCP server refuses to start and raises `MCPAuthConfigError` for these configurations (a custom `MCP_AUTH_FACTORY` replaces the default factory that runs these checks):
+
+| Configuration | Fix |
+| ------------- | --- |
+| `MCP_DEV_USERNAME` is set | Unset `MCP_DEV_USERNAME`. It is a development-only setting, and with auth enabled it would run requests that carry no resolvable identity as that user. |
+| No verification key: none of `MCP_JWKS_URI`, `MCP_JWT_PUBLIC_KEY` or `MCP_JWT_SECRET` is set | Set one of them. |
+| `MCP_JWT_ALGORITHM` doesn't match the key: an HMAC algorithm (`HS256`, `HS384`, `HS512`) without `MCP_JWT_SECRET` or alongside `MCP_JWT_PUBLIC_KEY` / `MCP_JWKS_URI`, or an asymmetric algorithm (such as the default `RS256`) with only `MCP_JWT_SECRET` | Use `MCP_JWT_SECRET` with an HMAC algorithm, or `MCP_JWT_PUBLIC_KEY` / `MCP_JWKS_URI` with an asymmetric one. |
+| `MCP_JWT_AUDIENCE` is not set | Set it to the audience your identity provider issues for the MCP service. |
+| `MCP_JWT_ISSUER` lists more than one distinct issuer and `MCP_USER_RESOLVER` is not set | Set `MCP_USER_RESOLVER` to a resolver that derives the identity from the token's `iss` claim, or trust a single issuer. |
+
+The checks apply even when API-key or embedded guest authentication is also enabled.
+
 #### JWT claims
 
 The MCP server validates these standard claims:
@@ -718,7 +767,7 @@ The MCP server validates these standard claims:
 | ----- | ------------------ | ---------------------------------------------------------- |
 | `exp` | --                 | Expiration time (always validated)                         |
 | `iss` | `MCP_JWT_ISSUER`   | Token issuer (optional but recommended)                    |
-| `aud` | `MCP_JWT_AUDIENCE` | Token audience (optional but recommended)                  |
+| `aud` | `MCP_JWT_AUDIENCE` | Token audience (required when `MCP_AUTH_ENABLED = True`)   |
 | `sub` | --                 | Subject -- primary claim used to resolve the Superset user |
 
 #### User resolution
@@ -735,14 +784,73 @@ The resolved value must match a `username` in the Superset `ab_user` table.
 
 #### Scoped access
 
-Require specific scopes in the JWT to limit what MCP operations a token can perform:
+Require specific scopes in the JWT for a token to be accepted at all:
 
 ```python
 # superset_config.py
-MCP_REQUIRED_SCOPES = ["mcp:read", "mcp:write"]
+MCP_REQUIRED_SCOPES = ["superset:read"]
 ```
 
-Only tokens that include **all** required scopes are accepted.
+Only tokens that include **all** required scopes are accepted. Every scope on an accepted token
+also counts toward the per-tool checks below, so a required scope that is not a `superset:`
+scope (for example one your identity provider insists on) belongs in `MCP_IGNORED_SCOPES` too.
+
+With `superset:read` required, as above, every accepted token carries the general read scope, so
+resource scopes no longer narrow what it can read, and a token that carries only resource scopes
+(such as the `superset:dashboard:read` token in the next section) is refused.
+
+When JWT authentication is on (`MCP_AUTH_ENABLED = True`), API keys are checked against
+`MCP_REQUIRED_SCOPES` too: a key whose stored scopes don't include all of the required scopes,
+including a key with no scopes, is refused with HTTP 403.
+
+#### Token scopes and tool access
+
+When an accepted token carries scopes, each tool call needs **both** the user's role
+permission and a matching scope. The scope can be the general one for the tool's action, or
+one for the tool's resource. With `MCP_RBAC_ENABLED = False`, role permissions aren't checked
+and the scope alone decides:
+
+| Tool action | General scope | Resource scope |
+| ----------- | ------------- | -------------- |
+| Read (`read`, `get`) | `superset:read` | `superset:<resource>:read` |
+| Write (`write`, `update`, `delete`) | `superset:write` | `superset:<resource>:write` |
+| SQL Lab (`execute_sql_query`: `execute_sql`, `get_chart_sql`) | `superset:write` | `superset:sqllab:write` |
+
+`<resource>` is one of `annotation`, `chart`, `dashboard`, `database`, `dataset`, `explore`,
+`query`, `report`, `role`, `rls`, `savedquery`, `sqllab`, `tag`, `task`, `theme` or `user`.
+Canvas and widget tools, and tools with no permission class (such as `health_check`,
+`get_instance_info`, `find_users` and `get_schema`), accept only the general scope.
+For example, a token with `superset:dashboard:read` can call read tools on dashboards but not on
+charts, and a token with only `superset:read` can't run SQL. `superset:write` does not include
+read access; give a token that should do both `superset:read` and `superset:write`.
+
+- A scoped token is refused for a tool whose permission maps to no scope.
+- Tools a token can't call are also left out of the tool list it sees.
+- A token that carries **no** scopes is checked against role permissions only. So is a token
+  whose scopes are all listed in `MCP_IGNORED_SCOPES`, which is meant for scopes an identity
+  provider adds on its own:
+
+  ```python
+  # superset_config.py
+  MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
+  ```
+
+- API keys follow the same per-tool rules with the scopes stored on each key. When JWT
+  authentication is on, a key must also carry every scope in `MCP_REQUIRED_SCOPES` (see
+  [Scoped access](#scoped-access)).
+
+#### Unsigned tokens
+
+Tokens whose header has `"alg": "none"` (unsigned) are always refused, whatever
+`MCP_JWT_ALGORITHM` is set to.
+
+#### Trusting more than one issuer
+
+When `MCP_JWT_ISSUER` lists more than one issuer, `MCP_USER_RESOLVER` must be set: without it
+JWT requests are refused with `MCPAuthConfigError`, and with the default auth factory (no
+`MCP_AUTH_FACTORY`) the MCP server also refuses to start, because the default resolver maps
+tokens from different issuers that carry the same username or email to the same Superset user. The resolver you supply should build its result from the token's `iss` claim
+as well as the user claim.
 
 ### Custom Auth Provider
 
@@ -966,9 +1074,9 @@ MCP_SERVICE_HOST = "0.0.0.0"
 MCP_SERVICE_PORT = 5008
 MCP_DEV_USERNAME = "admin"  # or enable JWT auth
 
-# If behind a reverse proxy, set the public-facing URL so
+# If behind a reverse proxy, set the public-facing base URL so
 # MCP-generated links (chart previews, SQL Lab URLs) resolve correctly:
-MCP_SERVICE_URL = "https://superset.example.com"
+WEBDRIVER_BASEURL_USER_FRIENDLY = "https://superset.example.com"
 ```
 
 **Start both processes:**
@@ -1097,7 +1205,7 @@ supersetMcp:
 
 configOverrides:
   mcp: |
-    MCP_SERVICE_URL = "https://superset.example.com"
+    WEBDRIVER_BASEURL_USER_FRIENDLY = "https://superset.example.com"
     MCP_STORE_CONFIG = {
         "enabled": True,
         # CACHE_REDIS_URL is set earlier in the generated config from the
@@ -1141,7 +1249,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | -------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MCP_SERVICE_HOST`   | `"localhost"` | Host the MCP server binds to                                                                                                                                                                                                                                                 |
 | `MCP_SERVICE_PORT`   | `5008`        | Port the MCP server binds to                                                                                                                                                                                                                                                 |
-| `MCP_SERVICE_URL`    | `None`        | Public base URL for MCP-generated links (set this when behind a reverse proxy)                                                                                                                                                                                               |
+| `WEBDRIVER_BASEURL_USER_FRIENDLY` | `"http://0.0.0.0:8080/"` | Base URL used for links the MCP tools return (chart previews, SQL Lab URLs); set it to the public URL when behind a reverse proxy |
 | `MCP_DEBUG`          | `False`       | Enable debug logging                                                                                                                                                                                                                                                         |
 | `MCP_DEV_USERNAME`   | --            | Superset username for development mode (no auth)                                                                                                                                                                                                                             |
 | `MCP_STATELESS_HTTP` | `True`        | Streamable-HTTP session mode. `True` gives each request a fresh, ephemeral transport, torn down as soon as that request completes; a client disconnecting mid-tool-call can crash not just its own session but other concurrent sessions on the same worker. `False` keeps the transport alive for the session's lifetime, avoiding that crash, but requires session-affinity routing on `Mcp-Session-Id` for multi-pod deployments (see [Multi-Pod (Kubernetes)](#multi-pod-kubernetes)). |
@@ -1149,8 +1257,10 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_CANVAS_AGENT_PUBLISH` | `True` | Whether agents may publish canvas drafts. `False` removes `commit_canvas_draft`, so drafts are published from the canvas page. |
 | `MCP_DISABLED_TOOLS` | `set()`       | Set of tool names to remove from the MCP server at startup. Disabled tools are never advertised to AI clients during tool discovery. Useful when a custom extension tool should replace a built-in Superset tool. See [Disabling built-in tools](#disabling-built-in-tools). |
 | `MCP_STRUCTURED_OUTPUT_ENABLED` | `False` | Advertise native tool `outputSchema` metadata and return matching `structuredContent`. The text-only default supports clients and transport bridges that cannot encode structured results. Enable only after validating every MCP client and bridge used by the deployment. |
-| `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `generate_chart`. Does not affect `get_chart_type_schema`. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
+| `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `generate_chart` and `get_chart_type_schema`, which returns a `DISABLED_CHART_TYPE` error for them. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_CHART_PLUGIN_ENABLED_FUNC` | `None`        | Callable `(chart_type: str) -> bool` evaluated per registry lookup for dynamic enable/disable decisions. Takes precedence over `MCP_DISABLED_CHART_PLUGINS` when set. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
+| `MCP_HELLO_PAGE` | `None` | Dict of overrides for the page the MCP endpoint shows to browsers that open it directly. Keys are merged over the defaults (`title`, `server_key`, `app_name` and, when `APP_ICON` resolves to a URL, `logo_url`, all derived from `APP_NAME`/`APP_ICON`); other keys such as `show_transport` and `clients` are passed through to the page. A non-dict value is ignored with a warning. Example: `MCP_HELLO_PAGE = {"title": "Acme MCP Server"}`. |
+| `MCP_BUG_REPORT_CONTACT` | `None` | Support contact (a string, such as an internal support address or channel) that the `generate_bug_report` tool returns in its `support_contact` field, next to the report, as where to send it. When unset or blank, it points users at their Superset administrator and the Apache Superset issue tracker. |
 
 ### Authentication
 
@@ -1170,6 +1280,9 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_USER_RESOLVER`    | `None`    | Custom function `(app, access_token) -> username` to extract a Superset username from a validated JWT token. Use `get_verifier_client_id(access_token)` from `superset.mcp_service.composite_token_verifier` instead of reading `access_token.client_id`: FastMCP 4 `MultiAuth` qualifies that field. The helper supports FastMCP 3 and 4 and identifies the originating verifier, not proof of bearer validity. When `None`, the default resolver checks `preferred_username`, `username`, `email`, and `sub` claims in that order. |
 | `MCP_EMBEDDED_GUEST_AUTH_ENABLED` | `False` | Accept embedded [guest tokens](#embedded-guest-authentication) as Bearer auth. Also requires the `EMBEDDED_SUPERSET` feature flag. |
 | `MCP_GUEST_ALLOWED_TOOLS` | see [default list](#embedded-guest-authentication) | The only tool names callable by embedded guests (default-deny), regardless of `MCP_RBAC_ENABLED`. |
+| `MCP_API_KEY_ENABLED` | `None` | Whether FAB API keys are accepted by the MCP transport. When `None`, it follows `FAB_API_KEY_ENABLED`, and Superset logs a startup warning if that makes API keys implicitly enabled. Set `True` or `False` to control the MCP transport independently of the FAB REST API. |
+| `MCP_API_KEY_CREATE_URL` | `"/user_info/"` | Link included in the error raised when an API key that reached the Flask layer fails validation (for example with a custom `MCP_AUTH_FACTORY`), pointing at where to create or rotate a key. The link shows up in the server log only: clients get the generic "Permission denied" text. With the default verifier an invalid key gets a plain 401 without this link. Override it if keys are managed elsewhere. |
+| `MCP_RESTRICTED_TOOL_POLICY` | `None` | Callable `(user) -> frozenset[str] \| None` that returns the tool names a principal may call (an allow-list, checked regardless of `MCP_RBAC_ENABLED`) or `None` if the principal is not restricted. When unset, [embedded guests](#embedded-guest-authentication) are restricted to `MCP_GUEST_ALLOWED_TOOLS` and everyone else is governed by RBAC. A custom policy replaces this default, so it must return an allow-list for embedded guests itself; otherwise `MCP_GUEST_ALLOWED_TOOLS` no longer applies. A non-callable value falls back to the default; a return value that is not a set, list, tuple or `None` denies all tools. |
 
 ### Response Size Guard
 
@@ -1207,11 +1320,12 @@ This fallback does not slim `update_chart`'s default payload.
 
 ### Caching
 
-Optional response caching for read-heavy workloads. Requires Redis when used with multiple replicas.
+Optional response caching, off by default. Cache keys don't include the requesting principal and cache hits skip authorization checks, so it is only safe when every request comes from the same principal (for example a single-user development deployment). Turning it on needs both `"enabled": True` and `"dangerously_share_cache_across_principals": True`. With more than one replica, also configure Redis.
 
 ```python
 MCP_CACHE_CONFIG = {
     "enabled": False,
+    "dangerously_share_cache_across_principals": False,  # must be True for caching to start
     "CACHE_KEY_PREFIX": None,
     "list_tools_ttl": 300,       # 5 min
     "list_resources_ttl": 300,
@@ -1241,6 +1355,7 @@ MCP_CACHE_CONFIG = {
 | `call_tool_ttl`      | `3600`    | Cache TTL for `tools/call`                                  |
 | `max_item_size`      | `1048576` | Maximum cached item size in bytes (1 MB)                    |
 | `excluded_tools`     | See above | Tools that are never cached (mutating or non-deterministic) |
+| `dangerously_share_cache_across_principals` | `False` | Must be `True` for caching to start. Cache keys don't include the requesting principal and cache hits are served ahead of authorization checks, so only set it when every request comes from the same principal. With `enabled` set and this key `False`, caching stays off and a warning is logged. |
 
 ### Redis Store (Multi-Pod)
 
@@ -1321,10 +1436,9 @@ response should be checked against those totals before switching modes.
   error. Revoked permissions take effect on the next request.
 - Tools in `ALLOWED_UNPROTECTED` (`generate_bug_report`) intentionally run
   without authentication for every caller in both modes.
-- When no authentication source is configured at all (development only),
-  native `tools/list` shows every tool, while `search_tools` returns only tools
-  without a permission requirement. Protected calls are rejected in both modes
-  until a user can be resolved.
+- When no authentication source is configured (development only), native
+  `tools/list` and compatibility-mode `search_tools` return only public tools.
+  Protected calls in either mode require an authenticated user.
 - `call_tool` returns the same result as a direct call, including `isError`,
   validation details, and `structuredContent` when structured output is
   enabled.
@@ -1763,7 +1877,8 @@ while True:
 - **Per-user and live**: every call reads through the same DAO visibility filters as the matching list tool, as the calling user. Nothing is cached or stored, and the tool is always excluded from MCP response caching, so a revoked grant is reflected on the next call. This also applies through the tool-search `call_tool` proxy (including a custom `call_tool_name`): proxy responses are never cached, leaving cache policy to the target tool.
 - **Field allowlist**: each item has only `id`, `uuid`, `name`, `description`, `changed_on`, and `url`. SQL, `extra`, template parameters, metric expressions, and connection details are never read or returned.
 - **Restricted marker**: users without data-model metadata access receive `restricted: true` with no items for `databases` and `datasets`.
-- **Bounded**: `page_size` is at most 100, and each response stays under 32 KiB. Pages use an opaque keyset `next_cursor`, bound to the asset type and search term, that stays stable when assets are added or removed between pages. `truncated: true` means byte-bound pagination held entries back, not that fields were shortened; otherwise `truncated` is `false`. Use `next_cursor` as the continuation signal: pass it back as `cursor` to fetch the next page, or stop when it is `null`.
+- **Search** matches names by default. Set `search_metadata` to `true` to also match dataset, chart, and dashboard descriptions and dashboard slugs. Databases are always matched by name. Keep `asset_type`, `search`, and `search_metadata` unchanged between pages.
+- **Bounded**: `page_size` is at most 100, and each response stays under 32 KiB. Pages use an opaque keyset `next_cursor` that stays stable when assets are added or removed between pages. `truncated: true` means byte-bound pagination held entries back, not that fields were shortened; otherwise `truncated` is `false`. Use `next_cursor` as the continuation signal: pass it back as `cursor` to fetch the next page, or stop when it is `null`.
 - **Field shortening**: `fields_shortened: true` means a long name or description was shortened, or a URL longer than 2,048 characters was returned as `null` rather than shortened into an unusable link. It does not mean entries are missing.
 
 ```python
@@ -1808,7 +1923,11 @@ on other datasource types even when their numeric IDs overlap.
 
 ## Trash Listing (Soft-Deleted Objects)
 
-When the `SOFT_DELETE` feature flag is enabled, deleting a chart, dashboard or dataset moves it to trash rather than removing it outright. The `list_charts`, `list_dashboards` and `list_datasets` tools accept a `deleted_state` parameter to surface those trashed objects:
+With `SOFT_DELETE` enabled, `delete_chart`, `delete_dashboard` and `delete_dataset` archive the object by moving it to **Recently archived** (trash). This is a soft delete. Use `restore_chart`, `restore_dashboard` or `restore_dataset` to bring it back. With `SOFT_DELETE` disabled, deletion is permanent.
+
+On a successful delete, `soft_deleted` is `true` for an archive and `false` for a permanent deletion. `get_instance_info` reports accessible menus but does not expose this flag. Confirm that soft delete is enabled before using a delete tool to archive an object.
+
+The `list_charts`, `list_dashboards` and `list_datasets` tools accept a `deleted_state` parameter to find archived objects.
 
 - `deleted_state="only"` — return only trashed objects
 - `deleted_state="include"` — return live and trashed objects together
@@ -1967,7 +2086,7 @@ Set `MCP_DISABLED_CHART_PLUGINS` in your `superset_config.py` to a set of chart 
 MCP_DISABLED_CHART_PLUGINS = {"handlebars"}
 ```
 
-Disabled chart types stay registered but are filtered out at lookup time: they're never listed in `generate_chart`'s supported chart types, and `generate_chart` calls for them are rejected. `get_chart_type_schema` consults its own static schema/example map rather than the registry filter, so a disabled chart type's schema remains queryable through that tool even though `generate_chart` will reject it.
+Disabled chart types stay registered but are filtered out at lookup time: they're never listed in `generate_chart`'s supported chart types, `generate_chart` calls for them are rejected, and `get_chart_type_schema` returns a `DISABLED_CHART_TYPE` error listing the enabled chart types instead of a schema.
 
 ### Dynamic predicate
 
@@ -1997,7 +2116,7 @@ including an explicit clear.
 - **Enable JWT authentication** for any internet-facing deployment
 - **RBAC enforcement** -- The MCP server respects Superset's role-based access control. Users can only access data their roles permit
 - **Secrets management** -- Store `MCP_JWT_SECRET`, database credentials, and API keys in environment variables or a secrets manager, never in config files committed to version control
-- **Scoped tokens** -- Use `MCP_REQUIRED_SCOPES` to limit what operations a token can perform
+- **Scoped tokens** -- Issue tokens with `superset:` scopes to limit what each one can do (see [Token scopes and tool access](#token-scopes-and-tool-access)); `MCP_REQUIRED_SCOPES` only sets the scopes every token must carry to be accepted
 - **Network isolation** -- In Kubernetes, restrict MCP pod network policies to only allow traffic from your AI client endpoints
 - Review the **[Security documentation](/developer-docs/extensions/security)** for additional extension security guidance
 
@@ -3030,9 +3149,31 @@ left and right axis titles, respectively—not Query A/B titles. Series axis
 assignments are independent. Omitted titles retain their saved values; explicit
 titles, empty strings and null clears replace stale native aliases.
 
-Use exact metric names from the source dataset. Preserve untouched adhoc metrics'
-expressions, aggregates, labels and label provenance. Omit unchanged optional
-controls to retain comparisons (including YoY and percentage comparison), custom
+For `new` with `saved_metric: true` (also supported in chart configs), use a
+technical metric name or an unambiguous display name (`verbose_name`) from the
+source dataset or semantic view. Names are stripped of surrounding whitespace
+before resolution. Exact technical spelling wins, even over another metric's
+display name. Otherwise, matching ignores case across both technical and display
+names; multiple matches return an error listing canonical candidates. The stored
+metric remains the canonical technical name, not an adhoc expression. `old` still
+requires the exact effective name/label from the chart. Saved-metric display names
+also work in Mixed Query B limit metrics, Table and XY saved-metric sorts, and
+Bullet metric ordering. On datasets, a bare XY sort can use an unambiguous display
+name. On semantic views, set `saved_metric: true` on the sort reference.
+Selecting the same metric by both its technical and display name produces a
+duplicate output; validation rejects it before saving. The shared normalization-error
+response uses `VALIDATION_ERROR` for schema revalidation failures and
+`CHART_NORMALIZATION_ERROR` for other normalization failures.
+
+`list_metrics` searches technical names, display names and descriptions, returning
+both the canonical `name` and `verbose_name`. Progressive `get_dataset_info`
+metric search includes display names and returns `metric_name` alongside
+`verbose_name`. Both metric searches trim surrounding whitespace; a blank search
+is treated as absent. Discovery can list multiple matches; it does not select one.
+
+Preserve the expressions, aggregates, labels and label provenance of untouched
+adhoc metrics. Omit unchanged optional controls to retain comparisons (including
+YoY and percentage comparison), custom
 time ranges, filters and formatting. A supplied grouping or predicate replaces
 its whole role family, including legacy aliases; an explicit empty list clears
 that role. For Mixed charts, native `adhoc_filters_b` replaces all Query B filters,

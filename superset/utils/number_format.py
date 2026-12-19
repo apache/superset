@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 from typing import Any, Iterable
@@ -275,7 +276,8 @@ def format_d3(d3_format: str, value: float) -> str:
     subset of the specifier grammar the Table/Pivot plugins emit:
     the ``+ - ( space`` sign modes, the ``$`` currency prefix, the ``,`` group
     separator, ``.precision``, the ``~`` trim flag, and the ``s`` (SI), ``r``
-    (significant), ``d`` (integer), ``f``/``e``/``g``/``%`` numeric types.
+    (significant), ``p`` (significant percentage), ``d`` (integer),
+    ``f``/``e``/``g``/``%`` numeric types.
     Returns the formatted string and raises ``ValueError`` for an unparseable
     specifier. Padding flags are rejected because they cannot be represented by
     the report table path.
@@ -304,7 +306,8 @@ def format_d3(d3_format: str, value: float) -> str:
     )
 
     if currency_symbol:
-        formatted = f"${formatted}"
+        # d3 drops the percent sign when the specifier has a currency symbol
+        formatted = f"${formatted.removesuffix('%')}"
     return apply_sign(formatted, value, sign_mode)
 
 
@@ -326,13 +329,18 @@ def format_d3_magnitude(
         return format_si(
             magnitude, max(1, precision if precision is not None else 6), trim
         )
-    if type_ == "r":
-        return format_significant(
-            magnitude,
+    if type_ in ("r", "p"):
+        suffix = "%" if type_ == "p" else ""
+        if magnitude == 0:
+            # d3 has no significant digits to show for zero
+            return f"0{suffix}"
+        formatted = format_significant(
+            magnitude * 100 if type_ == "p" else magnitude,
             max(1, precision if precision is not None else 6),
             trim,
             comma,
         )
+        return f"{formatted}{suffix}"
     if type_ == "":
         return format_general(
             magnitude, precision if precision is not None else 12, True, comma
@@ -597,7 +605,14 @@ def resolve_symbol_position(code: str, locale: str) -> str:
     returns ``"prefix"`` on invalid locale/currency input.
     """
     try:
-        sample = format_currency(1, code, locale=locale)
+        # Right-to-left locales such as ``ar`` and ``he`` start the sample with
+        # a U+200F mark. It is a format character, not the symbol, so format
+        # characters are dropped before looking for the first digit.
+        sample = "".join(
+            char
+            for char in format_currency(1, code, locale=locale)
+            if unicodedata.category(char) != "Cf"
+        )
         first_digit = next(i for i, char in enumerate(sample) if char.isdigit())
         return "prefix" if first_digit > 0 else "suffix"
     except Exception:  # pylint: disable=broad-except  # noqa: BLE001
