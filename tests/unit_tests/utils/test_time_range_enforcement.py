@@ -3608,7 +3608,11 @@ def test_dashboard_excel_export_reads_the_checked_query(
     mocker.patch.object(workbook.ChartDataCommand, "run", run)
 
     workbook._write_chart_sheets(
-        mocker.MagicMock(), SimpleNamespace(id=1, slice_name="c"), saved, 9, {}
+        mocker.MagicMock(),
+        SimpleNamespace(id=1, slice_name="c", form_data={}),
+        saved,
+        9,
+        {},
     )
     sql = " ".join(built[0].split())
 
