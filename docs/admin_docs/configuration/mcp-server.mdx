@@ -195,6 +195,10 @@ row-count completeness checks. Check the saved chart configuration, `fetch_row_l
 full-population claims. Distribution responses without operation metadata also
 report unknown totals and unverified coverage conservatively.
 
+`get_chart_data` reports `row_limit` and `limit_reached`; when `limit_reached` is
+true the result may be cut. `total_rows` is null when the first query may be cut. `ignored_extra_form_data_keys`
+lists `extra_form_data` keys that were accepted but not applied to the query.
+
 Chart configuration examples use plain number formats. Currency formatting should
 come from user instructions or verified source metadata, not a field name such
 as sales, revenue or CPC.
