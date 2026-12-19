@@ -1168,6 +1168,56 @@ test('Try again on a permalink restores tabs, chart states and anchor like the f
   });
 });
 
+// The address bar is rewritten by the active-tabs sync once the page hydrates,
+// so what a retry sees there is not what the link carried.
+test.each([
+  ['the link names tabs', 'TAB-link', 'TAB-fallback', ['TAB-link']],
+  ['the link names no tabs', null, 'TAB-fallback', ['TAB-saved']],
+])(
+  'Try again uses the tabs from when the link was opened when %s',
+  async (_label, linkTabs, tabsInAddressBarOnRetry, expectedTabs) => {
+    let tabsInAddressBar = linkTabs;
+    mockGetUrlParam.mockImplementation((param: { name: string }) => {
+      if (param.name === 'permalink_key') return 'perma';
+      if (param.name === 'active_tabs') return tabsInAddressBar;
+      return null;
+    });
+    mockFetchPermalinkValue
+      .mockRejectedValueOnce(new Error('network'))
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValue({
+        state: { dataMask: {}, activeTabs: ['TAB-saved'] },
+      });
+    render(
+      <Suspense fallback="loading">
+        <DashboardPage idOrSlug="1" />
+      </Suspense>,
+      {
+        useRedux: true,
+        useRouter: true,
+        initialState: {
+          dashboardInfo: { id: 1, metadata: {} },
+          dashboardState: { sliceIds: [] },
+          nativeFilters: { filters: {} },
+          dataMask: {},
+        },
+      },
+    );
+
+    await screen.findByText(FAILED_BANNER);
+    // The failed load hydrated with defaults and the sync wrote a fallback tab.
+    tabsInAddressBar = tabsInAddressBarOnRetry;
+    (hydrateDashboard as jest.Mock).mockClear();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    await waitFor(() => {
+      expect(hydrateDashboard).toHaveBeenCalledWith(
+        expect.objectContaining({ activeTabs: expectedTabs }),
+      );
+    });
+  },
+);
+
 test('the banner goes away once the viewer changes a filter', async () => {
   mockFetchFilterValue.mockRejectedValue(new Error('network'));
   renderWithFilterKey();
@@ -1586,6 +1636,57 @@ test('a new idOrSlug for the same dashboard id withholds the builder until its l
   }
 });
 
+const renderPage = (idOrSlug: string) =>
+  render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug={idOrSlug} />
+    </Suspense>,
+    {
+      useRedux: true,
+      useRouter: true,
+      initialState: {
+        dashboardInfo: { id: 1, metadata: {} },
+        dashboardState: { sliceIds: [] },
+        nativeFilters: { filters: {} },
+        dataMask: {},
+      },
+    },
+  );
+
+const limitsGets = (spy: jest.SpyInstance) =>
+  spy.mock.calls.filter(([{ endpoint }]) =>
+    endpoint?.includes('/time_range_limits/'),
+  );
+
+test('time range limits on: one policy GET with the dashboard id, also when opened by slug', async () => {
+  window.featureFlags = { TIME_RANGE_LIMITS: true };
+  const clientGetSpy = jest
+    .spyOn(SupersetClient, 'get')
+    .mockResolvedValue({ json: { result: {} } } as never);
+
+  renderPage('my-slug');
+
+  await waitFor(() => expect(limitsGets(clientGetSpy)).toHaveLength(1));
+  expect(limitsGets(clientGetSpy)[0][0]).toEqual({
+    endpoint: '/api/v1/dashboard/1/time_range_limits/',
+    timeout: 10000,
+    fetchRetryOptions: { retries: 0 },
+  });
+  window.featureFlags = {};
+});
+
+test('time range limits flag off: no policy GET', async () => {
+  window.featureFlags = {};
+  const clientGetSpy = jest.spyOn(SupersetClient, 'get');
+
+  renderPage('1');
+
+  await waitFor(() => {
+    expect(screen.queryByText('loading')).not.toBeInTheDocument();
+  });
+  expect(limitsGets(clientGetSpy)).toHaveLength(0);
+});
+
 const SAVED_USER_ID = 5;
 const countryFilterConfig = {
   id: 'NATIVE_FILTER-country',
@@ -1620,11 +1721,14 @@ const savedFilterValue = () => {
   return raw ? JSON.parse(raw).dataMask : null;
 };
 
-const renderPersistingDashboard = ({ guest = false } = {}) => {
+const renderPersistingDashboard = ({
+  guest = false,
+  filters = [countryFilterConfig] as object[],
+} = {}) => {
   mockUseDashboard.mockReturnValue({
     result: {
       ...mockDashboard,
-      metadata: { native_filter_configuration: [countryFilterConfig] },
+      metadata: { native_filter_configuration: filters },
     },
     error: null,
   });
@@ -1798,4 +1902,166 @@ test('a version preview never saves its filters, even after it closes', async ()
       value: ['US'],
     });
   });
+});
+
+const timeFilterConfig = {
+  id: 'NATIVE_FILTER-time',
+  type: 'NATIVE_FILTER',
+  name: 'Time range',
+  filterType: 'filter_time',
+  targets: [{}],
+  defaultDataMask: {
+    filterState: { value: 'Last year' },
+    extraFormData: { time_range: 'Last year' },
+  },
+};
+const timeMask = (value: string) => ({
+  id: timeFilterConfig.id,
+  filterState: { value },
+  extraFormData: { time_range: value },
+});
+const hydratedLinkTimeFilters = () =>
+  (hydrateDashboard as jest.Mock).mock.calls.at(-1)[0].linkTimeFilters;
+const withTimeFilter = { filters: [timeFilterConfig, countryFilterConfig] };
+const withUrlParam = (name: string, value: unknown) =>
+  mockGetUrlParam.mockImplementation((param: { name: string }) =>
+    param.name === name ? value : null,
+  );
+
+test("the app's own filter key holding the Time Range filter's default names no link", async () => {
+  mockFetchFilterValue.mockResolvedValue({
+    [timeFilterConfig.id]: timeMask('Last year'),
+    [liveCountryMask.id]: liveCountryMask,
+  });
+  withUrlParam('native_filters_key', 'abc123');
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedLinkTimeFilters()).toEqual({});
+});
+
+test.each([
+  ['native_filters_key', 'abc123'],
+  ['permalink_key', 'perma'],
+])(
+  'a %s that sets the Time Range filter away from its default names it',
+  async (name, key) => {
+    const linkMask = { [timeFilterConfig.id]: timeMask('Last week') };
+    mockFetchFilterValue.mockResolvedValue(linkMask);
+    mockFetchPermalinkValue.mockResolvedValue({
+      state: { dataMask: linkMask },
+    });
+    withUrlParam(name, key);
+    renderPersistingDashboard(withTimeFilter);
+
+    await waitForHydration();
+    expect(hydratedLinkTimeFilters()).toEqual({
+      [timeFilterConfig.id]: 'Last week',
+    });
+  },
+);
+
+test('URL native_filters that set the Time Range filter name it', async () => {
+  withUrlParam('native_filters', {
+    [timeFilterConfig.id]: timeMask('Last week'),
+  });
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedLinkTimeFilters()).toEqual({
+    [timeFilterConfig.id]: 'Last week',
+  });
+});
+
+test('a Rison link that sets only another filter names no Time Range filter', async () => {
+  window.history.replaceState({}, '', '/?f=(country:US)');
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedDataMask()[liveCountryMask.id]).toBeDefined();
+  expect(hydratedLinkTimeFilters()).toEqual({});
+});
+
+test('a failed link names no Time Range filter; Try again names the one it sets', async () => {
+  mockFetchPermalinkValue
+    .mockRejectedValueOnce(new Error('network'))
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValue({
+      state: { dataMask: { [timeFilterConfig.id]: timeMask('Last week') } },
+    });
+  withUrlParam('permalink_key', 'perma');
+  renderPersistingDashboard(withTimeFilter);
+
+  await screen.findByText(FAILED_BANNER);
+  expect(hydratedLinkTimeFilters()).toEqual({});
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+  await waitFor(() =>
+    expect(hydratedLinkTimeFilters()).toEqual({
+      [timeFilterConfig.id]: 'Last week',
+    }),
+  );
+});
+
+const urlParamsOnlyPermalink = {
+  state: {
+    urlParams: [['native_filters', `(${timeFilterConfig.id}:'Last week')`]],
+  },
+};
+
+test.each([
+  ['on', { TIME_RANGE_LIMITS: true }],
+  ['off', {}],
+])(
+  'a permalink holding only URL params hydrates without filter state, limits flag %s',
+  async (_, flags) => {
+    window.featureFlags = flags;
+    jest
+      .spyOn(SupersetClient, 'get')
+      .mockResolvedValue({ json: { result: {} } } as never);
+    try {
+      mockFetchPermalinkValue.mockResolvedValue(urlParamsOnlyPermalink);
+      withUrlParam('permalink_key', 'perma');
+      renderPersistingDashboard(withTimeFilter);
+
+      await waitForHydration();
+      expect(hydratedDataMask()).toBeUndefined();
+      expect(hydratedLinkTimeFilters()).toEqual({});
+    } finally {
+      window.featureFlags = {};
+    }
+  },
+);
+
+test('Try again on a permalink holding only URL params hydrates it', async () => {
+  mockFetchPermalinkValue
+    .mockRejectedValueOnce(new Error('network'))
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValue(urlParamsOnlyPermalink);
+  withUrlParam('permalink_key', 'perma');
+  renderPersistingDashboard(withTimeFilter);
+
+  await screen.findByText(FAILED_BANNER);
+  const hydrations = (hydrateDashboard as jest.Mock).mock.calls.length;
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+  await waitFor(() =>
+    expect((hydrateDashboard as jest.Mock).mock.calls.length).toBe(
+      hydrations + 1,
+    ),
+  );
+  expect(hydratedDataMask()).toBeUndefined();
+  expect(hydratedLinkTimeFilters()).toEqual({});
+  expect(screen.queryByText(FAILED_BANNER)).not.toBeInTheDocument();
+});
+
+test('Rison filters apply over a permalink holding only URL params', async () => {
+  mockFetchPermalinkValue.mockResolvedValue(urlParamsOnlyPermalink);
+  withUrlParam('permalink_key', 'perma');
+  window.history.replaceState({}, '', '/?permalink_key=perma&f=(country:US)');
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedDataMask()[liveCountryMask.id]).toBeDefined();
+  expect(hydratedLinkTimeFilters()).toEqual({});
 });

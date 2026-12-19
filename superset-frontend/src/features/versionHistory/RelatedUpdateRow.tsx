@@ -163,7 +163,7 @@ export default function RelatedUpdateRow({
   const entityName = entityDisplayName(record);
   // The "Dataset used by N charts updated" phrasing summarizes siblings the
   // row cannot name inline; the impact payload carries them for the hover
-  // detail (sc-119775), mirroring the rolled-up-names tooltip above.
+  // detail, mirroring the rolled-up-names tooltip above.
   const impactCount = record.impact?.charts ?? 0;
   const impactCharts = record.impact?.affected_charts ?? [];
   // The server caps the named refs while `charts` keeps the full count;

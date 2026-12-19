@@ -1101,7 +1101,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         db.session.commit()
 
     def test_update_chart_refuses_externally_managed(self) -> None:
-        """sc-120011: PUT on an externally managed chart is refused with 403.
+        """PUT on an externally managed chart is refused with 403.
 
         Refused server-side even for an admin who could otherwise edit it:
         the update would be overwritten on the next external sync, and the
@@ -1428,23 +1428,74 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             .filter_by(slice_name="Girl Name Cloud")
             .one_or_none()
         )
-        # A valid, correctly-scoped image whose entry is in ERROR backoff.
-        payload = ScreenshotCachePayload(
-            b"fake image data",
-            scope=f"chart:{chart.id}",
-        )
-        payload.status = StatusValues.ERROR
-        mock_get_from_cache_key.return_value = payload
-
         # Resolve the digest under the requesting user, mirroring the thumbnail
         # test: THUMBNAIL_EXECUTORS defaults to CURRENT_USER.
         with override_user(self.get_user(ADMIN_USERNAME)):
             digest = chart.digest
 
+        # A valid, correctly-scoped image whose entry is in ERROR backoff,
+        # rendered under the requesting user's own digest.
+        payload = ScreenshotCachePayload(
+            b"fake image data",
+            scope=f"chart:{chart.id}",
+            digest=digest,
+        )
+        payload.status = StatusValues.ERROR
+        mock_get_from_cache_key.return_value = payload
+
         rv = self.client.get(f"api/v1/chart/{chart.id}/screenshot/{digest}/")
 
         assert rv.status_code == 200
         assert rv.data == b"fake image data"
+
+    @with_feature_flags(THUMBNAILS=True)
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    @patch("superset.charts.api.ChartScreenshot.get_from_cache_key")
+    def test_screenshot_rejects_render_bound_to_another_digest(
+        self, mock_get_from_cache_key
+    ):
+        """The cached entry is bound to the render key it was produced under. A
+        chart's digest captures the rendering context, so an entry produced
+        under one context carries a different digest than the same chart
+        produced under another. The read path must refuse (404) an entry whose
+        stored digest does not match the digest recomputed for the current
+        request, consistent with the thumbnail endpoint. The matching-digest
+        path still serves (200)."""
+        self.login(ADMIN_USERNAME)
+
+        chart = (
+            db.session.query(Slice)
+            .filter_by(slice_name="Girl Name Cloud")
+            .one_or_none()
+        )
+
+        # The digest the current requester (admin) would compute for this chart.
+        with override_user(self.get_user(ADMIN_USERNAME)):
+            requester_digest = chart.digest
+
+        # An entry produced under a different render key: same chart (scope
+        # matches), different digest.
+        foreign_payload = ScreenshotCachePayload(
+            b"render for a different key",
+            scope=f"chart:{chart.id}",
+            digest=f"{requester_digest}-different",
+        )
+        mock_get_from_cache_key.return_value = foreign_payload
+        rv = self.client.get(f"api/v1/chart/{chart.id}/screenshot/{requester_digest}/")
+        assert rv.status_code == 404
+        assert rv.data != b"render for a different key"
+
+        # The same read path still serves an entry whose digest matches the
+        # current request.
+        own_payload = ScreenshotCachePayload(
+            b"render for this key",
+            scope=f"chart:{chart.id}",
+            digest=requester_digest,
+        )
+        mock_get_from_cache_key.return_value = own_payload
+        rv = self.client.get(f"api/v1/chart/{chart.id}/screenshot/{requester_digest}/")
+        assert rv.status_code == 200
+        assert rv.data == b"render for this key"
 
     @with_feature_flags(THUMBNAILS=True)
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
@@ -3542,7 +3593,6 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             db.session.query(Slice).filter(Slice.slice_name == "chart with tag").first()
         )
 
-        # get existing tag and add a new one
         new_tags = [tag.id for tag in chart.tags if tag.type == TagType.custom]
         new_tags.pop()
 

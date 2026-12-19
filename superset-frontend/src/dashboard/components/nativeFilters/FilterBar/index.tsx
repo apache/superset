@@ -33,7 +33,6 @@ import {
   DataMaskStateWithId,
   DataMaskWithId,
   Filter,
-  Filters,
   Divider,
   DataMask,
   isNativeFilter,
@@ -41,6 +40,7 @@ import {
   NativeFilterTarget,
   ChartCustomization,
   ChartCustomizationDivider,
+  NO_TIME_RANGE,
   stringifyWithBigInt,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
@@ -77,18 +77,33 @@ import {
   isProtectedFilterKey,
   releaseFilterKeyPublish,
 } from 'src/dashboard/util/sharedFilterStateHold';
+import { setTimeRangeUserApply } from 'src/dashboard/actions/timeRangeLimits';
+import {
+  LIMITS_ALERT_TEXT_ID,
+  LIMITS_FAILED_TEXT_ID,
+} from 'src/dashboard/components/DashboardBuilder/TimeRangeLimitsAlert';
+import { isEmptyFilterValue } from 'src/dataMask/utils';
 import { isChartCustomization } from '../FiltersConfigModal/utils';
 import {
   clearedCustomizationTarget,
   getApplyState,
-  isEmptyFilterValue,
   getAppliedFilterLogPayload,
   getFiltersToApply,
   isRequiredFirst,
+  selectTimeFiltersKeptOnClear,
+  keepLimitFlags,
+  stripLimitFlags,
+  useServerMarks,
+  useTimeRangeLimitsMode,
 } from './utils';
 import { extractLabel } from '../selectors';
 import {
+  getCascadeStagedState,
+  getClearedValue,
+  hasDefaultToResolve,
+  isCascadeExempt,
   isHiddenSemanticCustomization,
+  subscribeCascadeReinit,
   withNativeFilterProvenance,
 } from '../utils';
 import { FiltersBarProps } from './types';
@@ -103,6 +118,10 @@ import { createFilterKey, updateFilterKey } from './keyValue';
 import ActionButtons from './ActionButtons';
 import Horizontal from './Horizontal';
 import Vertical from './Vertical';
+import {
+  TimeRangeDraftContext,
+  useInvalidTimeRangeDrafts,
+} from './timeRangeDraft';
 import {
   useSelectFiltersInScope,
   useChartCustomizationConfiguration,
@@ -120,39 +139,6 @@ const EXCLUDED_URL_PARAMS: string[] = [
 ];
 
 const EMPTY_DATA_MASK_RECORD: Record<string, DataMask> = {};
-
-// Canonical cleared value for a filter of a given type. Range filters stage
-// [null, null] (bare null is ignored by RangeFilterPlugin's sync effect),
-// everything else stages null, which every plugin reads as "cleared" rather
-// than as the uninitialized state that re-applies defaults.
-const getClearedValue = (filterType?: string) =>
-  filterType === 'filter_range' ? [null, null] : null;
-
-// A time range is not scoped by anything a parent filter selects, so a parent
-// change has no opinion about it and leaves a dependent time filter alone
-// instead of discarding a choice the user made deliberately.
-const CASCADE_EXEMPT_FILTER_TYPES = new Set(['filter_time']);
-
-const isCascadeExempt = (filter: Filters[string] | undefined) =>
-  !!filter &&
-  'filterType' in filter &&
-  CASCADE_EXEMPT_FILTER_TYPES.has(filter.filterType ?? '');
-
-// Whether a filter has a default to resolve, and so is re-initialized by a
-// parent change rather than emptied: either the first option of its newly
-// scoped set, or a configured default. An all-null value is how a range filter
-// spells "no default", so it does not count as one.
-const hasDefaultToResolve = (filter: Filters[string] | undefined) => {
-  if (!filter || !('filterType' in filter)) return false;
-  if (filter.controlValues?.defaultToFirstItem) return true;
-  const configuredDefault = filter.defaultDataMask?.filterState?.value;
-  if (configuredDefault == null) return false;
-  return (
-    !Array.isArray(configuredDefault) ||
-    (configuredDefault.length > 0 &&
-      !configuredDefault.every(entry => entry === null))
-  );
-};
 
 const publishDataMask = debounce(
   async (
@@ -323,6 +309,13 @@ const FilterBar: FC<FiltersBarProps> = ({
   >(state => state.user);
 
   const [filtersInScope] = useSelectFiltersInScope(nativeFilterValues);
+  const limitsMode = useTimeRangeLimitsMode();
+  const timeFiltersKeptOnClear = useSelector<RootState, string[]>(
+    state => selectTimeFiltersKeptOnClear(state, nativeFilterValues),
+    isEqual,
+  );
+  const serverMarks = useServerMarks();
+  const invalidDrafts = useInvalidTimeRangeDrafts();
   const inScopeFilterIds = useMemo(
     () => new Set(filtersInScope.map(f => f.id)),
     [filtersInScope],
@@ -417,12 +410,13 @@ const FilterBar: FC<FiltersBarProps> = ({
           incomingValue !== undefined;
         const appliedIsStillStaged = isEmptyFilterValue(
           appliedDataMask?.filterState?.value,
+          filter.filterType,
         );
         const resolvesAppliedReseed =
           resolvesAppliedAutoSelect ||
           (isAwaitingReseed &&
             appliedIsStillStaged &&
-            !isEmptyFilterValue(incomingValue) &&
+            !isEmptyFilterValue(incomingValue, filter.filterType) &&
             hasIncomingExtraFormData);
         if (
           resolvesAppliedReseed ||
@@ -473,16 +467,23 @@ const FilterBar: FC<FiltersBarProps> = ({
             dataMask.extraFormData &&
             Object.keys(dataMask.extraFormData).length > 0);
 
+        // A requiredFirst filter whose applied value was reset after
+        // initialization (e.g. by the dashboard being re-hydrated) blocks the
+        // dashboard until it is applied again, so it is re-applied right away.
+        const isRequiredFirstUnapplied =
+          appliedDataMask?.filterState?.value === undefined;
+
         // Force instant updating for requiredFirst filters or auto-apply when needed
         const shouldDispatch =
           dataMask.filterState?.value !== undefined &&
-          ((isFirstTimeInitialization && isRequiredFirst(filter)) ||
+          (((isFirstTimeInitialization || isRequiredFirstUnapplied) &&
+            isRequiredFirst(filter)) ||
             needsAutoApply);
 
         if (shouldDispatch) {
           // Strip validateStatus before dispatching to Redux
           // validateStatus is UI-only state and shouldn't persist in Redux
-          const { filterState, ...restDataMask } = dataMask;
+          const { filterState, ...restDataMask } = stripLimitFlags(dataMask);
           const dataMaskForRedux = filterState
             ? {
                 ...restDataMask,
@@ -639,30 +640,11 @@ const FilterBar: FC<FiltersBarProps> = ({
             // evaluating their newly scoped options. Other children stage the
             // cleared value, so an unopened tab or a failed reload stays empty
             // instead of applying a default against stale options.
-            const stagesPendingValue =
-              !!childFilter?.controlValues?.defaultToFirstItem;
             const { filterState } = childMask;
             if (filterState) {
               const childIsRequired =
                 !!childFilter?.controlValues?.enableEmptyFilter;
-              // An auto-select child stages undefined and stays
-              // pending until its plugin has evaluated the re-scoped options;
-              // dependent filters wait for it before fetching their own.
-              const childAwaitsAutoSelect = isAutoSelectSingleValueEnabled(
-                childFilter?.filterType,
-                childFilter?.controlValues,
-              );
-              filterState.value =
-                stagesPendingValue || childAwaitsAutoSelect
-                  ? undefined
-                  : getClearedValue(childFilter?.filterType);
-              // The plugin of a pending child still reads the marker to tell
-              // the viewer an automatic pick was cleared.
-              if (!childAwaitsAutoSelect) {
-                filterState.autoSelected = undefined;
-              }
-              filterState.autoSelectPending =
-                childAwaitsAutoSelect || undefined;
+              Object.assign(filterState, getCascadeStagedState(childFilter));
               // Out-of-scope descendants are staged Apply-safe: an error
               // status would disable Apply one tab away. Apply still commits
               // their cleared mask (see cascadeClearedIdsRef), so the other
@@ -690,7 +672,10 @@ const FilterBar: FC<FiltersBarProps> = ({
           ...baseDataMask,
           filterState: {
             ...baseDataMask.filterState,
-            validateStatus: hasRequiredValue ? 'error' : undefined,
+            validateStatus:
+              hasRequiredValue || baseDataMask.filterState?.limitInvalid
+                ? 'error'
+                : undefined,
           },
         };
       });
@@ -761,7 +746,7 @@ const FilterBar: FC<FiltersBarProps> = ({
           const notInitialized = !prev[filterId];
 
           if (appliedChanged || notInitialized) {
-            updated[filterId] = appliedMask;
+            updated[filterId] = keepLimitFlags(prev[filterId], appliedMask);
             hasChanges = true;
           }
         });
@@ -783,6 +768,43 @@ const FilterBar: FC<FiltersBarProps> = ({
 
     prevDataMaskAppliedRef.current = dataMaskApplied;
   }, [dataMaskApplied, setDataMaskSelected, dashboardId, previousDashboardId]);
+
+  // Dependents a Markdown link cleared in the applied state, mapped to whether
+  // they have a default to resolve.
+  const pendingLinkReinitRef = useRef<Map<string, boolean>>(new Map());
+  useEffect(
+    () =>
+      subscribeCascadeReinit(filterIds => {
+        filterIds.forEach(filterId => {
+          pendingLinkReinitRef.current.set(
+            filterId,
+            hasDefaultToResolve(filters[filterId]),
+          );
+        });
+      }),
+    [filters],
+  );
+
+  // Runs after the sync above has copied the link's applied state into the
+  // selection, so the latch is only set once the plugins see the parent's new
+  // value and the staged dependents, not the selection being replaced. The
+  // dependents are already applied, so those with a default commit what they
+  // resolve to as soon as it arrives, as after an Apply.
+  useEffect(() => {
+    const linkReinit = pendingLinkReinitRef.current;
+    if (!linkReinit.size) return;
+    pendingLinkReinitRef.current = new Map();
+    linkReinit.forEach((hasDefault, filterId) => {
+      if (hasDefault) awaitingReseedIdsRef.current.add(filterId);
+    });
+    setCascadeReinitTriggers(prev => {
+      const next = { ...prev };
+      linkReinit.forEach((_, filterId) => {
+        next[filterId] = (next[filterId] ?? 0) + 1;
+      });
+      return next;
+    });
+  }, [dataMaskApplied]);
 
   useEffect(() => {
     // embedded users can't persist filter combinations
@@ -826,18 +848,41 @@ const FilterBar: FC<FiltersBarProps> = ({
         ),
       }),
     );
+    if (limitsMode === 'on') {
+      dispatch(
+        setTimeRangeUserApply(
+          Object.fromEntries(
+            filtersToApply
+              .filter(
+                filterId =>
+                  (filters[filterId] as Filter | undefined)?.filterType ===
+                  'filter_time',
+              )
+              .map(filterId => [
+                filterId,
+                dataMaskSelected[filterId]?.filterState?.value || NO_TIME_RANGE,
+              ]),
+          ),
+        ),
+      );
+    }
 
     filtersToApply.forEach(filterId => {
       const dataMask = dataMaskSelected[filterId];
       if (dataMask) {
         if (
           cascadeClearedIdsRef.current.has(filterId) &&
-          isEmptyFilterValue(dataMask.filterState?.value) &&
+          isEmptyFilterValue(
+            dataMask.filterState?.value,
+            filters[filterId] && 'filterType' in filters[filterId]
+              ? filters[filterId].filterType
+              : undefined,
+          ) &&
           hasDefaultToResolve(filters[filterId])
         ) {
           awaitingReseedIdsRef.current.add(filterId);
         }
-        dispatch(updateDataMask(filterId, dataMask));
+        dispatch(updateDataMask(filterId, stripLimitFlags(dataMask)));
       }
     });
     cascadeClearedIdsRef.current = new Set();
@@ -910,6 +955,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     visibleDataMaskSelected,
     dispatch,
     filters,
+    limitsMode,
     inScopeFilterIds,
     pendingChartCustomizations,
     pendingCustomizationDataMasks,
@@ -928,6 +974,8 @@ const FilterBar: FC<FiltersBarProps> = ({
 
       // Only clear in-scope filters
       if (!inScopeFilterIds.has(id)) return;
+      // The time range limits need a Time Range filter value
+      if (timeFiltersKeptOnClear.includes(id)) return;
 
       // Cleared values stage as explicit null ([null, null] for ranges), never
       // undefined: the select plugin's init effect treats undefined as
@@ -997,6 +1045,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     visibleChartCustomizationValues,
     clearAllTriggers,
     dispatch,
+    timeFiltersKeptOnClear,
   ]);
 
   const handleClearAllComplete = useCallback((filterId: string) => {
@@ -1061,7 +1110,52 @@ const FilterBar: FC<FiltersBarProps> = ({
       visibleDataMaskSelected,
     ]);
 
+  const limitsBlockApply =
+    limitsMode === 'loading' ||
+    (limitsMode !== 'off' && invalidDrafts.anyInvalid) ||
+    limitsMode === 'failed' ||
+    Object.values(dataMaskSelected).some(
+      dataMask => dataMask?.filterState?.limitInvalid,
+    ) ||
+    Object.entries(serverMarks).some(
+      ([filterId, mark]) =>
+        dataMaskSelected[filterId]?.filterState?.value === mark.value,
+    );
+
+  // Apply filters points at the reason the limits block it, only at an
+  // element in the page: the first invalid filter's error, else the alert.
+  const [applyDescribedBy, setApplyDescribedBy] = useState<string>();
+  useEffect(() => {
+    if (limitsMode === 'off') {
+      return;
+    }
+    const ids =
+      limitsBlockApply && limitsMode !== 'loading'
+        ? [
+            ...nativeFilterValues
+              .filter(
+                ({ id }) =>
+                  dataMaskSelected[id]?.filterState?.limitInvalid ||
+                  (serverMarks[id] &&
+                    dataMaskSelected[id]?.filterState?.value ===
+                      serverMarks[id].value),
+              )
+              .map(({ id }) => `${id}-limit-error`),
+            LIMITS_FAILED_TEXT_ID,
+            LIMITS_ALERT_TEXT_ID,
+          ]
+        : [];
+    setApplyDescribedBy(ids.find(id => document.getElementById(id)));
+  }, [
+    limitsBlockApply,
+    limitsMode,
+    nativeFilterValues,
+    dataMaskSelected,
+    serverMarks,
+  ]);
+
   const isApplyDisabled =
+    limitsBlockApply ||
     (checkResult &&
       !hasPendingChartCustomizations &&
       !hasClearedChartCustomizations) ||
@@ -1080,10 +1174,12 @@ const FilterBar: FC<FiltersBarProps> = ({
         isApplyDisabled={isApplyDisabled}
         chartCustomizationItems={visibleChartCustomizationValues}
         hasOutOfScopeRequiredFilters={hasOutOfScopeRequiredFilters}
+        applyDescribedBy={applyDescribedBy}
         missingRequiredFilterNames={missingRequiredFilterNames}
       />
     ),
     [
+      applyDescribedBy,
       orientation,
       handleApply,
       handleClearAll,
@@ -1140,10 +1236,14 @@ const FilterBar: FC<FiltersBarProps> = ({
       />
     ) : null;
 
-  return hidden ? (
-    <HiddenFilterBar>{filterBarComponent}</HiddenFilterBar>
-  ) : (
-    filterBarComponent
+  return (
+    <TimeRangeDraftContext.Provider value={invalidDrafts.setDraftInvalid}>
+      {hidden ? (
+        <HiddenFilterBar>{filterBarComponent}</HiddenFilterBar>
+      ) : (
+        filterBarComponent
+      )}
+    </TimeRangeDraftContext.Provider>
   );
 };
 export default memo(FilterBar);

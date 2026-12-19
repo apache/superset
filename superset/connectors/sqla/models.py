@@ -64,7 +64,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.orm.mapper import Mapper
 from sqlalchemy.schema import UniqueConstraint
 from sqlalchemy.sql import column, ColumnElement, literal_column, quoted_name, table
-from sqlalchemy.sql.elements import ColumnClause, Grouping, TextClause
+from sqlalchemy.sql.elements import ColumnClause, TextClause
 from sqlalchemy.sql.expression import Label
 from sqlalchemy.sql.selectable import Alias, TableClause
 from sqlalchemy.types import JSON
@@ -129,6 +129,7 @@ from superset.models.helpers import (
     CertificationMixin,
     ExploreMixin,
     get_effective_hours_offset,
+    grouped_literal_column,
     ImportExportMixin,
     QueryResult,
     SoftDeleteMixin,
@@ -151,6 +152,7 @@ from superset.superset_typing import (
     Metric,
     QueryObjectDict,
     ResultSetColumnType,
+    TimeWindow,
 )
 from superset.utils import core as utils, json
 from superset.utils.backports import StrEnum
@@ -677,14 +679,15 @@ class BaseDatasource(
     @property
     def data(self) -> ExplorableData:
         """Data representation of the datasource sent to the frontend"""
+        database_data = self.database.data  # pylint: disable=no-member
         return {
             # simple fields
             "id": self.id,
             "uid": self.uid,
             "column_formats": self.column_formats,
             "description": self.description,
-            "database": self.database.data,  # pylint: disable=no-member
-            "parent": {"name": self.database.data["name"]},  # pylint: disable=no-member
+            "database": database_data,
+            "parent": {"name": database_data["name"]},
             "default_endpoint": self.default_endpoint,
             "filter_select": self.filter_select_enabled,  # TODO deprecate
             "filter_select_enabled": self.filter_select_enabled,
@@ -1365,6 +1368,7 @@ class AnnotationDatasource(BaseDatasource):
         denormalize_column: bool = False,
         array_elements: bool = False,
         search: str | None = None,
+        time_window: TimeWindow | None = None,
     ) -> list[Any]:
         raise NotImplementedError()
 
@@ -1665,15 +1669,10 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                         self.table.schema if self.table else None,
                     )
             expression = self._validate_stored_expression(expression)
-            if "--" in expression or "#" in expression:
-                # A trailing single-line comment (``--``/``#``) would otherwise
-                # let Grouping's closing paren be swallowed by the comment
-                # (``(... -- x)`` -> unclosed paren); emit it on a new line.
-                expression = f"{expression}\n"
             # Parenthesize calculated-column expressions so a bare boolean
             # operator (e.g. OR) inside the expression cannot leak into the
             # surrounding operator precedence (e.g. COUNT(DISTINCT ...)).
-            col = Grouping(literal_column(expression, type_=type_))
+            col = grouped_literal_column(expression, type_=type_)
         else:
             col = column(
                 db_engine_spec.prepare_identifier(
@@ -1760,7 +1759,16 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                         self.table.schema if self.table else None,
                     )
             expression = self._validate_stored_expression(expression)
-            col = literal_column(expression, type_=type_)
+            # Parenthesized for the same reason as in ``get_sqla_col``: the
+            # time-range and time-grain filters, the time-grain and epoch
+            # templates and the dataset offset shift all embed the expression.
+            # A single operand (bare column, one function call) is left as is.
+            col = grouped_literal_column(
+                expression,
+                type_=type_,
+                unwrap_atomic=True,
+                engine=self.db_engine_spec.engine,
+            )
         else:
             col = column(
                 db_engine_spec.prepare_identifier(
@@ -3459,7 +3467,9 @@ class SqlaTable(
         resolve_schema = cache(self._get_rls_schema)
         extra_cache_keys.extend(
             self.get_inner_rls_cache_key(
-                resolve_catalog=resolve_catalog, resolve_schema=resolve_schema
+                resolve_catalog=resolve_catalog,
+                resolve_schema=resolve_schema,
+                query_obj=query_obj,
             )
         )
         extra_cache_keys.extend(
@@ -3512,19 +3522,63 @@ class SqlaTable(
             for clause in self.get_sqla_row_level_filters()
         )
 
+    def _reads_request_resolved_tables(self, sql: str) -> bool:
+        """Whether ``sql`` reads a table that only a request value names.
+
+        Mirrors ``_authorize_request_resolved_tables``: tables in ``sql`` that
+        the dataset SQL does not declare without request values. True when
+        either side cannot be parsed. Both sides are qualified with the stored
+        catalog and schema only, and the declared side renders with macros
+        stubbed, so no connection is opened before the cache lookup.
+        """
+        raw_sql = self.sql or ""
+        if "{{" not in raw_sql and "{%" not in raw_sql:
+            return False
+        if not any(
+            macro in raw_sql
+            for macro in JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS
+        ):
+            return False
+        catalog, schema = self.catalog, self.schema or None
+        tables = self._parse_qualified_tables(sql, catalog, schema)
+        declared_tables = self._declared_tables(
+            raw_sql, catalog, schema, discovery=True
+        )
+        if tables is None or declared_tables is None:
+            return True
+        return bool(tables - declared_tables)
+
     def get_inner_rls_cache_key(
         self,
         *,
         resolve_catalog: Callable[[], str | None] | None = None,
         resolve_schema: Callable[[], RLSSchema] | None = None,
+        query_obj: QueryObjectDict | None = None,
     ) -> list[str]:
         """Key caches on table-bound inner RLS, with viewer isolation on failure."""
-        from superset.utils.rls import collect_rls_predicates_for_sql
+        from superset.utils.rls import (
+            _get_cache_identity,
+            collect_rls_predicates_for_sql,
+        )
 
         if not (self.is_virtual and self.sql):
             return []
+        sql = self.sql
+        if query_obj is not None:
+            try:
+                sql = self._get_cache_key_template_processor(
+                    query_obj, []
+                ).render_for_discovery(sql.strip("\t\r\n; "))
+            except Exception:  # pylint: disable=broad-except  # noqa: BLE001, S110
+                # Keep the stored SQL; a parse failure keys per viewer.
+                pass
+        if self._reads_request_resolved_tables(sql):
+            # Tables named by a request value are access-checked only when the
+            # query is built, so entries reading them stay in a per-viewer
+            # cache partition.
+            return [f"rls-predicate-parse-failed-for-user-{_get_cache_identity()}"]
         return collect_rls_predicates_for_sql(
-            self.sql,
+            sql,
             self.database,
             self.catalog,
             self.schema,
