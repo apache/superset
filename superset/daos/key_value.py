@@ -167,8 +167,9 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         db.session.add(entry)
         return entry
 
-    @staticmethod
+    @classmethod
     def upsert_entry(
+        cls,
         resource: KeyValueResource,
         value: Any,
         codec: KeyValueCodec,
@@ -181,14 +182,26 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         Because this overwrites any existing entry for the key (expired or not), it
         does not require a prior :meth:`delete_expired_entries` call.
         """
-        if entry := KeyValueDAO.get_entry(resource, key):
-            entry.value = codec.encode(value)
-            entry.expires_on = expires_on
+        try:
+            encoded_value = codec.encode(value)
+        except Exception as ex:
+            # Like ``create_entry``, a failed encode is a failed create, but only
+            # when there is no entry to update.
+            if cls.get_entry(resource, key) is None:
+                raise KeyValueCreateFailedError("Unable to encode value") from ex
+            raise
+        filter_ = get_filter(resource, key)
+        entry = cls.upsert(
+            attributes={**filter_, "value": encoded_value, "expires_on": expires_on},
+            lookup_columns=list(filter_),
+        )
+        if entry in db.session.new:
+            entry.created_on = datetime.now()
+            entry.created_by_fk = get_user_id()
+        else:
             entry.changed_on = datetime.now()
             entry.changed_by_fk = get_user_id()
-            return entry
-
-        return KeyValueDAO.create_entry(resource, value, codec, key, expires_on)
+        return entry
 
     @staticmethod
     def update_entry(
