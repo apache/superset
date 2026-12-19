@@ -605,6 +605,10 @@ def test_extract_tables_values_with_subquery() -> None:
     assert extract_tables_from_sql(
         "VALUES ((WITH c AS (SELECT * FROM t1) SELECT count(*) FROM c))"
     ) == {Table("t1")}
+    # ...including when the CTE is referenced from a deeper sub-query.
+    assert extract_tables_from_sql(
+        "VALUES ((WITH c AS (SELECT * FROM t1) SELECT (SELECT count(*) FROM c)))"
+    ) == {Table("t1")}
 
     # Rows with no sub-query still read no tables.
     assert extract_tables_from_sql("VALUES (1, 2), (3, 4)") == set()

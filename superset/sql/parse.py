@@ -4160,8 +4160,9 @@ def _find_table_sources(
         # CTE-aware path a normal statement uses.
         return [
             source
-            for select in statement.find_all(exp.Select)
-            for scope in traverse_scope(select)
+            for query in statement.find_all(exp.Query)
+            if query.find_ancestor(exp.Query) is None
+            for scope in traverse_scope(query)
             for source in _find_scope_table_reads(
                 scope, dialect, cte_forward_references
             )
