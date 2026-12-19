@@ -245,11 +245,19 @@ RUN mkdir -p \
 # it use the system CA store, consistent with the rest of the build.
 ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/share/playwright-browsers
 
+# The playwright package is installed at the version locked in
+# requirements/development.txt, used as a constraints file with its `-e`
+# lines (local editable installs, which a constraints file can't carry)
+# stripped. It's bind-mounted rather than copied because this stage runs
+# before the requirements are copied in.
 ARG INCLUDE_CHROMIUM="false"
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
+    --mount=type=bind,source=requirements/development.txt,target=/run/locked/development.txt \
     if [ "${INCLUDE_CHROMIUM}" = "true" ]; then \
         /app/docker/apt-install.sh libatomic1 && \
-        uv pip install playwright && \
+        grep -v -- "^-e " /run/locked/development.txt > /tmp/locked-constraints.txt && \
+        uv pip install -c /tmp/locked-constraints.txt playwright && \
+        rm /tmp/locked-constraints.txt && \
         playwright install-deps && \
         NODE_OPTIONS=--use-openssl-ca SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
             playwright install chromium; \
@@ -390,8 +398,11 @@ RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
 # FROM lean, which is already past that arg. Chromium ships for both
 # linux/amd64 and linux/arm64, so this works on multi-platform builds.
 # See the INCLUDE_CHROMIUM step in python-common for --use-openssl-ca.
+# playwright is pinned by the same locked constraints as the extras above.
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
-    uv pip install playwright \
+    grep -v -- "^-e " requirements/development.txt > /tmp/locked-constraints.txt \
+    && uv pip install -c /tmp/locked-constraints.txt playwright \
+    && rm /tmp/locked-constraints.txt \
     && playwright install-deps \
     && NODE_OPTIONS=--use-openssl-ca SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
         playwright install chromium
@@ -463,7 +474,12 @@ USER superset
 ######################################################################
 FROM lean AS ci
 USER root
-RUN uv pip install .[postgres,duckdb]
+# Extras at the locked versions, the same way as the `superset` stage.
+COPY requirements/development.txt requirements/
+RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
+    grep -v -- "^-e " requirements/development.txt > /tmp/locked-constraints.txt && \
+    uv pip install -c /tmp/locked-constraints.txt -e ".[postgres,duckdb]" && \
+    rm /tmp/locked-constraints.txt
 USER superset
 CMD ["/app/docker/entrypoints/docker-ci.sh"]
 
@@ -472,6 +488,11 @@ CMD ["/app/docker/entrypoints/docker-ci.sh"]
 ######################################################################
 FROM lean AS showtime
 USER root
-RUN uv pip install .[duckdb]
+# Extras at the locked versions, the same way as the `superset` stage.
+COPY requirements/development.txt requirements/
+RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
+    grep -v -- "^-e " requirements/development.txt > /tmp/locked-constraints.txt && \
+    uv pip install -c /tmp/locked-constraints.txt -e ".[duckdb]" && \
+    rm /tmp/locked-constraints.txt
 USER superset
 CMD ["/app/docker/entrypoints/docker-ci.sh"]
