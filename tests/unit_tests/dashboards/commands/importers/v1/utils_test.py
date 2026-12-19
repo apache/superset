@@ -1285,6 +1285,127 @@ def test_update_id_refs_skips_malformed_position_entries() -> None:
 
 
 @pytest.mark.parametrize(
+    "node",
+    [
+        pytest.param({"type": "CHART", "meta": {"uuid": "u"}}, id="missing-chart-id"),
+        pytest.param(
+            {"type": "CHART", "meta": {"uuid": {"a": 1}, "chartId": 7}},
+            id="dict-uuid",
+        ),
+        pytest.param(
+            {"type": "CHART", "meta": {"uuid": ["x"], "chartId": 8}},
+            id="list-uuid",
+        ),
+        pytest.param(
+            {"type": "CHART", "meta": {"uuid": "u", "chartId": []}},
+            id="unhashable-chart-id",
+        ),
+    ],
+)
+def test_update_id_refs_skips_single_malformed_position_node(
+    node: dict[str, Any],
+) -> None:
+    """
+    Each malformed-node guard on its own: a position holding only that node
+    imports instead of raising ``KeyError``/``TypeError``.
+    """
+    import copy
+
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {"CHART-BAD": copy.deepcopy(node)},
+        "metadata": {"timed_refresh_immune_slices": [7, 8]},
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    assert fixed["metadata"]["timed_refresh_immune_slices"] == []
+
+
+@pytest.mark.parametrize(
+    "chart_id",
+    [
+        pytest.param(None, id="none"),
+        pytest.param(True, id="bool"),
+        pytest.param(1.5, id="non-integral-float"),
+        pytest.param([], id="unhashable"),
+    ],
+)
+def test_update_id_refs_keeps_uuid_scope_refs_for_unusable_chart_id(
+    chart_id: Any,
+) -> None:
+    """
+    A chart whose ``chartId`` can't key the old => new ID map still resolves
+    through UUID-keyed references (``chartsInScope``, ``scope.excluded`` and
+    UUID-keyed ``chart_configuration``).
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART-1": {"type": "CHART", "meta": {"uuid": "u", "chartId": chart_id}},
+        },
+        "metadata": {
+            "native_filter_configuration": [{"chartsInScope": ["u"], "targets": []}],
+            "global_chart_configuration": {
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": ["u"]},
+            },
+            "chart_configuration": {"u": {"id": "u", "crossFilters": {}}},
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    metadata = fixed["metadata"]
+    assert metadata["native_filter_configuration"][0]["chartsInScope"] == [99]
+    assert metadata["global_chart_configuration"]["scope"]["excluded"] == [99]
+    assert metadata["chart_configuration"] == {"99": {"id": 99, "crossFilters": {}}}
+    assert fixed["position"]["CHART-1"]["meta"]["chartId"] == 99
+
+
+def test_update_id_refs_keeps_uuid_scope_refs_for_missing_chart_id() -> None:
+    """
+    A chart node with no ``chartId`` at all still resolves through UUID-keyed
+    scope references.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {"CHART-1": {"type": "CHART", "meta": {"uuid": "u"}}},
+        "metadata": {
+            "native_filter_configuration": [{"chartsInScope": ["u"], "targets": []}],
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    native_filter = fixed["metadata"]["native_filter_configuration"][0]
+    assert native_filter["chartsInScope"] == [99]
+
+
+def test_iter_chart_metas_logs_skipped_chart_nodes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A ``CHART`` node skipped for a malformed ``meta`` or ``uuid`` is logged with
+    its position key, so the import leaves a trace of it.
+    """
+    from superset.commands.dashboard.importers.v1.utils import find_chart_uuids
+
+    position = {
+        "CHART-OK": {"type": "CHART", "meta": {"uuid": "u", "chartId": 1}},
+        "CHART-NULL-META": {"type": "CHART", "meta": None},
+        "CHART-DICT-UUID": {"type": "CHART", "meta": {"uuid": {"a": 1}}},
+        "ROW-1": {"type": "ROW", "meta": {}},
+    }
+    with caplog.at_level("WARNING"):
+        assert find_chart_uuids(position) == {"u"}
+
+    assert "CHART-NULL-META" in caplog.text
+    assert "CHART-DICT-UUID" in caplog.text
+    assert "CHART-OK" not in caplog.text
+    assert "ROW-1" not in caplog.text
+
+
+@pytest.mark.parametrize(
     "native_filters",
     [
         pytest.param(None, id="null-filter-list"),

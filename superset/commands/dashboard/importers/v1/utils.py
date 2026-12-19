@@ -42,15 +42,22 @@ def _iter_chart_metas(position: dict[str, Any]) -> Iterator[dict[str, Any]]:
 
     Nodes with a missing ``type``, a missing or non-dict ``meta``, or a ``uuid``
     that is not a string are skipped, so a malformed ``position`` entry does not
-    abort the whole import. The exporter skips the same shapes; see
+    abort the whole import. Skipped ``CHART`` nodes are logged with their position
+    key. The exporter skips the same shapes; see
     ``superset.commands.dashboard.export._stabilize_chart_ids``.
     """
-    for child in position.values():
+    for key, child in position.items():
         if not isinstance(child, dict) or child.get("type") != "CHART":
             continue
         meta = child.get("meta")
         if isinstance(meta, dict) and isinstance(meta.get("uuid"), str):
             yield meta
+        else:
+            logger.warning(
+                "Skipping position entry %s: CHART node without a dict meta "
+                "holding a string uuid",
+                key,
+            )
 
 
 def find_chart_uuids(position: dict[str, Any]) -> set[str]:
@@ -130,7 +137,13 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     id_map = {
         old_id: chart_ids[uuid] for uuid, old_id in old_ids.items() if uuid in chart_ids
     }
-    uuid_to_new_id = {uuid: chart_ids[uuid] for uuid in old_ids if uuid in chart_ids}
+    # Built from the position metas rather than ``old_ids``, so a chart whose
+    # ``chartId`` can't key ``id_map`` still resolves by UUID.
+    uuid_to_new_id = {
+        meta["uuid"]: chart_ids[meta["uuid"]]
+        for meta in _iter_chart_metas(fixed["position"])
+        if meta["uuid"] in chart_ids
+    }
 
     # fix metadata
     metadata = fixed.get("metadata", {})
