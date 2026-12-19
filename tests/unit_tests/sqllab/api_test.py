@@ -499,3 +499,114 @@ def test_format_sql_doris_sample_variance(
 
     assert response.status_code == 200
     assert " ".join(response.json["result"].split()) == sql
+
+
+def _post_execute_with_template(
+    mocker: MockerFixture,
+    client: Any,
+    sql: str,
+    sqlalchemy_uri: str = "sqlite://",
+) -> tuple[Any, MagicMock]:
+    """Post ``sql`` through a real template render; nothing is run."""
+    from superset.commands.sql_lab.execute import ExecuteSqlCommand
+    from superset.jinja_context import get_template_processor
+    from superset.models.core import Database
+    from superset.sqllab.api import SqlLabRestApi
+    from superset.sqllab.query_render import SqlQueryRenderImpl
+
+    mocker.patch("superset.commands.sql_lab.execute.db")
+    database = Database(id=1, database_name="db", sqlalchemy_uri=sqlalchemy_uri)
+    execution_context = MagicMock()
+    execution_context.template_params = {}
+    execution_context.allowed_partition_tables = None
+    query = execution_context.query
+    query.sql = sql
+    query.database = database
+    query.catalog = None
+    query.schema = None
+    execution_context.create_query.return_value = query
+    query_dao = MagicMock()
+    query_dao.find_one_or_none.return_value = None
+    sql_json_executor = MagicMock()
+    command = ExecuteSqlCommand(
+        execution_context=execution_context,
+        query_dao=query_dao,
+        database_dao=MagicMock(),
+        access_validator=MagicMock(),
+        sql_query_render=SqlQueryRenderImpl(get_template_processor),
+        sql_json_executor=sql_json_executor,
+        execution_context_convertor=MagicMock(),
+        sqllab_ctas_no_limit_flag=False,
+    )
+    mocker.patch.object(SqlLabRestApi, "_create_sql_json_command", return_value=command)
+    mocker.patch(
+        "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+
+    response = client.post(
+        "/api/v1/sqllab/execute/",
+        json={"database_id": 1, "sql": sql},
+    )
+    return response, sql_json_executor
+
+
+@pytest.mark.parametrize(
+    "sql, message",
+    [
+        # A missing key or index in an expression (``LookupError``).
+        ('SELECT {{ "{a}".format() }}', "Jinja2 template error (KeyError)"),
+        # A filter given the wrong kind of value (``ValueError``).
+        ("SELECT {{ 5|to_datetime }}", "Jinja2 template error (ValueError)"),
+        # Arithmetic on a coerced parameter that is absent (``TypeError``).
+        (
+            "SELECT {{ ('abc'|int(default=none)) + 1 }}",
+            "Jinja2 template error (TypeError)",
+        ),
+        # An attribute of an undefined variable (jinja's ``UndefinedError``).
+        ("SELECT {{ missing.attr }}", "malformed template parameters"),
+    ],
+)
+def test_execute_answers_a_template_error_with_400(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    sql: str,
+    message: str,
+) -> None:
+    """
+    A template that fails to render is the query's mistake, so execute answers
+    it with a 400 that carries the template error, as the validate endpoint
+    and MCP ``execute_sql`` do, not a 500. Nothing runs.
+    """
+    response, sql_json_executor = _post_execute_with_template(mocker, client, sql)
+
+    assert response.status_code == 400
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR
+    assert message in error["message"]
+    sql_json_executor.execute.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Too many parts: refused by the name parser (``SupersetParseError``).
+        "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('a.b.c.d') }}'",
+        # A catalog part: refused by the partition macro (``ValueError``).
+        "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('c.s.t') }}'",
+    ],
+)
+def test_execute_answers_a_bad_partition_table_name_with_4xx(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    sql: str,
+) -> None:
+    """A partition macro given a table name it can't use is a 4xx, not a 500."""
+    response, sql_json_executor = _post_execute_with_template(
+        mocker, client, sql, sqlalchemy_uri="presto://localhost/hive"
+    )
+
+    assert 400 <= response.status_code < 500
+    sql_json_executor.execute.assert_not_called()
