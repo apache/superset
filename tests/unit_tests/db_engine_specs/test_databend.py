@@ -180,6 +180,23 @@ def test_make_label_compatible(column_name: str, expected_result: str) -> None:
     assert label == expected_result
 
 
+@pytest.mark.parametrize(
+    "time_grain,expected",
+    [
+        ("PT15M", "to_start_of_fifteen_minutes(TO_DATETIME(ts))"),
+        ("PT30M", "time_slot(TO_DATETIME(ts))"),
+        ("PT1H", "to_start_of_hour(TO_DATETIME(ts))"),
+    ],
+)
+def test_time_grain_expressions(time_grain: str, expected: str) -> None:
+    from superset.db_engine_specs.databend import DatabendEngineSpec
+
+    assert (
+        DatabendEngineSpec._time_grain_expressions[time_grain].format(col="ts")
+        == expected
+    )
+
+
 def _parameters(**overrides: Any) -> BasicParametersType:
     parameters: dict[str, Any] = {
         "username": "user",

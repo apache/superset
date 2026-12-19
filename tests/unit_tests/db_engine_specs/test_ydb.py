@@ -37,7 +37,7 @@ def test_epoch_to_dttm() -> None:
         "DateTime::FromSeconds(CAST((epoch_column) AS Uint32))"
     )
     assert YDBEngineSpec.epoch_ms_to_dttm().format(col="epoch_column") == (
-        "DateTime::FromSeconds(CAST(((epoch_column/1000)) AS Uint32))"
+        "DateTime::FromSeconds(CAST((((epoch_column)/1000)) AS Uint32))"
     )
 
 

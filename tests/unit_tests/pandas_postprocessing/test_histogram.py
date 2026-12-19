@@ -76,6 +76,35 @@ def test_histogram_preserves_null_groupby_values():
     assert result.loc[result["group"].isna()].iloc[0, 1:].tolist() == [1, 1]
 
 
+def test_histogram_keeps_group_with_all_null_values():
+    df = DataFrame(
+        {
+            "group": ["A", "A", "B", "B"],
+            "value": [1.0, 2.0, None, None],
+        }
+    )
+
+    result = histogram(df, "value", ["group"], bins=2)
+
+    assert result["group"].tolist() == ["A", "B"]
+    assert result.values.tolist() == [["A", 1, 1], ["B", 0, 0]]
+
+
+def test_histogram_keeps_group_with_all_null_values_normalized():
+    df = DataFrame(
+        {
+            "group": ["A", "A", "B", "B"],
+            "value": [1.0, 2.0, None, None],
+        }
+    )
+
+    result = histogram(df, "value", ["group"], bins=2, normalize=True)
+
+    assert result["group"].tolist() == ["A", "B"]
+    assert result.iloc[0, 1:].tolist() == pytest.approx([0.5, 0.5])
+    assert result.iloc[1, 1:].tolist() == pytest.approx([0.0, 0.0])
+
+
 def test_histogram_with_groupby_and_normalize():
     result = histogram(data, "a", ["group"], bins, normalize=True)
     assert result.shape == (2, bins + 1)

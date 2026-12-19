@@ -312,6 +312,28 @@ test('getTemporalBucketDrillByFilter returns undefined for unusable input', () =
   ).toBeUndefined();
 });
 
+test('bucket lookup unwraps points clamped to a y-axis bound', () => {
+  const clamped = { value: [2000, 30], originalValue: 33.2 };
+  expect(getTimeAxisDrillByValue(clamped, undefined, undefined)).toBe(2000);
+  expect(
+    getTimeAxisDrillByValue(
+      undefined,
+      { data: [[1000, 5], clamped] },
+      [1800, 30],
+    ),
+  ).toBe(2000);
+  expect(
+    getTimeAxisDrillByValue(
+      undefined,
+      { data: [[1000, 5], clamped] },
+      [1, 30],
+      0,
+      true,
+      ['1000', '2000'],
+    ),
+  ).toBe(2000);
+});
+
 test.each([0, 1])(
   'categorical bucket lookup matches the axis domain rather than sparse series offsets (%s)',
   valueIndex => {

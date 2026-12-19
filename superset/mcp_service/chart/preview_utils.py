@@ -26,6 +26,7 @@ import logging
 import math
 import re
 import unicodedata
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime, time, timezone
@@ -379,7 +380,6 @@ def _calculate_column_widths(
                 val_str = _canonical_preview_text(val)
             max_width = max(max_width, len(val_str))
 
-        # Set reasonable bounds
         column_widths[col] = min(max(max_width, 8), 25)
     return column_widths
 
@@ -427,7 +427,6 @@ def render_table_preview(data: List[Dict[str, Any]]) -> TablePreview:
             table_data="No data available", row_count=0, supports_sorting=False
         )
 
-    # Get columns
     columns = list(data[0].keys()) if data else []
 
     # Determine optimal column widths and how many columns to show
@@ -724,7 +723,6 @@ def _generate_safe_ascii_table(data: List[Dict[str, Any]]) -> str:
 
     lines = ["Data Table", "=" * 50]
 
-    # Get columns
     columns = list(data[0].keys()) if data else []
 
     # Format header
@@ -1670,7 +1668,9 @@ def generate_histogram_vega_lite_preview(
 
 
 # Vega-Lite renderers for native viz types that have no plugin-owned preview.
-_FALLBACK_VEGA_RENDERERS = {"funnel": generate_funnel_vega_lite_preview}
+_FALLBACK_VEGA_RENDERERS: Dict[
+    str, Callable[[List[Any], Dict[str, Any]], VegaLitePreview | ChartError | None]
+] = {}
 
 
 def fallback_vega_lite_preview(
@@ -1753,7 +1753,6 @@ def _generate_vega_lite_preview_from_data(  # noqa: C901
         "mark": mark,
     }
 
-    # Get x_axis and metrics from form_data
     axis = form_data.get("x_axis")
     x_axis = get_column_name(axis) if axis else "__timestamp"
     metrics = form_data.get("metrics", [])
@@ -1816,7 +1815,6 @@ def _generate_vega_lite_preview_from_data(  # noqa: C901
             }
             del encoding["x"]
 
-    # Add encoding to spec
     if encoding:
         spec["encoding"] = encoding
 
@@ -1824,7 +1822,6 @@ def _generate_vega_lite_preview_from_data(  # noqa: C901
     spec["width"] = "container"
     spec["height"] = 400
 
-    # Add interactivity
     if mark in ["line", "point", "bar", "area"]:
         spec["selection"] = {
             "highlight": {
