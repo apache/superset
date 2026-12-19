@@ -674,6 +674,7 @@ class SavedQuery(
         "label",
         "description",
         "sql",
+        "template_parameters",
     ]
 
     def __repr__(self) -> str:
