@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-12 11:14-0800\n"
+"POT-Creation-Date: 2026-12-18 16:34-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,49 +33,6 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
-
-msgid "Base chart title"
-msgstr ""
-
-msgid "Base title"
-msgstr ""
-
-msgid "Choose a filter or the base title"
-msgstr ""
-
-msgid "Configure chart title"
-msgstr ""
-
-msgid "Enter a title template."
-msgstr ""
-
-msgid "Example: {{chart_title}} - {{country}}"
-msgstr ""
-
-msgid "Insert token"
-msgstr ""
-
-msgid "No native filters affect this chart."
-msgstr ""
-
-msgid "Save the dashboard to persist these changes."
-msgstr ""
-
-msgid "The base title is shown when a referenced filter has no value or no longer affects this chart."
-msgstr ""
-
-msgid "Title template"
-msgstr ""
-
-#, python-format
-msgid "Update or remove invalid tokens: %s"
-msgstr ""
-
-msgid "Use a dynamic title"
-msgstr ""
-
-msgid "Use tokens in the format {{filter_name}}."
-msgstr ""
 
 #, python-format
 msgid ""
@@ -2136,6 +2093,7 @@ msgstr ""
 msgid "An error occurred"
 msgstr ""
 
+#, python-format
 msgid "An error occurred (status %s)"
 msgstr ""
 
@@ -2951,10 +2909,10 @@ msgstr ""
 msgid "Back to current"
 msgstr ""
 
-msgid "Back to sign in"
+msgid "Back to execution log"
 msgstr ""
 
-msgid "Back to execution log"
+msgid "Back to sign in"
 msgstr ""
 
 #. i18n: the kind of system behind a connection: a database engine
@@ -2989,6 +2947,9 @@ msgstr ""
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 msgid "Base exponent"
 msgstr ""
 
@@ -3006,6 +2967,9 @@ msgid "Base layer map style. See MapLibre documentation: %s"
 msgstr ""
 
 msgid "Base slope"
+msgstr ""
+
+msgid "Base title"
 msgstr ""
 
 msgid "Base width"
@@ -3197,9 +3161,6 @@ msgid "By value: use metric values as sorting key"
 msgstr ""
 
 msgid "CC recipients"
-msgstr ""
-
-msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 msgid "CREATE TABLE AS"
@@ -3930,6 +3891,9 @@ msgstr ""
 msgid "Choose a delimiter"
 msgstr ""
 
+msgid "Choose a filter or the base title"
+msgstr ""
+
 msgid "Choose a metric for right axis"
 msgstr ""
 
@@ -4350,6 +4314,9 @@ msgstr ""
 msgid "Color used for the arrow and symbols when the metric increased from the comparison value. Defaults to green."
 msgstr ""
 
+msgid "Color used to fill every feature."
+msgstr ""
+
 msgid "Color used when the close value is greater than or equal to the open value."
 msgstr ""
 
@@ -4407,6 +4374,9 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 #, python-format
@@ -4594,6 +4564,9 @@ msgid "Configure automatic dashboard refresh"
 msgstr ""
 
 msgid "Configure caching and performance settings"
+msgstr ""
+
+msgid "Configure chart title"
 msgstr ""
 
 msgid "Configure custom time range"
@@ -4893,6 +4866,10 @@ msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
 msgstr ""
 
 msgid "Could not load SQL Lab"
+msgstr ""
+
+#, python-format
+msgid "Could not load TileJSON: %s. Showing dataset columns instead."
 msgstr ""
 
 msgid "Could not load database driver"
@@ -6503,6 +6480,9 @@ msgstr ""
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
+msgid "Draws vector tiles (MVT) fetched directly from a tile server. Only the tiles visible on screen are loaded."
+msgstr ""
+
 msgid "Drill by"
 msgstr ""
 
@@ -7046,6 +7026,9 @@ msgstr ""
 msgid "Enter a part of the object name"
 msgstr ""
 
+msgid "Enter a title template."
+msgstr ""
+
 msgid "Enter a value transform before validating against data."
 msgstr ""
 
@@ -7314,6 +7297,9 @@ msgid "Example"
 msgstr ""
 
 msgid "Example export does not support charts or filters using semantic views."
+msgstr ""
+
+msgid "Example: {{chart_title}} - {{country}}"
 msgstr ""
 
 msgid "Examples"
@@ -8550,6 +8536,9 @@ msgstr ""
 msgid "Highest value for each period."
 msgstr ""
 
+msgid "Highest zoom level the tile server has tiles for. When zoomed in further, these tiles are enlarged instead of fetching new ones."
+msgstr ""
+
 msgid "Highlight"
 msgstr ""
 
@@ -8881,6 +8870,9 @@ msgid "Insert Layer URL"
 msgstr ""
 
 msgid "Insert Layer title"
+msgstr ""
+
+msgid "Insert token"
 msgstr ""
 
 msgid "Inside"
@@ -9464,6 +9456,9 @@ msgstr ""
 msgid "Layer configuration"
 msgstr ""
 
+msgid "Layer style"
+msgstr ""
+
 msgid "Layer title"
 msgstr ""
 
@@ -9899,6 +9894,9 @@ msgstr ""
 msgid "Lowest value for each period."
 msgstr ""
 
+msgid "Lowest zoom level the tile server has tiles for."
+msgstr ""
+
 msgid "MAR"
 msgstr ""
 
@@ -10076,6 +10074,9 @@ msgid "Max from metric"
 msgstr ""
 
 msgid "Max value"
+msgstr ""
+
+msgid "Max zoom"
 msgstr ""
 
 msgid "Max. features"
@@ -10343,6 +10344,9 @@ msgid "Min value cannot be greater than max value"
 msgstr ""
 
 msgid "Min value should be smaller or equal to max value"
+msgstr ""
+
+msgid "Min zoom"
 msgstr ""
 
 msgid "Min/max (no outliers)"
@@ -10622,6 +10626,9 @@ msgstr ""
 msgid "Name of the id column"
 msgstr ""
 
+msgid "Name of the layer inside each tile to draw. Leave empty to draw every layer."
+msgstr ""
+
 msgid "Name of the source nodes"
 msgstr ""
 
@@ -10893,6 +10900,9 @@ msgid "No matching results found"
 msgstr ""
 
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
+msgstr ""
+
+msgid "No native filters affect this chart."
 msgstr ""
 
 msgid "No partition column is set."
@@ -11251,6 +11261,9 @@ msgstr ""
 msgid "Numeric column used to calculate the histogram."
 msgstr ""
 
+msgid "Numeric tile property whose value picks each feature's breakpoint."
+msgstr ""
+
 msgid "Numerical range"
 msgstr ""
 
@@ -11533,6 +11546,9 @@ msgid "Optional name of the data column."
 msgstr ""
 
 msgid "Optional warning about use of this metric"
+msgstr ""
+
+msgid "Optional. Address of the tile server's TileJSON, e.g. http://localhost:3000/places. Used to list the properties the tiles contain; without it, the dataset's columns are listed."
 msgstr ""
 
 #, no-python-format
@@ -13612,6 +13628,9 @@ msgstr ""
 msgid "Save query"
 msgstr ""
 
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
 msgid "Save the dataset before validating against data."
 msgstr ""
 
@@ -15166,6 +15185,9 @@ msgstr ""
 msgid "Source category"
 msgstr ""
 
+msgid "Source layer"
+msgstr ""
+
 msgid "Source location"
 msgstr ""
 
@@ -15949,6 +15971,9 @@ msgid "The asset configuration is invalid. Review this file's fields and referen
 msgstr ""
 
 msgid "The background color of the charts."
+msgstr ""
+
+msgid "The base title is shown when a referenced filter has no value or no longer affects this chart."
 msgstr ""
 
 #, python-format
@@ -17840,6 +17865,21 @@ msgstr ""
 msgid "Tidy up layout"
 msgstr ""
 
+msgid "Tile URL"
+msgstr ""
+
+msgid "Tile properties to list in the tooltip, in this order. To place them yourself, write {{ name }} in the template below."
+msgstr ""
+
+msgid "Tile property whose values decide each feature's color."
+msgstr ""
+
+msgid "Tile source"
+msgstr ""
+
+msgid "TileJSON URL"
+msgstr ""
+
 msgid "Time"
 msgstr ""
 
@@ -17922,9 +17962,7 @@ msgstr ""
 msgid "Time format"
 msgstr ""
 
-msgid ""
-"Time from chart update start until rendering completes; this is not query "
-"execution time."
+msgid "Time from chart update start until rendering completes; this is not query execution time."
 msgstr ""
 
 msgid "Time grain"
@@ -18031,6 +18069,9 @@ msgstr ""
 msgid "Title or Slug"
 msgstr ""
 
+msgid "Title template"
+msgstr ""
+
 msgid "To enable multiple column sorting, hold down the ⇧ Shift key while clicking the column header."
 msgstr ""
 
@@ -18104,6 +18145,9 @@ msgid "Tooltip Contents"
 msgstr ""
 
 msgid "Tooltip contents"
+msgstr ""
+
+msgid "Tooltip properties"
 msgstr ""
 
 msgid "Tooltip sort by metric"
@@ -18344,6 +18388,10 @@ msgid "URL name"
 msgstr ""
 
 msgid "URL parameters"
+msgstr ""
+
+#, python-brace-format
+msgid "URL template of the vector tile server, e.g. http://localhost:3000/places/{z}/{x}/{y}"
 msgstr ""
 
 msgid "UUID to track the execution status"
@@ -18662,6 +18710,10 @@ msgstr ""
 msgid "Update chart"
 msgstr ""
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 msgid "Updating chart was stopped"
 msgstr ""
 
@@ -18734,6 +18786,9 @@ msgid "Use Area Proportions"
 msgstr ""
 
 msgid "Use Handlebars syntax to create custom tooltips. Available variables are based on your tooltip contents selection above."
+msgstr ""
+
+msgid "Use a dynamic title"
 msgstr ""
 
 msgid "Use a log scale"
@@ -18811,6 +18866,9 @@ msgid "Use this section if you want to query atomic rows"
 msgstr ""
 
 msgid "Use this to define a static color for all circles"
+msgstr ""
+
+msgid "Use tokens in the format {{filter_name}}."
 msgstr ""
 
 msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
@@ -19169,9 +19227,6 @@ msgstr ""
 msgid "WFS"
 msgstr ""
 
-msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
-msgstr ""
-
 #. do-not-translate
 msgid "WMS"
 msgstr ""
@@ -19367,6 +19422,9 @@ msgid "When using this option, default value can't be set. Using this option may
 msgstr ""
 
 msgid "Where to place the ellipsis when a tooltip label is too long. Choose Off to always show the full label, or Start when labels share a common prefix."
+msgstr ""
+
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
 msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
@@ -20525,6 +20583,9 @@ msgstr ""
 msgid "deck.gl Screen Grid"
 msgstr ""
 
+msgid "deck.gl Vector Tiles"
+msgstr ""
+
 msgid "deck.gl layers (charts)"
 msgstr ""
 
@@ -20802,6 +20863,10 @@ msgstr ""
 msgid "is true"
 msgstr ""
 
+#, python-format
+msgid "it has no layer named \"%s\""
+msgstr ""
+
 msgid "key a-z"
 msgstr ""
 
@@ -20878,6 +20943,10 @@ msgstr ""
 
 #, python-format
 msgid "must be at least %s"
+msgstr ""
+
+#, python-brace-format
+msgid "must contain {z}, {x} and {y}"
 msgstr ""
 
 msgid "must have a value"
@@ -21178,6 +21247,22 @@ msgid "textarea"
 msgstr ""
 
 msgid "the Handlebars chart documentation"
+msgstr ""
+
+msgid "the URL must start with http:// or https://"
+msgstr ""
+
+msgid "the response has no vector_layers"
+msgstr ""
+
+msgid "the response is not valid JSON"
+msgstr ""
+
+msgid "the server could not be reached, or it does not allow requests from Superset (CORS)"
+msgstr ""
+
+#, python-format
+msgid "the server responded with status %s"
 msgstr ""
 
 msgid "theme"
