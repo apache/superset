@@ -2114,3 +2114,21 @@ def test_get_catalog_names_uses_show_databases() -> None:
 
     assert result == {"ANALYTICS", "SALES"}
     assert str(conn.execute.call_args[0][0]) == "SHOW DATABASES"
+
+
+def test_importing_the_module_eagerly_loads_the_snowflake_driver() -> None:
+    """Importing ``superset.db_engine_specs.snowflake`` should eagerly pull in
+    ``snowflake.sqlalchemy`` (and transitively ``snowflake.connector``), so
+    that the cold, first-import side effects in those packages (notably
+    ``snowflake.connector``'s logging-filter setup, which races under
+    concurrent gunicorn/gevent worker threads and can raise ``RuntimeError:
+    dictionary changed size during iteration``) happen
+    once at single-threaded app-startup time rather than on the first
+    request that creates a Snowflake engine.
+    """
+    import sys
+
+    import superset.db_engine_specs.snowflake  # noqa: F401
+
+    assert "snowflake.sqlalchemy" in sys.modules
+    assert "snowflake.connector" in sys.modules
