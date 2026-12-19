@@ -21,6 +21,7 @@ import inspect
 import re
 
 import pytest
+from fastmcp.tools import Tool
 
 from superset.mcp_service.app import mcp
 from superset.mcp_service.mcp_config import MCP_TOOL_SEARCH_CONFIG
@@ -705,3 +706,48 @@ async def test_dashboard_datasets_served_request_describes_lookup_and_caps() -> 
         assert cap["minimum"] == 0
         assert cap["maximum"] == maximum
         assert cap["default"] == maximum
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["chart", "dashboard", "dataset"])
+async def test_archive_guidance_in_tool_discovery(kind: str) -> None:
+    """Keep archive and permanent delete distinct in compact discovery."""
+    tools: dict[str, Tool] = {
+        tool.name: tool for tool in await mcp.list_tools(run_middleware=True)
+    }
+    delete: str = _truncate_description(tools[f"delete_{kind}"].description or "", 300)
+    restore: str = _truncate_description(
+        tools[f"restore_{kind}"].description or "", 300
+    )
+    for description in (delete, restore):
+        assert "Recently archived" in description
+        assert "trash" in description
+    assert "Confirm SOFT_DELETE is on" in delete
+    assert "ask the user" in delete
+    assert "If off, deletion is permanent" in delete
+    if kind == "dashboard":
+        assert "ID, UUID or slug" in delete
+        assert "managed_externally=True" in delete
+    assert "permanent" in restore.lower()
+    assert "soft_deleted" in delete
+
+    listing: Tool = tools[f"list_{kind}s"]
+    schema: str = _schema_text(listing.to_mcp_tool().inputSchema)
+    assert "deleted_state" in schema
+    assert "Recently archived" in schema
+    assert "trash" in schema
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name",
+    ["delete_chart", "restore_chart", "get_chart_info", "list_charts"],
+)
+async def test_chart_discovery_explains_dashboard_tile_titles(name: str) -> None:
+    """Point clients from a dashboard-only title to the underlying chart ID."""
+    tool: Tool | None = await mcp.get_tool(name)
+    assert tool is not None
+    schema: str = _schema_text(tool.to_mcp_tool().inputSchema)
+    assert "sliceNameOverride" in schema
+    assert "get_dashboard_layout" in schema
+    assert "chart_id" in schema

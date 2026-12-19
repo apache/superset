@@ -640,7 +640,9 @@ connections. Set them through `CACHE_OPTIONS`, for example `{"sentinel_ssl": Tru
 "sentinel_ssl_ca_certs": "/path/to/ca.crt"}`.
 
 The WebSocket server connects to the same Redis/Valkey and takes the equivalent settings
-(`REDIS_SSL` and `REDIS_SENTINEL_SSL`); see the WebSocket server's README.
+(`REDIS_SSL` and `REDIS_SENTINEL_SSL`); see
+[Async Chart Queries](/admin-docs/configuration/async-chart-queries#websocket-server) and the
+WebSocket server's README.
 
 By default, connections opened for `DISTRIBUTED_COORDINATION_CONFIG` have no socket
 timeout. This can be overridden with `CACHE_REDIS_SOCKET_TIMEOUT` and

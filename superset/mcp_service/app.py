@@ -176,7 +176,7 @@ necessary access — do NOT attempt to call it.
 Available tools:
 
 Dashboard Management:
-- list_dashboards: List dashboards with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed dashboards the caller may restore)
+- list_dashboards: List dashboards with advanced filters (1-based pagination; deleted_state='only'/'include' shows dashboards in Recently archived (trash) the caller may restore)
 - get_dashboard_info: Resolve a dashboard by ID/UUID/slug or shared /dashboard/p/<key>/ permalink, including its active-tab and filter state
 - get_dashboard_layout: Get parsed tabs, charts and text component coordinates by dashboard identifier or shared permalink, including the permalink's active-tab and filter context
 - get_dashboard_datasets: List the datasets used by a dashboard's charts, with columns and metrics (context for configuring native filters)
@@ -185,13 +185,13 @@ Dashboard Management:
 - update_dashboard: Update an existing dashboard's title/description/slug/published/layout/theme/CSS (requires write access; editorship-checked per-instance)
 - duplicate_dashboard: Duplicate an existing dashboard under a new title. By default the copy deep-copies charts so subsequent edits are isolated. Set duplicate_slices=false only to deliberately share the source charts (requires write access)
 - add_chart_to_existing_dashboard: Add a chart to an existing dashboard (requires write access)
-- delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
+- delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
 - manage_native_filters: Add, update, remove, or reorder native filters on a dashboard (requires write access; supports filter_select, filter_time, filter_range, filter_timegrain, filter_timecolumn, and filter-bar divider)
 - move_dashboard_component: Move or resize a chart or text tile by layout component ID (requires write access)
 - manage_dashboard_markdown: Add, update, or remove markdown/header/divider layout components on a dashboard (requires write access)
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
-- restore_dashboard: Restore a soft-deleted dashboard from trash by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
+- restore_dashboard: Restore a soft-deleted dashboard from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
 - list_dashboard_versions: List a dashboard's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
 - restore_dashboard_version: Restore a dashboard to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_dashboard_versions)
 - manage_dashboard_owners: Add/remove dashboard owners by explicit operation (requires write access; rejects changes that would leave zero owners)
@@ -242,7 +242,7 @@ Dataset discovery and attribution:
 - If a dataset or operation is outside the configured MCP dataset scope, refuse plainly. Never silently substitute an allowed-but-different dataset.
 
 Dataset Management:
-- list_datasets: List datasets with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed datasets the caller may restore)
+- list_datasets: List datasets with advanced filters (1-based pagination; deleted_state='only'/'include' shows datasets in Recently archived (trash) the caller may restore)
 - get_dataset_info: Get detailed dataset information by ID (includes columns/metrics)
 - create_dataset: Register a physical table as a dataset against an existing DB connection (requires write access)
 - create_virtual_dataset: Save a SQL query as a virtual dataset for charting (requires write access)
@@ -253,8 +253,8 @@ Dataset Management:
 - create_dataset_metric: Add a saved metric to a dataset (requires dataset editorship)
 - delete_dataset_metric: Delete a saved metric and report referencing charts (requires dataset editorship)
 - update_dataset_metric: Update a saved metric on a dataset — expression, name, verbose_name, format (requires dataset ownership)
-- delete_dataset: Delete a dataset by ID/UUID (requires editor rights — owner or Admin; destructive; charts built on it stop working; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
-- restore_dataset: Restore a soft-deleted dataset from trash by ID/UUID (requires editor rights — owner or Admin; only applies to datasets trashed under the SOFT_DELETE feature flag)
+- delete_dataset: Delete a dataset by ID/UUID (requires editor rights — owner or Admin; destructive; charts built on it stop working; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
+- restore_dataset: Restore a soft-deleted dataset from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to datasets trashed under the SOFT_DELETE feature flag)
 - query_dataset: Query a dataset using its semantic layer (saved metrics, dimensions, filters) without needing a saved chart
 
 Semantic Layer:
@@ -265,8 +265,9 @@ Semantic Layer:
 - get_compatible_metrics: Get metrics compatible with a given dimension/metric selection
 
 Chart Management:
-- list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed charts the caller may restore)
+- list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' shows charts in Recently archived (trash) the caller may restore)
 - get_chart_info: Get detailed chart information by ID, or the chart state behind an Explore permalink (permalink_key)
+- get_chart_performance: Data cache timeout and its source, and the cache backend, for a chart
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
 - get_chart_data: Get underlying chart data in text-friendly format
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
@@ -277,8 +278,8 @@ Chart Management:
 - update_chart: Update existing saved chart configuration (requires write access;
   by default returns an unsaved preview URL — pass generate_preview=False to persist)
 - update_chart_preview: Update cached chart preview without saving (requires write access)
-- delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
-- restore_chart: Restore a soft-deleted chart from trash by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
+- delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
+- restore_chart: Restore a soft-deleted chart from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
 - list_chart_versions: List a chart's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
 - restore_chart_version: Restore a chart to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_chart_versions)
 
@@ -431,6 +432,9 @@ To explore metrics across all data sources (built-in datasets + external semanti
    - Use "view_id" when list_metrics returned source="external"
    - For external views, select current member IDs and pass semantic_selection_version
      from list_metrics when non-null. Never infer a version or upgrade saved title keys.
+   - For specific calendar dates (a named month, year or week), pass "start_date" and
+     "end_date" as the first and last days to include instead of "time_range": August
+     2025 is "2025-08-01" to "2025-08-31". An explicit time_range excludes its end.
 
 To progressively refine a query (compatible dimensions/metrics):
 - get_compatible_dimensions(request={{
@@ -947,13 +951,8 @@ warnings.filterwarnings(
 )
 
 
-# Import all MCP tools to register them with the mcp instance
-# NOTE: Always add new tool imports here when creating new MCP tools.
-# Tools use the @tool decorator from `superset-core` and register automatically
-# on import. Import prompts and resources to register them with the mcp instance
-# NOTE: Always add new prompt/resource imports here when creating new prompts/resources.
-# Prompts use @mcp.prompt decorators and resources use @mcp.resource decorators.
-# They register automatically on import, similar to tools.
+# Import new tools, prompts, and resources here so their decorators register them
+# with the MCP instance.
 import superset.mcp_service.chart.plugins  # noqa: F401, E402  — registers all chart type plugins
 from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
     get_annotation_layer_info,
@@ -987,6 +986,7 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     generate_chart,
     get_chart_data,
     get_chart_info,
+    get_chart_performance,
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,

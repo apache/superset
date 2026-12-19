@@ -927,7 +927,7 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @docs: https://superset.apache.org/user-docs/databases/supported/superset-meta-database
     "ENABLE_SUPERSET_META_DB": False,
     # Enable query cost estimation.
-    # Supported in Presto, Postgres, BigQuery, and Oracle.
+    # Supported in Presto, Postgres, BigQuery, Oracle, and Snowflake.
     # Requires `cost_estimate_enabled: true` in database `extra` attribute.
     # @lifecycle: testing
     "ESTIMATE_QUERY_COST": False,
@@ -3623,7 +3623,7 @@ GLOBAL_ASYNC_QUERIES_DEFAULT = True
 # (derived from the authorized principal channel), and sends a fresh one on the
 # open socket before the current one expires. No credential rides the handshake
 # or the URL. Set a strong
-# random WEBSOCKET_JWT_SECRET (>= 32 bytes) in production.
+# random WEBSOCKET_JWT_SECRET (>= 32 characters) in production.
 # The websocket server can be configured with a previous validation secret
 # during rotations; the Flask app always mints new tickets with the current key.
 # The websocket server validates the signed ticket in-band and closes sockets

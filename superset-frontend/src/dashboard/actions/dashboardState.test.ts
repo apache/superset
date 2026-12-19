@@ -25,6 +25,13 @@ import {
   getLabelsColorMap,
   isFeatureEnabled,
 } from '@superset-ui/core';
+import { createStore, applyMiddleware } from 'redux';
+import thunk from 'redux-thunk';
+import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
+import {
+  undoLayoutAction,
+  UPDATE_COMPONENTS_PARENTS_LIST,
+} from 'src/dashboard/actions/dashboardLayout';
 import { waitFor } from 'spec/helpers/testing-library';
 
 import {
@@ -50,7 +57,7 @@ import {
 } from 'src/dashboard/actions/dashboardState';
 import { DASHBOARD_INFO_UPDATED } from 'src/dashboard/actions/dashboardInfo';
 import { refreshChart } from 'src/components/Chart/chartAction';
-import { UPDATE_COMPONENTS_PARENTS_LIST } from 'src/dashboard/actions/dashboardLayout';
+import undoableLayoutReducer from 'src/dashboard/reducers/undoableDashboardLayout';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
 import { ToastType } from 'src/components/MessageToasts/types';
 import {
@@ -66,7 +73,7 @@ import {
 import { emptyFilters } from 'spec/fixtures/mockDashboardFilters';
 import mockDashboardData from 'spec/fixtures/mockDashboardData';
 import { getCrossFiltersConfiguration } from 'src/dashboard/util/crossFilters';
-import type { RootState } from 'src/dashboard/types';
+import type { DashboardLayout, RootState } from 'src/dashboard/types';
 import { navigateTo, navigateWithState } from 'src/utils/navigationUtils';
 import { onDeferred } from 'src/core/deferredWrites';
 
@@ -1781,6 +1788,116 @@ test('a held publish toggle does not move the dashboard to a state the server re
     ),
   ).toBe(false);
   expect(heard).toHaveLength(1);
+});
+
+test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
+  'save %s persists new tab URL names from the title without mutating captured positions',
+  async saveType => {
+    const positions = {
+      ROOT_ID: {
+        id: 'ROOT_ID',
+        type: 'ROOT',
+        children: ['TABS-root'],
+        meta: {},
+      },
+      'TABS-root': {
+        id: 'TABS-root',
+        type: 'TABS',
+        children: ['TAB-new'],
+        meta: {},
+      },
+      'TAB-new': {
+        id: 'TAB-new',
+        type: 'TAB',
+        children: [],
+        meta: { text: 'EMEA' },
+      },
+    };
+    const state = {
+      ...mockState,
+      dashboardLayout: {
+        past: [] as DashboardLayout[],
+        present: positions as DashboardLayout,
+        future: [] as DashboardLayout[],
+      },
+    };
+    const getState = () => state as unknown as RootState;
+    const dispatch = jest.fn(action => {
+      if (action.type === UPDATE_COMPONENTS_PARENTS_LIST) {
+        state.dashboardLayout = undoableLayoutReducer(
+          state.dashboardLayout,
+          action,
+        );
+      }
+    });
+    await saveDashboardRequest(
+      { ...newDashboardData, positions, metadata: { positions } },
+      1,
+      saveType,
+    )(dispatch, getState);
+    const payload: { json_metadata: string } =
+      saveType === SAVE_TYPE_OVERWRITE
+        ? JSON.parse(putStub.mock.calls[0][0].body)
+        : postStub.mock.calls[0][0].jsonPayload;
+    const metadata: {
+      positions: Record<string, { meta: { urlName?: string } }>;
+    } = JSON.parse(payload.json_metadata);
+    expect(metadata.positions['TAB-new'].meta.urlName).toBe('emea');
+    expect(positions['TAB-new'].meta).toEqual({ text: 'EMEA' });
+  },
+);
+
+test('Undo after a failed properties-only save preserves unsaved changes', async () => {
+  const positions: DashboardLayout = {
+    ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TAB-new'], meta: {} },
+    'TAB-new': {
+      id: 'TAB-new',
+      type: 'TAB',
+      children: [],
+      meta: { text: 'EMEA' },
+    },
+  };
+  const initialState = {
+    ...mockState,
+    dashboardFilters: {},
+    dashboardState: { ...mockState.dashboardState, editMode: true },
+    dashboardLayout: { past: [], present: positions, future: [] },
+  } as unknown as RootState;
+  const store = createStore(
+    (
+      state: RootState = initialState,
+      action: Parameters<typeof dashboardStateReducer>[1],
+    ): RootState => ({
+      ...state,
+      dashboardLayout: undoableLayoutReducer(state.dashboardLayout, action),
+      dashboardState: dashboardStateReducer(
+        state.dashboardState as unknown as Parameters<
+          typeof dashboardStateReducer
+        >[0],
+        action,
+      ) as RootState['dashboardState'],
+    }),
+    applyMiddleware(thunk),
+  );
+  putStub.mockRejectedValue({ statusText: 'Save failed' });
+  await saveDashboardRequest(
+    {
+      ...newDashboardData,
+      css: 'body { color: red; }',
+      positions,
+      metadata: { positions },
+    },
+    1,
+    SAVE_TYPE_OVERWRITE,
+  )(store.dispatch, store.getState);
+  expect(store.getState().dashboardState.editMode).toBe(true);
+  expect(store.getState().dashboardState.hasUnsavedChanges).toBe(true);
+  undoLayoutAction()(store.dispatch, store.getState);
+  expect(store.getState().dashboardState.hasUnsavedChanges).toBe(true);
+  expect(store.getState().dashboardLayout.present['TAB-new'].meta.urlName).toBe(
+    'emea',
+  );
+  expect(store.getState().dashboardLayout.past).toHaveLength(0);
 });
 
 function setupLabelsColorSync(metadata: Record<string, unknown>) {

@@ -41,15 +41,15 @@ from superset.models.slice import Slice
 
 def _disposable_uri() -> str:
     """Refuse non-local/non-dedicated databases before app initialization."""
-    uri: str = os.environ.get("SC130336_TEST_URI", "sqlite://")
+    uri: str = os.environ.get("UPDATE_BASIS_TEST_URI", "sqlite://")
     url: sa.engine.URL = sa.engine.make_url(uri)
     if uri != "sqlite://" and not (
         url.host == "127.0.0.1"
-        and url.database == "sc130336"
+        and url.database == "update_basis_test"
         and (url.get_backend_name(), url.port)
         in {("postgresql", 55436), ("mysql", 53336)}
     ):
-        raise ValueError("Only disposable sc130336 databases are allowed")
+        raise ValueError("Only disposable update_basis_test databases are allowed")
     return uri
 
 

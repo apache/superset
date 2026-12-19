@@ -22,6 +22,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event, Thread
 from typing import Any, Callable, Iterator
@@ -4748,8 +4749,8 @@ def test_a_rejected_fallback_credential_is_logged_on_the_raw_connection_path(
     mocker: MockerFixture, guest: bool
 ) -> None:
     """
-    Chart data on a physical table connects through ``get_raw_connection``
-    (sc-127710). SQLAlchemy 2 doesn't dispatch ``handle_error`` for a failed
+    Chart data on a physical table connects through ``get_raw_connection``.
+    SQLAlchemy 2 doesn't dispatch ``handle_error`` for a failed
     ``raw_connection()``, so that path must log the rejection itself, once.
     """
     mocker.patch("superset.models.core._ENGINE_CACHE", {})
@@ -4883,7 +4884,7 @@ def test_a_credential_kept_while_the_fallback_was_off_applies_when_it_returns(
     mocker: MockerFixture,
 ) -> None:
     """
-    sc-130270 / OEF-REG-07: turning the fallback off leaves a stored credential
+    Turning the fallback off leaves a stored credential
     inert, not deleted, so turning it back on restores it unchanged.
     """
     flags = {"EMBEDDED_CREDENTIAL_FALLBACK": False, "EMBEDDED_SUPERSET": True}
@@ -4917,7 +4918,7 @@ def test_a_blank_oauth2_client_does_not_open_the_embedded_gate(
     mocker: MockerFixture, blank: dict[str, str]
 ) -> None:
     """
-    sc-127897: an OAuth2 client block with a blank id or secret is no client. The
+    An OAuth2 client block with a blank id or secret is no client. The
     fallback credential must not apply, and the guest gets the "no OAuth2 client
     information" refusal rather than the one that points the administrator at a
     missing embedded credential.
@@ -6572,3 +6573,32 @@ def test_default_schema_live_publication_replaces_retained_late_read(
     for _ in range(8):
         assert _read_default_schema(key) == "main"
     assert pending.expires_at == 60.25
+
+
+def test_get_pk_constraint_keeps_json_native_values(mocker: MockerFixture) -> None:
+    """
+    Reflected primary keys keep their column names, name and dialect options.
+    """
+    database = Database(
+        database_name="db",
+        sqlalchemy_uri="postgresql://user:password@host:5432/examples",
+    )
+    get_inspector = mocker.patch.object(database, "get_inspector")
+    with get_inspector() as inspector:
+        inspector.get_pk_constraint.return_value = {
+            "constrained_columns": ["id"],
+            "name": "users_pkey",
+            "comment": None,
+            "dialect_options": {"postgresql_include": []},
+            "odd": Decimal("1.5"),
+            "unserializable": object(),
+        }
+
+    assert database.get_pk_constraint(Table("users", "public")) == {
+        "constrained_columns": ["id"],
+        "name": "users_pkey",
+        "comment": None,
+        "dialect_options": {"postgresql_include": []},
+        "odd": 1.5,
+        "unserializable": None,
+    }
