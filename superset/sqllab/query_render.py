@@ -27,6 +27,7 @@ from jinja2.meta import find_undeclared_variables
 from superset import is_feature_enabled
 from superset.commands.sql_lab.execute import SqlQueryRender
 from superset.errors import SupersetErrorType
+from superset.exceptions import SupersetTemplateException
 from superset.sqllab.exceptions import SqlLabException
 from superset.utils import core as utils
 
@@ -77,12 +78,19 @@ class SqlQueryRenderImpl(SqlQueryRender):
         except TemplateError as ex:
             self._raise_template_exception(ex, execution_context)
             return "NOT_REACHABLE_CODE"
-        except Exception as ex:
+        except SupersetTemplateException as ex:
             from superset.jinja_context import UndefinedTemplateFunctionException
 
             if isinstance(ex, UndefinedTemplateFunctionException):
                 return query_model.sql.strip().strip(";")
-            raise
+            # A template expression or macro that fails while rendering (a
+            # missing key, a value of the wrong type, a table name a macro
+            # can't use) is reported with its own message, as the validate
+            # endpoint and MCP ``execute_sql`` report it.
+            self._raise_template_exception(
+                ex, execution_context, reason_message=ex.message
+            )
+            return "NOT_REACHABLE_CODE"
 
     def _strip_sql_comments(
         self,
@@ -139,14 +147,16 @@ class SqlQueryRenderImpl(SqlQueryRender):
         )
 
     def _raise_template_exception(
-        self, ex: Exception, execution_context: SqlJsonExecutionContext
+        self,
+        ex: Exception,
+        execution_context: SqlJsonExecutionContext,
+        reason_message: str | None = None,
     ) -> None:
         raise SqlQueryRenderException(
             sql_json_execution_context=execution_context,
             error_type=SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR,
-            reason_message=__(
-                "The query contains one or more malformed template parameters."
-            ),
+            reason_message=reason_message
+            or __("The query contains one or more malformed template parameters."),
             suggestion_help_msg=__(
                 "Please check your query and confirm that all template "
                 "parameters are surround by double braces, for example, "
@@ -156,6 +166,8 @@ class SqlQueryRenderImpl(SqlQueryRender):
 
 
 class SqlQueryRenderException(SqlLabException):
+    # The template failed to render: a problem with the query, not the server.
+    status = 400
     _extra: dict[str, Any] | None
 
     def __init__(
