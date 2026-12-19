@@ -81,11 +81,6 @@ class PersistentSetOptions:
     encrypt: bool = False
     #: Name of the codec used to encode `value`, e.g. "json" (default).
     codec: str = "json"
-    #: Store the entry in the server-only scope, which the storage REST API
-    #: never reads, writes or deletes. A server-only entry and a regular
-    #: entry under the same key are two separate entries, so reach it with
-    #: `server_only=True` on `get`, `remove` and `PersistentListOptions` too.
-    server_only: bool = False
     #: How much of this entry the frontend storage REST routes serve, for
     #: shared entries: "none" (default), "read" or "readwrite". Any user
     #: holding the generic extension storage permissions gets that access.
@@ -93,6 +88,11 @@ class PersistentSetOptions:
     #: narrow it. A key created over REST before the backend wrote it is
     #: "readwrite" until then. Ignored for user-scoped entries.
     frontend_access: FrontendAccess = "none"
+    #: Store the entry in the server-only scope, which the storage REST API
+    #: never reads, writes or deletes. A server-only entry and a regular
+    #: entry under the same key are two separate entries, so reach it with
+    #: `server_only=True` on `get`, `remove` and `PersistentListOptions` too.
+    server_only: bool = False
 
 
 @dataclass(frozen=True)

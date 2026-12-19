@@ -355,8 +355,6 @@ Backend code reaches the server-only entry by passing `server_only=True` to `get
 
 `frontend_access` and `server_only` answer different questions. `frontend_access` governs what the REST API serves of a shared entry, while `server_only` keeps an entry out of the REST API's reach altogether: for user-scoped entries it keeps them away from their own user, and on the shared scope it also guarantees that a backend read is never a value a REST request supplied. `frontend_access` has no effect on a server-only entry, since REST never reaches that scope.
 
-Server-only entries count toward the extension's `QUOTA_PER_EXTENSION` like any other entry (see [Quotas](#quotas)).
-
 Rolling the database back past the migration that adds the `server_only` column deletes the server-only entries, so they don't become reachable through the REST API again. Back them up first if you need to keep them.
 
 ### When to Use Tier 3
