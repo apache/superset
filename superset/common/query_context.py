@@ -29,10 +29,12 @@ from superset.common.chart_data_timing import (
 from superset.common.query_context_processor import (
     normalize_contribution_totals,
     QueryContextProcessor,
+    sums_window_natively,
 )
 from superset.common.query_object import QueryObject
 from superset.explorables.base import Explorable
 from superset.models.slice import Slice
+from superset.utils.cache import saved_cache_timeout
 from superset.utils.core import GenericDataType
 
 if TYPE_CHECKING:
@@ -160,9 +162,7 @@ class QueryContext:
         """
         if self.custom_cache_timeout is not None:
             return self.custom_cache_timeout
-        if self.slice_ and self.slice_.cache_timeout is not None:
-            return self.slice_.cache_timeout
-        return self.datasource.cache_timeout
+        return saved_cache_timeout(self.slice_, self.datasource)[0]
 
     def query_cache_key(self, query_obj: QueryObject, **kwargs: Any) -> str | None:
         return self._processor.query_cache_key(query_obj, **kwargs)
@@ -174,7 +174,11 @@ class QueryContext:
         shared totals row, and the index of the totals query itself (or ``None``).
         The normalization is idempotent and runs at construction time as well.
         """
-        return normalize_contribution_totals(self.queries, self.cache_values)
+        return normalize_contribution_totals(
+            self.queries,
+            self.cache_values,
+            select_page_metrics=not sums_window_natively(self.datasource),
+        )
 
     def get_df_payload(
         self,

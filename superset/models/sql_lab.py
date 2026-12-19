@@ -568,10 +568,22 @@ class Query(
         has_timegrain = col.get("columnType") == "BASE_AXIS" and time_grain
         is_dttm = False
         pdf = None
+        sqla_type: Optional[sqla.types.TypeEngine] = None
 
         if col_in_metadata := self.get_column(sql_expression):
             is_dttm = col_in_metadata.is_temporal
             pdf = col_in_metadata.python_date_format
+            # A TIME result column reports a STRING generic type, but engines
+            # such as PostgreSQL reject LIKE/ILIKE on it without a string cast.
+            # Carrying the TIME type on the expression lets the filter loop
+            # apply that cast; other types keep an untyped column.
+            spec = (
+                self.db_engine_spec.get_column_spec(col_in_metadata.type)
+                if col_in_metadata.type
+                else None
+            )
+            if spec and isinstance(spec.sqla_type, sqla.types.Time):
+                sqla_type = spec.sqla_type
 
         expression = self._process_sql_expression(
             sql_expression,
@@ -581,7 +593,7 @@ class Query(
                 template_processor,
             ),
         )
-        sqla_column = literal_column(expression)
+        sqla_column = literal_column(expression, type_=sqla_type)
 
         if is_dttm and has_timegrain:
             sqla_column = self.db_engine_spec.get_timestamp_expr(
