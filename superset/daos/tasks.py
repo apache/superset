@@ -875,25 +875,27 @@ class TaskDAO(BaseDAO[Task]):
         payload: dict[str, Any] | None = None,
     ) -> bool:
         """
-        Perform a zero-read SQL UPDATE on properties and/or payload columns.
+        Write properties and/or payload with a targeted SQL UPDATE.
 
-        This method directly writes the provided values without reading first.
-        The caller (TaskContext) is responsible for maintaining the authoritative
-        cached state and passing complete values to write.
+        The provided values are written as given rather than merged into the
+        row's. The caller (TaskContext) is responsible for maintaining the
+        authoritative cached state and passing complete values to write.
 
         This method is designed for internal task updates (progress, is_abortable)
-        where the executor owns the state and doesn't need to read before writing.
+        where the executor owns the state and doesn't need the row's current
+        properties or payload to build what it writes.
 
-        IMPORTANT: This method only touches properties and payload columns.
-        It does NOT touch the status column, so it's safe to use concurrently
-        with operations that modify status (like abort).
+        IMPORTANT: This method only touches properties and payload columns (plus
+        ``changed_on``). It does NOT touch the status column, so it's safe to use
+        concurrently with operations that modify status (like abort).
 
-        The one exception to "zero-read" is the ``private.subscription`` subtree:
-        it is owned by the task type's subscription policy and written under the
-        submit/cancel lock, which the executor does not hold, so a complete-blob
-        write re-reads that subtree from the row (under a row lock) and carries it
-        through instead of overwriting it with the executor's pickup-time snapshot.
-        To stamp ``changed_on`` it also locks the row and reads the database clock.
+        It does read before the UPDATE. Every call locks the row and reads the
+        database clock to stamp ``changed_on`` (the poll cursor's clock). A
+        properties write also re-reads the ``private.subscription`` subtree
+        under that lock: the subtree is owned by the task type's subscription
+        policy and written under the submit/cancel lock, which the executor does
+        not hold, so it is carried through instead of being overwritten with the
+        executor's pickup-time snapshot.
 
         :param task_uuid: UUID of the task to update
         :param properties: Complete properties dict to write (replaces existing,
@@ -904,7 +906,7 @@ class TaskDAO(BaseDAO[Task]):
         if properties is None and payload is None:
             return False
 
-        # Build update values dict - no reads, just write what caller provides
+        # Build update values dict from what the caller provides
         update_values: dict[str, Any] = {}
 
         if properties is not None:

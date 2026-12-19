@@ -45,6 +45,8 @@ from superset.utils.hashing import hash_from_str
 from superset.utils.urls import get_url_path
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import Connection
+
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
     from superset.reports.models import ReportSchedule
@@ -196,31 +198,45 @@ DB_UTCNOW_SQL: Final[dict[str, str]] = {
     # long transaction would stamp a status change earlier than it happened.
     "postgresql": "timezone('UTC', clock_timestamp())",
     "mysql": "UTC_TIMESTAMP()",
+    # A ``mariadb://`` URL reports its own dialect name rather than ``mysql``.
+    "mariadb": "UTC_TIMESTAMP()",
     "sqlite": "CURRENT_TIMESTAMP",
 }
 
 
-def db_utcnow_sql() -> str | None:
-    """Return the metastore dialect's naive-UTC-now SQL, or None for an app clock."""
+def db_utcnow_sql(connection: Connection | None = None) -> str | None:
+    """Return the metastore dialect's naive-UTC-now SQL, or None for an app clock.
+
+    :param connection: Connection to read the dialect from (a flush-time event
+        passes its own); defaults to the session's bind
+    """
     from superset.extensions import db
 
-    return DB_UTCNOW_SQL.get(db.session.get_bind().dialect.name)
+    bind = connection if connection is not None else db.session.get_bind()
+    return DB_UTCNOW_SQL.get(bind.dialect.name)
 
 
-def db_utcnow() -> datetime:
-    """Read the metastore's current time as a naive UTC datetime."""
+def db_utcnow(connection: Connection | None = None) -> datetime:
+    """Read the metastore's current time as a naive UTC datetime.
+
+    :param connection: Connection to read on (a flush-time event passes its own,
+        since the session can't run queries mid-flush); defaults to the session
+    """
     import sqlalchemy as sa
 
     from superset.extensions import db
 
-    if (expr := db_utcnow_sql()) is None:
+    if (expr := db_utcnow_sql(connection)) is None:
         return naive_utcnow()
     # type_coerce applies DateTime result processing so SQLite's text value is
     # parsed into a datetime like the other drivers already return.
-    return db.session.scalar(sa.select(sa.type_coerce(sa.text(expr), sa.DateTime())))
+    query = sa.select(sa.type_coerce(sa.text(expr), sa.DateTime()))
+    if connection is not None:
+        return connection.scalar(query)
+    return db.session.scalar(query)
 
 
-def db_now_local() -> datetime:
+def db_now_local(connection: Connection | None = None) -> datetime:
     """Read the metastore's current time as this host's naive local time.
 
     ``changed_on`` (FAB AuditMixin) is naive local, so a task's ``changed_on`` on
@@ -228,7 +244,8 @@ def db_now_local() -> datetime:
     from here: one clock (the database's) in the convention the column already
     uses, whichever host does the stamping.
     """
-    return db_utcnow().replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+    utcnow = db_utcnow() if connection is None else db_utcnow(connection)
+    return utcnow.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
 
 
 def floored_status_cursor() -> datetime:

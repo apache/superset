@@ -25,11 +25,15 @@ from flask_appbuilder import Model
 from sqlalchemy import (
     Column,
     DateTime,
+    event,
+    inspect,
     Integer,
+    select,
     String,
     Text,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import Mapper, object_session, relationship
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy_utils import UUIDType
 from superset_core.tasks.models import Task as CoreTask
@@ -436,3 +440,40 @@ class Task(CoreTask, AuditMixinNullable, Model):
             "subscriber_count": self.subscriber_count,
             "subscriber_ids": self.get_subscriber_ids(),
         }
+
+
+def _lock_task_row(connection: Connection, task_id: int) -> None:
+    """Lock the task row under ``FOR UPDATE`` on the flush's connection."""
+    connection.execute(select(Task.id).where(Task.id == task_id).with_for_update())
+
+
+@event.listens_for(Task, "before_update")
+def _stamp_changed_on_from_database_clock(
+    mapper: Mapper, connection: Connection, target: Task
+) -> None:
+    """Stamp ``changed_on`` from the database clock on every ORM task update.
+
+    The ``status_changes`` poll cursor is read from the database clock (see
+    ``floored_status_cursor``), so a ``changed_on`` left to the AuditMixin's
+    host-clock ``onupdate`` could land under a cursor already handed out when
+    the writing host's clock trails the database, and every later poll would
+    skip that change. This covers the ORM writers (``update_properties``,
+    ``set_payload``, ``merge_subscription_state``, UpdateTaskCommand) in one
+    place. Bulk ``Query.update`` calls bypass this event and stamp explicitly
+    (``conditional_status_update``, ``set_properties_and_payload``).
+
+    A ``changed_on`` the caller already set (``set_status``, which stamps after
+    its own row lock) is kept. The row is locked before the clock is read, so a
+    wait on a concurrent writer can't leave the stamp behind a cursor handed out
+    during that wait.
+    """
+    session = object_session(target)
+    if session is None or not session.is_modified(target, include_collections=False):
+        return
+    if inspect(target).attrs.changed_on.history.has_changes():
+        return
+    _lock_task_row(connection, target.id)
+    target.changed_on = db_now_local(connection)
+    # Force it into the UPDATE even when equal to the loaded value, so the
+    # host-clock ``onupdate`` can't fire instead.
+    flag_modified(target, "changed_on")
