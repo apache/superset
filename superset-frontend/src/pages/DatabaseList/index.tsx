@@ -24,12 +24,11 @@ import {
   isFeatureEnabled,
   FeatureFlag,
 } from '@superset-ui/core';
-import { css, useTheme } from '@apache-superset/core/theme';
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import type { CellProps } from 'react-table';
 import rison from 'rison';
 import { useSelector } from 'react-redux';
-import { useQueryParams, BooleanParam } from 'use-query-params';
+import { useQueryParams, BooleanParam, StringParam } from 'use-query-params';
 import { LocalStorageKeys, setItem } from 'src/utils/localStorageHelpers';
 import { useListViewResource } from 'src/views/CRUD/hooks';
 import {
@@ -41,9 +40,7 @@ import withToasts from 'src/components/MessageToasts/withToasts';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import {
   ActionButton,
-  Button,
   DeleteModal,
-  Dropdown,
   Tooltip,
   List,
   Loading,
@@ -70,13 +67,13 @@ import type { MenuObjectProps } from 'src/types/bootstrapTypes';
 import DatabaseModal from 'src/features/databases/DatabaseModal';
 import OAuth2TokensModal from 'src/features/databases/OAuth2TokensModal';
 import UploadDataModal from 'src/features/databases/UploadDataModel';
-import SemanticLayerModal from 'src/features/semanticLayers/SemanticLayerModal';
 import { DatabaseObject } from 'src/features/databases/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import type User from 'src/types/User';
 import {
+  canConnectSemanticLayers,
   databaseLabel,
   databaseLabelLower,
   databasesLabel,
@@ -292,7 +289,6 @@ function DatabaseList({
   addSuccessToast,
   user,
 }: DatabaseListProps) {
-  const theme = useTheme();
   const [tokensDatabase, setTokensDatabase] = useState<DatabaseObject | null>(
     null,
   );
@@ -317,9 +313,12 @@ function DatabaseList({
     'SemanticLayer',
     fullUser.roles,
   );
-  const canWriteLayer =
-    showSemanticLayers &&
-    findPermission('can_write', 'SemanticLayer', fullUser.roles);
+  const canWriteLayer = canConnectSemanticLayers(fullUser.roles);
+  // From the user's roles, not `_info`, so a `?connect=` link opening on the
+  // first render already knows whether to offer databases. The engine list
+  // needs can_read too.
+  const canConnectDatabase =
+    canReadDatabase && findPermission('can_write', 'Database', fullUser.roles);
 
   // Standard database list view resource (used when SL flag is OFF)
   const {
@@ -426,7 +425,20 @@ function DatabaseList({
 
   const [query, setQuery] = useQueryParams({
     databaseAdded: BooleanParam,
+    connect: StringParam,
   });
+  const [connectType, setConnectType] = useState<string | undefined>();
+  const [connectModalOpen, setConnectModalOpen] = useState(false);
+  // `?connect=<type>` opens that semantic layer provider's form, then leaves
+  // the URL so a reload does not reopen it.
+  useEffect(() => {
+    if (!showSemanticLayers || !query.connect) return;
+    if (canWriteLayer) {
+      setConnectType(query.connect);
+      setConnectModalOpen(true);
+    }
+    setQuery({ connect: undefined }, 'replaceIn');
+  }, [showSemanticLayers, canWriteLayer, query.connect, setQuery]);
 
   const [databaseModalOpen, setDatabaseModalOpen] = useState<boolean>(
     showDatabaseModal || false,
@@ -441,8 +453,6 @@ function DatabaseList({
   const [excelUploadDataModalOpen, setExcelUploadDataModalOpen] =
     useState<boolean>(false);
   const [columnarUploadDataModalOpen, setColumnarUploadDataModalOpen] =
-    useState<boolean>(false);
-  const [semanticLayerModalOpen, setSemanticLayerModalOpen] =
     useState<boolean>(false);
   const [slCurrentlyEditing, setSlCurrentlyEditing] = useState<string | null>(
     null,
@@ -689,7 +699,7 @@ function DatabaseList({
     return () => {
       active = false;
     };
-  }, [databaseModalOpen, canReadDatabase]);
+  }, [databaseModalOpen, connectModalOpen, canReadDatabase]);
 
   const filteredDropDown = uploadDropdownMenu.reduce((prev, cur) => {
     // eslint-disable-next-line no-param-reassign
@@ -705,59 +715,23 @@ function DatabaseList({
     name: databasesLabel(),
   };
 
-  if (canCreate || canWriteLayer) {
+  if ((showSemanticLayers ? canConnectDatabase : canCreate) || canWriteLayer) {
     const openDatabaseModal = () =>
       handleDatabaseEditModal({ modalOpen: true });
 
-    if (isFeatureEnabled(SEMANTIC_LAYERS_FLAG)) {
+    if (showSemanticLayers) {
+      // One "+ Data connection" button: its picker lists databases and
+      // semantic layers, limited to what the user may connect.
       menuData.buttons = [
         {
-          name: t('New'),
+          'data-test': 'btn-create-database',
+          icon: <Icons.PlusOutlined iconSize="m" />,
+          name: databaseLabel(),
           buttonStyle: 'primary',
-          component: (
-            <Dropdown
-              menu={{
-                items: [
-                  ...(canCreate
-                    ? [
-                        {
-                          key: 'database',
-                          label: t('Database'),
-                          onClick: openDatabaseModal,
-                        },
-                      ]
-                    : []),
-                  ...(canWriteLayer
-                    ? [
-                        {
-                          key: 'semantic-layer',
-                          label: t('Semantic Layer'),
-                          onClick: () => {
-                            setSemanticLayerModalOpen(true);
-                          },
-                        },
-                      ]
-                    : []),
-                ],
-              }}
-              trigger={['click']}
-            >
-              <Button
-                data-test="btn-create-new"
-                buttonStyle="primary"
-                icon={<Icons.PlusOutlined iconSize="m" />}
-              >
-                {t('New')}
-                <Icons.DownOutlined
-                  iconSize="s"
-                  css={css`
-                    margin-left: ${theme.sizeUnit * 1.5}px;
-                    margin-right: -${theme.sizeUnit * 2}px;
-                  `}
-                />
-              </Button>
-            </Dropdown>
-          ),
+          onClick: () => {
+            setConnectType(undefined);
+            setConnectModalOpen(true);
+          },
         },
       ];
     } else {
@@ -1254,25 +1228,30 @@ function DatabaseList({
         allowedExtensions={COLUMNAR_EXTENSIONS}
         type="columnar"
       />
-      <SemanticLayerModal
-        show={semanticLayerModalOpen}
-        onCreated={refreshData}
-        onHide={() => {
-          setSemanticLayerModalOpen(false);
+      <DatabaseModal
+        kind="connection"
+        canConnectDatabase={canConnectDatabase}
+        canConnectSemanticLayer={canWriteLayer}
+        initialType={connectType}
+        show={connectModalOpen}
+        onDatabaseAdd={() => {
           refreshData();
         }}
-        addDangerToast={addDangerToast}
-        addSuccessToast={addSuccessToast}
+        onSemanticLayerChange={refreshData}
+        onHide={() => {
+          setConnectModalOpen(false);
+          setConnectType(undefined);
+          refreshData();
+        }}
       />
-      <SemanticLayerModal
+      <DatabaseModal
+        kind="semantic_layer"
         show={!!slCurrentlyEditing}
-        onUpdated={refreshData}
+        onSemanticLayerChange={refreshData}
         onHide={() => {
           setSlCurrentlyEditing(null);
           refreshData();
         }}
-        addDangerToast={addDangerToast}
-        addSuccessToast={addSuccessToast}
         semanticLayerUuid={slCurrentlyEditing ?? undefined}
       />
       {slDeletePreview && slDeletePreview.status !== 'loading' && (

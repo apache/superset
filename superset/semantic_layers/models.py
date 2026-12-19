@@ -53,6 +53,7 @@ from superset_core.semantic_layers.types import (
     SemanticResult,
 )
 from superset_core.semantic_layers.view import (
+    CompatibilityEvidence,
     SemanticView as SemanticViewABC,
 )
 
@@ -86,6 +87,7 @@ from superset.semantic_layers.exceptions import (
     execute_semantic_query,
     normalize_provider_request_errors,
     provider_code,
+    read_compatibility_evidence,
     SemanticLayerQueryRejectedError,
 )
 from superset.semantic_layers.execution import (
@@ -105,7 +107,7 @@ from superset.utils.sqlalchemy_events import (
 )
 
 if TYPE_CHECKING:
-    from superset.superset_typing import ExplorableData, QueryObjectDict
+    from superset.superset_typing import ExplorableData, QueryObjectDict, TimeWindow
 
 
 logger = logging.getLogger(__name__)
@@ -514,6 +516,7 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         denormalize_column: bool = False,  # pylint: disable=unused-argument
         array_elements: bool = False,  # pylint: disable=unused-argument
         search: str | None = None,
+        time_window: TimeWindow | None = None,  # pylint: disable=unused-argument
     ) -> list[Any]:
         """Return the distinct values of one dimension for filter suggestions.
 
@@ -536,7 +539,8 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         ``denormalize_column`` and ``array_elements`` are dataset concepts
         (dialect name denormalization, array-element explosion) with no
         semantic-view counterpart; they are accepted for endpoint signature
-        compatibility and ignored.
+        compatibility and ignored. So is ``time_window``: time range limits don't
+        bound a semantic view's value list.
 
         Raises ``KeyError`` for a name that is not a dimension of the view —
         a metric name included — which the endpoint reports as the caller's
@@ -1088,6 +1092,12 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         return (
             {metric_map[name] for name in selected_metrics if name in metric_map},
             {dim_map[name] for name in selected_dimensions if name in dim_map},
+        )
+
+    def get_compatibility_evidence(self) -> CompatibilityEvidence | None:
+        """Read the declared SDK capability without exposing provider internals."""
+        return read_compatibility_evidence(
+            self.implementation, DiscoveryTarget.of(self)
         )
 
     def advisory_dimension_names(
