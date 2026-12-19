@@ -137,17 +137,25 @@ test('preserves query state when switching tabs', async () => {
   // named "Untitled Query 1" depending on server-side tab state from prior tests).
   // Content assertions use toPass() because the editor hydrates asynchronously
   // after the tab switch — the Ace editor mounts first, then Redux populates it.
-  await sqlLabPage.getTab(firstTabName).first().click();
+  const firstTab = sqlLabPage.getTab(firstTabName).first();
+  await firstTab.click();
+  await expect(firstTab).toHaveAttribute('aria-selected', 'true', {
+    timeout: TIMEOUT.UI_TRANSITION,
+  });
   await sqlLabPage.editor.waitForReady();
   await expect(async () => {
     expect(await sqlLabPage.getQuery()).toContain('tab_one_');
-  }).toPass({ timeout: TIMEOUT.UI_TRANSITION });
+  }).toPass({ timeout: TIMEOUT.SLOW_TEST });
 
-  await sqlLabPage.getTab(secondTabName).last().click();
+  const secondTab = sqlLabPage.getTab(secondTabName).last();
+  await secondTab.click();
+  await expect(secondTab).toHaveAttribute('aria-selected', 'true', {
+    timeout: TIMEOUT.UI_TRANSITION,
+  });
   await sqlLabPage.editor.waitForReady();
   await expect(async () => {
     expect(await sqlLabPage.getQuery()).toContain('tab_two_');
-  }).toPass({ timeout: TIMEOUT.UI_TRANSITION });
+  }).toPass({ timeout: TIMEOUT.SLOW_TEST });
 
   await sqlLabPage.closeLastTab();
 });
