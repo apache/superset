@@ -2471,7 +2471,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 44,
+      "score": 54,
       "max_score": 201,
       "documentation": {
         "description": "Azure Data Explorer (Kusto) is a fast, fully managed data analytics service from Microsoft Azure. Query data using SQL or native KQL syntax.",

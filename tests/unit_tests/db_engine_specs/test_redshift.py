@@ -17,6 +17,7 @@
 
 from datetime import datetime
 from typing import Optional
+from unittest import mock
 
 import pytest
 import sqlalchemy as sa
@@ -151,8 +152,6 @@ REDSHIFT_EXPLAIN_TOP_ROW = (
 
 
 def test_estimate_statement_cost() -> None:
-    from unittest import mock
-
     cursor = mock.MagicMock()
     cursor.fetchone.return_value = (REDSHIFT_EXPLAIN_TOP_ROW,)
 
@@ -172,8 +171,6 @@ def test_estimate_statement_cost() -> None:
 
 @pytest.mark.parametrize("row", [None, ("QUERY PLAN",)])
 def test_estimate_statement_cost_unparseable(row: Optional[tuple[str]]) -> None:
-    from unittest import mock
-
     cursor = mock.MagicMock()
     cursor.fetchone.return_value = row
 
