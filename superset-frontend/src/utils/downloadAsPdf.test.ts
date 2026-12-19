@@ -90,7 +90,7 @@ beforeAll(() => {
   jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     fillRect: jest.fn(),
     drawImage: jest.fn(),
-  } as unknown as CanvasRenderingContext2D);
+  } as never);
   jest
     .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
     .mockReturnValue('data:image/png;base64,mockdata');

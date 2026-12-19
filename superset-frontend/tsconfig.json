@@ -56,6 +56,9 @@
         "./packages/superset-ui-chart-controls/src/*"
       ],
       "@superset-ui/switchboard": ["./packages/superset-ui-switchboard/src"],
+      "@apache-superset/chat-assistant": [
+        "./packages/superset-chat-assistant/src"
+      ],
       "@apache-superset/core": ["./packages/superset-core/src"],
       "@apache-superset/core/*": ["./packages/superset-core/src/*"],
       "@superset-ui/plugin-chart-*": ["./plugins/plugin-chart-*/src"],
@@ -78,6 +81,7 @@
   ],
   "references": [
     { "path": "./packages/superset-core" },
+    { "path": "./packages/superset-chat-assistant" },
     { "path": "./packages/superset-ui-core" },
     { "path": "./packages/superset-ui-chart-controls" },
     { "path": "./packages/superset-ui-switchboard" },
@@ -106,6 +110,9 @@
     "packages/**/lib/**/*",
     "packages/**/esm/**/*",
     "plugins/**/lib/**/*",
-    "plugins/**/esm/**/*"
+    "plugins/**/esm/**/*",
+    // Webpack configs of built-in extensions' .supx builds: plain JS that
+    // tsc's declaration emit can't handle, and not part of the app.
+    "packages/*/extension/frontend/webpack.config.js"
   ]
 }

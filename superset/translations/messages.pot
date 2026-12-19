@@ -124,6 +124,55 @@ msgid "!= (Is not equal)"
 msgstr ""
 
 #, python-format
+msgid "%s (needs %s of GPU memory)"
+msgstr ""
+
+msgid "A model server"
+msgstr ""
+
+msgid "Any OpenAI-compatible endpoint, such as Ollama, vLLM or llama.cpp. Your browser calls it directly, without credentials."
+msgstr ""
+
+msgid "Base URL"
+msgstr ""
+
+msgid "Bigger models handle tools better but need more GPU memory and a longer first download."
+msgstr ""
+
+msgid "Change model"
+msgstr ""
+
+msgid "Choose a model"
+msgstr ""
+
+msgid "Free and private: nothing leaves your browser. The model downloads once, then loads from the browser cache."
+msgstr ""
+
+msgid "In your browser"
+msgstr ""
+
+msgid "Model"
+msgstr ""
+
+msgid "Model name"
+msgstr ""
+
+msgid "The server must accept requests from this site (CORS), and Superset’s content security policy must allow it, unless it is on this site’s own address."
+msgstr ""
+
+msgid "This Superset is not set up for in-browser models."
+msgstr ""
+
+msgid "This browser has no WebGPU."
+msgstr ""
+
+msgid "Use this model"
+msgstr ""
+
+msgid "You can change this later from the assistant’s header."
+msgstr ""
+
+#, python-format
 msgid "\"%s\" is now the system dark theme"
 msgstr ""
 
@@ -2762,10 +2811,19 @@ msgstr ""
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
+msgid "Ask for data or a canvas, e.g. \"Make a canvas about video game sales with a chart by genre.\""
+msgstr ""
+
+msgid "Ask the assistant"
+msgstr ""
+
 msgid "Assign a set of parameters as"
 msgstr ""
 
 msgid "Assist"
+msgstr ""
+
+msgid "Assistant"
 msgstr ""
 
 msgid "Associated alerts and reports"
@@ -9785,6 +9843,10 @@ msgstr ""
 msgid "Loading historical version · %s"
 msgstr ""
 
+#, python-format
+msgid "Loading model: %s"
+msgstr ""
+
 msgid "Loading semantic layer types…"
 msgstr ""
 
@@ -10167,6 +10229,9 @@ msgid "Menu"
 msgstr ""
 
 msgid "Menu actions trigger"
+msgstr ""
+
+msgid "Message"
 msgstr ""
 
 msgid "Message content"
@@ -13431,6 +13496,9 @@ msgstr ""
 msgid "Running block %(block_num)s out of %(block_count)s"
 msgstr ""
 
+msgid "Runs a small model in your browser"
+msgstr ""
+
 msgid "S3 location where Athena query results are stored, e.g. s3://my-bucket/athena-results/. Can be left empty when the work group defines a query result location or uses managed query results."
 msgstr ""
 
@@ -14436,6 +14504,9 @@ msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr ""
 
 msgid "Semantic views in this layer"
+msgstr ""
+
+msgid "Send"
 msgstr ""
 
 msgid "Send Failed Reports"
@@ -15982,6 +16053,9 @@ msgstr ""
 msgid "The asset configuration is invalid. Review this file's fields and references. Re-export the assets from a compatible Superset version, then retry with the new file."
 msgstr ""
 
+msgid "The assistant wants to run:"
+msgstr ""
+
 msgid "The background color of the charts."
 msgstr ""
 
@@ -17276,6 +17350,9 @@ msgid "These databases already exist. Overwriting them may lose some of your wor
 msgstr ""
 
 msgid "They were saved, discarded or expired, or they belong to someone else."
+msgstr ""
+
+msgid "Thinking…"
 msgstr ""
 
 #, python-format

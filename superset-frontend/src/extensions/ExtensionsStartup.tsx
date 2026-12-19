@@ -46,6 +46,7 @@ import {
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from 'src/views/store';
 import { addWarningToast } from 'src/components/MessageToasts/actions';
+import { activateBuiltinExtensions } from './builtinExtensions';
 import ExtensionsLoader from './ExtensionsLoader';
 import 'src/extensions/Namespaces';
 
@@ -83,6 +84,10 @@ const ExtensionsStartup: React.FC<{ children?: React.ReactNode }> = ({
       theme,
       views,
     };
+
+    // Built-in extensions register in the default tier, whether or not
+    // ENABLE_EXTENSIONS is on; an installed extension overrides them.
+    const builtins = activateBuiltinExtensions();
 
     // Load extensions without blocking the initial render (see #40915);
     // surface any load failure as a warning toast instead of failing silently.
@@ -123,6 +128,7 @@ const ExtensionsStartup: React.FC<{ children?: React.ReactNode }> = ({
           );
         });
     }
+    return () => builtins.forEach(builtin => builtin.dispose());
     // dispatch is stable; intentionally only re-run when the user changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
