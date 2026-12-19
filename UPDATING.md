@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Creating or updating a saved query through `POST /api/v1/saved_query/` or
+  `PUT /api/v1/saved_query/<id>` now requires access to the referenced
+  database (a database, catalog, schema, or datasource grant, matching the
+  databases the related-field endpoint offers). A `db_id` the caller cannot
+  access, or that does not exist, is rejected with 422 instead of being
+  stored. Updates that do not change the database are unaffected, so saved
+  queries whose database access was revoked remain editable.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named
