@@ -1320,6 +1320,27 @@ def test_unaggregated_queries_omit_metrics(
     assert query["columns"] == ["name"]
 
 
+@pytest.mark.parametrize(
+    "raw_trigger",
+    [{"query_mode": "raw"}, {"all_columns": ["name"]}],
+)
+def test_raw_mode_box_plot_without_metrics(raw_trigger: dict[str, Any]) -> None:
+    # Raw mode leaves ``metrics`` unset, so the box plot adapter must not
+    # assume the key exists when building its post-processing step.
+    form_data = {
+        "columns": ["name"],
+        "groupby": ["region"],
+        "metrics": ["count"],
+        "whiskerOptions": "Tukey / Outliers",
+        **raw_trigger,
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "box_plot")[
+        "queries"
+    ][0]
+    assert "metrics" not in query
+    assert query["post_processing"][0]["options"]["metrics"] == []
+
+
 def test_histogram_with_having_filter_keeps_count_metric() -> None:
     # A HAVING filter needs an aggregate, so the frontend adds COUNT(*).
     form_data = {
