@@ -1064,7 +1064,7 @@ class TestPrestoDbEngineSpec(SupersetTestCase):
         result = PrestoEngineSpec.extract_errors(Exception(msg))
         assert result == [
             SupersetError(
-                message="The table \"'tpch.tiny.region2'\" does not exist. A valid table must be used to run this query.",  # noqa: E501
+                message='The table "tpch.tiny.region2" does not exist. A valid table must be used to run this query.',  # noqa: E501
                 error_type=SupersetErrorType.TABLE_DOES_NOT_EXIST_ERROR,
                 level=ErrorLevel.ERROR,
                 extra={

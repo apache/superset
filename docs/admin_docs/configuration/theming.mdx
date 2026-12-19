@@ -96,6 +96,30 @@ previously selected dark mode is returned to light mode on their next page load.
 This takes precedence over a system dark theme set through the UI, so dark mode
 stays off even on a deployment where one was designated earlier.
 
+### Custom Theme Tokens
+
+The theme editor checks every key under `token` against the Ant Design and
+Superset token names it knows, and shows an "Unknown token" warning for anything
+else. If your deployment or a custom plugin reads its own tokens through
+`useTheme`, register their names with `EXTRA_THEME_TOKENS` so they validate
+cleanly:
+
+```python
+# superset_config.py
+EXTRA_THEME_TOKENS = ["myPluginAccent", "myPluginHeaderHeight"]
+
+THEME_DEFAULT = {
+    "token": {
+        "colorPrimary": "#2893B3",
+        "myPluginAccent": "#E04355",
+        "myPluginHeaderHeight": 48,
+    }
+}
+```
+
+The default is an empty list. The names are sent to the frontend with the rest of
+the bootstrap data, so a change takes effect after a restart and a page reload.
+
 ### Default Theme Mode
 
 By default, Superset mimics the visitor's OS/browser preference (light or dark) for
@@ -158,6 +182,41 @@ HIDE_NAVBAR_LOGO = True
 `HIDE_NAVBAR_LOGO` is a Python config flag rather than a theme token, so it
 cannot be set through the theme CRUD UI or `THEME_DEFAULT`/`THEME_DARK`.
 
+#### Logo and Loading Spinner
+
+The navbar logo and the loading spinner come from these theme tokens:
+
+| Token | Default | Purpose |
+|-------|---------|---------|
+| `brandLogoUrl` | `APP_ICON` (`/static/assets/images/superset-logo-horiz.png`) | Image shown as the navbar logo |
+| `brandLogoHref` | `LOGO_TARGET_PATH`, or `/` when that is unset | Where clicking the logo goes; a relative path or a full URL |
+| `brandSpinnerUrl` | unset | URL of an image (for example a GIF) used as the loading spinner |
+| `brandSpinnerSvg` | unset | SVG markup used as the loading spinner |
+
+`brandLogoUrl` is filled from `APP_ICON` when the built-in theme is defined,
+before `superset_config.py` is read, so changing only `APP_ICON` in
+`superset_config.py` doesn't change the logo. Set the `brandLogoUrl` token instead.
+
+`LOGO_TARGET_PATH` is different: setting it in `superset_config.py` is enough
+to change where the logo links, and it overrides any `brandLogoHref` set in
+`THEME_DEFAULT` or `THEME_DARK`:
+
+```python
+LOGO_TARGET_PATH = "/dashboard/list/"
+```
+
+When both spinner tokens are set, `brandSpinnerSvg` is used. With neither set,
+Superset shows its default spinner:
+
+```python
+THEME_DEFAULT = {
+    "token": {
+        "brandLogoUrl": "/static/assets/images/acme-logo.png",
+        "brandSpinnerUrl": "/static/assets/images/acme-loading.gif",
+    }
+}
+```
+
 ### Migration from Configuration to UI
 
 When `ENABLE_UI_THEME_ADMINISTRATION = True`:
@@ -178,6 +237,26 @@ The fallback order is:
 3. **Built-in Superset default theme** (always present as a safety net)
 
 If you see unexpected styling after a config change, check the Superset server logs for theme validation warnings.
+
+### Partial Theme Overrides
+
+`THEME_DEFAULT` and `THEME_DARK` from `superset_config.py` are deep-merged over
+Superset's built-in light and dark themes. A theme that sets only a few tokens
+overrides just those tokens and keeps the built-in values for everything else:
+
+```python
+# Only the primary color changes; fonts, other colors and brand tokens keep their defaults
+THEME_DEFAULT = {
+    "token": {
+        "colorPrimary": "#ff0000",
+    }
+}
+```
+
+Nested dictionaries are merged key by key, while lists and other values replace
+the built-in value. This also applies to a theme that spells out every token:
+leaving a token out keeps the built-in value rather than removing it, so to
+change a default, set that token explicitly.
 
 ### Copying Themes Between Systems
 
@@ -431,6 +510,40 @@ THEME_DEFAULT = {
 }
 ```
 
+### Accessible Chart Descriptions (ARIA)
+
+:::note
+ARIA support landed after the Superset 6.1 release and first ships in 7.0. On
+6.0 and 6.1, setting `aria.enabled` has no effect.
+:::
+
+ECharts can generate a text description of each chart (chart type, series and
+data values) and expose it to screen readers through an `aria-label`. Superset
+registers this feature but leaves it off by default (`aria.enabled: false`), so
+existing deployments see no change. A few charts turn it on for themselves, such
+as the Big Number with Trendline and the Pie chart when its legend is shown.
+
+To turn it on for every ECharts chart, add it to the global overrides:
+
+```python
+THEME_DEFAULT = {
+    "token": {
+        "colorPrimary": "#2893B3",
+    },
+    "echartsOptionsOverrides": {
+        "aria": {
+            "enabled": True
+        }
+    }
+}
+```
+
+To turn it on for some chart types only, put the same `aria` block under
+`echartsOptionsOverridesByChartType` (for example under `"echarts_timeseries"`).
+The block accepts the rest of ECharts'
+[`aria` options](https://echarts.apache.org/en/option.html#aria) too, such as
+`label.description` or `label.data.maxCount`.
+
 ### UI Configuration
 
 You can also configure ECharts overrides through the theme CRUD interface:
@@ -669,6 +782,38 @@ THEME_DEFAULT = {
         "dashboardTileBorder": "1px solid #e0e0e0",
         "dashboardTileBorderRadius": 8,
         "dashboardTileBoxShadow": "0 1px 2px rgba(0, 0, 0, 0.08)",
+    }
+}
+```
+
+### Status and dataset-type labels
+
+The `Published`/`Draft` status label on dashboards and the `Physical`/`Virtual`
+dataset type label can be restyled with `label*` tokens, four per label
+variant (16 in total). Each variant takes `Color`, `Bg`, `BorderColor`, and
+`IconColor`:
+
+| Token prefix | Styles | Default text color | Default icon color |
+| --- | --- | --- | --- |
+| `labelPublished` | "Published" dashboard status label | `colorSuccessText` | `colorSuccess` |
+| `labelDraft` | "Draft" dashboard status label | `colorPrimaryText` | `colorPrimary` |
+| `labelDatasetPhysical` | "Physical" dataset type label | `colorPrimaryText` | `colorPrimary` |
+| `labelDatasetVirtual` | "Virtual" dataset type label | `colorPrimary` | the icon's own default |
+
+For example, `labelPublishedColor`, `labelPublishedBg`, `labelPublishedBorderColor`,
+and `labelPublishedIconColor` are the four Published tokens.
+
+The `Bg` and `BorderColor` tokens have no default value: when unset, the label
+keeps the background and border of its built-in style. All 16 tokens are
+optional.
+
+```python
+THEME_DEFAULT = {
+    "token": {
+        "labelPublishedColor": "#1b6e3c",
+        "labelPublishedBg": "#e6f4ea",
+        "labelDraftColor": "#8a5a00",
+        "labelDraftBg": "#fff4e0",
     }
 }
 ```

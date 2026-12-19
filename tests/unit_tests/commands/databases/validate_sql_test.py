@@ -46,11 +46,9 @@ def mock_database(mocker: MockerFixture) -> MagicMock:
         "superset.commands.database.validate_sql.DatabaseDAO"
     )
     DatabaseDAO.find_by_id.return_value = database
-    # Access validation runs before template processing; it has its own
-    # coverage, so keep it a no-op here.
-    mocker.patch(
-        "superset.commands.database.validate_sql.security_manager.raise_for_access"
-    )
+    # Access checks (partition-macro tables before rendering, the rendered
+    # text after) have their own coverage, so keep them a no-op here.
+    mocker.patch("superset.security_manager.raise_for_access")
     return database
 
 
@@ -86,7 +84,7 @@ def mock_template_processor(
     """Create a mock template processor."""
     template_processor = mocker.MagicMock()
     get_template_processor = mocker.patch(
-        "superset.commands.database.validate_sql.get_template_processor"
+        "superset.jinja_context.get_template_processor"
     )
     get_template_processor.return_value = template_processor
     return template_processor
@@ -340,21 +338,19 @@ def test_validate_sql_undefined_template_function(
     assert "exc_info" not in logger_warning.call_args.kwargs
 
 
-def test_validate_sql_generic_exception(
+def test_validate_sql_generic_exception_from_render_propagates(
     mock_database: MagicMock,
     mock_validator: MagicMock,
     mock_template_processor: MagicMock,
     mock_config: dict[str, Any],
 ) -> None:
     """
-    Test that unexpected exceptions are still caught and handled gracefully.
-
-    When an unexpected exception occurs (not template-related), it should be caught
-    and converted to a ValidatorSQLError with the validator name in the message.
+    An unexpected (non-template) error while rendering is not reported as a
+    problem with the query: it propagates unchanged to the server-error path,
+    and the validator does not run.
     """
-    mock_template_processor.process_template.side_effect = RuntimeError(
-        "Unexpected error occurred"
-    )
+    error = RuntimeError("Unexpected error occurred")
+    mock_template_processor.process_template.side_effect = error
 
     data = {
         "sql": "SELECT * FROM birth_names",
@@ -363,14 +359,31 @@ def test_validate_sql_generic_exception(
     }
     command = ValidateSQLCommand(model_id=1, data=data)
 
-    with pytest.raises(ValidatorSQLError) as exc_info:
+    with pytest.raises(RuntimeError) as exc_info:
         command.run()
 
-    error = exc_info.value
-    assert error.error.message is not None
-    assert "PrestoDBSQLValidator" in error.error.message
-    assert "Unexpected error occurred" in error.error.message
+    assert exc_info.value is error
     mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_generic_exception_from_validator_is_wrapped(
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    An unexpected error from the validator itself is still converted to a
+    ValidatorSQLError naming the validator.
+    """
+    mock_validator.validate.side_effect = RuntimeError("Unexpected error occurred")
+
+    data = {"sql": "SELECT * FROM birth_names", "schema": "public"}
+    with pytest.raises(ValidatorSQLError) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    message = exc_info.value.error.message
+    assert "PrestoDBSQLValidator" in message
+    assert "Unexpected error occurred" in message
 
 
 def test_validate_sql_reads_partitions_in_the_selected_schema(
@@ -388,7 +401,7 @@ def test_validate_sql_reads_partitions_in_the_selected_schema(
     from superset.sql.parse import Table
 
     mocker.patch(
-        "superset.commands.database.validate_sql.get_template_processor",
+        "superset.jinja_context.get_template_processor",
         side_effect=lambda database: PrestoTemplateProcessor(database=database),
     )
     mock_database.db_engine_spec.latest_partition.return_value = (
@@ -413,3 +426,322 @@ def test_validate_sql_reads_partitions_in_the_selected_schema(
         "selected",
         mock_database,
     )
+
+
+def test_validate_sql_checks_and_validates_one_render(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    The template is rendered once, the access check receives that rendered
+    text, and the same text is what gets validated, even when the template
+    renders differently from one call to the next.
+    """
+    get_template_processor = mocker.patch(
+        "superset.jinja_context.get_template_processor"
+    )
+    processor = get_template_processor.return_value
+    processor.env.parse.return_value.find_all.return_value = []
+    processor.process_template.side_effect = ["SELECT 1", "SELECT 2"]
+    raise_for_access = mocker.patch("superset.security_manager.raise_for_access")
+
+    data = {
+        "sql": "SELECT {{ n }}",
+        "catalog": "hive",
+        "schema": "public",
+        "template_params": {"n": 1},
+    }
+    ValidateSQLCommand(model_id=1, data=data).run()
+
+    processor.process_template.assert_called_once_with("SELECT {{ n }}", n=1)
+    mock_validator.validate.assert_called_once_with(
+        "SELECT 1", "hive", "public", mock_database
+    )
+    raise_for_access.assert_called_once_with(
+        database=mock_database,
+        sql="SELECT {{ n }}",
+        catalog="hive",
+        schema="public",
+        template_params={"n": 1},
+        force_dataset_match=True,
+        rendered_sql="SELECT 1",
+    )
+
+
+def test_validate_sql_access_error_is_not_wrapped(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    An access error from the check on the rendered text is raised as-is, not
+    turned into a validator error, and the validator does not run.
+    """
+    from superset.exceptions import SupersetSecurityException
+
+    error = SupersetSecurityException(
+        SupersetError(
+            error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+            message="You need access to the following tables: `public.t`",
+            level=ErrorLevel.ERROR,
+        )
+    )
+    mocker.patch("superset.security_manager.raise_for_access", side_effect=error)
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(SupersetSecurityException):
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_oauth2_redirect_from_access_check_is_not_wrapped(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    An OAuth2 redirect raised by the access check keeps its own payload, so the
+    client can start the sign-in, and the validator does not run.
+    """
+    from superset.exceptions import OAuth2RedirectError
+
+    error = OAuth2RedirectError(
+        url="https://auth.example.org/authorize",
+        tab_id="tab",
+        redirect_uri="https://superset.example.org/oauth2/",
+    )
+    mocker.patch("superset.security_manager.raise_for_access", side_effect=error)
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(OAuth2RedirectError):
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_parse_error_from_validator_is_wrapped(
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_template_processor: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    A parse error raised by the validator itself, not by the access check, is
+    reported as a validator error naming the validator.
+    """
+    from superset.exceptions import SupersetParseError
+
+    mock_template_processor.process_template.return_value = "SELECT * FROM"
+    mock_validator.validate.side_effect = SupersetParseError(
+        "SELECT * FROM", engine="presto", message="Unexpected end of query"
+    )
+
+    data = {"sql": "SELECT * FROM", "schema": "public", "template_params": {}}
+    with pytest.raises(ValidatorSQLError) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert "PrestoDBSQLValidator" in exc_info.value.error.message
+
+
+def test_validate_sql_parse_error_from_access_check_is_not_wrapped(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    A parse error raised by the access check (e.g. the refusal of a partition
+    macro on a table the check did not cover) is raised as-is, not turned into
+    a validator error, and the validator does not run.
+    """
+    from superset.exceptions import SupersetParseError
+
+    error = SupersetParseError(
+        "SELECT * FROM t", engine="presto", message="Unexpected partition macro"
+    )
+    mocker.patch("superset.security_manager.raise_for_access", side_effect=error)
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(SupersetParseError) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert exc_info.value is error
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_oauth2_error_from_access_check_is_not_wrapped(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    An OAuth2 error raised by the access check keeps its own payload, and the
+    validator does not run.
+    """
+    from superset.exceptions import OAuth2Error
+
+    error = OAuth2Error("Token exchange failed")
+    mocker.patch("superset.security_manager.raise_for_access", side_effect=error)
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(OAuth2Error) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert exc_info.value is error
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_superset_error_from_render_is_not_wrapped(
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_template_processor: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    Any typed Superset error raised while rendering or checking keeps its own
+    status and payload, not only the access, parse and OAuth2 errors, and the
+    validator does not run.
+    """
+    from superset.exceptions import SupersetGenericDBErrorException
+
+    error = SupersetGenericDBErrorException("Unable to parse the database extra")
+    mock_template_processor.process_template.side_effect = error
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(SupersetGenericDBErrorException) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert exc_info.value is error
+    assert exc_info.value.status == 400
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_operational_error_from_access_check_propagates(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    A database error from the access check (e.g. while looking up the default
+    schema) is not blamed on the query: it propagates unchanged, even when its
+    message contains a 4xx-looking number, and the validator does not run.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    error = OperationalError("SELECT 1", {}, Exception("could not connect to host:443"))
+    mocker.patch("superset.security_manager.raise_for_access", side_effect=error)
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(OperationalError) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert exc_info.value is error
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_dataset_not_found_from_render_keeps_its_status(
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_template_processor: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    A missing dataset referenced by the ``dataset()`` macro keeps its own 404
+    instead of becoming a validator error.
+    """
+    from superset.commands.dataset.exceptions import DatasetNotFoundError
+
+    error = DatasetNotFoundError()
+    mock_template_processor.process_template.side_effect = error
+
+    data = {
+        "sql": "SELECT * FROM {{ dataset(42) }}",
+        "schema": "public",
+        "template_params": {},
+    }
+    with pytest.raises(DatasetNotFoundError) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert exc_info.value is error
+    assert exc_info.value.status == 404
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_raw_jinja_error_is_a_400_with_line(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    A raw Jinja2 error from parsing a malformed template before rendering (the
+    partition-macro check) is reported like other template syntax errors: a
+    400 with the line number, not the generic validator error.
+    """
+    from jinja2 import TemplateSyntaxError
+
+    mocker.patch(
+        "superset.security_manager.raise_for_access",
+        side_effect=TemplateSyntaxError("unexpected '}'", lineno=2),
+    )
+
+    data = {
+        "sql": "SELECT *\nFROM t WHERE ds = '{{ presto.latest_partition('t') }'",
+        "schema": "public",
+        "template_params": {},
+    }
+    with pytest.raises(ValidatorSQL400Error) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    error = exc_info.value.error
+    assert "unexpected '}'" in error.message
+    assert "PrestoDBSQLValidator" not in error.message
+    assert error.extra is not None
+    assert error.extra["line"] == 2
+    mock_validator.validate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sql,expected",
+    [
+        pytest.param(
+            "SELECT {{ 1 + 'a' }}",
+            ValidatorSQL400Error,
+            id="translated-template-error-is-a-query-error",
+        ),
+        pytest.param(
+            'SELECT {{ "{a}".format() }}',
+            ValidatorSQL400Error,
+            id="lookup-error-is-a-query-error",
+        ),
+    ],
+)
+def test_validate_sql_real_render_error_classification(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+    sql: str,
+    expected: type[Exception],
+) -> None:
+    """
+    Errors raised by a real template render are classified by what the template
+    processor turns them into.
+    """
+    mocker.patch(
+        "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+
+    data = {"sql": sql, "schema": "public", "template_params": {}}
+    with pytest.raises(expected):
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    mock_validator.validate.assert_not_called()
