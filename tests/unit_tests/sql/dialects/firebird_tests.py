@@ -110,11 +110,26 @@ def test_engine_uses_firebird_dialect() -> None:
 @pytest.mark.parametrize(
     "sql, expected",
     [
-        # placeholders in `FIRST`/`SKIP` stay row limits
-        ("SELECT FIRST ? a FROM t", "SELECT a FROM t ROWS ?"),
+        # `FIRST`/`SKIP` values that aren't both integers stay as written, so
+        # bound parameters keep their number and order
+        ("SELECT FIRST ? a FROM t", "SELECT FIRST ? a FROM t"),
         ("SELECT SKIP ? a FROM t", "SELECT SKIP ? a FROM t"),
-        ("SELECT FIRST ? SKIP 5 a FROM t", "SELECT a FROM t ROWS 6 TO 5 + ?"),
-        ("SELECT FIRST (1 + 2) a FROM t", "SELECT a FROM t ROWS 1 + 2"),
+        ("SELECT FIRST ? SKIP 5 a FROM t", "SELECT FIRST ? SKIP 5 a FROM t"),
+        ("SELECT FIRST 5 SKIP ? a FROM t", "SELECT FIRST 5 SKIP ? a FROM t"),
+        ("SELECT FIRST ? SKIP ? a FROM t", "SELECT FIRST ? SKIP ? a FROM t"),
+        ("SELECT FIRST (1 + 2) a FROM t", "SELECT FIRST (1 + 2) a FROM t"),
+        (
+            "SELECT FIRST (1 + 2) SKIP (3) a FROM t",
+            "SELECT FIRST (1 + 2) SKIP 3 a FROM t",
+        ),
+        # only `?` and integers are written without parentheses
+        ("SELECT a FROM t OFFSET :n ROWS", "SELECT SKIP (:n) a FROM t"),
+        ("SELECT SKIP (:n) a FROM t", "SELECT SKIP (:n) a FROM t"),
+        (
+            "SELECT FIRST (:m) SKIP (:n) a FROM t",
+            "SELECT FIRST (:m) SKIP (:n) a FROM t",
+        ),
+        ("SELECT a FROM t OFFSET ? ROWS", "SELECT SKIP ? a FROM t"),
         # bounds that aren't both integers are written back as they were
         ("SELECT a FROM t ROWS ? TO ?", "SELECT a FROM t ROWS ? TO ?"),
         ("SELECT a FROM t ROWS :m TO :n", "SELECT a FROM t ROWS :m TO :n"),
@@ -147,6 +162,9 @@ def test_round_trip(sql: str, expected: str) -> None:
         "SELECT a FROM t UNION ALL SELECT b FROM u ROWS 3",
         "SELECT a FROM t UNION ALL SELECT b FROM u ROWS 3 TO 5",
         "SELECT a FROM t UNION SELECT b FROM u OFFSET 4 ROWS",
+        "SELECT a FROM t UNION ALL SELECT b FROM u UNION ALL SELECT SKIP 2 c FROM v",
+        # sqlglot groups the INTERSECT; `SKIP` stays on the innermost operand
+        "SELECT a FROM t UNION (SELECT b FROM u INTERSECT SELECT SKIP 2 c FROM v)",
     ],
 )
 def test_set_operation_limits(sql: str) -> None:
@@ -170,16 +188,44 @@ def test_skip_on_union_operand_is_not_moved() -> None:
     assert ast.expression.args["offset"].expression == exp.Literal.number(2)
 
 
+def test_skip_on_grouped_operand_is_not_moved() -> None:
+    """
+    `SKIP` on the last operand of an INTERSECT that sqlglot groups under a UNION
+    stays on that operand, however deep it ends up.
+    """
+    ast = parse_one(
+        "SELECT a FROM t UNION SELECT b FROM u INTERSECT SELECT SKIP 2 c FROM v",
+        dialect=Firebird,
+    )
+
+    assert ast.args.get("offset") is None
+    assert ast.sql(dialect=Firebird) == (
+        "SELECT a FROM t UNION (SELECT b FROM u INTERSECT SELECT SKIP 2 c FROM v)"
+    )
+
+
+def test_rows_bounds_are_grouped() -> None:
+    """
+    The `Limit` and `Offset` built from `ROWS m TO n` keep each bound grouped,
+    so they hold the right row count and offset when read on their own.
+    """
+    ast = parse_one("SELECT a FROM t ROWS 2 + 1 TO 10", dialect=Firebird)
+
+    assert ast.args["limit"].expression.sql() == "(10) - (2 + 1) + 1"
+    assert ast.args["offset"].expression.sql() == "(2 + 1) - 1"
+
+
 @pytest.mark.parametrize(
     "sql, error",
     [
         ("SELECT a FROM t rows", "Expected a row count after ROWS"),
+        ("SELECT a FROM t ROWS 3 TO", "Expected a row position after TO"),
         ("SELECT SKIP 2 a FROM t OFFSET 3 ROWS", "Found multiple 'OFFSET' clauses"),
     ],
 )
 def test_invalid_row_limits(sql: str, error: str) -> None:
     """
-    `ROWS` with no row count, or two offsets, is an error.
+    `ROWS` with no row count or no end position, or two offsets, is an error.
     """
     with pytest.raises(ParseError, match=error):
         parse_one(sql, dialect=Firebird)

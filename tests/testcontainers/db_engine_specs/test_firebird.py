@@ -195,9 +195,11 @@ def test_epoch_to_dttm_converts_epoch_columns(engine: Engine) -> None:
 def test_reformatted_row_limits_run(engine: Engine) -> None:
     """
     Superset parses and rewrites queries with its Firebird sqlglot dialect, which
-    writes every row limit back as `ROWS`. The rewritten SQL has to run and
-    return the same rows, whether the limit came in as `FIRST`/`SKIP`, as
-    `ROWS`, or from SQLAlchemy's own `.limit()`/`.offset()` compilation.
+    writes a row limit back as `ROWS`, or as `FIRST`/`SKIP` for an offset with
+    no row count, a limit on one UNION operand, and `FIRST`/`SKIP` values that
+    aren't integers. The rewritten SQL has to run and return the same rows,
+    whether the limit came in as `FIRST`/`SKIP`, as `ROWS`, or from SQLAlchemy's
+    own `.limit()`/`.offset()` compilation.
     """
     metadata = MetaData()
     t = SATable(
@@ -217,12 +219,24 @@ def test_reformatted_row_limits_run(engine: Engine) -> None:
         .compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True})
     )
     queries = [
-        "SELECT FIRST 3 SKIP 2 id FROM pilot_rows ORDER BY id",
-        "SELECT id FROM pilot_rows ORDER BY id ROWS 3 TO 5",
-        compiled,
+        ("SELECT FIRST 3 SKIP 2 id FROM pilot_rows ORDER BY id", [3, 4, 5]),
+        ("SELECT id FROM pilot_rows ORDER BY id ROWS 3 TO 5", [3, 4, 5]),
+        (compiled, [3, 4, 5]),
+        # stays `SELECT SKIP 8 ...`
+        ("SELECT SKIP 8 id FROM pilot_rows ORDER BY id", [9, 10]),
+        # stays `SELECT FIRST (1 + 2) SKIP 2 ...`
+        ("SELECT FIRST (1 + 2) SKIP 2 id FROM pilot_rows ORDER BY id", [3, 4, 5]),
+        # `FIRST`/`SKIP` apply to the second operand only: two of its rows, not
+        # two rows of the whole UNION. The operand selects a constant since an
+        # operand can't be ordered.
+        (
+            "SELECT id FROM pilot_rows WHERE id <= 2 "
+            "UNION ALL SELECT FIRST 2 SKIP 1 99 FROM pilot_rows",
+            [1, 2, 99, 99],
+        ),
     ]
     with engine.connect() as conn:
-        for sql in queries:
+        for sql, expected in queries:
             formatted = SQLScript(sql, engine="firebird").format()
             rows = conn.execute(text(formatted)).fetchall()
-            assert [row[0] for row in rows] == [3, 4, 5], formatted
+            assert sorted(row[0] for row in rows) == expected, formatted
