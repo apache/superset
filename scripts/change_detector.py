@@ -68,6 +68,10 @@ PATTERNS = {
         r"^requirements/.+\.txt",
         r"^pyproject\.toml",
         r"^.pylintrc",
+        # Cases shared by a Python and a frontend test suite, kept in the
+        # frontend tree; a change to one must run the Python side too.
+        r"^superset-frontend/src/features/canvas/gridCases\.json$",
+        r"^superset-frontend/src/dashboard/util/tabUrlNamesCases\.json$",
         # See the note in "frontend": setup-backend/change-detector are this
         # group's own setup.
         r"^\.github/actions/",

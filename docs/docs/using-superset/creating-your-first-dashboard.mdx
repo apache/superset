@@ -927,7 +927,9 @@ previous names are reserved so older links keep working. Renaming a tab's title
 does not change its stored URL name. A new tab derives its URL name from its title
 when the dashboard is saved, unless you set the name explicitly in Tab settings.
 When moving tabs into another tab's scope, existing tabs keep their URL names and
-incoming tabs receive a numeric suffix if needed. A colliding name stays reserved
+incoming tabs receive a numeric suffix if needed. When a new, unsaved incoming
+tab needs that suffix to leave an existing tab's name alone, it keeps the suffixed
+name even if you rename it before saving. A colliding name stays reserved
 for its existing owner rather than becoming an alias of the incoming tab. Incoming
 historical names that conflict with destination names or history are discarded.
 Save the dashboard to persist these changes.
@@ -944,6 +946,9 @@ selected tab in the same tab group.
 
 Dashboard slugs remain optional. Dashboard properties offers a suggestion derived
 from the title; use it to make the dashboard portion of the link readable too.
+No suggestion is offered when the title would give an all-digit or UUID-like
+slug (a title such as `2026`), since the dashboard URL reads those as a
+dashboard ID; type a readable slug such as `2026-plan` instead.
 
 For MCP clients, `get_dashboard_layout` returns each tab's `url_name` path and
 `url`. Use `tabs_only=true` for a compact tab tree containing URL names. Both
