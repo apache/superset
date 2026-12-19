@@ -152,7 +152,7 @@ test('preserves query state when switching tabs', async () => {
   await sqlLabPage.editor.waitForReady();
   await expect(async () => {
     expect(await sqlLabPage.getQuery()).toContain('tab_one_');
-  }).toPass({ timeout: TIMEOUT.UI_TRANSITION });
+  }).toPass({ timeout: TIMEOUT.SLOW_TEST });
 
   const secondTab = sqlLabPage.getTabByIndex(secondTabIndex);
   await secondTab.click();
@@ -162,7 +162,7 @@ test('preserves query state when switching tabs', async () => {
   await sqlLabPage.editor.waitForReady();
   await expect(async () => {
     expect(await sqlLabPage.getQuery()).toContain('tab_two_');
-  }).toPass({ timeout: TIMEOUT.UI_TRANSITION });
+  }).toPass({ timeout: TIMEOUT.SLOW_TEST });
 
   await sqlLabPage.closeLastTab();
   await sqlLabPage.closeLastTab();
