@@ -214,13 +214,19 @@ def _apply(user_ids: Collection[int]) -> int:
                 user_id,
             )
             continue
-        # Reports the user solely ran would fail on every run once inactive.
-        UserDAO.deactivate_orphaned_report_schedules(user)
-        user.active = False
-        # commit=False: FAB still syncs the Subject row through its signal, but
-        # only logs "Updated user <full name>" when it commits itself.
-        if security_manager.update_user(user, commit=False) is False:
-            raise RuntimeError(f"update failed for user id={user_id}")
+        try:
+            # Reports the user solely ran would fail on every run once inactive.
+            UserDAO.deactivate_orphaned_report_schedules(user)
+            user.active = False
+            # commit=False: FAB still syncs the Subject row through its signal,
+            # but only logs "Updated user <full name>" when it commits itself.
+            if security_manager.update_user(user, commit=False) is False:
+                raise RuntimeError(f"update failed for user id={user_id}")
+        except Exception:
+            # The lock release commits this session: roll back first, or the
+            # user or their reports end up inactive without the Action Log entry.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            raise
         db.session.commit()  # pylint: disable=consider-using-transaction
         done += 1
         logger.warning("user_deprovisioning: deactivated user id=%s", user_id)

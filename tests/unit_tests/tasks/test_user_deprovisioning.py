@@ -347,7 +347,17 @@ def test_apply_keeps_going_when_the_action_log_fails() -> None:
     assert event_logger.log_with_context.call_count == 2
 
 
-def test_apply_raises_when_update_fails() -> None:
+@pytest.mark.parametrize(
+    "update_user",
+    [
+        {"return_value": False},
+        {"side_effect": RuntimeError("update failed for user id=1")},
+    ],
+    ids=["returns_false", "raises"],
+)
+def test_apply_rolls_back_and_raises_when_update_fails(
+    update_user: dict[str, Any],
+) -> None:
     target = MagicMock(active=True)
     session = MagicMock()
     session.get.side_effect = [target]
@@ -357,11 +367,12 @@ def test_apply_raises_when_update_fails() -> None:
         patch("superset.daos.user.UserDAO.deactivate_orphaned_report_schedules"),
         patch("superset.daos.user.UserDAO.check_can_remove"),
     ):
-        sm.update_user.return_value = False
+        sm.update_user.configure_mock(**update_user)
         db.session = session
         with pytest.raises(RuntimeError, match="id=1"):
             module._apply([1])
     session.commit.assert_not_called()
+    session.rollback.assert_called_once_with()
 
 
 def test_apply_skips_users_the_delete_guard_protects() -> None:
