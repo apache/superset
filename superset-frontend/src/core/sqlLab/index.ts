@@ -211,13 +211,16 @@ const makeTab = (
 
 const getTab = (id: string): Tab | undefined => {
   const queryEditor = findQueryEditor(id);
-  if (queryEditor?.dbId !== undefined) {
-    const { name, dbId, catalog, schema } = queryEditor;
-    return makeTab(id, name, dbId, catalog, schema, {
-      backendId: resolveBackendId(queryEditor),
-    });
+  if (!queryEditor) {
+    return undefined;
   }
-  return undefined;
+  // A tab with no database selected -- a user without database access, or a
+  // tab whose state has not loaded yet -- is still a tab, and extensions need
+  // its backend id. It reports database 0, as the tab events do.
+  const { name, dbId, catalog, schema } = queryEditor;
+  return makeTab(id, name, dbId ?? 0, catalog, schema, {
+    backendId: resolveBackendId(queryEditor),
+  });
 };
 
 type QueryAction =

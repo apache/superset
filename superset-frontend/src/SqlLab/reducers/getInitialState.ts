@@ -178,8 +178,25 @@ export default function getInitialState({
         // add query editors and tables to state with a special flag so they can
         // be migrated if the `SQLLAB_BACKEND_PERSISTENCE` feature flag is on
         sqlLab.queryEditors.forEach(qe => {
-          const sqlEditorId = qe.tabViewId ?? qe.id;
+          // The server tab this cached copy is of, if the server listed it:
+          // by its server id, or by its immutableId for a copy cached from
+          // before the tab was saved.
+          const sqlEditorId =
+            [qe.tabViewId, qe.id].find(id => id && queryEditors[id]) ??
+            Object.keys(queryEditors).find(
+              id =>
+                qe.immutableId &&
+                queryEditors[id].immutableId === qe.immutableId,
+            ) ??
+            qe.tabViewId ??
+            qe.id;
           const hasConflictFromBackend = Boolean(queryEditors[sqlEditorId]);
+          // A copy cached once the tab had a server id. It is not local-only
+          // even when the server did not list it -- the first pass here runs
+          // on bootstrap data that carries no tabs -- or it would be posted
+          // again as a new tab.
+          const isServerBacked =
+            Boolean(qe.tabViewId) || qe.inLocalStorage === false;
           const unsavedUpdatedAt = queryEditors[sqlEditorId]?.updatedAt;
           const hasUnsavedUpdateSinceLastSave =
             qe.updatedAt &&
@@ -198,7 +215,7 @@ export default function getInitialState({
               ...(cachedQueryEditor.id &&
                 unsavedQueryEditor.id === qe.id &&
                 unsavedQueryEditor),
-              inLocalStorage: !hasConflictFromBackend,
+              inLocalStorage: !hasConflictFromBackend && !isServerBacked,
               loaded: true,
             },
           };

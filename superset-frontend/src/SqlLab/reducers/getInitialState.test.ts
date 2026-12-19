@@ -339,3 +339,68 @@ test('skip unsaved changes for legacy cache data', () => {
     }),
   );
 });
+
+const cacheQueryEditors = (queryEditors: Record<string, unknown>[]) =>
+  localStorage.setItem(
+    'redux',
+    JSON.stringify({ sqlLab: { queryEditors, tabHistory: [] } }),
+  );
+
+test('does not mark a cached tab synced under a server id as local-only', () => {
+  // SQL Lab first builds its state from bootstrap data that carries no tabs,
+  // so nothing matches; the cached tab is still server-backed and must not
+  // be posted again as a new tab.
+  cacheQueryEditors([
+    { id: 'local-id', tabViewId: '7', inLocalStorage: false, name: 'tab' },
+  ]);
+
+  const { queryEditors } = getInitialState(apiData).sqlLab;
+
+  expect(queryEditors).toHaveLength(1);
+  expect(queryEditors[0]).toMatchObject({ tabViewId: '7' });
+  expect(queryEditors[0].inLocalStorage).toBe(false);
+});
+
+test('does not mark a cached tab hydrated from the server as local-only', () => {
+  // A tab hydrated from the server uses its server id as `id`, with no
+  // `tabViewId`; what says it is server-backed is the cached flag.
+  cacheQueryEditors([{ id: '7', inLocalStorage: false, name: 'tab' }]);
+
+  const { queryEditors } = getInitialState(apiData).sqlLab;
+
+  expect(queryEditors).toHaveLength(1);
+  expect(queryEditors[0].inLocalStorage).toBe(false);
+});
+
+test('merges a stale local-only copy into the server tab it was saved as', () => {
+  // The tab was saved to the server, but the cache still holds the copy from
+  // before; matched by its immutableId it must not become a second tab.
+  cacheQueryEditors([
+    {
+      id: 'local-id',
+      immutableId: 'immutable-1',
+      inLocalStorage: true,
+      name: 'tab',
+    },
+  ]);
+
+  const { queryEditors } = getInitialState({
+    ...apiDataWithTabState,
+    active_tab: {
+      ...apiDataWithTabState.active_tab,
+      extra_json: { immutableId: 'immutable-1' },
+    },
+  }).sqlLab;
+
+  expect(queryEditors).toHaveLength(1);
+  expect(queryEditors[0].inLocalStorage).toBe(false);
+});
+
+test('still migrates a tab that only ever lived in the cache', () => {
+  cacheQueryEditors([{ id: 'local-id', name: 'tab' }]);
+
+  const { queryEditors } = getInitialState(apiData).sqlLab;
+
+  expect(queryEditors).toHaveLength(1);
+  expect(queryEditors[0].inLocalStorage).toBe(true);
+});
