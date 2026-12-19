@@ -17,7 +17,7 @@
 # pylint: disable=unused-argument, import-outside-toplevel, invalid-name
 
 import copy
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 from uuid import UUID
 
 import pytest
@@ -1067,6 +1067,116 @@ def test_import_database_masked_encrypted_extra_not_revealed_on_host_change(
     assert database.password == "newpass"  # noqa: S105
     encrypted = json.loads(database.encrypted_extra)
     assert encrypted["my_secret"] == PASSWORD_MASK
+
+
+_OAUTH2_CLIENT_INFO: dict[str, str] = {
+    "id": "client",
+    "secret": "stored-secret",
+    "scope": "read",
+    "authorization_request_uri": "https://idp.example.com/authorize",
+    "token_request_uri": "https://idp.example.com/token",
+    "redirect_uri": "https://superset.example.com/api/v1/database/oauth2/",
+}
+
+
+def _import_database_with_oauth2_client(mocker: MockerFixture) -> "Database":
+    from superset import security_manager
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import (
+        database_config_with_masked_encrypted_extra,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    Database.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    config = copy.deepcopy(database_config_with_masked_encrypted_extra)
+    config["masked_encrypted_extra"] = json.dumps(
+        {"oauth2_client_info": _OAUTH2_CLIENT_INFO}
+    )
+    database = import_database(config)
+    db.session.flush()
+    return database
+
+
+def _oauth2_overwrite_config(**client_info: str) -> dict[str, Any]:
+    from tests.integration_tests.fixtures.importexport import (
+        database_config_with_masked_encrypted_extra,
+    )
+
+    config = copy.deepcopy(database_config_with_masked_encrypted_extra)
+    config["masked_encrypted_extra"] = json.dumps(
+        {
+            "oauth2_client_info": {
+                **_OAUTH2_CLIENT_INFO,
+                "secret": PASSWORD_MASK,
+                **client_info,
+            }
+        }
+    )
+    return config
+
+
+@pytest.mark.parametrize("partial", [True, False])
+@pytest.mark.parametrize(
+    "field",
+    ["authorization_request_uri", "token_request_uri", "redirect_uri"],
+)
+def test_import_database_refuses_oauth2_endpoint_change_with_masked_secret(
+    mocker: MockerFixture, session: Session, field: str, partial: bool
+) -> None:
+    """
+    An overwrite that changes an OAuth2 endpoint while keeping the stored
+    client secret masked is refused, like the same change through the update
+    API, and the stored configuration is left as it was.
+    """
+    from superset.commands.database.importers.v1.utils import import_database
+
+    database = _import_database_with_oauth2_client(mocker)
+
+    config = _oauth2_overwrite_config(**{field: "https://other.example.com/x"})
+    with pytest.raises(ImportFailedError, match="OAuth2 endpoints"):
+        import_database(config, overwrite=True, partial_secure_extra=partial)
+
+    stored = json.loads(database.encrypted_extra)["oauth2_client_info"]
+    assert stored == _OAUTH2_CLIENT_INFO
+
+
+def test_import_database_keeps_oauth2_secret_when_endpoints_unchanged(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An overwrite with the same OAuth2 endpoints keeps the stored secret."""
+    from superset.commands.database.importers.v1.utils import import_database
+
+    _import_database_with_oauth2_client(mocker)
+
+    database = import_database(
+        _oauth2_overwrite_config(scope="read write"), overwrite=True
+    )
+
+    stored = json.loads(database.encrypted_extra)["oauth2_client_info"]
+    assert stored == {**_OAUTH2_CLIENT_INFO, "scope": "read write"}
+
+
+def test_import_database_accepts_oauth2_endpoint_change_with_new_secret(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An overwrite that changes an OAuth2 endpoint and supplies a new secret."""
+    from superset.commands.database.importers.v1.utils import import_database
+
+    _import_database_with_oauth2_client(mocker)
+
+    new_uri = "https://other.example.com/token"
+    config = _oauth2_overwrite_config(
+        token_request_uri=new_uri,
+        secret="new-secret",  # noqa: S106
+    )
+    database = import_database(config, overwrite=True)
+
+    stored = json.loads(database.encrypted_extra)["oauth2_client_info"]
+    assert stored["token_request_uri"] == new_uri
+    assert stored["secret"] == "new-secret"  # noqa: S105
 
 
 def test_import_database_never_stores_a_mask_over_an_existing_db(
