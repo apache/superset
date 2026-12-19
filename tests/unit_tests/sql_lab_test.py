@@ -287,6 +287,61 @@ def test_execute_query_converts_stopped_exception_to_sqllab_query_stopped(
         execute_query(query, cursor=cursor, log_params={})
 
 
+def test_execute_query_treats_a_deleted_query_row_as_stopped(
+    mocker: MockerFixture, app: None
+) -> None:
+    """
+    Removing a running query from SQL Lab's history stops it and then deletes
+    its row. The cancelled cursor raises, and refreshing the deleted row raises
+    too; that must end the run as stopped rather than as an unhandled error.
+    """
+    from sqlalchemy.exc import InvalidRequestError
+
+    from superset.sql_lab import SqlLabQueryStoppedException
+
+    query = mocker.MagicMock()
+    query.executed_sql = "SELECT 42 AS answer"
+    query.status = QueryStatus.RUNNING
+    query.limit = 1
+    database = query.database
+    database.allow_dml = False
+    db_engine_spec = database.db_engine_spec
+    db_engine_spec.execute_with_cursor.side_effect = Exception("Query was canceled")
+
+    cursor = mocker.MagicMock()
+    mock_db = mocker.patch("superset.sql_lab.db")
+    mock_db.session.refresh.side_effect = InvalidRequestError(
+        "Could not refresh instance"
+    )
+    mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value = None  # noqa: E501
+
+    with pytest.raises(SqlLabQueryStoppedException):
+        execute_query(query, cursor=cursor, log_params={})
+
+
+def test_execute_query_reraises_refresh_errors_when_the_row_exists(
+    mocker: MockerFixture, app: None
+) -> None:
+    """A refresh failure for a row that is still there is not a stop."""
+    from sqlalchemy.exc import InvalidRequestError
+
+    query = mocker.MagicMock()
+    query.executed_sql = "SELECT 42 AS answer"
+    query.status = QueryStatus.RUNNING
+    query.limit = 1
+    database = query.database
+    database.allow_dml = False
+    database.db_engine_spec.execute_with_cursor.side_effect = Exception("boom")
+
+    cursor = mocker.MagicMock()
+    mock_db = mocker.patch("superset.sql_lab.db")
+    mock_db.session.refresh.side_effect = InvalidRequestError("session is broken")
+    mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value = 1  # noqa: E501
+
+    with pytest.raises(InvalidRequestError):
+        execute_query(query, cursor=cursor, log_params={})
+
+
 def test_get_query_rolls_back_session_before_retrying(
     mocker: MockerFixture, app: SupersetApp
 ) -> None:

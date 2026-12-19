@@ -38,7 +38,7 @@ from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.result import Row as ResultRow
 from sqlalchemy.engine.url import URL
-from sqlalchemy.exc import NoSuchTableError
+from sqlalchemy.exc import NoResultFound, NoSuchTableError
 from sqlalchemy.sql.expression import ColumnClause, Select
 
 from superset import cache_manager, db, is_feature_enabled
@@ -1450,7 +1450,14 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
             # Update the object and wait for the kill signal.
             stats = polled.get("stats", {})
 
-            query = db.session.query(type(query)).filter_by(id=query_id).one()
+            try:
+                query = db.session.query(type(query)).filter_by(id=query_id).one()
+            except NoResultFound:
+                # Removing a running query from SQL Lab stops it, then deletes
+                # the row. If the delete lands first, the missing row is the
+                # only stop signal left.
+                cursor.cancel()
+                break
             if query.status in [QueryStatus.STOPPED, QueryStatus.TIMED_OUT]:
                 cursor.cancel()
                 break

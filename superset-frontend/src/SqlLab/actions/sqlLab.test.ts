@@ -3369,44 +3369,51 @@ test.each([
   QueryState.Started,
 ])('removeQuery stops a %s query before deleting it', async state => {
   isFeatureEnabledMock.mockReturnValue(true);
-  const calls: string[] = [];
-  const post = jest
-    .spyOn(SupersetClient, 'post')
-    .mockImplementation(async ({ endpoint }) => {
-      calls.push(`POST ${endpoint}`);
-      return {} as Response;
-    });
+  // Hold the stop open, so a DELETE that doesn't wait for its response shows
+  // up as a DELETE sent while the stop is still pending.
+  let resolveStop: (response: Response) => void = () => {};
+  const post = jest.spyOn(SupersetClient, 'post').mockImplementation(
+    () =>
+      new Promise<Response>(resolve => {
+        resolveStop = resolve;
+      }),
+  );
   const del = jest
     .spyOn(SupersetClient, 'delete')
-    .mockImplementation(async ({ endpoint }) => {
-      calls.push(`DELETE ${endpoint}`);
-      return {} as Response;
-    });
+    .mockResolvedValue({} as Response);
   const runningQuery = {
     ...queryFixture,
     id: queryId,
     sqlEditorId: 'editor1',
     state,
   };
+  const removeAction = { type: actions.REMOVE_QUERY, query: runningQuery };
   const store = mockStore(initialState);
   try {
-    await store.dispatch(actions.removeQuery(runningQuery));
+    const removal = store.dispatch(actions.removeQuery(runningQuery));
+    // Let every already-settled promise run before checking.
+    await new Promise(resolve => setTimeout(resolve, 0));
 
-    // The stop goes first, while the server still has the query's row.
-    expect(calls).toEqual([
-      'POST /api/v1/query/stop',
-      `DELETE /tabstateview/editor1/query/${queryId}`,
-    ]);
     expect(post).toHaveBeenCalledWith(
       expect.objectContaining({
+        endpoint: '/api/v1/query/stop',
         body: JSON.stringify({ client_id: queryId }),
       }),
     );
+    // The server looks the query up by its row, so nothing may delete that
+    // row before the stop has been answered.
+    expect(del).not.toHaveBeenCalled();
+    expect(store.getActions()).not.toContainEqual(removeAction);
+
+    resolveStop({} as Response);
+    await removal;
+
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(del).toHaveBeenCalledWith({
+      endpoint: `/tabstateview/editor1/query/${queryId}`,
+    });
     expect(store.getActions()).toEqual(
-      expect.arrayContaining([
-        actions.stopQuery(runningQuery),
-        { type: actions.REMOVE_QUERY, query: runningQuery },
-      ]),
+      expect.arrayContaining([actions.stopQuery(runningQuery), removeAction]),
     );
   } finally {
     post.mockRestore();
@@ -3527,6 +3534,7 @@ test('removeQuery still deletes the query when stop handling throws', async () =
   try {
     await store.dispatch(actions.removeQuery(runningQuery));
 
+    expect(post).toHaveBeenCalled();
     expect(del).toHaveBeenCalledTimes(1);
     expect(store.getActions()).toEqual(
       expect.arrayContaining([
