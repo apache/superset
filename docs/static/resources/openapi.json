@@ -14925,6 +14925,9 @@
           "name": {
             "type": "string"
           },
+          "published": {
+            "type": "boolean"
+          },
           "tags": {
             "items": {
               "$ref": "#/components/schemas/TagGetResponseSchema"
