@@ -1119,3 +1119,44 @@ def test_get_dataset_is_not_stored_by_browsers(
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_detect_datetime_formats_unexpected_error_is_logged_not_returned(
+    session: Session,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Unexpected errors in ``detect_datetime_formats`` must be logged server-side
+    and return a generic 500 message instead of raw exception text (CWE-209).
+    """
+    from flask import current_app
+
+    from superset.datasets.api import DatasetRestApi
+    from superset.extensions import appbuilder
+
+    dataset = _create_dataset("test_detect_dttm_error")
+    secret = "postgresql://admin:s3cr3t@10.0.0.5:5432/secret_prod"  # noqa: S105
+
+    mocker.patch.object(security_manager, "raise_for_editorship")
+    mocker.patch(
+        "superset.datasets.datetime_format_detector.DatetimeFormatDetector.detect_all_formats",
+        side_effect=RuntimeError(secret),
+    )
+    mock_logger = mocker.patch("superset.datasets.api.logger")
+
+    api = next(
+        view for view in appbuilder.baseviews if isinstance(view, DatasetRestApi)
+    )
+    # ``detect_datetime_formats`` is not in ``include_route_methods``, so call
+    # past ``@protect`` directly (still exercising ``@safe`` and the body).
+    with current_app.test_request_context(
+        f"/api/v1/dataset/{dataset.id}/detect_datetime_formats", method="POST"
+    ):
+        response = DatasetRestApi.detect_datetime_formats.__wrapped__(api, dataset.id)
+
+    assert response.status_code == 500
+    assert response.json == {
+        "message": "An error occurred while processing the request."
+    }
+    assert secret not in response.get_data(as_text=True)
+    mock_logger.exception.assert_called_once()
