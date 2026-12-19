@@ -122,11 +122,21 @@ CUSTOM_TIME_PRESET_REGEX = re.compile(
 )
 
 
-def validate_json(value: Union[bytes, bytearray, str]) -> None:
+def validate_position_json(value: Union[bytes, bytearray, str]) -> None:
+    """
+    ``position_json`` holds the dashboard layout, a mapping of component id to
+    component. Every reader treats it as one, so a value that parses to a list,
+    ``null`` or a scalar is rejected here rather than stored. An empty value is
+    still accepted, as before.
+    """
+    if not value:
+        return
     try:
-        json.validate_json(value)
+        value_obj = json.loads(value)
     except json.JSONDecodeError as ex:
         raise ValidationError("JSON not valid") from ex
+    if not isinstance(value_obj, dict):
+        raise ValidationError("position_json must be a JSON object")
 
 
 def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
@@ -539,7 +549,8 @@ class DashboardPostSchema(BaseDashboardSchema):
         SubjectReferenceField(metadata={"description": viewers_description})
     )
     position_json = fields.String(
-        metadata={"description": position_json_description}, validate=validate_json
+        metadata={"description": position_json_description},
+        validate=validate_position_json,
     )
     css = fields.String(
         metadata={"description": css_description}, validate=validate_css
@@ -620,7 +631,7 @@ class DashboardPutSchema(DiscardIsManagedExternallyMixin, BaseDashboardSchema):
     position_json = fields.String(
         metadata={"description": position_json_description},
         allow_none=True,
-        validate=validate_json,
+        validate=validate_position_json,
     )
     # Not validated here: a dashboard PUT sends the full object on every save
     # (renaming, moving a chart, editing a filter all resend the unchanged
