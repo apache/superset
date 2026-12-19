@@ -301,6 +301,34 @@ def list_dashboards(filters: List[Filter]) -> DashboardList:
 | `datasource_access` | Access dataset | Query dataset in chart |
 | `database_access` | Access database | Execute SQL in SQL Lab |
 
+### Read-only SQL execution
+
+Set `MCP_SQL_READ_ONLY = True` in `superset_config.py` to restrict the
+`execute_sql` tool on connections that allow DML. The server sets this option
+for every tool call. It defaults to `False`. SQL Lab keeps its existing
+database permissions.
+
+With `read_only=True`, the executor requires exactly one read-only statement per
+request and rejects multi-statement scripts even when every statement is a
+`SELECT`. These requests skip the SQL result cache so the executor checks the
+current query mutator's output on every run.
+
+With `read_only=True` on Oracle, qualify physical columns with their table name
+or alias to distinguish them from zero-argument functions.
+
+During a rolling upgrade, a worker from before read-only support marks a
+read-only job as failed. Upgrade workers before enabling the option if these
+jobs need to run without interruption.
+
+The executor accepts modeled relational queries, including read-only CTEs and
+set operations. It rejects writes, unrecognized syntax and opaque function
+calls. This check uses the statement text. On some engines, the database can
+resolve a column reference or an overloaded function name to a user-defined
+routine. Connect with a read-only warehouse role so the database enforces
+read-only access to tables and views. Limit the role's `EXECUTE` privilege to
+routines that are safe for it to call, since `SECURITY DEFINER` functions run
+with their owner's privileges.
+
 ### Row-Level Security (RLS)
 
 RLS rules filter query results based on user attributes:
