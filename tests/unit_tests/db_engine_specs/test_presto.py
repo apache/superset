@@ -719,7 +719,7 @@ def test_extract_errors_maps_401_to_access_denied() -> None:
             "Table 'default.foo' does not exist",
             {},
             "TABLE_DOES_NOT_EXIST_ERROR",
-            "The table \"'default.foo'\" does not exist. "
+            'The table "default.foo" does not exist. '
             "A valid table must be used to run this query.",
             id="table_does_not_exist",
         ),
@@ -796,37 +796,91 @@ def test_extract_errors_matches_all_custom_error_patterns(
 
 
 @pytest.mark.parametrize(
-    "raw_message,missing_placeholder",
+    "raw_message,expected_error_type,expected_message",
     [
         pytest.param(
-            "Access Denied: Invalid credentials", "username", id="access_denied"
+            "Access Denied: Invalid credentials",
+            "CONNECTION_ACCESS_DENIED_ERROR",
+            'Either the username "" or the password is incorrect.',
+            id="access_denied",
         ),
         pytest.param(
             "Failed to establish a new connection: [Errno 8] nodename nor "
             "servname provided, or not known",
-            "hostname",
+            "CONNECTION_INVALID_HOSTNAME_ERROR",
+            'The hostname "" cannot be resolved.',
             id="invalid_hostname",
         ),
         pytest.param(
             "Failed to establish a new connection: [Errno 60] Operation timed out",
-            "hostname",
+            "CONNECTION_HOST_DOWN_ERROR",
+            'The host "" might be down, and can\'t be reached on port .',
             id="host_down",
         ),
         pytest.param(
             "Failed to establish a new connection: [Errno 61] Connection refused",
-            "port",
+            "CONNECTION_PORT_CLOSED_ERROR",
+            'Port  on hostname "" refused the connection.',
             id="port_closed",
         ),
     ],
 )
-def test_extract_errors_raises_key_error_without_context(
+def test_extract_errors_without_context_blanks_missing_placeholders(
     raw_message: str,
-    missing_placeholder: str,
+    expected_error_type: str,
+    expected_message: str,
+) -> None:
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.errors import SupersetErrorType
+
+    result = PrestoEngineSpec.extract_errors(Exception(raw_message))
+
+    assert len(result) == 1
+    assert result[0].error_type == getattr(SupersetErrorType, expected_error_type)
+    assert result[0].message == expected_message
+
+
+def test_extract_errors_partial_context_keeps_known_values() -> None:
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+
+    result = PrestoEngineSpec.extract_errors(
+        Exception(
+            "Failed to establish a new connection: [Errno 61] Connection refused"
+        ),
+        context={"hostname": "presto.example.com"},
+    )
+
+    assert result[0].message == (
+        'Port  on hostname "presto.example.com" refused the connection.'
+    )
+
+
+@pytest.mark.parametrize(
+    "raw_message,expected_table",
+    [
+        pytest.param(
+            "line 1:15: Table 'default.foo' does not exist",
+            "default.foo",
+            id="quoted",
+        ),
+        pytest.param(
+            "line 1:15: Table hive.default.foo does not exist",
+            "hive.default.foo",
+            id="unquoted",
+        ),
+    ],
+)
+def test_extract_errors_table_does_not_exist_strips_quotes(
+    raw_message: str, expected_table: str
 ) -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
-    with pytest.raises(KeyError, match=missing_placeholder):
-        PrestoEngineSpec.extract_errors(Exception(raw_message))
+    result = PrestoEngineSpec.extract_errors(Exception(raw_message))
+
+    assert result[0].message == (
+        f'The table "{expected_table}" does not exist. '
+        "A valid table must be used to run this query."
+    )
 
 
 def test_extract_errors_returns_first_matching_pattern() -> None:
@@ -967,7 +1021,7 @@ def test_expand_data_flattens_deeply_nested_row_columns() -> None:
     {"PRESTO_EXPAND_DATA": True},
     clear=True,
 )
-def test_expand_data_raises_on_malformed_json_in_array_column() -> None:
+def test_expand_data_leaves_malformed_json_in_array_column() -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
     columns: list[ResultSetColumnType] = [
@@ -979,8 +1033,13 @@ def test_expand_data_raises_on_malformed_json_in_array_column() -> None:
         }
     ]
 
-    with pytest.raises(ValueError, match="Expecting value"):
-        PrestoEngineSpec.expand_data(columns, [{"array_column": "not json"}])
+    result_columns, result_data, expanded = PrestoEngineSpec.expand_data(
+        columns, [{"array_column": "not json"}, {"array_column": "[1, 2]"}]
+    )
+
+    assert [column["column_name"] for column in result_columns] == ["array_column"]
+    assert [row["array_column"] for row in result_data] == ["not json", 1, 2]
+    assert expanded == []
 
 
 @mock.patch.dict(
@@ -988,7 +1047,7 @@ def test_expand_data_raises_on_malformed_json_in_array_column() -> None:
     {"PRESTO_EXPAND_DATA": True},
     clear=True,
 )
-def test_expand_data_raises_on_malformed_json_in_row_column() -> None:
+def test_expand_data_leaves_malformed_json_in_row_column() -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
     columns: list[ResultSetColumnType] = [
@@ -1000,8 +1059,19 @@ def test_expand_data_raises_on_malformed_json_in_row_column() -> None:
         }
     ]
 
-    with pytest.raises(ValueError, match="Expecting value"):
-        PrestoEngineSpec.expand_data(columns, [{"row_column": "not json"}])
+    result_columns, result_data, expanded = PrestoEngineSpec.expand_data(
+        columns, [{"row_column": "not json"}, {"row_column": '["a1"]'}]
+    )
+
+    assert [column["column_name"] for column in result_columns] == [
+        "row_column",
+        "row_column.nested_obj",
+    ]
+    assert result_data == [
+        {"row_column": "not json", "row_column.nested_obj": ""},
+        {"row_column": ["a1"], "row_column.nested_obj": "a1"},
+    ]
+    assert [column["column_name"] for column in expanded] == ["row_column.nested_obj"]
 
 
 def test_get_function_names_lists_presto_functions() -> None:
@@ -1029,14 +1099,22 @@ def test_get_function_names_returns_empty_list_for_no_functions() -> None:
     assert PrestoEngineSpec.get_function_names(database) == []
 
 
-def test_get_function_names_raises_on_dataframe_without_function_column() -> None:
+def test_get_function_names_returns_empty_list_without_function_column() -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
     database = mock.MagicMock()
     database.get_df.return_value = pd.DataFrame()
 
-    with pytest.raises(KeyError, match="Function"):
-        PrestoEngineSpec.get_function_names(database)
+    assert PrestoEngineSpec.get_function_names(database) == []
+
+
+def test_get_function_names_falls_back_to_single_column() -> None:
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+
+    database = mock.MagicMock()
+    database.get_df.return_value = pd.DataFrame({"function": ["abs", "avg"]})
+
+    assert PrestoEngineSpec.get_function_names(database) == ["abs", "avg"]
 
 
 def test_get_function_names_propagates_connection_error() -> None:
@@ -1069,12 +1147,11 @@ def test_get_allow_cost_estimate_version_gate(
 
 
 def test_get_allow_cost_estimate_rejects_unparseable_version() -> None:
-    from packaging.version import InvalidVersion
-
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
-    with pytest.raises(InvalidVersion):
-        PrestoEngineSpec.get_allow_cost_estimate({"version": "not-a-version"})
+    assert (
+        PrestoEngineSpec.get_allow_cost_estimate({"version": "not-a-version"}) is False
+    )
 
 
 def test_estimate_statement_cost() -> None:
@@ -1142,13 +1219,12 @@ def test_query_cost_formatter_omits_missing_estimate_keys() -> None:
     ]
 
 
-def test_query_cost_formatter_raises_on_null_estimate_value() -> None:
+def test_query_cost_formatter_blanks_null_estimate_value() -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
-    with pytest.raises(TypeError):
-        PrestoEngineSpec.query_cost_formatter(
-            [{"estimate": {"outputRowCount": None, "outputSizeInBytes": 1.0}}]
-        )
+    assert PrestoEngineSpec.query_cost_formatter(
+        [{"estimate": {"outputRowCount": None, "outputSizeInBytes": 1.0}}]
+    ) == [{"Output count": "", "Output size": "1 B"}]
 
 
 def test_estimate_query_cost_raises_when_version_too_old(
@@ -1336,17 +1412,20 @@ def test_handle_cursor_ignores_empty_stats(mocker: MockerFixture) -> None:
     assert cursor.poll.call_count == 2
 
 
-def test_handle_cursor_raises_type_error_on_missing_split_counts(
+def test_handle_cursor_skips_progress_on_missing_split_counts(
     mocker: MockerFixture,
 ) -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
     _mock_db, query = _handle_cursor_query(mocker)
+    query.progress = 25
     cursor = _presto_cursor()
-    cursor.poll.side_effect = [{"stats": {"state": "RUNNING"}}]
+    cursor.poll.side_effect = [{"stats": {"state": "RUNNING"}}, None]
 
-    with pytest.raises(TypeError):
-        PrestoEngineSpec.handle_cursor(cursor, query)
+    PrestoEngineSpec.handle_cursor(cursor, query)
+
+    assert query.progress == 25
+    assert cursor.poll.call_count == 2
 
 
 def test_latest_sub_partition_rejects_unknown_field(
