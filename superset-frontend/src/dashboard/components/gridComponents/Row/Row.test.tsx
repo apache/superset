@@ -58,9 +58,15 @@ jest.mock('src/dashboard/util/isEmbedded', () => ({
 jest.mock('src/dashboard/components/dnd/DragDroppable', () => ({
   Draggable: ({
     children,
+    className,
   }: {
     children: (args: object) => React.ReactNode;
-  }) => <div data-test="mock-draggable">{children({})}</div>,
+    className?: string;
+  }) => (
+    <div data-test="mock-draggable" className={className}>
+      {children({})}
+    </div>
+  ),
 
   Droppable: ({
     children,
@@ -192,6 +198,32 @@ test('should render a Draggable', () => {
 
   expect(getByTestId('mock-draggable')).toBeInTheDocument();
   expect(queryByTestId('mock-droppable')).not.toBeInTheDocument();
+});
+
+test('should bound the row drag preview only during the drag gesture', () => {
+  const editing = setup({
+    component: rowWithoutChildren,
+    editMode: true,
+  });
+  const draggable = () => editing.getByTestId('mock-draggable');
+  expect(draggable()).not.toHaveClass('dragdroppable--contain-preview');
+
+  const menu = editing.getByTestId('hover-menu');
+  fireEvent.mouseDown(menu);
+  expect(draggable()).toHaveClass('dragdroppable--contain-preview');
+
+  fireEvent.mouseUp(menu);
+  expect(draggable()).not.toHaveClass('dragdroppable--contain-preview');
+
+  fireEvent.mouseDown(menu);
+  fireEvent.dragEnd(menu);
+  expect(draggable()).not.toHaveClass('dragdroppable--contain-preview');
+
+  fireEvent.mouseDown(menu);
+  editing.rerender(
+    <Row {...props} component={rowWithoutChildren} editMode={false} />,
+  );
+  expect(draggable()).not.toHaveClass('dragdroppable--contain-preview');
 });
 
 test('should skip rendering HoverMenu and DeleteComponentButton when not in editMode', () => {

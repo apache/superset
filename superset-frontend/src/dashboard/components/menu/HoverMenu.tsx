@@ -28,6 +28,9 @@ interface HoverMenuProps {
   innerRef?: RefObject<HTMLDivElement> | null;
   children?: ReactNode;
   onHover?: (data: { isHovered: boolean }) => void;
+  onMouseDown?: () => void;
+  onMouseUp?: () => void;
+  onDragEnd?: () => void;
 }
 
 const HoverStyleOverrides = styled.div`
@@ -76,6 +79,9 @@ function HoverMenu({
   innerRef = null,
   children = null,
   onHover,
+  onMouseDown,
+  onMouseUp,
+  onDragEnd,
 }: HoverMenuProps) {
   const handleMouseEnter = useCallback(() => {
     if (onHover) {
@@ -91,6 +97,7 @@ function HoverMenu({
 
   return (
     <HoverStyleOverrides className="hover-menu-container">
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- preview timing on the drag source, not a control */}
       <div
         ref={innerRef}
         className={cx(
@@ -100,6 +107,9 @@ function HoverMenu({
         )}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
+        onMouseDown={onMouseDown}
+        onMouseUp={onMouseUp}
+        onDragEnd={onDragEnd}
         data-test="hover-menu"
       >
         {children}

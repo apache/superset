@@ -183,6 +183,7 @@ const Row = memo((props: RowProps) => {
   const [isFocused, setIsFocused] = useState(false);
   const [isInView, setIsInView] = useState(false);
   const [hoverMenuHovered, setHoverMenuHovered] = useState(false);
+  const [containDragPreview, setContainDragPreview] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isComponentVisibleRef = useRef(isComponentVisible);
 
@@ -346,6 +347,9 @@ const Row = memo((props: RowProps) => {
         {editMode && (
           <HoverMenu
             onHover={handleMenuHover}
+            onMouseDown={() => setContainDragPreview(true)}
+            onMouseUp={() => setContainDragPreview(false)}
+            onDragEnd={() => setContainDragPreview(false)}
             innerRef={dragSourceRef}
             position="left"
           >
@@ -506,6 +510,13 @@ const Row = memo((props: RowProps) => {
       depth={depth}
       onDrop={handleComponentDrop}
       editMode={editMode}
+      // On from mousedown until mouseup or dragend. Off in view mode so
+      // this transform is not a containing block for position:fixed.
+      className={
+        editMode && containDragPreview
+          ? 'dragdroppable--contain-preview'
+          : undefined
+      }
     >
       {renderChild}
     </Draggable>
