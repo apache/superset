@@ -5308,6 +5308,13 @@ class _CommentNormalizer:
             tokens = self._lexer.tokenize(self._prefix + text)
         except SqlglotError as ex:
             raise _CommentRewriteError("text does not tokenize") from ex
+        except Exception as ex:
+            # Some dialect tokenizers (e.g. Athena's, which composes Trino's
+            # and Hive's) raise bare exceptions like NameError on malformed
+            # module state instead of a SqlglotError subclass, which would
+            # otherwise propagate as an unhandled 500 (see sanitize_clause's
+            # docstring for why this path is reached at all).
+            raise _CommentRewriteError("text does not tokenize") from ex
         carried: list[str] = []
         if self._prefix:
             head = 0

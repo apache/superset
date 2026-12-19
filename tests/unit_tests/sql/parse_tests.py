@@ -6334,6 +6334,36 @@ def test_sanitize_clause(sql: str, expected: str | Exception, engine: str) -> No
             sanitize_clause(sql, engine)
 
 
+def test_sanitize_clause_wraps_bare_tokenizer_exceptions(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Regression test for a Sentry-reported 500: some dialect tokenizers (e.g.
+    Athena's, composed from Trino's and Hive's) can raise bare exceptions
+    like ``NameError`` instead of a ``SqlglotError`` subclass. Those must be
+    wrapped into ``QueryClauseValidationException`` rather than propagating
+    as an unhandled 500 out of ``ChartDataRestApi.data``.
+
+    Only the comment normalizer's tokenizer is broken here: parsing the clause
+    first has to succeed for the normalizer to be reached at all.
+    """
+    real_init = _CommentNormalizer.__init__
+
+    def broken_init(self: _CommentNormalizer, *args: Any, **kwargs: Any) -> None:
+        # Build the normalizer for real, then break only its lexer, so the
+        # initial parse of the clause is untouched.
+        mocker.patch.object(
+            Dialect.get_or_raise(args[2]).__class__,
+            "tokenize",
+            side_effect=NameError("name '_TrinoTokenizer' is not defined"),
+        )
+        real_init(self, *args, **kwargs)
+
+    mocker.patch.object(_CommentNormalizer, "__init__", broken_init)
+    with pytest.raises(QueryClauseValidationException):
+        sanitize_clause("1 = 1", "trino")
+
+
 @pytest.mark.parametrize(
     "engine",
     ["postgresql", "redshift", "cockroachdb", "netezza", "hana", "base", "mysql"],
