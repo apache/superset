@@ -3,6 +3,11 @@ name: Sync requirements for Python dependency PRs
 on:
   pull_request:
     types: [opened, synchronize]
+    # Dependabot pip PRs always touch these. The job-level `if:` still
+    # limits the job to Dependabot; this keeps other PRs from starting a run.
+    paths:
+      - "pyproject.toml"
+      - "requirements/**"
 
 permissions:
   contents: write

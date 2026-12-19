@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -80,19 +81,47 @@ def set_version_etag_by_uuid(
 
 
 class StaleEntityError(Exception):
-    """The request's ``If-Match`` doesn't match the entity's live version."""
+    """The request's ``If-Match`` doesn't match the entity's live version.
+
+    Carries the entity's live validator so the 412 response can return it as
+    the ``ETag`` a client refetching the entity would see.
+    """
+
+    def __init__(self, current_version_uuid: str | None = None) -> None:
+        super().__init__()
+        self.current_version_uuid = current_version_uuid
+
+
+#: A version uuid followed by a ``-<hex digest>`` representation suffix, the
+#: form the dashboard detail GET emits (``"<version_uuid>-<charts hash>"``).
+_REPRESENTATION_SUFFIXED_TAG = re.compile(
+    r"(?P<version>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+    r"-[0-9a-f]+",
+    re.IGNORECASE,
+)
 
 
 def _entity_tag(tag: str) -> str:
-    """Strip the content-coding suffix ``Flask-Compress`` appends to ETags.
+    """Reduce an ETag to the entity version it names.
 
-    A compressed response legitimately carries a different validator than the
-    identity one — Flask-Compress rewrites ``"<uuid>"`` to ``"<uuid>:zstd"``
-    (see ``flask_compress``) — so a client replaying the ETag it read never
-    matches the raw version uuid. Version uuids contain no ``:``, so cutting
-    at the first one recovers the entity identity from either form.
+    Two suffixes are stripped:
+
+    * the content-coding suffix ``Flask-Compress`` appends. A compressed
+      response legitimately carries a different validator than the identity
+      one — Flask-Compress rewrites ``"<uuid>"`` to ``"<uuid>:zstd"`` (see
+      ``flask_compress``) — so a client replaying the ETag it read never
+      matches the raw version uuid. Version uuids contain no ``:``, so
+      cutting at the first one recovers the entity identity from either form.
+    * the representation suffix the dashboard detail GET appends
+      (``"<version_uuid>-<charts hash>"``), which varies the cache validator
+      with the charts the caller can see. That part describes the response,
+      not the stored entity, so a write precondition compares only the
+      version uuid in front of it.
     """
-    return tag.split(":", 1)[0]
+    tag = tag.split(":", 1)[0]
+    if match := _REPRESENTATION_SUFFIXED_TAG.fullmatch(tag):
+        return match.group("version")
+    return tag
 
 
 def is_conditional_write() -> bool:
@@ -119,4 +148,4 @@ def raise_for_stale_write(current_version_uuid: str | None) -> None:
         return
     live = _entity_tag(str(current_version_uuid))
     if not any(_entity_tag(tag) == live for tag in if_match.as_set(True)):
-        raise StaleEntityError()
+        raise StaleEntityError(str(current_version_uuid))
