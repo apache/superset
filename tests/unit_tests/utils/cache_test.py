@@ -453,8 +453,10 @@ def test_set_and_log_cache_set_failure_logs(mocker: MockerFixture) -> None:
     # Should not raise despite the backend failure.
     set_and_log_cache(cache_instance, "my_key", {"df": "small"})
 
-    mock_logger.warning.assert_called_once_with("Could not cache key %s", "my_key")
-    mock_logger.exception.assert_called_once_with(boom)
+    mock_logger.warning.assert_called_once_with(
+        "Could not cache key %s", "my_key", exc_info=True
+    )
+    mock_logger.exception.assert_not_called()
 
 
 def test_set_and_log_cache_times_only_backend_writes(mocker: MockerFixture) -> None:
