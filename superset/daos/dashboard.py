@@ -1769,7 +1769,7 @@ class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):
     id_column_name = "uuid"
 
     @staticmethod
-    def upsert(  # type: ignore[override]
+    def upsert_for_dashboard(
         dashboard: Dashboard, allowed_domains: list[str]
     ) -> EmbeddedDashboard:
         """
@@ -1795,7 +1795,9 @@ class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):
         attributes: dict[str, Any] | None = None,
     ) -> Any:
         """
-        Use EmbeddedDashboardDAO.upsert() instead.
+        Use EmbeddedDashboardDAO.upsert_for_dashboard() instead.
         At least, until we are ok with more than one embedded item per dashboard.
         """
-        raise NotImplementedError("Use EmbeddedDashboardDAO.upsert() instead.")
+        raise NotImplementedError(
+            "Use EmbeddedDashboardDAO.upsert_for_dashboard() instead."
+        )

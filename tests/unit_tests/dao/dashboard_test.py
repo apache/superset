@@ -2450,7 +2450,9 @@ def test_embedded_upsert_creates_the_config(session: Session) -> None:
 
     dashboard = _saved_dashboard(session)
 
-    embedded = EmbeddedDashboardDAO.upsert(dashboard, ["a.example", "b.example"])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(
+        dashboard, ["a.example", "b.example"]
+    )
     session.flush()
 
     assert dashboard.embedded == [embedded]
@@ -2465,11 +2467,11 @@ def test_embedded_upsert_keeps_the_uuid(session: Session) -> None:
     from superset.models.embedded_dashboard import EmbeddedDashboard
 
     dashboard = _saved_dashboard(session)
-    first = EmbeddedDashboardDAO.upsert(dashboard, ["a.example"])
+    first = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, ["a.example"])
     session.flush()
     uuid = first.uuid
 
-    second = EmbeddedDashboardDAO.upsert(dashboard, [])
+    second = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, [])
     session.flush()
 
     assert second is first
@@ -2486,7 +2488,7 @@ def test_embedded_upsert_on_an_unsaved_dashboard(session: Session) -> None:
     dashboard = Dashboard(dashboard_title="new", slices=[])
     session.add(dashboard)
 
-    embedded = EmbeddedDashboardDAO.upsert(dashboard, ["a.example"])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, ["a.example"])
     session.flush()
 
     assert embedded.dashboard_id == dashboard.id
@@ -2502,7 +2504,7 @@ def test_embedded_upsert_leaves_the_session_to_the_dashboard(
     Dashboard.metadata.create_all(session.get_bind())
     dashboard = Dashboard(dashboard_title="new", slices=[])
 
-    embedded = EmbeddedDashboardDAO.upsert(dashboard, ["a.example"])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, ["a.example"])
     assert embedded not in session
     session.flush()
 
@@ -2520,7 +2522,7 @@ def test_embedded_upsert_updates_an_unsaved_config(session: Session) -> None:
     config = EmbeddedDashboard(allow_domain_list="a.example")
     dashboard.embedded = [config]
 
-    embedded = EmbeddedDashboardDAO.upsert(dashboard, ["b.example"])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, ["b.example"])
 
     assert embedded is config
     assert embedded.allowed_domains == ["b.example"]
@@ -2538,7 +2540,7 @@ def test_embedded_upsert_drops_extra_configs(session: Session) -> None:
     session.flush()
     kept_uuid = kept.uuid
 
-    embedded = EmbeddedDashboardDAO.upsert(dashboard, ["c.example"])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, ["c.example"])
     session.flush()
 
     assert embedded.uuid == kept_uuid

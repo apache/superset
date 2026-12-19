@@ -667,67 +667,17 @@ def test_upsert_twice_before_a_flush_gives_one_row(upsert_session: Session) -> N
     assert upsert_session.query(UpsertModel).one().value == "two"
 
 
-def test_upsert_updates_an_item_in_the_session(upsert_session: Session) -> None:
+def test_upsert_hands_the_stored_row_to_update(upsert_session: Session) -> None:
+    """A subclass's ``update`` (``DatabaseDAO``'s, say) reads the stored row."""
     stored = _stored(upsert_session)
 
-    with patch.object(UpsertModelDAO, "find_one_or_none") as find:
-        row = UpsertModelDAO.upsert(stored, {"value": "new"})
-
-    find.assert_not_called()
-    assert row is stored
-    assert row.value == "new"
-
-
-def test_upsert_merges_a_new_item_carrying_a_stored_id(
-    upsert_session: Session,
-) -> None:
-    stored = _stored(upsert_session)
-
-    row = UpsertModelDAO.upsert(
-        UpsertModel(id=stored.id, namespace="app", name="key", value="new")
-    )
-
-    assert row is stored
-    assert row.value == "new"
-    assert upsert_session.query(UpsertModel).count() == 1
-
-
-def test_upsert_reads_lookup_values_from_the_item(upsert_session: Session) -> None:
-    row = UpsertModelDAO.upsert(
-        UpsertModel(namespace="app", name="key"),
-        {"value": "new"},
-        lookup_columns=NATURAL_KEY,
-    )
-
-    assert row in upsert_session.new
-    assert row.value == "new"
-
-
-def test_upsert_rejects_a_new_item_matching_lookup_columns(
-    upsert_session: Session,
-) -> None:
-    _stored(upsert_session)
-
-    with pytest.raises(ValueError, match="already exists"):
+    with patch.object(UpsertModelDAO, "update", wraps=UpsertModelDAO.update) as update:
         UpsertModelDAO.upsert(
-            UpsertModel(namespace="app", name="key", value="new"),
+            {"namespace": "app", "name": "key", "value": "new"},
             lookup_columns=NATURAL_KEY,
         )
 
-
-def test_upsert_merges_back_a_detached_item_whose_row_is_gone(
-    upsert_session: Session,
-) -> None:
-    """``create`` would re-attach the item as stored and never insert it."""
-    stored = _stored(upsert_session)
-    upsert_session.expunge(stored)
-    upsert_session.query(UpsertModel).delete()
-
-    row = UpsertModelDAO.upsert(stored, {"value": "new"})
-
-    assert row in upsert_session.new
-    upsert_session.flush()
-    assert upsert_session.query(UpsertModel).one().value == "new"
+    assert update.call_args.args[0] is stored
 
 
 @pytest.mark.parametrize("lookup_columns", ["name", []])

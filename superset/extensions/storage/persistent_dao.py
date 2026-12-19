@@ -759,8 +759,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
     @classmethod
     def upsert(
         cls,
-        item: ExtensionStorage | None = None,
-        attributes: dict[str, Any] | None = None,
+        attributes: dict[str, Any],
         *,
         lookup_columns: Sequence[str] | None = None,
     ) -> ExtensionStorage:

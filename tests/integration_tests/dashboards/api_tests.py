@@ -640,7 +640,9 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
     ) -> Callable[[], Any]:
         """Return a world_health datasets request with a real guest token."""
         dashboard = db.session.query(Dashboard).filter_by(slug="world_health").one()
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, ["superset.example"])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(
+            dashboard, ["superset.example"]
+        )
         db.session.commit()
         token = security_manager.create_guest_access_token(
             {"username": "labels_guest"},
@@ -5867,7 +5869,9 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         RLS rules apply."""
         mock_build.side_effect = self._write_stub_workbook
         dashboard = db.session.query(Dashboard).filter_by(slug="world_health").first()
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, ["superset.example"])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(
+            dashboard, ["superset.example"]
+        )
         db.session.commit()
         public_role = security_manager.get_public_role()
         export_permission = security_manager.find_permission_view_menu(
@@ -5924,7 +5928,9 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         outcome depends on the Public role (the guest role in this config), so
         the test pins the identity rather than a status code."""
         dashboard = db.session.query(Dashboard).filter_by(slug="world_health").first()
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, ["superset.example"])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(
+            dashboard, ["superset.example"]
+        )
         db.session.commit()
         public_role = security_manager.get_public_role()
         export_permission = security_manager.find_permission_view_menu(

@@ -193,7 +193,7 @@ class TestSecurityGuestTokenApi(SupersetTestCase):
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_post_guest_token_authorized(self):
         self.dash = db.session.query(Dashboard).filter_by(slug="births").first()
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         self.login(ADMIN_USERNAME)
         user = {"username": "bob", "first_name": "Bob", "last_name": "Also Bob"}
         resource = {"type": "dashboard", "id": str(self.embedded.uuid)}
@@ -221,7 +221,7 @@ class TestSecurityGuestTokenApi(SupersetTestCase):
         Security API: Create a guest token with user attributes
         """
         self.dash = db.session.query(Dashboard).filter_by(slug="births").first()
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         self.login(ADMIN_USERNAME)
 
         user = {
@@ -276,7 +276,7 @@ class TestSecurityGuestTokenApi(SupersetTestCase):
         Security API: Create a guest token with empty user attributes
         """
         self.dash = db.session.query(Dashboard).filter_by(slug="births").first()
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         self.login(ADMIN_USERNAME)
 
         user = {
@@ -314,7 +314,7 @@ class TestSecurityGuestTokenApi(SupersetTestCase):
         Security API: Create a guest token with null user attributes
         """
         self.dash = db.session.query(Dashboard).filter_by(slug="births").first()
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         self.login(ADMIN_USERNAME)
 
         user = {
@@ -352,7 +352,7 @@ class TestSecurityGuestTokenApi(SupersetTestCase):
         Security API: Create a guest token without attributes (backward compatibility)
         """
         self.dash = db.session.query(Dashboard).filter_by(slug="births").first()
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         self.login(ADMIN_USERNAME)
 
         user = {
@@ -387,7 +387,7 @@ class TestSecurityGuestTokenApi(SupersetTestCase):
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_post_guest_token_invalid_identity(self) -> None:
         self.dash = db.session.query(Dashboard).filter_by(slug="births").first()
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         self.login(ADMIN_USERNAME)
         user = {"username": "bob\nalice", "first_name": "Bob", "last_name": "Bob"}
         resource = {"type": "dashboard", "id": str(self.embedded.uuid)}
@@ -443,7 +443,7 @@ class TestSecurityGuestTokenApiTokenValidator(SupersetTestCase):
 
     def _get_guest_token_with_rls(self, rls_rule):
         dash = db.session.query(Dashboard).filter_by(slug="births").first()
-        self.embedded = EmbeddedDashboardDAO.upsert(dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dash, [])
         self.login(ADMIN_USERNAME)
         user = {"username": "bob", "first_name": "Bob", "last_name": "Also Bob"}
         resource = {"type": "dashboard", "id": str(self.embedded.uuid)}
