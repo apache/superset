@@ -1613,6 +1613,118 @@ async def test_saved_get_data_rejects_invalid_result_before_consumers(
     assert data["error_type"] == "InvalidQueryResult"
 
 
+_PIVOT_ROLLUP_LEVELS: list[list[str]] = [["region", "city"], ["region"], []]
+
+
+class _GroupingSetsRecorder:
+    seen: list[list[list[str]]] = []
+
+    def __init__(self, query_context: Any) -> None:
+        type(self).seen = [query.grouping_sets for query in query_context.queries]
+
+    def validate(self) -> None: ...
+
+    def run(self) -> dict[str, Any]:
+        return chart_data_command_result(
+            [{"region": "east", "city": "a", "members": 3}],
+            columns=["region", "city", "members"],
+            coltypes=[
+                GenericDataType.STRING,
+                GenericDataType.STRING,
+                GenericDataType.NUMERIC,
+            ],
+        )
+
+
+@pytest.mark.asyncio
+async def test_saved_pivot_get_data_queries_detail_rows_only(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastmcp import Client
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    command_module = importlib.import_module(
+        "superset.commands.chart.data.get_data_command"
+    )
+    chart = SimpleNamespace(
+        id=9,
+        slice_name="Members per location",
+        viz_type="pivot_table_v2",
+        datasource_id=1,
+        datasource_type="table",
+        query_context=json.dumps(
+            {"datasource": {"id": 1, "type": "table"}, "queries": [{}]}
+        ),
+        params=None,
+    )
+    loaded = SimpleNamespace(
+        form_data={"viz_type": "pivot_table_v2"},
+        queries=[SimpleNamespace(grouping_sets=list(_PIVOT_ROLLUP_LEVELS))],
+    )
+    monkeypatch.setattr(
+        module, "find_chart_by_identifier", lambda *_args, **_kwargs: chart
+    )
+    monkeypatch.setattr(
+        module,
+        "validate_chart_dataset",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            is_valid=True, warnings=[], error=None
+        ),
+    )
+    monkeypatch.setattr(module.guest_scope, "is_guest_read", lambda: False)
+    monkeypatch.setattr(
+        "superset.charts.schemas.ChartDataQueryContextSchema.load",
+        lambda self, data: loaded,
+    )
+    monkeypatch.setattr(module, "set_query_context_form_data", lambda *_args: None)
+    monkeypatch.setattr(command_module, "ChartDataCommand", _GroupingSetsRecorder)
+    _GroupingSetsRecorder.seen = []
+
+    async with Client(mcp_server) as client:
+        response = await client.call_tool(
+            "get_chart_data", {"request": {"identifier": 9}}
+        )
+
+    data = json.loads(response.content[0].text)
+    assert _GroupingSetsRecorder.seen == [[]]
+    assert data["data"] == [{"region": "east", "city": "a", "members": 3}]
+
+
+@pytest.mark.asyncio
+async def test_unsaved_pivot_get_data_queries_detail_rows_only(
+    app: Any,
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastmcp import Client
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    _patch_unsaved_get_data(
+        monkeypatch,
+        _GroupingSetsRecorder,
+        {**_UNSAVED_TABLE_FORM_DATA, "viz_type": "pivot_table_v2"},
+    )
+    monkeypatch.setattr(
+        module,
+        "build_query_context_from_form_data",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            queries=[SimpleNamespace(grouping_sets=list(_PIVOT_ROLLUP_LEVELS))],
+            form_data={},
+        ),
+    )
+    _GroupingSetsRecorder.seen = []
+
+    async with Client(mcp_server) as client:
+        await client.call_tool(
+            "get_chart_data", {"request": {"form_data_key": "pivot-rollup"}}
+        )
+
+    assert _GroupingSetsRecorder.seen == [[]]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "value,expected",
@@ -1689,6 +1801,191 @@ async def test_saved_get_data_normalizes_nested_warehouse_cells(
 
     data = json.loads(response.content[0].text)
     assert data["data"] == [{"value": None}, {"value": expected}]
+
+
+async def _call_saved_get_data(
+    monkeypatch: pytest.MonkeyPatch,
+    mcp_server: Any,
+    *,
+    datasource: Any,
+    labels: dict[str, str],
+    run: Any = None,
+    request_extra: dict[str, Any] | None = None,
+    cached_form_data: dict[str, Any] | None = None,
+    query_datasource: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from fastmcp import Client
+
+    from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
+        full_producer_command_result,
+    )
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    command_module = importlib.import_module(
+        "superset.commands.chart.data.get_data_command"
+    )
+    payload = full_producer_command_result(pd.DataFrame({"sum__net": [1, 2]}))
+    chart = SimpleNamespace(
+        id=9,
+        slice_name="Revenue",
+        viz_type="table",
+        datasource_id=1,
+        datasource_type="table",
+        datasource=datasource,
+        query_context=json.dumps(
+            {
+                "datasource": query_datasource or {"id": 1, "type": "table"},
+                "queries": [],
+            }
+        ),
+        params=None,
+    )
+
+    class _Command:
+        def __init__(self, query_context: Any) -> None: ...
+        def validate(self) -> None: ...
+        def run(self) -> dict[str, Any]:
+            return run() if run else payload
+
+    monkeypatch.setattr(
+        module, "find_chart_by_identifier", lambda *_args, **_kwargs: chart
+    )
+    monkeypatch.setattr(
+        module,
+        "validate_chart_dataset",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            is_valid=True, warnings=[], error=None
+        ),
+    )
+    monkeypatch.setattr(module.guest_scope, "is_guest_read", lambda: False)
+    monkeypatch.setattr(module.guest_scope, "guest_dashboard_id", lambda _chart: None)
+    monkeypatch.setattr(
+        "superset.models.dashboard.saved_chart_display_labels",
+        lambda *_args, **_kwargs: labels,
+    )
+    monkeypatch.setattr(
+        "superset.charts.schemas.ChartDataQueryContextSchema.load",
+        lambda self, data: SimpleNamespace(form_data={}, queries=[]),
+    )
+    monkeypatch.setattr(
+        "superset.charts.data.form_data.set_query_context_form_data",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(command_module, "ChartDataCommand", _Command)
+    if cached_form_data is not None:
+        monkeypatch.setattr(
+            module, "get_cached_form_data", lambda _key: json.dumps(cached_form_data)
+        )
+        monkeypatch.setattr(
+            module,
+            "build_query_context_from_form_data",
+            lambda *_args, **_kwargs: SimpleNamespace(queries=[], form_data={}),
+        )
+        monkeypatch.setattr(module, "set_query_context_form_data", lambda *_args: None)
+
+    async with Client(mcp_server) as client:
+        response = await client.call_tool(
+            "get_chart_data", {"request": {"identifier": 9, **(request_extra or {})}}
+        )
+    return json.loads(response.content[0].text)
+
+
+@pytest.mark.asyncio
+async def test_get_chart_data_saved_chart_uses_verbose_labels(
+    mcp_server: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from superset.connectors.sqla.models import SqlaTable
+
+    data = await _call_saved_get_data(
+        monkeypatch,
+        mcp_server,
+        datasource=SqlaTable(),
+        labels={"sum__net": "Net Revenue (USD)"},
+    )
+    assert data["columns"][0]["name"] == "sum__net"
+    assert data["columns"][0]["display_name"] == "Net Revenue (USD)"
+
+
+@pytest.mark.asyncio
+async def test_get_chart_data_never_returns_labels_for_unreturned_columns(
+    mcp_server: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from superset.connectors.sqla.models import SqlaTable
+
+    data = await _call_saved_get_data(
+        monkeypatch,
+        mcp_server,
+        datasource=SqlaTable(),
+        labels={"sum__net": "Net Revenue (USD)", "not_returned": "Secret"},
+    )
+    assert "Secret" not in json.dumps(data)
+
+
+@pytest.mark.asyncio
+async def test_get_chart_data_explore_state_ignores_saved_chart_labels(
+    mcp_server: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from superset.connectors.sqla.models import SqlaTable
+
+    data = await _call_saved_get_data(
+        monkeypatch,
+        mcp_server,
+        datasource=SqlaTable(),
+        labels={"sum__net": "Net Revenue (USD)"},
+        request_extra={"form_data_key": "key"},
+        cached_form_data={**_UNSAVED_TABLE_FORM_DATA, "datasource": "2__table"},
+    )
+    assert data["columns"][0]["name"] == "sum__net"
+    assert data["columns"][0]["display_name"] == "Sum  Net"
+
+
+@pytest.mark.asyncio
+async def test_get_chart_data_stale_query_context_ignores_saved_chart_labels(
+    mcp_server: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from superset.connectors.sqla.models import SqlaTable
+
+    data = await _call_saved_get_data(
+        monkeypatch,
+        mcp_server,
+        datasource=SqlaTable(),
+        labels={"sum__net": "Net Revenue (USD)"},
+        query_datasource={"id": 2, "type": "table"},
+    )
+    assert data["columns"][0]["display_name"] == "Sum  Net"
+
+
+@pytest.mark.asyncio
+async def test_get_chart_data_semantic_view_keeps_title_case(
+    mcp_server: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = await _call_saved_get_data(
+        monkeypatch,
+        mcp_server,
+        datasource=SimpleNamespace(),
+        labels={"sum__net": "Net Revenue (USD)"},
+    )
+    assert data["columns"][0]["display_name"] == "Sum  Net"
+
+
+@pytest.mark.asyncio
+async def test_get_chart_data_error_response_carries_no_labels(
+    mcp_server: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from superset.connectors.sqla.models import SqlaTable
+
+    def _denied() -> dict[str, Any]:
+        raise RuntimeError("denied")
+
+    data = await _call_saved_get_data(
+        monkeypatch,
+        mcp_server,
+        datasource=SqlaTable(),
+        labels={"sum__net": "Net Revenue (USD)"},
+        run=_denied,
+    )
+    assert "error" in data
+    assert "Net Revenue" not in json.dumps(data)
 
 
 class TestUnsavedChartDataQueryConstruction:
@@ -6273,7 +6570,8 @@ class TestQueryContextAccuracyWarning:
         monkeypatch.setattr(
             "superset.charts.schemas.ChartDataQueryContextSchema.load",
             lambda self, payload: SimpleNamespace(
-                queries=payload.get("queries", []), form_data=payload.get("form_data")
+                queries=[SimpleNamespace(**query) for query in payload["queries"]],
+                form_data=payload.get("form_data"),
             ),
         )
         monkeypatch.setattr(module, "set_query_context_form_data", lambda *_a: None)
@@ -6806,3 +7104,150 @@ def test_gauge_exports_and_docs_describe_nonfinite_as_blank(engine: str) -> None
     assert "non-finite floats to null before export" in guide
     assert "indistinguishable from SQL NULL" in guide
     assert "matching CSV and distinguishing them from blank NULL cells" not in guide
+
+
+@pytest.mark.asyncio
+async def test_get_chart_data_returns_time_range_limit_error(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A query outside the time range limits keeps its own error type."""
+    from fastmcp import Client
+
+    from superset.time_range_limits.policy import TimeRangeLimitError
+
+    message = "Range can't be longer than 7 days. This one is 30 days."
+
+    class _Command:
+        def __init__(self, query_context: Any) -> None: ...
+
+        def validate(self) -> None:
+            raise TimeRangeLimitError(
+                "MAX_SPAN_EXCEEDED", message, {"rule": "max_span"}
+            )
+
+        def run(self) -> dict[str, Any]:
+            raise AssertionError("the query must not run")
+
+    _patch_unsaved_get_data(monkeypatch, _Command)
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_chart_data", {"request": {"form_data_key": "over-the-limit"}}
+        )
+
+    payload = result.structured_content.get("result", result.structured_content)
+    assert payload["error_type"] == "TIME_RANGE_LIMIT_ERROR"
+    assert payload["error"] == message
+
+
+def _patch_saved_chart_data(monkeypatch: pytest.MonkeyPatch, command: type) -> Any:
+    """Runs ``execute_chart_data`` for saved chart 201 through ``command``."""
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    chart = SimpleNamespace(
+        id=201,
+        slice_name="Sales",
+        viz_type="table",
+        datasource_id=1,
+        datasource_type="table",
+        query_context=None,
+        params=json.dumps({"viz_type": "table", "all_columns": ["value"]}),
+    )
+
+    class _Factory:
+        def create(self, **_kwargs: Any) -> object:
+            return SimpleNamespace(queries=[], form_data={})
+
+    monkeypatch.setattr(module, "find_chart_by_identifier", lambda *a, **k: chart)
+    monkeypatch.setattr(
+        module,
+        "validate_chart_dataset",
+        lambda *a, **k: SimpleNamespace(is_valid=True, warnings=[], error=None),
+    )
+    monkeypatch.setattr(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand", command
+    )
+    monkeypatch.setattr(
+        "superset.common.query_context_factory.QueryContextFactory", _Factory
+    )
+    monkeypatch.setattr(module, "set_query_context_form_data", lambda *_a: None)
+    return module
+
+
+@pytest.mark.asyncio
+async def test_execute_chart_data_names_the_dashboard_for_the_limits_check(
+    app: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dashboard id passed by a server-side caller reaches the query context,
+    with the chart id, for the time range limits check."""
+    from unittest.mock import AsyncMock
+
+    contexts: list[Any] = []
+
+    class Command:
+        def __init__(self, context: Any) -> None:
+            contexts.append(context)
+
+        def validate(self) -> None: ...
+
+        def run(self) -> dict[str, Any]:
+            return chart_data_command_result(
+                [{"value": 1}],
+                columns=["value"],
+                coltypes=[GenericDataType.NUMERIC],
+            )
+
+    module = _patch_saved_chart_data(monkeypatch, Command)
+
+    with app.test_request_context():
+        await module.execute_chart_data(
+            GetChartDataRequest(identifier=201),
+            AsyncMock(),
+            limit_dashboard_id=6,
+        )
+
+    assert contexts
+    assert contexts[-1].limit_dashboard_id == 6
+    assert contexts[-1].limit_slice_id == 201
+
+
+@pytest.mark.asyncio
+async def test_saved_chart_data_returns_the_limit_error_counted_under_mcp(
+    app: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A saved chart whose query breaks the time range limits keeps the
+    error type, and the rejection is counted under the ``mcp`` path."""
+    from unittest.mock import AsyncMock
+
+    from superset.time_range_limits import telemetry as time_range_telemetry
+    from superset.time_range_limits.policy import TimeRangeLimitError
+
+    message = "Range can't be longer than 7 days. This one is 30 days."
+
+    class Command:
+        def __init__(self, context: Any) -> None: ...
+
+        def validate(self) -> None:
+            raise TimeRangeLimitError(
+                "MAX_SPAN_EXCEEDED", message, {"rule": "max_span", "source": "global"}
+            )
+
+        def run(self) -> dict[str, Any]:
+            raise AssertionError("the query must not run")
+
+    module = _patch_saved_chart_data(monkeypatch, Command)
+    monkeypatch.setattr(time_range_telemetry, "_enabled", lambda: True)
+    counted: list[str] = []
+    monkeypatch.setattr(
+        time_range_telemetry.stats_logger_manager.instance, "incr", counted.append
+    )
+
+    with app.test_request_context():
+        response = await module.execute_chart_data(
+            GetChartDataRequest(identifier=201), AsyncMock()
+        )
+
+    assert response.error_type == "TIME_RANGE_LIMIT_ERROR"
+    assert response.error == message
+    assert counted == ["time_range_limit.rejected.mcp.max_span.global"]

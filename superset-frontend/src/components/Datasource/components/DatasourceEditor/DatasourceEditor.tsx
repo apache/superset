@@ -81,6 +81,7 @@ import {
 } from 'src/database/actions';
 import Mousetrap from 'mousetrap';
 import { clearDatasetCache } from 'src/utils/cachedSupersetGet';
+import { makeUrl } from 'src/utils/navigationUtils';
 import SubjectPicker, {
   normalizeSubjectsToPickerValues,
   type SubjectPickerValue,
@@ -94,8 +95,11 @@ import Field from '../Field';
 import {
   clearDanglingPartitionMapping,
   type ColumnMetadata,
+  type ColumnUsageEntry,
   describeColumnSync,
+  fetchColumnUsage,
   fetchSyncedColumns,
+  listColumnUsage,
   updateColumns,
 } from '../../utils';
 import DatasetUsageTab, { type UsageChart } from './components/DatasetUsageTab';
@@ -289,6 +293,7 @@ interface DatasourceEditorOwnProps {
   setIsEditing?: (isEditing: boolean) => void;
   onPendingSyncChange?: (pending: boolean) => void;
   currencies?: string[];
+  timeRangeLimits?: ReactNode;
 }
 
 interface QueryResultColumn {
@@ -543,10 +548,19 @@ const FieldLabelWithTooltip = styled.div`
   `}
 `;
 
+// Mirrors the Select's rendered height (sizeXL line-height plus antd's
+// vertical padding and border); the date picker defaults to controlHeight.
+// antd derives fontHeight as round(fontSize * lineHeight) but does not type
+// it, so it is computed here from typed tokens.
+// Remove if the two components are aligned upstream.
 const DefaultTimeFilterField = styled(Flex)`
   ${({ theme }) => css`
     button[name='default_time_filter'] {
-      height: ${theme.sizeXL + 2 * (theme.sizeUnit + theme.lineWidth)}px;
+      height: ${
+        theme.sizeXL +
+        theme.controlHeight -
+        Math.round(theme.fontSize * theme.lineHeight)
+      }px;
     }
   `}
 `;
@@ -1090,6 +1104,7 @@ function DatasourceEditor({
   addDangerToast,
   setIsEditing = () => {},
   onPendingSyncChange,
+  timeRangeLimits,
   database,
   runQuery,
   resetQuery,
@@ -1147,6 +1162,9 @@ function DatasourceEditor({
   const [metadataLoading, setMetadataLoading] = useState(false);
   // Fetched source columns awaiting Apply/Discard; the diff is computed at render.
   const [pendingSync, setPendingSync] = useState<ColumnMetadata[] | null>(null);
+  const [columnUsage, setColumnUsage] = useState<
+    ColumnUsageEntry[] | 'loading' | 'failed' | null
+  >(null);
   // How the next `syncMetadata` call runs: as a preview, or from fetched columns.
   const previewNextSync = useRef(false);
   const prefetchedColumns = useRef<ColumnMetadata[] | null>(null);
@@ -2311,15 +2329,93 @@ function DatasourceEditor({
     onPendingSyncChange?.(!!pendingSync);
   }, [pendingSync, onPendingSyncChange]);
 
-  const renderSyncPreview = useCallback(() => {
-    if (!pendingSync) {
+  const syncDescription = useMemo(
+    () =>
+      pendingSync
+        ? describeColumnSync(
+            currentColumns,
+            pendingSync,
+            datasource.main_dttm_col,
+          )
+        : null,
+    [pendingSync, currentColumns, datasource.main_dttm_col],
+  );
+  const affectedColumnsKey = JSON.stringify(
+    syncDescription?.affectedColumns ?? [],
+  );
+
+  useEffect(() => {
+    const columns: string[] = JSON.parse(affectedColumnsKey);
+    if (!datasource.id || columns.length === 0) {
+      setColumnUsage(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setColumnUsage('loading');
+    fetchColumnUsage(datasource.id, columns, controller.signal)
+      .then(usage => setColumnUsage(listColumnUsage(usage)))
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setColumnUsage('failed');
+        }
+      });
+    return () => controller.abort();
+  }, [affectedColumnsKey, datasource.id]);
+
+  const renderColumnUsage = useCallback(() => {
+    if (columnUsage === 'loading') {
+      return <div>{t('Checking what uses these columns...')}</div>;
+    }
+    if (columnUsage === 'failed') {
+      return <div>{t('Could not check what uses these columns.')}</div>;
+    }
+    if (!columnUsage || columnUsage.length === 0) {
       return null;
     }
-    const { lines, removesMainDttmCol } = describeColumnSync(
-      currentColumns,
-      pendingSync,
-      datasource.main_dttm_col,
+    const renderEntries = (entries: ColumnUsageEntry[]) => (
+      <ul>
+        {entries.map(entry => (
+          <li key={entry.key}>
+            {entry.href ? (
+              <a
+                href={makeUrl(entry.href)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {entry.label}
+              </a>
+            ) : (
+              entry.label
+            )}
+          </li>
+        ))}
+      </ul>
     );
+    const used = columnUsage.filter(entry => entry.exact);
+    const possible = columnUsage.filter(entry => !entry.exact);
+    return (
+      <div data-test="sync-preview-usage">
+        {used.length > 0 && (
+          <>
+            <div>{t('Used by:')}</div>
+            {renderEntries(used)}
+          </>
+        )}
+        {possible.length > 0 && (
+          <>
+            <div>{t('May be affected:')}</div>
+            {renderEntries(possible)}
+          </>
+        )}
+      </div>
+    );
+  }, [columnUsage]);
+
+  const renderSyncPreview = useCallback(() => {
+    if (!pendingSync || !syncDescription) {
+      return null;
+    }
+    const { lines, removesMainDttmCol } = syncDescription;
 
     return (
       <Alert
@@ -2333,6 +2429,7 @@ function DatasourceEditor({
                 <div key={line}>{line}</div>
               ))}
             </div>
+            {renderColumnUsage()}
             <Flex gap={theme?.sizeUnit ?? 4}>
               <Button
                 ref={applyButtonRef}
@@ -2358,8 +2455,8 @@ function DatasourceEditor({
     );
   }, [
     pendingSync,
-    currentColumns,
-    datasource.main_dttm_col,
+    syncDescription,
+    renderColumnUsage,
     theme,
     applyPendingSync,
   ]);
@@ -3543,7 +3640,7 @@ function DatasourceEditor({
         key: TABS_KEYS.SETTINGS,
         label: t('Settings'),
         children: (
-          <Row gutter={16}>
+          <Row gutter={timeRangeLimits ? [16, 16] : 16}>
             <Col xs={24} md={12}>
               <FormContainer>
                 {renderSettingsFieldset()}
@@ -3553,6 +3650,15 @@ function DatasourceEditor({
             <Col xs={24} md={12}>
               <FormContainer>{renderAdvancedFieldset()}</FormContainer>
             </Col>
+            {timeRangeLimits && (
+              <Col span={24}>
+                <FormContainer>
+                  <Fieldset title={t('Time range limits')}>
+                    {timeRangeLimits}
+                  </Fieldset>
+                </FormContainer>
+              </Col>
+            )}
           </Row>
         ),
       },
@@ -3587,6 +3693,7 @@ function DatasourceEditor({
       columnToReveal,
       renderSettingsFieldset,
       renderAdvancedFieldset,
+      timeRangeLimits,
       // `renderSpatialTab` is intentionally retained (see its definition above)
       // to preserve its translatable strings; referencing it here keeps it from
       // being flagged as an unused local without rendering the Spatial tab.
