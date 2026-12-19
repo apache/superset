@@ -17,6 +17,7 @@
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import MagicMock
+from zipfile import ZipFile
 
 import click
 import pytest
@@ -116,18 +117,28 @@ def test_export_restores_previous_user(
     command: click.Command,
     command_path: str,
 ) -> None:
-    """The export runs as the chosen user and puts the previous user back after."""
+    """
+    The export runs as the chosen user and puts the previous user back after.
+
+    The real export commands do their work lazily, while the generator is iterated
+    and inside each file's content callback, so the user is checked at both points
+    rather than only when ``run()`` is called.
+    """
     find_user = _mock_export(mocker, command_path)
     export_user = MagicMock(name="alice")
     find_user.return_value = export_user
     previous_user = MagicMock(name="previous")
     g.user = previous_user
 
-    seen_users: list[MagicMock] = []
+    seen_users: dict[str, object] = {}
+
+    def content() -> str:
+        seen_users["content"] = g.user
+        return "key: value\n"
 
     def run() -> Iterator[tuple[str, Callable[[], str]]]:
-        seen_users.append(g.user)
-        return iter([])
+        seen_users["iteration"] = g.user
+        yield "metadata.yaml", content
 
     export_command = mocker.patch(command_path)
     export_command.return_value.run.side_effect = run
@@ -137,5 +148,9 @@ def test_export_restores_previous_user(
     )
 
     assert result.exit_code == 0, result.output
-    assert seen_users == [export_user]
+    assert seen_users == {"iteration": export_user, "content": export_user}
     assert g.user is previous_user
+    with ZipFile(tmp_path / "export.zip") as bundle:
+        names = bundle.namelist()
+    assert len(names) == 1
+    assert names[0].endswith("/metadata.yaml")
