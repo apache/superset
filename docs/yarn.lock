@@ -255,12 +255,12 @@
     package-manager-detector "^1.3.0"
     tinyexec "^1.0.1"
 
-"@apidevtools/json-schema-ref-parser@^15.3.3":
-  version "15.4.0"
-  resolved "https://registry.yarnpkg.com/@apidevtools/json-schema-ref-parser/-/json-schema-ref-parser-15.4.0.tgz#b396b2d4204795889a7b37121f839de2d998853e"
-  integrity sha512-QbMJJlMZd27fZmi7Q+twCqwABlfaO4Qdc1YvbbwkqN2lILfELnfWfw9xFFl6CeF5jAeGQpokUVhvCkhz+rvEGg==
+"@apidevtools/json-schema-ref-parser@^16.0.5":
+  version "16.1.8"
+  resolved "https://registry.yarnpkg.com/@apidevtools/json-schema-ref-parser/-/json-schema-ref-parser-16.1.8.tgz#0852b53633e29d0d039803a4d50ebb42f9c8cbe0"
+  integrity sha512-HkDSHhDEe09zbW4nFr+Aky/6M0F20k9233yWRv3tfs+F4DJq/FwVyvVzVAcrHnpq5Np511fTLafUCy7gyf+p2Q==
   dependencies:
-    js-yaml "^4.2.0"
+    js-yaml "^5.6.0"
 
 "@babel/code-frame@^7.0.0", "@babel/code-frame@^7.10.4", "@babel/code-frame@^7.29.7":
   version "7.29.7"
@@ -7351,11 +7351,6 @@ cross-spawn@^7.0.3:
     shebang-command "^2.0.0"
     which "^2.0.1"
 
-crypto-js@^4.2.0:
-  version "4.2.0"
-  resolved "https://registry.yarnpkg.com/crypto-js/-/crypto-js-4.2.0.tgz#4d931639ecdfd12ff80e8186dba6af2c2e856631"
-  integrity sha512-KALDyEYgpY+Rlob/iriUtjV6d5Eq+Y191A5g4UqLAi8CyGP9N1+FdVbkc1SxKc2r4YAYqG8JzO2KGL+AizD70Q==
-
 crypto-random-string@^4.0.0:
   version "4.0.0"
   resolved "https://registry.yarnpkg.com/crypto-random-string/-/crypto-random-string-4.0.0.tgz#5a3cc53d7dd86183df5da0312816ceeeb5bb1fc2"
@@ -8073,12 +8068,12 @@ dns-packet@^5.2.2:
   dependencies:
     "@leichtgewicht/ip-codec" "^2.0.1"
 
-docusaurus-plugin-openapi-docs@^5.2.0:
-  version "5.2.0"
-  resolved "https://registry.yarnpkg.com/docusaurus-plugin-openapi-docs/-/docusaurus-plugin-openapi-docs-5.2.0.tgz#8318ec90cd21fed023be57696211af7d72fd81db"
-  integrity sha512-MjrfRAMB64uvdxRVz6L9AXWe4QFjCdoBAzYs306yyI3nnXHsFj2lv2FnLA90JV9CAUZaGiYMvvkzBo2Nrkq/9w==
+docusaurus-plugin-openapi-docs@^5.3.0:
+  version "5.3.0"
+  resolved "https://registry.yarnpkg.com/docusaurus-plugin-openapi-docs/-/docusaurus-plugin-openapi-docs-5.3.0.tgz#92fb61ebf40cfcf932060e5f1dc208b7af7c5dcc"
+  integrity sha512-iOpEvmMSyGYAxQkRta4Cd+6GZIV28NKx6wFs00ERTHVKPO6CY/AvjGAxWlKNwpFmMtkKtVlNHKNUVBXwzmzbWw==
   dependencies:
-    "@apidevtools/json-schema-ref-parser" "^15.3.3"
+    "@apidevtools/json-schema-ref-parser" "^16.0.5"
     "@redocly/openapi-core" "^2.25.2"
     allof-merge "^0.6.6"
     chalk "^5.6.2"
@@ -8086,18 +8081,21 @@ docusaurus-plugin-openapi-docs@^5.2.0:
     fs-extra "^11.3.0"
     json-pointer "^0.6.2"
     json5 "^2.2.3"
-    lodash "^4.17.21"
+    lodash "^4.18.1"
+    mdast-util-from-markdown "^2.0.0"
+    mdast-util-gfm "^3.0.0"
+    micromark-extension-gfm "^3.0.0"
     mustache "^4.2.0"
-    openapi-to-postmanv2 "^6.0.0"
+    openapi-to-postmanv2 "^6.4.0"
     postman-collection "^5.0.2"
     slugify "^1.6.6"
     swagger2openapi "^7.0.8"
     xml-formatter "^3.6.6"
 
-docusaurus-theme-openapi-docs@^5.2.0:
-  version "5.2.0"
-  resolved "https://registry.yarnpkg.com/docusaurus-theme-openapi-docs/-/docusaurus-theme-openapi-docs-5.2.0.tgz#6d93a74e2e3cf0ae77d24e1c4144bd2e74a52115"
-  integrity sha512-L0b80LzaMUfr76a9EQXRPCf8nxkEz8Xo6Aknnke1UeE2oXsgoiVki6U+RTE7GmJRjO8zSNKXyckGmGmqqWuHeA==
+docusaurus-theme-openapi-docs@^5.3.0:
+  version "5.3.0"
+  resolved "https://registry.yarnpkg.com/docusaurus-theme-openapi-docs/-/docusaurus-theme-openapi-docs-5.3.0.tgz#7a6d2278e7df9a6060d0c59b3c428bc932bf1214"
+  integrity sha512-kuzivAxAfHSvsaJtHzpNGZKtLSl5P1KEHlgTILNBb8JjfLjJCPSSEM6NnUE6l87/FVCQl9Ry/332zN/7O7m3OA==
   dependencies:
     "@hookform/error-message" "^2.0.1"
     "@reduxjs/toolkit" "^2.8.2"
@@ -8105,9 +8103,8 @@ docusaurus-theme-openapi-docs@^5.2.0:
     buffer "^6.0.3"
     clsx "^2.1.1"
     copy-text-to-clipboard "^3.2.0"
-    crypto-js "^4.2.0"
     file-saver "^2.0.5"
-    lodash "^4.17.21"
+    lodash "^4.18.1"
     pako "^3.0.1"
     path-browserify "^1.0.1"
     postman-code-generators "^2.0.0"
@@ -8115,7 +8112,7 @@ docusaurus-theme-openapi-docs@^5.2.0:
     prism-react-renderer "^2.4.1"
     process "^0.11.10"
     react-hook-form "^7.59.0"
-    react-live "^4.1.8"
+    react-live "^5.0.1"
     react-magic-dropzone "^1.0.1"
     react-markdown "^10.1.0"
     react-modal "^3.16.3"
@@ -9817,7 +9814,7 @@ js-levenshtein@^1.1.6:
   resolved "https://registry.yarnpkg.com/js-tokens/-/js-tokens-4.0.0.tgz#19203fb59991df98e3a287050d4647cdeaf32499"
   integrity sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==
 
-js-yaml@4.1.0, js-yaml@=4.3.2, js-yaml@^4.1.0, js-yaml@^4.2.0, js-yaml@^4.3.0, js-yaml@^4.3.2:
+js-yaml@4.3.0, js-yaml@=4.3.2, js-yaml@^4.1.0, js-yaml@^4.2.0, js-yaml@^4.3.0, js-yaml@^4.3.2, js-yaml@^5.6.0:
   version "4.3.2"
   resolved "https://registry.yarnpkg.com/js-yaml/-/js-yaml-4.3.2.tgz#8e44fb14a2643c59726bb15787b5f1512cb3d3fb"
   integrity sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==
@@ -10115,7 +10112,7 @@ lodash.uniq@^4.5.0:
   resolved "https://registry.yarnpkg.com/lodash.uniq/-/lodash.uniq-4.5.0.tgz#d0225373aeb652adc1bc82e4945339a842754773"
   integrity sha512-xfBaXQd9ryd9dlSDvnvI0lvxfLJlYAZzXomUYzLKtUeOQvOP5piqAWuGtrhWeqaXK9hhoM/iyJc5AV+XfsX3HQ==
 
-lodash@4.17.21, lodash@4.17.23, lodash@4.18.1, lodash@^4.15.0, lodash@^4.17.10, lodash@^4.17.15, lodash@^4.17.20, lodash@^4.17.21, lodash@^4.17.4, lodash@^4.18.1:
+lodash@4.17.23, lodash@4.18.1, lodash@^4.15.0, lodash@^4.17.10, lodash@^4.17.15, lodash@^4.17.20, lodash@^4.17.21, lodash@^4.17.4, lodash@^4.18.1:
   version "4.18.1"
   resolved "https://registry.yarnpkg.com/lodash/-/lodash-4.18.1.tgz#ff2b66c1f6326d59513de2407bf881439812771c"
   integrity sha512-dMInicTPVE8d1e5otfwmmjlxkZoUpiVLwyeTdUsi/Caj/gfzzblBcCE5sRHV/AsjuCmxWrte2TNGSYuCeCq+0Q==
@@ -11585,10 +11582,10 @@ openapi-server-url-templating@^1.3.0:
   dependencies:
     apg-lite "^1.0.4"
 
-openapi-to-postmanv2@^6.0.0:
-  version "6.2.0"
-  resolved "https://registry.yarnpkg.com/openapi-to-postmanv2/-/openapi-to-postmanv2-6.2.0.tgz#2f618bdfa2670f67ae73674d5f28bfb66ee1ee20"
-  integrity sha512-kKGHW5df7Fti9/tpFDNr9oX1ZGLJySuZane7YuehP/gzyVpp/q9tq86g4dRko+PyA7VBkyFN1prXcDoaWOiFNw==
+openapi-to-postmanv2@^6.4.0:
+  version "6.4.6"
+  resolved "https://registry.yarnpkg.com/openapi-to-postmanv2/-/openapi-to-postmanv2-6.4.6.tgz#f88ca5fcebaf19d800e2673953685d128a3fd65a"
+  integrity sha512-6GjS/5nh+SErvNbZacauRHm4n9y38YNuxTMtEmRCb9O+YazsqulEZ15E2m4BcfIrbHzeYGQsYd7kiW1DW6j5TA==
   dependencies:
     ajv "^8.11.0"
     ajv-draft-04 "1.0.0"
@@ -11596,10 +11593,10 @@ openapi-to-postmanv2@^6.0.0:
     async "3.2.6"
     commander "2.20.3"
     graphlib "2.1.8"
-    js-yaml "4.1.0"
+    js-yaml "4.3.0"
     json-pointer "0.6.2"
     json-schema-merge-allof "0.8.1"
-    lodash "4.17.21"
+    lodash "4.18.1"
     neotraverse "0.6.15"
     oas-resolver-browser "2.5.6"
     object-hash "3.0.0"
@@ -12935,13 +12932,22 @@ react-lifecycles-compat@^3.0.0:
   resolved "https://registry.yarnpkg.com/react-lifecycles-compat/-/react-lifecycles-compat-3.0.4.tgz#4f1a273afdfc8f3488a8c516bfda78f872352362"
   integrity sha512-fBASbA6LnOU9dOU2eW7aQ8xmYBSXUIWr+UmF9b1efZBazGNO+rcXT/icdKnYm2pTwcRylVUYwW7H1PHfLekVzA==
 
-react-live@^4.1.6, react-live@^4.1.8:
+react-live@^4.1.6:
   version "4.1.8"
   resolved "https://registry.yarnpkg.com/react-live/-/react-live-4.1.8.tgz#287fb6c5127c2d89a6fe39380278d95cc8e661b6"
   integrity sha512-B2SgNqwPuS2ekqj4lcxi5TibEcjWkdVyYykBEUBshPAPDQ527x2zPEZg560n8egNtAjUpwXFQm7pcXV65aAYmg==
   dependencies:
     prism-react-renderer "^2.4.0"
     sucrase "^3.35.0"
+    use-editable "^2.3.3"
+
+react-live@^5.0.1:
+  version "5.0.1"
+  resolved "https://registry.yarnpkg.com/react-live/-/react-live-5.0.1.tgz#b334d9240380fb623ce3f95c26aabf2f68e2ba34"
+  integrity sha512-DWx3NEsTLClPbluciIopnaaq+wlcKE5nV3oyIuipSnfYmU4JfGdPDFrhpp75bFCbMMzXzRlKMsbLk0aT7tYJ5Q==
+  dependencies:
+    prism-react-renderer "^2.4.1"
+    sucrase "^3.35.1"
     use-editable "^2.3.3"
 
 react-loadable-ssr-addon-v5-slorber@^1.0.3:
@@ -14292,7 +14298,7 @@ stylis@^4.3.4, stylis@^4.3.6:
   resolved "https://registry.yarnpkg.com/stylis/-/stylis-4.4.0.tgz#c5846c9345f4bfc51bd0cbd7ca35a0744f485a5d"
   integrity sha512-5Z9ZpRzfuH6l/UAvCPAPUo3665Nk2wLaZU3x+TLHKVzIz33+sbJqbtrYoC3KD4/uVOr2Zp+L0LySezP9OHV9yA==
 
-sucrase@^3.35.0:
+sucrase@^3.35.0, sucrase@^3.35.1:
   version "3.35.1"
   resolved "https://registry.yarnpkg.com/sucrase/-/sucrase-3.35.1.tgz#4619ea50393fe8bd0ae5071c26abd9b2e346bfe1"
   integrity sha512-DhuTmvZWux4H1UOnWMB3sk0sbaCVOoQZjv8u1rDoTV0HTdGem9hkAZtl4JZy8P2z4Bg0nT+YMeOFyVr4zcG5Tw==
