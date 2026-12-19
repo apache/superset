@@ -17,8 +17,8 @@
 
 from __future__ import annotations
 
-import logging
-from typing import Any
+import copy
+from typing import Any, cast, TYPE_CHECKING
 
 from marshmallow import Schema, validate  # noqa: F401
 from marshmallow.exceptions import ValidationError
@@ -39,7 +39,17 @@ from superset.daos.base import BaseDAO
 from superset.models.core import Database  # noqa: F401
 from superset.utils.decorators import transaction
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from superset.datasets.schemas import ImportV1DatasetSchema
+
+
+def import_validation_error(
+    model_name: str, exceptions: list[ValidationError]
+) -> CommandInvalidError:
+    """Build the import message and preserve the structured validation errors."""
+    return CommandInvalidError(
+        summarize_validation_errors(model_name, exceptions), exceptions
+    )
 
 
 class ImportModelsCommand(BaseCommand):
@@ -71,6 +81,17 @@ class ImportModelsCommand(BaseCommand):
         self._configs: dict[str, Any] = {}
         self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
         self.warnings: list[str] = []
+        self.schemas = dict(self.schemas)
+        if dataset_schema := self.schemas.get("datasets/"):
+            dataset_schema = cast(
+                "ImportV1DatasetSchema", copy.deepcopy(dataset_schema)
+            )
+            dataset_schema.overwrite_existing = self._dataset_overwrite()
+            self.schemas["datasets/"] = dataset_schema
+
+    def _dataset_overwrite(self) -> bool:
+        """Whether this command writes existing bundled datasets."""
+        return False
 
     @staticmethod
     # ruff: noqa: C901
@@ -138,9 +159,7 @@ class ImportModelsCommand(BaseCommand):
         self._prevent_overwrite_existing_model(exceptions)
 
         if exceptions:
-            raise CommandInvalidError(
-                summarize_validation_errors(self.model_name, exceptions), exceptions
-            )
+            raise import_validation_error(self.model_name, exceptions)
 
     def _reused_dependency_uuids(self) -> set[str]:
         """
