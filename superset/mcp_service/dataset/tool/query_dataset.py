@@ -38,7 +38,11 @@ from superset.common.tabular_query import (
     execute_tabular_query,
     validate_query_names,
 )
-from superset.exceptions import OAuth2Error, OAuth2RedirectError, SupersetException
+from superset.exceptions import (
+    OAuth2Error,
+    OAuth2RedirectError,
+    SupersetException,
+)
 from superset.extensions import event_logger
 from superset.mcp_service.chart.query_result import (
     MAX_QUERY_RESULT_ROWS_PER_QUERY,
@@ -83,6 +87,12 @@ from superset.mcp_service.utils.tool_errors import (
     raised_by_host_validation,
     tool_error_message,
 )
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+    UnparsableFilterRangeError,
+)
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils.core import apply_max_row_limit
 from superset.utils.date_parser import is_no_time_range
 
@@ -558,8 +568,12 @@ async def _query_dataset(  # noqa: C901
                 f"row_limit {request.row_limit} was capped to {row_limit} by the "
                 "server's maximum row limit."
             )
-        # time_range is not passed through: the TEMPORAL_RANGE clause is already
-        # in query_filters above, alongside the effective_filters bookkeeping.
+        # TEMPORAL_RANGE is already in query_filters. Do not also set
+        # QueryObject.time_range: relative ranges must keep from_dttm/to_dttm
+        # in the cache key so rollovers re-execute. execute_tabular_query
+        # passes the original range to set_query_context_form_data so Jinja
+        # get_time_filter() still resolves after _apply_granularity strips
+        # that filter from the processed QueryObject.
         query_dict: dict[str, Any] = build_query_dict(
             time_column=granularity,
             metrics=request.metrics,
@@ -586,6 +600,7 @@ async def _query_dataset(  # noqa: C901
                 use_cache=request.use_cache,
                 force=request.force_refresh,
                 cache_timeout=request.cache_timeout,
+                time_range=request.time_range,
             )
 
         query_duration_ms = int((time.time() - start_time) * 1000)
@@ -752,6 +767,23 @@ async def _query_dataset(  # noqa: C901
             ctx, "OAuth2 authentication error", exc, "OAuth2Error", request.dataset_id
         )
 
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as exc:
+        await ctx.error("Time range limits rejected the query")
+        return DatasetError.create(
+            error=exc.error.message,
+            error_type=exc.error.error_type.value,
+        )
+
+    except UnparsableFilterRangeError as exc:
+        # A reversed or unreadable time filter is the caller's input, raised
+        # by the time range limits before the query runs.
+        error_text = tool_error_message("Invalid request", exc)
+        await ctx.warning(error_text)
+        return DatasetError.create(
+            error=error_text,
+            error_type="ValidationError",
+        )
+
     except (CommandException, SupersetException) as exc:
         return await _query_failure(
             ctx,
@@ -837,7 +869,8 @@ async def _finalized_query_dataset(
 ) -> QueryDatasetResponse | DatasetError:
     """Contain and preflight one dataset producer invocation."""
     try:
-        response = await _query_dataset(request, ctx)
+        with limit_path("mcp"):
+            response = await _query_dataset(request, ctx)
     except Exception:
         _log_dataset_failure("Unhandled exception while querying a dataset")
         response = _dataset_internal_error()

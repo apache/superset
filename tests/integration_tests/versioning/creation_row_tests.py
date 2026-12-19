@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120488: the activity stream renders the starting version as its
+"""The activity stream renders the starting version as its
 oldest row — a synthetic ``__creation__`` record derived from the op=0
 shadow row, labelled by ``creation_kind`` (pre_tracking / created /
 imported)."""
@@ -84,9 +84,9 @@ def _delete_all_version_rows(model_cls: type, entity_id: int) -> None:
 class TestActivityCreationRow(SupersetTestCase):
     def test_rebaseline_fixture_removes_change_records(self) -> None:
         """Erasing fixture transactions must not leave orphan change records."""
-        slc: Slice = self._make_chart("sc120488_fixture_cleanup")
+        slc: Slice = self._make_chart("creation_row_fixture_cleanup")
         try:
-            slc.slice_name = "sc120488_fixture_edited"
+            slc.slice_name = "creation_row_fixture_edited"
             db.session.commit()
             assert (
                 db.session.scalar(
@@ -118,15 +118,15 @@ class TestActivityCreationRow(SupersetTestCase):
 
     def test_mixed_create_and_edit_keeps_internal_provenance_private(self) -> None:
         """A creation stamp must not leak into another entity's edit records."""
-        existing: Slice = self._make_chart("sc120488_existing")
+        existing: Slice = self._make_chart("creation_row_existing")
         created: Slice = Slice(
-            slice_name="sc120488_mixed_create",
+            slice_name="creation_row_mixed_create",
             params="{}",
             datasource_type="table",
             datasource_id=1,
         )
         try:
-            existing.slice_name = "sc120488_mixed_edit"
+            existing.slice_name = "creation_row_mixed_edit"
             db.session.add(created)
             db.session.commit()
             records: list[dict[str, Any]]
@@ -137,7 +137,7 @@ class TestActivityCreationRow(SupersetTestCase):
             assert not truncated
             assert any(
                 record["path"] == ["slice_name"]
-                and record["to_value"] == "sc120488_mixed_edit"
+                and record["to_value"] == "creation_row_mixed_edit"
                 for record in records
             )
             assert all(record["action_kind"] is None for record in records)
@@ -153,7 +153,7 @@ class TestActivityCreationRow(SupersetTestCase):
 
     def test_unstamped_historical_creation_stays_unknown(self) -> None:
         """New writer provenance must not relabel existing unstamped history."""
-        slc: Slice = self._make_chart("sc120488_unstamped")
+        slc: Slice = self._make_chart("creation_row_unstamped")
         shadow: sa.Table = version_class(Slice).__table__
         transactions: sa.Table = versioning_manager.transaction_cls.__table__
         try:
@@ -188,7 +188,7 @@ class TestActivityCreationRow(SupersetTestCase):
         db.session.commit()
 
     def test_new_chart_has_one_created_origin_row(self) -> None:
-        slc: Slice = self._make_chart("sc120488_new_chart")
+        slc: Slice = self._make_chart("creation_row_new_chart")
         records: list[dict[str, Any]]
         count: int
         truncated: bool
@@ -204,7 +204,7 @@ class TestActivityCreationRow(SupersetTestCase):
             creation: dict[str, Any] = creations[0]
             assert creation["creation_kind"] == "created"
             assert creation["source"] == "self"
-            assert creation["entity_name"] == "sc120488_new_chart"
+            assert creation["entity_name"] == "creation_row_new_chart"
             # Previewable/restorable: the version_uuid is the one the
             # /versions/ family resolves for the creation transaction.
             assert creation["version_uuid"] == str(
@@ -217,7 +217,7 @@ class TestActivityCreationRow(SupersetTestCase):
             self._cleanup(slc)
 
     def test_new_dashboard_has_one_created_origin_row(self) -> None:
-        dash: Dashboard = Dashboard(dashboard_title="sc120488_new_dash", slug=None)
+        dash: Dashboard = Dashboard(dashboard_title="creation_row_new_dash", slug=None)
         db.session.add(dash)
         db.session.commit()
         records: list[dict[str, Any]]
@@ -237,7 +237,7 @@ class TestActivityCreationRow(SupersetTestCase):
         """An entity re-baselined by the retroactive writer is labelled
         pre_tracking: its op=0 transaction carries the writer's
         action_kind='baseline' stamp."""
-        slc: Slice = self._make_chart("sc120488_pre_tracking")
+        slc: Slice = self._make_chart("creation_row_pre_tracking")
         records: list[dict[str, Any]]
         try:
             # Simulate an entity that predates versioning: no shadow rows.
@@ -245,7 +245,7 @@ class TestActivityCreationRow(SupersetTestCase):
             db.session.commit()
 
             # First save under versioning mints the retroactive baseline.
-            slc.slice_name = "sc120488_pre_tracking_edited"
+            slc.slice_name = "creation_row_pre_tracking_edited"
             db.session.commit()
 
             # pylint: disable=import-outside-toplevel
@@ -268,7 +268,7 @@ class TestActivityCreationRow(SupersetTestCase):
         """An INSERT transaction stamped ACTION_KIND_IMPORT (the importer
         command's stamp) classifies as imported."""
         db.session.info[ACTION_KIND_KEY] = ACTION_KIND_IMPORT
-        slc: Slice = self._make_chart("sc120488_imported")
+        slc: Slice = self._make_chart("creation_row_imported")
         records: list[dict[str, Any]]
         try:
             slc_uuid = slc.uuid
@@ -281,13 +281,13 @@ class TestActivityCreationRow(SupersetTestCase):
             self._cleanup(slc)
 
     def test_pruned_baseline_omits_the_row_cleanly(self) -> None:
-        """Retention pruned the op=0 row (sc-115615 baseline expiry): no
+        """Retention pruned the op=0 row (baseline expiry): no
         synthetic row — the timeline just starts at the oldest survivor."""
-        slc: Slice = self._make_chart("sc120488_pruned")
+        slc: Slice = self._make_chart("creation_row_pruned")
         records: list[dict[str, Any]]
         count: int
         try:
-            slc.slice_name = "sc120488_pruned_edited"
+            slc.slice_name = "creation_row_pruned_edited"
             db.session.commit()
             shadow: sa.Table = version_class(Slice).__table__
             db.session.execute(
@@ -310,7 +310,7 @@ class TestActivityCreationRow(SupersetTestCase):
             self._cleanup(slc)
 
     def test_include_related_never_synthesizes(self) -> None:
-        slc: Slice = self._make_chart("sc120488_related_only")
+        slc: Slice = self._make_chart("creation_row_related_only")
         records: list[dict[str, Any]]
         try:
             slc_uuid = slc.uuid

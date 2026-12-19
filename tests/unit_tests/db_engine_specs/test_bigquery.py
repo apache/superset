@@ -1191,6 +1191,226 @@ def test_fetch_data_keeps_memory_cap_outside_download_scope(
     assert flask_g.bq_memory_limited is True
 
 
+def _storage_batches() -> list[Any]:
+    """Two Storage API record batches with nulls and nested values."""
+    import pyarrow as pa
+
+    schema = pa.schema(
+        [
+            ("n", pa.int64()),
+            ("label", pa.string()),
+            ("ts", pa.timestamp("us", tz="UTC")),
+            ("tags", pa.list_(pa.string())),
+        ]
+    )
+    return [
+        pa.RecordBatch.from_pylist(
+            [
+                {
+                    "n": i,
+                    "label": None if i % 3 == 0 else f"v{i}",
+                    "ts": datetime(2024, 1, 1, 0, 0, i % 60),
+                    "tags": [f"t{i}"] if i % 2 else None,
+                }
+                for i in range(start, start + 5)
+            ],
+            schema=schema,
+        )
+        for start in (0, 5)
+    ]
+
+
+def _storage_cursor(
+    mocker: MockerFixture,
+    batches: list[Any],
+    *,
+    bqstorage_client: Any = None,
+    uses_storage: bool = True,
+    billing_project: str = "my-project",
+) -> tuple[Any, list[tuple[Any, ...]]]:
+    """
+    A BigQuery DB-API cursor over ``batches`` read from the Storage API, and
+    the rows the DB-API itself returns for them.
+    """
+    from google.cloud.bigquery.dbapi import _helpers as dbapi_helpers, Cursor
+
+    def storage_rows() -> Any:
+        # bigquery_storage_v1.reader._ArrowStreamParser.to_rows
+        for batch in batches:
+            for row in zip(*batch.columns, strict=True):
+                yield dict(zip(batch.schema.names, row, strict=True))
+
+    dbapi_rows = [
+        row.values() for row in dbapi_helpers.to_bq_table_rows(storage_rows())
+    ]
+    connection = SimpleNamespace(
+        _client=None,
+        _bqstorage_client=bqstorage_client
+        if bqstorage_client is not None
+        else mock.sentinel.bqstorage_client,
+    )
+    cursor = Cursor(connection)
+    cursor.description = [
+        (name, "STRING", None, None, None, None, True)
+        for name in batches[0].schema.names
+    ]
+    query_rows = mock.MagicMock()
+    query_rows._should_use_bqstorage.return_value = uses_storage
+    query_rows._table.project = "my-project"
+    query_rows._billing_project = billing_project
+    query_rows.to_arrow_iterable.return_value = iter(batches)
+    cursor._query_rows = query_rows
+
+    # What ``Cursor.fetchall`` returns when it reads these batches itself.
+    mocker.patch.object(
+        Cursor,
+        "fetchall",
+        autospec=True,
+        side_effect=lambda _cursor: list(
+            dbapi_helpers.to_bq_table_rows(storage_rows())
+        ),
+    )
+    return cursor, dbapi_rows
+
+
+def test_download_fetch_reads_storage_batches_by_column(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A download reads the Storage API record batches a column at a time instead
+    of converting every cell through the DB-API, and returns the same rows.
+    """
+    from google.cloud.bigquery.dbapi import Cursor
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    flask_g, _ = _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, dbapi_rows = _storage_cursor(mocker, _storage_batches())
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor, limit=100)
+
+    assert result == dbapi_rows
+    assert [type(value) for value in result[1]] == [
+        type(value) for value in dbapi_rows[1]
+    ]
+    Cursor.fetchall.assert_not_called()
+    cursor._query_rows.to_arrow_iterable.assert_called_once_with(
+        bqstorage_client=mock.sentinel.bqstorage_client, max_stream_count=1
+    )
+    # The rows are consumed, as after ``fetchall``.
+    assert cursor.fetchmany(10) == []
+    assert flask_g.bq_memory_limited is False
+    assert flask_g.bq_memory_limited_row_count == 10
+
+
+def test_download_fetch_storage_batches_honor_fetch_many_limit(
+    mocker: MockerFixture,
+) -> None:
+    """The column read keeps ``BaseEngineSpec.fetch_data``'s row limit."""
+    from superset.db_engine_specs.base import LimitMethod
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    mocker.patch.object(BigQueryEngineSpec, "limit_method", LimitMethod.FETCH_MANY)
+    cursor, dbapi_rows = _storage_cursor(mocker, _storage_batches())
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor, limit=7)
+
+    assert result == dbapi_rows[:7]
+
+
+def test_download_fetch_without_storage_read_uses_dbapi(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A result the DB-API would page through the REST API (small or cached
+    results) keeps the DB-API fetch, whose value conversion differs.
+    """
+    from google.cloud.bigquery.dbapi import Cursor
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, dbapi_rows = _storage_cursor(mocker, _storage_batches(), uses_storage=False)
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor)
+
+    assert result == dbapi_rows
+    Cursor.fetchall.assert_called_once()
+    cursor._query_rows.to_arrow_iterable.assert_not_called()
+
+
+def test_download_fetch_result_in_other_project_uses_dbapi(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A result table outside the client's project keeps the DB-API read, whose
+    read session is opened in the table's project.
+    """
+    from google.cloud.bigquery.dbapi import Cursor
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, dbapi_rows = _storage_cursor(
+        mocker, _storage_batches(), billing_project="other-project"
+    )
+
+    with fetch_memory_cap_disabled():
+        result = BigQueryEngineSpec.fetch_data(cursor)
+
+    assert result == dbapi_rows
+    Cursor.fetchall.assert_called_once()
+    cursor._query_rows.to_arrow_iterable.assert_not_called()
+
+
+def test_download_fetch_after_fetching_started_uses_dbapi(
+    mocker: MockerFixture,
+) -> None:
+    """Rows the DB-API already started reading are not read a second time."""
+    from google.cloud.bigquery.dbapi import Cursor
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, _ = _storage_cursor(mocker, _storage_batches())
+    cursor._query_data = iter(())
+
+    with fetch_memory_cap_disabled():
+        BigQueryEngineSpec.fetch_data(cursor)
+
+    Cursor.fetchall.assert_called_once()
+    cursor._query_rows.to_arrow_iterable.assert_not_called()
+
+
+def test_download_fetch_storage_error_is_mapped(mocker: MockerFixture) -> None:
+    """A Storage API failure surfaces like any other fetch error."""
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
+
+    _patch_bq_fetch_deps(mocker, max_mb=200)
+    cursor, _ = _storage_cursor(mocker, _storage_batches())
+    cursor._query_rows.to_arrow_iterable.side_effect = RuntimeError("stream reset")
+    mapped = mocker.patch.object(
+        BigQueryEngineSpec,
+        "get_dbapi_mapped_exception",
+        return_value=ValueError("mapped"),
+    )
+
+    with fetch_memory_cap_disabled(), pytest.raises(ValueError, match="mapped"):
+        BigQueryEngineSpec.fetch_data(cursor)
+
+    assert str(mapped.call_args.args[0]) == "stream reset"
+
+
 @pytest.mark.parametrize("max_mb", [None, 0])
 def test_fetch_data_memory_cap_can_be_disabled(
     mocker: MockerFixture, max_mb: int | None
@@ -1837,7 +2057,9 @@ def test_get_catalog_names_quota_exceeded(mocker: MockerFixture) -> None:
 
     client = mock.Mock()
     client.list_projects.side_effect = Forbidden(
-        "Quota exceeded: Your user exceeded quota for concurrent projects.list requests"
+        "Quota exceeded: Your user exceeded quota for concurrent projects.list "
+        "requests",
+        errors=[{"reason": "quotaExceeded"}],
     )
     mocker.patch.object(BigQueryEngineSpec, "_get_client", return_value=client)
 
@@ -1855,6 +2077,28 @@ def test_get_catalog_names_other_forbidden_propagates(mocker: MockerFixture) -> 
 
     client = mock.Mock()
     client.list_projects.side_effect = Forbidden("permission denied")
+    mocker.patch.object(BigQueryEngineSpec, "_get_client", return_value=client)
+
+    with pytest.raises(Forbidden):
+        BigQueryEngineSpec.get_catalog_names(mock.MagicMock(), mock.MagicMock())
+
+
+def test_get_catalog_names_forbidden_mentioning_quota_propagates(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that a 403 is only rewritten based on its structured reason, not on
+    the word "quota" appearing in the message.
+    """
+    from google.api_core.exceptions import Forbidden
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = mock.Mock()
+    client.list_projects.side_effect = Forbidden(
+        "Caller does not have permission on the quota project my-quota-project",
+        errors=[{"reason": "forbidden"}],
+    )
     mocker.patch.object(BigQueryEngineSpec, "_get_client", return_value=client)
 
     with pytest.raises(Forbidden):

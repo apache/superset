@@ -57,20 +57,21 @@ function isInHiddenSubtree(el: HTMLElement) {
   return false;
 }
 
-function mockMeasurements() {
+function mockMeasurements(fullTableHeight = FULL_TABLE_HEIGHT, thWidth = 60) {
   jest
     .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
     .mockImplementation(function mockClientHeight(this: HTMLElement) {
       if (isInHiddenSubtree(this)) return 0;
       if (this.tagName === 'THEAD') return TOTAL_HEADER_HEIGHT;
       if (this.tagName === 'TFOOT') return TOTAL_FOOTER_HEIGHT;
-      if (this.tagName === 'TABLE') return FULL_TABLE_HEIGHT;
+      if (this.tagName === 'TABLE') return fullTableHeight;
       return 0;
     });
   jest
     .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
     .mockImplementation(function mockRect(this: HTMLElement) {
-      const width = this.tagName === 'TH' && !isInHiddenSubtree(this) ? 60 : 0;
+      const width =
+        this.tagName === 'TH' && !isInHiddenSubtree(this) ? thWidth : 0;
       return {
         width,
         height: 0,
@@ -213,6 +214,90 @@ test('sticky header/footer width matches the body, independent of the scrollbar-
   expect(footerDiv.className).toBe(bodyDiv.className);
 
   jest.restoreAllMocks();
+});
+
+// The measured `<table>` height includes its header and footer, so a table
+// whose total height fits in `MAX_HEIGHT` needs no vertical scrollbar, even
+// though it is taller than the body-only space left once the header and
+// footer are taken out (`MAX_HEIGHT - TOTAL_HEADER_HEIGHT - TOTAL_FOOTER_HEIGHT`).
+test.each([
+  ['shorter than', MAX_HEIGHT - 20],
+  ['exactly', MAX_HEIGHT],
+])(
+  'sticky table has no vertical scrollbar when its full height is %s the available height',
+  (_label, fullTableHeight) => {
+    mockMeasurements(fullTableHeight);
+    expect(fullTableHeight).toBeGreaterThan(
+      MAX_HEIGHT - TOTAL_HEADER_HEIGHT - TOTAL_FOOTER_HEIGHT,
+    );
+
+    try {
+      const { container } = render(<StickyTableHarness />);
+
+      const root = container.querySelector(
+        '[data-test="sticky-root"] > div',
+      ) as HTMLDivElement;
+      const [headerDiv, bodyDiv, footerDiv] = Array.from(
+        root.children,
+      ) as HTMLDivElement[];
+
+      // `scrollbarGutter: 'stable'` is only set when the layout decides it
+      // needs a vertical scrollbar.
+      expect(bodyDiv.style.scrollbarGutter).toBe('');
+      expect(headerDiv.style.scrollbarGutter).toBe('');
+      expect(footerDiv.style.scrollbarGutter).toBe('');
+      expect(root.style.height).toBe(`${fullTableHeight}px`);
+      expect(bodyDiv.style.height).toBe(
+        `${fullTableHeight - TOTAL_HEADER_HEIGHT - TOTAL_FOOTER_HEIGHT}px`,
+      );
+    } finally {
+      jest.restoreAllMocks();
+    }
+  },
+);
+
+test('sticky table has a vertical scrollbar when its full height exceeds the available height', () => {
+  mockMeasurements(MAX_HEIGHT + 1);
+
+  try {
+    const { container } = render(<StickyTableHarness />);
+
+    const root = container.querySelector(
+      '[data-test="sticky-root"] > div',
+    ) as HTMLDivElement;
+    const bodyDiv = root.children[1] as HTMLDivElement;
+
+    expect(bodyDiv.style.scrollbarGutter).toBe('stable');
+    expect(root.style.height).toBe(`${MAX_HEIGHT}px`);
+  } finally {
+    jest.restoreAllMocks();
+  }
+});
+
+// With columns wider than `MAX_WIDTH`, the horizontal scrollbar takes its own
+// height out of the container, so a table that only just fits `MAX_HEIGHT`
+// still overflows vertically once that scrollbar is drawn.
+test('sticky table has a vertical scrollbar when a horizontal scrollbar pushes it past the available height', () => {
+  // Two columns at 200px each overflow the 300px-wide container.
+  mockMeasurements(MAX_HEIGHT, 200);
+
+  try {
+    const { container } = render(<StickyTableHarness />);
+
+    const root = container.querySelector(
+      '[data-test="sticky-root"] > div',
+    ) as HTMLDivElement;
+    const [headerDiv, bodyDiv, footerDiv] = Array.from(
+      root.children,
+    ) as HTMLDivElement[];
+
+    expect(bodyDiv.style.scrollbarGutter).toBe('stable');
+    expect(headerDiv.style.scrollbarGutter).toBe('stable');
+    expect(footerDiv.style.scrollbarGutter).toBe('stable');
+    expect(root.style.height).toBe(`${MAX_HEIGHT}px`);
+  } finally {
+    jest.restoreAllMocks();
+  }
 });
 
 function installResizeObserverMock() {
