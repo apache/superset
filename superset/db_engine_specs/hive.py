@@ -37,6 +37,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.sql.expression import ColumnClause, Select
 
 from superset import db
@@ -558,10 +559,17 @@ class HiveEngineSpec(PrestoEngineSpec):
         query_id = query.id
         while polled.operationState in unfinished_states:
             # Queries don't terminate when user clicks the STOP button on SQL LAB.
-            # Refresh session so that the `query.status` modified in stop_query in
-            # views/core.py is reflected here.
-            db.session.refresh(query)
-            query = db.session.query(type(query)).filter_by(id=query_id).one()
+            # Expire the row so the reload below reflects the `query.status` that
+            # QueryDAO.stop_query recorded.
+            db.session.expire(query)
+            try:
+                query = db.session.query(type(query)).filter_by(id=query_id).one()
+            except NoResultFound:
+                # Removing a running query from SQL Lab stops it, then deletes
+                # the row. If the delete lands first, the missing row is the
+                # only stop signal left.
+                cursor.cancel()
+                break
             if query.status == QueryStatus.STOPPED:
                 cursor.cancel()
                 break
