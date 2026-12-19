@@ -53,8 +53,8 @@ pytest tests/unit_tests/specific_test.py
 # Run with coverage
 pytest --cov=superset
 
-# Run tests in parallel
-pytest -n auto
+# Run unit tests in parallel
+pytest -n auto tests/unit_tests/
 
 # Run only unit tests
 pytest tests/unit_tests/
@@ -62,6 +62,32 @@ pytest tests/unit_tests/
 # Run only integration tests
 pytest tests/integration_tests/
 ```
+
+### Running the integration tests in parallel
+
+The integration tests share a metadata database, Redis and a Celery worker,
+so they can't simply be run with `pytest -n`. `scripts/python_tests.sh` sets
+up the metadata database (`superset db upgrade`, `superset init`,
+`superset load-test-users`) and then runs them, and with
+`PYTEST_XDIST_WORKERS` it gives each pytest-xdist worker its own copy of
+that database, its own examples database, its own cache key prefix and its
+own Celery worker and queue. This only works with SQLite metadata and
+examples databases, and needs Redis running (`REDIS_HOST`/`REDIS_PORT`):
+
+```bash
+export SUPERSET__SQLALCHEMY_DATABASE_URI="sqlite:///$PWD/.temp/superset.db?check_same_thread=true"
+export SUPERSET__SQLALCHEMY_EXAMPLES_URI="sqlite:///$PWD/.temp/examples.db?check_same_thread=true"
+PYTEST_XDIST_WORKERS=4 ./scripts/python_tests.sh
+```
+
+With MySQL or PostgreSQL, leave `PYTEST_XDIST_WORKERS` unset and the script
+runs the suite serially, as CI does; start a Celery worker yourself for the
+tests that need one.
+
+`XDIST_CELERY=0` skips starting the per-worker Celery workers. Each xdist
+worker still sends its tasks to its own queue (`celery_gw0`, `celery_gw1`,
+...), which nothing consumes then, so use it only for runs that leave out
+the tests that wait on Celery (async queries, reports, `celery_tests.py`).
 
 ## Testing Alerts & Reports with Celery and MailHog
 
