@@ -28,7 +28,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from flask import current_app as app, has_request_context
-from flask_babel import gettext as __
+from flask_babel import gettext as __, lazy_gettext as _
 from marshmallow import fields, Schema
 from sqlalchemy import text, types
 from sqlalchemy.engine.reflection import Inspector
@@ -116,6 +116,10 @@ OBJECT_DOES_NOT_EXIST_REGEX = re.compile(
 SYNTAX_ERROR_REGEX = re.compile(
     "syntax error line (?P<line>.+?) at position (?P<position>.+?) "
     "unexpected '(?P<syntax_error>.+?)'."
+)
+
+ACCOUNT_SUSPENDED_REGEX = re.compile(
+    r"account is suspended due to lack of payment method", re.IGNORECASE
 )
 
 logger = logging.getLogger(__name__)
@@ -331,6 +335,14 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
                 'near "%(syntax_error)s". Then, try running your query again.'
             ),
             SupersetErrorType.SYNTAX_ERROR,
+            {},
+        ),
+        ACCOUNT_SUSPENDED_REGEX: (
+            _(
+                "This Snowflake account is suspended due to a lack of payment "
+                "method. Please contact your Snowflake account administrator."
+            ),
+            SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
             {},
         ),
     }
