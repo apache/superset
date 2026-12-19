@@ -1854,6 +1854,7 @@ class TestSecurityManager(SupersetTestCase):
     def test_raise_for_access_query(self, mock_can_access, mock_is_editor):
         query = Mock(
             database=get_example_database(),
+            executed_sql=None,
             schema="bar",
             sql="SELECT * FROM foo",
             catalog=None,
@@ -1900,6 +1901,7 @@ class TestSecurityManager(SupersetTestCase):
         """
         query = Mock(
             database=get_example_database(),
+            executed_sql=None,
             schema="bar",
             sql="SELECT * FROM foo",
             catalog=None,
@@ -1930,6 +1932,7 @@ class TestSecurityManager(SupersetTestCase):
         """
         query = Mock(
             database=get_example_database(),
+            executed_sql=None,
             schema="bar",
             sql="SELECT * FROM table_with_no_dataset",
             catalog=None,
@@ -1960,6 +1963,7 @@ class TestSecurityManager(SupersetTestCase):
         """
         query = Mock(
             database=get_example_database(),
+            executed_sql=None,
             schema="bar",
             sql="SELECT * FROM foo",
             catalog=None,
@@ -1991,6 +1995,7 @@ class TestSecurityManager(SupersetTestCase):
         """
         query = Mock(
             database=get_example_database(),
+            executed_sql=None,
             schema="bar",
             sql="SELECT * FROM foo",
             catalog=None,
@@ -2018,6 +2023,7 @@ class TestSecurityManager(SupersetTestCase):
         """
         query = Mock(
             database=get_example_database(),
+            executed_sql=None,
             schema="bar",
             sql="SELECT * FROM foo",
             catalog=None,
@@ -2046,6 +2052,7 @@ class TestSecurityManager(SupersetTestCase):
         """
         query = Mock(
             database=get_example_database(),
+            executed_sql=None,
             schema="bar",
             sql="SELECT * FROM foo",
             catalog=None,
@@ -2112,6 +2119,7 @@ class TestSecurityManager(SupersetTestCase):
         """
         query = Mock(
             database=get_example_database(),
+            executed_sql=None,
             schema="public",
             # CALL on Postgres parses as exp.Command with no parseable
             # literal, yielding zero extracted tables.
@@ -2205,6 +2213,7 @@ class TestSecurityManager(SupersetTestCase):
         """
         query = Mock(
             database=get_example_database(),
+            executed_sql=None,
             schema="bar",
             sql="SELECT * FROM table_with_no_dataset",
             catalog=None,

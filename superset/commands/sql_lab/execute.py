@@ -17,10 +17,13 @@
 # pylint: disable=too-few-public-methods, too-many-arguments
 from __future__ import annotations
 
+import dataclasses
 import logging
 from typing import Any, cast, Optional, TYPE_CHECKING
+from uuid import uuid4
 
 from flask_babel import gettext as __
+from sqlalchemy import inspect
 from sqlalchemy.exc import SQLAlchemyError
 
 from superset import db
@@ -32,10 +35,10 @@ from superset.exceptions import (
     SupersetErrorsException,
     SupersetGenericErrorException,
     SupersetParseError,
-    SupersetSecurityException,
 )
 from superset.models.core import Database
 from superset.models.sql_lab import Query
+from superset.sql.execution.utils import _extract_errors
 from superset.sql.parse import SQLScript
 from superset.sqllab.command_status import SqlJsonExecutionStatus
 from superset.sqllab.exceptions import (
@@ -43,8 +46,14 @@ from superset.sqllab.exceptions import (
     SqlLabException,
 )
 from superset.sqllab.execution_context_convertor import ExecutionContextConvertor
-from superset.sqllab.limiting_factor import LimitingFactor
-from superset.sqllab.utils import scan_partition_macros
+from superset.sqllab.query_preparation import (
+    connection_revision,
+    execution_inputs,
+    preparation_error,
+    PREPARATION_KEY,
+)
+from superset.sqllab.utils import scan_partition_macros, set_query_limit
+from superset.utils.dates import now_as_float
 from superset.utils.decorators import transaction
 
 if TYPE_CHECKING:
@@ -102,7 +111,15 @@ class ExecuteSqlCommand(BaseCommand):
         """Runs arbitrary sql and returns data as json"""
         try:
             query = self._try_get_existing_query()
-            if self.is_query_handled(query):
+            if self._execution_context.prepared_query_id:
+                status = self._resume_prepared_query()
+            elif query is not None and query.status in (
+                QueryStatus.PREPARING,
+                QueryStatus.PREPARED,
+                QueryStatus.DISCARDED,
+            ):
+                raise preparation_error()
+            elif self.is_query_handled(query):
                 self._execution_context.set_query(query)  # type: ignore
                 status = SqlJsonExecutionStatus.QUERY_ALREADY_CREATED
             else:
@@ -122,13 +139,12 @@ class ExecuteSqlCommand(BaseCommand):
                 "payload": self._execution_context_convertor.serialize_payload(),
             }
         except (SupersetErrorException, SupersetErrorsException):
-            # to make sure we raising the original
-            # SupersetErrorsException || SupersetErrorsException
+            # Preserve the HTTP status and error details on the original exception.
             raise
         except QueryIsForbiddenToAccessException as ex:
             # A security denial is raised as it is, so the API answers it with
             # 403; any other failure of the access check stays a 500.
-            if isinstance(ex.exception, SupersetSecurityException):
+            if ex.status == 403:
                 raise
             raise SqlLabException(self._execution_context, exception=ex) from ex
         except Exception as ex:
@@ -136,6 +152,7 @@ class ExecuteSqlCommand(BaseCommand):
 
     def _try_get_existing_query(self) -> Query | None:
         return self._query_dao.find_one_or_none(
+            skip_base_filter=True,
             client_id=self._execution_context.client_id,
             user_id=self._execution_context.user_id,
             sql_editor_id=self._execution_context.sql_editor_id,
@@ -156,18 +173,7 @@ class ExecuteSqlCommand(BaseCommand):
         try:
             logger.info("Triggering query_id: %i", query.id)
 
-            # Partition macros (e.g. ``latest_partition``) query the table they
-            # name while the template renders, so those tables are checked
-            # before rendering. The template is then rendered once, and that
-            # rendered text is what is checked and executed, so the checked
-            # text and the executed text are the same string even when a
-            # template renders differently from one call to the next.
-            self._validate_partition_macro_access(query)
-            self._execution_context.set_query(query)
-            rendered_query = self._sql_query_render.render(self._execution_context)
-            self._validate_rendered_access(query, rendered_query)
-            self._validate_query_has_statements(rendered_query)
-            self._set_query_limit_if_required(rendered_query)
+            rendered_query = self._render_query(query)
             self._query_dao.update(
                 query, {"limit": self._execution_context.query.limit}
             )
@@ -186,9 +192,192 @@ class ExecuteSqlCommand(BaseCommand):
             return self._sql_json_executor.execute(
                 self._execution_context, rendered_query, self._log_params
             )
-        except Exception:
-            self._query_dao.update(query, {"status": QueryStatus.FAILED})
+        except Exception as ex:
+            self._record_pending_query_failure(query, ex)
             raise
+
+    def prepare_warning(self) -> dict[str, Any]:
+        """Prepare using execution's renderer, assess, and retain a hidden attempt."""
+        from superset.commands.sql_lab.estimate import QueryEstimationCommand
+
+        context = self._execution_context
+        if not context.client_id or context.select_as_cta or context.prepared_query_id:
+            raise preparation_error()
+        estimator = QueryEstimationCommand(
+            {
+                "database_id": context.database_id,
+                "sql": context.sql,
+                "catalog": context.catalog,
+                "schema": context.schema,
+                "template_params": context.template_params,
+                "query_limit": context.limit,
+                "check_warning": True,
+            }
+        )
+        context.set_database(estimator.load_database())
+        enabled = estimator.get_enabled_check()
+        if enabled is None:
+            return {"result": {"action": "proceed"}}
+        if self._try_get_existing_query() is not None:
+            raise preparation_error()
+        query = context.create_query()
+        assert context.database is not None
+        query.database = context.database
+        query.status = QueryStatus.PREPARING
+        context.set_query(query)
+        self._save_new_query(query)
+        try:
+            rendered = self._render_query(query)
+            prepared_sql, reason = estimator._prepare_warning_sql(query, rendered)
+            assessment = estimator.assess_prepared_sql(prepared_sql, reason, enabled)
+            identifier = str(uuid4())
+            query.set_extra_json_key(
+                PREPARATION_KEY,
+                {
+                    "id": identifier,
+                    "inputs": execution_inputs(context),
+                    "rendered_sql": rendered,
+                    "assessed_sql": prepared_sql,
+                    "connection_revision": connection_revision(context.database),
+                },
+            )
+            extra_json = query.extra_json
+            # Do not flush the local object over a concurrent cancellation.
+            with db.session.no_autoflush:
+                changed = (
+                    db.session.query(Query)
+                    .filter(Query.id == query.id, Query.status == QueryStatus.PREPARING)
+                    .update(
+                        {
+                            Query.status: QueryStatus.PREPARED,
+                            Query.extra_json: extra_json,
+                            Query.limit: query.limit,
+                            Query.limiting_factor: query.limiting_factor,
+                        },
+                        synchronize_session=False,
+                    )
+                )
+            db.session.expire(query)
+            db.session.commit()  # pylint: disable=consider-using-transaction
+            if not changed:
+                raise preparation_error()
+            return {"result": assessment, "prepared_query_id": identifier}
+        except Exception:
+            from superset.sqllab.query_preparation import discard_preparation
+
+            # End the failed transaction before saving cancellation independently.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            try:
+                discard_preparation(context.client_id_or_short_id)
+            except SQLAlchemyError:
+                db.session.rollback()  # pylint: disable=consider-using-transaction
+                logger.exception("Failed to discard SQL Lab preparation")
+            raise
+
+    def _render_query(self, query: Query) -> str:
+        """Use the existing access checks and renderer for execution and assessment."""
+        self._validate_partition_macro_access(query)
+        self._execution_context.set_query(query)
+        rendered = self._sql_query_render.render(self._execution_context)
+        self._validate_rendered_access(query, rendered)
+        self._validate_query_has_statements(rendered)
+        self._set_query_limit_if_required(rendered)
+        return rendered
+
+    def _resume_prepared_query(self) -> SqlJsonExecutionStatus:
+        """Claim one owned preparation and dispatch without rendering its template."""
+        from superset.sql_lab import prepare_sql_for_execution
+        from superset.sqllab.query_preparation import validate_prepared_sql
+
+        context = self._execution_context
+        context.set_database(self._get_the_query_db())
+        query = (
+            db.session.query(Query)
+            .filter(
+                Query.client_id == context.client_id, Query.user_id == context.user_id
+            )
+            .one_or_none()
+        )
+        if query is None:
+            raise preparation_error()
+        preparation = query.extra.get(PREPARATION_KEY, {})
+        if (
+            preparation.get("id") != context.prepared_query_id
+            or preparation.get("inputs") != execution_inputs(context)
+            or preparation.get("connection_revision")
+            != connection_revision(query.database)
+        ):
+            raise preparation_error()
+        context.set_query(query)
+        self._validate_rendered_access(query, preparation["rendered_sql"])
+        if query.status not in (
+            QueryStatus.PREPARED,
+            QueryStatus.PREPARING,
+            QueryStatus.DISCARDED,
+        ):
+            return SqlJsonExecutionStatus.QUERY_ALREADY_CREATED
+        if query.status != QueryStatus.PREPARED:
+            raise preparation_error()
+        script = prepare_sql_for_execution(query, preparation["rendered_sql"])
+        validate_prepared_sql(query, script)
+        claimed = (
+            db.session.query(Query)
+            .filter(Query.id == query.id, Query.status == QueryStatus.PREPARED)
+            .update(
+                {
+                    Query.status: QueryStatus.PENDING,
+                    Query.start_time: now_as_float(),
+                    Query.sql_editor_id: context.sql_editor_id,
+                    Query.tab_name: context.tab_name,
+                },
+                synchronize_session=False,
+            )
+        )
+        db.session.commit()  # pylint: disable=consider-using-transaction
+        db.session.refresh(query)
+        if not claimed:
+            if query.status == QueryStatus.DISCARDED:
+                raise preparation_error()
+            return SqlJsonExecutionStatus.QUERY_ALREADY_CREATED
+        try:
+            return self._sql_json_executor.execute(
+                context, preparation["rendered_sql"], self._log_params
+            )
+        except Exception as ex:
+            self._record_pending_query_failure(query, ex)
+            raise
+
+    @staticmethod
+    def _record_pending_query_failure(query: Query, ex: Exception) -> None:
+        """Save a pending query failure without replacing a worker or stop outcome."""
+        # Read identity without loading expired fields from a failed transaction.
+        identity = inspect(query).identity
+        if identity is None:
+            # A transient query has no persisted row to mark as failed.
+            return
+        query_id = identity[0]
+        try:
+            # The pending row was committed for the worker. Roll back partial
+            # changes before saving its failure outside the failing transaction.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            changed = (
+                db.session.query(Query)
+                .filter(Query.id == query_id, Query.status == QueryStatus.PENDING)
+                .update({Query.status: QueryStatus.FAILED}, synchronize_session=False)
+            )
+            if changed:
+                # The conditional update holds the row lock through commit.
+                db.session.refresh(query)
+                query.error_message = str(ex)
+                query.end_time = now_as_float()
+                query.set_extra_json_key(
+                    "errors",
+                    [dataclasses.asdict(error) for error in _extract_errors(ex, query)],
+                )
+            db.session.commit()  # pylint: disable=consider-using-transaction
+        except Exception:  # pylint: disable=broad-except
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            logger.exception("Query %s: Failed to save execution failure", query_id)
 
     def _get_the_query_db(self) -> Database:
         mydb: Any = self._database_dao.find_by_id(self._execution_context.database_id)
@@ -315,21 +504,11 @@ class ExecuteSqlCommand(BaseCommand):
         )
 
     def _set_query_limit(self, rendered_query: str) -> None:
-        db_engine_spec = self._execution_context.database.db_engine_spec  # type: ignore
-        limits = [
-            db_engine_spec.get_limit_from_sql(rendered_query),
+        set_query_limit(
+            self._execution_context.query,
+            rendered_query,
             self._execution_context.limit,
-        ]
-        if limits[0] is None or limits[0] > limits[1]:  # type: ignore
-            self._execution_context.query.limiting_factor = LimitingFactor.DROPDOWN
-        elif limits[1] > limits[0]:  # type: ignore
-            self._execution_context.query.limiting_factor = LimitingFactor.QUERY
-        else:  # limits[0] == limits[1]
-            self._execution_context.query.limiting_factor = (
-                LimitingFactor.QUERY_AND_DROPDOWN
-            )
-        self._execution_context.query.limit = min(
-            lim for lim in limits if lim is not None
+            self._execution_context.database.db_engine_spec,  # type: ignore
         )
 
 

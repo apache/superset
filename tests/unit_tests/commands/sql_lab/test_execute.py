@@ -369,7 +369,7 @@ def test_run_sql_json_exec_from_scratch_commits_recomputed_limit_before_dispatch
 def _make_command_with_rendered_sql(
     rendered_sql: str,
 ) -> tuple[ExecuteSqlCommand, MagicMock, MagicMock]:
-    execution_context = MagicMock()
+    execution_context = MagicMock(prepared_query_id=None)
     execution_context.template_params = {}
     execution_context.select_as_cta = False
     execution_context.database.db_engine_spec.engine = "sqlite"

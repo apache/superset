@@ -3056,7 +3056,9 @@ test('updates the tab state in the backend', async () => {
       ];
       const store = mockStore({
         sqlLab: {
-          queries,
+          queryEditors: [oldQueryEditor],
+          unsavedQueryEditor: {},
+          queries: Object.fromEntries(queries.map(query => [query.id, query])),
           tables,
         },
       });
@@ -3134,7 +3136,9 @@ test('clears a deleted database before migrating the tab state', async () => {
       };
       const store = mockStore({
         sqlLab: {
-          queries: [],
+          queryEditors: [oldQueryEditor],
+          unsavedQueryEditor: {},
+          queries: {},
           tables: [staleTable],
           databases: { 1: {}, 99: {} },
         },
@@ -3208,7 +3212,9 @@ test.each([
       };
       const store = mockStore({
         sqlLab: {
-          queries: [],
+          queryEditors: [oldQueryEditor],
+          unsavedQueryEditor: {},
+          queries: {},
           tables: [],
           databases: { 99: {} },
         },
