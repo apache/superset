@@ -1,0 +1,236 @@
+---
+title: User Deprovisioning
+sidebar_position: 5
+---
+
+# User Deprovisioning
+
+Superset checks your identity provider (IdP) only when a user logs in. When someone leaves your organization, their Superset account stays active: existing sessions and API keys keep working, and `AUTH_ROLES_SYNC_AT_LOGIN` never runs because they no longer log in.
+
+The `users.deprovision` Celery task closes this gap. It deactivates (never deletes) users who left, so access is revoked and the account can be re-enabled later. Superset rejects inactive users for sessions, JWTs and API keys alike.
+
+The task is **not scheduled by default** and **runs in dry-run mode by default**.
+
+## Example and flow
+
+### Example
+
+1. Friday: an employee leaves. IT suspends their account in the identity provider.
+2. Superset does not know. Their user is still `active`, and their API key still returns data.
+3. The next `users.deprovision` run asks the adapter. It answers "deprovisioned" for that email.
+4. In dry-run mode the run only logs the user id. Once dry-run is off, Superset sets `active = False`.
+5. From then on their session and API key are rejected.
+
+### Flow
+
+```mermaid
+flowchart TD
+    A[celery beat] --> B[users.deprovision]
+    B --> C["adapter.statuses(emails)"]
+    C --> D{"plan()"}
+    D -->|already inactive| S1[skip]
+    D -->|unknown to adapter| S2[ignore]
+    D -->|excluded role| S3[report only]
+    D -->|match ratio too low or over cap| X[abort, change nothing, log error]
+    D -->|deprovisioned| E{dry run?}
+    E -->|yes| L[log user ids]
+    E -->|no| F[deactivate orphaned report schedules]
+    F --> G["active = False"]
+```
+
+| Departed user | Before | After |
+| --- | --- | --- |
+| Session | works | rejected |
+| API key | works | rejected |
+| Reports owned only by them | keep failing or running as them | deactivated |
+
+## How it works
+
+1. Load all Superset users.
+2. Ask the configured adapter which of the active users' emails are deprovisioned.
+3. Apply the safety checks below. If any check fails, nothing changes and the run logs an error.
+4. In dry-run mode, log the user ids that would change. Otherwise set `active = False`. Alerts and reports that would be left with nobody to run them are deactivated too, as when a user is deleted.
+
+Logs contain user ids only, not emails or names.
+
+### Safety checks
+
+| Check | Behavior |
+| --- | --- |
+| Unknown users | Emails the adapter does not mention are never touched. |
+| Match ratio | If fewer than `USER_DEPROVISIONING_MIN_MATCH_RATIO` of active users appear in the adapter's answer, the run aborts. This catches truncated or wrong responses. |
+| Per-run cap | If more than `USER_DEPROVISIONING_MAX_PER_RUN` users match, the run aborts instead of deactivating a subset. |
+| Protected accounts | Users with a role in `USER_DEPROVISIONING_EXCLUDED_ROLES` (default `Admin`), the accounts named in the `*_EXECUTORS` settings or `SUPERSET_CACHE_WARMUP_USER`, and the last active user with the `AUTH_ROLE_ADMIN` role are logged for manual review, never deactivated. A user whose role changes while the run waits for the provider is checked again before deactivation. |
+| Already inactive | Skipped. |
+
+## Configuration
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `USER_DEPROVISIONING_PROVIDER` | `None` | An adapter instance with `statuses(emails) -> {email: True if deprovisioned}`. |
+| `USER_DEPROVISIONING_DRY_RUN` | `True` | Log only. |
+| `USER_DEPROVISIONING_MAX_PER_RUN` | `10` | Abort above this many users. |
+| `USER_DEPROVISIONING_MIN_MATCH_RATIO` | `0.8` | Abort below this share of matched active users. |
+| `USER_DEPROVISIONING_EXCLUDED_ROLES` | `["Admin"]` | Roles that are reported only. |
+
+Add the task to your Celery beat schedule. The task module is already in the default `CeleryConfig.imports`; add it if you override `imports`.
+
+```python
+from celery.schedules import crontab
+
+class CeleryConfig:
+    imports = (..., "superset.tasks.user_deprovisioning")
+    beat_schedule = {
+        # ... your existing entries ...
+        "users.deprovision": {
+            "task": "users.deprovision",
+            "schedule": crontab(minute=0, hour=3),
+        },
+    }
+```
+
+## Rollout
+
+1. Configure an adapter and keep `USER_DEPROVISIONING_DRY_RUN = True`.
+2. Run it for one to two weeks and read the logs (`user_deprovisioning: dry run, would deactivate user ids [...]`). Check each id.
+3. If the first run aborts on the cap because of a legitimate backlog, raise `USER_DEPROVISIONING_MAX_PER_RUN` once, then lower it again.
+4. Set `USER_DEPROVISIONING_DRY_RUN = False`.
+
+To run once by hand:
+
+```bash
+celery --app=superset.tasks.celery_app:app call users.deprovision
+```
+
+The worker log shows the result, and each deactivation also adds a `user_deprovisioning_deactivate` entry to **Settings > Action Log** with the user's id only. To undo a mistaken deactivation, first stop the adapter from reporting the user as deprovisioned, or give them a role in `USER_DEPROVISIONING_EXCLUDED_ROLES`; otherwise the next run deactivates them again. Then re-enable the user in **Settings > List Users** and turn back on the alerts and reports the run switched off for them in **Alerts & Reports**.
+
+## Built-in Slack adapter
+
+`SlackUserDeprovisioningProvider` treats a deactivated Slack account as a departed user. It reuses the Slack connection of Alerts & Reports (`SLACK_API_TOKEN`, proxy, timeout and rate-limit retries), so it adds no dependency and no token setting.
+
+1. Give the Slack app the bot scopes `users:read` and `users:read.email`.
+2. Configure Superset:
+
+```python
+from superset.tasks.user_deprovisioning_slack import SlackUserDeprovisioningProvider
+
+USER_DEPROVISIONING_PROVIDER = SlackUserDeprovisioningProvider()
+```
+
+How it decides:
+
+- It fetches the whole user list and matches emails locally. Superset emails are never sent to Slack.
+- Bots are ignored.
+- If an email has several Slack accounts, the person is active when any of them is not deactivated.
+- Guests (single- and multi-channel) are left unknown, because contractors and external partners often have a Slack state that says nothing about their Superset access.
+- Emails not found in Slack are unknown and untouched.
+- An empty user list or a Slack API error aborts the run without changes.
+
+Slack is not an identity provider. This adapter works when your Slack workspace mirrors employment, for example when accounts are provisioned and deactivated by your SSO. If people can leave the company and keep a Slack account, use another adapter.
+
+## Writing an adapter
+
+Superset ships one adapter, for Slack (above). For anything else it defines a small interface, and you implement it for the system that knows who left. An adapter is an object with one method:
+
+```python
+class UserDeprovisioningProvider(Protocol):
+    def statuses(self, emails: Collection[str]) -> Mapping[str, bool]: ...
+```
+
+- `emails` are the lowercase emails of active Superset users.
+- Return `{email: True}` for deprovisioned and `{email: False}` for still active.
+- Leave out emails you cannot judge. They are never touched.
+- Raise on any error. A failed run changes nothing, so never return a partial or empty answer.
+
+Set an instance in `superset_config.py`:
+
+```python
+USER_DEPROVISIONING_PROVIDER = MyProvider()
+```
+
+The Google, Okta and HR sketches further down are examples only. They are not included in Superset, and they are not tested against the real services. Keep credentials in a secret store, not in source control.
+
+### Google Workspace (Directory API)
+
+Needs the Admin SDK API enabled, a service account with a custom admin role that has **Users > Read** (or domain-wide delegation limited to the `admin.directory.user.readonly` scope), and the `google-auth` package.
+
+```python
+from google.auth.transport.requests import AuthorizedSession
+from google.oauth2 import service_account
+
+SCOPE = "https://www.googleapis.com/auth/admin.directory.user.readonly"
+
+class GoogleDirectory:
+    def __init__(self, info: dict, domain: str):
+        creds = service_account.Credentials.from_service_account_info(info, scopes=[SCOPE])
+        self.session, self.domain = AuthorizedSession(creds), domain
+
+    def statuses(self, emails):
+        gone, params = {}, {"customer": "my_customer", "maxResults": 500}
+        while True:
+            resp = self.session.get(
+                "https://admin.googleapis.com/admin/directory/v1/users", params=params, timeout=30
+            )
+            # A failed page must abort the run, not look like a short directory.
+            resp.raise_for_status()
+            body = resp.json()
+            for u in body.get("users", []):
+                suspended = bool(u.get("suspended") or u.get("archived"))
+                for addr in [u["primaryEmail"], *u.get("aliases", []), *u.get("nonEditableAliases", [])]:
+                    gone[addr.lower()] = suspended
+            if not body.get("nextPageToken"):
+                break
+            params["pageToken"] = body["nextPageToken"]
+        if not gone:
+            raise RuntimeError("empty directory")
+        return {e: gone.get(e, True) for e in emails if e.endswith("@" + self.domain)}
+```
+
+Note: the API reference does not say where secondary-domain addresses appear. Check that your alias-domain addresses are in the directory output before relying on this, because an address that is missing is reported as deprovisioned.
+
+### Okta
+
+```python
+import requests
+
+class Okta:
+    def statuses(self, emails):
+        out = {}
+        for email in emails:
+            # requests errors and raise_for_status() put the URL, and so the
+            # email, in their message: report the type or status code only.
+            try:
+                r = requests.get(
+                    "https://example.okta.com/api/v1/users",
+                    params={"search": f'profile.email eq "{email}"'},
+                    headers={"Authorization": f"SSWS {OKTA_TOKEN}"}, timeout=30,
+                )
+            except requests.RequestException as ex:
+                raise RuntimeError(f"Okta request failed: {type(ex).__name__}") from None
+            if not r.ok:
+                raise RuntimeError(f"Okta returned HTTP {r.status_code}")
+            if r.json():
+                out[email] = r.json()[0]["status"] in {"DEPROVISIONED", "SUSPENDED"}
+        return out
+```
+
+### SCIM or an HR system
+
+Read the active flag from your SCIM server or HR export.
+
+```python
+import requests
+
+class HrSystem:
+    def statuses(self, emails):
+        r = requests.get("https://hr.example.com/api/employees", timeout=30)
+        r.raise_for_status()
+        employed = {e["email"].lower(): e["active"] for e in r.json()}
+        return {e: not employed[e] for e in emails if e in employed}
+```
+
+## Limits
+
+- Only the Superset account is deactivated. Revoke access to the databases Superset connects to separately.
+- Matching is by email. Users without an email are never matched by an adapter.
+- The task does not remove roles or delete users.
