@@ -3082,6 +3082,30 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
     ) -> Optional[str]:
         return f"[{database_name}].[{dataset_name}](id:{dataset_id})"
 
+    def is_item_public(self, permission_name: str, view_name: str) -> bool:
+        """
+        Return whether the view/permission is granted to the public role.
+
+        FAB's ``@protect``/``@permission_name`` decorators call this directly
+        (bypassing ``can_access``) to gate anonymous API access, e.g.
+        ``DashboardRestApi.get_list``. ``get_public_role`` underneath can hit
+        SQLAlchemy's ``RuntimeError: deque mutated during iteration`` --
+        a transient race in SQLAlchemy's class-level event-listener deques
+        under concurrent ``event.listen``/``event.remove`` calls, the same
+        class of error already retried elsewhere (e.g. ``_has_view_access``).
+        Retry once before giving up.
+
+        :param permission_name: The FAB permission name
+        :param view_name: The FAB view-menu name
+        :returns: Whether the public role is granted this permission/view
+        """
+        try:
+            return super().is_item_public(permission_name, view_name)
+        except RuntimeError as ex:
+            if "deque mutated during iteration" not in str(ex):
+                raise
+            return super().is_item_public(permission_name, view_name)
+
     def can_access(self, permission_name: str, view_name: str) -> bool:
         """
         Return True if the user can access the FAB permission/view, False otherwise.
