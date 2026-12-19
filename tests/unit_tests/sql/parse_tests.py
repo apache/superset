@@ -2711,6 +2711,74 @@ def test_has_mutation_tsql_batch_reads_mssql(sql: str) -> None:
     assert not SQLScript(sql, "mssql").has_mutation()
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH LOG",
+            id="tsql_raiserror_log_after_set",
+        ),
+        pytest.param(
+            "BEGIN\nSET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH LOG\nEND",
+            id="tsql_raiserror_log_in_block",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR (N'a %s', 16, 1, @x) WITH NOWAIT, LOG",
+            id="tsql_raiserror_log_in_option_list",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nraiserror ('audit', 16, 1) with log",
+            id="tsql_raiserror_log_lower_case",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('a %d', 16, 1, LEN('x')) WITH LOG",
+            id="tsql_raiserror_log_nested_parens",
+        ),
+    ],
+)
+def test_has_mutation_tsql_raiserror_with_log(sql: str) -> None:
+    """`RAISERROR ... WITH LOG` writes the message to the server's error log."""
+    assert SQLScript(sql, "mssql").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1)",
+            id="tsql_raiserror_no_options",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH NOWAIT",
+            id="tsql_raiserror_nowait",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('WITH LOG', 16, 1)",
+            id="tsql_raiserror_log_in_message",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH NOWAIT\nSELECT 1 AS log",
+            id="tsql_raiserror_option_list_ends",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1) WITH NOWAIT,",
+            id="tsql_raiserror_trailing_comma",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR 50000 'log'",
+            id="tsql_raiserror_without_argument_list",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nRAISERROR ('audit', 16, 1",
+            id="tsql_raiserror_unclosed_argument_list",
+        ),
+    ],
+)
+def test_has_mutation_tsql_raiserror_without_log(sql: str) -> None:
+    """`RAISERROR` without the `LOG` option only returns a message."""
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
 def test_has_mutation_tsql_call_after_unbalanced_paren() -> None:
     """A `)` with no opening parenthesis is no `TOP` operand, so `CALL` runs."""
     assert SQLScript("SET NOCOUNT ON SELECT a) CALL p", "mssql").has_mutation()

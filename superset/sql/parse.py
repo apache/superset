@@ -2905,7 +2905,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
         if word not in self._TSQL_MUTATING_KEYWORDS:
-            return False
+            # `RAISERROR (...) WITH LOG` writes the message to the server's
+            # error log, as `xp_logevent` does.
+            return word == "RAISERROR" and self._tsql_raiserror_logs(words, index)
         # `FOR UPDATE` declares an updatable cursor, and `MERGE JOIN` /
         # `MERGE UNION` are join and union hints.
         if word == "UPDATE" and previous and previous.text.upper() == "FOR":
@@ -2917,6 +2919,33 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             and following is not None
             and following.text.upper() in {"JOIN", "UNION"}
         )
+
+    @staticmethod
+    def _tsql_raiserror_logs(words: list[str], index: int) -> bool:
+        """
+        Check whether ``RAISERROR (...)`` carries the ``LOG`` option.
+
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the ``RAISERROR`` token
+        :return: True if the options after the argument list include ``LOG``
+        """
+        if words[index + 1 : index + 2] != ["("]:
+            return False
+        depth = 0
+        for position in range(index + 1, len(words)):
+            depth += {"(": 1, ")": -1}.get(words[position], 0)
+            if not depth:
+                break
+        # `WITH` then option names separated by commas; the list ends at the
+        # first name that no comma follows.
+        options = words[position + 1 :]
+        if options[:1] != ["WITH"]:
+            return False
+        names = options[1::2]
+        separators = options[2::2] + [""]
+        listed = next(i for i, separator in enumerate(separators) if separator != ",")
+        return "LOG" in names[: listed + 1]
 
     @staticmethod
     def _tsql_before_top_operand(tokens: list[Token], position: int) -> int:
