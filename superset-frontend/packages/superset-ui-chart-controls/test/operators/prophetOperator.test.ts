@@ -44,7 +44,7 @@ const queryObject: QueryObject = {
 };
 
 // A chart whose Time Grain control was cleared to "None": form_data has no
-// `time_grain_sqla` key at all (SC-113749).
+// `time_grain_sqla` key at all.
 const formDataWithoutGrain: SqlaFormData = { ...formData };
 delete formDataWithoutGrain.time_grain_sqla;
 
@@ -144,7 +144,7 @@ test('should do prophetOperator over adhoc column', () => {
 });
 
 test('should fall back to a daily grain when no time grain is resolvable', () => {
-  // Regression for SC-113749: a saved/dashboard chart with the Time Grain
+  // Regression: a saved/dashboard chart with the Time Grain
   // control cleared to "None" has no `time_grain_sqla` in form_data. Prior to
   // the fix this emitted `time_grain: undefined`, which `JSON.stringify` drops,
   // causing the backend `prophet()` call to raise a raw `TypeError`.

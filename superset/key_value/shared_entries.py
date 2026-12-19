@@ -16,11 +16,19 @@
 # under the License.
 
 import logging
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from uuid import uuid3
 
+from sqlalchemy.exc import IntegrityError
+
+from superset import db
 from superset.daos.key_value import KeyValueDAO
-from superset.key_value.types import JsonKeyValueCodec, KeyValueResource, SharedKey
+from superset.key_value.types import (
+    JsonKeyValueCodec,
+    KeyValueResource,
+    RowLock,
+    SharedKey,
+)
 from superset.key_value.utils import (
     get_fallback_algorithms,
     get_uuid_namespace,
@@ -33,6 +41,20 @@ logger = logging.getLogger(__name__)
 
 RESOURCE = KeyValueResource.APP
 CODEC = JsonKeyValueCodec()
+
+
+def _get_legacy_value(key: SharedKey) -> Optional[Any]:
+    """
+    Return the value stored for ``key`` under the first configured fallback
+    algorithm that has one, without migrating it.
+    """
+    for fallback_algo in get_fallback_algorithms():
+        namespace_fallback = get_uuid_namespace_with_algorithm("", fallback_algo)
+        uuid_key_fallback = uuid3(namespace_fallback, key)
+        value = KeyValueDAO.get_value(RESOURCE, uuid_key_fallback, CODEC)
+        if value is not None:
+            return value
+    return None
 
 
 @transaction()
@@ -52,24 +74,21 @@ def get_shared_value(key: SharedKey) -> Optional[Any]:
         return value
 
     # Fallback: try configured fallback algorithms for legacy entries
-    for fallback_algo in get_fallback_algorithms():
-        namespace_fallback = get_uuid_namespace_with_algorithm("", fallback_algo)
-        uuid_key_fallback = uuid3(namespace_fallback, key)
-        value = KeyValueDAO.get_value(RESOURCE, uuid_key_fallback, CODEC)
+    value = _get_legacy_value(key)
 
-        # If found via fallback, migrate to current algorithm
-        if value is not None:
-            try:
-                # Create new entry with current algorithm UUID
-                KeyValueDAO.create_entry(RESOURCE, value, CODEC, uuid_key)
-                # Note: We keep the old entry for safety
-                # It can be cleaned up later with a manual migration script
-            except Exception as ex:
-                # If creation fails (e.g., duplicate), that's fine
-                # The entry might already exist
-                logger.debug("Failed to migrate entry to current algorithm: %s", ex)
+    # If found via fallback, migrate to current algorithm
+    if value is not None:
+        try:
+            # Create new entry with current algorithm UUID
+            KeyValueDAO.create_entry(RESOURCE, value, CODEC, uuid_key)
+            # Note: We keep the old entry for safety
+            # It can be cleaned up later with a manual migration script
+        except Exception as ex:
+            # If creation fails (e.g., duplicate), that's fine
+            # The entry might already exist
+            logger.debug("Failed to migrate entry to current algorithm: %s", ex)
 
-            return value
+        return value
 
     return None
 
@@ -98,6 +117,57 @@ def upsert_shared_value(key: SharedKey, value: Any) -> None:
     namespace = get_uuid_namespace("")
     uuid_key = uuid3(namespace, key)
     KeyValueDAO.upsert_entry(RESOURCE, value, CODEC, uuid_key)
+
+
+@transaction()
+def update_shared_value(key: SharedKey, update: Callable[[Optional[Any]], Any]) -> Any:
+    """
+    Read, update and write a shared value in a single transaction.
+
+    The entry is read with an exclusive row lock. When it does not exist yet, a
+    placeholder row is inserted first (inside a savepoint), so the locked read
+    always has a row to lock: a concurrent caller inserting the same key waits
+    for, or conflicts with, the other insert and then reads the committed row
+    under the lock. Concurrent callers updating the same key are therefore
+    serialized on backends that support ``SELECT ... FOR UPDATE``, and each one
+    sees the value written by the previous one.
+
+    On MySQL (InnoDB), three or more concurrent first updates of a key can fail
+    with a deadlock on the locked re-read, since each caller that lost the
+    insert already holds a shared lock on the index record. The failing caller
+    raises and writes nothing, so re-running it is safe.
+
+    ``update`` receives the current value (``None`` when the entry does not
+    exist, is expired or holds ``null``, after checking legacy entries the same
+    way plain reads do) and returns the value to store. Any error raised while
+    reading, in ``update`` or while writing rolls the transaction back and
+    propagates, leaving the stored value unchanged.
+
+    :return: the value written
+    """
+    namespace = get_uuid_namespace("")
+    uuid_key = uuid3(namespace, key)
+    entry = KeyValueDAO.get_entry(RESOURCE, uuid_key, lock=RowLock())
+    if entry is None:
+        # Keep unrelated pending work out of the savepoint, so the ``except``
+        # below only sees this key's uniqueness conflict.
+        db.session.flush()
+        try:
+            with db.session.begin_nested():
+                KeyValueDAO.create_entry(RESOURCE, None, CODEC, uuid_key)
+        except IntegrityError:
+            # Another caller inserted the row first; the locked read below
+            # picks up its committed value.
+            logger.debug("Shared entry %s was created concurrently", key)
+        entry = KeyValueDAO.get_entry(RESOURCE, uuid_key, lock=RowLock())
+    current = None if entry is None or entry.is_expired() else CODEC.decode(entry.value)
+    if current is None:
+        # Nothing usable under the current algorithm: honor legacy entries the
+        # same way plain reads do.
+        current = _get_legacy_value(key)
+    new_value = update(current)
+    KeyValueDAO.upsert_entry(RESOURCE, new_value, CODEC, uuid_key)
+    return new_value
 
 
 def get_permalink_salt(key: SharedKey) -> str:

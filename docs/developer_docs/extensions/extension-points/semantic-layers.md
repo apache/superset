@@ -115,7 +115,9 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
     ...
 ```
 
-`GET /api/v1/semantic_layer/types` returns them for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none or Superset refused the value. Clients should fall back to `name` and to a generic icon in that case. Superset's own UI does not use these fields yet.
+`GET /api/v1/semantic_layer/types` returns them for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none or Superset refused the value. Clients should fall back to `name` and to a generic icon in that case.
+
+Superset's connection picker shows each provider as a tile labelled with `short_name` (or `name`) and showing the logo, and uses `short_name` as the default display name for a new connection. A provider without a usable logo gets a neutral icon. An operator can replace any provider's logo with a `DB_IMAGES` entry in `superset_text.yml`, which the frontend build reads, keyed by the provider's full id (for example `extensions.my-publisher.my-extension.my_platform`) or by its last segment (`my_platform`).
 
 - **`short_name`** is non-empty plain text. Anything else is ignored with a warning.
 - **`logo`** is a path to an image inside the extension's own bundle, relative to `frontend/dist` (here, `frontend/dist/images/my-platform.svg`). Superset returns it as `/api/v1/extensions/<publisher>/<name>/<logo>?v=<extension version>`, so the browser never loads a provider logo from another host. Like other API paths, `logo_url` is relative to the application root.
@@ -647,6 +649,26 @@ Providers must deploy against a compatible core version before importing the
 new enum member. Older providers remain valid with an empty feature set; their
 Table pagination controls stay disabled until they explicitly opt in.
 
+## Sorting by metrics on the chart
+
+On every semantic view, Explore's **Sort by** controls offer only the metrics
+already on the chart, and the raw-mode **Ordering** of AG Grid Table and
+Handlebars offers only the selected columns (as the Table chart does). Asking a
+provider for an extra metric just to sort by it can change which rows come back, for example when the
+provider combines metrics with a full outer join. A saved chart whose Sort by
+names a metric no longer on the chart is not rewritten when it opens. Instead,
+the control shows an error until the author picks a metric on the chart or
+clears the sort. Removing the sorted metric from the chart clears Sort by.
+Box Plot's series limit metric is exempt and offers every metric: it only
+ranks which series to keep and does not sort the rows.
+A saved raw-mode Ordering on a column that is no longer selected is dropped
+when the chart opens, as the Table chart already does.
+There is no `SemanticViewFeature` for sorting by other metrics yet, so this is
+the default for every provider. A future opt-in feature would relax it for a
+provider that can sort by an unselected metric without changing the rows.
+Providers should still refuse such a sort from API callers. Ordinary SQL
+datasets keep their existing options.
+
 ## Semantic result containment caching
 
 Superset containment caching is experimental and off by default. A provider must
@@ -690,7 +712,10 @@ roles, guest-token claims, and row-level-security cache key. Returning `None` fr
 either identity method bypasses containment. Use `GLOBAL` only when results are
 provably identical across principals and tenants; containment is bypassed for a
 `GLOBAL` view whenever Superset row-level security applies to the request, since
-that variation is invisible to the provider. Declare only filter capabilities
+that variation is invisible to the provider. With the `CACHE_QUERY_BY_USER`
+feature flag enabled, `GLOBAL` containment entries are also partitioned by user
+(embedded guests share one guest partition and anonymous requests share another),
+so they are not shared between logged-in users. Declare only filter capabilities
 whose provider semantics exactly match Superset's post-processing semantics.
 
 `comparisons=True` assumes binary (codepoint) string ordering and equality;
@@ -835,3 +860,22 @@ Table and Interactive Table omit a dormant duration grain from semantic aggregat
 requests when current metadata proves that all selected columns are non-temporal.
 The saved grain is retained for later temporal selections. Unknown metadata and
 explicit temporal requests continue through normal semantic validation.
+
+### Finite compatibility evidence
+
+`SemanticView.get_compatibility_evidence()` is an optional cache-only SDK method.
+Its default `None` preserves legacy providers. An opted-in provider returns a
+frozen `CompatibilityEvidence(quality, valid_for_ms)`: `known` for complete
+profiles, `partial` when complete profiles prove only some exclusions, and
+`unknown` when no exclusions are established. The non-negative integer lifetime
+is the remaining lifetime of the immutable catalog snapshot, not its original
+TTL. Expired opted-in providers return unknown, never the legacy `None` fallback.
+This method must not fetch metadata or renew its lifetime.
+
+Core attaches its own metadata generation to the `compatibility_evidence` API
+sibling (format version 1), validates cache generation and expiry, and subtracts
+elapsed processing time. Explore subtracts request duration and expires member
+restrictions locally. `dimension_support` and explicit `dimension_grains` keep
+their separate contracts; freshness is not a grant of grain support. Compatibility
+cache revision v4 excludes older cached representations. Deploy this SDK, API and
+expiry-aware UI together before enabling a provider that relies on finite evidence.

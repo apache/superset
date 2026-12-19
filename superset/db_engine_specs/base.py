@@ -1987,7 +1987,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         :return: SQL Expression
         """
-        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
@@ -2004,7 +2004,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         :return: SQL Expression
         """
-        return cls.epoch_ms_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_ms_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def year_to_dttm(cls) -> str:
@@ -3119,6 +3119,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         :param access_token: Personal access token for OAuth2
         :return: None
         """
+
+    @classmethod
+    def get_chart_cursor(cls, connection: Any, database: Database) -> Any:
+        """Open the cursor used by chart-data execution."""
+        return connection.cursor()
 
     @classmethod
     def execute(  # pylint: disable=unused-argument

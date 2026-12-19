@@ -268,11 +268,20 @@ async def generate_explore_link(  # noqa: C901
                 normalized_config = DatasetValidator.normalize_column_names(
                     config, request.dataset_id
                 )
+            except ValueError as ex:
+                return GenerateExploreLinkResponse(
+                    url="",
+                    form_data={},
+                    permalink_key=None,
+                    form_data_key=None,
+                    chart_type_label=None,
+                    error=DatasetValidator.normalization_error(ex),
+                    success=False,
+                )
             except (
                 ImportError,
                 AttributeError,
                 KeyError,
-                ValueError,
                 TypeError,
             ) as norm_err:
                 logger.warning(
@@ -467,8 +476,22 @@ async def _generate_for_semantic_view(
     await ctx.report_progress(3, 4, "Converting configuration to form data")
     # No dataset ID here: use the authorized view metadata to correct any
     # dataset-backed temporal defaults applied by the chart plugin.
+    try:
+        config = DatasetValidator.normalize_column_names(
+            request.config, target.id, dataset_context=_context
+        )
+    except ValueError as ex:
+        return GenerateExploreLinkResponse(
+            url="",
+            form_data={},
+            permalink_key=None,
+            form_data_key=None,
+            chart_type_label=None,
+            error=DatasetValidator.normalization_error(ex),
+            success=False,
+        )
     form_data: dict[str, Any] = map_config_to_form_data(
-        request.config,
+        config,
         dataset_id=None,
         temporal_columns={
             column["name"]
