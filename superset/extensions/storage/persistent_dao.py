@@ -299,11 +299,13 @@ def _scope_filter(
     user_fk: int | None = None,
     resource_type: str | None = None,
     resource_uuid: str | None = None,
+    server_only: bool = False,
 ) -> list[object]:
     """Build the SQLAlchemy filter list for a scoped lookup."""
     filters: list[object] = [
         ExtensionStorage.extension_id == extension_id,
         ExtensionStorage.key == key,
+        ExtensionStorage.server_only == server_only,
     ]
     if user_fk is None:
         filters.append(ExtensionStorage.user_fk.is_(None))
@@ -325,13 +327,17 @@ def _list_scope_filter(
     user_fk: int | None = None,
     resource_type: str | None = None,
     resource_uuid: str | None = None,
+    server_only: bool = False,
 ) -> list[object]:
     """Build the SQLAlchemy filter list for a `list()` call.
 
     Same scope semantics as `_scope_filter` (an explicit None means "match
     the global/unset scope"), minus the `key` filter.
     """
-    filters: list[object] = [ExtensionStorage.extension_id == extension_id]
+    filters: list[object] = [
+        ExtensionStorage.extension_id == extension_id,
+        ExtensionStorage.server_only == server_only,
+    ]
     if user_fk is None:
         filters.append(ExtensionStorage.user_fk.is_(None))
     else:
@@ -389,6 +395,9 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
     * Global scope      — user_fk=None, resource_type=None
     * User scope        — user_fk=<id>, resource_type=None
     * Resource scope    — resource_type + resource_uuid set
+
+    `server_only` splits each scope in two: regular rows, the only ones the
+    REST API sees, and server-only rows written by backend code.
     """
 
     base_filter = ExtensionStorageFilter
@@ -402,15 +411,19 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
+        server_only: bool = False,
         from_rest: bool = False,
     ) -> ExtensionStorage | None:
         """Return the raw storage entry. The value field may be encrypted.
 
+        :param server_only: Which of the key's two entries to return: the
+            regular one (default), or the one written with
+            `server_only=True`. Each is its own row, see `set`.
         :param from_rest: True for a REST request on the shared scope; an
             entry the frontend may not read is then reported as missing.
         """
         filters = _scope_filter(
-            extension_id, key, user_fk, resource_type, resource_uuid
+            extension_id, key, user_fk, resource_type, resource_uuid, server_only
         )
         if from_rest:
             filters.append(
@@ -425,10 +438,14 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
+        server_only: bool = False,
     ) -> bytes | None:
-        """Return the raw (decrypted) value bytes, or None if not found."""
+        """Return the raw (decrypted) value bytes, or None if not found.
+
+        :param server_only: Same as `get`.
+        """
         entry = ExtensionStorageDAO.get(
-            extension_id, key, user_fk, resource_type, resource_uuid
+            extension_id, key, user_fk, resource_type, resource_uuid, server_only
         )
         if entry is None:
             return None
@@ -441,13 +458,15 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
+        server_only: bool = False,
     ) -> Any:
         """Return the value decoded with the codec it was written with.
 
+        :param server_only: Same as `get`.
         :returns: The decoded value, or None if not found.
         """
         entry = ExtensionStorageDAO.get(
-            extension_id, key, user_fk, resource_type, resource_uuid
+            extension_id, key, user_fk, resource_type, resource_uuid, server_only
         )
         if entry is None:
             return None
@@ -478,6 +497,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         resource_uuid: str | None = None,
         page: int = 0,
         page_size: int = 10,
+        server_only: bool = False,
         from_rest: bool = False,
     ) -> tuple[list[ExtensionStorageListEntry], int]:
         """List entries in the given scope, most recently changed first.
@@ -495,6 +515,8 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         large) `value` column is fetched for any row, so an oversized
         request fails fast rather than reading data it will then reject.
 
+        :param server_only: List only regular entries (default) or only
+            server-only ones, see `get`.
         :param from_rest: True for a REST request on the shared scope;
             entries the frontend may not read are left out of both the page
             and the count.
@@ -504,7 +526,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             combined value size exceeds MAX_LIST_PAYLOAD_SIZE.
         """
         filters = _list_scope_filter(
-            extension_id, user_fk, resource_type, resource_uuid
+            extension_id, user_fk, resource_type, resource_uuid, server_only
         )
         if from_rest:
             filters.append(
@@ -564,10 +586,17 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         resource_type: str | None = None,
         resource_uuid: str | None = None,
         encrypt: bool = False,
+        server_only: bool = False,
         frontend_access: str | None = None,
         from_rest: bool = False,
     ) -> ExtensionStorage:
         """Upsert a storage entry.  Encrypts value when encrypt=True.
+
+        `server_only` is part of the entry's scope, like `user_fk`: a
+        server-only entry and a regular entry under the same key are two
+        separate rows, and a write only ever replaces the row in its own
+        scope. The storage REST API only works with regular entries (see
+        `PersistentSetOptions.server_only`).
 
         `frontend_access` is stored as given (default `"none"`) for a write
         from the extension's backend. For a REST write on the shared scope
@@ -633,7 +662,12 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                 .filter(
                     and_(
                         *_scope_filter(
-                            extension_id, key, user_fk, resource_type, resource_uuid
+                            extension_id,
+                            key,
+                            user_fk,
+                            resource_type,
+                            resource_uuid,
+                            server_only,
                         )
                     )
                 )
@@ -719,6 +753,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                     resource_type=resource_type,
                     resource_uuid=resource_uuid,
                     is_encrypted=encrypt,
+                    server_only=server_only,
                     frontend_access=access,
                 )
                 db.session.add(entry)
@@ -765,6 +800,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
+        server_only: bool = False,
         from_rest: bool = False,
     ) -> bool:
         """Delete a single entry by key. Returns True if a row was removed.
@@ -777,13 +813,21 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         upsert while still holding the extension-wide lock (see its
         docstring), so two concurrent writes to the same scoped key can
         never land as duplicate rows in the first place.
+
+        :param server_only: Same as `get`. The other entry under the same
+            key, if any, is left in place.
         """
         entry = (
             db.session.query(ExtensionStorage)
             .filter(
                 and_(
                     *_scope_filter(
-                        extension_id, key, user_fk, resource_type, resource_uuid
+                        extension_id,
+                        key,
+                        user_fk,
+                        resource_type,
+                        resource_uuid,
+                        server_only,
                     )
                 )
             )
