@@ -43,20 +43,21 @@ class DatasetWarmUpCacheCommand(BaseCommand):
         self._table_name = table_name
         self._dashboard_id = dashboard_id
         self._extra_filters = extra_filters
-        self._charts: list[Slice] = []
 
     def run(self) -> list[dict[str, Any]]:
-        self.validate()
         return [
             ChartWarmUpCacheCommand(
                 chart,
                 self._dashboard_id,
                 self._extra_filters,
             ).run()
-            for chart in self._charts
+            for chart in self._load_charts()
         ]
 
     def validate(self) -> None:
+        self._load_charts()
+
+    def _load_charts(self) -> list[Slice]:
         table = (
             db.session.query(SqlaTable)
             .join(Database)
@@ -71,7 +72,7 @@ class DatasetWarmUpCacheCommand(BaseCommand):
             security_manager.raise_for_access(datasource=table)
         except SupersetSecurityException as ex:
             raise DatasetAccessDeniedError() from ex
-        self._charts = (
+        return (
             db.session.query(Slice)
             .filter_by(datasource_id=table.id, datasource_type=table.type)
             .all()

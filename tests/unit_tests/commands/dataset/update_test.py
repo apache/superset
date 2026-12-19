@@ -33,11 +33,13 @@ from superset.commands.dataset.exceptions import (
     TemplateParamsInvalidValidationError,
 )
 from superset.commands.dataset.update import (
+    _DatasetUpdate,
     DEFAULT_COLUMNS_FOLDER_UUID,
     DEFAULT_METRICS_FOLDER_UUID,
     UpdateDatasetCommand,
     validate_folders,
 )
+from superset.connectors.sqla.models import SqlaTable
 from superset.datasets.schemas import FolderSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -46,6 +48,14 @@ from superset.sql.parse import Table
 from superset.subjects.exceptions import SubjectsNotFoundValidationError
 from superset.utils import json
 from tests.unit_tests.conftest import with_feature_flags
+
+
+def _dataset_update(command: UpdateDatasetCommand) -> _DatasetUpdate:
+    """Model and payload a direct helper test attached to the command."""
+    return _DatasetUpdate(
+        model=cast(SqlaTable, command._model),  # noqa: SLF001
+        properties=command._properties,  # noqa: SLF001
+    )
 
 
 def test_update_dataset_not_found(mocker: MockerFixture) -> None:
@@ -1664,7 +1674,7 @@ def test_validate_folders_with_new_metrics_only_uses_new_uuids(
 
     # This should not raise an error
     try:
-        command._validate_semantics([])
+        command._validate_semantics(_dataset_update(command), [])
     except Exception as e:
         pytest.fail(f"Should not have raised an error: {e}")
 
@@ -1708,7 +1718,7 @@ def test_validate_folders_no_new_metrics_uses_existing(mocker: MockerFixture) ->
 
     # This should not raise an error since existing metrics are used
     try:
-        command._validate_semantics([])
+        command._validate_semantics(_dataset_update(command), [])
     except Exception as e:
         pytest.fail(f"Should not have raised an error: {e}")
 
@@ -1767,7 +1777,7 @@ def test_validate_folders_mixed_metrics_and_columns(mocker: MockerFixture) -> No
 
     # Should work since folders reference the new UUIDs
     try:
-        command._validate_semantics([])
+        command._validate_semantics(_dataset_update(command), [])
     except Exception as e:
         pytest.fail(f"Should not have raised an error: {e}")
 
@@ -1830,7 +1840,7 @@ def test_validate_folders_partial_override(mocker: MockerFixture) -> None:
 
     # Should work: new metric + existing column
     try:
-        command._validate_semantics([])
+        command._validate_semantics(_dataset_update(command), [])
     except Exception as e:
         pytest.fail(f"Should not have raised an error: {e}")
 
@@ -1871,7 +1881,7 @@ def test_validate_folders_uuid_types_enforced(mocker: MockerFixture) -> None:
 
     # Should work with proper UUIDs
     try:
-        command._validate_semantics([])
+        command._validate_semantics(_dataset_update(command), [])
     except Exception as e:
         pytest.fail(f"Should not have raised an error with proper UUIDs: {e}")
 
@@ -1919,7 +1929,7 @@ def test_validate_folders_metrics_vs_columns_behavior(mocker: MockerFixture) -> 
     command1._model = mock_model
 
     try:
-        command1._validate_semantics([])
+        command1._validate_semantics(_dataset_update(command1), [])
     except Exception as e:
         pytest.fail(f"Should work with existing UUIDs when no new metrics/columns: {e}")
 
@@ -1944,7 +1954,7 @@ def test_validate_folders_metrics_vs_columns_behavior(mocker: MockerFixture) -> 
     command2._model = mock_model
 
     try:
-        command2._validate_semantics([])
+        command2._validate_semantics(_dataset_update(command2), [])
     except Exception as e:
         pytest.fail(f"Should work with new metric UUIDs when new metrics provided: {e}")
 
@@ -2055,7 +2065,7 @@ def test_an_unparseable_transform_does_not_block_the_save(
     command = _mapping_command(mocker, "unix_timestamp(:value")
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
     gate.assert_not_called()
@@ -2076,7 +2086,7 @@ def test_a_parseable_transform_still_goes_through_the_stored_expression_gate(
     command = _mapping_command(mocker, "unix_timestamp(:value)")
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
     gate.assert_called_once()
@@ -2106,7 +2116,7 @@ def test_a_transform_that_is_the_wrong_sql_still_reaches_the_gate(
     command = _mapping_command(mocker, transform)
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     # Reported rather than silently accepted the way an unfinished transform is.
     assert exceptions
@@ -2130,7 +2140,7 @@ def test_a_transform_calling_a_denied_function_is_refused_on_save(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
     assert "schema_to_xml" in str(exceptions[0].messages)
@@ -2153,7 +2163,7 @@ def test_a_jinja_transform_is_still_rejected(mocker: MockerFixture) -> None:
     ]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
 
@@ -2180,7 +2190,7 @@ def test_a_description_only_put_survives_an_implicit_self_mapping(
     command._properties["description"] = "a new description"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2195,7 +2205,7 @@ def test_a_self_mapping_is_rejected_while_the_feature_is_on(
     command._properties["partition_mapped_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2214,7 +2224,7 @@ def test_a_mapping_the_request_breaks_is_rejected_while_the_feature_is_off(
     command._properties["partition_mapped_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2236,7 +2246,7 @@ def test_a_sync_that_drops_the_mapped_column_is_not_blocked(
     command._properties["columns"] = [{"column_name": "dt_epoch"}]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2253,7 +2263,7 @@ def test_a_sync_that_drops_the_partition_column_is_not_blocked(
     command._properties["columns"] = [{"column_name": "event_time"}]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2273,7 +2283,7 @@ def test_mapping_onto_a_column_the_same_request_omits_is_still_rejected(
     command._properties["partition_mapped_column"] = "event_time"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_mapped_column"]
 
@@ -2292,7 +2302,7 @@ def test_a_self_mapping_is_still_rejected_alongside_a_column_payload(
     command._properties["partition_mapped_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2334,7 +2344,7 @@ def test_an_unrelated_save_survives_a_mapping_broken_in_storage(
     command._properties.update(request_properties)
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2351,7 +2361,7 @@ def test_a_new_problem_is_still_refused_alongside_a_stored_one(
     command._properties["partition_column"] = "also_missing"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2393,7 +2403,7 @@ def test_the_unchanged_stored_transform_skips_the_expression_gate(
     command._properties["description"] = "x"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
     gate.assert_not_called()
@@ -2423,7 +2433,7 @@ def test_moving_the_source_re_asks_the_gate_for_an_unchanged_transform(
         command._properties.update(moved)
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
     gate.assert_called_once()
@@ -2458,7 +2468,7 @@ def test_the_stored_text_on_a_newly_mapped_column_goes_through_the_gate(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert "partition_value_transform" in [exc.field_name for exc in exceptions]
     gate.assert_called_once()
@@ -2490,7 +2500,7 @@ def test_a_followed_rename_keeps_the_stored_transform_exempt(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
     gate.assert_not_called()
@@ -2527,10 +2537,11 @@ def test_the_editor_echo_after_a_rename_validates_against_the_new_name(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    update = _dataset_update(command)
+    command._validate_partition_mapping(update, exceptions)
 
     assert exceptions == []
-    assert command._properties["partition_mapped_column"] == "event_ts"
+    assert update.properties["partition_mapped_column"] == "event_ts"
 
 
 @with_feature_flags(PARTITION_FILTER_MAPPING=True)
@@ -2554,11 +2565,12 @@ def test_a_stored_issue_naming_a_renamed_column_is_still_forgiven(
     ]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    update = _dataset_update(command)
+    command._validate_partition_mapping(update, exceptions)
 
     assert exceptions == []
-    assert command._properties["partition_column"] == "dt_epoch_v2"
-    assert command._properties["partition_mapped_column"] == "dt_epoch_v2"
+    assert update.properties["partition_column"] == "dt_epoch_v2"
+    assert update.properties["partition_mapped_column"] == "dt_epoch_v2"
 
 
 @with_feature_flags(PARTITION_FILTER_MAPPING=True)
@@ -2585,7 +2597,7 @@ def test_a_different_invalid_transform_is_not_the_stored_one(
     ]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
 
@@ -2613,7 +2625,7 @@ def test_an_empty_catalog_or_schema_is_not_a_move(
     command._properties.update(sent)
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
     gate.assert_not_called()
@@ -2634,11 +2646,12 @@ def test_a_normalized_default_catalog_is_not_a_move(
     )
     command = _stored_source_command(mocker)
     command._properties["description"] = "x"
-    command._location_changed = command._moves_location(False)
+    update = _dataset_update(command)
+    update.location_changed = command._moves_location(update, False)
     command._properties["catalog"] = "default_catalog"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(update, exceptions)
 
     assert exceptions == []
     gate.assert_not_called()
@@ -2682,7 +2695,7 @@ def test_a_stored_transform_moved_to_another_column_is_not_forgiven(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert "partition_value_transform" in [exc.field_name for exc in exceptions]
 
@@ -2709,8 +2722,10 @@ def test_the_partition_column_key_includes_its_expression(
     command = _mapping_command(mocker, None, partition_mapped_column="event_time")
     mapped, partition = cast(Any, command._model).columns
     mapped.id, partition.id = 10, 11
+    update = _dataset_update(command)
 
     inputs = command._mapping_inputs(
+        update,
         [{"id": 10, "column_name": "event_time"}, sent],
         "dt_epoch",
         "event_time",
@@ -2719,7 +2734,13 @@ def test_the_partition_column_key_includes_its_expression(
         "sqlite",
     )
     stored = command._mapping_inputs(
-        None, "dt_epoch", "event_time", "event_time", None, "sqlite"
+        update,
+        None,
+        "dt_epoch",
+        "event_time",
+        "event_time",
+        None,
+        "sqlite",
     )
 
     assert inputs["partition_column"] == expected["partition_column"]
@@ -2748,7 +2769,7 @@ def test_a_templated_partition_column_blocks_the_save(
     command._properties["partition_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
     assert "Jinja" in str(exceptions[0])
@@ -2770,7 +2791,7 @@ def test_an_unrelated_save_survives_a_templated_key_already_stored(
     command._properties["description"] = "x"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2792,7 +2813,7 @@ def test_a_templated_partition_column_in_the_payload_blocks_the_save(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2825,7 +2846,7 @@ def test_a_partial_entry_keeps_the_stored_templated_expression(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
     assert "Jinja" in str(exceptions[0])
@@ -2859,7 +2880,7 @@ def test_a_renamed_partial_entry_keeps_the_stored_template_of_its_id(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
     assert "Jinja" in str(exceptions[0])
@@ -2890,7 +2911,7 @@ def test_an_override_entry_keeps_the_stored_template_of_its_name(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2921,7 +2942,7 @@ def test_an_override_entry_ignores_a_stale_id(mocker: MockerFixture) -> None:
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2947,7 +2968,7 @@ def test_an_explicit_null_expression_clears_the_stored_template(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2961,7 +2982,7 @@ def test_an_untemplated_calculated_partition_column_still_saves(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2985,7 +3006,7 @@ def test_a_dangling_mapping_on_an_unsupported_engine_does_not_block_the_save(
     command._properties["partition_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -3003,7 +3024,7 @@ def test_the_same_dangling_mapping_is_rejected_on_a_supported_engine(
     command._properties["partition_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -3030,7 +3051,7 @@ def test_a_jinja_transform_is_rejected_on_an_unsupported_engine_too(
     ]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
 
@@ -3055,6 +3076,6 @@ def test_update_dataset_validates_a_new_default_time_filter(
     command._model = MagicMock(extra=json.dumps({"default_time_filter": stored}))
 
     exceptions: list[ValidationError] = []
-    command._validate_default_time_filter(exceptions)
+    command._validate_default_time_filter(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == field_names

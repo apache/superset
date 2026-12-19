@@ -16,7 +16,6 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Optional
 
 from superset import security_manager
 from superset.commands.base import BaseCommand
@@ -37,14 +36,13 @@ class DeleteDatasetColumnCommand(BaseCommand):
     def __init__(self, dataset_id: int, model_id: int):
         self._dataset_id = dataset_id
         self._model_id = model_id
-        self._model: Optional[TableColumn] = None
 
     @transaction(on_error=partial(on_error, reraise=DatasetColumnDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        assert self._model
-        table = self._model.table
-        deleted_name = self._model.column_name
+        model = self._load_model()
+        self._validate_model(model)
+        table = model.table
+        deleted_name = model.column_name
 
         # This path removes a column without going through `DatasetDAO.update`,
         # so none of the partition filter mapping's repairs runs on its own.
@@ -65,7 +63,7 @@ class DeleteDatasetColumnCommand(BaseCommand):
         if table is not None:
             DatasetDAO.clear_unmapped_partition_transforms(table)
 
-        DatasetColumnDAO.delete([self._model])
+        DatasetColumnDAO.delete([model])
 
         if table is not None:
             DatasetDAO.clear_dangling_partition_mapping(
@@ -80,12 +78,17 @@ class DeleteDatasetColumnCommand(BaseCommand):
             DatasetDAO.clear_unmapped_partition_transforms(table)
 
     def validate(self) -> None:
-        # Validate/populate model exists
-        self._model = DatasetDAO.find_dataset_column(self._dataset_id, self._model_id)
-        if not self._model:
+        self._validate_model(self._load_model())
+
+    def _load_model(self) -> TableColumn:
+        model = DatasetDAO.find_dataset_column(self._dataset_id, self._model_id)
+        if not model:
             raise DatasetColumnNotFoundError()
+        return model
+
+    def _validate_model(self, model: TableColumn) -> None:
         # Check editorship
         try:
-            security_manager.raise_for_editorship(self._model)
+            security_manager.raise_for_editorship(model)
         except SupersetSecurityException as ex:
             raise DatasetColumnForbiddenError() from ex

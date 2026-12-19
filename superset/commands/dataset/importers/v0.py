@@ -288,10 +288,14 @@ class ImportDatasetsCommand(BaseCommand):
 
     @transaction()
     def run(self) -> None:
-        self.validate()
+        # Configs already attached to the command are imported with the files
+        # in ``contents``. ``validate`` checks those files without storing the
+        # parse on the command.
+        configs = dict(self._configs)
+        configs.update(self._load_configs())
 
         imported: list[SqlaTable] = []
-        for file_name, config in self._configs.items():
+        for file_name, config in configs.items():
             logger.info("Importing dataset from file %s", file_name)
             self._default_omitted_monotonic_declarations(config)
             if isinstance(config, dict):
@@ -469,7 +473,11 @@ class ImportDatasetsCommand(BaseCommand):
             DatasetDAO.clear_unmapped_partition_transforms(dataset)
 
     def validate(self) -> None:
+        self._load_configs()
+
+    def _load_configs(self) -> dict[str, Any]:
         # ensure all files are YAML
+        configs: dict[str, Any] = {}
         for file_name, content in self.contents.items():
             try:
                 config = yaml.safe_load(content)
@@ -493,4 +501,5 @@ class ImportDatasetsCommand(BaseCommand):
             else:
                 raise IncorrectVersionError(f"{file_name} is not a valid file")
 
-            self._configs[file_name] = config
+            configs[file_name] = config
+        return configs
