@@ -80,6 +80,13 @@ export SUPERSET__SQLALCHEMY_EXAMPLES_URI="sqlite:///$PWD/.temp/examples.db?check
 PYTEST_XDIST_WORKERS=4 ./scripts/python_tests.sh
 ```
 
+The script also exports `SUPERSET_XDIST_INTEGRATION=1` for that run. The
+test config only does its per-worker setup when it sees that variable, so
+`pytest -n` on its own (on `tests/unit_tests`, for instance) is not affected
+by it. Each worker waits for its Celery worker to answer a ping before the
+tests start; if that fails, the error names the worker's log
+(`celery_gw0.log`, ... in the system temp directory).
+
 With MySQL or PostgreSQL, leave `PYTEST_XDIST_WORKERS` unset and the script
 runs the suite serially, as CI does; start a Celery worker yourself for the
 tests that need one.

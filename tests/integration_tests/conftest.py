@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import os
+import time
 from textwrap import dedent
 from typing import Any, Callable, TYPE_CHECKING
 from unittest.mock import patch
@@ -117,6 +118,37 @@ def get_or_create_user(get_user, create_user) -> ab_models.User:
     return _get_user
 
 
+def wait_for_celery_worker(
+    proc: Any,
+    ping: Callable[[], bool],
+    log_path: str,
+    timeout: float = 60,
+    interval: float = 0.5,
+) -> None:
+    """
+    Block until the spawned Celery worker answers a ping.
+
+    The tests waiting on Celery only poll for a few seconds, so they must not
+    start before the worker consumes its queue. Fails fast, naming the
+    worker's log, when the process exits or never answers.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        if (returncode := proc.poll()) is not None:
+            raise RuntimeError(
+                f"The Celery worker for this xdist worker exited with code "
+                f"{returncode} on startup; see {log_path}."
+            )
+        if ping():
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"The Celery worker for this xdist worker did not answer a "
+                f"ping within {timeout:g}s; see {log_path}."
+            )
+        time.sleep(interval)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def xdist_celery_worker() -> Any:
     """
@@ -128,12 +160,20 @@ def xdist_celery_worker() -> Any:
     the same metadata DB. Outside xdist this is a no-op and the externally
     started worker (CI's ``celery-worker`` step) serves the default queue.
 
+    That routing only applies when ``SUPERSET_XDIST_INTEGRATION=1`` (exported
+    by ``scripts/python_tests.sh`` with ``PYTEST_XDIST_WORKERS``), so without
+    it no worker is started either.
+
     ``XDIST_CELERY=0`` skips the worker. Tasks are still routed to
     ``celery_gwN``, which nothing consumes then, so it only suits runs that
     leave out the tests waiting on Celery.
     """
     worker_id = os.environ.get("PYTEST_XDIST_WORKER")
-    if not worker_id or os.environ.get("XDIST_CELERY", "1") == "0":
+    if (
+        not worker_id
+        or os.environ.get("SUPERSET_XDIST_INTEGRATION") != "1"
+        or os.environ.get("XDIST_CELERY", "1") == "0"
+    ):
         yield
         return
 
@@ -200,6 +240,22 @@ def xdist_celery_worker() -> Any:
 
     # Also stop it on interpreter exit, for runs that end without teardown.
     atexit.register(_stop)
+
+    from superset.extensions import celery_app
+
+    def _ping() -> bool:
+        replies = celery_app.control.ping(timeout=1) or []
+        return any(
+            node.startswith(f"celery_{worker_id}@")
+            for reply in replies
+            for node in reply
+        )
+
+    try:
+        wait_for_celery_worker(proc, _ping, log_path)
+    except Exception:
+        _stop()
+        raise
     yield
     _stop()
 

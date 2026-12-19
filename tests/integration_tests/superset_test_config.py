@@ -57,9 +57,20 @@ if "SUPERSET__SQLALCHEMY_EXAMPLES_URI" in os.environ:  # noqa: F405
 # (`superset db upgrade` / `init` / `load-test-users`); each worker starts
 # from a copy of it. The examples DB starts empty per worker, as it does in
 # a single-process run. A Celery worker spawned for an xdist worker inherits
-# PYTEST_XDIST_WORKER and SUPERSET_XDIST_DB_READY, so it resolves the same
+# PYTEST_XDIST_WORKER, SUPERSET_XDIST_INTEGRATION and SUPERSET_XDIST_DB_READY,
+# so it resolves the same
 # files without copying again.
-XDIST_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")  # noqa: F405
+#
+# tests/conftest.py loads this config for every run under tests/, the unit
+# suite included, so PYTEST_XDIST_WORKER alone is not enough: a plain
+# `pytest -n` run has no prepared base DB to copy and may point at any
+# backend. scripts/python_tests.sh exports SUPERSET_XDIST_INTEGRATION=1 when
+# PYTEST_XDIST_WORKERS is set, and only then does the per-worker setup apply.
+XDIST_WORKER = (
+    os.environ.get("PYTEST_XDIST_WORKER", "")  # noqa: F405
+    if os.environ.get("SUPERSET_XDIST_INTEGRATION") == "1"  # noqa: F405
+    else ""
+)
 
 
 def _is_sqlite_file(uri: str) -> bool:

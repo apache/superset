@@ -27,19 +27,14 @@ export SUPERSET_CONFIG=${SUPERSET_CONFIG:-tests.integration_tests.superset_test_
 export SUPERSET_TESTENV=true
 echo "Superset config module: $SUPERSET_CONFIG"
 
-superset db upgrade
-superset init
-superset load-test-users
-
-echo "Running tests"
-
 # Opt-in parallel run: PYTEST_XDIST_WORKERS=4 runs 4 pytest-xdist workers,
 # each with its own SQLite metadata/examples DB, cache key prefix and Celery
 # queue (see tests/integration_tests/superset_test_config.py).
 XDIST_ARGS=()
 if [ -n "${PYTEST_XDIST_WORKERS:-}" ]; then
   # Only SQLite files are copied per worker; xdist workers sharing a MySQL or
-  # PostgreSQL metadata or examples DB would race, so refuse those up front.
+  # PostgreSQL metadata or examples DB would race, so refuse those up front,
+  # before anything is migrated.
   for uri in "${SUPERSET__SQLALCHEMY_DATABASE_URI:-sqlite://}" \
     "${SUPERSET__SQLALCHEMY_EXAMPLES_URI:-sqlite://}"; do
     case "$uri" in
@@ -51,6 +46,15 @@ if [ -n "${PYTEST_XDIST_WORKERS:-}" ]; then
     esac
   done
   XDIST_ARGS=(-n "$PYTEST_XDIST_WORKERS" --dist "${PYTEST_XDIST_DIST:-loadfile}")
+  # The test config only does its per-worker setup when this is set, so that
+  # a plain `pytest -n` run (the unit suite, say) is left alone.
+  export SUPERSET_XDIST_INTEGRATION=1
 fi
+
+superset db upgrade
+superset init
+superset load-test-users
+
+echo "Running tests"
 
 pytest --durations-min=2 --cov-report= --cov=superset "${XDIST_ARGS[@]}" ./tests/integration_tests "$@"
