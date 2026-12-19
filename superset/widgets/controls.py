@@ -399,6 +399,29 @@ class AgGridTableControls(BaseModel):
     )
 
 
+class ChartControls(BaseModel):
+    """
+    Controls for the ``chart`` widget (a saved Explore chart).
+
+    Props are stored as written and the renderer reads a numeric ``chartId``,
+    so only that exact key and type are accepted: no ``chart_id`` alias and no
+    numeric strings.
+    """
+
+    chart_id: int = Field(
+        alias="chartId",
+        ge=1,
+        strict=True,
+        title="Chart",
+        description=(
+            "Numeric id of the saved chart to show. The chart's own query and "
+            "visualization settings are used; filters on the canvas that "
+            "target its dataset narrow it as dashboard filters would."
+        ),
+        json_schema_extra={"x-dynamic": True},
+    )
+
+
 class MarkdownControls(BaseModel):
     """Controls for the ``markdown`` widget (rich text)."""
 
