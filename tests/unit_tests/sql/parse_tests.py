@@ -2483,6 +2483,9 @@ def test_is_mutating_replace_function_is_read(engine: str) -> None:
         ("SHUTDOWN", "mssql", True),
         ("RECONFIGURE", "mssql", True),
         ("DBCC FREEPROCCACHE", "mssql", True),
+        ("PURGE RECYCLEBIN", "oracle", True),
+        ("PURGE DBA_RECYCLEBIN", "oracle", True),
+        ("UNLOCK INSTANCE", "mysql", True),
         ("CHECKPOINT", "snowflake", True),
         ("CHECKPOINT", "duckdb", True),
         # Commands that already fall back to exp.Command keep their result.
