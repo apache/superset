@@ -43,7 +43,7 @@ import AnnotationLayerModal from 'src/features/annotationLayers/AnnotationLayerM
 import { AnnotationLayerObject } from 'src/features/annotationLayers/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
-import { ensureAppRoot, navigateTo } from 'src/utils/navigationUtils';
+import { ensureAppRoot } from 'src/utils/navigationUtils';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 
 const PAGE_SIZE = 25;
@@ -140,15 +140,7 @@ function AnnotationLayersList({
   addSuccessToast,
   user,
 }: AnnotationLayersListProps) {
-  // Probe like the name cell: this list can render outside a Router, where
-  // useHistory throws; onLayerAdd falls back to navigateTo there.
-  let history: ReturnType<typeof useHistory> | null = null;
-
-  try {
-    history = useHistory();
-  } catch (err) {
-    history = null;
-  }
+  const history = useHistory();
 
   const {
     state: {
@@ -339,13 +331,7 @@ function AnnotationLayersList({
   };
 
   const onLayerAdd = (id: number) => {
-    const path = `/annotationlayer/${id}/annotation`;
-
-    if (history) {
-      history.push(path);
-    } else {
-      navigateTo(path);
-    }
+    history.push(`/annotationlayer/${id}/annotation`);
   };
 
   const onModalHide = () => {
