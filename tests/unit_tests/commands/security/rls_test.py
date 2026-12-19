@@ -90,7 +90,7 @@ def test_create_rls_rule_allowed_when_datasource_access() -> None:
 
     # Access is checked for every referenced datasource.
     assert can_access.call_count == 2
-    assert command._properties["tables"] == tables
+    assert command._properties["tables"] == [1, 2]  # noqa: SLF001
 
 
 def test_create_rls_rule_forbidden_if_any_datasource_denied() -> None:
@@ -183,7 +183,11 @@ def test_create_rls_rule_translates_concurrent_duplicate_name() -> None:
     command = CreateRLSRuleCommand({"name": "dup", "tables": [1], "subjects": []})
 
     with (
-        patch.object(command, "validate"),
+        patch.object(
+            command,
+            "_validated_properties",
+            return_value=command._properties,  # noqa: SLF001
+        ),
         patch("superset.commands.security.create.RLSDAO.create"),
         patch(
             "superset.commands.security.create.db.session.flush",
@@ -199,10 +203,14 @@ def test_create_rls_rule_translates_concurrent_duplicate_name() -> None:
 def test_update_rls_rule_translates_concurrent_duplicate_name() -> None:
     """Same as the create-command race, but for the update path."""
     command = UpdateRLSRuleCommand(1, {"name": "dup"})
-    command._model = MagicMock()
+    rule = MagicMock()
 
     with (
-        patch.object(command, "validate"),
+        patch.object(
+            command,
+            "_validated_model_and_properties",
+            return_value=(rule, command._properties),  # noqa: SLF001
+        ),
         patch("superset.commands.security.update.RLSDAO.update"),
         patch(
             "superset.commands.security.update.db.session.flush",
@@ -303,7 +311,7 @@ def test_update_rls_rule_allowed_when_datasource_access() -> None:
         command.validate()
 
     can_access.assert_called_once_with(datasource=tables[0])
-    assert command._properties["tables"] == tables
+    assert command._properties["tables"] == [1]  # noqa: SLF001
 
 
 def test_update_regular_rls_rule_requires_subjects() -> None:
@@ -355,9 +363,9 @@ def test_update_rls_rule_partial_update_preserves_tables_and_subjects() -> None:
     # Omitted relationships are not resolved or written back.
     populate_subject_list.assert_not_called()
     query.assert_not_called()
-    assert "tables" not in command._properties
-    assert "subjects" not in command._properties
-    assert command._properties["name"] == "new name"
+    assert "tables" not in command._properties  # noqa: SLF001
+    assert "subjects" not in command._properties  # noqa: SLF001
+    assert command._properties["name"] == "new name"  # noqa: SLF001
 
 
 def test_update_rls_rule_only_subjects_present_does_not_touch_tables() -> None:
@@ -384,8 +392,8 @@ def test_update_rls_rule_only_subjects_present_does_not_touch_tables() -> None:
 
     populate_subject_list.assert_called_once_with([1], default_to_user=False)
     query.assert_not_called()
-    assert command._properties["subjects"] == ["resolved-subject"]
-    assert "tables" not in command._properties
+    assert command._properties["subjects"] == [1]  # noqa: SLF001
+    assert "tables" not in command._properties  # noqa: SLF001
 
 
 def test_update_rls_rule_partial_update_enforces_access_on_existing_tables() -> None:
