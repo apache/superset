@@ -1669,6 +1669,61 @@ def test_create_query_context_from_form_converts_value_error_to_400() -> None:
     assert message in str(excinfo.value)
 
 
+def test_data_returns_503_on_db_statement_timeout(app: SupersetApp) -> None:
+    """
+    An ``OperationalError`` raised while building/validating the query
+    context (e.g. a statement timeout resolving the chart/datasource via
+    ``DAO.find_by_id`` against Superset's own metadata database) must
+    surface as a typed 503, not an unhandled 500.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    body = {"datasource": {"id": 1, "type": "table"}}
+    api = ChartDataRestApi()
+    data = inspect.unwrap(ChartDataRestApi.data)
+
+    with (
+        app.test_request_context("/api/v1/chart/data", method="POST", json=body),
+        patch.object(
+            ChartDataRestApi,
+            "_create_query_context_from_form",
+            side_effect=OperationalError("statement timeout", None, None),
+        ),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        response = data(api)
+
+    assert response.status_code == 503
+    assert "database error" in response.json["message"].lower()
+    mock_db.session.rollback.assert_called_once()
+
+
+def test_get_data_returns_503_on_chart_lookup_timeout(app: SupersetApp) -> None:
+    """
+    A statement timeout during the saved-chart lookup, which runs before the
+    query-context try-block, must also surface as a 503 and roll back the
+    aborted transaction.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    api = ChartDataRestApi()
+    get_data = inspect.unwrap(ChartDataRestApi.get_data)
+
+    with (
+        app.test_request_context("/api/v1/chart/1/data/"),
+        patch.object(
+            api.datamodel,
+            "get",
+            side_effect=OperationalError("statement timeout", None, None),
+        ),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        response = get_data(api, 1)
+
+    assert response.status_code == 503
+    mock_db.session.rollback.assert_called_once()
+
+
 # ``security_manager`` is a proxy, so a plain ``patch`` turns ``can_access`` into
 # an async mock whose (truthy) coroutine would grant every permission; the tests
 # below patch it with ``new_callable=MagicMock`` so a denied permission is honored.
