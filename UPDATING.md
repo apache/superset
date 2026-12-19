@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
+  can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
+  `url(//...)`, or a string URL inside `image-set(...)`), matching the existing
+  `@import` restriction. Creating, copying or importing a dashboard, or changing
+  a dashboard's CSS, now fails validation when the CSS contains such a
+  reference. Existing dashboards keep rendering their saved CSS, and saves that
+  leave the CSS unchanged are unaffected. To migrate, serve images and fonts
+  from a relative path on the Superset host (for example under `/static/`) or
+  embed them as `data:` URIs, and update the `css` field of exported bundles
+  before importing them. The "Convert @import to inline CSS" action keeps
+  absolute font URLs, so its output needs the same treatment before saving.
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
   `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
