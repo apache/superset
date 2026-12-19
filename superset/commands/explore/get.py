@@ -216,9 +216,12 @@ class GetExploreCommand(BaseCommand, ABC):
 
         # The chart's time columns, which a dashboard time range lands on. A
         # semantic view's are its dimensions in the datasource data loaded
-        # above, so the provider is not read again; when it could not be
-        # loaded they are unknown, and the range lands on every time filter.
-        time_scope_source: object | None = datasource
+        # above, so the provider is not read again. When the datasource data
+        # could not be loaded (a broken database connection, say) the time
+        # columns are unknown: nothing reads the datasource again, so Explore
+        # still renders with its error message, and the range lands on every
+        # time filter.
+        time_scope_source: object | None = datasource if data_loaded else None
         if datasource and datasource.type == utils.DatasourceType.SEMANTIC_VIEW:
             time_scope_source = (
                 datasource_data_time_columns(datasource_data) if data_loaded else None

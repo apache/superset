@@ -256,3 +256,60 @@ def test_explore_semantic_view_provider_fault_has_no_time_scope(
         ("ds", "Last week"),
         ("updated_at", "Last week"),
     ]
+
+
+def test_explore_dataset_with_unreadable_data_has_no_time_scope(
+    mocker: MockerFixture,
+) -> None:
+    """A dataset whose data cannot be loaded (a broken database connection)
+    leaves its time columns unknown: Explore still returns its error message
+    instead of reading the datasource again, and no time scope is computed."""
+    from superset.exceptions import SupersetException
+
+    dataset: SqlaTable = SqlaTable(id=42, table_name="orders", main_dttm_col="ds")
+    mocker.patch.object(
+        SqlaTable,
+        "data",
+        new_callable=PropertyMock,
+        side_effect=SupersetException("broken"),
+    )
+    mocker.patch(
+        "superset.commands.explore.get.get_form_data",
+        return_value=({"x_axis": "created_at"}, None),
+    )
+    mocker.patch(
+        "superset.commands.explore.get.get_datasource_info",
+        side_effect=lambda id, kind, form: (id, kind),
+    )
+    mocker.patch(
+        "superset.commands.explore.get.utils.convert_legacy_filters_into_adhoc"
+    )
+    merge = mocker.patch("superset.commands.explore.get.utils.merge_extra_filters")
+    mocker.patch("superset.commands.explore.get.utils.merge_request_params")
+    mocker.patch("superset.commands.explore.get.request", new=MagicMock())
+    mocker.patch(
+        "superset.commands.explore.get.sanitize_datasource_data",
+        side_effect=lambda data: data,
+    )
+    mocker.patch(
+        "superset.commands.explore.get.security_manager"
+    ).can_access.return_value = True
+    mocker.patch(
+        "superset.commands.explore.get.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    )
+    mocker.patch(
+        "superset.commands.explore.get.DatasetDAO.get_rls_filters_for_dataset",
+        return_value=[],
+    )
+    get_scope = mocker.patch("superset.commands.explore.get.get_explore_time_scope")
+
+    result: dict[str, Any] | None = GetExploreCommand(
+        CommandParameters(None, None, 42, "table", None)
+    ).run()
+
+    assert result is not None
+    assert result["message"] == "broken"
+    assert "time_scope" not in result
+    get_scope.assert_not_called()
+    assert merge.call_args.args[1] is None
