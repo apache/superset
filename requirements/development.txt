@@ -704,9 +704,7 @@ ordered-set==4.1.0
     #   -c requirements/base-constraint.txt
     #   flask-limiter
 orjson==3.11.9
-    # via
-    #   crate
-    #   trino
+    # via crate
 packaging==26.4
     # via
     #   -c requirements/base-constraint.txt
@@ -1180,7 +1178,7 @@ tqdm==4.67.1
     # via
     #   cmdstanpy
     #   prophet
-trino==0.340.0
+trino==0.341.0
     # via
     #   apache-superset
     #   testcontainers
