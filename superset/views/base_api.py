@@ -161,7 +161,7 @@ def requires_json(f: Callable[..., Any]) -> Callable[..., Any]:
     most call sites stack FAB's ``@safe`` outside this decorator, and
     ``safe`` converts any non-``BadRequest`` exception — including a
     status-400 ``SupersetErrorException`` — into a generic 500 "Fatal
-    error" before the app-level error handler can render it (sc-120966:
+    error" before the app-level error handler can render it (so
     every body-less POST to such an endpoint 500'd). Building the
     response with the same serializer the app handler uses keeps the
     error envelope byte-identical for the call sites without ``@safe``.
@@ -821,9 +821,9 @@ class BaseSupersetModelRestApi(BaseSupersetApiMixin, ModelRestApi):
         client-supplied negative page (e.g. ``q=(page:-1)``) flows straight
         into the query and Postgres raises
         ``InvalidRowCountInResultOffsetClause`` ("OFFSET must not be
-        negative"), surfacing as an unhandled 500
-        (SUPERSET-PYTHON-1CKR) instead of a 400. Overriding here covers
-        every endpoint that calls ``_handle_page_args``/``_sanitize_page_args``
+        negative"), surfacing as an unhandled 500 instead of a 400.
+        Overriding here covers every endpoint that calls
+        ``_handle_page_args``/``_sanitize_page_args``
         (``get_list``, ``related``, ``distinct``) for all REST API
         subclasses, not just charts.
         """

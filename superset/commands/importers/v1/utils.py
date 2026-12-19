@@ -24,6 +24,7 @@ from zipfile import BadZipFile, ZipFile
 
 import yaml
 from flask import current_app
+from flask_babel import gettext as _
 from marshmallow import fields, Schema, validate
 from marshmallow.exceptions import ValidationError
 from marshmallow.schema import SCHEMA
@@ -171,6 +172,71 @@ class MetadataSchema(Schema):
 
 class ImportFormatValidationError(ValidationError):
     """The bundle has malformed serialized content."""
+
+
+def _is_missing_password_rejection(messages: Any) -> bool:
+    """
+    Whether a validation error is the expected "must provide a password for
+    a masked field, pass the replacement value" rejection raised by
+    ``ImportV1DatabaseSchema.validate_password``, as opposed to a format/
+    schema validation failure. This is the user's recoverable mistake of
+    forgetting to supply the password for a masked field, not a bug.
+    """
+    schema_errors = messages.get("_schema", []) if isinstance(messages, dict) else []
+    schema_errors = (
+        schema_errors if isinstance(schema_errors, list) else [schema_errors]
+    )
+    return any(
+        "Must provide a password for the database" in str(message)
+        for message in schema_errors
+    )
+
+
+def _is_overwrite_rejection(messages: Any) -> bool:
+    """
+    Whether a validation error is the expected "already exists, pass
+    `overwrite=true`" rejection raised by the overwrite checks, as opposed to
+    a format/schema validation failure.
+    """
+    messages = messages if isinstance(messages, list) else [messages]
+    return any("overwrite=true" in str(message) for message in messages)
+
+
+def summarize_validation_errors(
+    model_name: str, exceptions: list[ValidationError]
+) -> str:
+    """
+    Log each per-file validation failure and return the client-facing summary,
+    ``Error importing <model_name>: <file>: <errors>; ...``.
+
+    The "already exists, pass overwrite=true" and "must provide a password for
+    a masked field" rejections are expected, user-recoverable outcomes, so
+    they're logged at DEBUG; other failures (format/schema issues) stay at
+    WARNING since they can be bugs.
+    """
+    detailed_errors = []
+    for ex in exceptions:
+        if hasattr(ex, "messages") and isinstance(ex.messages, dict):
+            for file_name, errors in ex.messages.items():
+                log = (
+                    logger.debug
+                    if _is_overwrite_rejection(errors)
+                    or _is_missing_password_rejection(errors)
+                    else logger.warning
+                )
+                log("Validation failed for %s: %s", file_name, errors)
+                detailed_errors.append(f"{file_name}: {errors}")
+        else:
+            logger.warning("Import validation error: %s", ex)
+            detailed_errors.append(str(ex))
+
+    message = f"Error importing {model_name}: {'; '.join(detailed_errors)}"
+    if any(isinstance(ex, ImportFormatValidationError) for ex in exceptions):
+        message += ". " + _(
+            "Re-export the assets from a compatible Superset version, "
+            "then retry with the new file."
+        )
+    return message
 
 
 def load_yaml(file_name: str, content: str) -> dict[str, Any]:
@@ -456,7 +522,17 @@ def load_configs(
                     unknown_fields=unknown_fields,
                 )
             except ValidationError as exc:
-                logger.warning(
+                # Missing password on a masked field is the expected,
+                # user-recoverable outcome of importing without supplying a
+                # replacement value, not a server-side problem, so it's
+                # logged at DEBUG; other validation failures (format/schema
+                # issues) stay at WARNING since they can be bugs.
+                log = (
+                    logger.debug
+                    if _is_missing_password_rejection(exc.messages)
+                    else logger.warning
+                )
+                log(
                     "Schema validation failed for %s (prefix: %s): %s",
                     file_name,
                     prefix,
@@ -639,7 +715,19 @@ def import_tag(
         for tag in db_session.query(Tag).filter(Tag.name.in_(target_tag_names))
     }
 
+    # tags named by the import that already resolved to a row, whether or not this
+    # run managed to write their association
+    resolved_target_tag_ids: set[int] = set()
+
+    # begin_nested() flushes pending session state before it emits the
+    # SAVEPOINT, so a failure in the caller's unrelated pending changes would
+    # otherwise surface inside the per-tag handler below and be swallowed as a
+    # tag error. Flush here, outside that handler, so such a failure propagates
+    # to the caller as the outer-transaction error it is.
+    db_session.flush()
+
     for tag_name in target_tag_names:
+        tag = None
         try:
             # Isolate each tag operation in a SAVEPOINT so a failure (e.g. a
             # concurrent unique-constraint violation) rolls back only the failed
@@ -686,11 +774,21 @@ def import_tag(
             )
             # The SAVEPOINT was rolled back by begin_nested(); the session is
             # still usable for the remaining tags.
+            #
+            # The tag is still named by the import, so its existing association
+            # must survive the cleanup below -- losing a race is not the same as
+            # being dropped from the config.
+            if tag is not None and tag.id is not None:
+                resolved_target_tag_ids.add(tag.id)
+
+            # the rollback discarded whatever this iteration added, so a Tag
+            # cached above is stale and must not be reused
+            existing_tags.pop(tag_name, None)
             continue
 
     # Remove old tags not in the new config
     for tag in existing_assocs:
-        if tag.tag_id not in new_tag_ids:
+        if tag.tag_id not in new_tag_ids and tag.tag_id not in resolved_target_tag_ids:
             db_session.delete(tag)
 
     return new_tag_ids

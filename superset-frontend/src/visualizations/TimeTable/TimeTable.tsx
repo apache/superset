@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo, useRef, useState, useEffect, ReactNode } from 'react';
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useEffect,
+  ReactNode,
+} from 'react';
 import { InfoTooltip, TableView } from '@superset-ui/core/components';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
@@ -26,7 +33,7 @@ import {
   calculateCellValue,
 } from './utils';
 import { ValueCell, LeftCell, Sparkline } from './components';
-import type { TimeTableProps } from './types';
+import type { ColumnConfig, TimeTableProps } from './types';
 
 const RESIZE_DEBOUNCE_MS = 500;
 
@@ -41,6 +48,29 @@ const TimeTableStyles = styled.div<{ height?: number; hideTable?: boolean }>`
   }
 `;
 
+function TimeTableColumnHeader({
+  label,
+  tooltip,
+  index,
+}: {
+  label?: string;
+  tooltip?: string;
+  index: number;
+}) {
+  return (
+    <>
+      {label}{' '}
+      {tooltip && (
+        <InfoTooltip
+          tooltip={tooltip}
+          label={`tt-col-${index}`}
+          placement="top"
+        />
+      )}
+    </>
+  );
+}
+
 const TimeTable = ({
   className = '',
   height,
@@ -49,6 +79,7 @@ const TimeTable = ({
   rowType,
   rows,
   url = '',
+  orderDesc = true,
 }: TimeTableProps) => {
   // Hide TableView as soon as the window starts resizing, and only show it
   // again once resizing has stopped for RESIZE_DEBOUNCE_MS.
@@ -74,6 +105,17 @@ const TimeTable = ({
     };
   }, []);
 
+  const renderColumnHeader = useCallback(
+    (columnConfig: ColumnConfig, index: number) => (
+      <TimeTableColumnHeader
+        label={columnConfig.label}
+        tooltip={columnConfig.tooltip}
+        index={index}
+      />
+    ),
+    [],
+  );
+
   const memoizedColumns = useMemo(
     () => [
       {
@@ -87,22 +129,11 @@ const TimeTable = ({
         cellProps: columnConfig.colType === 'spark' && {
           style: { width: '1%' },
         },
-        Header: () => (
-          <>
-            {columnConfig.label}{' '}
-            {columnConfig.tooltip && (
-              <InfoTooltip
-                tooltip={columnConfig.tooltip}
-                label={`tt-col-${i}`}
-                placement="top"
-              />
-            )}
-          </>
-        ),
+        Header: () => renderColumnHeader(columnConfig, i),
         sortType: sortNumberWithMixedTypes,
       })),
     ],
-    [columnConfigs],
+    [columnConfigs, renderColumnHeader],
   );
 
   const memoizedRows = useMemo(() => {
@@ -158,11 +189,11 @@ const TimeTable = ({
         ? [
             {
               id: columnConfigs[0].key,
-              desc: true,
+              desc: orderDesc,
             },
           ]
         : [],
-    [rowType, columnConfigs],
+    [rowType, columnConfigs, orderDesc],
   );
 
   return (
@@ -173,6 +204,9 @@ const TimeTable = ({
       hideTable={!isSizeStable}
     >
       <TableView
+        // initialSortBy is only read on mount, and sort_desc is a render
+        // trigger (no re-query), so remount when the default sort changes.
+        key={`${columnConfigs[0]?.key}-${orderDesc}`}
         className="table-no-hover"
         columns={memoizedColumns}
         data={memoizedRows}

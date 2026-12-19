@@ -73,20 +73,16 @@ test('should navigate to Explore when dataset name is clicked', async ({
   const dataset = await getDatasetByName(page, datasetName);
   expect(dataset).not.toBeNull();
 
-  // Verify dataset is visible in list (uses page object + Playwright auto-wait)
   await expect(datasetListPage.getDatasetRow(datasetName)).toBeVisible();
 
-  // Click on dataset name to navigate to Explore
   await datasetListPage.clickDatasetName(datasetName);
 
   // Wait for Explore page to load (validates URL + datasource control)
   await explorePage.waitForPageLoad({ timeout: TIMEOUT.EXPLORE_PAGE_LOAD });
 
-  // Verify correct dataset is loaded in datasource control
   const loadedDatasetName = await explorePage.getDatasetName();
   expect(loadedDatasetName).toContain(datasetName);
 
-  // Verify visualization switcher shows default viz type (indicates full page load)
   await expect(explorePage.getVizSwitcher()).toBeVisible();
   await expect(explorePage.getVizSwitcher()).toContainText('Table');
 });
@@ -114,7 +110,6 @@ test('should delete a dataset with confirmation', async ({
     timeout: TIMEOUT.API_RESPONSE,
   });
 
-  // Click delete action button
   await datasetListPage.clickDeleteAction(datasetName);
 
   // Delete confirmation modal should appear
@@ -142,7 +137,6 @@ test('should delete a dataset with confirmation', async ({
     timeout: TIMEOUT.API_RESPONSE,
   });
 
-  // Verify via API that dataset no longer exists (404)
   await expectDeleted(page, ENDPOINTS.DATASET, datasetId, {
     label: `Dataset ${datasetId}`,
   });
@@ -176,7 +170,6 @@ test('should duplicate a dataset with new name', async ({
     ENDPOINTS.DATASET_DUPLICATE,
   );
 
-  // Click duplicate action button
   await datasetListPage.clickDuplicateAction(originalName);
 
   // Duplicate modal should appear and be ready for interaction
@@ -186,7 +179,6 @@ test('should duplicate a dataset with new name', async ({
   // Fill in new dataset name
   await duplicateModal.fillDatasetName(duplicateName);
 
-  // Click the Duplicate button
   await duplicateModal.clickDuplicate();
 
   // Get the duplicate dataset ID from response (handle both response shapes)
@@ -229,7 +221,6 @@ test('should duplicate a dataset with new name', async ({
   const originalDetail = (await originalDetailRes.json()).result;
   const duplicateDetail = (await duplicateDetailRes.json()).result;
 
-  // Verify key properties were copied correctly
   expect(duplicateDetail.sql).toBe(originalDetail.sql);
   expect(duplicateDetail.database.id).toBe(originalDetail.database.id);
   expect(duplicateDetail.schema).toBe(originalDetail.schema);
@@ -246,7 +237,6 @@ test('should export a dataset as a zip file', async ({
   const dataset = await getDatasetByName(page, datasetName);
   expect(dataset).not.toBeNull();
 
-  // Verify dataset is visible in list
   await expect(datasetListPage.getDatasetRow(datasetName)).toBeVisible();
 
   // Set up API response intercept for export endpoint
@@ -255,7 +245,6 @@ test('should export a dataset as a zip file', async ({
   // download event consistently, especially in app-prefix configurations.
   const exportResponsePromise = waitForGet(page, ENDPOINTS.DATASET_EXPORT);
 
-  // Click export action button
   await datasetListPage.clickExportAction(datasetName);
 
   // Wait for export API response and validate zip contents
@@ -302,7 +291,6 @@ test('should export multiple datasets via bulk select action', async ({
   // Enable bulk select mode
   await datasetListPage.clickBulkSelectButton();
 
-  // Select both datasets
   await datasetListPage.selectDatasetCheckbox(dataset1.name);
   await datasetListPage.selectDatasetCheckbox(dataset2.name);
 
@@ -313,7 +301,6 @@ test('should export multiple datasets via bulk select action', async ({
     timeout: TIMEOUT.SLOW_TEST,
   });
 
-  // Click bulk export action
   await datasetListPage.clickBulkAction('export');
 
   // Wait for export API response and validate zip contains multiple datasets
@@ -347,10 +334,8 @@ test('should edit dataset name via modal', async ({
     timeout: TIMEOUT.API_RESPONSE,
   });
 
-  // Click edit action to open modal
   await datasetListPage.clickEditAction(datasetName);
 
-  // Wait for edit modal to be ready
   const editModal = new EditDatasetModal(page);
   await editModal.waitForReady();
 
@@ -367,20 +352,17 @@ test('should edit dataset name via modal', async ({
     `${ENDPOINTS.DATASET}${datasetId}`,
   );
 
-  // Click Save button
   await editModal.clickSave();
 
   // Handle the "Confirm save" dialog that may appear for datasets with sync columns enabled
   const confirmDialog = new ConfirmDialog(page);
   await confirmDialog.clickOk({ timeout: TIMEOUT.CONFIRM_DIALOG });
 
-  // Wait for save to complete and verify success
   expectStatusOneOf(await saveResponsePromise, [200, 201]);
 
   // Modal should close
   await editModal.waitForHidden();
 
-  // Verify success toast appears.
   const toast = new Toast(page);
   await expect(toast.getSuccess()).toBeVisible({ timeout: TIMEOUT.PAGE_LOAD });
 
@@ -423,11 +405,9 @@ test('should bulk delete multiple datasets', async ({
   // Enable bulk select mode
   await datasetListPage.clickBulkSelectButton();
 
-  // Select both datasets
   await datasetListPage.selectDatasetCheckbox(dataset1.name);
   await datasetListPage.selectDatasetCheckbox(dataset2.name);
 
-  // Click bulk delete action
   await datasetListPage.clickBulkAction('delete');
 
   // Delete confirmation modal should appear
@@ -441,7 +421,6 @@ test('should bulk delete multiple datasets', async ({
   // Modal should close
   await deleteModal.waitForHidden();
 
-  // Verify success toast appears.
   const toast = new Toast(page);
   await expect(toast.getSuccess()).toBeVisible();
 
@@ -453,7 +432,6 @@ test('should bulk delete multiple datasets', async ({
     timeout: TIMEOUT.API_RESPONSE,
   });
 
-  // Verify via API that datasets no longer exist (404)
   await expectDeleted(page, ENDPOINTS.DATASET, dataset1.id, {
     label: `Dataset ${dataset1.id}`,
   });
@@ -492,7 +470,6 @@ test.describe('import dataset', () => {
     // Delete the dataset so reimport creates it fresh
     await apiDeleteDataset(page, datasetId);
 
-    // Verify it's gone
     await expectDeleted(page, ENDPOINTS.DATASET, datasetId, {
       label: `Dataset ${datasetId}`,
     });
@@ -504,10 +481,8 @@ test.describe('import dataset', () => {
       timeout: TIMEOUT.API_RESPONSE,
     });
 
-    // Click the import button
     await datasetListPage.clickImportButton();
 
-    // Wait for import modal to be ready
     const importModal = new ImportDatasetModal(page);
     await importModal.waitForReady();
 
@@ -519,10 +494,8 @@ test.describe('import dataset', () => {
       pathMatch: true,
     });
 
-    // Click Import button
     await importModal.clickImport();
 
-    // Wait for first import response
     let importResponse = await importResponsePromise;
 
     // Handle overwrite confirmation if dataset already exists
@@ -545,13 +518,11 @@ test.describe('import dataset', () => {
       importResponse = await importResponsePromise;
     }
 
-    // Verify import succeeded
     expectStatusOneOf(importResponse, [200]);
 
     // Modal should close on success
     await importModal.waitForHidden({ timeout: TIMEOUT.FILE_IMPORT });
 
-    // Verify success toast appears.
     const toast = new Toast(page);
     await expect(toast.getSuccess()).toBeVisible({
       timeout: TIMEOUT.PAGE_LOAD,
@@ -599,7 +570,6 @@ test('should edit column date format via modal', async ({
   expect(datasetId, 'Virtual dataset creation should return id').toBeTruthy();
   testAssets.trackDataset(datasetId);
 
-  // Navigate to dataset list, click edit action
   await datasetListPage.goto();
   await datasetListPage.waitForTableLoad();
   await datasetListPage.clickEditAction(datasetName);
@@ -619,7 +589,6 @@ test('should edit column date format via modal', async ({
   await new ConfirmDialog(page).clickOk({ timeout: TIMEOUT.CONFIRM_DIALOG });
   await editModal.waitForHidden();
 
-  // Verify via API
   const updatedRes = await apiGetDataset(page, datasetId);
   const { columns } = (await updatedRes.json()).result;
   const dsColumn = columns.find(
@@ -642,7 +611,6 @@ test('should edit dataset description via modal', async ({
     { prefix: 'test_description' },
   );
 
-  // Navigate to dataset list, click edit action
   await datasetListPage.goto();
   await datasetListPage.waitForTableLoad();
   await datasetListPage.clickEditAction(datasetName);
@@ -662,7 +630,6 @@ test('should edit dataset description via modal', async ({
   await new ConfirmDialog(page).clickOk({ timeout: TIMEOUT.CONFIRM_DIALOG });
   await editModal.waitForHidden();
 
-  // Verify via API
   const updatedRes = await apiGetDataset(page, datasetId);
   const { result } = await updatedRes.json();
   expect(result.description).toBe(description);

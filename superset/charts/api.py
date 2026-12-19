@@ -170,7 +170,10 @@ from superset.views.base_api import (
     statsd_metrics,
     validate_feature_flags,
 )
-from superset.views.error_handling import command_exception_response
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_metadata_db_error,
+)
 from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedUsers,
@@ -364,7 +367,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "datasource_id",
         "datasource_name",
         # Exposed so the Recently-Deleted view can sort archived charts by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
         "last_saved_at",
         "last_saved_by.id",
@@ -382,7 +385,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "datasource_name",
         "datasource_type",
         # Exposed so the Recently-Deleted view can filter archived charts by a
-        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "description",
         "id",
@@ -483,6 +486,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get",
         log_to_statsd=False,
     )
+    @handle_metadata_db_error
     def get(self, id_or_uuid: str) -> Response:
         """Gets a chart
         ---
@@ -1433,6 +1437,13 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             # serve its image under a different, merely-accessible `pk`.
             if cache_payload.get_scope() != f"chart:{chart.id}":
                 return self.response_404()
+            # Bind the served entry to the current request's render key. The
+            # cache key is caller-supplied and a chart's digest captures the
+            # rendering context (see superset.thumbnails.digest), so recompute
+            # the digest for the current request and refuse a mismatch,
+            # mirroring the thumbnail endpoint's digest binding.
+            if cache_payload.get_digest() != chart.digest:
+                return self.response_404()
             # Serve whenever a valid image is present instead of gating on
             # status == UPDATED. A failed retry leaves the entry in an
             # ERROR/COMPUTING backoff while still carrying the retained last-good
@@ -2183,6 +2194,17 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             description: >-
               Version UUID as returned by the list-versions endpoint.
               Stable across retention pruning.
+          - in: header
+            schema:
+              type: string
+            name: If-Match
+            required: false
+            description: >-
+              Optional optimistic-concurrency guard. Pass the ``ETag``
+              returned by a prior read of this chart (or of its version
+              list); the restore is refused with 412 if the chart has
+              changed since. Without the header the restore runs
+              unconditionally.
           responses:
             200:
               description: Chart was restored
@@ -2201,6 +2223,20 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
+            412:
+              description: >-
+                The chart changed since the version identified by the
+                request's ``If-Match`` header; nothing was restored. The
+                response's ``ETag`` carries the live version: refetch the
+                chart before retrying, since the same request will fail
+                again.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
             422:
               $ref: '#/components/responses/422'
         """

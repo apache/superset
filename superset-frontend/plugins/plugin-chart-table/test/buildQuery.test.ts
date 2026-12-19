@@ -104,35 +104,37 @@ test.each([
   );
 });
 
-test.each([TimeGranularity.DAY, TimeGranularity.MONTH, TimeGranularity.HOUR])(
-  'omits dormant semantic grain %s without changing the saved form',
-  grain => {
-    const form: TableChartFormData = {
-      ...basicFormData,
-      datasource: '2__semantic_view',
-      metrics: ['count_lifetime_orders'],
-      groupby: [],
-      time_grain_sqla: grain,
-      time_range: '2026-01-01 : 2026-02-01',
-      row_limit: 123,
-    };
-    const original = structuredClone(form);
-    Object.freeze(form.groupby);
-    Object.freeze(form.metrics);
-    Object.freeze(form);
-    const result = buildQueryUncached(form);
+test.each([
+  TimeGranularity.DAY,
+  TimeGranularity.MONTH,
+  TimeGranularity.HOUR,
+  TimeGranularity.SIX_HOURS,
+])('omits dormant semantic grain %s without changing the saved form', grain => {
+  const form: TableChartFormData = {
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    metrics: ['count_lifetime_orders'],
+    groupby: [],
+    time_grain_sqla: grain,
+    time_range: '2026-01-01 : 2026-02-01',
+    row_limit: 123,
+  };
+  const original = structuredClone(form);
+  Object.freeze(form.groupby);
+  Object.freeze(form.metrics);
+  Object.freeze(form);
+  const result = buildQueryUncached(form);
 
-    expect(result.queries[0].extras).not.toHaveProperty('time_grain_sqla');
-    expect(result.queries[0]).toMatchObject({
-      columns: [],
-      metrics: ['count_lifetime_orders'],
-      time_range: form.time_range,
-      row_limit: 123,
-    });
-    expect(form).toEqual(original);
-    expect(result.form_data).toEqual(original);
-  },
-);
+  expect(result.queries[0].extras).not.toHaveProperty('time_grain_sqla');
+  expect(result.queries[0]).toMatchObject({
+    columns: [],
+    metrics: ['count_lifetime_orders'],
+    time_range: form.time_range,
+    row_limit: 123,
+  });
+  expect(form).toEqual(original);
+  expect(result.form_data).toEqual(original);
+});
 
 test('normalizes final dormant override in all semantic derived queries', () => {
   const form: TableChartFormData = {
@@ -1173,6 +1175,35 @@ describe('plugin-chart-table', () => {
             }),
           }),
         );
+      });
+
+      test('compares BigInt filter values without throwing', () => {
+        // Integers outside the safe range arrive as native BigInt values
+        // (json-bigint), e.g. from a cross filter on a large ID column.
+        const { queries } = buildQueryUncached(
+          {
+            ...baseFormDataWithServerPagination,
+            slice_id: 107,
+            extra_form_data: {
+              filters: [
+                { col: 'id', op: 'IN', val: [BigInt('9007199254740993')] },
+              ],
+            },
+          },
+          {
+            ownState: { currentPage: 2, pageSize: 50 },
+            extras: {
+              cachedChanges: {
+                107: [
+                  { col: 'id', op: 'IN', val: [BigInt('9007199254740995')] },
+                ],
+              },
+            },
+            hooks: { setDataMask: jest.fn(), setCachedChanges: jest.fn() },
+          },
+        );
+
+        expect(queries[0]).toMatchObject({ row_offset: 0 });
       });
 
       test('falls back to the page size when no row limit is configured', () => {
