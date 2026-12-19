@@ -4542,3 +4542,135 @@ def test_partition_macros_read_the_dataset_location(mocker: MockerFixture) -> No
     assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
         "t", "selected", "warehouse"
     )
+
+
+@pytest.mark.parametrize(
+    ("dialect_name", "paramstyle"),
+    [
+        ("postgresql", "pyformat"),
+        ("mysql", "format"),
+        ("sqlite", "qmark"),
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "50%",
+        "%%",
+        "%(value)s",
+        "%s",
+        "50%_O'Reilly\\backslash",
+    ],
+)
+def test_escape_value_preserves_literal_percent(
+    mocker: MockerFixture,
+    dialect_name: str,
+    paramstyle: str,
+    value: str,
+) -> None:
+    """Value macros keep literal ``%`` instead of emitting ``%%`` on format dialects."""
+    from importlib import import_module
+
+    from sqlalchemy import bindparam
+
+    sql_dialect = import_module(f"sqlalchemy.dialects.{dialect_name}").dialect(
+        paramstyle=paramstyle
+    )
+    expected = value.replace("'", "''")
+    if dialect_name == "mysql":
+        expected = expected.replace("\\", "\\\\")
+
+    # PostgreSQL dialects built without a live connection default
+    # `_backslash_escapes` to True, so `bindparam` doubles backslashes before
+    # `ExtraCache` normalizes them via `_normalize_postgresql_backslash_escapes`.
+    compiler_escaped = (
+        expected.replace("\\", "\\\\") if dialect_name == "postgresql" else expected
+    )
+    if paramstyle in {"format", "pyformat"}:
+        compiler_escaped = compiler_escaped.replace("%", "%%")
+    bind = bindparam("value", value)
+    assert (
+        str(bind.compile(dialect=sql_dialect, compile_kwargs={"literal_binds": True}))
+        == f"'{compiler_escaped}'"
+    )
+
+    with current_app.test_request_context(query_string={"pct": value}):
+        cache = ExtraCache(
+            dialect=sql_dialect,
+            query_context_filters=[{"col": "note", "op": "LIKE", "val": [value]}],
+        )
+        assert cache.url_param("pct") == expected
+        assert cache.filter_values("note", escape_result=True) == [expected]
+        [flt] = cache.get_filters("note")
+        assert flt["escaped_val"] == [expected]
+
+        mocker.patch("superset.jinja_context.get_username", return_value=value)
+        assert cache.current_username() == expected
+
+        nested = cache._escape_value(  # pylint: disable=protected-access
+            {f"key_{value}": [value, "plain"]}
+        )
+        assert nested == {f"key_{expected}": [expected, "plain"]}
+
+    # Shared dialect percent escaping remains untouched for parameterized queries
+    # (only `_backslash_escapes` is normalized on PostgreSQL by `ExtraCache`).
+    after_escape = (
+        expected.replace("%", "%%")
+        if paramstyle in {"format", "pyformat"}
+        else expected
+    )
+    assert (
+        str(bind.compile(dialect=sql_dialect, compile_kwargs={"literal_binds": True}))
+        == f"'{after_escape}'"
+    )
+
+
+@pytest.mark.parametrize("dialect_factory", [mysql.dialect, dialect])
+def test_escape_value_template_and_virtual_dataset_compilation(
+    dialect_factory: Any, mocker: MockerFixture
+) -> None:
+    """Rendered value macros keep literal ``%`` in both SQL Lab and virtual datasets."""
+    from sqlalchemy import literal_column, select, text
+
+    sql_dialect = dialect_factory()
+    database = Database(database_name="test", sqlalchemy_uri="sqlite://")
+    engine = mocker.MagicMock(dialect=sql_dialect)
+    mocker.patch.object(database, "get_dialect", return_value=sql_dialect)
+    mocker.patch.object(
+        database, "get_sqla_engine"
+    ).return_value.__enter__.return_value = engine
+    mocker.patch("superset.models.core.is_feature_enabled", return_value=False)
+
+    processor = JinjaTemplateProcessor(
+        database=database,
+        filter=[{"col": "note", "op": "LIKE", "val": ["50%", "%%"]}],
+    )
+    with current_app.test_request_context(query_string={"pct": "50%", "raw": "%%"}):
+        rendered_sql = processor.process_template(
+            "SELECT 'unrelated%%' AS note "
+            "WHERE note = '{{ url_param(\"pct\") }}' "
+            "AND raw = '{{ url_param(\"raw\") }}' "
+            "AND filtered = '{{ filter_values(\"note\", escape_result=True)[0] }}'"
+        )
+
+    assert "note = '50%'" in rendered_sql
+    assert "raw = '%%'" in rendered_sql
+    assert "filtered = '50%'" in rendered_sql
+
+    query = select(literal_column("note")).select_from(
+        text(f"({rendered_sql}) AS virtual")
+    )
+    compiled_sql = database.compile_sqla_query(query, is_virtual=True)
+    assert "'unrelated%%'" in compiled_sql
+    assert "note = '50%'" in compiled_sql
+    assert "raw = '%%'" in compiled_sql
+    assert "filtered = '50%'" in compiled_sql
+
+
+def test_escape_value_handles_dialect_missing_double_percents() -> None:
+    """Dialects whose preparer lacks ``_double_percents`` keep strings intact."""
+    from superset.jinja_context import _unescape_double_percents
+
+    sql_dialect = dialect()
+    delattr(sql_dialect.identifier_preparer, "_double_percents")
+    assert _unescape_double_percents("O''Brien 50%%", sql_dialect) == "O''Brien 50%%"
