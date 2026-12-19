@@ -195,6 +195,8 @@ result = ctx.storage.ephemeral.shared.get('shared_result')
 - Subject to cache eviction under memory pressure
 - TTL-based expiration (data disappears after timeout)
 - TTL is required on every `set` call
+- Each value is limited to `EXTENSIONS_EPHEMERAL_STORAGE.MAX_VALUE_SIZE` bytes once encoded (default 100 KB)
+- The frontend can create at most `EXTENSIONS_EPHEMERAL_STORAGE.MAX_REST_SHARED_KEYS` shared keys per extension (default 1000). A frontend `shared.set()` on a key that doesn't exist yet past that limit is rejected with an HTTP 413. Updating an existing key, user-scoped keys and backend writes don't count against it. A key counts until its TTL runs out, even if the cache evicts it earlier, unless the frontend removes it with `shared.remove()`.
 
 ## Tier 3: Persistent State
 
@@ -470,6 +472,8 @@ EXTENSIONS_EPHEMERAL_STORAGE = {
     "CACHE_REDIS_URL": "redis://localhost:6379/2",
     "MAX_TTL": 604800,  # 7 days maximum TTL
     "MAX_VALUE_SIZE": 100 * 1024,  # 100 KB maximum per stored value
+    # Shared keys each extension may create over the REST API (None: no limit)
+    "MAX_REST_SHARED_KEYS": 1000,
 }
 ```
 

@@ -505,7 +505,11 @@ def test_ephemeral_shared_writes_are_serialized_per_key(
     _rest(storage_app, "set_ephemeral", "k", json={"value": 1, "ttl": 60})
     _rest(storage_app, "delete_ephemeral", "k")
     _backend_set_ephemeral(storage_app, "k", 2, "none")
-    locked = [call.kwargs for call in ephemeral_shared_lock.call_args_list]
+    locked = [
+        call.kwargs
+        for call in ephemeral_shared_lock.call_args_list
+        if call.kwargs["namespace"] == "extension_ephemeral_shared"
+    ]
     assert (
         locked
         == [
@@ -522,6 +526,133 @@ def test_ephemeral_shared_writes_are_serialized_per_key(
     ephemeral_shared_lock.reset_mock()
     _rest(storage_app, "set_ephemeral", "k", query="", json={"value": 1, "ttl": 60})
     ephemeral_shared_lock.assert_not_called()
+
+
+def _set_shared_key_limit(app: Flask, limit: int | None) -> None:
+    app.config["EXTENSIONS_EPHEMERAL_STORAGE"]["MAX_REST_SHARED_KEYS"] = limit
+
+
+def _rest_create(
+    app: Flask, key: str, ttl: int = 60, query: str = "?shared=true"
+) -> int:
+    return _rest(
+        app, "set_ephemeral", key, query=query, json={"value": key, "ttl": ttl}
+    )[0]
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_rest_shared_key_limit(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """REST can create MAX_REST_SHARED_KEYS shared keys per extension; past
+    that a new key gets a 413 and stores nothing, while updates, user-scoped
+    keys and backend writes still go through."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 2)
+
+    assert _rest_create(storage_app, "a") == 200
+    assert _rest_create(storage_app, "b") == 200
+    status, body = _rest(
+        storage_app, "set_ephemeral", "c", json={"value": "c", "ttl": 60}
+    )
+    assert status == 413
+    assert "limit of 2 shared keys" in body["message"]
+    assert _rest(storage_app, "get_ephemeral", "c") == (200, {"result": None})
+
+    assert _rest_create(storage_app, "a") == 200
+    assert _rest_create(storage_app, "mine", query="") == 200
+    _backend_set_ephemeral(storage_app, "from-backend", 1, "readwrite")
+    assert _backend_get_ephemeral(storage_app, "from-backend") == 1
+    # Updating a key the backend created takes no slot either.
+    body = {"value": 2, "ttl": 60}
+    assert _rest(storage_app, "set_ephemeral", "from-backend", json=body)[0] == 200
+    assert _rest_create(storage_app, "c") == 413
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_rest_delete_frees_a_shared_key_slot(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """A REST delete frees the key's slot, also when the cache already
+    evicted the entry."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 2)
+    assert _rest_create(storage_app, "a") == 200
+    assert _rest_create(storage_app, "b") == 200
+
+    assert _rest(storage_app, "delete_ephemeral", "a")[0] == 200
+    assert _rest_create(storage_app, "c") == 200
+    assert _rest_create(storage_app, "d") == 413
+
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    del cache.data[f"superset-ext:{EXTENSION_ID}:shared:b"]
+    assert _rest(storage_app, "delete_ephemeral", "b")[0] == 200
+    assert _rest_create(storage_app, "d") == 200
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_rest_shared_keys_count_until_their_ttl(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """A key's slot frees once its latest TTL runs out, so rewriting a key
+    with a longer TTL keeps it counted."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 2)
+    with patch.object(ephemeral_dao, "_now", return_value=1000.0):
+        assert _rest_create(storage_app, "short", ttl=10) == 200
+        assert _rest_create(storage_app, "long", ttl=10) == 200
+        assert _rest_create(storage_app, "long", ttl=500) == 200
+        assert _rest_create(storage_app, "c") == 413
+
+    with patch.object(ephemeral_dao, "_now", return_value=1100.0):
+        assert _rest_create(storage_app, "c") == 200
+        assert _rest_create(storage_app, "d") == 413
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_rest_shared_key_limit_default_and_off(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """Without a MAX_REST_SHARED_KEYS entry the default applies; None turns
+    the limit off."""
+    mock_get_ext.return_value = _extension()
+    assert (
+        "MAX_REST_SHARED_KEYS" not in storage_app.config["EXTENSIONS_EPHEMERAL_STORAGE"]
+    )
+    with patch.object(ephemeral_dao, "DEFAULT_MAX_REST_SHARED_KEYS", 1):
+        assert _rest_create(storage_app, "a") == 200
+        assert _rest_create(storage_app, "b") == 413
+
+        _set_shared_key_limit(storage_app, None)
+        assert _rest_create(storage_app, "b") == 200
+        assert _rest_create(storage_app, "c") == 200
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_shared_key_count_is_locked_per_extension(
+    mock_get_ext: MagicMock, storage_app: Flask, ephemeral_shared_lock: MagicMock
+) -> None:
+    """REST shared writes and deletes update the count under a lock on the
+    extension, taken inside the key's lock; backend writes don't touch it."""
+    mock_get_ext.return_value = _extension()
+    index_lock = {
+        "namespace": "extension_ephemeral_shared_index",
+        "ttl_seconds": 5,
+        "extension_id": EXTENSION_ID,
+    }
+
+    _rest_create(storage_app, "k")
+    _rest(storage_app, "delete_ephemeral", "k")
+    locked = [call.kwargs for call in ephemeral_shared_lock.call_args_list]
+    assert locked[1] == index_lock
+    assert locked[3] == index_lock
+    assert len(locked) == 4
+
+    ephemeral_shared_lock.reset_mock()
+    _backend_set_ephemeral(storage_app, "k", 2, "readwrite")
+    assert index_lock not in [
+        call.kwargs for call in ephemeral_shared_lock.call_args_list
+    ]
 
 
 @patch("superset.extensions.storage.utils.get_extensions")

@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Extensions can now create at most 1000 shared ephemeral (Tier 2) keys each
+  through the storage REST API, which the frontend `ctx.storage.ephemeral.shared`
+  accessor uses. A request creating a new shared key past that is rejected
+  with a 413; updates to existing keys, user-scoped keys and backend writes are
+  not limited. A key counts until its TTL runs out. Change the limit with
+  `MAX_REST_SHARED_KEYS` in `EXTENSIONS_EPHEMERAL_STORAGE`, or set it to `None`
+  to turn it off. A deployment that replaces `EXTENSIONS_EPHEMERAL_STORAGE`
+  without that entry gets the default of 1000.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named

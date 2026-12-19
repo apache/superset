@@ -18,6 +18,9 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import math
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -40,7 +43,12 @@ from superset.extensions.storage.access import (
     ExtensionStorageEntryHidden,
 )
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec
-from superset.extensions.storage.utils import build_storage_key, get_current_user_id
+from superset.extensions.storage.utils import (
+    build_cache_key,
+    build_storage_key,
+    get_current_user_id,
+    KEY_PREFIX,
+)
 
 
 class ExtensionEphemeralTTLInvalid(SupersetGenericErrorException):
@@ -55,11 +63,24 @@ class ExtensionEphemeralValueTooLarge(SupersetGenericErrorException):
     status = 400
 
 
+class ExtensionEphemeralKeyLimitReached(SupersetGenericErrorException):
+    """Raised when a REST request would create a shared key past
+    MAX_REST_SHARED_KEYS."""
+
+    status = 413
+
+
+#: Used when `EXTENSIONS_EPHEMERAL_STORAGE` has no `MAX_REST_SHARED_KEYS`
+#: entry, e.g. when a deployment replaces the whole dict to pick a cache
+#: backend. Set the entry to `None` to turn the limit off.
+DEFAULT_MAX_REST_SHARED_KEYS = 1000
+
+
 def _get_ephemeral_config() -> dict[str, Any]:
     return current_app.config["EXTENSIONS_EPHEMERAL_STORAGE"]
 
 
-def _validate_ttl(ttl: int | None) -> int | None:
+def _validate_ttl(ttl: int | None) -> int:
     """Validate a TTL against MAX_TTL. Raises if missing or over the limit."""
     if ttl is None:
         raise ExtensionEphemeralTTLInvalid(_("A TTL is required for ephemeral state."))
@@ -119,6 +140,93 @@ def _shared_key_lock(extension_id: str, key: str, shared: bool) -> Iterator[None
         yield
 
 
+def _now() -> float:
+    return time.time()
+
+
+def _max_rest_shared_keys() -> int | None:
+    return _get_ephemeral_config().get(
+        "MAX_REST_SHARED_KEYS", DEFAULT_MAX_REST_SHARED_KEYS
+    )
+
+
+def _rest_index_key(extension_id: str) -> str:
+    """Cache key of an extension's index of REST-created shared keys. Its
+    third part can't collide with a `shared` or `user` storage key."""
+    return build_cache_key(KEY_PREFIX, extension_id, "rest-shared-index")
+
+
+def _index_entry(key: str) -> str:
+    """Fixed-length name for a key in the index, so the index's size depends
+    only on how many keys it holds."""
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+@contextmanager
+def _rest_shared_index(extension_id: str) -> Iterator[dict[str, float]]:
+    """Lock and load an extension's index of REST-created shared keys.
+
+    The index maps each key to the time its entry expires, so keys drop out
+    as their TTL runs out. Entries the cache evicts early, or that the
+    backend deletes, stay counted until that time: the count is an upper
+    bound. The index is written back when the block exits without raising.
+    """
+    with DistributedLock(
+        namespace="extension_ephemeral_shared_index",
+        ttl_seconds=SHARED_LOCK_TTL_SECONDS,
+        extension_id=extension_id,
+    ):
+        cache = cache_manager.extension_ephemeral_state_cache
+        index_key = _rest_index_key(extension_id)
+        now = _now()
+        stored = cache.get(index_key) or {}
+        index = {name: exp for name, exp in stored.items() if exp > now}
+        yield index
+        if index:
+            timeout = max(1, math.ceil(max(index.values()) - now))
+            cache.set(index_key, index, timeout=timeout)
+        else:
+            cache.delete(index_key)
+
+
+def _record_rest_write(extension_id: str, key: str, ttl: int, new: bool) -> None:
+    """Count a REST write to a shared key against MAX_REST_SHARED_KEYS.
+
+    A key that doesn't exist yet takes a slot, refused once the extension
+    holds the limit. A key already in the index has its expiry moved to the
+    new TTL. Other updates (keys the backend created) take no slot.
+
+    :raises ExtensionEphemeralKeyLimitReached: if `new` and the limit is
+        reached.
+    """
+    limit = _max_rest_shared_keys()
+    if limit is None:
+        return
+    entry = _index_entry(key)
+    with _rest_shared_index(extension_id) as index:
+        if entry not in index:
+            if not new:
+                return
+            if len(index) >= limit:
+                raise ExtensionEphemeralKeyLimitReached(
+                    _(
+                        "This extension has reached the limit of %(limit)d "
+                        "shared keys created over the REST API. Remove a key "
+                        "or wait for one to expire.",
+                        limit=limit,
+                    )
+                )
+        index[entry] = _now() + ttl
+
+
+def _forget_rest_key(extension_id: str, key: str) -> None:
+    """Free a key's slot after a REST delete."""
+    if _max_rest_shared_keys() is None:
+        return
+    with _rest_shared_index(extension_id) as index:
+        index.pop(_index_entry(key), None)
+
+
 def _envelope_access(envelope: dict[str, Any]) -> str:
     """The stored entry's frontend access; `"none"` for older envelopes."""
     return envelope.get("frontend_access", DEFAULT_FRONTEND_ACCESS)
@@ -150,7 +258,9 @@ class ExtensionEphemeralDAO:
 
     Unlike Tier 3, there is no per-extension total quota here: the pluggable
     cache backend has no generic way to sum bytes across an extension's
-    keys, so only a per-value size cap is enforced.
+    keys, so only a per-value size cap is enforced. REST requests can create
+    at most MAX_REST_SHARED_KEYS shared keys per extension (see
+    `_record_rest_write`); backend writes aren't counted.
     """
 
     @staticmethod
@@ -230,6 +340,8 @@ class ExtensionEphemeralDAO:
             entry the frontend may read but not change. One it may not read
             is left as it is, and the call returns as it would for a
             missing key.
+        :raises ExtensionEphemeralKeyLimitReached: if a REST write would
+            create a shared key past MAX_REST_SHARED_KEYS.
         """
         ttl = _validate_ttl(ttl)
         encoded = get_codec(codec).encode(value)
@@ -246,6 +358,8 @@ class ExtensionEphemeralDAO:
             except ExtensionStorageEntryHidden:
                 # Answered as for a missing key, leaving the entry as it is.
                 return
+            if from_rest and shared:
+                _record_rest_write(extension_id, key, ttl, new=current is None)
             envelope = {
                 "codec": codec,
                 "value": base64.b64encode(encoded).decode("ascii"),
@@ -278,8 +392,14 @@ class ExtensionEphemeralDAO:
         with _shared_key_lock(extension_id, key, shared):
             if from_rest:
                 existing = cache.get(cache_key)
-                if existing is None or not check_delete(
+                if existing is not None and not check_delete(
                     _envelope_access(existing), from_rest
                 ):
                     return
+                if existing is not None:
+                    cache.delete(cache_key)
+                if shared:
+                    # Also frees the slot of a key the cache evicted early.
+                    _forget_rest_key(extension_id, key)
+                return
             cache.delete(cache_key)

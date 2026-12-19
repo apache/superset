@@ -46,6 +46,7 @@ from superset.extensions.storage.access import ExtensionStorageAccessDenied
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec, SAFE_CODECS
 from superset.extensions.storage.ephemeral_dao import (
     ExtensionEphemeralDAO,
+    ExtensionEphemeralKeyLimitReached,
     ExtensionEphemeralTTLInvalid,
     ExtensionEphemeralValueTooLarge,
 )
@@ -392,6 +393,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                 API
             404:
               description: Extension not found
+            413:
+              description: Shared scope requested for a key that doesn't
+                exist yet, and the extension already holds
+                MAX_REST_SHARED_KEYS shared keys created over the REST API
         """
         extension_id = storage.extension_id
         shared = storage.shared
@@ -436,7 +441,7 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             )
         except (ExtensionEphemeralTTLInvalid, ExtensionEphemeralValueTooLarge) as ex:
             return self.response_400(ex.message)
-        except ExtensionStorageAccessDenied as ex:
+        except (ExtensionStorageAccessDenied, ExtensionEphemeralKeyLimitReached) as ex:
             return self.response(ex.status, message=ex.message)
         except (KeyValueCodecEncodeException, TypeError, ValueError):
             return self.response_400(
