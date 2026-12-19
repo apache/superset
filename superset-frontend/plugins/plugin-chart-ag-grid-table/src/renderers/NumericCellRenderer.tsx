@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { styled } from '@apache-superset/core/theme';
+import {
+  styled,
+  useTheme,
+  type SupersetTheme,
+} from '@apache-superset/core/theme';
+import { ColorSchemeEnum } from '@superset-ui/chart-controls';
 import { CustomCellRendererProps } from '@superset-ui/core/components/ThemedAgGridReact';
 import { BasicColorFormatterType, InputColumn, ValueRange } from '../types';
 import getRowBasicColorFormatter from '../utils/getRowBasicColorFormatter';
@@ -116,17 +121,32 @@ function cellOffset({
 function cellBackground({
   value,
   colorPositiveNegative = false,
+  theme,
 }: {
   value: number;
   colorPositiveNegative: boolean;
+  theme: SupersetTheme;
 }) {
   if (!colorPositiveNegative) {
     return 'transparent'; // Use transparent background when colorPositiveNegative is false
   }
 
-  const r = value < 0 ? 150 : 0;
-  const g = value >= 0 ? 150 : 0;
-  return `rgba(${r},${g},0,0.2)`;
+  // Same theme colors as the classic table chart's bars
+  return value < 0 ? `${theme.colorError}50` : `${theme.colorSuccess}50`;
+}
+
+/**
+ * Map a time-comparison arrow color (a ColorSchemeEnum value) to the theme's
+ * success / error color, so it reads in both light and dark mode.
+ */
+function themeArrowColor(arrowColor: string | undefined, theme: SupersetTheme) {
+  if (arrowColor === ColorSchemeEnum.Green) {
+    return theme.colorSuccess;
+  }
+  if (arrowColor === ColorSchemeEnum.Red) {
+    return theme.colorError;
+  }
+  return '';
 }
 
 export const NumericCellRenderer = (
@@ -154,6 +174,7 @@ export const NumericCellRenderer = (
     alignPositiveNegative,
     colorPositiveNegative,
   } = params;
+  const theme = useTheme();
 
   if (node?.rowPinned === 'bottom') {
     return <StyledTotalCell>{valueFormatted ?? value}</StyledTotalCell>;
@@ -168,7 +189,7 @@ export const NumericCellRenderer = (
       basicColorFormatters,
     )?.[col.metricName];
     arrow = rowFormatter?.mainArrow ?? '';
-    arrowColor = rowFormatter?.arrowColor?.toLowerCase() ?? '';
+    arrowColor = themeArrowColor(rowFormatter?.arrowColor, theme);
   }
 
   const alignment =
@@ -198,6 +219,7 @@ export const NumericCellRenderer = (
   const background = cellBackground({
     value: value as number,
     colorPositiveNegative,
+    theme,
   });
 
   return (

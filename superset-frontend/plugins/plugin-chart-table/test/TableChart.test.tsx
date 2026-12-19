@@ -23,6 +23,7 @@ import {
   getTextColorForBackground,
   ObjectFormattingEnum,
   ColorSchemeEnum,
+  getBasicColorStyle,
 } from '@superset-ui/chart-controls';
 import { supersetTheme } from '@apache-superset/core/theme';
 import {
@@ -3483,7 +3484,8 @@ describe('plugin-chart-table', () => {
         const [styledCell] = screen.getAllByTitle('100');
         expect(styledCell).toHaveTextContent('↑100');
         expect(getComputedStyle(styledCell).background).toContain(
-          'rgba(0, 150, 0, 0.2)',
+          getBasicColorStyle(1, ColorSchemeEnum.Green, supersetTheme)
+            .backgroundColor,
         );
 
         // the row missing a formatter entry falls back to the row-level
@@ -3496,7 +3498,8 @@ describe('plugin-chart-table', () => {
           .find(cell => cell.querySelector('span'));
         expect(arrowCell).toHaveTextContent('↑110');
         expect(getComputedStyle(arrowCell!).background).toContain(
-          'rgba(0, 150, 0, 0.2)',
+          getBasicColorStyle(1, ColorSchemeEnum.Green, supersetTheme)
+            .backgroundColor,
         );
         // the fallback arrow itself must also keep the "increase" color --
         // asserting only the cell background would still pass if the arrow's
