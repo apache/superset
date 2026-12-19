@@ -102,7 +102,10 @@ from superset.constants import (
     LRU_CACHE_MAX_SIZE,
     PASSWORD_MASK,
 )
-from superset.databases.error_provenance import mark_database_engine_error
+from superset.databases.error_provenance import (
+    mark_database_engine_error,
+    mark_exception_as_database_engine_error,
+)
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.base import BaseEngineSpec, MetricType, TimeGrain
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -1574,7 +1577,18 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         yield cached_schema
                         return
                 if schema is None:
-                    schema = sqla.inspect(engine).default_schema_name
+                    try:
+                        schema = sqla.inspect(engine).default_schema_name
+                    except Exception as ex:
+                        # Inspecting the engine opens the first DBAPI
+                        # connection. A failure here (e.g. DNS/network) is
+                        # raised by the connection pool directly, bypassing
+                        # the "handle_error" event that normally marks a
+                        # Database engine's exceptions, so mark it here
+                        # instead -- this engine unambiguously belongs to
+                        # this Database.
+                        mark_exception_as_database_engine_error(ex)
+                        raise
                 if schema is not None and cache_key is not None:
                     _publish_default_schema_if_due(engine, cache_key, schema)
                 yield schema
