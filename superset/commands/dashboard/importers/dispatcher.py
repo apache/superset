@@ -23,8 +23,9 @@ from marshmallow.exceptions import ValidationError
 
 from superset.commands.base import BaseCommand
 from superset.commands.dashboard.importers import v1
-from superset.commands.exceptions import CommandInvalidError
+from superset.commands.exceptions import CommandException, CommandInvalidError
 from superset.commands.importers.exceptions import IncorrectVersionError
+from superset.utils.log import get_logger_from_status
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,13 @@ class ImportDashboardsCommand(BaseCommand):
             except (CommandInvalidError, ValidationError):
                 # found right version, but file is invalid
                 logger.info("Command failed validation")
+                raise
+            except CommandException as ex:
+                # expected, client-caused failure (e.g. a bundle missing a
+                # required asset); log without a traceback so Sentry's
+                # logging integration doesn't treat a 4xx as an incident
+                log_method, _level = get_logger_from_status(ex.status)
+                log_method("Import command failed: %s", ex.message)
                 raise
             except Exception:
                 # validation succeeded but something went wrong
