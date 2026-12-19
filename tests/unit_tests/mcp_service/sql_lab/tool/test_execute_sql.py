@@ -26,7 +26,6 @@ import asyncio
 import base64
 import logging
 import threading
-import time
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
@@ -171,16 +170,20 @@ async def test_execute_sql_concurrent_calls_do_not_block_event_loop(
 ) -> None:
     """A blocking ``Database.execute()`` must not hold the server's event loop.
 
-    Two calls whose query sleeps 0.5s each run in parallel, and a ticker on
-    the transport loop keeps running while they do (#47714).
+    Both calls must be inside ``Database.execute()`` at once (a barrier), and
+    the transport loop must keep running while they block there (#47714).
+    Neither check reads a clock; the timeouts only stop a regression hanging.
     """
-    delay = 0.5
     loop_thread = threading.get_ident()
     execute_threads: list[int] = []
+    both_executing = threading.Barrier(2)
+    loop_ran_during_execute = threading.Event()
 
     def slow_execute(sql: str, options: Any) -> QueryResult:
         execute_threads.append(threading.get_ident())
-        time.sleep(delay)
+        # Breaks (and fails the call) unless the other call is executing too.
+        both_executing.wait(timeout=5)
+        loop_ran_during_execute.wait(timeout=5)
         return _create_select_result(rows=[{"id": 1}], columns=["id"])
 
     mock_database = _mock_database()
@@ -189,31 +192,28 @@ async def test_execute_sql_concurrent_calls_do_not_block_event_loop(
         mock_database
     )
 
-    ticks = 0
-
     async def ticker() -> None:
-        nonlocal ticks
         while True:
-            await asyncio.sleep(0.02)
-            ticks += 1
+            await asyncio.sleep(0.01)
+            if both_executing.n_waiting == 0 and len(execute_threads) == 2:
+                loop_ran_during_execute.set()
 
     request = {"database_id": 1, "sql": "SELECT 1", "timeout": 5}
     async with Client(mcp_server) as client:
         ticking = asyncio.create_task(ticker())
-        started = time.monotonic()
-        results = await asyncio.gather(
-            client.call_tool("execute_sql", {"request": request}),
-            client.call_tool("execute_sql", {"request": request}),
-        )
-        elapsed = time.monotonic() - started
-        ticking.cancel()
+        try:
+            results = await asyncio.gather(
+                client.call_tool("execute_sql", {"request": request}),
+                client.call_tool("execute_sql", {"request": request}),
+            )
+        finally:
+            ticking.cancel()
 
     assert all(result.structured_content["success"] for result in results)
     assert len(execute_threads) == 2
     assert loop_thread not in execute_threads
-    # Serialized on the loop this takes 2 * delay with no ticks in between.
-    assert elapsed < 2 * delay * 0.9
-    assert ticks >= 10
+    assert not both_executing.broken
+    assert loop_ran_during_execute.is_set()
 
 
 class TestExecuteSql:
