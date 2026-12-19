@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 from datetime import datetime
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 from pytest_mock import MockerFixture
@@ -320,9 +320,25 @@ def test_update_command_skips_removal_of_inaccessible_objects(
     assert len(tag.objects) == 2
 
     # A non-admin who may modify the chart but not the dashboard submits
-    # only the chart: the dashboard association must not be deleted.
+    # only the chart: the dashboard association must not be deleted. The
+    # caller created the tag, so the tag-level ownership check passes and
+    # the per-object checks are what this test exercises.
+    from flask_appbuilder.security.sqla.models import User
+
+    owner = User(
+        first_name="owner", last_name="owner", username="owner", email="owner@x.com"
+    )
+    db.session.add(owner)
+    db.session.flush()
+    tag.created_by = owner
+    db.session.commit()
     mocker.patch(
         "superset.security.SupersetSecurityManager.is_admin", return_value=False
+    )
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.current_user",
+        new_callable=PropertyMock,
+        return_value=owner,
     )
 
     def can_modify(model):
@@ -395,8 +411,24 @@ def test_update_command_empty_objects_to_tag_only_removes_accessible(
     tag = TagDAO.find_by_name("test_tag")
     assert len(tag.objects) == 2
 
+    # The caller created the tag, so the tag-level ownership check passes
+    # and the per-object checks are what this test exercises.
+    from flask_appbuilder.security.sqla.models import User
+
+    owner = User(
+        first_name="owner", last_name="owner", username="owner", email="owner@x.com"
+    )
+    db.session.add(owner)
+    db.session.flush()
+    tag.created_by = owner
+    db.session.commit()
     mocker.patch(
         "superset.security.SupersetSecurityManager.is_admin", return_value=False
+    )
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.current_user",
+        new_callable=PropertyMock,
+        return_value=owner,
     )
 
     def can_modify(model):
@@ -441,6 +473,9 @@ def test_update_command_archived_object(
     from superset.models.dashboard import Dashboard
     from superset.tags.models import ObjectType, Tag, TaggedObject
 
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.is_admin", return_value=True
+    )
     can_modify: MagicMock = mocker.patch(
         "superset.commands.tag.update.current_user_can_modify_object",
         return_value=False,
@@ -484,6 +519,9 @@ def test_update_command_drops_association_on_missing_object(
     from superset.tags.models import ObjectType, Tag, TaggedObject
 
     mocker.patch(
+        "superset.security.SupersetSecurityManager.is_admin", return_value=True
+    )
+    mocker.patch(
         "superset.commands.utils.current_user_can_modify_object", return_value=True
     )
     tag: Tag = TagDAO.find_by_name("test_name")
@@ -506,4 +544,77 @@ def test_update_command_drops_association_on_missing_object(
         .filter_by(object_type=ObjectType.dashboard, object_id=9999)
         .count()
         == 0
+    )
+
+
+def test_update_command_non_creator_non_admin_denied(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """A user who neither created the tag nor is an admin may not rename it,
+    matching DeleteTagsCommand: renaming rewrites the name for every
+    association org-wide."""
+    from flask_appbuilder.security.sqla.models import User
+
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import Tag
+
+    owner = User(
+        first_name="owner", last_name="owner", username="owner", email="owner@x.com"
+    )
+    other = User(
+        first_name="other", last_name="other", username="other", email="other@x.com"
+    )
+    db.session.add_all([owner, other])
+    db.session.flush()
+    tag: Tag = TagDAO.find_by_name("test_name")
+    tag.created_by = owner
+    db.session.commit()
+
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.is_admin", return_value=False
+    )
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.current_user",
+        new_callable=PropertyMock,
+        return_value=other,
+    )
+
+    with pytest.raises(TagInvalidError):
+        UpdateTagCommand(
+            tag.id,
+            {"name": "renamed_by_other", "description": "x"},
+        ).run()
+
+    db.session.expire_all()
+    assert db.session.query(Tag).filter_by(id=tag.id).one().name == "test_name"
+
+
+def test_update_command_refuses_system_tag_even_for_admin(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """System-generated tags are maintained by Superset itself and must not
+    be renamed through the API, regardless of the caller's role."""
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.tags.models import Tag, TagType
+
+    system_tag = Tag(name="type:some_type", type=TagType.type)
+    db.session.add(system_tag)
+    db.session.commit()
+
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.is_admin", return_value=True
+    )
+
+    with pytest.raises(TagInvalidError):
+        UpdateTagCommand(
+            system_tag.id,
+            {"name": "renamed_system_tag", "description": "x"},
+        ).run()
+
+    db.session.expire_all()
+    assert (
+        db.session.query(Tag).filter_by(id=system_tag.id).one().name == "type:some_type"
     )
