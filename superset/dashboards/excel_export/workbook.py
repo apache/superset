@@ -259,6 +259,19 @@ def _skip_reason(chart: Any, skipped: dict[int, str]) -> str | None:
     ):
         # An expected policy outcome, not a server error to log.
         return email.ERROR_UNSUPPORTED_CHART_TYPE
+    try:
+        form_data = json.loads(chart.params or "{}")
+    except (TypeError, ValueError):
+        form_data = {}
+    if not isinstance(form_data, dict):
+        form_data = {}
+    datasource_b = form_data.get("datasource_b")
+    if (
+        form_data.get("use_secondary_dataset")
+        and isinstance(datasource_b, str)
+        and datasource_b
+    ):
+        return email.ERROR_MULTI_DATASET_PARTIAL
     return None
 
 

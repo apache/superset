@@ -36,6 +36,7 @@ from superset.semantic_layers.chart_types import (
     semantic_chart_refusal,
 )
 from superset.sql.parse import has_aggregate
+from superset.utils import json
 from superset.utils.core import AdhocMetricExpressionType
 
 logger = logging.getLogger(__name__)
@@ -251,6 +252,20 @@ def plan_inline_export(dashboard: Any) -> InlineExportPlan:
             form_data=saved_chart_form_data(chart),
         ):
             skipped[chart.id] = email.ERROR_UNSUPPORTED_CHART_TYPE
+            continue
+        try:
+            form_data = json.loads(chart.params or "{}")
+        except (TypeError, ValueError):
+            form_data = {}
+        if not isinstance(form_data, dict):
+            form_data = {}
+        datasource_b = form_data.get("datasource_b")
+        if (
+            form_data.get("use_secondary_dataset")
+            and isinstance(datasource_b, str)
+            and datasource_b
+        ):
+            skipped[chart.id] = email.ERROR_MULTI_DATASET_PARTIAL
             continue
         try:
             query_context = resolve_query_context(chart)

@@ -27,10 +27,13 @@ const mockStartExport = jest.fn();
 const mockResetExport = jest.fn();
 const mockRetryExport = jest.fn();
 
+const mockAddWarningToast = jest.fn();
+
 jest.mock('src/components/MessageToasts/withToasts', () => ({
   useToasts: () => ({
     addDangerToast: mockAddDangerToast,
     addSuccessToast: mockAddSuccessToast,
+    addWarningToast: mockAddWarningToast,
   }),
 }));
 
@@ -212,6 +215,28 @@ test('shows export error message when export fails', async () => {
   });
 
   expect(mockAddDangerToast).toHaveBeenCalledWith('Export exploded');
+});
+
+test('warns when exporting a two-dataset chart that only includes Query A', async () => {
+  const { result } = renderHook(() =>
+    useExploreDataExport({
+      ...defaultProps,
+      latestQueryFormData: {
+        ...defaultProps.latestQueryFormData,
+        viz_type: 'mixed_timeseries',
+        use_secondary_dataset: true,
+        datasource_b: '2__table',
+      },
+    }),
+  );
+
+  await act(async () => {
+    await result.current.exportCSV();
+  });
+
+  expect(mockAddWarningToast).toHaveBeenCalledWith(
+    'This chart uses two datasets. This result includes Query A only; Query B and any formula series are omitted.',
+  );
 });
 
 test('exposes streaming export modal state and handlers', () => {

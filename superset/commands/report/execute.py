@@ -1512,6 +1512,22 @@ class BaseReportState:
             form_data=saved_chart_form_data(self._report_schedule.chart),
         ):
             raise failed_error(refusal)
+        try:
+            form_data = json.loads(self._report_schedule.chart.params or "{}")
+        except (TypeError, ValueError):
+            form_data = {}
+        if not isinstance(form_data, dict):
+            form_data = {}
+        datasource_b = form_data.get("datasource_b")
+        if (
+            form_data.get("use_secondary_dataset")
+            and isinstance(datasource_b, str)
+            and datasource_b
+        ):
+            raise failed_error(
+                "This chart queries two datasets. Tabular reports currently "
+                "include Query A only, so the report was not sent."
+            )
 
     def _include_semantic_chart_type(self, query_context: dict[str, Any]) -> None:
         """Identify refused charts without activating supported export processors."""

@@ -681,8 +681,11 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     // the requesting user's own in-flight queries, so this can only ever cancel
     // our own query. A falsy `stopped` just means there was nothing running to
     // cancel (or the engine has no cancel support), which is not an error.
-    const clientId = props.chart?.latestQueryId;
-    if (clientId) {
+    const clientIds = [
+      props.chart?.latestQueryId,
+      props.chart?.latestSecondaryQueryId,
+    ].filter((clientId): clientId is string => Boolean(clientId));
+    clientIds.forEach(clientId => {
       SupersetClient.post({
         endpoint: '/api/v1/chart/data/stop',
         body: JSON.stringify({ client_id: clientId }),
@@ -691,7 +694,7 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         logging.error('Failed to stop chart query', error);
         props.addDangerToast(t('Failed to stop query.'));
       });
-    }
+    });
   }
 
   function toggleCollapse() {
