@@ -102,6 +102,8 @@ What was actually tested, on an Apple M4 Max in Chrome (best-case hardware; inte
 
 Untested candidates from WebLLM's prebuilt list that should handle the tool-call format: `Qwen3-8B-q4f16_1-MLC` (about 5 GB of GPU memory), the Qwen3.5 builds (`Qwen3.5-4B-q4f16_1-MLC`, `Qwen3.5-9B-q4f16_1-MLC`), `Qwen2.5-7B-Instruct-q4f16_1-MLC`, `Hermes-3-Llama-3.1-8B-q4f16_1-MLC` and `Phi-4-mini-instruct-q4f16_1-MLC`. Try one on your own prompts before rolling it out.
 
+Each user picks their own model the first time they open the assistant, and can change it later. The settings above are the starting point: with `provider: "webllm"`, users can pick `webllm_model` or one of a few other prebuilt Qwen3 models (with self-hosted weights, only `webllm_model`), or enter an OpenAI-compatible endpoint, prefilled from `endpoint_url` and `endpoint_model`. With `provider: "endpoint"`, the in-browser option isn't offered, since the CSP additions it needs aren't made. The choice is kept in the browser's local storage (per user), and holds no secrets. An endpoint a user enters on another origin is only reachable if your CSP's `connect-src` allows it.
+
 The assistant doesn't use a runtime's native function calling. It describes the tools in the system prompt and parses `<tool_call>` blocks from the reply, so any instruction-following model works, in the browser or behind an endpoint.
 
 ## Using an OpenAI-compatible endpoint

@@ -29,6 +29,7 @@ import { Button } from '@apache-superset/core/components';
 import type { TranscriptEntry } from './agent';
 import type { ChatAssistantHost } from './index';
 import type { ChatSession } from './session';
+import { SetupDialog } from './SetupDialog';
 
 type ChatControls = Pick<ChatAssistantHost['chat'], 'open' | 'close'>;
 
@@ -130,9 +131,15 @@ const Entry = ({ entry }: { entry: TranscriptEntry }) => {
 
 export const ChatAssistantPanel = ({ session, chat }: ChatProps) => {
   const theme = useTheme();
-  const { entries, status, pending, providerLabel } = useSession(session);
+  const { entries, status, pending, providerLabel, setup } =
+    useSession(session);
   const [draft, setDraft] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
+
+  // Read the saved model choice; opens the setup screen on first use.
+  useEffect(() => {
+    session.prepare();
+  }, [session]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: 'end' });
@@ -183,102 +190,121 @@ export const ChatAssistantPanel = ({ session, chat }: ChatProps) => {
             {providerLabel ?? t('Runs a small model in your browser')}
           </div>
         </div>
-        <Button buttonStyle="link" onClick={() => chat.close()}>
-          {t('Close')}
-        </Button>
+        <div>
+          {session.canChangeModel && !setup && (
+            <Button
+              buttonStyle="link"
+              disabled={busy || !!pending}
+              onClick={() => session.changeModel()}
+            >
+              {t('Change model')}
+            </Button>
+          )}
+          <Button buttonStyle="link" onClick={() => chat.close()}>
+            {t('Close')}
+          </Button>
+        </div>
       </div>
-      <div
-        css={css`
-          flex: 1;
-          min-height: 0;
-          overflow-y: auto;
-          display: flex;
-          flex-direction: column;
-          gap: ${theme.sizeUnit * 2}px;
-          padding: ${theme.sizeUnit * 4}px;
-        `}
-      >
-        {entries.length === 0 && (
-          <div
-            css={css`
-              color: ${theme.colorTextSecondary};
-            `}
-          >
-            {t(
-              'Ask for data or a canvas, e.g. "Make a canvas about video game sales with a chart by genre."',
-            )}
-          </div>
-        )}
-        {entries.map((entry, index) => (
-          // eslint-disable-next-line react/no-array-index-key
-          <Entry key={index} entry={entry} />
-        ))}
-        {pending && (
-          <div
-            data-test="chat-assistant-confirm"
-            css={css`
-              border: 1px solid ${theme.colorWarningBorder};
-              background: ${theme.colorWarningBg};
-              border-radius: ${theme.borderRadiusLG}px;
-              padding: ${theme.sizeUnit * 3}px;
-            `}
-          >
-            <div>{t('The assistant wants to run:')}</div>
-            <code>
-              {pending.name}({describeArgs(pending.arguments)})
-            </code>
+      {setup ? (
+        <SetupDialog
+          setup={setup}
+          onChoose={choice => session.choose(choice)}
+          onCancel={() => session.cancelSetup()}
+        />
+      ) : (
+        <div
+          css={css`
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: ${theme.sizeUnit * 2}px;
+            padding: ${theme.sizeUnit * 4}px;
+          `}
+        >
+          {entries.length === 0 && (
             <div
               css={css`
-                display: flex;
-                gap: ${theme.sizeUnit * 2}px;
-                margin-top: ${theme.sizeUnit * 2}px;
+                color: ${theme.colorTextSecondary};
               `}
             >
-              <Button
-                buttonStyle="primary"
-                onClick={() => session.answer(true)}
-              >
-                {t('Run')}
-              </Button>
-              <Button
-                buttonStyle="secondary"
-                onClick={() => session.answer(false)}
-              >
-                {t('Cancel')}
-              </Button>
+              {t(
+                'Ask for data or a canvas, e.g. "Make a canvas about video game sales with a chart by genre."',
+              )}
             </div>
-          </div>
-        )}
-        {status.state === 'loading' && (
-          <div
-            css={css`
-              color: ${theme.colorTextSecondary};
-              font-size: ${theme.fontSizeSM}px;
-            `}
-          >
-            {t('Loading model: %s', `${Math.round(status.progress * 100)}%`)}
-          </div>
-        )}
-        {status.state === 'thinking' && !pending && (
-          <div
-            css={css`
-              color: ${theme.colorTextSecondary};
-            `}
-          >
-            {t('Thinking…')}
-          </div>
-        )}
-        {status.state === 'error' && (
-          <div
-            css={css`
-              color: ${theme.colorError};
-            `}
-          >
-            {status.message}
-          </div>
-        )}
-        <div ref={endRef} />
-      </div>
+          )}
+          {entries.map((entry, index) => (
+            // eslint-disable-next-line react/no-array-index-key
+            <Entry key={index} entry={entry} />
+          ))}
+          {pending && (
+            <div
+              data-test="chat-assistant-confirm"
+              css={css`
+                border: 1px solid ${theme.colorWarningBorder};
+                background: ${theme.colorWarningBg};
+                border-radius: ${theme.borderRadiusLG}px;
+                padding: ${theme.sizeUnit * 3}px;
+              `}
+            >
+              <div>{t('The assistant wants to run:')}</div>
+              <code>
+                {pending.name}({describeArgs(pending.arguments)})
+              </code>
+              <div
+                css={css`
+                  display: flex;
+                  gap: ${theme.sizeUnit * 2}px;
+                  margin-top: ${theme.sizeUnit * 2}px;
+                `}
+              >
+                <Button
+                  buttonStyle="primary"
+                  onClick={() => session.answer(true)}
+                >
+                  {t('Run')}
+                </Button>
+                <Button
+                  buttonStyle="secondary"
+                  onClick={() => session.answer(false)}
+                >
+                  {t('Cancel')}
+                </Button>
+              </div>
+            </div>
+          )}
+          {status.state === 'loading' && (
+            <div
+              css={css`
+                color: ${theme.colorTextSecondary};
+                font-size: ${theme.fontSizeSM}px;
+              `}
+            >
+              {t('Loading model: %s', `${Math.round(status.progress * 100)}%`)}
+            </div>
+          )}
+          {status.state === 'thinking' && !pending && (
+            <div
+              css={css`
+                color: ${theme.colorTextSecondary};
+              `}
+            >
+              {t('Thinking…')}
+            </div>
+          )}
+          {status.state === 'error' && (
+            <div
+              css={css`
+                color: ${theme.colorError};
+              `}
+            >
+              {status.message}
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+      )}
       <form
         onSubmit={event => {
           event.preventDefault();
@@ -294,6 +320,7 @@ export const ChatAssistantPanel = ({ session, chat }: ChatProps) => {
         <textarea
           aria-label={t('Message')}
           value={draft}
+          disabled={!!setup}
           rows={2}
           placeholder={t('Ask the assistant')}
           onChange={event => setDraft(event.target.value)}
@@ -317,7 +344,7 @@ export const ChatAssistantPanel = ({ session, chat }: ChatProps) => {
         <Button
           buttonStyle="primary"
           htmlType="submit"
-          disabled={busy || !draft.trim()}
+          disabled={busy || !!setup || !draft.trim()}
         >
           {t('Send')}
         </Button>

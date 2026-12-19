@@ -29,7 +29,10 @@
  * built-in back.
  */
 import type { common } from '@apache-superset/core';
-import { activate as activateChatAssistant } from '@apache-superset/chat-assistant';
+import {
+  activate as activateChatAssistant,
+  CHAT_ASSISTANT,
+} from '@apache-superset/chat-assistant';
 import {
   authentication,
   chat,
@@ -37,6 +40,7 @@ import {
   registerDefaultChat,
 } from 'src/core';
 import getBootstrapData from 'src/utils/getBootstrapData';
+import { createExtensionContext } from './ExtensionContext';
 
 export function activateBuiltinExtensions(): common.Disposable[] {
   const conf = getBootstrapData().common?.conf;
@@ -44,11 +48,29 @@ export function activateBuiltinExtensions(): common.Disposable[] {
 
   // The chat assistant is off unless BUILTIN_CHAT_ASSISTANT enables it.
   if (conf?.BUILTIN_CHAT_ASSISTANT_ENABLED) {
+    // Its own extension context, so its storage is namespaced to its id
+    // like any extension's.
+    const context = createExtensionContext({
+      ...CHAT_ASSISTANT,
+      version: '',
+      dependencies: [],
+    });
     disposables.push(
       activateChatAssistant({
         chat: { ...chat, registerChat: registerDefaultChat },
         navigation,
         authentication,
+        // Browser storage only: the server-backed tiers ride on the
+        // extensions API, which may be off. Where the browser blocks
+        // storage, the assistant goes without and uses the deployment's
+        // settings.
+        get storage() {
+          try {
+            return context.storage.local;
+          } catch {
+            return undefined;
+          }
+        },
       }),
     );
   }

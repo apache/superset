@@ -124,6 +124,55 @@ msgid "!= (Is not equal)"
 msgstr ""
 
 #, python-format
+msgid "%s (needs %s of GPU memory)"
+msgstr ""
+
+msgid "A model server"
+msgstr ""
+
+msgid "Any OpenAI-compatible endpoint, such as Ollama, vLLM or llama.cpp. Your browser calls it directly, without credentials."
+msgstr ""
+
+msgid "Base URL"
+msgstr ""
+
+msgid "Bigger models handle tools better but need more GPU memory and a longer first download."
+msgstr ""
+
+msgid "Change model"
+msgstr ""
+
+msgid "Choose a model"
+msgstr ""
+
+msgid "Free and private: nothing leaves your browser. The model downloads once, then loads from the browser cache."
+msgstr ""
+
+msgid "In your browser"
+msgstr ""
+
+msgid "Model"
+msgstr ""
+
+msgid "Model name"
+msgstr ""
+
+msgid "The server must accept requests from this site (CORS), and Superset’s content security policy must allow it, unless it is on this site’s own address."
+msgstr ""
+
+msgid "This Superset is not set up for in-browser models."
+msgstr ""
+
+msgid "This browser has no WebGPU."
+msgstr ""
+
+msgid "Use this model"
+msgstr ""
+
+msgid "You can change this later from the assistant’s header."
+msgstr ""
+
+#, python-format
 msgid "\"%s\" is now the system dark theme"
 msgstr ""
 

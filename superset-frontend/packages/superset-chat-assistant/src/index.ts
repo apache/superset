@@ -34,6 +34,7 @@ import type {
   chat as chatApi,
   common,
   navigation as navigationApi,
+  storage as storageApi,
 } from '@apache-superset/core';
 import { createChatComponents } from './ChatPanel';
 import { ChatSession } from './session';
@@ -43,6 +44,12 @@ export interface ChatAssistantHost {
   chat: Pick<typeof chatApi, 'registerChat' | 'open' | 'close'>;
   navigation: Pick<typeof navigationApi, 'navigateTo' | 'appRoot'>;
   authentication: Pick<typeof authenticationApi, 'getCSRFToken'>;
+  /**
+   * The extension's `local` storage tier, where the user's model choice is
+   * kept. Without it the assistant skips the setup screen and uses the
+   * deployment's settings.
+   */
+  storage?: storageApi.StorageAccessor;
 }
 
 export const CHAT_ASSISTANT = {

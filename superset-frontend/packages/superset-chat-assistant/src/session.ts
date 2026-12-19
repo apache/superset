@@ -31,7 +31,15 @@ import {
 } from './agent';
 import { McpClient } from './mcpClient';
 import {
+  defaultChoice,
+  isChoiceUsable,
+  isModelChoice,
+  MODEL_CHOICE_KEY,
+  ModelChoice,
+} from './modelChoice';
+import {
   ChatCompletionsProvider,
+  DEFAULT_WEBLLM_MODEL,
   hasWebGpu,
   LoadProgress,
   WebLlmProvider,
@@ -63,6 +71,20 @@ export interface SessionSnapshot {
   pending?: ParsedToolCall;
   providerLabel?: string;
   configured: boolean;
+  /**
+   * The setup screen, when it is showing: where to start the form from and
+   * what this browser can run. It opens on first use (no saved choice) and
+   * from "Change model".
+   */
+  setup?: SetupState;
+}
+
+export interface SetupState {
+  config: ChatAssistantConfig;
+  initial: ModelChoice;
+  webGpu: boolean;
+  /** False on first use, when there is nothing to go back to. */
+  cancellable: boolean;
 }
 
 type Listener = () => void;
@@ -114,13 +136,30 @@ async function fetchConfig(
 }
 
 /**
- * The provider for `config`: the in-browser model, or the configured
- * endpoint when that is the provider or the browser has no WebGPU.
+ * The provider for `config`: the user's `choice` when there is one, else the
+ * in-browser model, or the configured endpoint when that is the provider or
+ * the browser has no WebGPU.
  */
 export function createProvider(
   config: ChatAssistantConfig,
   webGpu = hasWebGpu(),
+  choice?: ModelChoice | null,
 ): ChatCompletionsProvider | WebLlmProvider {
+  if (choice?.provider === 'endpoint') {
+    return new ChatCompletionsProvider({
+      baseUrl: choice.baseUrl,
+      model: choice.model,
+    });
+  }
+  if (choice?.provider === 'webllm' && webGpu) {
+    // Self-hosted URLs belong to the configured model only.
+    const own = choice.model === (config.webllm_model || DEFAULT_WEBLLM_MODEL);
+    return new WebLlmProvider({
+      model: choice.model,
+      modelUrl: own ? config.webllm_model_url : null,
+      modelLibUrl: own ? config.webllm_model_lib_url : null,
+    });
+  }
   if (config.provider === 'endpoint' || !webGpu) {
     if (!config.endpoint_url || !config.endpoint_model) {
       throw new Error(
@@ -153,6 +192,11 @@ function toAppPath(url: string): string {
 export class ChatSession {
   constructor(private host: ChatAssistantHost) {}
 
+  /** Whether there is storage to keep a model choice in. */
+  get canChangeModel(): boolean {
+    return !!this.host.storage;
+  }
+
   private listeners = new Set<Listener>();
 
   private snapshot: SessionSnapshot = {
@@ -166,6 +210,13 @@ export class ChatSession {
   private provider: LlmProvider | undefined;
 
   private confirmWrites = false;
+
+  private config: Promise<ChatAssistantConfig> | undefined;
+
+  /** The saved choice; undefined until read (or with no storage). */
+  private choice: ModelChoice | null | undefined;
+
+  private prepared: Promise<void> | undefined;
 
   private resolveConfirm: ((ok: boolean) => void) | undefined;
 
@@ -187,16 +238,118 @@ export class ChatSession {
     this.update({ entries: [...this.snapshot.entries, entry] });
   }
 
+  private getConfig(): Promise<ChatAssistantConfig> {
+    if (!this.config) {
+      this.config = fetchConfig(this.host).catch(error => {
+        // Let the next call try again.
+        this.config = undefined;
+        throw error;
+      });
+    }
+    return this.config;
+  }
+
+  /**
+   * Reads the saved model choice, and opens the setup screen when there is
+   * none (or it no longer works here). Called when the panel first shows.
+   * Without extension storage there is nothing to read, and the deployment's
+   * settings are used as before.
+   */
+  prepare(): Promise<void> {
+    if (!this.prepared) {
+      this.prepared = this.readChoice().catch(error => {
+        this.prepared = undefined;
+        this.update({
+          status: { state: 'error', message: (error as Error).message },
+        });
+      });
+    }
+    return this.prepared;
+  }
+
+  private async readChoice() {
+    const { storage } = this.host;
+    if (!storage) return;
+    const [config, saved] = await Promise.all([
+      this.getConfig(),
+      storage.get(MODEL_CHOICE_KEY).catch(() => null),
+    ]);
+    const webGpu = hasWebGpu();
+    if (isModelChoice(saved) && isChoiceUsable(saved, config, webGpu)) {
+      this.choice = saved;
+      return;
+    }
+    this.choice = null;
+    this.update({
+      setup: {
+        config,
+        initial: defaultChoice(config, webGpu),
+        webGpu,
+        cancellable: false,
+      },
+    });
+  }
+
+  /** Opens the setup screen to change the model. */
+  async changeModel() {
+    const config = await this.getConfig();
+    const webGpu = hasWebGpu();
+    this.update({
+      setup: {
+        config,
+        initial: this.choice ?? defaultChoice(config, webGpu),
+        webGpu,
+        cancellable: true,
+      },
+    });
+  }
+
+  cancelSetup() {
+    if (this.snapshot.setup?.cancellable) this.update({ setup: undefined });
+  }
+
+  /**
+   * Saves `choice` and uses it from the next message on. The conversation
+   * so far stays on screen, but the new model starts fresh.
+   */
+  async choose(choice: ModelChoice) {
+    if (!isModelChoice(choice)) return;
+    const normalized: ModelChoice =
+      choice.provider === 'endpoint'
+        ? {
+            provider: 'endpoint',
+            baseUrl: choice.baseUrl.trim(),
+            model: choice.model.trim(),
+          }
+        : { provider: 'webllm', model: choice.model };
+    try {
+      await this.host.storage?.set(MODEL_CHOICE_KEY, normalized);
+    } catch {
+      // Not saved (storage blocked or full): still use it for this session.
+    }
+    this.choice = normalized;
+    const previous = this.provider;
+    this.agent = undefined;
+    this.provider = undefined;
+    previous?.dispose?.().catch(() => {});
+    this.update({
+      setup: undefined,
+      configured: false,
+      providerLabel: undefined,
+      status: { state: 'idle' },
+    });
+  }
+
   private async ensureAgent(): Promise<ChatAgent> {
     if (this.agent) return this.agent;
-    const config = await fetchConfig(this.host);
+    const config = await this.getConfig();
     this.confirmWrites = !!config.confirm_writes;
     const mcp = new McpClient({
       url: config.mcp_url,
       getToken: () => fetchToken(this.host),
     });
     const bridge = new ToolBridge(mcp);
-    const provider = createProvider(config);
+    const provider = createProvider(config, hasWebGpu(), this.choice);
     if (provider instanceof WebLlmProvider) {
       this.update({
         status: { state: 'loading', progress: 0, text: 'Loading model' },
@@ -219,7 +372,19 @@ export class ChatSession {
   }
 
   async send(text: string) {
-    if (!text.trim() || this.snapshot.status.state === 'thinking') return;
+    if (
+      !text.trim() ||
+      this.snapshot.setup ||
+      this.snapshot.status.state === 'thinking' ||
+      this.snapshot.status.state === 'loading'
+    ) {
+      return;
+    }
+    // Don't send to a model the user hasn't picked yet.
+    if (this.host.storage) {
+      await this.prepare();
+      if (this.snapshot.setup) return;
+    }
     this.push({ kind: 'user', text });
     try {
       const agent = await this.ensureAgent();

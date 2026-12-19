@@ -36,6 +36,8 @@ export interface ChatMessage {
 export interface LlmProvider {
   readonly label: string;
   complete(messages: ChatMessage[], signal?: AbortSignal): Promise<string>;
+  /** Frees what the provider holds (an in-browser model's GPU memory). */
+  dispose?(): Promise<void>;
 }
 
 export interface ParsedToolCall {

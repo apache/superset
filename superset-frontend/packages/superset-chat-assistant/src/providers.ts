@@ -117,6 +117,12 @@ export class WebLlmProvider implements LlmProvider {
     );
   }
 
+  async dispose(): Promise<void> {
+    const { engine } = this;
+    this.engine = undefined;
+    await engine?.unload?.();
+  }
+
   async complete(messages: ChatMessage[]): Promise<string> {
     await this.load();
     const reply = await this.engine.chat.completions.create({
