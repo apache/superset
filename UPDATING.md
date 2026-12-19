@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
+  now take the template text as a positional-only argument
+  (`process_template(self, sql, /, **kwargs)`), so template parameters named
+  `sql` or `self` no longer collide with it. Custom template processors (set
+  through `CUSTOM_TEMPLATE_PROCESSORS`) that call `process_template(sql=...)` by
+  keyword should pass the template text positionally instead, and overrides
+  should add the `/` to match (type checkers flag an override without it).
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and
@@ -486,6 +493,27 @@ assists people when migrating to a new version.
   are removed. Clients matching error types or message prefixes should handle
   these changes.
 
+- Some semantic view refusals now say what to change. A query that groups,
+  orders or ranks by a dimension its metrics can't be combined with names that
+  dimension. A time grain that the view offers but the query's metrics don't
+  support lists the grains they do, as does a grain requested per dimension
+  (`dimension_grains`) or on a filter; a chart-level time grain the view
+  doesn't offer at all keeps its existing text. Four refusal texts changed:
+  `"Semantic dimension '...' is not supported in this query."` (still used
+  for a name the view lacks), `"The time grain is not supported for '...'."`,
+  `"The filter dimension '...' is not supported in this query."` and
+  `"The time column is not supported in this query."` (still used for a
+  column the view lacks). The HTTP responses still carry only `message` and
+  status 400, so don't match on these texts. For MCP clients, the host's own
+  refusal of an unreachable grouping dimension or time range reports
+  `error_code="UNRELATED_FIELDS"` with `error_type="ValidationError"`, from
+  both the `get_table` pre-checks and the query path; a provider-raised
+  `UNRELATED_FIELDS` still reports `"QueryValidationError"`, and a chart
+  filter on an unreachable dimension reports `INVALID_QUERY` from the query
+  path. The `get_table` refusals of an unsupported `time_grain`,
+  `dimension_grains` entry or filter grain now report
+  `error_code="INVALID_QUERY"`.
+
 - Permissions on a resource an extension registers with `@api` are now
   classified admin-only during role sync. `_is_gamma_pvm` is a denylist, so
   until now every such permission was granted to the stock Gamma and Alpha
@@ -844,6 +872,16 @@ assists people when migrating to a new version.
   is not cached. Engines whose cancel id only exists once a query is running,
   such as Trino, still cannot cancel chart-data queries: their tasks stay
   non-abortable, as before.
+- Run `superset init` after upgrading to create the time range limits API and
+  admin-page permissions. The `TIME_RANGE_LIMITS` feature flag is off by default.
+  While it is off, only the shape of a dashboard's `time_range_limits` is checked.
+  Review stored values before enabling it: an invalid applicable policy makes
+  queries fail closed with HTTP 503. See the
+  [time range limits configuration](https://superset.apache.org/admin-docs/configuration/time-range-limits).
+  A version without time range limits answers 400 "Unknown field" for
+  `json_metadata.time_range_limits`, so after a rollback a dashboard that has the
+  key can't be saved until it is removed. Remove the key from the dashboards'
+  JSON metadata before rolling back, or after.
 
 - **Semantic-layer schema readiness and failures.** Both provider schema hooks
   require keyword-only `readiness: SemanticCredentialReadiness` alongside
@@ -3757,13 +3795,13 @@ Charts and dashboards using these anchors will compute a different (correct) tim
   it passes to `log()`: values under sensitive key names, the credentials and
   query values of a connection URI, and the JSON text of `extra`,
   `engine_params`, `metadata_params`, `templateParams` and `template_params`.
-  Custom loggers should read the redacted `records`. Only `explode=events`
-  batches are expanded into records: any other `explode` selector, and an
-  `events` batch that cannot be decoded as a list of objects, logs identifiers
-  only (path, URL rule, ids, engine and object reference). An accepted
-  `events` batch is no longer copied into `curated_payload`, so a custom
-  logger that lists `events` in `curated_payload_params` no longer finds that
-  key and should read the events from `records`. The built-in loggers,
+  Custom loggers should read the redacted `records`. On `/log/`, only
+  `explode=events` batches are expanded into records: any other `explode`
+  selector, and an `events` batch that cannot be decoded as a list of objects,
+  logs identifiers only (path, URL rule, ids, engine and object reference). An
+  accepted `events` batch is no longer copied into `curated_payload`, so a
+  custom logger that lists `events` in `curated_payload_params` no longer finds
+  that key and should read the events from `records`. The built-in loggers,
   `DBEventLogger` and `StdOutEventLogger`, receive the redacted payloads too;
   neither reads `events` from `curated_payload`, so the removal of that key does
   not affect them.
@@ -3778,6 +3816,10 @@ and `encrypted_extra`) and the keys on the shared list that the MCP list lacked.
 `authorization`, `cookie` and `draft_token` join the shared sensitive keys, so
 they are masked wherever the shared event-log redaction applies: request payload
 logging and MCP.
+
+### Event log `explode` is honored only on `/log/`
+
+The event logger now honors `explode=events` only on the `/log/` endpoint, which the frontend uses to send its batched events. On every other route, each logging call ignores `explode` and passes a single redacted payload record to `log()`. `AbstractEventLogger.log_with_context()` and `log_context()` take a new keyword, `allow_explode`, which defaults to `False`. A custom event logger that overrides `log_with_context()` with a fixed signature should accept it (or `**kwargs`); overriding `log()` needs no signature change, but outside `/log/` it now receives one record where a request with `explode=events` used to produce several.
 
 ## 6.1.0
 
