@@ -72,6 +72,8 @@ import { MenuKeys, RootState } from 'src/dashboard/types';
 import DrillDetailModal from 'src/components/Chart/DrillDetail/DrillDetailModal';
 import { openInNewTab } from 'src/utils/navigationUtils';
 import { usePermissions } from 'src/hooks/usePermissions';
+import { getChartSharePermissions } from 'src/utils/findPermission';
+import { UserRoles } from 'src/types/bootstrapTypes';
 import { useDatasetDrillInfo } from 'src/hooks/apiResources/datasets';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import { useCrossFiltersScopingModal } from '../nativeFilters/FilterBar/CrossFilters/ScopingModal/useCrossFiltersScopingModal';
@@ -257,6 +259,10 @@ const SliceHeaderControls = (
   const canExplore = props.supersetCanExplore;
   const { canDrillToDetail, canGetDrillInfo, canViewQuery, canViewTable } =
     usePermissions();
+  const userRoles = useSelector<RootState, UserRoles | undefined>(
+    state => state.user?.roles,
+  );
+  const chartSharePermissions = getChartSharePermissions(userRoles);
 
   const canViewResultsTable = canExplore || canViewTable;
 
@@ -760,6 +766,9 @@ const SliceHeaderControls = (
     title: t('Share'),
     latestQueryFormData: props.formData,
     maxWidth: `${theme.sizeUnit * 100}px`,
+    canCopyLink: chartSharePermissions.canCopyPermalink,
+    canShareByEmail: chartSharePermissions.canShareByEmail,
+    canEmbedCode: chartSharePermissions.canEmbedCode,
   });
 
   if (isFeatureEnabled(FeatureFlag.DrillToDetail) && canDrillToDetail) {
@@ -770,7 +779,7 @@ const SliceHeaderControls = (
     newMenuItems.push({ type: 'divider' });
   }
 
-  if (supersetCanShare) {
+  if (supersetCanShare && shareMenuItems) {
     newMenuItems.push(shareMenuItems);
   }
 

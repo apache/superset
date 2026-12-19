@@ -39,3 +39,37 @@ export const canDownloadData = (roles?: UserRoles | null): boolean =>
   isFeatureEnabled(FeatureFlag.GranularExportControls)
     ? findPermission('can_export_data', 'Superset', roles)
     : findPermission('can_csv', 'Superset', roles);
+
+export interface ChartSharePermissions {
+  canCopyPermalink: boolean;
+  canShareByEmail: boolean;
+  canEmbedCode: boolean;
+}
+
+/**
+ * Which items of a chart's Share menu the user may use. can_share_chart
+ * gates the menu as a whole and is checked by the caller; with
+ * GranularShareControls enabled each item additionally needs its own
+ * permission, otherwise every item is available. The embed code item is
+ * also subject to the EmbeddableCharts flag, which callers check.
+ */
+export const getChartSharePermissions = (
+  roles?: UserRoles | null,
+): ChartSharePermissions => {
+  if (!isFeatureEnabled(FeatureFlag.GranularShareControls)) {
+    return {
+      canCopyPermalink: true,
+      canShareByEmail: true,
+      canEmbedCode: true,
+    };
+  }
+  return {
+    canCopyPermalink: findPermission(
+      'can_copy_chart_permalink',
+      'Superset',
+      roles,
+    ),
+    canShareByEmail: findPermission('can_share_chart_email', 'Superset', roles),
+    canEmbedCode: findPermission('can_embed_chart', 'Superset', roles),
+  };
+};

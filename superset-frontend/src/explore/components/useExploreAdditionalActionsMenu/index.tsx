@@ -65,8 +65,11 @@ import {
 } from 'src/utils/downloadReason';
 import { openVersionHistoryPanel } from 'src/features/versionHistory/reducer';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
-import { findPermission } from 'src/utils/findPermission';
 import { canOverwriteSlice } from 'src/explore/exploreUtils/canOverwriteSlice';
+import {
+  findPermission,
+  getChartSharePermissions,
+} from 'src/utils/findPermission';
 import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
   LOG_ACTIONS_CHART_DOWNLOAD_AS_PNG,
@@ -447,6 +450,15 @@ export const useExploreAdditionalActionsMenu = (
     'Dashboard',
     user?.roles,
   );
+  // Same permission the dashboard chart menu checks before offering Share.
+  const canShareChart = findPermission(
+    'can_share_chart',
+    'Superset',
+    user?.roles,
+  );
+  // With GranularShareControls each Share item also needs its own permission.
+  const { canCopyPermalink, canShareByEmail, canEmbedCode } =
+    getChartSharePermissions(user?.roles);
 
   const dataExportDisabled = !canDownloadCSV;
   const imageExportDisabled = !canExportImage;
@@ -1118,26 +1130,31 @@ export const useExploreAdditionalActionsMenu = (
       key: string;
       label: React.ReactNode;
       onClick: () => void;
-    }> = [
-      {
+    }> = [];
+
+    if (canCopyPermalink) {
+      shareChildren.push({
         key: MENU_KEYS.COPY_PERMALINK,
         label: t('Copy permalink to clipboard'),
         onClick: () => {
           copyLink();
           setIsDropdownVisible(false);
         },
-      },
-      {
+      });
+    }
+
+    if (canShareByEmail) {
+      shareChildren.push({
         key: MENU_KEYS.SHARE_BY_EMAIL,
         label: t('Share chart by email'),
         onClick: () => {
           shareByEmail();
           setIsDropdownVisible(false);
         },
-      },
-    ];
+      });
+    }
 
-    if (isFeatureEnabled(FeatureFlag.EmbeddableCharts)) {
+    if (canEmbedCode && isFeatureEnabled(FeatureFlag.EmbeddableCharts)) {
       shareChildren.push({
         key: MENU_KEYS.EMBED_CODE,
         label: (
@@ -1161,12 +1178,14 @@ export const useExploreAdditionalActionsMenu = (
       });
     }
 
-    menuItems.push({
-      key: MENU_KEYS.SHARE_SUBMENU,
-      type: 'submenu' as const,
-      label: t('Share'),
-      children: shareChildren,
-    });
+    if (canShareChart && shareChildren.length > 0) {
+      menuItems.push({
+        key: MENU_KEYS.SHARE_SUBMENU,
+        type: 'submenu' as const,
+        label: t('Share'),
+        children: shareChildren,
+      });
+    }
 
     // Divider
     menuItems.push({ type: 'divider' as const });
@@ -1244,8 +1263,12 @@ export const useExploreAdditionalActionsMenu = (
     canDownloadCSV,
     canEditProperties,
     canModifySlice,
+    canShareChart,
     canViewQuery,
     chart?.id,
+    canCopyPermalink,
+    canShareByEmail,
+    canEmbedCode,
     copyLink,
     dashboards,
     dashboardMenuItems,
