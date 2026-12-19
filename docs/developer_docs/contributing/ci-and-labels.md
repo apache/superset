@@ -44,13 +44,13 @@ PRs are squash-merged; merge commits and rebase merges are turned off. The branc
 
 - It fails while the PR carries **any label whose name contains `hold`**, in any case. A new hold label is covered without editing any workflow.
 - It also fails, with a "Not evaluated" description, when the wiki hold labels could not be applied (for example, the wiki page could not be read). Re-running the Wiki Labeler fixes that once the cause is gone.
-- It is set to pending while the labeler runs, so a commit is never left on an old green status.
+- It is set to pending once the labeler run starts, so a commit doesn't keep an old green status while labels are being applied.
 
-On every new commit the labeler does a full pass: roster labels, wiki path labels, the path labels from `.github/labeler.yml`, review requests, then the hold status. When a hold label is added or removed on a commit it has already labeled, it only recomputes the status, so removing a hold doesn't get undone by the same run.
+On every new commit the labeler does a full pass: roster labels, wiki path labels, review requests, the path labels from `.github/labeler.yml`, then the hold status. When a hold label is added or removed on a commit it has already labeled, it only recomputes the status, so removing a hold doesn't get undone by the same run.
 
 A hold label added by hand only blocks the merge once that run starts and writes `pending`. While Actions is backed up, a commit that already had a green `check-hold-label` keeps it until then, so check the status, not just the label.
 
-[`hold-label-ci-gate.yml`](https://github.com/apache/superset/blob/master/.github/workflows/hold-label-ci-gate.yml) saves runners around holds: adding a hold label cancels the PR's in-progress runs, and removing the last hold label re-runs the ones that were cancelled.
+[`hold-label-ci-gate.yml`](https://github.com/apache/superset/blob/master/.github/workflows/hold-label-ci-gate.yml) saves runners around holds: adding a hold label by hand cancels the PR's in-progress runs, and removing the last hold label re-runs the cancelled ones. The `hold:audit-*` labels the labeler adds don't cancel anything, so CI keeps running on those PRs. (The gate only reacts to labels whose name starts with `hold`, while `check-hold-label` blocks on any label containing it.)
 
 ### `hold:audit-*`
 
@@ -78,7 +78,7 @@ These don't block anything.
 - **`risk:*`, `dependencies:*` and other path labels**: applied from [`.github/labeler.yml`](https://github.com/apache/superset/blob/master/.github/labeler.yml) by the wiki labeler's full pass. For example `risk:db-migration` for `superset/migrations/**` and `risk:ci-script` for `scripts/**`. The labeler removes them again when the PR stops matching, so don't add these by hand.
 - **Roster labels**: applied to PRs and issues by who opened them, from the [Label Rosters](https://github.com/apache/superset/wiki/Label-Rosters) wiki page (for example `utsc2026`).
 
-[Labeling Automation](https://github.com/apache/superset/wiki/Labeling-Automation) indexes the wiki pages that drive labels. Committers edit those pages directly; [`wiki-labels-lint.yml`](https://github.com/apache/superset/blob/master/.github/workflows/wiki-labels-lint.yml) checks every edit and emails the editor if a page no longer parses. What each page is allowed to assign is fixed in [`.github/scripts/wiki-labels.js`](https://github.com/apache/superset/blob/master/.github/scripts/wiki-labels.js): no wiki page can add a label containing `hold` unless it's that page's own prefix (`hold:audit-` on Audit Hold Paths), and none can add the `🎪` Showtime labels.
+[Labeling Automation](https://github.com/apache/superset/wiki/Labeling-Automation) indexes the wiki pages that drive labels. Committers edit those pages directly; [`wiki-labels-lint.yml`](https://github.com/apache/superset/blob/master/.github/workflows/wiki-labels-lint.yml) checks every edit and emails the editor if a page no longer parses. What each page is allowed to assign is fixed in [`.github/scripts/wiki-labels.js`](https://github.com/apache/superset/blob/master/.github/scripts/wiki-labels.js): no wiki page can add a label containing `hold` unless it's that page's own prefix (`hold:audit-` on Audit Hold Paths), and none can add the `🎪` Showtime labels. Label Rosters can only apply the labels listed there, so adding a new roster label still takes a PR.
 
 A section on a wiki page can also list reviewers. The labeler requests their review when a PR gets that section's label, once the PR is out of draft, skipping the author and anyone already asked or reviewing.
 
@@ -108,6 +108,7 @@ Most test workflows start with a `changes` job that runs [`scripts/change_detect
 A required check that never reports blocks a merge forever, so each required test has a stable context that reports whether or not the tests ran:
 
 - `unit-tests-required`, `test-postgres-required`, `test-mysql` and `test-sqlite` are plain jobs. When the change detector skips them, GitHub counts the skipped job as passing. If the `changes` job itself fails, they run anyway rather than pass unseen.
+- `test-postgres-presto` and `test-postgres-hive` are plain jobs too, but on PRs they run only when the `db-engines` group changed. They have no guard for a failed `changes` job, so if it fails they are skipped and count as passing.
 - `frontend-tests-required` and `playwright-tests-required` are small gate jobs that check the result of a matrix job. They pass when the matrix passed or was skipped, and fail otherwise. `playwright-tests-required` also fails if the change detector didn't succeed, so a broken detector can't turn into a green check.
 
 Draft PRs skip the gate jobs along with the tests they check. Marking the PR ready for review starts a full run.
@@ -116,13 +117,13 @@ Draft PRs skip the gate jobs along with the tests they check. Marking the PR rea
 
 Workflows on PRs from first-time contributors don't start until a committer approves them, with the **Approve and run workflows** button on the PR. Runs approved together can start out of order, so a required check may end up cancelled by an older run; re-run it if that happens.
 
-The wiki labeler and Showtime run through `workflow_run`, from the copy of the workflow on `master`, so they work on fork PRs without running the fork's code with a writable token.
+The wiki labeler and Showtime run through `workflow_run`, from the copy of the workflow on `master`, so they work on fork PRs. The labeler never checks out the PR's code. Showtime builds it only after a committer has started, stopped or unblocked Showtime for that commit.
 
 ## Flaky checks and re-runs
 
 If a required check fails on something unrelated to your change, a committer can use **Re-run failed jobs** on the run. If you don't have that button, closing and reopening the PR starts a fresh run too.
 
-A re-run tests the same merge commit as the original run. If the fix for a failure has landed on `master` since then, re-running won't pick it up: merge `master` into your branch (or use **Update branch**) to get a new run against current `master`. If a failure keeps coming back on unrelated PRs, open an issue for it.
+A re-run tests the same commit as the original run. If the fix for a failure has landed on `master` since then, re-running won't pick it up: merge `master` into your branch (or use **Update branch**) to get a new run against current `master`. If a failure keeps coming back on unrelated PRs, open an issue for it.
 
 ## Test environments
 
@@ -131,4 +132,4 @@ Committers can spin up a temporary Superset environment for a PR with [Showtime]
 - Adding the `🎪 ⚡ showtime-trigger-start` label builds and deploys the PR's head commit; `🎪 🛑 showtime-trigger-stop` takes it down. Only people with write access to the repository can start or stop an environment.
 - Showtime records the environment's state in other `🎪` labels on the PR. Leave those alone.
 - A new commit pushed by someone without write access, or to a PR from a fork, is not deployed automatically. Showtime adds `🎪 🔒 showtime-blocked` instead, and a committer removes that label once they have looked at the new commits, which deploys them.
-- [`showtime-cleanup.yml`](https://github.com/apache/superset/blob/master/.github/workflows/showtime-cleanup.yml) removes expired environments every six hours. Closing the PR also takes its environment down.
+- [`showtime-cleanup.yml`](https://github.com/apache/superset/blob/master/.github/workflows/showtime-cleanup.yml) removes expired environments every six hours. Closing the PR also takes its environment down when the person closing it has write access; otherwise the six-hourly cleanup does it.
