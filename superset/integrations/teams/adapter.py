@@ -32,7 +32,7 @@ from time import monotonic
 from typing import Any, Literal, Protocol
 from uuid import UUID
 
-import httpx
+import httpx2
 import jwt
 import requests
 from microsoft_teams.api import (
@@ -312,7 +312,7 @@ class TeamsTransportError(Exception):
     def __init__(
         self,
         status: int | None = None,
-        headers: httpx.Headers
+        headers: httpx2.Headers
         | requests.structures.CaseInsensitiveDict[str]
         | None = None,
         *,
@@ -444,7 +444,7 @@ class _SDKTeamsTransport:
         """Create a new conversation with an initial card, never reply to a thread."""
         try:
             self._authenticate()
-            self.http.http.timeout = httpx.Timeout(_remaining(self.deadline))
+            self.http.http.timeout = httpx2.Timeout(_remaining(self.deadline))
             await self.api.conversations.create(
                 _ChannelConversationParams(
                     tenant_id=self.config.tenant_id,
@@ -463,13 +463,13 @@ class _SDKTeamsTransport:
                     ),
                 )
             )
-        except httpx.HTTPStatusError as ex:
+        except httpx2.HTTPStatusError as ex:
             error = TeamsTransportError(ex.response.status_code, ex.response.headers)
             await ex.response.aclose()
             raise error from None
-        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout):
             raise TeamsTransportError(retryable=True) from None
-        except httpx.RequestError:
+        except httpx2.RequestError:
             # The connector may have accepted the POST before the connection failed.
             raise TeamsTransportError() from None
         except requests.RequestException:
