@@ -189,3 +189,77 @@ def test_transient_schema_listing_failure_is_recovered_by_retry(
     add_permission_view_menu.assert_any_call(
         db.session, security_manager, "schema_access", "[examples].[new_schema]"
     )
+
+
+def test_import_database_security_failure_is_403(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    A security failure importing a database is a 403 naming the database,
+    instead of a generic 500 DatabaseImportError.
+    """
+    import pytest
+
+    from superset import db
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+    from superset.models.core import Database
+
+    Database.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    mocker.patch(
+        "superset.commands.database.importers.v1.import_database",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                message="internal-detail",
+                error_type=SupersetErrorType.DATABASE_SECURITY_ACCESS_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportDatabasesCommand._import(copy.deepcopy(databases_config), overwrite=True)
+
+    assert caught.value.status == 403
+    assert 'database "examples" (databases/examples.yaml)' in caught.value.message
+    assert "internal-detail" not in caught.value.message
+
+
+def test_import_database_invalid_dataset_is_400(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    An invalid related dataset is a 400 naming the dataset file and its
+    database, instead of a generic 500 DatabaseImportError.
+    """
+    import pytest
+    from marshmallow import ValidationError
+
+    from superset import db, security_manager
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.models.core import Database
+    from tests.unit_tests.fixtures.assets_configs import datasets_config
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    Database.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    configs = {
+        **copy.deepcopy(databases_config),
+        **copy.deepcopy(datasets_config),
+    }
+    mocker.patch(
+        "superset.commands.database.importers.v1.import_dataset",
+        side_effect=ValidationError("internal-detail"),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportDatabasesCommand._import(configs)
+
+    assert caught.value.status == 400
+    assert "datasets/examples/video_game_sales.yaml" in caught.value.message
+    assert 'database "examples"' in caught.value.message
+    assert "internal-detail" not in caught.value.message
