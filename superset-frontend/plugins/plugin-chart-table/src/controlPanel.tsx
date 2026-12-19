@@ -455,6 +455,10 @@ const config: ControlPanelConfig = {
                     : datasource?.columns || [],
                 };
               },
+              // Recompute the choices at render: restoring a Table from
+              // browser history builds its controls in one pass, against the
+              // previous chart's controls.
+              shouldMapStateToProps: () => true,
               visibility: isRawMode,
               resetOnHide: false,
             },
