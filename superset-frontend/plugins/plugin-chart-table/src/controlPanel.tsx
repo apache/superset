@@ -431,6 +431,13 @@ const config: ControlPanelConfig = {
               default: [],
               mapStateToProps: ({ datasource, controls }) => {
                 if (datasource?.type === DatasourceType.SemanticView) {
+                  // A viz switch first builds these controls against the
+                  // previous chart's controls, which may lack Columns. Leave
+                  // the choices unset there so the saved Ordering is checked
+                  // only once this chart's Columns are known.
+                  if (!controls?.all_columns) {
+                    return {};
+                  }
                   return {
                     choices: semanticViewOrderByChoices(
                       controls?.all_columns?.value,

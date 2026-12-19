@@ -793,3 +793,99 @@ test('a viz switch keeps the dashboard colour context for colour controls', () =
   getChartControlPanelRegistry().remove('colour_source');
   getChartControlPanelRegistry().remove('colour_target');
 });
+
+const switchRawTableAwayAndBack = (
+  datasource: { type: string; [key: string]: unknown },
+  ordering: string[],
+) => {
+  getChartControlPanelRegistry().registerValue(
+    VizType.Table,
+    new TableChartPlugin().controlPanel,
+  );
+  getChartControlPanelRegistry().registerValue('ordering_away', {
+    controlPanelSections: [
+      { label: 'query', controlSetRows: [['metrics'], ['adhoc_filters']] },
+    ],
+  });
+  const tableFormData = {
+    datasource: `7__${datasource.type}`,
+    viz_type: VizType.Table,
+    query_mode: 'raw',
+    all_columns: ['name', 'state'],
+    order_by_cols: ordering,
+    adhoc_filters: [],
+  } as unknown as QueryFormData;
+  const tableState = { form_data: tableFormData, datasource, controls: {} };
+  const away = new StandardizedFormData(tableFormData).transform(
+    'ordering_away',
+    {
+      ...tableState,
+      controls: getControlsState(tableState, tableFormData),
+    },
+  );
+  const back = new StandardizedFormData(away.formData).transform(
+    VizType.Table,
+    { form_data: away.formData, controls: away.controlsState, datasource },
+  );
+  getChartControlPanelRegistry().remove('ordering_away');
+  return back;
+};
+
+test('switching back to a raw-mode Table on a semantic view keeps its Ordering', () => {
+  const ordering = [JSON.stringify(['state', false])];
+  const { formData, controlsState } = switchRawTableAwayAndBack(
+    {
+      id: 7,
+      type: 'semantic_view',
+      columns: [{ column_name: 'name' }, { column_name: 'state' }],
+      metrics: [{ metric_name: 'count', expression: 'count' }],
+    },
+    ordering,
+  );
+
+  expect(formData.all_columns).toEqual(['name', 'state']);
+  expect(formData.order_by_cols).toEqual(ordering);
+  expect(controlsState.order_by_cols.value).toEqual(ordering);
+  expect(
+    controlsState.order_by_cols.choices.map(([value]: string[]) => value),
+  ).toContain(ordering[0]);
+});
+
+test('switching back to a raw-mode Table on a semantic view still drops an Ordering on an unselected column', () => {
+  const { controlsState } = switchRawTableAwayAndBack(
+    {
+      id: 7,
+      type: 'semantic_view',
+      columns: [{ column_name: 'name' }, { column_name: 'state' }],
+      metrics: [{ metric_name: 'count', expression: 'count' }],
+    },
+    [JSON.stringify(['state', false]), JSON.stringify(['city', true])],
+  );
+
+  // Explore builds the query from the controls.
+  expect(controlsState.order_by_cols.value).toEqual([
+    JSON.stringify(['state', false]),
+  ]);
+});
+
+test('switching back to a raw-mode Table on a dataset keeps its Ordering', () => {
+  const ordering = ['["state", false]'];
+  const { formData, controlsState } = switchRawTableAwayAndBack(
+    {
+      id: 7,
+      type: 'table',
+      columns: [{ column_name: 'name' }, { column_name: 'state' }],
+      metrics: [{ metric_name: 'count', expression: 'count(*)' }],
+      order_by_choices: [
+        ['["name", true]', 'name [asc]'],
+        ['["name", false]', 'name [desc]'],
+        ['["state", true]', 'state [asc]'],
+        ['["state", false]', 'state [desc]'],
+      ],
+    },
+    ordering,
+  );
+
+  expect(formData.order_by_cols).toEqual(ordering);
+  expect(controlsState.order_by_cols.value).toEqual(ordering);
+});
