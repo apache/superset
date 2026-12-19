@@ -159,6 +159,7 @@ from superset.superset_typing import (
     Metric,
     QueryObjectDict,
     ResultSetColumnType,
+    TimeWindow,
 )
 from superset.utils import core as utils, json
 from superset.utils.backports import StrEnum
@@ -691,14 +692,15 @@ class BaseDatasource(
         }
         declaration = declared_capabilities(self)
         project_operation_flags(flags, declaration)
+        database_data = self.database.data  # pylint: disable=no-member
         data: ExplorableData = {
             # simple fields
             "id": self.id,
             "uid": self.uid,
             "column_formats": self.column_formats,
             "description": self.description,
-            "database": self.database.data,  # pylint: disable=no-member
-            "parent": {"name": self.database.data["name"]},  # pylint: disable=no-member
+            "database": database_data,
+            "parent": {"name": database_data["name"]},
             "default_endpoint": self.default_endpoint,
             "filter_select": self.filter_select_enabled,  # TODO deprecate
             "filter_select_enabled": self.filter_select_enabled,
@@ -1382,6 +1384,7 @@ class AnnotationDatasource(BaseDatasource):
         denormalize_column: bool = False,
         array_elements: bool = False,
         search: str | None = None,
+        time_window: TimeWindow | None = None,
     ) -> list[Any]:
         raise NotImplementedError()
 
