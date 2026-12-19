@@ -101,6 +101,7 @@ interface BuildV1ChartDataPayloadParams {
   resultType?: string;
   setDataMask?: SetDataMaskHook;
   ownState?: JsonObject;
+  cachedChanges?: JsonObject;
   // Client-generated id for this query, sent as `client_id` so the backend can
   // register the running query and cancel it if the user hits Stop.
   clientId?: string;
@@ -112,6 +113,7 @@ interface ExportChartParams {
   resultType?: string;
   force?: boolean;
   ownState?: JsonObject;
+  filename?: string;
   onStartStreamingExport?:
     | ((params: {
         url: string | null;
@@ -310,6 +312,7 @@ export const buildV1ChartDataPayload = async ({
   resultType,
   setDataMask,
   ownState,
+  cachedChanges,
   clientId,
 }: BuildV1ChartDataPayloadParams): Promise<
   ReturnType<typeof buildQueryContext>
@@ -338,6 +341,7 @@ export const buildV1ChartDataPayload = async ({
         setDataMask: setDataMask ?? (() => {}),
         setCachedChanges: () => {},
       },
+      ...(cachedChanges && { extras: { cachedChanges } }),
     },
   );
   // Stamp each query with its forced-refresh nonce (its async task's UUID, from
@@ -363,6 +367,7 @@ export const exportChart = async ({
   resultType = 'full',
   force = false,
   ownState = {},
+  filename: requestedFilename,
   onStartStreamingExport = null,
 }: ExportChartParams): Promise<void> => {
   // Only tabular downloads (csv/xlsx) are gated server-side; never prompt
@@ -387,7 +392,7 @@ export const exportChart = async ({
     ownState,
   });
 
-  // Check if streaming export handler is provided (from dashboard Chart.jsx)
+  // Check if streaming export handler is provided (from dashboard Chart.tsx)
   if (onStartStreamingExport) {
     // Streaming uses native fetch — apply appRoot prefix here since useStreamingExport
     // does not go through SupersetClient (which would add it automatically).
@@ -404,6 +409,7 @@ export const exportChart = async ({
     try {
       const response = await SupersetClient.postBlob(url as string, {
         form_data: safeStringify(payload),
+        ...(requestedFilename ? { filename: requestedFilename } : {}),
       });
 
       const extension = resultFormat === 'xlsx' ? 'xlsx' : resultFormat;

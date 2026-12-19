@@ -27,6 +27,7 @@ concurrency:
 jobs:
   test-load-examples:
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     env:
       PYTHONPATH: ${{ github.workspace }}
       SUPERSET_CONFIG: tests.integration_tests.superset_test_config

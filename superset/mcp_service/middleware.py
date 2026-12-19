@@ -59,6 +59,7 @@ from superset.mcp_service.auth import (
     _mcp_user_id_var,
     get_user_from_request,
     is_tool_visible_to_current_user,
+    is_tool_visible_without_user,
     MCPNoAuthSourceError,
     MCPPermissionDeniedError,
 )
@@ -99,6 +100,7 @@ from superset.mcp_service.worker import (
     run_in_metadata_thread,
     run_in_transport_thread,
 )
+from superset.utils.log import redact_request_payload
 
 logger = logging.getLogger(__name__)
 _mcp_call_id_var: ContextVar[str | None] = ContextVar("mcp_call_id", default=None)
@@ -528,47 +530,6 @@ def _is_user_error_for_reporting(error: Exception) -> bool:
     return _is_user_error(error)
 
 
-_SENSITIVE_PARAM_KEYS = frozenset(
-    {
-        "password",
-        "token",
-        "api_key",
-        "secret",
-        "credentials",
-        "authorization",
-        "cookie",
-        "draft_token",
-    }
-)
-
-
-def _sanitize_value(value: Any) -> Any:
-    """Apply ``_sanitize_params`` recursively to any dict/list container."""
-    if isinstance(value, dict):
-        return _sanitize_params(value)
-    if isinstance(value, list):
-        return [_sanitize_value(item) for item in value]
-    return value
-
-
-def _sanitize_params(params: dict[str, Any]) -> dict[str, Any]:
-    """Remove sensitive fields from params before logging.
-
-    Recurses into nested containers, including lists of lists, so sensitive
-    keys are redacted no matter which wrapper they arrive under
-    (``arguments``, ``request``, etc.).
-    """
-    if not isinstance(params, dict):
-        return params
-    result: dict[str, Any] = {}
-    for k, v in params.items():
-        if k.lower() in _SENSITIVE_PARAM_KEYS:
-            result[k] = "[REDACTED]"
-        else:
-            result[k] = _sanitize_value(v)
-    return result
-
-
 class LoggingMiddleware(Middleware):
     """
     Middleware that logs every MCP message (request and response) using the
@@ -803,7 +764,7 @@ class LoggingMiddleware(Middleware):
             "mcp_call_id": mcp_call_id,
             "tool": tool_name,
             "agent_id": agent_id,
-            "params": _sanitize_params(params),
+            "params": redact_request_payload(params),
             "method": method,
             "dashboard_id": dashboard_id,
             "slice_id": slice_id,
@@ -874,7 +835,9 @@ class LoggingMiddleware(Middleware):
         except Exception as log_error:  # noqa: BLE001
             # A failing event logger or app-context setup must not mask the
             # tool result or prevent metrics and structured logs below.
-            logger.warning("Failed to log mcp_tool_call event: %s", log_error)
+            logger.warning(
+                "Failed to log mcp_tool_call event: %s", type(log_error).__name__
+            )
         extra_parts = []
         if mcp_tool is not None:
             extra_parts.append(f"mcp_tool={mcp_tool}")
@@ -1073,7 +1036,9 @@ class LoggingMiddleware(Middleware):
                     start_time=start_time,
                 )
             except Exception as log_error:  # noqa: BLE001
-                logger.warning("Failed to log mcp_tool_call event: %s", log_error)
+                logger.warning(
+                    "Failed to log mcp_tool_call event: %s", type(log_error).__name__
+                )
             try:
                 await self._emit_call_metrics(
                     context,
@@ -1122,7 +1087,9 @@ class LoggingMiddleware(Middleware):
                     params=params,
                 )
             except Exception as log_error:  # noqa: BLE001
-                logger.warning("Failed to log mcp_message event: %s", log_error)
+                logger.warning(
+                    "Failed to log mcp_message event: %s", type(log_error).__name__
+                )
 
     @staticmethod
     def _log_message(
@@ -1148,7 +1115,7 @@ class LoggingMiddleware(Middleware):
                     curated_payload={
                         "tool": getattr(context.message, "name", None),
                         "agent_id": agent_id,
-                        "params": _sanitize_params(params),
+                        "params": redact_request_payload(params),
                         "method": context.method,
                         "dashboard_id": dashboard_id,
                         "slice_id": slice_id,
@@ -1156,7 +1123,9 @@ class LoggingMiddleware(Middleware):
                     },
                 )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log mcp_message event: %s", log_error)
+            logger.warning(
+                "Failed to log mcp_message event: %s", type(log_error).__name__
+            )
         logger.info(
             "MCP message: tool=%s, agent_id=%s, user_id=%s, method=%s",
             getattr(context.message, "name", None),
@@ -1336,16 +1305,8 @@ class StructuredContentStripperMiddleware(ToolResultCompatibilityMiddleware):
 class RBACToolVisibilityMiddleware(Middleware):
     """Filter tools/list response based on current user's RBAC permissions.
 
-    Intercepts every ``tools/list`` request and removes tools the calling user
-    is not permitted to execute. Public tools (no ``class_permission_name``) and
-    tools whose permission check passes are included; all others are hidden.
-
-    Fail-open vs fail-closed behaviour:
-    - No auth context at all (no Flask context, no auth header, no dev user
-      configured) → fail open (return all tools). Call-time RBAC enforces.
-    - Auth was attempted but credentials are invalid (bad API key, dev
-      username not in DB, etc.) → fail closed (return empty list).
-    - Unexpected errors → fail open. Call-time RBAC still enforces.
+    Without an authentication source, only public tools are visible.
+    If credentials are rejected or the filter fails, return an empty list.
     """
 
     async def on_list_tools(
@@ -1357,57 +1318,35 @@ class RBACToolVisibilityMiddleware(Middleware):
         # User and permission lookups need a metadata connection. Tool workers
         # can hold every pooled connection while they wait on this loop, so the
         # loop must never wait for one itself.
-        try:
-            return await run_in_metadata_thread(self._visible_tools, tools)
-        except Exception:  # noqa: BLE001
-            # A failure setting up the metadata thread itself (e.g. the
-            # metadata pool is exhausted) happens before _visible_tools's own
-            # try/except ever runs. Fail open the same way that branch does;
-            # call-time RBAC still enforces permissions.
-            logger.warning(
-                "MCP tool list: failed to filter tools, showing all", exc_info=True
-            )
-            return tools
+        for attempt in range(2):
+            try:
+                return await run_in_metadata_thread(self._visible_tools, tools)
+            except Exception as exc:  # noqa: BLE001
+                if isinstance(exc, OperationalError) and attempt == 0:
+                    # Re-enter the metadata worker with a fresh session.
+                    continue
+                logger.warning("MCP tool list: failed to filter tools", exc_info=True)
+                break
+        return []
 
     @staticmethod
     def _visible_tools(tools: list[Tool]) -> list[Tool]:
         """Return the tools the calling user may execute."""
-        try:
-            with _get_app_context_manager():
-                # Use get_user_from_request directly rather than
-                # _setup_user_context, which carries per-call execution
-                # overhead (retry loop, session management, error logging)
-                # that is unnecessary and noisy during tools/list.
-                try:
-                    user = get_user_from_request()
-                except ValueError as exc:
-                    if isinstance(exc, MCPNoAuthSourceError):
-                        # No auth source configured at all → fail open.
-                        # No log: this is expected in dev/internal deployments.
-                        return tools
-                    # Auth was attempted (e.g. MCP_DEV_USERNAME set) but the
-                    # user was not found in the DB → fail closed
-                    logger.warning(
-                        "MCP tool list: credential failure, hiding all tools: %s",
-                        exc,
-                    )
-                    return []
-                except PermissionError as exc:
-                    # API key present but invalid/expired → fail closed
-                    logger.warning(
-                        "MCP tool list: credential failure, hiding all tools: %s",
-                        exc,
-                    )
-                    return []
+        with _get_app_context_manager():
+            try:
+                user = get_user_from_request()
+            except MCPNoAuthSourceError:
+                return [t for t in tools if is_tool_visible_without_user(t)]
+            except (PermissionError, ValueError) as exc:
+                logger.warning(
+                    "MCP tool list: credential failure, hiding all tools: %s", exc
+                )
+                return []
 
-                if user is None:
-                    return tools  # no Flask app context → fail open
-                g.user = user
-                return [t for t in tools if is_tool_visible_to_current_user(t)]
-        except Exception:  # noqa: BLE001
-            # Unexpected setup errors (ImportError, etc.) → fail open.
-            # Call-time RBAC still enforces permissions.
-            return tools
+            if user is None:
+                return []
+            g.user = user
+            return [t for t in tools if is_tool_visible_to_current_user(t)]
 
 
 class GlobalErrorHandlerMiddleware(Middleware):
@@ -1502,7 +1441,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
                 },
             )
         except Exception as log_error:
-            logger.warning("Failed to log error event: %s", log_error)
+            logger.warning("Failed to log error event: %s", type(log_error).__name__)
 
         # No stats emission here: this handler re-raises every failure as
         # ToolError, which the outer LoggingMiddleware catches and counts
@@ -1826,7 +1765,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if isinstance(truncated, dict):
             truncated["_response_truncated"] = True
@@ -1913,7 +1854,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if extracted is not None and isinstance(truncated, dict):
             return self._rewrap_as_tool_result(truncated, response)
@@ -1992,7 +1935,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if extracted is not None and isinstance(truncated, dict):
             return self._rewrap_as_tool_result(truncated, response)
@@ -2057,7 +2002,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         # Rewrap whenever the tool returned a ToolResult, including the case
         # where its payload could not be parsed: returning a bare dict there
@@ -2279,11 +2226,13 @@ class ResponseSizeGuardMiddleware(Middleware):
                     "tool": tool_name,
                     "actual_bytes": actual_bytes,
                     "max_bytes": self.max_bytes,
-                    "params": _sanitize_params(params),
+                    "params": redact_request_payload(params),
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log size exceeded event: %s", log_error)
+            logger.warning(
+                "Failed to log size exceeded event: %s", type(log_error).__name__
+            )
 
         raise ToolError(
             format_size_limit_error(
@@ -2428,7 +2377,10 @@ class ResponseSizeGuardMiddleware(Middleware):
                         },
                     )
                 except Exception as log_error:  # noqa: BLE001
-                    logger.warning("Failed to log size exceeded event: %s", log_error)
+                    logger.warning(
+                        "Failed to log size exceeded event: %s",
+                        type(log_error).__name__,
+                    )
                 raise ToolError(
                     f"PNG preview is {actual_bytes} bytes, exceeding the "
                     f"{self.png_max_bytes}-byte limit. Request smaller width and "

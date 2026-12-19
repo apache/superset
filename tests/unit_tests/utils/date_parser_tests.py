@@ -1027,6 +1027,15 @@ def test_normalize_time_delta() -> None:
     # matching is case-insensitive and the result uses lowercase keys
     assert normalize_time_delta("1 QUARTER ago") == {"months": -3}
     assert normalize_time_delta("1 Year AGO") == {"years": -1}
+    # a bare phrase is ambiguous here: the comparison join reads the
+    # offset through this function while the fetch reads it as a past
+    # range, so "1 year" must fail instead of joining a year forward
+    # against data fetched from the previous year. Callers that know
+    # the direction (the dttm-column shift) accept the bare form
+    # themselves.
+    for bare in ("1 month", "1 year", "2 years", " 1 quarter "):
+        with pytest.raises(TimeDeltaAmbiguousError):
+            normalize_time_delta(bare)
 
     with pytest.raises(TimeDeltaAmbiguousError):
         normalize_time_delta("one year ago")
