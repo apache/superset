@@ -18,6 +18,7 @@
  */
 
 import { render, screen } from '@superset-ui/core/spec';
+import { Constants } from '@superset-ui/core/components';
 import ValueCell from './ValueCell';
 
 const mockColumn = {
@@ -42,6 +43,13 @@ test('should render zero', () => {
   render(<ValueCell value={0} column={mockColumn} />);
 
   expect(screen.getByText('0.00')).toBeInTheDocument();
+});
+
+test('should render a null value as N/A rather than 0', () => {
+  render(<ValueCell value={null} column={mockColumn} />);
+
+  expect(screen.getByText(Constants.NULL_DISPLAY)).toBeInTheDocument();
+  expect(screen.queryByText('0.00')).not.toBeInTheDocument();
 });
 
 test('should render negative values', () => {

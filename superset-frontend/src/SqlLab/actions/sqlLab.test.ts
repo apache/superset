@@ -165,7 +165,7 @@ test('posts the correct query object', async () => {
     await (async () => {
       const store = mockStore(initialState);
       return store.dispatch(actions.saveQuery(query, queryId)).then(() => {
-        const call = fetchMock.callHistory.calls(saveQueryEndpoint)[0];
+        const [call] = fetchMock.callHistory.calls(saveQueryEndpoint);
         const formData = JSON.parse(call.options.body as string);
         const mappedQueryToServer = actions.convertQueryToServer(query);
 
@@ -434,7 +434,7 @@ test('sends only sql in request body when no dbId or templateParams', async () =
         ),
       );
 
-      const call = fetchMock.callHistory.calls(formatQueryEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(formatQueryEndpoint);
       const body = JSON.parse(call.options.body as string);
 
       expect(body).toEqual({ sql: 'SELECT * FROM table' });
@@ -476,7 +476,7 @@ test('includes database_id in request when dbId is provided', async () => {
         ),
       );
 
-      const call = fetchMock.callHistory.calls(formatQueryEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(formatQueryEndpoint);
       const body = JSON.parse(call.options.body as string);
 
       expect(body).toEqual({
@@ -521,7 +521,7 @@ test('includes template_params as string when provided as string', async () => {
         ),
       );
 
-      const call = fetchMock.callHistory.calls(formatQueryEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(formatQueryEndpoint);
       const body = JSON.parse(call.options.body as string);
 
       expect(body).toEqual({
@@ -567,7 +567,7 @@ test('stringifies template_params when provided as object', async () => {
         ),
       );
 
-      const call = fetchMock.callHistory.calls(formatQueryEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(formatQueryEndpoint);
       const body = JSON.parse(call.options.body as string);
 
       expect(body).toEqual({
@@ -652,7 +652,7 @@ test('uses up-to-date query editor state from store', async () => {
         ),
       );
 
-      const call = fetchMock.callHistory.calls(formatQueryEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(formatQueryEndpoint);
       const body = JSON.parse(call.options.body as string);
 
       expect(body.sql).toBe('SELECT * FROM updated_table');
@@ -1018,7 +1018,7 @@ test('sends the correct data', async () => {
       expect.assertions(1);
 
       return makeStopQueryRequest().then(() => {
-        const call = fetchMock.callHistory.calls(stopQueryEndpoint)[0];
+        const [call] = fetchMock.callHistory.calls(stopQueryEndpoint);
         const body = JSON.parse(call.options.body as string);
         expect(body.client_id).toBe(baseQuery.id);
       });
@@ -1933,6 +1933,25 @@ test('updates the tab state in the backend', async () => {
       store.dispatch(actions.removeQueryEditor(queryEditor));
       expect(store.getActions()).toEqual(expectedActions);
     })();
+  } finally {
+    teardownBackendHistory();
+    teardownBackendFlag();
+    teardownDatasourceRoutes();
+    teardownAsyncHistory();
+  }
+});
+
+test('clears the closed tab northPane localStorage entry', async () => {
+  setupAsyncActions();
+  setupBackendSync();
+  try {
+    const key = `sqllab.northPaneView.${queryEditor.id}`;
+    localStorage.setItem(key, 'some-extension.panel');
+
+    const store = mockStore({});
+    store.dispatch(actions.removeQueryEditor(queryEditor));
+
+    expect(localStorage.getItem(key)).toBeNull();
   } finally {
     teardownBackendHistory();
     teardownBackendFlag();
@@ -3130,7 +3149,7 @@ test('clears a deleted database before migrating the tab state', async () => {
 
       await store.dispatch(actions.syncQueryEditor(oldQueryEditor));
 
-      const call = fetchMock.callHistory.calls(updateTabStateEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(updateTabStateEndpoint);
       const formData = call.options.body as FormData;
       const persistedQueryEditor = JSON.parse(
         formData.get('queryEditor') as string,

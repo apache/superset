@@ -567,14 +567,23 @@ def execute_sql_statements(  # noqa: C901
 
     # Resolve the effective per-query schema once and share it between the
     # denylist check and RLS injection, but only when a control below needs it.
-    # Going through the query-aware ``get_default_schema_for_query`` (rather than
-    # the static ``get_default_schema``) resolves an unqualified reference to the
-    # schema the engine actually uses at runtime -- engines without dynamic-schema
-    # support ignore the request's selected schema -- so both controls match the
-    # execution path instead of a schema that may never apply.
-    effective_schema = ""
+    # Going through the query-aware ``resolve_query_default_schema`` (rather
+    # than the static ``get_default_schema``) resolves an unqualified reference
+    # to the schema the engine actually uses at runtime -- engines without
+    # dynamic-schema support ignore the request's selected schema -- so both
+    # controls match the execution path instead of a schema that may never
+    # apply.
+    #
+    # The resolution reads ``rendered_query`` (the text that runs) as-is rather
+    # than the query's Jinja source, so the template is not rendered again here.
+    effective_schema: str | None = ""
     if disallowed_tables or rls_enabled:
-        effective_schema = database.get_default_schema_for_query(query)
+        effective_schema = database.resolve_query_default_schema(
+            rendered_query,
+            query.schema,
+            query.catalog,
+            rendered=True,
+        )
 
     # A query without a schema still reads unqualified tables through the
     # connection's search path, so RLS and schema-qualified denylist entries

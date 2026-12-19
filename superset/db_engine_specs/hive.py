@@ -149,6 +149,9 @@ class HiveEngineSpec(PrestoEngineSpec):
     # verified against this query pattern, so fall back to one query per
     # rollup level instead of assuming native support.
     supports_grouping_sets: bool = False
+    # Hive/Spark name unaliased projections differently (``_c0``, ``count(1)``)
+    # from Presto/Trino's ``_col0``, so don't inherit the alias rewrite.
+    unnamed_projection_prefix = None
 
     metadata = {
         "description": (
@@ -201,6 +204,17 @@ class HiveEngineSpec(PrestoEngineSpec):
         r"map = (?P<map_progress>[0-9]+)%.*"
         r"reduce = (?P<reduce_progress>[0-9]+)%.*"
     )
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # Hive's ``from_unixtime`` takes whole seconds (BIGINT), so the
+        # DOUBLE-based ``PrestoBaseEngineSpec`` templates don't apply; keep
+        # the generic ones.
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return cls.epoch_ms_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def patch(cls) -> None:

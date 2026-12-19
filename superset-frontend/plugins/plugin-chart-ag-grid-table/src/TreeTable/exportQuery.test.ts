@@ -613,7 +613,7 @@ function withDay(
   const range = { op: 'TEMPORAL_RANGE', val: day };
   copy.query.time_range = day;
   copy.query.filters = [{ col: dateColumn, ...range }];
-  const { options } = copy.query.post_processing[0];
+  const [{ options }] = copy.query.post_processing;
   options.time_ranges = [day];
   if (childLevel !== undefined) {
     options.levels[childLevel].time_column = childColumn;

@@ -33,8 +33,8 @@ RUN apt-get install -y build-essential libssl-dev \
   libffi-dev python3-dev libsasl2-dev libldap2-dev libxi-dev chromium zstd
 
 # Install nodejs for custom build, from the same image the main Dockerfile builds on
-COPY --from=node:24-trixie-slim /usr/local/bin/node /usr/local/bin/node
-COPY --from=node:24-trixie-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=node:26-trixie-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:26-trixie-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN set -eux; \
   ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm; \
   ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx; \

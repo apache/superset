@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen } from 'spec/helpers/testing-library';
+import { act, render, screen } from 'spec/helpers/testing-library';
 import { PluginContext } from 'src/components';
 import type { PluginContextType } from 'src/components/DynamicPlugins/types';
 
@@ -55,6 +55,7 @@ const mockTriggerQuery = jest.fn();
 const mockLogEvent = jest.fn();
 const mockClearDataMask = jest.fn();
 const mockClearAllChartStates = jest.fn();
+const mockSetDirectPath = jest.fn();
 
 const mockPluginContext: PluginContextType = {
   loading: false,
@@ -73,6 +74,7 @@ const props = {
     clearDataMaskState: mockClearDataMask,
     clearAllChartStates: mockClearAllChartStates,
     setDatasources: jest.fn(),
+    setDirectPathToChild: mockSetDirectPath,
   },
   dashboardState,
   dashboardInfo,
@@ -426,4 +428,56 @@ test('should call refresh when ownDataCharts pageSize changes', () => {
   );
 
   expect(mockTriggerQuery).toHaveBeenCalledWith(true, '1');
+});
+
+const changeHash = (hash: string) =>
+  act(() => {
+    window.location.hash = hash;
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  });
+
+test.each(['TAB-other', 'other'])(
+  'opens a changed hash ahead of active_tabs=%s',
+  activeTab => {
+    window.history.replaceState(
+      {},
+      '',
+      `/dashboard/1/?active_tabs=${activeTab}`,
+    );
+    const layout = {
+      ...props.layout,
+      'TAB-target': {
+        ...newComponentFactory('TAB'),
+        id: 'TAB-target',
+        parents: ['ROOT_ID', 'TABS-parent'],
+      },
+    };
+    renderDashboard({ layout });
+
+    changeHash('TAB-target');
+
+    expect(mockSetDirectPath).toHaveBeenCalledWith([
+      'ROOT_ID',
+      'TABS-parent',
+      'TAB-target',
+    ]);
+    expect(mockSetDirectPath).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('should ignore a URL hash that is not in the layout', () => {
+  renderDashboard();
+
+  changeHash('not-a-component');
+
+  expect(mockSetDirectPath).not.toHaveBeenCalled();
+});
+
+test('should stop listening to hash changes after unmount', () => {
+  const { unmount } = renderDashboard();
+  unmount();
+
+  changeHash('ROOT_ID');
+
+  expect(mockSetDirectPath).not.toHaveBeenCalled();
 });

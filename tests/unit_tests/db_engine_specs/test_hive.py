@@ -654,3 +654,17 @@ def test_handle_cursor_cancels_when_query_row_was_deleted() -> None:
 
     cursor.cancel.assert_called_once_with()
     cursor.fetch_logs.assert_not_called()
+
+
+def test_alias_unnamed_projections_not_inherited() -> None:
+    """
+    Hive-family engines name unaliased projections differently from Presto, so
+    they don't inherit its alias rewrite.
+    """
+    from superset.db_engine_specs.databricks import DatabricksHiveEngineSpec
+    from superset.db_engine_specs.hive import HiveEngineSpec
+    from superset.db_engine_specs.spark import SparkEngineSpec
+
+    sql = "SELECT count(*) FROM t"
+    for spec in (HiveEngineSpec, SparkEngineSpec, DatabricksHiveEngineSpec):
+        assert spec.alias_unnamed_projections(sql) == sql
