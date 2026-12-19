@@ -978,9 +978,7 @@ def test_update_dataset_rejects_malicious_expression(
     mock_dataset_dao.get_database_by_id.return_value = mock_database
     mock_dataset_dao.validate_update_uniqueness.return_value = True
     mock_dataset_dao.validate_columns_exist.return_value = True
-    mock_dataset_dao.validate_columns_uniqueness.return_value = True
     mock_dataset_dao.validate_metrics_exist.return_value = True
-    mock_dataset_dao.validate_metrics_uniqueness.return_value = True
 
     with pytest.raises(DatasetInvalidError) as excinfo:
         UpdateDatasetCommand(1, payload).run()
@@ -1028,7 +1026,6 @@ def test_update_dataset_accepts_benign_expression(mocker: MockerFixture) -> None
     mock_dataset_dao.get_database_by_id.return_value = mock_database
     mock_dataset_dao.validate_update_uniqueness.return_value = True
     mock_dataset_dao.validate_columns_exist.return_value = True
-    mock_dataset_dao.validate_columns_uniqueness.return_value = True
 
     payload = {
         "columns": [
@@ -1070,7 +1067,6 @@ def test_update_dataset_accepts_jinja_expression(mocker: MockerFixture) -> None:
     mock_dataset_dao.get_database_by_id.return_value = mock_database
     mock_dataset_dao.validate_update_uniqueness.return_value = True
     mock_dataset_dao.validate_columns_exist.return_value = True
-    mock_dataset_dao.validate_columns_uniqueness.return_value = True
 
     payload = {
         "columns": [

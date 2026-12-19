@@ -17,12 +17,13 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from typing import Any, Dict, List
 
 import dateutil.parser
 from sqlalchemy import or_, select
-from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
 
 from superset.connectors.sqla.models import (
@@ -39,6 +40,10 @@ from superset.connectors.sqla.partition_mapping import (
 )
 from superset.constants import EPOCH_FORMATS
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
+from superset.daos.exceptions import (
+    DatasetColumnUniqueConstraintError,
+    DatasetMetricUniqueConstraintError,
+)
 from superset.dashboards.dataset_references import (
     dashboard_dataset_ids,
     parse_dashboard_metadata,
@@ -73,6 +78,45 @@ DATASET_CUSTOM_FIELDS: dict[str, list[str]] = {
     "database_name": ["eq", "like", "ilike"],
     "editor": ["eq", "in"],
 }
+
+
+def _is_unique_constraint_violation(
+    error: IntegrityError,
+    constraint_name: str,
+    sqlite_columns: set[str],
+) -> bool:
+    """Return whether the driver identifies the expected unique constraint."""
+    original = error.orig
+    args: tuple[Any, ...] = getattr(original, "args", ())
+
+    # MySQL reports the violated index name in its duplicate-key diagnostic.
+    if args and isinstance(args[0], int):
+        if args[0] != 1062 or len(args) < 2 or not isinstance(args[1], str):
+            return False
+        key_match = re.search(
+            r"""for key (['\"`])([^'\"`]+)\1$""", args[1], re.IGNORECASE
+        )
+        return (
+            key_match is not None and key_match[2].rsplit(".", 1)[-1] == constraint_name
+        )
+
+    # PostgreSQL exposes the constraint name and SQLSTATE separately.
+    sqlstate: str | None = getattr(original, "pgcode", None) or getattr(
+        original, "sqlstate", None
+    )
+    if sqlstate is not None:
+        violated_constraint: str | None = getattr(
+            getattr(original, "diag", None), "constraint_name", None
+        )
+        return sqlstate == "23505" and violated_constraint == constraint_name
+
+    # SQLite reports the columns in the failed unique key instead of its name.
+    message = str(original).lower()
+    prefix = "unique constraint failed:"
+    if not message.startswith(prefix):
+        return False
+    violated_columns = {column.strip() for column in message[len(prefix) :].split(",")}
+    return violated_columns == sqlite_columns
 
 
 class DatasetDAO(BaseDAO[SqlaTable]):
@@ -463,16 +507,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return len(columns_ids) == len(dataset_query)
 
     @staticmethod
-    def validate_columns_uniqueness(dataset_id: int, columns_names: list[str]) -> bool:
-        dataset_query = (
-            db.session.query(TableColumn.id).filter(
-                TableColumn.table_id == dataset_id,
-                TableColumn.column_name.in_(columns_names),
-            )
-        ).all()
-        return len(dataset_query) == 0
-
-    @staticmethod
     def validate_metrics_exist(dataset_id: int, metrics_ids: list[int]) -> bool:
         dataset_query = (
             db.session.query(SqlMetric.id).filter(
@@ -480,16 +514,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             )
         ).all()
         return len(metrics_ids) == len(dataset_query)
-
-    @staticmethod
-    def validate_metrics_uniqueness(dataset_id: int, metrics_names: list[str]) -> bool:
-        dataset_query = (
-            db.session.query(SqlMetric.id).filter(
-                SqlMetric.table_id == dataset_id,
-                SqlMetric.metric_name.in_(metrics_names),
-            )
-        ).all()
-        return len(dataset_query) == 0
 
     @staticmethod
     def validate_python_date_format(dt_format: str) -> bool:
@@ -654,19 +678,45 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         force_update = False
         surviving_column_names: set[str] | None = None
         if "columns" in attributes:
-            surviving_column_names = cls.update_columns(
-                item,
-                attributes.pop("columns"),
-                override_columns=bool(attributes.get("override_columns")),
-            )
+            try:
+                surviving_column_names = cls.update_columns(
+                    item,
+                    attributes.pop("columns"),
+                    override_columns=bool(attributes.get("override_columns")),
+                )
+                db.session.flush()
+            except IntegrityError as ex:
+                if not _is_unique_constraint_violation(
+                    ex,
+                    constraint_name="uq_table_columns_column_name",
+                    sqlite_columns={
+                        "table_columns.table_id",
+                        "table_columns.column_name",
+                    },
+                ):
+                    raise
+                raise DatasetColumnUniqueConstraintError() from ex
             force_update = True
 
         if "metrics" in attributes:
             metrics = attributes.pop("metrics")
-            if preserve_existing_metrics:
-                cls.update_metrics(item, metrics, preserve_existing=True)
-            else:
-                cls.update_metrics(item, metrics)
+            try:
+                if preserve_existing_metrics:
+                    cls.update_metrics(item, metrics, preserve_existing=True)
+                else:
+                    cls.update_metrics(item, metrics)
+                db.session.flush()
+            except IntegrityError as ex:
+                if not _is_unique_constraint_violation(
+                    ex,
+                    constraint_name="uq_sql_metrics_metric_name",
+                    sqlite_columns={
+                        "sql_metrics.table_id",
+                        "sql_metrics.metric_name",
+                    },
+                ):
+                    raise
+                raise DatasetMetricUniqueConstraintError() from ex
             force_update = True
 
         if force_update:
