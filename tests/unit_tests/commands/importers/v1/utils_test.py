@@ -411,6 +411,179 @@ class TestLoadConfigs:
         assert "encrypted_extra_secrets" in exceptions[0].messages[file_name]
         assert "a-secret" not in str(exceptions[0].messages)
 
+    @pytest.mark.parametrize(
+        "json_path",
+        ["$$[bad", "", "[", "$.foo[0]", "$"],
+        ids=["unparseable", "empty", "unterminated", "list-index", "root"],
+    )
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_secret_paths_that_are_not_object_fields_are_collected(
+        self,
+        mock_db: object,
+        json_path: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Each key in a file's ``encrypted_extra_secrets`` must be a JSONPath
+        that parses and points at an object field. Anything else is a
+        ValidationError, not a raw JsonPathParserError or AttributeError, and
+        the supplied value stays out of the message."""
+        from superset.commands.importers.v1.utils import load_configs
+
+        mock_db.session.query.return_value.all.return_value = []  # type: ignore[attr-defined]
+
+        file_name = "databases/db.yaml"
+        exceptions: list[ValidationError] = []
+
+        caplog.set_level(logging.WARNING)
+        configs = load_configs(
+            contents={
+                file_name: (
+                    "uuid: abc-123\n"
+                    "password: secret\n"
+                    'masked_encrypted_extra: \'{"foo": ["XXXXXXXXXX"]}\'\n'
+                )
+            },
+            schemas={"databases/": self._trivial_schema()},
+            passwords={},
+            exceptions=exceptions,
+            ssh_tunnel_passwords={},
+            ssh_tunnel_private_keys={},
+            ssh_tunnel_priv_key_passwords={},
+            encrypted_extra_secrets={file_name: {json_path: "actual_secret"}},
+        )
+
+        assert file_name not in configs
+        assert len(exceptions) == 1
+        assert "encrypted_extra_secrets" in exceptions[0].messages[file_name]
+        assert "actual_secret" not in str(exceptions[0].messages)
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    @pytest.mark.parametrize(
+        "tunnel_yaml",
+        ["ssh_tunnel: abc\n", "ssh_tunnel:\n  - abc\n", "ssh_tunnel: 42\n"],
+        ids=["string", "list", "number"],
+    )
+    @pytest.mark.parametrize(
+        "secret_kwarg",
+        [
+            "ssh_tunnel_passwords",
+            "ssh_tunnel_private_keys",
+            "ssh_tunnel_priv_key_passwords",
+        ],
+    )
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_non_mapping_ssh_tunnel_with_supplied_secret_is_collected(
+        self,
+        mock_db: object,
+        secret_kwarg: str,
+        tunnel_yaml: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """An ``ssh_tunnel`` that isn't a mapping, imported with a tunnel
+        credential for the file, is a ValidationError rather than a raw
+        TypeError from assigning into it, and the credential stays out of the
+        message."""
+        from superset.commands.importers.v1.utils import load_configs
+
+        mock_db.session.query.return_value.all.return_value = []  # type: ignore[attr-defined]
+
+        file_name = "databases/db.yaml"
+        exceptions: list[ValidationError] = []
+        tunnel_secrets: dict[str, dict[str, str]] = {
+            "ssh_tunnel_passwords": {},
+            "ssh_tunnel_private_keys": {},
+            "ssh_tunnel_priv_key_passwords": {},
+        }
+        tunnel_secrets[secret_kwarg] = {file_name: "actual_secret"}
+
+        caplog.set_level(logging.WARNING)
+        configs = load_configs(
+            contents={file_name: "uuid: abc-123\npassword: secret\n" + tunnel_yaml},
+            schemas={"databases/": self._trivial_schema()},
+            passwords={},
+            exceptions=exceptions,
+            ssh_tunnel_passwords=tunnel_secrets["ssh_tunnel_passwords"],
+            ssh_tunnel_private_keys=tunnel_secrets["ssh_tunnel_private_keys"],
+            ssh_tunnel_priv_key_passwords=tunnel_secrets[
+                "ssh_tunnel_priv_key_passwords"
+            ],
+            encrypted_extra_secrets={},
+        )
+
+        assert file_name not in configs
+        assert len(exceptions) == 1
+        assert "ssh_tunnel" in exceptions[0].messages[file_name]
+        assert "actual_secret" not in str(exceptions[0].messages)
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_null_ssh_tunnel_with_supplied_secret_is_collected(
+        self, mock_db: object
+    ) -> None:
+        """``ssh_tunnel: null`` has nowhere to put a supplied tunnel password,
+        so it is a ValidationError rather than a raw TypeError."""
+        from superset.commands.importers.v1.utils import load_configs
+
+        mock_db.session.query.return_value.all.return_value = []  # type: ignore[attr-defined]
+
+        file_name = "databases/db.yaml"
+        exceptions: list[ValidationError] = []
+
+        configs = load_configs(
+            contents={file_name: "uuid: abc-123\npassword: secret\nssh_tunnel: null\n"},
+            schemas={"databases/": self._trivial_schema()},
+            passwords={},
+            exceptions=exceptions,
+            ssh_tunnel_passwords={file_name: "actual_secret"},
+            ssh_tunnel_private_keys={},
+            ssh_tunnel_priv_key_passwords={},
+            encrypted_extra_secrets={},
+        )
+
+        assert file_name not in configs
+        assert len(exceptions) == 1
+        assert "ssh_tunnel" in exceptions[0].messages[file_name]
+        assert "actual_secret" not in str(exceptions[0].messages)
+
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_non_mapping_ssh_tunnel_with_stored_tunnel_is_collected(
+        self, mock_db: MagicMock
+    ) -> None:
+        """When the database already has a stored tunnel, a non-mapping
+        ``ssh_tunnel`` is a ValidationError rather than a raw AttributeError
+        from comparing its endpoint with the stored one."""
+        from superset.commands.importers.v1.utils import load_configs
+
+        # load_configs reads, in order: database passwords, tunnel passwords,
+        # tunnel private keys, tunnel key passwords, database URIs and tunnel
+        # endpoints.
+        mock_db.session.query.return_value.all.side_effect = [
+            [],
+            [],
+            [],
+            [],
+            [],
+            [("abc-123", "tunnel.example.com", 22)],
+        ]
+
+        file_name = "databases/db.yaml"
+        exceptions: list[ValidationError] = []
+
+        configs = load_configs(
+            contents={file_name: "uuid: abc-123\npassword: secret\nssh_tunnel: abc\n"},
+            schemas={"databases/": self._trivial_schema()},
+            passwords={},
+            exceptions=exceptions,
+            ssh_tunnel_passwords={},
+            ssh_tunnel_private_keys={},
+            ssh_tunnel_priv_key_passwords={},
+            encrypted_extra_secrets={},
+        )
+
+        assert file_name not in configs
+        assert len(exceptions) == 1
+        assert "ssh_tunnel" in exceptions[0].messages[file_name]
+
     @patch("superset.commands.importers.v1.utils.db")
     def test_valid_json_in_masked_encrypted_extra_still_merges(
         self, mock_db: object
