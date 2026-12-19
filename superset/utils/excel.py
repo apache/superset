@@ -15,7 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 import io
-from datetime import datetime
+import math
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Optional
 
@@ -241,6 +242,179 @@ def _apply_writer_formats(
             )
 
 
+# ``DataFrame.to_excel`` arguments the direct body writer reproduces. Any other
+# argument (a configured ``EXCEL_EXPORT`` such as ``float_format``,
+# ``startrow`` or ``freeze_panes``) is left to pandas.
+_DIRECT_WRITE_KWARGS = frozenset({"index", "sheet_name", "na_rep", "inf_rep"})
+
+# ``ExcelFormatter.max_rows`` / ``max_cols``: pandas refuses a larger frame, so
+# such frames go through pandas to raise its own error.
+_EXCEL_MAX_ROWS = 2**20
+_EXCEL_MAX_COLS = 2**14
+
+
+def _writes_body_directly(df: pd.DataFrame, kwargs: Mapping[str, Any]) -> bool:
+    """
+    Whether ``_write_frame`` can write ``df`` instead of ``DataFrame.to_excel``.
+
+    That covers the shape chart downloads use: one header row and no index
+    column. Index columns (pivot exports) and multi-level headers keep
+    the pandas writer, which merges and styles those cells.
+    """
+    sheet_name = kwargs.get("sheet_name", "Sheet1")
+    return (
+        set(kwargs) <= _DIRECT_WRITE_KWARGS
+        # xlsxwriter renames a blank sheet, so the data cells would have no
+        # sheet to go to under the name given.
+        and isinstance(sheet_name, str)
+        and bool(sheet_name)
+        and not kwargs.get("index", True)
+        and not isinstance(df.columns, pd.MultiIndex)
+        and len(df) <= _EXCEL_MAX_ROWS
+        and len(df.columns) <= _EXCEL_MAX_COLS
+    )
+
+
+class _BodyWriter:  # pylint: disable=too-few-public-methods
+    """
+    Write data cells the way ``DataFrame.to_excel`` does, column by column.
+
+    ``to_excel`` builds an ``ExcelCell`` object, a JSON style key and a format
+    lookup for every cell before handing it to xlsxwriter, which costs about as
+    much as xlsxwriter's own work on a large export. This writer makes the same
+    xlsxwriter calls with the same values and formats (``ExcelFormatter``
+    ``_format_value`` followed by ``ExcelWriter._value_with_fmt``), so the
+    workbook is unchanged, and it uses the typed xlsxwriter methods directly
+    for the common cell types.
+
+    It relies on the workbook ``df_to_excel`` creates: ``strings_to_urls`` is
+    off and ``strings_to_numbers`` is left at its default (off), so any string
+    that xlsxwriter would not read as a formula is written as a plain string.
+    """
+
+    def __init__(self, writer: Any, worksheet: Any, na_rep: str, inf_rep: str) -> None:
+        self._writer = writer
+        self._worksheet = worksheet
+        self._na_rep = na_rep
+        self._inf_rep = inf_rep
+        self._num_formats: dict[str, Any] = {}
+
+    def _num_format(self, num_format: str) -> Any:
+        # pandas creates one format per number format string on first use.
+        if num_format not in self._num_formats:
+            self._num_formats[num_format] = self._writer.book.add_format(
+                {"num_format": num_format}
+            )
+        return self._num_formats[num_format]
+
+    def _formatted_value(self, value: Any) -> Any:
+        """Missing and infinite values as ``ExcelFormatter._format_value``."""
+        if pd.api.types.is_scalar(value) and pd.isna(value):
+            value = self._na_rep
+        elif pd.api.types.is_float(value) and math.isinf(value):
+            value = self._inf_rep if value > 0 else f"-{self._inf_rep}"
+        if getattr(value, "tzinfo", None) is not None:
+            raise ValueError(
+                "Excel does not support datetimes with "
+                "timezones. Please ensure that datetimes "
+                "are timezone unaware before writing to Excel."
+            )
+        return value
+
+    def _cell_value(self, value: Any) -> tuple[Any, Optional[str]]:
+        """
+        The value and number format ``DataFrame.to_excel`` writes for ``value``:
+        ``ExcelFormatter._format_value``, then ``ExcelWriter._value_with_fmt``.
+        """
+        value = self._formatted_value(value)
+        if pd.api.types.is_integer(value):
+            return int(value), None
+        if pd.api.types.is_float(value):
+            return float(value), None
+        if pd.api.types.is_bool(value):
+            return bool(value), None
+        if isinstance(value, Decimal):
+            return Decimal(value), None
+        if isinstance(value, datetime):
+            return value, self._writer.datetime_format
+        if isinstance(value, date):
+            return value, self._writer.date_format
+        if isinstance(value, timedelta):
+            return value.total_seconds() / 86400, "0"
+        return str(value), None
+
+    def _write_value(self, row: int, col: int, value: Any) -> None:
+        """Write one cell exactly as ``DataFrame.to_excel`` would."""
+        value, num_format = self._cell_value(value)
+        cell_format = self._num_format(num_format) if num_format else None
+        self._worksheet.write(row, col, value, cell_format)
+
+    def write_column(self, col: int, first_row: int, series: pd.Series) -> None:
+        """Write ``series`` down column ``col``, starting at ``first_row``."""
+        rows = range(first_row, first_row + len(series))
+        values = series.tolist()
+        kind = series.dtype.kind if isinstance(series.dtype, np.dtype) else None
+        if kind in ("i", "u"):
+            write_number = self._worksheet.write_number
+            for row, value in zip(rows, values, strict=True):
+                write_number(row, col, value)
+        elif kind == "b":
+            write_boolean = self._worksheet.write_boolean
+            for row, value in zip(rows, values, strict=True):
+                write_boolean(row, col, value)
+        else:
+            self._write_mixed_column(col, rows, values)
+
+    def _write_mixed_column(self, col: int, rows: range, values: list[Any]) -> None:
+        """
+        Write object, string, float and every other column, checking each
+        value's type, so a column mixing strings, numbers and nulls (``str``
+        columns hold NaN for nulls, ``apply_column_types`` leaves numbers in
+        object columns) still takes the typed calls.
+        """
+        write = self._worksheet.write
+        write_number = self._worksheet.write_number
+        write_string = self._worksheet.write_string
+        write_value = self._write_value
+        for row, value in zip(rows, values, strict=True):
+            value_type = type(value)
+            if value_type is str:
+                # An empty string is a blank cell without a format, which
+                # xlsxwriter skips; "=" and "{=...}" go through ``write`` to
+                # get the formula handling ``to_excel`` gets.
+                if value and value[0] != "=" and value[0] != "{":
+                    write_string(row, col, value)
+                elif value:
+                    write(row, col, value)
+            elif (value_type is float and math.isfinite(value)) or value_type is int:
+                write_number(row, col, value)
+            else:
+                write_value(row, col, value)
+
+
+def _write_frame(writer: Any, df: pd.DataFrame, kwargs: Mapping[str, Any]) -> None:
+    """
+    Write ``df`` to ``writer`` as ``df.to_excel(writer, **kwargs)`` would.
+
+    pandas writes the header row, so its styling stays pandas' own; the data
+    cells are written by ``_BodyWriter``. Only call this when
+    ``_writes_body_directly`` holds.
+    """
+    sheet_name = kwargs.get("sheet_name", "Sheet1")
+    df.iloc[:0].to_excel(writer, **kwargs)
+    worksheet = writer.book.get_worksheet_by_name(sheet_name)
+    body = _BodyWriter(
+        writer,
+        worksheet,
+        na_rep=kwargs.get("na_rep", ""),
+        inf_rep=kwargs.get("inf_rep", "inf"),
+    )
+    # Column by column, like ``ExcelFormatter``, so strings enter the shared
+    # string table in the same order.
+    for col in range(len(df.columns)):
+        body.write_column(col, 1, df.iloc[:, col])
+
+
 def df_to_excel(
     df: pd.DataFrame,
     number_format: Optional[str] = None,
@@ -274,7 +448,10 @@ def df_to_excel(
         engine="xlsxwriter",
         engine_kwargs={"options": {"strings_to_urls": False}},
     ) as writer:
-        df.to_excel(writer, **kwargs)
+        if _writes_body_directly(df, kwargs):
+            _write_frame(writer, df, kwargs)
+        else:
+            df.to_excel(writer, **kwargs)
 
         if writer.sheets and (number_format or column_formats or data_bars):
             _apply_writer_formats(

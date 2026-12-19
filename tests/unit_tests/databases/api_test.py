@@ -130,6 +130,27 @@ def test_post_with_uuid(
     assert database.uuid == UUID("7c1b7880-a59d-47cd-8bf1-f1eb8d2863cb")
 
 
+@pytest.mark.parametrize("body", [[], "abc", 5, None, True])
+def test_post_non_object_body_is_rejected(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    body: Any,
+) -> None:
+    """
+    A request body that is valid JSON but not an object is rejected with a 4xx
+    instead of crashing with a 500.
+    """
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    response = client.post("/api/v1/database/", json=body)
+
+    assert 400 <= response.status_code < 500
+    assert session.query(Database).count() == 0
+
+
 @pytest.mark.parametrize("method", ["POST", "PUT"])
 @pytest.mark.parametrize("engine", ["bigquery", "gsheets"])
 @pytest.mark.parametrize("credential_type", ["oauth2", "service_account"])
@@ -2764,6 +2785,40 @@ def test_table_metadata_shillelagh_error(
     assert response.status_code == 422
 
 
+def test_table_metadata_reflection_error_sanitized_for_guest(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_metadata` endpoint redacts the engine error from the 422 for
+    an embedded guest, while other callers keep the raw message.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    raw_error = "column pg_index.indnullsnotdistinct does not exist [SQL: SELECT 1]"
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = OperationalError(
+        "SELECT 1", {}, Exception(raw_error)
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    is_guest_user = mocker.patch("superset.security_manager.is_guest_user")
+
+    is_guest_user.return_value = True
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert response.json == {"message": str(GENERIC_ERROR_MESSAGE)}
+
+    is_guest_user.return_value = False
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert "[SQL: SELECT 1]" in response.json["message"]
+
+
 def test_table_metadata_connection_error(
     mocker: MockerFixture,
     client: Any,
@@ -3889,7 +3944,7 @@ def test_turning_impersonation_off_is_refused_while_a_credential_is_stored(
     full_api_access: None,
 ) -> None:
     """
-    sc-130268: ``{"impersonate_user": false}`` alone used to be accepted, leaving
+    ``{"impersonate_user": false}`` alone used to be accepted, leaving
     the credential stored while every embedded viewer ran as the base account.
     """
     from superset.models.core import Database
@@ -3963,7 +4018,7 @@ def test_a_credential_is_refused_while_the_fallback_is_off(
     full_api_access: None,
 ) -> None:
     """
-    sc-130270: with the fallback off, a credential PUT on a non-impersonating
+    With the fallback off, a credential PUT on a non-impersonating
     connection used to be stored unchecked and go live when the flag came on.
     """
     from superset.models.core import Database
@@ -4038,7 +4093,7 @@ def test_a_credential_is_refused_on_a_blank_oauth2_client(
     full_api_access: None,
 ) -> None:
     """
-    sc-127897 step 6: a client block with an empty id and secret used to pass the
+    A client block with an empty id and secret used to pass the
     save check, and guests were then served through the fallback account.
     """
     from flask import current_app
@@ -4745,3 +4800,184 @@ def test_schemas_dialect_initialize_error_is_marked(
 
     assert response.status_code == 422
     assert response.json == {"message": "There was an error connecting to the database"}
+
+
+def test_table_metadata_driver_error_is_422_but_unexpected_error_propagates(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A DB-API driver ``Error`` raised straight out of reflection is a 422, while
+    an unrelated exception is not swallowed.
+    """
+
+    class DriverError(Exception):
+        pass
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    mocker.patch(
+        "superset.databases.api._reflection_errors",
+        return_value=(DriverError,),
+    )
+
+    database.db_engine_spec.get_table_metadata.side_effect = DriverError("no access")
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+
+    database.db_engine_spec.get_table_metadata.side_effect = KeyError("bug")
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 500
+
+
+def test_reflection_errors_includes_driver_error(mocker: MockerFixture) -> None:
+    """The driver's DB-API ``Error`` is resolved from the database's dialect."""
+    from shillelagh.exceptions import Error as ShillelaghError
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.databases.api import _reflection_errors
+
+    class DriverError(Exception):
+        pass
+
+    dialect_cls = mocker.MagicMock()
+    dialect_cls.import_dbapi.return_value = mocker.MagicMock(Error=DriverError)
+    mocker.patch(
+        "superset.databases.api.make_url_safe"
+    ).return_value.get_dialect.return_value = dialect_cls
+
+    assert _reflection_errors(mocker.MagicMock()) == (
+        SQLAlchemyError,
+        ShillelaghError,
+        DriverError,
+    )
+
+    dialect_cls.import_dbapi.side_effect = ImportError
+    assert _reflection_errors(mocker.MagicMock()) == (SQLAlchemyError, ShillelaghError)
+
+
+@pytest.mark.parametrize(
+    "render_error, status_code",
+    [
+        pytest.param(
+            "dataset_not_found",
+            404,
+            id="dataset-macro-not-found-keeps-404",
+        ),
+        pytest.param(
+            "operational_error",
+            500,
+            id="database-error-during-check-is-a-server-error",
+        ),
+        pytest.param(
+            "template_syntax_error",
+            400,
+            id="template-error-is-a-query-error",
+        ),
+    ],
+)
+def test_validate_sql_render_error_status(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    render_error: str,
+    status_code: int,
+) -> None:
+    """
+    Errors while rendering or checking the SQL before validation keep their own
+    status. Only template errors are reported as a problem with the query.
+    """
+    from jinja2 import TemplateSyntaxError
+
+    from superset.commands.dataset.exceptions import DatasetNotFoundError
+
+    errors: dict[str, Exception] = {
+        "dataset_not_found": DatasetNotFoundError(),
+        "operational_error": OperationalError(
+            "SELECT 1", {}, Exception("could not connect to host:443")
+        ),
+        "template_syntax_error": TemplateSyntaxError("unexpected '}'", lineno=1),
+    }
+    database = mocker.MagicMock()
+    database.db_engine_spec.engine = "presto"
+    DatabaseDAO = mocker.patch(  # noqa: N806
+        "superset.commands.database.validate_sql.DatabaseDAO"
+    )
+    DatabaseDAO.find_by_id.return_value = database
+    validator = mocker.MagicMock()
+    validator.name = "PrestoDBSQLValidator"
+    mocker.patch(
+        "superset.commands.database.validate_sql.get_validator_by_name",
+        return_value=validator,
+    )
+    mocker.patch.dict(
+        current_app.config,
+        {"SQL_VALIDATORS_BY_ENGINE": {"presto": "PrestoDBSQLValidator"}},
+    )
+    mocker.patch(
+        "superset.commands.database.validate_sql.render_and_authorize_sql",
+        side_effect=errors[render_error],
+    )
+
+    response = client.post(
+        "/api/v1/database/1/validate_sql/",
+        json={"sql": "SELECT * FROM t", "schema": "public"},
+    )
+
+    assert response.status_code == status_code
+    body = response.get_data(as_text=True)
+    if status_code != 400:
+        assert "Please recheck your query" not in body
+    validator.validate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/v1/database/1/table/t/main/",
+        "/api/v1/database/1/table_metadata/extra/?name=t&schema=main",
+    ],
+)
+def test_legacy_table_metadata_errors_sanitized_for_guest(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    url: str,
+) -> None:
+    """
+    The deprecated table metadata and table extra metadata endpoints redact the engine
+    error from the 422 for an embedded guest, while other callers keep it.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    raw_error = "column x does not exist [SQL: SELECT 1]"
+    error = OperationalError("SELECT 1", {}, Exception(raw_error))
+    database = mocker.MagicMock()
+    database.db_engine_spec.get_extra_table_metadata.side_effect = error
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    mocker.patch("superset.databases.api.get_table_metadata", side_effect=error)
+    mocker.patch(
+        "flask_appbuilder.models.sqla.interface.SQLAInterface.get",
+        return_value=database,
+    )
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.can_access_table",
+        return_value=True,
+    )
+    is_guest_user = mocker.patch("superset.security_manager.is_guest_user")
+
+    is_guest_user.return_value = True
+    response = client.get(url)
+    assert response.status_code == 422
+    assert response.json == {"message": str(GENERIC_ERROR_MESSAGE)}
+
+    is_guest_user.return_value = False
+    response = client.get(url)
+    assert response.status_code == 422
+    assert "[SQL: SELECT 1]" in response.json["message"]

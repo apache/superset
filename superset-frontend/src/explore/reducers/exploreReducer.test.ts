@@ -817,6 +817,172 @@ test.each([
   expect(updated.sliceName).toBe('Renamed');
 });
 
+// Sort by on a semantic view may name only a metric on the chart. Removing that
+// metric from the chart clears the sort visibly, instead of leaving a value the
+// provider will refuse.
+const SORT_METRICS = [
+  { metric_name: 'orders', expression: 'orders' },
+  { metric_name: 'large_orders', expression: 'large_orders' },
+  { metric_name: 'revenue', expression: 'revenue' },
+];
+
+function sortByState(
+  type: DatasourceType,
+  formData: Record<string, unknown>,
+): ExploreState {
+  const form_data = {
+    datasource: `7__${type}`,
+    viz_type: VizType.Table,
+    ...formData,
+  } as unknown as QueryFormData;
+  const datasource = {
+    id: 7,
+    type,
+    columns: [{ column_name: 'customer' }],
+    metrics: SORT_METRICS,
+  } as unknown as ExploreState['datasource'];
+  const panelState = { controls: {}, form_data, datasource };
+  const build = (config: ControlConfig, value: unknown) =>
+    getControlStateFromControlConfig(
+      config,
+      panelState,
+      value as Parameters<typeof getControlStateFromControlConfig>[2],
+    )!;
+  return {
+    form_data,
+    datasource,
+    controls: {
+      metrics: build(
+        sharedControls.metrics as unknown as ControlConfig,
+        form_data.metrics,
+      ),
+      percent_metrics: build(
+        sharedControls.metrics as unknown as ControlConfig,
+        form_data.percent_metrics,
+      ),
+      timeseries_limit_metric: build(
+        sharedControls.timeseries_limit_metric as unknown as ControlConfig,
+        form_data.timeseries_limit_metric,
+      ),
+    },
+  } as ExploreState;
+}
+
+const setChartMetrics = (state: ExploreState, metrics: string[]) =>
+  exploreReducer(
+    state,
+    setControlValue('metrics', metrics) as Parameters<typeof exploreReducer>[1],
+  );
+
+test('removing the sorted metric from a semantic-view chart clears Sort by', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = setChartMetrics(state, ['large_orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBeNull();
+  expect(after.controls.timeseries_limit_metric.value).toBeNull();
+  expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+  expect(
+    (
+      after.controls.timeseries_limit_metric.savedMetrics as {
+        metric_name: string;
+      }[]
+    ).map(m => m.metric_name),
+  ).toEqual(['large_orders']);
+});
+
+test('Sort by stays when the removed metric is still on the chart elsewhere', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'orders'],
+    percent_metrics: ['orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = setChartMetrics(state, ['large_orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+});
+
+test('Sort by stays when a different metric is removed', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = setChartMetrics(state, ['orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+});
+
+test('a saved semantic-view sort by a metric not on the chart is flagged and kept', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'revenue'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  expect(state.controls.timeseries_limit_metric.value).toBe('orders');
+  expect(state.controls.timeseries_limit_metric.validationErrors).toEqual([
+    "Sort by must be one of the chart's metrics on this semantic view. Choose one or clear it.",
+  ]);
+
+  // Editing an unrelated metric does not rewrite the stale sort either.
+  const after = setChartMetrics(state, ['large_orders']);
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.validationErrors).toHaveLength(
+    1,
+  );
+});
+
+test('removing the sorted metric on a dataset keeps Sort by', () => {
+  const state = sortByState(DatasourceType.Table, {
+    metrics: ['large_orders', 'orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = setChartMetrics(state, ['large_orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.value).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+});
+
+test('changing a simple filter on a semantic-view chart leaves Sort by alone', () => {
+  // A simple ad hoc filter is not a metric: reading it as one used to throw.
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['orders'],
+    timeseries_limit_metric: 'orders',
+    adhoc_filters: [
+      {
+        expressionType: 'SIMPLE',
+        subject: 'customer',
+        operator: '==',
+        comparator: 'a',
+        clause: 'WHERE',
+      },
+    ],
+  });
+
+  const after = exploreReducer(
+    state,
+    setControlValue('adhoc_filters', []) as Parameters<
+      typeof exploreReducer
+    >[1],
+  );
+
+  expect(after.form_data.adhoc_filters).toEqual([]);
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+});
+
+test('a Sort by error appears when a table switches back to aggregate mode', () => {
+  expect(
+    sharedControls.timeseries_limit_metric.validationDependencies,
+  ).toContain('query_mode');
+});
+
 test('compatibility updates stored grain choices without erasing an invalid saved choice', () => {
   const initial: ExploreState = {
     datasource: {
@@ -863,6 +1029,19 @@ test('compatibility updates stored grain choices without erasing an invalid save
   expect(verified.controls.time_grain_sqla.choices).toEqual([['P1M', 'Month']]);
   expect(verified.controls.time_grain_sqla.value).toBe('P1D');
   expect(verified.controls.time_grain_sqla.clearable).toBe(false);
+  const expired = exploreReducer(
+    verified,
+    setCompatibility({
+      status: 'unknown',
+      dimensionSupport:
+        verified.compatibility?.status === 'verified'
+          ? verified.compatibility.dimensionSupport
+          : undefined,
+    }) as Parameters<typeof exploreReducer>[1],
+  );
+  expect(expired.controls.time_grain_sqla.choices).toEqual([['P1M', 'Month']]);
+  expect(expired.controls.time_grain_sqla.clearable).toBe(false);
+  expect(expired.controls.time_grain_sqla.value).toBe('P1D');
   const later = exploreReducer(verified, {
     type: 'SET_FORCE_QUERY',
     force: true,
@@ -880,3 +1059,50 @@ test('compatibility updates stored grain choices without erasing an invalid save
   expect(failed.controls.time_grain_sqla.value).toBe('P1D');
   expect(failed.controls.time_grain_sqla.clearable).toBe(true);
 });
+
+test.each([
+  ['orders', 0],
+  ['revenue', 1],
+] as const)(
+  'Table query-mode round trip restores Sort by validation for %s',
+  (sortMetric, errorCount) => {
+    const initial = sortByState(DatasourceType.SemanticView, {
+      query_mode: 'aggregate',
+      metrics: ['orders'],
+      percent_metrics: [],
+      timeseries_limit_metric: sortMetric,
+    });
+    const raw = exploreReducer(
+      initial,
+      setControlValue('query_mode', 'raw') as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    expect(raw.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+    const stashed = exploreReducer(
+      raw,
+      setStashFormData(true, ['metrics', 'percent_metrics']) as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    expect(stashed.form_data.metrics).toBeUndefined();
+    const aggregate = exploreReducer(
+      stashed,
+      setControlValue('query_mode', 'aggregate') as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    const restored = exploreReducer(
+      aggregate,
+      setStashFormData(false, ['metrics', 'percent_metrics']) as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    expect(restored.form_data.metrics).toEqual(['orders']);
+    expect(restored.form_data.timeseries_limit_metric).toBe(sortMetric);
+    expect(restored.controls.timeseries_limit_metric.value).toBe(sortMetric);
+    expect(
+      restored.controls.timeseries_limit_metric.validationErrors,
+    ).toHaveLength(errorCount);
+  },
+);

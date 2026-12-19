@@ -666,9 +666,9 @@ def test_import_assets_overwrite_embedded_credential(
 ) -> None:
     """
     An overwrite import whose embedded guest credential leaves out a required
-    value is refused with a message naming it, and the stored credential stays
-    (sc-127530). A complete credential imports as before; with the fallback off,
-    a changed credential is refused too (sc-130270).
+    value is refused with a message naming it, and the stored credential stays.
+    A complete credential imports as before; with the fallback off,
+    a changed credential is refused too.
 
     ``"X"`` in ``incoming`` stands for the export mask, which the import reveals
     from the stored credential.

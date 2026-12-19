@@ -84,9 +84,10 @@ const triggerDownload = (
   dataUrl: string,
   description: string,
   isPng: boolean,
+  filename?: string,
 ) => {
   const link = document.createElement('a');
-  link.download = `${generateFileStem(description)}.${isPng ? 'png' : 'jpg'}`;
+  link.download = `${filename || generateFileStem(description)}.${isPng ? 'png' : 'jpg'}`;
   link.href = dataUrl;
   link.click();
 };
@@ -400,6 +401,8 @@ export type ImageFormat = 'jpeg' | 'png';
 export interface DownloadImageOptions {
   format?: ImageFormat;
   backgroundType?: BackgroundType;
+  // Used as-is (extension appended) instead of the generated name-and-date stem.
+  filename?: string;
 }
 
 // Polls until scrollHeight is stable for minStablePolls consecutive intervals or maxMs elapses.
@@ -454,7 +457,7 @@ export default function downloadAsImageOptimized(
   addWarningToast?: (message: string) => void,
   addInfoToast?: (message: string) => void,
 ) {
-  const { format = 'jpeg', backgroundType = 'solid' } = options;
+  const { format = 'jpeg', backgroundType = 'solid', filename } = options;
 
   return async (event: SyntheticEvent) => {
     const elementToPrint = isExactSelector
@@ -630,7 +633,7 @@ export default function downloadAsImageOptimized(
             : await domToImage.toJpeg(agRootWrapper, agImageOptions);
         }
 
-        triggerDownload(dataUrl, description, isPng);
+        triggerDownload(dataUrl, description, isPng, filename);
       } catch (error) {
         console.error('Creating image failed', error);
         addWarningToast?.(IMAGE_DOWNLOAD_FAILED_MESSAGE);
@@ -724,6 +727,7 @@ export default function downloadAsImageOptimized(
           ),
           description,
           isPng,
+          filename,
         );
         return;
       }
@@ -761,7 +765,7 @@ export default function downloadAsImageOptimized(
       cleanup();
       cleanup = null;
 
-      triggerDownload(dataUrl, description, isPng);
+      triggerDownload(dataUrl, description, isPng, filename);
     } catch (error) {
       console.error('Creating image failed', error);
       addWarningToast?.(IMAGE_DOWNLOAD_FAILED_MESSAGE);

@@ -51,12 +51,14 @@ from superset.sql.parse import (
     find_unmatched_parenthesis,
     folds_unquoted_object_names,
     has_aggregate,
+    is_atomic_expression,
     is_constant_expression,
     JinjaSQLResult,
     KQLTokenType,
     KustoKQLStatement,
     LimitMethod,
     Partition,
+    partition_macro_table,
     process_jinja_sql,
     remove_quotes,
     RLSMethod,
@@ -720,6 +722,38 @@ def test_format_show_tables() -> None:
         SQLScript("SHOW TABLES FROM s1 like '%order%'", "mysql").format()
         == "SHOW TABLES FROM s1 LIKE '%order%'"
     )
+
+
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+@pytest.mark.parametrize(
+    "function,expected",
+    [
+        ("VAR_SAMP", "VAR_SAMP"),
+        ("VAR_POP", "VAR_POP"),
+        ("VARIANCE", "VAR_POP"),
+        ("STDDEV_SAMP", "STDDEV_SAMP"),
+        ("STDDEV_POP", "STDDEV_POP"),
+        ("STDDEV", "STDDEV_POP"),
+    ],
+)
+def test_format_doris_statistics(engine: str, function: str, expected: str) -> None:
+    """Both Doris URI names must preserve sample and population semantics."""
+    sql = f"SELECT {function.lower()}(v_double) FROM samples"  # noqa: S608
+
+    assert (
+        SQLScript(sql, engine).format()
+        == f"SELECT\n  {expected}(v_double)\nFROM samples"
+    )
+
+
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_doris_parses_quoted_identifiers(engine: str) -> None:
+    """Resolve backtick-quoted tables and columns for both Doris URI names."""
+    sql = "SELECT `sales amount` FROM `sales db`.`order details`"
+    statement = SQLStatement(sql, engine)
+
+    assert statement.tables == {Table("order details", schema="sales db")}
+    assert " ".join(statement.format().split()) == sql
 
 
 def test_format_no_dialect() -> None:
@@ -2212,22 +2246,24 @@ def test_postgres_parses_json_value_returning(path: str) -> None:
         "MATCH_REGEXP",
     ],
 )
-def test_doris_parses_full_text_search_operators(operator: str) -> None:
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_doris_parses_full_text_search_operators(operator: str, engine: str) -> None:
     """
     Regression for #36770: Doris full-text search operators failed in SQL Lab
     with "Invalid expression / Unexpected token". sqlglot parses them for the
     Doris dialect since 30.23.0, so this pins them against a future upgrade.
     """
     sql = f"SELECT * FROM t WHERE c {operator} 'word1 word2'"  # noqa: S608
-    assert f"c {operator} 'word1 word2'" in SQLScript(sql, "pydoris").format()
+    assert f"c {operator} 'word1 word2'" in SQLScript(sql, engine).format()
 
 
-def test_doris_parses_match_with_analyzer() -> None:
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_doris_parses_match_with_analyzer(engine: str) -> None:
     """
     Doris also takes a parenthesized operand and ``USING ANALYZER`` after it.
     """
     sql = "SELECT * FROM t WHERE c NOT MATCH_ANY ('x') USING ANALYZER 'standard'"
-    formatted = SQLScript(sql, "pydoris").format()
+    formatted = SQLScript(sql, engine).format()
     assert re.search(
         r"NOT c MATCH_ANY\s*\(\s*'x'\s*\)\s*USING ANALYZER 'standard'",
         formatted,
@@ -2772,6 +2808,9 @@ def test_is_mutating_anonymous_block(sql: str, expected: bool) -> None:
         ("SELECT pg_try_advisory_lock_shared(1)", True),
         ("SELECT pg_try_advisory_xact_lock(1)", True),
         ("SELECT pg_try_advisory_xact_lock_shared(1)", True),
+        # pg_notify delivers a notification to every session LISTENing on the
+        # channel, so it changes shared state despite reading like a SELECT.
+        ("SELECT pg_notify('channel', 'payload')", True),
         # Read-side large-object functions are intentionally NOT classified
         # as mutating here. They are still blocked via the function denylist
         # (see DISALLOWED_SQL_FUNCTIONS) but they do not write state.
@@ -7824,6 +7863,36 @@ def test_process_jinja_sql_rendered_sql_keeps_partition_macro_tables(
     }
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_process_jinja_sql_partition_macros_only(
+    mocker: MockerFixture,
+    engine: str,
+) -> None:
+    """
+    ``partition_macros_only=True`` extracts only the tables named in partition
+    macros without rendering the template or parsing the SQL body.
+    """
+    database = mocker.MagicMock(backend=engine)
+    database.db_engine_spec.engine = engine
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    result = process_jinja_sql(sql=sql, database=database, partition_macros_only=True)
+
+    assert result.tables == {Table(table="bar", schema="foo")}
+    assert result.script.statements == []
+
+    for conflicting_rendered_sql in ("SELECT 1", ""):
+        with pytest.raises(ValueError, match="partition_macros_only"):
+            process_jinja_sql(
+                sql=sql,
+                database=database,
+                rendered_sql=conflicting_rendered_sql,
+                partition_macros_only=True,
+            )
+
+
 @pytest.mark.parametrize(
     "sql, engine, expected",
     [
@@ -7897,6 +7966,7 @@ def test_remove_quotes() -> None:
     assert remove_quotes("'foo'") == "foo"
     assert remove_quotes("`foo`") == "foo"
     assert remove_quotes("'foo`") == "'foo`"
+    assert remove_quotes("") == ""
 
 
 @pytest.mark.parametrize(
@@ -9436,6 +9506,84 @@ def test_is_constant_expression(expression: str, engine: str, expected: bool) ->
 
 
 @pytest.mark.parametrize(
+    "expression,engine,expected",
+    [
+        ("ds", "postgresql", True),
+        ("t.ds", "postgresql", True),
+        ('"order date"', "postgresql", True),
+        ("DATE(ds)", "sqlite", True),
+        ("from_unixtime(ds)", "mysql", True),
+        # sqlglot can't parse this on MySQL; the base dialect tells its shape.
+        ("DATE_ADD(ds, 1)", "mysql", True),
+        ("IF(a, b, c)", "mysql", True),
+        ("analytics.to_date(ds)", "postgresql", True),
+        ("db.analytics.to_date(ds)", "postgresql", True),
+        ("analytics.to_date(ds) + 1", "postgresql", False),
+        ("(a).f(x)", "postgresql", False),
+        ("f(ds) // note", "snowflake", False),
+        ("`db`.f(ds)", "mysql", True),
+        ("use_start ? start_ms : toInt64(end_ms)", "clickhouse", False),
+        ("NOT f(ds)", "postgresql", False),
+        ("NOT (ds)", "postgresql", False),
+        ("MOD(epoch_s, 60)", "mysql", True),
+        ("POWER(x, 2)", "mysql", True),
+        ("CONCAT(a, b)", "mysql", True),
+        ("f(a) + (b)", "postgresql", False),
+        ("(a + b)", "postgresql", True),
+        ("a + b", "postgresql", False),
+        ("(a) + (b)", "postgresql", False),
+        ("DATE_ADD(ds, 1) + 1", "mysql", False),
+        ("f(a) || g(b)", "postgresql", False),
+        ("a ^ (b)", "postgresql", False),
+        ("-f(a)", "postgresql", False),
+        ("x::date", "postgresql", False),
+        ("CASE WHEN a THEN b END", "postgresql", False),
+        ("CASE WHEN a THEN f(b) ELSE (c) END", "postgresql", False),
+        ("ds AS x", "postgresql", False),
+        ("ds FROM t", "postgresql", False),
+        ("f(ds) -- note", "postgresql", False),
+        ("f(ds) /* note */", "postgresql", False),
+        ("f(ds) # note", "mysql", False),
+        ("f((", "postgresql", False),
+        (")(", "postgresql", False),
+        (f"f({'a' * 100})", "postgresql", False),
+    ],
+)
+@pytest.mark.usefixtures("_small_parse_cap")
+def test_is_atomic_expression(expression: str, engine: str, expected: bool) -> None:
+    """
+    A bare column, a single function call or an already parenthesized expression
+    is atomic; a top-level operator, ``CASE``, an alias, a comment, an extra
+    clause, an unparseable expression or one past ``SQL_MAX_PARSE_LENGTH`` is
+    not.
+    """
+    assert is_atomic_expression(expression, engine) is expected
+
+
+@pytest.mark.parametrize(
+    "expression,engine,expected",
+    [
+        # An inner ``)`` doesn't close the call.
+        ("f(g(ds))", "postgresql", True),
+        ("f(g(ds)) + 1", "postgresql", False),
+        # No ``)`` matches the opening paren.
+        ("f(", "postgresql", False),
+        # Neither the engine's nor the base tokenizer reads it.
+        ("f('ds", "postgresql", False),
+    ],
+)
+def test_is_call_or_parenthesized(expression: str, engine: str, expected: bool) -> None:
+    """
+    The lexical check finds the ``)`` matching the first ``(`` through nested
+    parentheses, and is False when there is none or the expression can't be
+    tokenized.
+    """
+    from superset.sql.parse import _is_call_or_parenthesized
+
+    assert _is_call_or_parenthesized(expression, engine) is expected
+
+
+@pytest.mark.parametrize(
     "engine,expected",
     [
         ("postgresql", True),
@@ -10605,3 +10753,31 @@ def test_has_aliases_not_a_select() -> None:
     """A statement without an outermost SELECT can't be checked for aliases."""
     statement = SQLStatement("SHOW TABLES", "trino")
     assert statement._has_aliases("SHOW TABLES", {0: "_col0"}) is False
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("t", Table("t")),
+        ("s.t", Table("t", "s")),
+        ("c.s.t", Table("t", "s", "c")),
+        (' s . "t" ', Table("t", "s")),
+    ],
+)
+def test_partition_macro_table(name: str, expected: Table) -> None:
+    """
+    A partition macro's table name is read as ``[[catalog.]schema.]table``.
+    """
+    assert partition_macro_table(name) == expected
+
+
+@pytest.mark.parametrize(
+    "name", ["", "a.b.c.d", "s.", ".t", "s..t", '""', 'x.""', '"".t']
+)
+def test_partition_macro_table_rejects_a_malformed_name(name: str) -> None:
+    """
+    A malformed partition macro table name is a parse error, not a raw
+    ``TypeError`` or ``IndexError``.
+    """
+    with pytest.raises(SupersetParseError, match="Invalid table name"):
+        partition_macro_table(name)
