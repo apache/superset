@@ -1781,6 +1781,9 @@ class DashboardDAO(BaseDAO[Dashboard]):
         """
         if (user_id := get_user_id()) is None:
             return
+        # Flush unrelated pending changes outside the SAVEPOINT so the
+        # ``except IntegrityError`` below only sees this favorite's own insert.
+        db.session.flush()
         try:
             with db.session.begin_nested():
                 db.session.add(

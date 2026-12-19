@@ -68,23 +68,34 @@ def _delete_duplicates(bind: Connection) -> int:
     """
     Delete duplicate ``(user_id, class_name, obj_id)`` rows, keeping ``MIN(id)``.
 
-    The kept ids are selected through a derived table (``.subquery()``):
-    MySQL rejects ``DELETE FROM t WHERE id NOT IN (SELECT ... FROM t ...)``
-    with error 1093 unless the inner SELECT is materialized, and the
-    aggregate keeps the optimizer from merging it back into the outer query.
+    The ids to delete are selected with a positive ``IN`` over a derived
+    table: MySQL rejects ``DELETE FROM t WHERE id IN (SELECT ... FROM t ...)``
+    with error 1093 unless the inner SELECT is materialized. A ``NOT IN``
+    against every kept id is avoided because Postgres plans it as a
+    non-hashed subplan (quadratic) once the estimated number of groups no
+    longer fits in ``work_mem``.
     """
     favstar = sa.table(TABLE_NAME, sa.column("id"), *(sa.column(c) for c in COLUMNS))
     all_set = sa.and_(*(favstar.c[c].is_not(None) for c in COLUMNS))
     keep = (
-        sa.select(sa.func.min(favstar.c.id).label("keep_id"))
+        sa.select(
+            *(favstar.c[c] for c in COLUMNS),
+            sa.func.min(favstar.c.id).label("keep_id"),
+        )
         .where(all_set)
         .group_by(*(favstar.c[c] for c in COLUMNS))
+        .having(sa.func.count() > 1)
         .subquery("keep")
     )
+    dup = favstar.alias("dup")
+    doomed = (
+        sa.select(dup.c.id)
+        .join(keep, sa.and_(*(dup.c[c] == keep.c[c] for c in COLUMNS)))
+        .where(dup.c.id != keep.c.keep_id)
+        .subquery("doomed")
+    )
     result = bind.execute(
-        sa.delete(favstar).where(
-            all_set, favstar.c.id.not_in(sa.select(keep.c.keep_id))
-        )
+        sa.delete(favstar).where(favstar.c.id.in_(sa.select(doomed.c.id)))
     )
     deleted = result.rowcount or 0
     if deleted:
