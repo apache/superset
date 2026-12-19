@@ -485,3 +485,68 @@ def test_operator_override_with_the_original_signature_keeps_working(
         # The chart has no viewers, so access comes from the dataset grant
         # through the chart fallback.
         assert security_manager.can_access_chart(fx.unrelated_slice)
+
+
+def test_the_datasource_check_can_leave_out_the_dashboard_grant(
+    inheritance_fixtures: SimpleNamespace, promiscuous: None
+) -> None:
+    """``has_datasource_access`` is the datasource check of ``raise_for_access``.
+    Without the dashboard grant, a dashboard's listed viewer no longer reads
+    the data behind it, while a chart's listed viewer still reads that chart's
+    data, on a dashboard request too."""
+    from superset import security_manager
+
+    fx = inheritance_fixtures
+    on_dashboard = {
+        "dashboardId": fx.viewer_published.id,
+        "slice_id": fx.viewer_published_slice.id,
+    }
+    shared = {"slice_id": fx.shared_slice.id}
+    with acting_as(fx.viewer_user):
+        assert security_manager.has_datasource_access(fx.table, on_dashboard)
+        assert not security_manager.has_datasource_access(
+            fx.table, on_dashboard, through_dashboard=False
+        )
+        for form_data in (shared, {**shared, "dashboardId": fx.viewer_published.id}):
+            assert security_manager.has_datasource_access(fx.table, form_data)
+            assert security_manager.has_datasource_access(
+                fx.table, form_data, through_dashboard=False
+            )
+        assert not security_manager.has_datasource_access(
+            fx.table, {"slice_id": fx.unrelated_slice.id}
+        )
+        assert not security_manager.has_datasource_access(fx.table)
+
+
+def test_a_chart_viewer_is_not_read_as_reached_through_a_dashboard(
+    inheritance_fixtures: SimpleNamespace, promiscuous: None
+) -> None:
+    """The time range limits read a request as reached through its dashboard
+    only when that dashboard grants the data, not when the chart itself does:
+    the request's dashboard ID that can't be read is refused, and the named
+    dashboard's limits apply, only then."""
+    from superset.time_range_limits.enforcement import (
+        _load_dashboard,
+        chart_dashboard,
+        Target,
+    )
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
+
+    fx = inheritance_fixtures
+    with acting_as(fx.viewer_user):
+        for chart, dashboard in (
+            (fx.shared_slice, None),
+            (fx.viewer_published_slice, fx.viewer_published),
+        ):
+            form_data = {"dashboardId": fx.viewer_published.id, "slice_id": chart.id}
+            target = Target(fx.table, form_data, None, None)
+            assert chart_dashboard(fx.table, target) == dashboard
+        assert (
+            _load_dashboard(
+                fx.table, {"dashboardId": "abc", "slice_id": fx.shared_slice.id}
+            )
+            is None
+        )
+        for chart in (fx.viewer_published_slice, fx.unrelated_slice):
+            with pytest.raises(TimeRangeLimitsUnavailableError):
+                _load_dashboard(fx.table, {"dashboardId": "abc", "slice_id": chart.id})

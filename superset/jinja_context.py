@@ -423,7 +423,7 @@ class ExtraCache:
         if has_request_context() and request.args.get(param):
             result = request.args.get(param, default)
         else:
-            form_data, _ = get_form_data()
+            form_data, _ = get_form_data(checked=True)
             url_params = form_data.get("url_params") or {}
             result = url_params.get(param, default)
         # Escape the value regardless of its source (request args or form
@@ -706,7 +706,7 @@ class ExtraCache:
         # pylint: disable=import-outside-toplevel
         from superset.views.utils import get_form_data
 
-        form_data, _ = get_form_data()
+        form_data, _ = get_form_data(checked=True)
         convert_legacy_filters_into_adhoc(form_data)
         merge_extra_filters(
             form_data, self.table, _chart_form_data(), insert_filters=True
@@ -856,7 +856,7 @@ class ExtraCache:
         # pylint: disable=import-outside-toplevel
         from superset.views.utils import get_form_data
 
-        form_data, _ = get_form_data()
+        form_data, _ = get_form_data(checked=True)
         convert_legacy_filters_into_adhoc(form_data)
         merge_extra_filters(
             form_data, self.table, _chart_form_data(), insert_filters=True
@@ -1048,9 +1048,13 @@ def to_datetime(
     :param value: the string to parse.
     :param format: the format to parse the string with.
     :returns: the parsed datetime object.
+    :raises ValueError: If the value is not a string or does not match the format
     """
-    if not value:
+    if value is None or value == "":
         return None
+
+    if not isinstance(value, str):
+        raise ValueError(f"to_datetime expects a string, got {type(value).__name__}")
 
     # This value might come from a macro that could be including wrapping quotes
     value = value.strip("'\"")
@@ -1326,7 +1330,7 @@ class BaseTemplateProcessor:
         """
         return self._context.copy()
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         """
         Build the validated context used to render a template.
 
@@ -1338,7 +1342,7 @@ class BaseTemplateProcessor:
         kwargs.update(self._context)
         return validate_template_context(self.engine, kwargs)
 
-    def process_template(self, sql: str, **kwargs: Any) -> str:
+    def process_template(self, sql: str, /, **kwargs: Any) -> str:
         """Processes a sql template
 
         >>> sql = "SELECT '{{ datetime(2017, 1, 1).isoformat() }}'"
@@ -1423,7 +1427,7 @@ class BaseTemplateProcessor:
             ):
                 raise UndefinedTemplateFunctionException(str(ex)) from ex
             raise
-        except (ArithmeticError, TypeError, ValueError) as ex:
+        except (ArithmeticError, LookupError, TypeError, ValueError) as ex:
             # Evaluating the template's own expressions can fail on the shape
             # of the values they are given, and such a failure is the
             # template's, not the server's. ``{{ ('abc'|int(default=none)) + 1
@@ -1434,10 +1438,12 @@ class BaseTemplateProcessor:
             # exception out of here is one no caller expects and every caller
             # passes on as a 500.
             #
-            # Only these three families are translated, because only they mean
-            # "an expression was given the wrong kind of value". A macro's own
-            # typed failure, jinja's own errors and the worker's time limit
-            # are none of them, so they keep their meaning and their status.
+            # Only these families are translated, because only they mean "an
+            # expression was given the wrong kind of value" (``LookupError``
+            # covers a missing key or index, as in ``{{ "{a}".format() }}``).
+            # A macro's own typed failure, jinja's own errors and the worker's
+            # time limit are none of them, so they keep their meaning and
+            # their status.
             error_msg = str(ex)
             exception_type = type(ex).__name__
 
@@ -1452,7 +1458,10 @@ class BaseTemplateProcessor:
                     "error_type": "CLIENT_TEMPLATE_ERROR",
                     "exception_type": exception_type,
                 },
-                exc_info=False,
+                # ``LookupError`` can also come from a macro's or a driver's
+                # own lookups (a server bug, not the template's), so keep the
+                # traceback to tell the two apart.
+                exc_info=isinstance(ex, LookupError),
             )
 
             raise SupersetTemplateException(message) from ex
@@ -1616,7 +1625,7 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
 
 
 class NoOpTemplateProcessor(BaseTemplateProcessor):
-    def process_template(self, sql: str, **kwargs: Any) -> str:
+    def process_template(self, sql: str, /, **kwargs: Any) -> str:
         """
         Makes processing a template a noop
         """
@@ -1657,7 +1666,9 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         macro argument, and that same table is both checked and read. Parts
         the name leaves out resolve to the processor's catalog and schema.
 
-        :raises ValueError: If the name is not ``schema.table`` or ``table``
+        :raises SupersetParseError: If the name has more than three parts or an
+            empty part, or names a table outside the allowed set
+        :raises ValueError: If the name has a catalog part
         """
         table = partition_macro_table(table_name)
         if table.catalog is not None:
@@ -1743,7 +1754,7 @@ class HiveTemplateProcessor(PrestoTemplateProcessor):
 class SparkTemplateProcessor(HiveTemplateProcessor):
     engine = "spark"
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         context = super().get_template_context(**kwargs)
         # Backwards compatibility if migrating from Hive.
         context["hive"] = context["spark"]
@@ -1753,7 +1764,7 @@ class SparkTemplateProcessor(HiveTemplateProcessor):
 class TrinoTemplateProcessor(PrestoTemplateProcessor):
     engine = "trino"
 
-    def get_template_context(self, **kwargs: Any) -> dict[str, Any]:
+    def get_template_context(self, /, **kwargs: Any) -> dict[str, Any]:
         context = super().get_template_context(**kwargs)
         # Backwards compatibility if migrating from Presto.
         context["presto"] = context["trino"]

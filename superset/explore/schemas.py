@@ -220,3 +220,13 @@ class ExploreContextSchema(Schema):
         },
         allow_none=True,
     )
+    time_range_limits = fields.Dict(
+        allow_none=True,
+        metadata={
+            "description": (
+                "The global and dataset time range limits and the server's "
+                "time zone, or an error object when the limits can't be "
+                "loaded. Only when time range limits are on."
+            )
+        },
+    )

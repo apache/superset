@@ -636,8 +636,10 @@ def check_comparison(
     violations: list[str] = []
     main_bounds = bounded_columns(query_object, dataset)
     for offset in ("1 year ago", "2003-01-01 : 2004-01-01"):
-        with patch("superset.models.helpers.feature_flag_manager") as flags:
-            flags.is_feature_enabled.return_value = True
+        with patch(
+            "superset.extensions.feature_flag_manager.is_feature_enabled",
+            return_value=True,
+        ):
             try:
                 clone, _offset, _alignment = dataset._offset_query_object(
                     query_object,
@@ -875,8 +877,10 @@ def test_comparison_whitelist_fires_without_a_label_bound(app_context: None) -> 
     context = create(case)
     query_object = context.queries[0]
     dataset = context.datasource
-    with patch("superset.models.helpers.feature_flag_manager") as flags:
-        flags.is_feature_enabled.return_value = False
+    with patch(
+        "superset.extensions.feature_flag_manager.is_feature_enabled",
+        return_value=False,
+    ):
         clone, _offset, _alignment = dataset._offset_query_object(  # type: ignore[attr-defined]
             query_object,
             "1 year ago",
@@ -1241,10 +1245,12 @@ def test_comparison_without_a_time_range_queries_what_master_does(  # noqa: PLR0
         patch.object(dataset, "query", fake_query),
         patch.object(dataset, "normalize_df", side_effect=lambda df, *_, **__: df),
         patch.object(dataset, "get_time_grain", return_value=None),
-        patch("superset.models.helpers.feature_flag_manager") as flags,
+        patch(
+            "superset.extensions.feature_flag_manager.is_feature_enabled",
+            return_value=True,
+        ),
         patch("superset.common.utils.query_cache_manager.QueryCacheManager") as cache,
     ):
-        flags.is_feature_enabled.return_value = True
         cache.get.return_value = SimpleNamespace(is_loaded=False)
         dataset.processing_time_offsets(df, query_object, None, None, False)
     (comparison,) = queried
