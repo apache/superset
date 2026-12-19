@@ -20,6 +20,7 @@ import {
   type ReactNode,
   ChangeEvent,
   useMemo,
+  useRef,
   useState,
   useCallback,
   useEffect,
@@ -28,17 +29,22 @@ import {
 import {
   Input,
   AsyncSelect,
+  Button,
   Collapse,
   CollapseLabelInModal,
+  Typography,
 } from '@superset-ui/core/components';
 import rison from 'rison';
-import { t } from '@apache-superset/core/translation';
+import { t, tn } from '@apache-superset/core/translation';
+import { css, SupersetTheme } from '@apache-superset/core/theme';
 import {
   SupersetClient,
   isFeatureEnabled,
   FeatureFlag,
   getClientErrorObject,
   ensureIsArray,
+  getNumberFormatter,
+  NumberFormats,
 } from '@superset-ui/core';
 import { Chart, Slice } from 'src/types/Chart';
 import { useAppDispatch } from 'src/views/store';
@@ -56,6 +62,60 @@ import SubjectPicker, {
   mapSubjectsToPickerValues,
   type SubjectPickerValue,
 } from 'src/features/subjects/SubjectPicker';
+
+type CacheUsage = {
+  loads: number;
+  cache_hits: number;
+  cache_misses: number;
+  hit_rate: number | null;
+  median_query_ms: number | null;
+  p90_query_ms: number | null;
+  sampled: boolean;
+};
+
+// one entry per sentence, each a whole translatable string
+const describeCacheUsage = (
+  usage: CacheUsage | null,
+  message?: string,
+): string[] => {
+  if (!usage) {
+    // the server says why, already translated
+    return [message || t('Usage data is not available')];
+  }
+  const {
+    loads,
+    hit_rate: hitRate,
+    median_query_ms: median,
+    p90_query_ms: p90,
+  } = usage;
+  if (!loads) {
+    return [t('No chart loads in the last 7 days')];
+  }
+  // registered in setupFormatters with the app locale, e.g. 1200 => 1s 200ms
+  const formatDuration = getNumberFormatter('DURATION_SUB');
+  const lines = [
+    tn(
+      'Last 7 days: %s load, %s from cache.',
+      'Last 7 days: %s loads, %s from cache.',
+      loads,
+      loads,
+      getNumberFormatter(NumberFormats.PERCENT)(hitRate),
+    ),
+  ];
+  if (median != null && p90 != null) {
+    lines.push(
+      t(
+        'Queries that missed the cache took %s median, %s p90.',
+        formatDuration(median),
+        formatDuration(p90),
+      ),
+    );
+  }
+  if (usage.sampled) {
+    lines.push(t('Based on the latest 10,000 requests only.'));
+  }
+  return lines;
+};
 
 export type PropertiesModalProps = {
   slice: Slice;
@@ -103,6 +163,11 @@ function PropertiesModal({
     SubjectPickerValue[] | null
   >(null);
   const [tags, setTags] = useState<TagType[]>([]);
+  // empty until the user asks for it: the lookup scans the event log
+  const [cacheUsageLines, setCacheUsageLines] = useState<string[]>([]);
+  const [cacheUsageLoading, setCacheUsageLoading] = useState(false);
+  // a ref, because a second click can arrive before the loading state renders
+  const cacheUsageRequested = useRef(false);
 
   const chartId = slice.slice_id;
   const extraFields = useMemo(
@@ -276,6 +341,35 @@ function PropertiesModal({
       showError(clientError);
     }
     setSubmitting(false);
+  };
+
+  const loadCacheUsage = () => {
+    // one request at a time, so an older response cannot win
+    if (cacheUsageRequested.current) {
+      return;
+    }
+    cacheUsageRequested.current = true;
+    setCacheUsageLoading(true);
+    setCacheUsageLines([t('Loading...')]);
+    SupersetClient.get({
+      endpoint: `/api/v1/chart/${slice.slice_id}/cache_usage/`,
+    })
+      .then(({ json }) =>
+        setCacheUsageLines(
+          describeCacheUsage(
+            json.result as CacheUsage | null,
+            json.message as string | undefined,
+          ),
+        ),
+      )
+      .catch(async response => {
+        const { error } = await getClientErrorObject(response);
+        setCacheUsageLines([t('Could not load usage data: %s', error)]);
+      })
+      .finally(() => {
+        cacheUsageRequested.current = false;
+        setCacheUsageLoading(false);
+      });
   };
 
   // get the editors of this slice
@@ -469,13 +563,47 @@ function PropertiesModal({
                 }
                 bottomSpacing={false}
               >
-                <Input
-                  aria-label={t('Cache timeout')}
-                  value={cacheTimeout}
-                  onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                    setCacheTimeout(event.target.value ?? '')
-                  }
-                />
+                {/* one child, so the usage line sits under the input
+                    instead of beside it in the flex row */}
+                <div>
+                  <Input
+                    aria-label={t('Cache timeout')}
+                    value={cacheTimeout}
+                    onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                      setCacheTimeout(event.target.value ?? '')
+                    }
+                  />
+                  {slice.slice_id ? (
+                    <div
+                      css={(theme: SupersetTheme) => css`
+                        margin-top: ${theme.sizeUnit * 2}px;
+                      `}
+                    >
+                      <Button
+                        buttonStyle="link"
+                        onClick={loadCacheUsage}
+                        loading={cacheUsageLoading}
+                        data-test="cache-usage-link"
+                      >
+                        {t('Show last 7 days usage')}
+                      </Button>
+                      {/* implicit role "status", announced politely */}
+                      <output
+                        aria-live="polite"
+                        data-test="cache-usage"
+                        css={css`
+                          display: block;
+                        `}
+                      >
+                        <Typography.Text type="secondary">
+                          {cacheUsageLines.map(line => (
+                            <div key={line}>{line}</div>
+                          ))}
+                        </Typography.Text>
+                      </output>
+                    </div>
+                  ) : null}
+                </div>
               </ModalFormField>
             ),
           },

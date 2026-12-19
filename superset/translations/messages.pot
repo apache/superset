@@ -3017,6 +3017,9 @@ msgstr ""
 msgid "Based on granularity, number of time periods to compare against"
 msgstr ""
 
+msgid "Based on the latest 10,000 requests only."
+msgstr ""
+
 msgid "Based on what should series be ordered on the chart and legend"
 msgstr ""
 
@@ -4907,6 +4910,10 @@ msgstr ""
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
+msgstr ""
+
+#, python-format
+msgid "Could not load usage data: %s"
 msgstr ""
 
 msgid "Could not parse the CSS to convert @import rules. Check for syntax errors and try again."
@@ -7295,6 +7302,9 @@ msgstr ""
 msgid "Event"
 msgstr ""
 
+msgid "Event logging to the database is disabled"
+msgstr ""
+
 msgid "Event time column"
 msgstr ""
 
@@ -9382,6 +9392,12 @@ msgstr ""
 msgid "Last 7 days"
 msgstr ""
 
+#, python-format
+msgid "Last 7 days: %s load, %s from cache."
+msgid_plural "Last 7 days: %s loads, %s from cache."
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "Last 90 days"
 msgstr ""
 
@@ -10790,6 +10806,9 @@ msgid "No attachment will be generated. Saved attachment settings are retained."
 msgstr ""
 
 msgid "No available filters."
+msgstr ""
+
+msgid "No chart loads in the last 7 days"
 msgstr ""
 
 #, python-format
@@ -12339,6 +12358,10 @@ msgid "Quarters %s"
 msgstr ""
 
 msgid "Queries"
+msgstr ""
+
+#, python-format
+msgid "Queries that missed the cache took %s median, %s p90."
 msgstr ""
 
 msgid "Query"
@@ -14749,6 +14772,9 @@ msgid "Show labels"
 msgstr ""
 
 msgid "Show labels when the node has children."
+msgstr ""
+
+msgid "Show last 7 days usage"
 msgstr ""
 
 msgid "Show legend"
@@ -18718,6 +18744,9 @@ msgid "Upper threshold must be greater than lower threshold"
 msgstr ""
 
 msgid "Usage"
+msgstr ""
+
+msgid "Usage data is not available"
 msgstr ""
 
 #, python-format
