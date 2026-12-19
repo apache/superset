@@ -2191,7 +2191,8 @@ test('reserves the version history panel width on the chart column while history
       expect(
         await screen.findByTestId('version-history-panel'),
       ).toBeInTheDocument();
-      expect(gate).toHaveStyle({ paddingRight: '336px', minWidth: '192px' });
+      expect(gate).toHaveStyle({ paddingRight: '336px' });
+      expect(gate.style.minWidth).toBe('');
       // Nothing in the column is covered, so nothing in it is disabled.
       expect(gate).not.toHaveAttribute('inert');
       expect(screen.getByTestId('explore-chart-panel')).toBeInTheDocument();
