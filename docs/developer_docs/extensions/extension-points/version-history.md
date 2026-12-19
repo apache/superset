@@ -21,7 +21,9 @@ specific language governing permissions and limitations
 under the License.
 -->
 
-This extension point is a UI override, not a `.supx` contribution.
+This extension point is a UI override, not a `.supx` contribution. See the
+[UI override registry](./ui-overrides.md) for how overrides are registered and the
+full list of keys.
 
 The optional `versionHistory.panel.footer` UI override adds content at the bottom
 of the chart and dashboard version history panel, after its history, empty state,
