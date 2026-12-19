@@ -45,7 +45,6 @@ from pydantic import TypeAdapter
 from superset_core.canvas import StoredWidget
 
 from superset import security_manager
-from superset.canvas.definition.ops import current_props
 from superset.canvas.definition.pending import (
     HidingWidgetResolver,
     pending_from_value,
@@ -76,6 +75,7 @@ from superset.extensions import cache_manager
 from superset.models.canvas import Canvas
 from superset.utils import json
 from superset.utils.core import get_user_id
+from superset.widgets.validation import current_props
 
 KEY_PREFIX = "canvas_draft:"
 # How long a draft write may hold the draft's lock before it lapses.

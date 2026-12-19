@@ -20,7 +20,6 @@ from typing import Any
 
 from marshmallow import ValidationError
 
-from superset.canvas.definition.ops import entity_props, WidgetContentError
 from superset.commands.base import BaseCommand, CreateMixin
 from superset.commands.utils import populate_subjects
 from superset.commands.widget.exceptions import (
@@ -30,6 +29,7 @@ from superset.commands.widget.exceptions import (
 from superset.daos.widget import WidgetDAO
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
+from superset.widgets.validation import entity_props, WidgetContentError
 
 logger = logging.getLogger(__name__)
 

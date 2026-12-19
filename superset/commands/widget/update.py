@@ -22,7 +22,6 @@ from marshmallow import ValidationError
 from sqlalchemy.orm.exc import StaleDataError
 
 from superset import db, security_manager
-from superset.canvas.definition.ops import entity_props, WidgetContentError
 from superset.commands.base import BaseCommand, UpdateMixin
 from superset.commands.utils import compute_subjects
 from superset.commands.widget.exceptions import (
@@ -36,6 +35,7 @@ from superset.daos.widget import WidgetDAO
 from superset.exceptions import SupersetSecurityException
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
+from superset.widgets.validation import entity_props, WidgetContentError
 
 logger = logging.getLogger(__name__)
 

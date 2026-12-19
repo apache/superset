@@ -46,8 +46,8 @@ class WidgetControlsRestApi(BaseSupersetApi):
     """
 
     @before_request
-    def ensure_canvas_enabled(self) -> Response | None:
-        if not is_feature_enabled("CANVAS"):
+    def ensure_widgets_enabled(self) -> Response | None:
+        if not (is_feature_enabled("WIDGETS") or is_feature_enabled("CANVAS")):
             return self.response_404()
         return None
 

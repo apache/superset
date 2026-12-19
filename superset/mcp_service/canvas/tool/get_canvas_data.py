@@ -25,7 +25,6 @@ from typing import Any
 from superset_core.canvas import WidgetResolver
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
-from superset.canvas.data import run_binding, RuntimeFilter
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
@@ -45,6 +44,7 @@ from superset.mcp_service.canvas.tool.canvas_ops_common import (
     UNREAD_REASON,
 )
 from superset.utils import json
+from superset.widgets.data import run_binding, RuntimeFilter
 
 MAX_ROWS = 500
 MAX_WIDGETS = 50

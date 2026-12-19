@@ -100,7 +100,7 @@ def test_create_refuses_a_binding_to_a_dataset_the_author_cannot_read(
     from tests.unit_tests.canvas.ops_test import _bound_widget_types
 
     mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets",
+        "superset.widgets.validation.unreadable_datasets",
         side_effect=lambda ids: set(ids),
     )
     definition = canvas({"n": inline("note", {"dataBinding": {"datasetId": 9}})})
@@ -127,9 +127,7 @@ def test_create_refuses_a_dataset_id_that_is_not_an_integer(
     from superset.widgets.registry import registry as widget_registry
     from tests.unit_tests.canvas.ops_test import _bound_widget_types
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     definition = canvas(
         {"n": inline("note", {"dataBinding": {"datasetId": dataset_id}})}
     )

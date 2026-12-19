@@ -35,7 +35,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 from superset_core.canvas import GridPlacement, StoredWidget, WidgetResolver
-from superset_core.widgets import PropsVersionError, Widget
+from superset_core.widgets import Widget
 
 from superset.canvas.definition.grid import (
     drop_into_row,
@@ -73,7 +73,17 @@ from superset.canvas.definition.schemas import (
 from superset.canvas.definition.validation import (
     DefinitionValidationError,
     normalize_definition,
-    pointer,
+)
+
+# Defined in the widget layer; the aliases re-export them from here.
+from superset.widgets.validation import (
+    bound_datasets as bound_datasets,
+    checked_props as checked_props,
+    current_props,
+    entity_props as entity_props,
+    newly_unreadable,
+    unreadable_datasets as unreadable_datasets,
+    WidgetContentError as WidgetContentError,
 )
 
 
@@ -124,150 +134,6 @@ class OperationError(ValueError):
         self.index = index
         self.message = message
         super().__init__(f"operation {index}: {message}")
-
-
-def current_props(
-    widget: type[Widget], props: dict[str, Any], version: int | None
-) -> dict[str, Any]:
-    """``props`` written at ``version`` (default current), at the current one."""
-    try:
-        upgraded = widget.upgrade_props(props, version or widget.schema_version)
-    except PropsVersionError as ex:
-        raise ValueError(str(ex)) from ex
-    return widget.normalize_control_values(upgraded)
-
-
-def bound_datasets(props: dict[str, Any]) -> dict[int, tuple[str, ...]]:
-    """
-    The datasets ``props`` query, by id, with where each is named.
-
-    Raises ``ValueError`` for a ``datasetId`` that isn't a plain integer: the
-    data path would still run ``17.0`` or ``"17"`` as dataset 17, so letting
-    one through here would skip the access check for it.
-    """
-    bound: dict[int, tuple[str, ...]] = {}
-    for path, source in (((), props), (("dataBinding",), props.get("dataBinding"))):
-        value = source.get("datasetId") if isinstance(source, dict) else None
-        if value is None:
-            continue
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError(f"datasetId must be an integer, not {value!r}")
-        bound.setdefault(value, (*path, "datasetId"))
-    return bound
-
-
-def unreadable_datasets(dataset_ids: Iterable[int]) -> set[int]:
-    """Those of ``dataset_ids`` that don't exist or the current user can't read."""
-    # pylint: disable=import-outside-toplevel
-    from superset import db, security_manager
-    from superset.connectors.sqla.models import SqlaTable
-
-    wanted = set(dataset_ids)
-    if not wanted:
-        return set()
-    found = {
-        dataset.id: dataset
-        for dataset in db.session.query(SqlaTable).filter(SqlaTable.id.in_(wanted))  # type: ignore[attr-defined,unused-ignore]
-    }
-    return {
-        dataset_id
-        for dataset_id in wanted
-        if dataset_id not in found
-        or not security_manager.can_access_datasource(found[dataset_id])
-    }
-
-
-def newly_unreadable(
-    props: dict[str, Any], previous: dict[str, Any] | None
-) -> dict[int, tuple[str, ...]]:
-    """
-    Datasets ``props`` binds that the user can't read, unless only the title
-    changed from ``previous``.
-
-    Every other prop counts as part of the binding: its metrics and filters are
-    SQL run as every viewer, and the rest (a markdown template, a chart option)
-    decides where the rows end up. Someone retitling a widget another editor
-    bound doesn't need access to its dataset.
-    """
-    bound = bound_datasets(props)
-    if not bound or (
-        previous is not None and _without_title(props) == _without_title(previous)
-    ):
-        return {}
-    return {dataset_id: bound[dataset_id] for dataset_id in unreadable_datasets(bound)}
-
-
-def _without_title(props: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in props.items() if key != "title"}
-
-
-class WidgetContentError(ValueError):
-    """A widget entity's type or props that a canvas would refuse."""
-
-    def __init__(self, field_name: str, messages: dict[str, list[str]]) -> None:
-        self.field_name = field_name
-        self.messages = messages
-        super().__init__(
-            "; ".join(f"{path}: {', '.join(msgs)}" for path, msgs in messages.items())
-        )
-
-
-def checked_props(
-    widget: type[Widget], props: dict[str, Any], version: int | None
-) -> dict[str, Any]:
-    """
-    ``props`` written at ``version``, upgraded to ``widget``'s current schema
-    version and checked by its own ``validate_control_values``. Raises
-    ``WidgetContentError`` naming what it refuses.
-    """
-    try:
-        upgraded = current_props(widget, props, version)
-    except ValueError as ex:
-        raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
-    messages: dict[str, list[str]] = {}
-    for error in widget.validate_control_values(upgraded):
-        messages.setdefault(pointer("props", *error["loc"]), []).append(
-            error["message"]
-        )
-    if messages:
-        raise WidgetContentError("props", messages)
-    return upgraded
-
-
-def entity_props(
-    widget_type: str,
-    props: dict[str, Any],
-    version: int | None,
-    widget_types: WidgetTypes | None = None,
-    previous: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], int]:
-    """
-    ``props`` for a widget entity of ``widget_type``, upgraded to the type's
-    current schema version and checked as ``add`` and ``set_props`` check them,
-    so a widget saved outside a canvas is one a canvas can place and render.
-    ``previous`` is what the widget held, so a retitle alone skips the dataset
-    access check. Returns the props and the version they are at.
-    """
-    widget_types = get_widget_types() if widget_types is None else widget_types
-    widget = widget_types.get(widget_type)
-    if widget is None:
-        raise WidgetContentError(
-            "widget_type", {"/widgetType": [f"unknown widget {widget_type!r}"]}
-        )
-    upgraded = checked_props(widget, props, version)
-    try:
-        denied = newly_unreadable(upgraded, previous)
-    except ValueError as ex:
-        raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
-    if denied:
-        raise WidgetContentError(
-            "props",
-            {
-                pointer("props", *path): ["unknown dataset, or no access to it"]
-                for path in denied.values()
-            },
-        )
-    return upgraded, widget.schema_version
 
 
 def overlapping(earlier: Iterable[Touch], later: Iterable[Touch]) -> set[str]:

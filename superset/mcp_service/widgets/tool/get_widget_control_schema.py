@@ -69,7 +69,7 @@ def _get_widget_control_schema_impl(
 
 @tool(
     tags=["discovery"],
-    class_permission_name="Canvas",
+    class_permission_name="Widget",
     annotations=ToolAnnotations(
         title="Get widget control schema",
         readOnlyHint=True,

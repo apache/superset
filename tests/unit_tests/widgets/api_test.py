@@ -28,6 +28,15 @@ from tests.unit_tests.widgets.fixtures import Login, MakeUser, MakeWidget
 CANVAS_ENABLED = pytest.mark.parametrize(
     "app", [{"FEATURE_FLAGS": {"CANVAS": True}}], indirect=True
 )
+WIDGETS_ENABLED = pytest.mark.parametrize(
+    "app",
+    [
+        {"FEATURE_FLAGS": {"CANVAS": True}},
+        {"FEATURE_FLAGS": {"CANVAS": False, "WIDGETS": True}},
+    ],
+    indirect=True,
+    ids=["canvas", "widgets-only"],
+)
 CANVAS_DISABLED = pytest.mark.parametrize(
     "app", [{"FEATURE_FLAGS": {"CANVAS": False}}], indirect=True
 )
@@ -55,12 +64,14 @@ def login(mocker: MockerFixture) -> Login:
 
 
 @CANVAS_DISABLED
-def test_api_is_hidden_when_canvas_is_off(client: Any, full_api_access: None) -> None:
+def test_api_is_hidden_when_widgets_and_canvas_are_off(
+    client: Any, full_api_access: None
+) -> None:
     response = client.get("/api/v1/widget/")
     assert response.status_code == 404
 
 
-@CANVAS_ENABLED
+@WIDGETS_ENABLED
 def test_create_read_update_delete(
     client: Any,
     full_api_access: None,

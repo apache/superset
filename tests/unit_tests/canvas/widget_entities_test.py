@@ -374,7 +374,7 @@ def test_a_draft_commit_doesnt_ask_again_for_the_datasets_its_widgets_bind(
     from tests.unit_tests.canvas.ops_test import _bound_widget_types
 
     unreadable = mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
+        "superset.widgets.validation.unreadable_datasets", return_value=set()
     )
     bound = {"dataBinding": {"datasetId": 9}}
     # A context manager, so the swap is undone before the fixture's own one.

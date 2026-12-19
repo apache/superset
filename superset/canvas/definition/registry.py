@@ -32,9 +32,9 @@ WidgetTypes = Mapping[str, type[Widget]]
 
 
 def get_widget_types() -> WidgetTypes:
-    from superset.widgets.registry import registry
+    from superset.widgets.registry import get_widget_types as widget_types
 
-    return registry
+    return widget_types()
 
 
 _resolver: WidgetResolver | None = None

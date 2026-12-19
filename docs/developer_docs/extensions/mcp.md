@@ -39,8 +39,8 @@ a replacement config.
 
 ## Progressive Canvas discovery
 
-With the `CANVAS` feature enabled, `list_widget_types` and
-`get_widget_control_schema` require `can_read` on `Canvas`. Chart read permission
+With the `WIDGETS` or `CANVAS` feature enabled, `list_widget_types` and
+`get_widget_control_schema` require `can_read` on `Widget`. Chart read permission
 alone does not grant access to these tools.
 
 Start with `list_widget_types`: its `definition_version` identifies the Canvas

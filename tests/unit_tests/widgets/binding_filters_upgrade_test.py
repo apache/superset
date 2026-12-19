@@ -114,11 +114,9 @@ def test_a_widget_saved_at_version_one_can_be_saved_again(
     mocker: MockerFixture,
 ) -> None:
     """What a widget update and a canvas ``set_props`` run on stored props."""
-    from superset.canvas.definition.ops import entity_props
+    from superset.widgets.validation import entity_props
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     stored = binding(
         {
             "expressionType": "SIMPLE",

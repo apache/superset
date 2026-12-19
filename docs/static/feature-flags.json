@@ -25,7 +25,7 @@
         "name": "CANVAS",
         "default": false,
         "lifecycle": "development",
-        "description": "Enables Canvas, the next generation of dashboards, and the Widget Framework it places: schema-driven, extension-delivered widgets and saved widget instances (SIPs: apache/superset#44989 and apache/superset#44875)"
+        "description": "Enables Canvas, the document and UI that place widgets (SIP-232: apache/superset#44989). Also enables the Widget APIs and MCP tools it uses, so a Canvas deployment needs no other flag."
       },
       {
         "name": "CHART_PLUGINS_EXPERIMENTAL",
@@ -135,6 +135,12 @@
         "default": false,
         "lifecycle": "development",
         "description": "Shows the Tree query mode in Table V2 (AG Grid table)"
+      },
+      {
+        "name": "WIDGETS",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Enables saved widgets, their APIs and MCP tools, without Canvas, for other surfaces that show widgets (SIP-231: apache/superset#44875)."
       }
     ],
     "testing": [

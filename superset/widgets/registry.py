@@ -27,6 +27,13 @@ mirroring ``superset.semantic_layers.registry``.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from superset_core.widgets.base import Widget
 
 registry: dict[str, type[Widget]] = {}
+
+
+def get_widget_types() -> Mapping[str, type[Widget]]:
+    """The registered widget types the current request may use."""
+    return registry

@@ -322,8 +322,9 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_api(ReportExecutionLogRestApi)
         appbuilder.add_api(RLSRestApi)
         appbuilder.add_api(SavedQueryRestApi)
-        # Registered unconditionally so their permissions exist and roles can
-        # be prepared before CANVAS is turned on; they answer 404 while it's off.
+        # Registered unconditionally so permissions exist before the feature
+        # is enabled. Canvas APIs require CANVAS; Widget APIs accept either
+        # WIDGETS or CANVAS for existing Canvas deployments.
         from superset.canvas.api import CanvasRestApi
         from superset.widgets.types_api import WidgetControlsRestApi
 

@@ -184,8 +184,8 @@ class WidgetRestApi(BaseSupersetModelRestApi):
     openapi_spec_methods = openapi_spec_methods_override
 
     @before_request
-    def ensure_canvas_enabled(self) -> Optional[Response]:
-        if not is_feature_enabled("CANVAS"):
+    def ensure_widgets_enabled(self) -> Optional[Response]:
+        if not (is_feature_enabled("WIDGETS") or is_feature_enabled("CANVAS")):
             return self.response_404()
         return None
 
