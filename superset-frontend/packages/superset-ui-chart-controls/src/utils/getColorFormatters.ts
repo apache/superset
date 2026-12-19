@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import memoizeOne, { type MemoizedFn } from 'memoize-one';
+import { memoizeOne, type MemoizedFn } from 'memoize-one';
 import { isString, isBoolean } from 'lodash-es';
 import { isBlank } from '@apache-superset/core/utils';
 import { addAlpha, DataRecord, rgbaToHex } from '@superset-ui/core';
