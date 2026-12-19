@@ -19,6 +19,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm.session import Session
 
 from superset.daos.report import ReportScheduleDAO
@@ -182,3 +183,22 @@ def test_validate_unique_creation_method_conflicts_on_same_creation_method(
         )
         is False
     )
+
+
+def test_find_active_returns_active_reports(session: Session) -> None:
+    report = _create_report(session, "active-report")
+    report.active = True
+
+    results = ReportScheduleDAO.find_active()
+
+    assert len(results) == 1
+    assert results[0].name == "active-report"
+
+
+@patch("superset.daos.report.db")
+def test_find_active_returns_empty_list_on_programming_error(mock_db) -> None:
+    mock_db.session.query.side_effect = ProgrammingError(
+        "SELECT * FROM report_schedule", {}, Exception("relation does not exist")
+    )
+
+    assert ReportScheduleDAO.find_active() == []
