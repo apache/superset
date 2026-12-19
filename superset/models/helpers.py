@@ -8900,8 +8900,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             # satisfies `DATE_TRUNC(...) < until` while the raw
                             # upper bound excludes it. Which direction a grain
                             # rounds is not knowable from the duration -- "week
-                            # ending Saturday" rounds forward, Ocient rounds to
-                            # nearest -- but the displacement is bounded by the
+                            # ending Saturday" rounds forward -- but the
+                            # displacement is bounded by the
                             # grain's own bucket width either way, so widening
                             # both bounds by one bucket is never narrower than
                             # the real predicate. A grain whose SQL an operator
