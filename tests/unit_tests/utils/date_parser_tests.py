@@ -1423,6 +1423,10 @@ def test_inherited_comparison_preserves_naive_duration(duration: timedelta) -> N
         # shift backwards past the start of the supported range.
         ("-1 day later", datetime(1, 1, 1)),
         ("-10000 years from now", datetime(2026, 12, 13)),
+        # "ago" does not negate a second time: "-3000 years ago" still
+        # shifts backwards, matching parsedatetime ("-1 day ago" is one
+        # day before the source, not one day after).
+        ("-3000 years ago", datetime(2024, 1, 1)),
         # Whitespace runs of any kind/length and a leading "+" do not
         # take a shift out of the range check.
         ("3000\tyears   ago", datetime(2026, 12, 13)),
@@ -1471,6 +1475,11 @@ def test_get_past_or_future_in_range_boundaries_still_work() -> None:
     )
     assert get_past_or_future("-1 year later", datetime(9999, 1, 1)) == datetime(
         9998, 1, 1
+    )
+    # A leading "-" with "ago" shifts backwards once, not forwards:
+    # parsedatetime resolves "-1 day ago" to the day before the source.
+    assert get_past_or_future("-1 day ago", datetime(2024, 1, 15)) == datetime(
+        2024, 1, 14
     )
     # Irregular whitespace and casing keep parsing as the same shift.
     assert get_past_or_future("  1  DAY   Later ", datetime(2024, 1, 1)) == datetime(
