@@ -47,5 +47,21 @@ def mark_database_engine_error(context: ExceptionContext) -> None:
     exception = context.sqlalchemy_exception
     if exception is None:
         exception = context.original_exception
+    mark_exception_as_database_engine_error(exception)
+
+
+def mark_exception_as_database_engine_error(exception: BaseException) -> None:
+    """Mark an exception as having come from a Database model engine.
+
+    Use this at a call site that holds the engine directly and can therefore
+    attribute a raised exception to it unambiguously, without needing the
+    ``handle_error`` event that ``mark_database_engine_error`` relies on. That
+    event is only dispatched once a SQLAlchemy ``Connection`` exists; a
+    failure raised while establishing the very first DBAPI connection for an
+    engine (e.g. DNS resolution, network unreachable, or a rejected password)
+    bypasses it entirely, coming straight from the connection pool's
+    connector instead.
+    """
+
     with suppress(Exception):
         setattr(exception, _DATABASE_ENGINE_ERROR_MARKER, True)

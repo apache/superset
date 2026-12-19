@@ -2195,6 +2195,38 @@ def test_get_data_response_handles_dbapi_error_on_connect(app: SupersetApp) -> N
     assert "standard_conforming_strings" not in body
 
 
+def test_get_data_response_handles_dbapi_auth_error_on_connect(
+    app: SupersetApp,
+) -> None:
+    """
+    A marked DBAPIError wrapping a psycopg2 "password authentication failed"
+    error hit while computing the cache key returns the same generic 422 as
+    any other connect-time DBAPIError, instead of escaping as a 500.
+    """
+    import psycopg2
+    from sqlalchemy.exc import OperationalError
+
+    from superset.databases.error_provenance import _DATABASE_ENGINE_ERROR_MARKER
+
+    orig = psycopg2.OperationalError(
+        'FATAL:  password authentication failed for user "analytics_user"\n'
+    )
+    error = OperationalError(statement=None, params=None, orig=orig)
+    setattr(error, _DATABASE_ENGINE_ERROR_MARKER, True)  # noqa: B010
+    command = MagicMock()
+    command.execute.side_effect = error
+    api = ChartDataRestApi()
+
+    with app.test_request_context("/api/v1/chart/data"):
+        response = api._get_data_response(command)
+
+    assert response.status_code == 422
+    body = response.get_data(as_text=True)
+    assert "There was an error connecting to the database" in body
+    assert "password authentication failed" not in body
+    assert "analytics_user" not in body
+
+
 def test_get_data_response_reraises_unmarked_dbapi_error(app: SupersetApp) -> None:
     """
     A DBAPIError that did not come from a customer Database engine (e.g. the
