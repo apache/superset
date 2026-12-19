@@ -131,7 +131,7 @@
     "@fontsource/inter": "^5.2.6",
     "antd": "^6.0.0",
     "jed": "^1.1.1",
-    "lodash": "^4.18.1",
+    "lodash-es": "^4.18.1",
     "nanoid": "*",
     "react": "^18.3.0",
     "react-dom": "^18.3.0"
