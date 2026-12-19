@@ -2098,6 +2098,114 @@ def test_unambiguous_catalog_does_not_need_listing(
     listing.assert_not_called()
 
 
+# Plan shaped like the USING JSON example in
+# https://docs.snowflake.com/en/sql-reference/sql/explain
+SNOWFLAKE_EXPLAIN_JSON = """{
+  "GlobalStats": {
+    "partitionsTotal": 20,
+    "partitionsAssigned": 2,
+    "bytesAssigned": 1048576
+  },
+  "Operations": [[
+    {"id": 0, "operation": "Result", "expressions": ["Z1.ID"]},
+    {
+      "id": 1,
+      "parentOperators": [0],
+      "operation": "TableScan",
+      "objects": ["TESTDB.TEMPORARY_DOC_TEST.Z1"],
+      "expressions": ["ID"],
+      "partitionsAssigned": 2,
+      "partitionsTotal": 20,
+      "bytesAssigned": 1048576
+    }
+  ]]
+}"""
+
+
+def test_estimate_statement_cost() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = (SNOWFLAKE_EXPLAIN_JSON,)
+
+    result = SnowflakeEngineSpec.estimate_statement_cost(
+        mock.MagicMock(), "SELECT id FROM z1", cursor
+    )
+
+    cursor.execute.assert_called_once_with("EXPLAIN USING JSON SELECT id FROM z1")
+    assert result == {
+        "bytes_scanned": 1048576,
+        "partitions_scanned": 2,
+        "partitions_total": 20,
+    }
+
+
+@pytest.mark.parametrize(
+    "row", [('{"Operations": []}',), ('{"GlobalStats": null}',), ("[]",), None]
+)
+def test_estimate_statement_cost_without_global_stats(
+    row: tuple[str] | None,
+) -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = row
+
+    assert SnowflakeEngineSpec.estimate_statement_cost(
+        mock.MagicMock(), "SELECT 1", cursor
+    ) == {
+        "bytes_scanned": None,
+        "partitions_scanned": None,
+        "partitions_total": None,
+    }
+
+
+def test_estimate_statement_cost_rejects_non_json() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    cursor = mock.MagicMock()
+    cursor.fetchone.return_value = ("not json",)
+
+    with pytest.raises(json.JSONDecodeError):
+        SnowflakeEngineSpec.estimate_statement_cost(
+            mock.MagicMock(), "SELECT 1", cursor
+        )
+
+
+def test_query_cost_formatter() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    assert SnowflakeEngineSpec.query_cost_formatter(
+        [
+            {
+                "bytes_scanned": 1048576,
+                "partitions_scanned": 2,
+                "partitions_total": 20,
+            },
+            {
+                "bytes_scanned": None,
+                "partitions_scanned": None,
+                "partitions_total": None,
+            },
+        ]
+    ) == [
+        {
+            "Bytes scanned": "1.0 MB",
+            "Partitions scanned": "2 of 20",
+        },
+        {
+            "Bytes scanned": "",
+            "Partitions scanned": "",
+        },
+    ]
+
+
+def test_get_allow_cost_estimate() -> None:
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    assert SnowflakeEngineSpec.get_allow_cost_estimate({}) is True
+
+
 def test_get_catalog_names_uses_show_databases() -> None:
     """``SHOW DATABASES`` works without a current database on the session,
     unlike ``information_schema.databases``."""

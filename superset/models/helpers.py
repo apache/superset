@@ -99,10 +99,13 @@ from superset.common.grouping_sets import (
 )
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
+    get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
-    get_since_until_from_time_range,
+    get_time_offset_range,
     get_time_range_normalizer,
+    is_valid_date,
+    is_valid_date_range,
 )
 from superset.connectors.sqla.partition_mapping import (
     build_mirrored_predicates,
@@ -176,6 +179,7 @@ from superset.superset_typing import (
     Metric,
     OrderBy,
     QueryObjectDict,
+    TimeWindow,
 )
 from superset.utils import core as utils, json
 from superset.utils.core import (
@@ -200,10 +204,8 @@ from superset.utils.core import (
     TIME_COMPARISON,
 )
 from superset.utils.date_parser import (
-    get_comparable_bounds,
     get_past_or_future,
     is_constant_human_timedelta,
-    is_parseable_human_timedelta,
     normalize_time_delta,
     TimeDeltaAmbiguousError,
 )
@@ -3604,84 +3606,41 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 original_offset = offset
                 is_date_range_offset = self.is_valid_date_range(offset)
 
-                if is_date_range_offset and feature_flag_manager.is_feature_enabled(
-                    "DATE_RANGE_TIMESHIFTS_ENABLED"
+                shift_from_dttm, shift_to_dttm = outer_from_dttm, outer_to_dttm
+                if offset == "inherit":
+                    temporal_col = self._get_temporal_column_for_filter(
+                        query_object, get_x_axis_label(query_object.columns)
+                    )
+                    shift_from_dttm, shift_to_dttm = self._inherit_time_bounds(
+                        outer_from_dttm,
+                        outer_to_dttm,
+                        next(
+                            (
+                                col
+                                for col in self.columns
+                                if col.column_name == temporal_col
+                            ),
+                            None,
+                        ),
+                    )
+                if not is_date_range_offset and (
+                    self.is_valid_date(offset) or offset == "inherit"
                 ):
-                    # DATE RANGE OFFSET LOGIC (like "2015-01-03 : 2015-01-04")
-                    try:
-                        # Parse the specified range
-                        offset_from_dttm, offset_to_dttm = (
-                            get_since_until_from_time_range(time_range=offset)
-                        )
-                    except ValueError as ex:
-                        raise QueryObjectValidationError(str(ex)) from ex
-
-                    # Use the specified range directly
-                    query_object_clone.from_dttm = offset_from_dttm
-                    query_object_clone.to_dttm = offset_to_dttm
-
+                    offset = self.get_offset_custom_or_inherit(
+                        offset,
+                        shift_from_dttm,
+                        shift_to_dttm,
+                    )
+                query_object_clone.from_dttm, query_object_clone.to_dttm = (
+                    get_time_offset_range(offset, shift_from_dttm, shift_to_dttm)
+                )
+                if is_date_range_offset:
                     # For date range offsets, we must NOT set inner bounds
                     # These create additional WHERE clauses that conflict with our
                     # date range
                     query_object_clone.inner_from_dttm = None
                     query_object_clone.inner_to_dttm = None
-
-                elif is_date_range_offset:
-                    # Date range timeshift feature is disabled
-                    raise QueryObjectValidationError(
-                        "Date range timeshifts are not enabled. "
-                        "Please contact your administrator to enable the "
-                        "DATE_RANGE_TIMESHIFTS_ENABLED feature flag."
-                    )
-
                 else:
-                    # RELATIVE OFFSET LOGIC (like "1 day ago")
-                    shift_from_dttm, shift_to_dttm = outer_from_dttm, outer_to_dttm
-                    if offset == "inherit":
-                        temporal_col = self._get_temporal_column_for_filter(
-                            query_object, get_x_axis_label(query_object.columns)
-                        )
-                        shift_from_dttm, shift_to_dttm = self._inherit_time_bounds(
-                            outer_from_dttm,
-                            outer_to_dttm,
-                            next(
-                                (
-                                    col
-                                    for col in self.columns
-                                    if col.column_name == temporal_col
-                                ),
-                                None,
-                            ),
-                        )
-                    if self.is_valid_date(offset) or offset == "inherit":
-                        offset = self.get_offset_custom_or_inherit(
-                            offset,
-                            shift_from_dttm,
-                            shift_to_dttm,
-                        )
-                    elif not is_parseable_human_timedelta(offset):
-                        # get_past_or_future silently returns the source time
-                        # for offsets it cannot parse; querying with an
-                        # unshifted window would present the current period's
-                        # data as the comparison series. The parse flag (not
-                        # a zero delta) is the unparseability signal, so
-                        # legitimate zero-shift offsets like "0 days ago"
-                        # pass through.
-                        raise QueryObjectValidationError(
-                            _(
-                                "Unable to interpret the time offset: "
-                                "%(offset)s. Use a relative time such as "
-                                '"1 month ago".',
-                                offset=offset,
-                            )
-                        )
-                    query_object_clone.from_dttm = get_past_or_future(
-                        offset,
-                        shift_from_dttm,
-                    )
-                    query_object_clone.to_dttm = get_past_or_future(
-                        offset, shift_to_dttm
-                    )
                     if (
                         original_offset == "inherit"
                         and time_grain
@@ -3692,12 +3651,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     ):
                         alignment_offsets[offset] = self._inherit_alignment_offset(
                             shift_from_dttm,
-                            query_object_clone.from_dttm,
+                            cast(datetime, query_object_clone.from_dttm),
                             time_grain,
                             sql_buckets,
                             query_object,
                         )
-
                     query_object_clone.inner_from_dttm = outer_from_dttm
                     query_object_clone.inner_to_dttm = outer_to_dttm
 
@@ -3959,26 +3917,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         return query_object.extras.get("time_grain_sqla")
 
     def is_valid_date(self, date_string: str) -> bool:
-        try:
-            # Attempt to parse the string as a date in the format YYYY-MM-DD
-            datetime.strptime(date_string, "%Y-%m-%d")
-            return True
-        except ValueError:
-            # If parsing fails, it's not a valid date in the format YYYY-MM-DD
-            return False
+        return is_valid_date(date_string)
 
     def is_valid_date_range(self, date_range: str) -> bool:
-        try:
-            # Attempt to parse the string as a date range in the format
-            # YYYY-MM-DD:YYYY-MM-DD
-            start_date, end_date = date_range.split(":")
-            datetime.strptime(start_date.strip(), "%Y-%m-%d")
-            datetime.strptime(end_date.strip(), "%Y-%m-%d")
-            return True
-        except ValueError:
-            # If parsing fails, it's not a valid date range in the format
-            # YYYY-MM-DD:YYYY-MM-DD
-            return False
+        return is_valid_date_range(date_range)
 
     def _inherit_alignment_offset(
         self,
@@ -4095,35 +4037,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         outer_from_dttm: datetime,
         outer_to_dttm: datetime,
     ) -> str:
-        """
-        Get the time offset for custom or inherit.
-
-        :param offset: The offset string.
-        :param outer_from_dttm: The outer from datetime.
-        :param outer_to_dttm: The outer to datetime.
-        :returns: The time offset.
-        """
-        if offset == "inherit":
-            # Shift back by the full length of the range, so the comparison
-            # covers the period immediately preceding it. The duration is
-            # expressed in seconds rather than days because ``timedelta.days``
-            # truncates: a 12-hour range would yield "0 days ago" and compare
-            # the range against itself, and a 36-hour range would shift by a
-            # single day and overlap it. Whole-day ranges resolve to the same
-            # instant either way.
-            from_comparison, to_comparison = get_comparable_bounds(
-                outer_from_dttm, outer_to_dttm
-            )
-            duration = to_comparison - from_comparison
-            return f"{int(duration.total_seconds())} seconds ago"
-        if self.is_valid_date(offset):
-            # return the offset as the difference in days between the outer from dttm and the offset date (which is a YYYY-MM-DD string) formatted as a string with the " days ago" suffix  # noqa: E501
-            offset_date = datetime.strptime(offset, "%Y-%m-%d")
-            from_comparison, date_comparison = get_comparable_bounds(
-                outer_from_dttm, offset_date
-            )
-            return f"{(from_comparison - date_comparison).days} days ago"
-        return ""
+        return get_offset_custom_or_inherit(offset, outer_from_dttm, outer_to_dttm)
 
     def _get_temporal_column_for_filter(  # noqa: C901
         self, query_object: QueryObject, x_axis_label: str | None
@@ -4955,17 +4869,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
     @staticmethod
     def is_valid_date_range_static(date_range: str) -> bool:
         """Static version of is_valid_date_range for use in static methods"""
-        try:
-            # Attempt to parse the string as a date range in the format
-            # YYYY-MM-DD:YYYY-MM-DD
-            start_date, end_date = date_range.split(":")
-            datetime.strptime(start_date.strip(), "%Y-%m-%d")
-            datetime.strptime(end_date.strip(), "%Y-%m-%d")
-            return True
-        except ValueError:
-            # If parsing fails, it's not a valid date range in the format
-            # YYYY-MM-DD:YYYY-MM-DD
-            return False
+        return is_valid_date_range(date_range)
 
     def get_rendered_sql(
         self,
@@ -7290,6 +7194,25 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return None
         return and_(True, *l)
 
+    def _where_time_window(
+        self,
+        qry: Select,
+        time_window: TimeWindow | None,
+        cols: dict[str, "TableColumn"],
+        template_processor: BaseTemplateProcessor,
+    ) -> Select:
+        """``qry`` limited to ``time_window`` (column, start, end), if any."""
+        if time_window is None:
+            return qry
+        time_column, since, until = time_window
+        time_filter = self.get_time_filter(
+            time_col=cols[time_column],
+            start_dttm=since,
+            end_dttm=until,
+            template_processor=template_processor,
+        )
+        return qry.where(time_filter) if time_filter is not None else qry
+
     def values_for_column(  # pylint: disable=too-many-locals # noqa: C901
         self,
         column_name: str,
@@ -7297,6 +7220,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         denormalize_column: bool = False,
         array_elements: bool = False,
         search: str | None = None,
+        time_window: TimeWindow | None = None,
     ) -> list[Any]:
         # denormalize column name before querying for values
         # unless disabled in the dataset configuration
@@ -7343,6 +7267,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if self.fetch_values_predicate:
             qry = qry.where(self.get_fetch_values_predicate(template_processor=tp))
 
+        qry = self._where_time_window(qry, time_window, cols, tp)
+
         rls_filters = self.get_sqla_row_level_filters(template_processor=tp)
         if rls_filters:
             qry = qry.where(and_(*rls_filters))
@@ -7387,17 +7313,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # Surface it as a typed, WARNING-level 4xx instead of letting
                 # it escape as an unhandled 500 -- the cause is almost always
                 # the datasource's own backend/config, not Superset's.
-                db_engine_spec = self.database.db_engine_spec
-                try:
-                    message = db_engine_spec.extract_errors(
-                        ex, database_name=self.database.unique_name
-                    )[0].message
-                except KeyError:
-                    # Some engines' connection-error templates interpolate
-                    # context (hostname, port, username) that only the
-                    # connection test supplies; a KeyError escaping here would
-                    # be reported as "Column name ... does not exist".
-                    message = db_engine_spec.extract_error_message(ex)
+                # Connection-error templates that need context (hostname,
+                # port, username) only the connection test supplies fall back
+                # to the driver's own message inside ``extract_errors``.
+                message = self.database.db_engine_spec.extract_errors(
+                    ex, database_name=self.database.unique_name
+                )[0].message
                 raise SupersetGenericDBErrorException(
                     message, level=ErrorLevel.WARNING
                 ) from ex
