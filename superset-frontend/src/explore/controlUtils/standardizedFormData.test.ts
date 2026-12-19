@@ -797,14 +797,27 @@ test('a viz switch keeps the dashboard colour context for colour controls', () =
 const switchRawTableAwayAndBack = (
   datasource: { type: string; [key: string]: unknown },
   ordering: string[],
+  // Columns picked on the other chart, when that chart has its own Columns
+  awayColumns?: string[],
 ) => {
   getChartControlPanelRegistry().registerValue(
     VizType.Table,
     new TableChartPlugin().controlPanel,
   );
+  const awayColumnsRow = {
+    name: 'all_columns',
+    config: { type: 'SelectControl', multi: true, default: [] },
+  };
   getChartControlPanelRegistry().registerValue('ordering_away', {
     controlPanelSections: [
-      { label: 'query', controlSetRows: [['metrics'], ['adhoc_filters']] },
+      {
+        label: 'query',
+        controlSetRows: [
+          ['metrics'],
+          ['adhoc_filters'],
+          ...(awayColumns ? [[awayColumnsRow]] : []),
+        ],
+      },
     ],
   });
   const tableFormData = {
@@ -823,6 +836,10 @@ const switchRawTableAwayAndBack = (
       controls: getControlsState(tableState, tableFormData),
     },
   );
+  if (awayColumns) {
+    away.formData.all_columns = awayColumns;
+    away.controlsState.all_columns.value = awayColumns;
+  }
   const back = new StandardizedFormData(away.formData).transform(
     VizType.Table,
     { form_data: away.formData, controls: away.controlsState, datasource },
@@ -866,6 +883,24 @@ test('switching back to a raw-mode Table on a semantic view still drops an Order
   expect(controlsState.order_by_cols.value).toEqual([
     JSON.stringify(['state', false]),
   ]);
+});
+
+test('switching back to a raw-mode Table on a semantic view keeps its Ordering when the other chart had other Columns', () => {
+  const ordering = [JSON.stringify(['state', false])];
+  const { formData, controlsState } = switchRawTableAwayAndBack(
+    {
+      id: 7,
+      type: 'semantic_view',
+      columns: [{ column_name: 'name' }, { column_name: 'state' }],
+      metrics: [{ metric_name: 'count', expression: 'count' }],
+    },
+    ordering,
+    ['name'],
+  );
+
+  expect(formData.all_columns).toEqual(['name', 'state']);
+  expect(formData.order_by_cols).toEqual(ordering);
+  expect(controlsState.order_by_cols.value).toEqual(ordering);
 });
 
 test('switching back to a raw-mode Table on a dataset keeps its Ordering', () => {
