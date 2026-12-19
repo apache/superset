@@ -5294,10 +5294,16 @@ msgstr ""
 msgid "Dark Cyan"
 msgstr ""
 
+msgid "Dark (inactive)"
+msgstr ""
+
 msgid "Dark mode"
 msgstr ""
 
-msgid "Dark mode is turned off by the THEME_DARK configuration setting, so a system dark theme would have no effect"
+msgid "Dark mode is turned off for this deployment, so a dark theme cannot be applied"
+msgstr ""
+
+msgid "Dark mode is turned off for this deployment, so a system dark theme would have no effect"
 msgstr ""
 
 msgid "Dashboard"
@@ -17574,6 +17580,9 @@ msgid "This is the condition that will be added to the WHERE clause. For example
 msgstr ""
 
 msgid "This is the default dark theme"
+msgstr ""
+
+msgid "This is the default dark theme, which has no effect while dark mode is turned off for this deployment"
 msgstr ""
 
 msgid "This is the default folder"

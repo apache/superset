@@ -726,7 +726,6 @@ def cached_common_bootstrap_data(  # pylint: disable=unused-argument
     }
 
     bootstrap_data.update(app.config["COMMON_BOOTSTRAP_OVERRIDES_FUNC"](bootstrap_data))
-    bootstrap_data.update(get_theme_bootstrap_data())
 
     return bootstrap_data
 
@@ -745,6 +744,11 @@ def common_bootstrap_payload(gate_realtime: bool = True) -> dict[str, Any]:
     # Convert locale to string for proper cache key hashing
     locale_str = str(locale) if locale else None
     payload = dict(cached_common_bootstrap_data(utils.get_user_id(), locale_str))
+    # Resolved outside the memoized payload: the themes come from config values
+    # that a deployment may compute per request (``get_config_value`` calls a
+    # callable), and the cache key is only the user and the locale, so a cached
+    # slice can be the one built for a different request.
+    payload.update(get_theme_bootstrap_data())
     frontend_config = payload.get("conf")
     if (
         gate_realtime
