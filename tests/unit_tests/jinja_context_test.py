@@ -57,10 +57,12 @@ from superset.jinja_context import (
     OpaqueTemplateError,
     PrestoTemplateProcessor,
     safe_proxy,
+    SQLSafeDict,
     SQLSafeList,
     TimeFilter,
     to_datetime,
     TrinoTemplateProcessor,
+    validate_context_types,
     WhereInMacro,
 )
 from superset.models.core import Database
@@ -939,6 +941,120 @@ def test_safe_proxy_nested_lambda() -> None:
 
     with pytest.raises(SupersetTemplateException):
         safe_proxy(func, {"foo": lambda: "bar"})
+
+
+def test_safe_proxy_preserves_nested_escaped_val() -> None:
+    """
+    ``get_filters`` is registered in templates as
+    ``partial(safe_proxy, extra_cache.get_filters)``. Its nested
+    ``escaped_val`` must stay a ``SQLSafeList`` through the JSON round-trip
+    so it renders as the joined escaped values, not a Python list repr.
+    """
+    cache = ExtraCache(
+        dialect=dialect(),
+        query_context_filters=[
+            {"col": "name", "op": "LIKE", "val": ["O'Brien", "Smith"]},
+        ],
+    )
+    [entry] = safe_proxy(cache.get_filters, "name")
+    assert isinstance(entry["escaped_val"], SQLSafeList)
+    rendered = str(entry["escaped_val"])
+    assert rendered == "O''Brien, Smith"
+    assert "'" not in rendered.replace("''", "")
+
+
+def test_safe_proxy_sql_safe_dict() -> None:
+    """
+    Regression: a dict-valued ``get_guest_user_attribute`` (a documented
+    JSON-native shape) returns a top-level ``SQLSafeDict`` when escaping
+    is on, but ``SQLSafeDict`` was missing from ``ALLOWED_TYPES``, so
+    ``safe_proxy`` raised ``Unsafe return type`` in a real template.
+    """
+    cache = ExtraCache(dialect=dialect())
+
+    def func() -> Any:
+        return cache._escape_value(  # pylint: disable=protected-access
+            {"theme": "dark", "id": "O'Brien"}
+        )
+
+    result = safe_proxy(func)
+    assert isinstance(result, SQLSafeDict)
+    rendered = str(result)
+    assert "'" not in rendered.replace("''", "")
+
+
+def test_validate_context_types_preserves_nested_sql_safe() -> None:
+    """
+    ``validate_context_types`` applies the same JSON round-trip to
+    collection context values, so it must likewise preserve nested
+    ``SQLSafeList``/``SQLSafeDict`` wrappers instead of rebuilding them
+    as plain containers.
+    """
+    context = validate_context_types(
+        {"filters": [{"escaped_val": SQLSafeList(["O''Brien", "Smith"])}]}
+    )
+    [entry] = context["filters"]
+    assert isinstance(entry["escaped_val"], SQLSafeList)
+    assert str(entry["escaped_val"]) == "O''Brien, Smith"
+
+
+def test_safe_proxy_dict_keys_collapsed_by_json() -> None:
+    """
+    JSON turns ``1`` and ``"1"`` into the same key, so the round-tripped
+    dict has fewer entries than the original. That used to return the
+    collapsed dict; it shouldn't start raising.
+    """
+    assert safe_proxy(lambda: {1: "first", "1": "last"}) == {"1": "last"}
+
+
+def test_validate_context_types_dict_keys_collapsed_by_json() -> None:
+    """
+    Same key collapse for a nested ``SQLSafeDict`` in the template context:
+    the collapsed dict comes back, still a ``SQLSafeDict``, and the other
+    entries keep their own wrappers.
+    """
+    context = validate_context_types(
+        {
+            "attrs": [
+                SQLSafeDict(
+                    {
+                        1: "first",
+                        "names": SQLSafeList(["O''Brien", "Smith"]),
+                        "1": "last",
+                    }
+                )
+            ]
+        }
+    )
+    [entry] = context["attrs"]
+    assert isinstance(entry, SQLSafeDict)
+    assert isinstance(entry["names"], SQLSafeList)
+    assert str(entry) == "1: last, names: O''Brien, Smith"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        SQLSafeList(["O''Brien", lambda: "Smith"]),
+        SQLSafeDict({"name": "O''Brien", "other": lambda: "Smith"}),
+    ],
+)
+def test_safe_proxy_sql_safe_containers_reject_non_json_values(value: Any) -> None:
+    """
+    A top-level ``SQLSafeList``/``SQLSafeDict`` gets the same JSON value
+    check as a plain list or dict.
+    """
+    with pytest.raises(SupersetTemplateException):
+        safe_proxy(lambda: value)
+    with pytest.raises(SupersetTemplateException):
+        validate_context_types({"value": value})
+
+
+def test_safe_proxy_top_level_sql_safe_list() -> None:
+    """A top-level ``SQLSafeList`` keeps its type and rendering."""
+    result = safe_proxy(lambda: SQLSafeList(["O''Brien", "Smith"]))
+    assert isinstance(result, SQLSafeList)
+    assert str(result) == "O''Brien, Smith"
 
 
 @pytest.mark.parametrize(
