@@ -219,6 +219,86 @@ def test_get_timestamp_expression_parses_postgres_varchar_with_date_format() -> 
     )
 
 
+@pytest.mark.parametrize("column_type", [None, "SOME_UNKNOWN_TYPE"])
+def test_get_timestamp_expression_year_pdf_unknown_column_type(
+    column_type: str | None,
+) -> None:
+    """
+    A bare-year (``%Y``) column whose native type Superset does not
+    recognize must not be treated as a native timestamp: the unknown-type
+    fallback would otherwise skip the bare-year conversion and hand the raw
+    year to ``DATE_TRUNC``, which Postgres rejects for integer/text years.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    table = SqlaTable(
+        table_name="events",
+        database=Database(
+            id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@host/db"
+        ),
+        columns=[
+            TableColumn(
+                column_name="year",
+                type=column_type,
+                is_dttm=True,
+                python_date_format="%Y",
+            ),
+        ],
+    )
+    year = table.get_column("year")
+    assert year is not None
+
+    rendered = str(
+        year.get_timestamp_expression(time_grain="P1Y").compile(
+            dialect=postgresql.dialect()
+        )
+    )
+
+    assert rendered == (
+        "DATE_TRUNC('year', MAKE_TIMESTAMP(CAST(year AS INTEGER), 1, 1, 0, 0, 0))"
+    )
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_uri,expected",
+    [
+        (
+            "duckdb:///:memory:",
+            "DATE_TRUNC('year', MAKE_TIMESTAMP(CAST(year AS INTEGER), 1, 1, 0, 0, 0))",
+        ),
+        # BigQuery has no bare-year conversion, so an unrecognized type keeps
+        # the historical DateTime fallback: the grain resolves through
+        # DATETIME_TRUNC exactly as it did before the Postgres/DuckDB fix,
+        # rather than leaving the ``{func}`` placeholder unsubstituted.
+        ("bigquery://project/dataset", "DATETIME_TRUNC(year, YEAR)"),
+    ],
+)
+@pytest.mark.parametrize("column_type", [None, "SOME_UNKNOWN_TYPE"])
+def test_get_timestamp_expression_year_pdf_unknown_type_by_engine(
+    sqlalchemy_uri: str,
+    expected: str,
+    column_type: str | None,
+) -> None:
+    table = SqlaTable(
+        table_name="events",
+        database=Database(id=1, database_name="db", sqlalchemy_uri=sqlalchemy_uri),
+        columns=[
+            TableColumn(
+                column_name="year",
+                type=column_type,
+                is_dttm=True,
+                python_date_format="%Y",
+            ),
+        ],
+    )
+    year = table.get_column("year")
+    assert year is not None
+
+    assert str(year.get_timestamp_expression(time_grain="P1Y")) == expected
+    # Without a grain the bare column is passed through untouched.
+    assert str(year.get_timestamp_expression(time_grain=None)) == "year"
+
+
 def _postgres_string_time_column(
     python_date_format: str, sqlalchemy_uri: str = "postgresql://u:p@host/db"
 ) -> tuple[SqlaTable, TableColumn]:

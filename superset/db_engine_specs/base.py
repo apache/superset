@@ -1722,13 +1722,18 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             # so adding a new EPOCH_FORMATS entry needs no second edit here.
             method_name = _EPOCH_METHOD_ALIASES.get(pdf, f"{pdf}_to_dttm")
             time_expr = time_expr.replace("{col}", getattr(cls, method_name)())
-        elif pdf == "%Y":
+        elif pdf == "%Y" and not isinstance(
+            getattr(col, "type", None), (types.Date, types.DateTime)
+        ):
             # a bare four-digit year (e.g. the `year` column on the `video_game_sales`
             # example dataset) has no native date type to lean on; without this the
             # column value is passed straight into the grain function below, which
             # every engine interprets as something other than a calendar year (SQLite
             # reads a bare integer as a Julian day number, for instance), silently
-            # producing NULL for every row.
+            # producing NULL for every row. A native DATE/TIMESTAMP column that
+            # happens to have `%Y` set is already temporal, though: the grain runs
+            # on the value itself, and converting it as a bare year would emit
+            # e.g. CAST(<date> AS INTEGER), which engines reject.
             time_expr = cls._apply_year_to_dttm(time_expr)
 
         return TimestampExpression(time_expr, col, type_=col.type)
@@ -2061,6 +2066,21 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         :return: SQL Expression
         """
         raise NotImplementedError()
+
+    @classmethod
+    def supports_year_to_dttm(cls) -> bool:
+        """Whether this engine implements the bare-year conversion above.
+
+        Callers that would otherwise change how a ``%Y`` column is typed or
+        compared must gate on this: on an engine without the conversion
+        (e.g. BigQuery, where a bare integer year already compares and
+        truncates as a date) the historical handling has to stay untouched.
+        """
+        try:
+            cls.year_to_dttm()
+        except NotImplementedError:
+            return False
+        return True
 
     @classmethod
     def get_datatype(cls, type_code: Any) -> str | None:

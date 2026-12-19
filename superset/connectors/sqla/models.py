@@ -1723,7 +1723,24 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
         is_epoch = pdf in EPOCH_FORMATS
         db_engine_spec = self.db_engine_spec
         column_spec = db_engine_spec.get_column_spec(self.type, db_extra=self.db_extra)
-        type_ = column_spec.sqla_type if column_spec else DateTime
+        # An unrecognized native type is not evidence of a native timestamp.
+        # For a bare-year (``%Y``) column on an engine that implements the
+        # bare-year conversion, the ``DateTime`` fallback would make the
+        # column look temporal and skip that conversion in
+        # ``get_timestamp_expr``, handing the raw year to the grain function.
+        # Engines without the conversion keep the fallback: there the bare
+        # year already works as-is (e.g. BigQuery truncates it through
+        # ``DATETIME_TRUNC``), and dropping the type would leave the grain
+        # template's ``{func}`` placeholder unsubstituted.
+        type_ = (
+            column_spec.sqla_type
+            if column_spec
+            else (
+                None
+                if pdf == "%Y" and db_engine_spec.supports_year_to_dttm()
+                else DateTime
+            )
+        )
         if not self.expression and not time_grain and not is_epoch:
             sqla_col = column(
                 db_engine_spec.prepare_identifier(

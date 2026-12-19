@@ -443,7 +443,17 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         """
         expr = super().get_timestamp_expr(col, pdf, time_grain)
         col_type = getattr(col, "type", None)
-        if time_grain and isinstance(col_type, String) and pdf not in EPOCH_FORMATS:
+        # A bare-year (``%Y``) column is already converted by
+        # ``year_to_dttm`` where the engine implements it; rewriting the
+        # ``{col}`` inside that expression into a timestamp parse would
+        # produce ``CAST(<timestamp> AS INTEGER)``, which Postgres rejects.
+        # Engines without ``year_to_dttm`` keep the string parse below.
+        if (
+            time_grain
+            and isinstance(col_type, String)
+            and pdf not in EPOCH_FORMATS
+            and not (pdf == "%Y" and cls.supports_year_to_dttm())
+        ):
             expr = TimestampExpression(
                 expr.name.replace("{col}", cls._string_to_timestamp(pdf)),
                 col,
@@ -585,6 +595,19 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             " + (({col}) - floor(({col}) / 1000000.0) * 1000000)"
             " * interval '1 microsecond')"
         )
+
+    @classmethod
+    def year_to_dttm(cls) -> str:
+        # ``DATE_TRUNC``/``EXTRACT`` have no overload taking a bare integer,
+        # float or text year, so a ``%Y`` column (e.g. ``year`` on the
+        # ``video_game_sales`` example dataset) failed every grained query.
+        # ``MAKE_TIMESTAMP`` is strict, so a NULL year stays NULL, and it
+        # keeps the value a plain timestamp: ``MAKE_DATE`` returns a date,
+        # for which Postgres picks the ``timestamptz`` ``DATE_TRUNC`` and
+        # the buckets shift with the session time zone. This lives on the
+        # Postgres spec rather than the shared base for the same reason as
+        # the epoch overrides above.
+        return "MAKE_TIMESTAMP(CAST({col} AS INTEGER), 1, 1, 0, 0, 0)"
 
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
     supports_to_timestamp_template = True
