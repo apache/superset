@@ -5855,6 +5855,70 @@ WHERE
   1 = 1
             """.strip(),
         ),
+        # On a RIGHT join the joined table is on the preserved side, so its rows
+        # survive an ON clause that evaluates false. The predicate must go to the
+        # enclosing WHERE to actually constrain those rows.
+        (
+            "SELECT * FROM table RIGHT JOIN other_table ON table.id = other_table.id",
+            {Table("other_table", "schema1", "catalog1"): "id = 42"},
+            """
+SELECT
+  *
+FROM table
+RIGHT JOIN other_table
+  ON table.id = other_table.id
+WHERE
+  other_table.id = 42
+            """.strip(),
+        ),
+        # FULL OUTER join preserves both sides, so the predicate likewise goes to
+        # the enclosing WHERE.
+        (
+            "SELECT * FROM table FULL OUTER JOIN other_table "
+            "ON table.id = other_table.id",
+            {Table("other_table", "schema1", "catalog1"): "id = 42"},
+            """
+SELECT
+  *
+FROM table
+FULL OUTER JOIN other_table
+  ON table.id = other_table.id
+WHERE
+  other_table.id = 42
+            """.strip(),
+        ),
+        # A RIGHT join with an existing WHERE: the predicate is ANDed onto it.
+        (
+            "SELECT * FROM table RIGHT JOIN other_table "
+            "ON table.id = other_table.id WHERE table.x > 0",
+            {Table("other_table", "schema1", "catalog1"): "id = 42"},
+            """
+SELECT
+  *
+FROM table
+RIGHT JOIN other_table
+  ON table.id = other_table.id
+WHERE
+  other_table.id = 42 AND (
+    table.x > 0
+  )
+            """.strip(),
+        ),
+        # A LEFT join already constrains the joined (right-hand) table through ON,
+        # so placement is unchanged: the predicate stays on the ON clause.
+        (
+            "SELECT * FROM table LEFT JOIN other_table ON table.id = other_table.id",
+            {Table("other_table", "schema1", "catalog1"): "id = 42"},
+            """
+SELECT
+  *
+FROM table
+LEFT JOIN other_table
+  ON other_table.id = 42 AND (
+    table.id = other_table.id
+  )
+            """.strip(),
+        ),
         (
             "SELECT * FROM (SELECT * FROM other_table)",
             {Table("other_table", "schema1", "catalog1"): "id = 42"},
