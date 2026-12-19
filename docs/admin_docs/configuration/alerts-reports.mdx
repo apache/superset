@@ -592,8 +592,10 @@ deprecated in favor of this configuration.
   dedicated queue and serve it with a single-process worker:
 
   ```python
-  class CeleryConfig:
+  class ReportsCeleryConfig(CeleryConfig):
       task_routes = {"reports.execute": {"queue": "reports"}}
+
+  CELERY_CONFIG = ReportsCeleryConfig
   ```
 
   ```bash
