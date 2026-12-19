@@ -2830,23 +2830,14 @@ def test_execute_with_cursor_reraises_worker_exception_after_query_id(
     assert observed_query_ids == ["myQueryId"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="Known defect: the worker only records Exception subclasses.",
-)
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_execute_with_cursor_reraises_base_exception_from_worker(
     app, mocker: MockerFixture
 ) -> None:
     """
-    A worker that dies with a ``BaseException`` should not be reported as a
-    successful query: the error should be re-raised in the calling thread.
-
-    Known defect, hence ``xfail(strict=True)``: the worker's ``except Exception``
-    does not record ``BaseException`` subclasses, so ``execute_with_cursor``
-    returns normally. ``SystemExit`` stands in for ``KeyboardInterrupt``, which
-    pytest would treat as a request to abort the whole session.
+    A worker that dies with a ``BaseException`` is not reported as a successful
+    query: the error is recorded and re-raised in the calling thread.
+    ``SystemExit`` stands in for ``KeyboardInterrupt``, which pytest would treat
+    as a request to abort the whole session.
     """
     _record_query_ids_seen_by_handle_cursor(mocker)
     mock_cursor = mocker.MagicMock(query_id="myQueryId")
