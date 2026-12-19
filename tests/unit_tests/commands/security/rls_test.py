@@ -337,7 +337,7 @@ def test_update_rls_rule_partial_update_preserves_tables_and_subjects() -> None:
             return_value=rule,
         ),
         patch(
-            "superset.commands.security.update.populate_subject_list",
+            "superset.commands.security.utils.populate_subject_list",
         ) as populate_subject_list,
         patch(
             "superset.commands.security.update.RLSDAO.validate_uniqueness",
@@ -370,7 +370,7 @@ def test_update_rls_rule_only_subjects_present_does_not_touch_tables() -> None:
             return_value=rule,
         ),
         patch(
-            "superset.commands.security.update.populate_subject_list",
+            "superset.commands.security.utils.populate_subject_list",
             return_value=["resolved-subject"],
         ) as populate_subject_list,
         patch("superset.commands.security.update.db.session.query") as query,
