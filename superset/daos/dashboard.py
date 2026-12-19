@@ -41,7 +41,10 @@ from superset.commands.dashboard.exceptions import (
 )
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
-from superset.dashboards.filter_scope import derive_metadata_scopes
+from superset.dashboards.filter_scope import (
+    derive_metadata_scopes,
+    remap_selected_layers,
+)
 from superset.dashboards.filters import DashboardAccessFilter
 from superset.dashboards.layout import repair_position
 from superset.exceptions import SupersetSecurityException
@@ -1294,38 +1297,6 @@ class DashboardDAO(BaseDAO[Dashboard]):
         return remapped
 
     @staticmethod
-    def _remap_layer_key(layer_key: Any, old_to_new_slice_ids: dict[int, int]) -> Any:
-        if not isinstance(layer_key, str):
-            return layer_key
-        if match := re.match(r"^chart-(\d+)(.*)$", layer_key):
-            old_id = int(match.group(1))
-            suffix = match.group(2)
-            new_id = old_to_new_slice_ids.get(old_id, old_id)
-            return f"chart-{new_id}{suffix}"
-        return layer_key
-
-    @classmethod
-    def _remap_selected_layers(
-        cls,
-        selected_layers: Any,
-        old_to_new_slice_ids: dict[int, int],
-    ) -> Any:
-        if isinstance(selected_layers, list):
-            return [
-                cls._remap_layer_key(k, old_to_new_slice_ids) for k in selected_layers
-            ]
-        if isinstance(selected_layers, dict):
-            return {
-                cls._remap_layer_key(k, old_to_new_slice_ids): v
-                for k, v in selected_layers.items()
-            }
-        if isinstance(selected_layers, set):
-            return {
-                cls._remap_layer_key(k, old_to_new_slice_ids) for k in selected_layers
-            }
-        return selected_layers
-
-    @staticmethod
     def _remap_filter_scope(
         container: dict[str, Any] | Any,
         old_to_new_slice_ids: dict[int, int],
@@ -1347,10 +1318,10 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 scope["excluded"] = DashboardDAO._remap_slice_id_list(
                     scope["excluded"], old_to_new_slice_ids
                 )
-            if isinstance(scope.get("selectedLayers"), (list, dict, set)):
-                scope["selectedLayers"] = DashboardDAO._remap_selected_layers(
-                    scope["selectedLayers"], old_to_new_slice_ids
-                )
+            # ``_copy_chart_metadata`` prunes the keys of charts left out of the copy.
+            remap_selected_layers(
+                container, old_to_new_slice_ids, keep_unknown=True, any_suffix=True
+            )
 
         if isinstance(container.get("chartsInScope"), list):
             container["chartsInScope"] = DashboardDAO._remap_slice_id_list(
