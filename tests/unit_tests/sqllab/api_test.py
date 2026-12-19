@@ -180,6 +180,82 @@ def test_format_sql_checks_access_before_rendering(
     process_template.assert_not_called()
 
 
+def _post_execute_with_access_failure(
+    mocker: MockerFixture, client: Any, failure: Exception
+) -> tuple[Any, MagicMock]:
+    """Post a query whose access check raises ``failure``; nothing is run."""
+    from superset.commands.sql_lab.execute import ExecuteSqlCommand
+    from superset.sqllab.api import SqlLabRestApi
+
+    mocker.patch("superset.commands.sql_lab.execute.db")
+    execution_context = MagicMock()
+    execution_context.template_params = {}
+    execution_context.database.db_engine_spec.engine = "sqlite"
+    query_dao = MagicMock()
+    query_dao.find_one_or_none.return_value = None
+    access_validator = MagicMock()
+    access_validator.validate.side_effect = failure
+    sql_query_render = MagicMock()
+    sql_query_render.render.return_value = "SELECT * FROM secret_payroll"
+    sql_json_executor = MagicMock()
+    command = ExecuteSqlCommand(
+        execution_context=execution_context,
+        query_dao=query_dao,
+        database_dao=MagicMock(),
+        access_validator=access_validator,
+        sql_query_render=sql_query_render,
+        sql_json_executor=sql_json_executor,
+        execution_context_convertor=MagicMock(),
+        sqllab_ctas_no_limit_flag=False,
+    )
+    mocker.patch.object(SqlLabRestApi, "_create_sql_json_command", return_value=command)
+
+    response = client.post(
+        "/api/v1/sqllab/execute/",
+        json={"database_id": 1, "sql": "SELECT * FROM secret_payroll"},
+    )
+    return response, sql_json_executor
+
+
+def test_execute_answers_a_table_access_denial_with_403(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A query of a table the user may not read is answered with 403 and the
+    access check's own error, unchanged, not a 500, and nothing runs.
+    """
+    from superset import security_manager
+    from superset.sql.parse import Table
+
+    denial = SupersetSecurityException(
+        security_manager.get_table_access_error_object({Table("secret_payroll")})
+    )
+
+    response, sql_json_executor = _post_execute_with_access_failure(
+        mocker, client, denial
+    )
+
+    assert response.status_code == 403
+    assert response.json == {"errors": [denial.error.to_dict()]}
+    sql_json_executor.execute.assert_not_called()
+
+
+def test_execute_keeps_other_access_check_failures_as_500(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """A failure of the access check that is not a denial is not a 403."""
+    response, sql_json_executor = _post_execute_with_access_failure(
+        mocker, client, RuntimeError("unexpected")
+    )
+
+    assert response.status_code == 500
+    sql_json_executor.execute.assert_not_called()
+
+
 REASON_REQUIRED = "A reason is required to download data."
 
 
