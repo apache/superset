@@ -1765,7 +1765,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         with self._timed_raw_connection(
             engine_suffix, catalog=catalog, schema=schema
         ) as conn:
-            cursor = conn.cursor()
+            cursor = self.db_engine_spec.get_chart_cursor(conn, self)
             rows = None
             description = None
 
@@ -2241,6 +2241,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             pk_constraint = inspector.get_pk_constraint(table.table, table.schema) or {}
 
             def _convert(value: Any) -> Any:
+                # base_json_conv only handles types json can't serialize natively
+                if value is None or isinstance(
+                    value, (str, int, float, bool, list, dict)
+                ):
+                    return value
                 try:
                     return json.base_json_conv(value)
                 except TypeError:

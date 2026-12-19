@@ -338,21 +338,19 @@ def test_validate_sql_undefined_template_function(
     assert "exc_info" not in logger_warning.call_args.kwargs
 
 
-def test_validate_sql_generic_exception(
+def test_validate_sql_generic_exception_from_render_propagates(
     mock_database: MagicMock,
     mock_validator: MagicMock,
     mock_template_processor: MagicMock,
     mock_config: dict[str, Any],
 ) -> None:
     """
-    Test that unexpected exceptions are still caught and handled gracefully.
-
-    When an unexpected exception occurs (not template-related), it should be caught
-    and converted to a ValidatorSQLError with the validator name in the message.
+    An unexpected (non-template) error while rendering is not reported as a
+    problem with the query: it propagates unchanged to the server-error path,
+    and the validator does not run.
     """
-    mock_template_processor.process_template.side_effect = RuntimeError(
-        "Unexpected error occurred"
-    )
+    error = RuntimeError("Unexpected error occurred")
+    mock_template_processor.process_template.side_effect = error
 
     data = {
         "sql": "SELECT * FROM birth_names",
@@ -361,14 +359,31 @@ def test_validate_sql_generic_exception(
     }
     command = ValidateSQLCommand(model_id=1, data=data)
 
-    with pytest.raises(ValidatorSQLError) as exc_info:
+    with pytest.raises(RuntimeError) as exc_info:
         command.run()
 
-    error = exc_info.value
-    assert error.error.message is not None
-    assert "PrestoDBSQLValidator" in error.error.message
-    assert "Unexpected error occurred" in error.error.message
+    assert exc_info.value is error
     mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_generic_exception_from_validator_is_wrapped(
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    An unexpected error from the validator itself is still converted to a
+    ValidatorSQLError naming the validator.
+    """
+    mock_validator.validate.side_effect = RuntimeError("Unexpected error occurred")
+
+    data = {"sql": "SELECT * FROM birth_names", "schema": "public"}
+    with pytest.raises(ValidatorSQLError) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    message = exc_info.value.error.message
+    assert "PrestoDBSQLValidator" in message
+    assert "Unexpected error occurred" in message
 
 
 def test_validate_sql_reads_partitions_in_the_selected_schema(
@@ -607,28 +622,55 @@ def test_validate_sql_superset_error_from_render_is_not_wrapped(
     mock_validator.validate.assert_not_called()
 
 
-def test_validate_sql_operational_error_from_access_check_is_wrapped(
+def test_validate_sql_operational_error_from_access_check_propagates(
     mocker: MockerFixture,
     mock_database: MagicMock,
     mock_validator: MagicMock,
     mock_config: dict[str, Any],
 ) -> None:
     """
-    A non-Superset error from the access check (e.g. a database error while
-    looking up the default schema) still goes to the generic validator error.
+    A database error from the access check (e.g. while looking up the default
+    schema) is not blamed on the query: it propagates unchanged, even when its
+    message contains a 4xx-looking number, and the validator does not run.
     """
     from sqlalchemy.exc import OperationalError
 
-    mocker.patch(
-        "superset.security_manager.raise_for_access",
-        side_effect=OperationalError("SELECT 1", {}, Exception("connection lost")),
-    )
+    error = OperationalError("SELECT 1", {}, Exception("could not connect to host:443"))
+    mocker.patch("superset.security_manager.raise_for_access", side_effect=error)
 
     data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
-    with pytest.raises(ValidatorSQLError) as exc_info:
+    with pytest.raises(OperationalError) as exc_info:
         ValidateSQLCommand(model_id=1, data=data).run()
 
-    assert "PrestoDBSQLValidator" in exc_info.value.error.message
+    assert exc_info.value is error
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_dataset_not_found_from_render_keeps_its_status(
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_template_processor: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    A missing dataset referenced by the ``dataset()`` macro keeps its own 404
+    instead of becoming a validator error.
+    """
+    from superset.commands.dataset.exceptions import DatasetNotFoundError
+
+    error = DatasetNotFoundError()
+    mock_template_processor.process_template.side_effect = error
+
+    data = {
+        "sql": "SELECT * FROM {{ dataset(42) }}",
+        "schema": "public",
+        "template_params": {},
+    }
+    with pytest.raises(DatasetNotFoundError) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert exc_info.value is error
+    assert exc_info.value.status == 404
     mock_validator.validate.assert_not_called()
 
 
@@ -663,4 +705,43 @@ def test_validate_sql_raw_jinja_error_is_a_400_with_line(
     assert "PrestoDBSQLValidator" not in error.message
     assert error.extra is not None
     assert error.extra["line"] == 2
+    mock_validator.validate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sql,expected",
+    [
+        pytest.param(
+            "SELECT {{ 1 + 'a' }}",
+            ValidatorSQL400Error,
+            id="translated-template-error-is-a-query-error",
+        ),
+        pytest.param(
+            'SELECT {{ "{a}".format() }}',
+            ValidatorSQL400Error,
+            id="lookup-error-is-a-query-error",
+        ),
+    ],
+)
+def test_validate_sql_real_render_error_classification(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+    sql: str,
+    expected: type[Exception],
+) -> None:
+    """
+    Errors raised by a real template render are classified by what the template
+    processor turns them into.
+    """
+    mocker.patch(
+        "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+
+    data = {"sql": sql, "schema": "public", "template_params": {}}
+    with pytest.raises(expected):
+        ValidateSQLCommand(model_id=1, data=data).run()
+
     mock_validator.validate.assert_not_called()

@@ -18,7 +18,7 @@
  */
 
 import { Locator, Page } from '@playwright/test';
-import { Input, Modal, Tabs, AceEditor } from '../core';
+import { Input, Modal, Select, Tabs, AceEditor } from '../core';
 
 /**
  * Edit Dataset Modal component (DatasourceModal).
@@ -51,23 +51,14 @@ export class EditDatasetModal extends Modal {
     );
   }
 
-  /**
-   * Override element getter to use specific locator
-   */
   override get element(): Locator {
     return this.specificLocator;
   }
 
-  /**
-   * Click the Save button to save changes
-   */
   async clickSave(): Promise<void> {
     await this.clickFooterButton('Save');
   }
 
-  /**
-   * Click the Cancel button to discard changes
-   */
   async clickCancel(): Promise<void> {
     await this.clickFooterButton('Cancel');
   }
@@ -81,9 +72,6 @@ export class EditDatasetModal extends Modal {
     await lockButton.click();
   }
 
-  /**
-   * Gets the dataset name input component
-   */
   private get nameInput(): Input {
     return new Input(
       this.page,
@@ -193,6 +181,61 @@ export class EditDatasetModal extends Modal {
     await dateFormatInput.clear();
     await dateFormatInput.fill(format);
     await this.waitForTextControlDebounce();
+  }
+
+  /**
+   * Pick the dataset's partition column (Columns tab, Default Column
+   * Settings). Only rendered when partition filter mapping is available.
+   * @param columnName - The physical column the engine partitions on
+   */
+  async selectPartitionColumn(columnName: string): Promise<void> {
+    await new Select(
+      this.page,
+      this.body.getByRole('combobox', { name: 'Partition column' }),
+    ).selectOption(columnName);
+  }
+
+  /**
+   * The partition mapping panel in the mapped column's expanded row.
+   * Expand that column first with {@link expandColumn}.
+   */
+  get partitionMappingSection(): Locator {
+    return this.body.getByTestId('partition-mapping-section');
+  }
+
+  /**
+   * Type the mapped column's value transform and commit it.
+   *
+   * The input commits on a debounce but flushes on blur, so blurring makes
+   * the edit part of the save payload without waiting the debounce out.
+   * @param transform - A SQL expression containing `:value`
+   */
+  async fillPartitionValueTransform(transform: string): Promise<void> {
+    const input = this.partitionMappingSection.getByRole('textbox', {
+      name: 'Value transform',
+    });
+    await input.fill(transform);
+    await input.blur();
+  }
+
+  /**
+   * Check "Transform preserves ordering", which range filters and the time
+   * range need before they are mirrored.
+   */
+  async checkTransformPreservesOrdering(): Promise<void> {
+    await this.partitionMappingSection
+      .getByRole('checkbox', { name: 'Transform preserves ordering' })
+      .check();
+  }
+
+  /**
+   * The engine-evaluated preview of the transform, shown once the preview
+   * request answers that the transform mirrors.
+   */
+  get partitionMappingPreview(): Locator {
+    return this.partitionMappingSection.getByTestId(
+      'partition-mapping-preview',
+    );
   }
 
   /**
