@@ -280,13 +280,19 @@ class DashboardJSONMetadataSchema(Schema):
             seen_presets.add(preset)
             try:
                 since, until = get_since_until(preset)
-            except (ValueError, OverflowError, SupersetException) as e:
+            except (ValueError, OverflowError) as e:
+                # A preset that matches the format can only fail to
+                # resolve by reaching back past the earliest
+                # representable date, e.g. "Last 9999 years" or
+                # "Last 9999 quarters".
+                raise ValidationError(
+                    f"Time range preset '{preset}' reaches before year 1. "
+                    "Use a smaller number or a smaller unit."
+                ) from e
+            except SupersetException as e:
                 raise ValidationError(
                     f"Invalid time range preset '{preset}': {e}"
                 ) from e
-            # A preset that matches the format can only fail to resolve by
-            # reaching back past the earliest representable date, e.g.
-            # "Last 9999 years" or "Last 9999 quarters".
             if since is None or until is None or since >= until:
                 raise ValidationError(
                     f"Time range preset '{preset}' reaches before year 1. "
