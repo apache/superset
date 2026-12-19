@@ -58,6 +58,7 @@ from superset.sql.parse import (
     KustoKQLStatement,
     LimitMethod,
     Partition,
+    partition_macro_table,
     process_jinja_sql,
     remove_quotes,
     RLSMethod,
@@ -7965,6 +7966,7 @@ def test_remove_quotes() -> None:
     assert remove_quotes("'foo'") == "foo"
     assert remove_quotes("`foo`") == "foo"
     assert remove_quotes("'foo`") == "'foo`"
+    assert remove_quotes("") == ""
 
 
 @pytest.mark.parametrize(
@@ -10751,3 +10753,31 @@ def test_has_aliases_not_a_select() -> None:
     """A statement without an outermost SELECT can't be checked for aliases."""
     statement = SQLStatement("SHOW TABLES", "trino")
     assert statement._has_aliases("SHOW TABLES", {0: "_col0"}) is False
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("t", Table("t")),
+        ("s.t", Table("t", "s")),
+        ("c.s.t", Table("t", "s", "c")),
+        (' s . "t" ', Table("t", "s")),
+    ],
+)
+def test_partition_macro_table(name: str, expected: Table) -> None:
+    """
+    A partition macro's table name is read as ``[[catalog.]schema.]table``.
+    """
+    assert partition_macro_table(name) == expected
+
+
+@pytest.mark.parametrize(
+    "name", ["", "a.b.c.d", "s.", ".t", "s..t", '""', 'x.""', '"".t']
+)
+def test_partition_macro_table_rejects_a_malformed_name(name: str) -> None:
+    """
+    A malformed partition macro table name is a parse error, not a raw
+    ``TypeError`` or ``IndexError``.
+    """
+    with pytest.raises(SupersetParseError, match="Invalid table name"):
+        partition_macro_table(name)

@@ -149,12 +149,15 @@ SENSITIVE_PAYLOAD_KEYS = frozenset(
         "aws_access_key_id",
         "aws_secret_access_key",
         "aws_session_token",
+        "authorization",
         "bearer",
         "client_secret",
+        "cookie",
         "credentials",
         "credentials_info",
         "csrf_token",
         "current_password",
+        "draft_token",
         "embedded_credentials",
         "encrypted_extra_secrets",
         "guest_token",
@@ -215,11 +218,25 @@ _DATABASE_ID_FIELD = marshmallow.fields.Integer()
 
 
 def _mask_leaves(value: Any, depth: int = 0) -> Any:
-    """Mask every non-empty scalar, keeping the keys and the shape."""
+    """
+    Mask every non-empty scalar, keeping the keys and the shape.
+
+    The value under a ``SENSITIVE_PAYLOAD_KEYS`` key is masked whole, as everywhere
+    else, so the names of the fields nested under it are not kept either.
+    """
     if isinstance(value, (dict, list, tuple)) and depth > _MAX_REDACTION_DEPTH:
         return REDACTION_MASK
     if isinstance(value, dict):
-        return {key: _mask_leaves(item, depth + 1) for key, item in value.items()}
+        return {
+            key: (
+                REDACTION_MASK
+                if isinstance(key, str)
+                and key.lower() in SENSITIVE_PAYLOAD_KEYS
+                and item not in _EMPTY_VALUES
+                else _mask_leaves(item, depth + 1)
+            )
+            for key, item in value.items()
+        }
     if isinstance(value, (list, tuple)):
         return [_mask_leaves(item, depth + 1) for item in value]
     return value if value in _EMPTY_VALUES else REDACTION_MASK

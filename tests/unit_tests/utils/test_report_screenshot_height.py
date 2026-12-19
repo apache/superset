@@ -272,6 +272,21 @@ def test_themed_dashboard_capture_ends_at_the_content(
     assert _size(_capture(app, chromium, url, trim=True)) == (1600, 432)
 
 
+def test_translucent_shell_is_not_trusted_to_nominate_the_colour(
+    app: Any, chromium: Any, tmp_path: Path
+) -> None:
+    translucent = ".ant-layout,.dashboard-content"
+    url = _write_page(
+        tmp_path,
+        _dashboard_page(
+            _chart_row(1, 400, BLUE),
+            body_bg=GREY,
+            extra_css=f"{translucent}{{background:rgba(245,245,245,0.99)}}",
+        ),
+    )
+    assert _size(_capture(app, chromium, url, trim=True)) == (1600, 2000)
+
+
 _FIXED = "position:fixed;left:0;width:100%"
 EDGE_SHAPES = {
     "red_footer": (

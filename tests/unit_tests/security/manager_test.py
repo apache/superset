@@ -4401,6 +4401,122 @@ def test_query_context_modified_orderby_hidden_stored_orderby_direction_blocked(
     assert query_context_modified(query_context)
 
 
+_SAVED_SORT_METRIC: AdhocMetric = {
+    "expressionType": "SQL",
+    "sqlExpression": "MIN(n)",
+    "label": "MIN(n)",
+}
+
+
+def _saved_sort_metric_query_context(
+    mocker: MockerFixture,
+    orderby: list[Any],
+    *,
+    sort_metric_key: str = "timeseries_limit_metric",
+    order_desc: Optional[bool] = False,
+) -> Any:
+    """
+    Build a guest query context for a chart with no saved query_context whose
+    Sort-by metric is not one of its displayed metrics.
+    """
+    count_metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "cnt",
+    }
+    params: dict[str, Any] = {
+        "viz_type": "handlebars",
+        "query_mode": "aggregate",
+        "groupby": ["status"],
+        "metrics": [count_metric],
+        sort_metric_key: _SAVED_SORT_METRIC,
+    }
+    if order_desc is not None:
+        params["order_desc"] = order_desc
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 1
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = params
+    query_context.form_data = {
+        "slice_id": 1,
+        "groupby": ["status"],
+        "metrics": [count_metric],
+    }
+    query_context.queries = [
+        QueryObject(columns=["status"], metrics=[count_metric], orderby=orderby),
+    ]
+    return query_context
+
+
+@pytest.mark.parametrize(
+    "sort_metric_key", ["timeseries_limit_metric", "series_limit_metric"]
+)
+def test_query_context_modified_orderby_saved_sort_metric_allowed(
+    mocker: MockerFixture,
+    sort_metric_key: str,
+) -> None:
+    """
+    Test that a chart's own Sort-by metric with its saved direction is allowed.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, True)],
+        sort_metric_key=sort_metric_key,
+    )
+
+    assert not query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("ascending", [True, False])
+def test_query_context_modified_orderby_saved_sort_metric_unset_direction_allowed(
+    mocker: MockerFixture,
+    ascending: bool,
+) -> None:
+    """
+    Test that either default direction is allowed when order_desc is not saved.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, ascending)],
+        order_desc=None,
+    )
+
+    assert not query_context_modified(query_context)
+
+
+def test_query_context_modified_orderby_saved_sort_metric_direction_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that guests cannot flip the direction of a saved non-visible Sort-by.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, False)],
+    )
+
+    assert query_context_modified(query_context)
+
+
+@pytest.mark.parametrize(
+    "term",
+    [
+        {"expressionType": "SQL", "sqlExpression": "MAX(secret)", "label": "MIN(n)"},
+        "MIN(n)",
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_reused_label_blocked(
+    mocker: MockerFixture,
+    term: Any,
+) -> None:
+    """
+    Test that only the exact saved Sort-by metric is allowed, not its label.
+    """
+    query_context = _saved_sort_metric_query_context(mocker, [(term, True)])
+
+    assert query_context_modified(query_context)
+
+
 def test_query_context_modified_orderby_sql_expression_reused_label_blocked(
     mocker: MockerFixture,
 ) -> None:
@@ -5821,6 +5937,32 @@ def test_get_rls_filters_uses_table_id_directly(
     # If it uses table.id directly (correct behavior), it will complete successfully
     result = sm.get_rls_filters(table)
     assert isinstance(result, list)
+
+
+def test_get_guest_rls_filters_uses_dataset_id_directly(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    Matching guest rules to a dataset reads ``dataset.id``, never ``dataset.data``.
+
+    ``data`` serializes every column and metric, so building it once per rule
+    made guest queries on wide datasets slow.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+
+    dataset = mocker.MagicMock()
+    dataset.id = 42
+    type(dataset).data = mocker.PropertyMock(
+        side_effect=AssertionError("dataset.data should not be accessed")
+    )
+    scoped = {"dataset": 42, "clause": "a = 1"}
+    other = {"dataset": 7, "clause": "b = 1"}
+    unscoped = {"clause": "c = 1"}
+    guest_user = mocker.MagicMock(rls=[scoped, other, unscoped])
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=guest_user)
+
+    assert sm.get_guest_rls_filters(dataset) == [scoped, unscoped]
 
 
 def test_get_rls_filters_returns_cached_result(
