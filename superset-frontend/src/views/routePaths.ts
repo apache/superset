@@ -55,6 +55,7 @@ export const RoutePaths = {
   SQLLAB: '/sqllab/',
   USER_INFO: '/user_info/',
   ACTION_LOG: '/actionlog/list',
+  DOCTOR: '/doctor/',
   REGISTRATIONS: '/registrations/',
   ALL_ENTITIES: '/all_entities/',
   TAGS: '/tags/',
