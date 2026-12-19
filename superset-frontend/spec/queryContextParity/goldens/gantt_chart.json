@@ -1,0 +1,68 @@
+{
+  "viz_type": "gantt_chart",
+  "cases": [
+    {
+      "name": "basic",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "gantt_chart",
+        "start_time": "start_ts",
+        "end_time": "end_ts",
+        "y_axis": "task",
+        "series": [
+          "team"
+        ],
+        "tooltip_columns": [
+          "owner"
+        ],
+        "tooltip_metrics": [
+          "count"
+        ],
+        "order_by_cols": [
+          "[\"start_ts\", true]"
+        ],
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "start_ts",
+            "end_ts",
+            "task",
+            "team",
+            "owner"
+          ],
+          "metrics": [
+            "count"
+          ],
+          "orderby": [
+            [
+              "start_ts",
+              true
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_columns": [
+            "team"
+          ],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    }
+  ]
+}

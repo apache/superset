@@ -68,6 +68,9 @@ PATTERNS = {
         r"^requirements/.+\.txt",
         r"^pyproject\.toml",
         r"^.pylintrc",
+        # Goldens the backend query-context parity test replays: a frontend
+        # buildQuery change that regenerates them must run the Python tests.
+        r"^superset-frontend/spec/queryContextParity/goldens/",
         # See the note in "frontend": setup-backend/change-detector are this
         # group's own setup.
         r"^\.github/actions/",

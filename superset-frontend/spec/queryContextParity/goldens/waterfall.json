@@ -1,0 +1,149 @@
+{
+  "viz_type": "waterfall",
+  "cases": [
+    {
+      "name": "basic",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "waterfall",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1M",
+        "groupby": [],
+        "metric": {
+          "expressionType": "SIMPLE",
+          "column": {
+            "column_name": "num"
+          },
+          "aggregate": "SUM",
+          "label": "SUM(num)"
+        },
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "time_grain_sqla": "P1M",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1M",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            }
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "orderby": [
+            [
+              "ds",
+              true
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    },
+    {
+      "name": "sorted_by_metric",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "waterfall",
+        "x_axis": "stage",
+        "groupby": [
+          "country"
+        ],
+        "metric": {
+          "expressionType": "SIMPLE",
+          "column": {
+            "column_name": "num"
+          },
+          "aggregate": "SUM",
+          "label": "SUM(num)"
+        },
+        "x_axis_sort": "SUM(num)",
+        "x_axis_sort_asc": false,
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "stage",
+              "label": "stage",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            },
+            "country"
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "orderby": [
+            [
+              "SUM(num)",
+              false
+            ],
+            [
+              "stage",
+              true
+            ],
+            [
+              "country",
+              true
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    }
+  ]
+}

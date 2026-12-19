@@ -18,6 +18,7 @@
     "*-topo.json",
     "storybook-static/",
     "*.snap",
+    "spec/queryContextParity/goldens/",
     "/.nx/workspace-data"
   ]
 }
