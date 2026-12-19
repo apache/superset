@@ -94,10 +94,8 @@ test('Theme.fromConfig creates a theme with custom tokens when provided', () => 
 
   const theme = Theme.fromConfig(customConfig);
 
-  // Verify custom primary color is set
   expect(theme.theme.colorPrimary).toBe('#ff0000');
 
-  // Verify custom font family is set
   expect(theme.theme.fontFamily).toBe('CustomFont, sans-serif');
 
   // Unspecified values will use Ant Design defaults
@@ -143,7 +141,6 @@ test('Theme.setConfig preserves default tokens when updating with partial config
     },
   });
 
-  // Verify the error color is preserved
   expect(theme.theme.colorError).toBe(initialErrorColor);
 });
 
@@ -203,7 +200,6 @@ test('Theme.toggleDarkMode switches to dark algorithm when toggling dark mode on
   // Toggle dark mode on
   theme.toggleDarkMode(true);
 
-  // Verify dark algorithm is used
   const serialized = theme.toSerializedConfig();
   expect(serialized.algorithm).toBe(ThemeAlgorithm.DARK);
 });
@@ -217,7 +213,6 @@ test('Theme.toggleDarkMode switches to default algorithm when toggling dark mode
   // Toggle dark mode off
   theme.toggleDarkMode(false);
 
-  // Verify default algorithm is used
   const serialized = theme.toSerializedConfig();
   expect(serialized.algorithm).toBe(ThemeAlgorithm.DEFAULT);
 });

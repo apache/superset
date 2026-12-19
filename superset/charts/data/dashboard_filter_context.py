@@ -307,8 +307,8 @@ def get_dashboard_filter_context(
     _validate_chart_on_dashboard(dashboard, chart_id)
 
     metadata = json.loads(dashboard.json_metadata or "{}")
-    native_filter_config: list[dict[str, Any]] = metadata.get(
-        "native_filter_configuration", []
+    native_filter_config: list[dict[str, Any]] = (
+        metadata.get("native_filter_configuration") or []
     )
 
     position_json: dict[str, Any] = json.loads(dashboard.position_json or "{}")
@@ -431,16 +431,21 @@ DORMANT_GRAIN_TABLE_VIZ_TYPES = frozenset({"table", "ag-grid-table"})
 DORMANT_DURATION_TIME_GRAINS = frozenset(
     {
         "PT1S",
+        "PT5S",
+        "PT30S",
         "PT1M",
         "PT5M",
         "PT10M",
         "PT15M",
         "PT30M",
+        "PT0.5H",
         "PT1H",
+        "PT6H",
         "P1D",
         "P1W",
         "P1M",
         "P3M",
+        "P0.25Y",
         "P1Y",
     }
 )

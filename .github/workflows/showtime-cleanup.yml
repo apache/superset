@@ -27,6 +27,7 @@ jobs:
     # and mirrors can still start a cleanup manually.
     if: github.event_name != 'schedule' || github.repository == 'apache/superset'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     permissions:
       contents: read

@@ -24,6 +24,10 @@ permissions:
 
 jobs:
   changes:
+    # Draft PRs skip this workflow's jobs; marking the PR ready for review
+    # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
+    # no runner, and the jobs that `needs` it are skipped with it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
@@ -32,6 +36,7 @@ jobs:
       pull-requests: read
     outputs:
       python: ${{ steps.check.outputs.python }}
+      db-engines: ${{ steps.check.outputs.db-engines }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,9 +50,15 @@ jobs:
           # Covers pushes whose queued runs were replaced (see concurrency).
           since-last-run: true
 
+  # On pull requests both legs run only for changes to what they exercise (the
+  # "db-engines" group in scripts/change_detector.py); a skipped job still
+  # reports success to the required check. Pushes run them on any Python
+  # change, so a regression from outside the group still shows up on master.
   test-postgres-presto:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: >-
+      needs.changes.outputs.python == 'true' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -125,7 +136,10 @@ jobs:
 
   test-postgres-hive:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    # See test-postgres-presto.
+    if: >-
+      needs.changes.outputs.python == 'true' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -165,7 +179,57 @@ jobs:
       - name: Give write access to the csv upload directory
         run: sudo chown -R "$USER":"$USER" /tmp/.superset
       - name: Start hadoop and hive
-        run: docker compose -f scripts/databases/hive/docker-compose.yml up -d
+        # Anonymous Docker Hub pulls of the bde2020 images fail now and then
+        # (429 rate limits and 5xx from auth.docker.io), mostly on fork PRs,
+        # which cannot log in because they get no secrets. Pull each image
+        # from the public GHCR copy made by mirror-service-images.yml and
+        # retag it to the name the compose file uses. If the copy is missing,
+        # private or unreachable, pull that image from Docker Hub instead,
+        # retrying the pull a bounded number of times. Compose then starts
+        # with `--pull never`, so it only uses the images pulled here. The
+        # compose file keeps its Docker Hub names, so local dev is unchanged.
+        env:
+          IMAGE_MIRROR: ghcr.io/apache/superset/ci
+          HIVE_COMPOSE_FILE: scripts/databases/hive/docker-compose.yml
+        run: |
+          set -euo pipefail
+          listed="$(docker compose -f "$HIVE_COMPOSE_FILE" config --images)"
+          mapfile -t images < <(sort -u <<<"$listed")
+          if [ "${#images[@]}" -eq 0 ] || [ -z "${images[0]}" ]; then
+            echo "::error::no images listed in $HIVE_COMPOSE_FILE"
+            exit 1
+          fi
+          echo "### Hive test images" >> "$GITHUB_STEP_SUMMARY"
+          for image in "${images[@]}"; do
+            mirror="${IMAGE_MIRROR}/${image##*/}"
+            if docker pull "$mirror"; then
+              docker tag "$mirror" "$image"
+              source=ghcr
+              from="$mirror"
+            else
+              echo "Mirror $mirror unavailable; pulling $image from Docker Hub"
+              source=dockerhub
+              from="$image"
+              pulled=false
+              for delay in 30 60 0; do
+                if docker pull "$image"; then
+                  pulled=true
+                  break
+                fi
+                if [ "$delay" -gt 0 ]; then
+                  echo "::warning::docker pull $image failed; retrying in ${delay}s"
+                  sleep "$delay"
+                fi
+              done
+              if [ "$pulled" != true ]; then
+                echo "::error::docker pull $image failed after 3 attempts"
+                exit 1
+              fi
+            fi
+            echo "source=$source image=$image from=$from"
+            echo "- \`$image\`: source=$source (\`$from\`)" >> "$GITHUB_STEP_SUMMARY"
+          done
+          docker compose -f "$HIVE_COMPOSE_FILE" up -d --pull never
       - name: Setup Python
         uses: $/.github/actions/setup-backend/
       - name: Setup Postgres
