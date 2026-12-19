@@ -723,6 +723,38 @@ def test_format_show_tables() -> None:
     )
 
 
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+@pytest.mark.parametrize(
+    "function,expected",
+    [
+        ("VAR_SAMP", "VAR_SAMP"),
+        ("VAR_POP", "VAR_POP"),
+        ("VARIANCE", "VAR_POP"),
+        ("STDDEV_SAMP", "STDDEV_SAMP"),
+        ("STDDEV_POP", "STDDEV_POP"),
+        ("STDDEV", "STDDEV_POP"),
+    ],
+)
+def test_format_doris_statistics(engine: str, function: str, expected: str) -> None:
+    """Both Doris URI names must preserve sample and population semantics."""
+    sql = f"SELECT {function.lower()}(v_double) FROM samples"  # noqa: S608
+
+    assert (
+        SQLScript(sql, engine).format()
+        == f"SELECT\n  {expected}(v_double)\nFROM samples"
+    )
+
+
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_doris_parses_quoted_identifiers(engine: str) -> None:
+    """Resolve backtick-quoted tables and columns for both Doris URI names."""
+    sql = "SELECT `sales amount` FROM `sales db`.`order details`"
+    statement = SQLStatement(sql, engine)
+
+    assert statement.tables == {Table("order details", schema="sales db")}
+    assert " ".join(statement.format().split()) == sql
+
+
 def test_format_no_dialect() -> None:
     """
     Test format with an engine that has no corresponding dialect.
@@ -2213,22 +2245,24 @@ def test_postgres_parses_json_value_returning(path: str) -> None:
         "MATCH_REGEXP",
     ],
 )
-def test_doris_parses_full_text_search_operators(operator: str) -> None:
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_doris_parses_full_text_search_operators(operator: str, engine: str) -> None:
     """
     Regression for #36770: Doris full-text search operators failed in SQL Lab
     with "Invalid expression / Unexpected token". sqlglot parses them for the
     Doris dialect since 30.23.0, so this pins them against a future upgrade.
     """
     sql = f"SELECT * FROM t WHERE c {operator} 'word1 word2'"  # noqa: S608
-    assert f"c {operator} 'word1 word2'" in SQLScript(sql, "pydoris").format()
+    assert f"c {operator} 'word1 word2'" in SQLScript(sql, engine).format()
 
 
-def test_doris_parses_match_with_analyzer() -> None:
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_doris_parses_match_with_analyzer(engine: str) -> None:
     """
     Doris also takes a parenthesized operand and ``USING ANALYZER`` after it.
     """
     sql = "SELECT * FROM t WHERE c NOT MATCH_ANY ('x') USING ANALYZER 'standard'"
-    formatted = SQLScript(sql, "pydoris").format()
+    formatted = SQLScript(sql, engine).format()
     assert re.search(
         r"NOT c MATCH_ANY\s*\(\s*'x'\s*\)\s*USING ANALYZER 'standard'",
         formatted,
@@ -7826,6 +7860,36 @@ def test_process_jinja_sql_rendered_sql_keeps_partition_macro_tables(
     assert process_jinja_sql(sql=sql, database=database, rendered_sql="").tables == {
         Table(table="bar", schema="foo")
     }
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_process_jinja_sql_partition_macros_only(
+    mocker: MockerFixture,
+    engine: str,
+) -> None:
+    """
+    ``partition_macros_only=True`` extracts only the tables named in partition
+    macros without rendering the template or parsing the SQL body.
+    """
+    database = mocker.MagicMock(backend=engine)
+    database.db_engine_spec.engine = engine
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    result = process_jinja_sql(sql=sql, database=database, partition_macros_only=True)
+
+    assert result.tables == {Table(table="bar", schema="foo")}
+    assert result.script.statements == []
+
+    for conflicting_rendered_sql in ("SELECT 1", ""):
+        with pytest.raises(ValueError, match="partition_macros_only"):
+            process_jinja_sql(
+                sql=sql,
+                database=database,
+                rendered_sql=conflicting_rendered_sql,
+                partition_macros_only=True,
+            )
 
 
 @pytest.mark.parametrize(
