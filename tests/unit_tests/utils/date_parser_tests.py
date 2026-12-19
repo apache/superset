@@ -940,6 +940,14 @@ def test_get_past_or_future_quarters() -> None:
     assert get_past_or_future("1 QUARTER ago", dttm) == datetime(
         2024, 2, 15, 10, 30, 45
     )
+    # leading zeros and any whitespace run between the count and the unit
+    # are part of the phrase, however long they are
+    assert get_past_or_future("00000000002\tquarters  ago", dttm) == datetime(
+        2023, 11, 15, 10, 30, 45
+    )
+    # a unit that merely starts with "quarter" is not a quarter phrase
+    assert get_past_or_future("1 quartersx ago", dttm) == dttm
+    assert get_past_or_future("1 quarter_ ago", dttm) == dttm
     # absurdly long digit runs are not rewritten (bounded to keep matching
     # linear and the month count small); they parse like any other
     # unintelligible phrase, i.e. the source time comes back unchanged
@@ -1415,6 +1423,14 @@ def test_inherited_comparison_preserves_naive_duration(duration: timedelta) -> N
         # shift backwards past the start of the supported range.
         ("-1 day later", datetime(1, 1, 1)),
         ("-10000 years from now", datetime(2026, 12, 13)),
+        # Whitespace runs of any kind/length and a leading "+" do not
+        # take a shift out of the range check.
+        ("3000\tyears   ago", datetime(2026, 12, 13)),
+        ("  10000 years  from   now ", datetime(2026, 12, 13)),
+        ("+10000 years later", datetime(2026, 12, 13)),
+        # A quarter count too large to rewrite to months is still a
+        # numeric shift, and still out of range.
+        ("99999999999 quarters ago", datetime(2024, 1, 1)),
     ],
 )
 def test_get_past_or_future_overflow_raises(phrase: str, source: datetime) -> None:
@@ -1455,6 +1471,13 @@ def test_get_past_or_future_in_range_boundaries_still_work() -> None:
     )
     assert get_past_or_future("-1 year later", datetime(9999, 1, 1)) == datetime(
         9998, 1, 1
+    )
+    # Irregular whitespace and casing keep parsing as the same shift.
+    assert get_past_or_future("  1  DAY   Later ", datetime(2024, 1, 1)) == datetime(
+        2024, 1, 2
+    )
+    assert get_past_or_future("-1 day from\tnow", datetime(9999, 12, 31)) == datetime(
+        9999, 12, 30
     )
 
 

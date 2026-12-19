@@ -80,43 +80,187 @@ ORDINAL_MAP: dict[str, int] = {
     "1st": 1,
 }
 
-# parsedatetime does not understand "N quarters" (it leaves the source time
-# unchanged), so such phrases are rewritten to the equivalent number of months
-# before parsing. The lookbehind keeps matching linear on user-provided
-# strings (every suffix of a digit run would otherwise be re-scanned), and
-# _rewrite_quarters keeps the int() conversion small.
-_QUARTERS_PATTERN: re.Pattern[str] = re.compile(
-    r"(?<![0-9])([0-9]+)\s+quarters?\b", re.IGNORECASE
-)
-
-# A plain numeric shift such as "3000 years ago" or "-1 days". When
-# parsedatetime cannot apply one of these it echoes the source time back
-# (with a zero parse flag, unless a word like "now" was recognized); for a
-# phrase this well-formed that only happens when the result falls outside
-# datetime's supported range (before year 1 or after year 9999), so the
-# shift must fail instead of silently becoming a no-op. The digit count is
-# deliberately unbounded: leading zeros must not smuggle an out-of-range
-# shift past the check, and a long count of a small unit (seconds) can
-# still land inside the range.
-_NUMERIC_SHIFT_PATTERN: re.Pattern[str] = re.compile(
-    r"^\s*([+-]?)([0-9]+)\s+"
-    r"(second|minute|hour|day|week|month|quarter|year)s?"
-    r"(?:\s+(ago|later|from\s+now))?\s*$",
-    re.IGNORECASE,
+# The two phrase shapes below are scanned by hand in a single pass rather
+# than with a regex. Both allow unbounded digit and whitespace runs in
+# user-provided strings (leading zeros must not smuggle an out-of-range
+# shift past the range check, and a long count of a small unit such as
+# seconds can still land inside the range), which is exactly the shape
+# that backtracking matchers -- and CodeQL's polynomial-regex query --
+# flag on uncontrolled data. The scanners never re-scan a run, so their
+# cost stays linear in the length of the phrase.
+_NUMERIC_SHIFT_UNITS: tuple[str, ...] = (
+    "second",
+    "minute",
+    "hour",
+    "day",
+    "week",
+    "month",
+    "quarter",
+    "year",
 )
 
 _MONTHS_PER_UNIT: dict[str, int] = {"month": 1, "quarter": 3, "year": 12}
 
 
-def _numeric_shift_out_of_range(match: re.Match[str], source_time: datetime) -> bool:
+def _is_whitespace(char: str) -> bool:
+    # str.isspace() also accepts the \x1c-\x1f separators, which the
+    # whitespace class of the regexes this replaced did not.
+    return char.isspace() and char not in "\x1c\x1d\x1e\x1f"
+
+
+def _skip_whitespace(text: str, index: int) -> int:
+    while index < len(text) and _is_whitespace(text[index]):
+        index += 1
+    return index
+
+
+def _scan_digits(text: str, index: int) -> int:
+    while index < len(text) and "0" <= text[index] <= "9":
+        index += 1
+    return index
+
+
+def _match_word(text: str, index: int, word: str) -> int | None:
+    """End index if ``word`` occurs at ``index`` (case-insensitively)."""
+    end = index + len(word)
+    if text[index:end].lower() == word:
+        return end
+    return None
+
+
+def _rewrite_quarters_as_months(human_readable: str | None) -> str:
+    """Rewrite "N quarter(s)" phrases to the equivalent number of months.
+
+    parsedatetime does not understand "N quarters" (it leaves the source
+    time unchanged), so such phrases are rewritten before parsing. A
+    count with more than ten significant digits is left untouched: the
+    numeric-shift range check in ``get_past_or_future`` rejects it
+    without converting a huge int, and keeping the conversion small
+    also keeps this scan linear.
+    """
+    text = human_readable or ""
+    pieces: list[str] = []
+    copied_until = 0
+    index = 0
+    while index < len(text):
+        if not "0" <= text[index] <= "9":
+            index += 1
+            continue
+        digits_end = _scan_digits(text, index)
+        word_start = _skip_whitespace(text, digits_end)
+        word_end = (
+            _match_word(text, word_start, "quarter")
+            if word_start > digits_end
+            else None
+        )
+        if word_end is not None:
+            if word_end < len(text) and text[word_end].lower() == "s":
+                word_end += 1
+            # The word must end there: "quartersx" and "quarter_" are
+            # not quarter phrases.
+            if word_end < len(text) and (
+                text[word_end] == "_" or text[word_end].isalnum()
+            ):
+                word_end = None
+        if word_end is None:
+            index = digits_end
+            continue
+        digits = text[index:digits_end].lstrip("0")
+        replacement = (
+            text[index:word_end]
+            if len(digits) > 10
+            else f"{int(digits or '0') * 3} months"
+        )
+        pieces.append(text[copied_until:index])
+        pieces.append(replacement)
+        copied_until = word_end
+        index = word_end
+    pieces.append(text[copied_until:])
+    return "".join(pieces)
+
+
+def _parse_shift_unit(text: str, index: int) -> tuple[str, int] | None:
+    """Unit word at ``index`` (with any plural "s" consumed), if any."""
+    for candidate in _NUMERIC_SHIFT_UNITS:
+        if (end := _match_word(text, index, candidate)) is not None:
+            if end < len(text) and text[end].lower() == "s":
+                end += 1
+            return candidate, end
+    return None
+
+
+def _parse_shift_direction(text: str, index: int) -> tuple[str, int] | None:
+    """Direction word ("ago", "later" or "from now") at ``index``, if any."""
+    for candidate in ("ago", "later"):
+        if (end := _match_word(text, index, candidate)) is not None:
+            return candidate, end
+    from_end = _match_word(text, index, "from")
+    if from_end is None:
+        return None
+    now_start = _skip_whitespace(text, from_end)
+    if now_start == from_end:
+        return None
+    now_end = _match_word(text, now_start, "now")
+    if now_end is None:
+        return None
+    return "from now", now_end
+
+
+def _parse_numeric_shift(
+    text: str,
+) -> tuple[str, str, str, str | None] | None:
+    """Parse a plain numeric shift such as "3000 years ago" or "-1 days".
+
+    Returns ``(sign, digits, unit, direction)`` with the unit and
+    direction lowercased, or ``None`` when the whole phrase is not a
+    numeric shift. When parsedatetime cannot apply one of these it
+    echoes the source time back (with a zero parse flag, unless a word
+    like "now" was recognized); for a phrase this well-formed that only
+    happens when the result falls outside datetime's supported range
+    (before year 1 or after year 9999), so the shift must fail instead
+    of silently becoming a no-op.
+    """
+    index = _skip_whitespace(text, 0)
+    sign = ""
+    if index < len(text) and text[index] in "+-":
+        sign = text[index]
+        index += 1
+    digits_start = index
+    index = _scan_digits(text, index)
+    if index == digits_start:
+        return None
+    digits = text[digits_start:index]
+    unit_start = _skip_whitespace(text, index)
+    if unit_start == index:
+        return None
+    parsed_unit = _parse_shift_unit(text, unit_start)
+    if parsed_unit is None:
+        return None
+    unit, index = parsed_unit
+    direction_start = _skip_whitespace(text, index)
+    if direction_start == len(text):
+        return sign, digits, unit, None
+    if direction_start == index:
+        return None
+    parsed_direction = _parse_shift_direction(text, direction_start)
+    if parsed_direction is None:
+        return None
+    direction, index = parsed_direction
+    if _skip_whitespace(text, index) != len(text):
+        return None
+    return sign, digits, unit, direction
+
+
+def _numeric_shift_out_of_range(
+    shift: tuple[str, str, str, str | None], source_time: datetime
+) -> bool:
     """Whether a numeric shift lands outside datetime's supported range.
 
     The shift is range-checked directly instead of trusting
     parsedatetime's parse flag: "10000 years from now" echoes the source
     time back with a non-zero flag because "now" was recognized.
     """
-    sign, digits, unit, direction = match.groups()
-    unit = unit.lower()
+    sign, digits, unit, direction = shift
     digits = digits.lstrip("0")
     if not digits:
         return False
@@ -129,7 +273,7 @@ def _numeric_shift_out_of_range(match: re.Match[str], source_time: datetime) -> 
     # parsedatetime honors a leading "-" even when "later"/"from now"
     # follows ("-1 day from now" shifts backwards), and "ago" always
     # shifts backwards regardless of the sign, so either one negates.
-    if sign == "-" or (direction and direction.lower() == "ago"):
+    if sign == "-" or direction == "ago":
         value = -value
     if unit in _MONTHS_PER_UNIT:
         total_months = (
@@ -197,19 +341,6 @@ def dttm_from_timetuple(date_: struct_time) -> datetime:
     )
 
 
-def _rewrite_quarters(match: re.Match[str]) -> str:
-    digits = match[1].lstrip("0")
-    if len(digits) > 10:
-        # Leave the phrase untouched; the numeric-shift range check in
-        # get_past_or_future rejects it without converting a huge int.
-        return match[0]
-    return f"{int(digits or '0') * 3} months"
-
-
-def _rewrite_quarters_as_months(human_readable: str | None) -> str:
-    return _QUARTERS_PATTERN.sub(_rewrite_quarters, human_readable or "")
-
-
 def get_past_or_future(
     human_readable: str | None,
     source_time: datetime | None = None,
@@ -225,8 +356,8 @@ def get_past_or_future(
             phrase=human_readable,
         )
     )
-    if (match := _NUMERIC_SHIFT_PATTERN.match(human_readable)) and (
-        _numeric_shift_out_of_range(match, source_dttm)
+    if (shift := _parse_numeric_shift(human_readable)) and (
+        _numeric_shift_out_of_range(shift, source_dttm)
     ):
         # The echoed source time would silently present unshifted data.
         raise out_of_range
@@ -234,7 +365,7 @@ def get_past_or_future(
         parsed, parsed_flag = cal.parse(human_readable, source_dttm)
     except OverflowError as ex:
         raise out_of_range from ex
-    if parsed_flag == 0 and match:
+    if parsed_flag == 0 and shift:
         # A well-formed numeric shift that parsedatetime could not apply
         # for any other reason must not silently become a no-op either.
         raise out_of_range
