@@ -432,6 +432,14 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         return "(TIMESTAMP 'epoch' + to_seconds({col}))"
 
     @classmethod
+    def year_to_dttm(cls) -> str:
+        # ``DATE_TRUNC`` has no overload taking a bare integer, float or
+        # text year, so a ``%Y`` column (e.g. ``year`` on the
+        # ``video_game_sales`` example dataset) failed every grained query.
+        # ``make_date`` propagates NULL, so a missing year stays NULL.
+        return "MAKE_DATE(CAST({col} AS INTEGER), 1, 1)"
+
+    @classmethod
     def convert_dttm(
         cls, target_type: str, dttm: datetime, db_extra: dict[str, Any] | None = None
     ) -> str | None:
