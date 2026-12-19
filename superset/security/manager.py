@@ -2130,7 +2130,7 @@ def _sql_filters_modified(
 #: types store their metrics under control-specific keys (``metric`` for
 #: big number, ``x``/``y``/``size`` for bubble, and so on); a guest requesting
 #: the exact stored value reads nothing beyond what the chart already shows.
-_STORED_METRIC_PARAMS = (
+_STORED_METRIC_PARAMS: tuple[str, ...] = (
     "metrics",
     "metric",
     "percent_metrics",
@@ -2145,8 +2145,9 @@ _STORED_METRIC_PARAMS = (
 
 #: Chart params keys that hold the columns/group-bys a chart renders, across
 #: the control names chart types use for them (``entity``/``series`` for
-#: bubble and world map, ``granularity_sqla`` for the temporal axis, etc.).
-_STORED_COLUMN_PARAMS = (
+#: bubble and world map, ``granularity_sqla`` for the temporal axis,
+#: ``groupbyRows``/``groupbyColumns`` for pivot tables, etc.).
+_STORED_COLUMN_PARAMS: tuple[str, ...] = (
     "columns",
     "groupby",
     "all_columns",
@@ -2155,6 +2156,8 @@ _STORED_COLUMN_PARAMS = (
     "series_columns",
     "x_axis",
     "granularity_sqla",
+    "groupbyRows",
+    "groupbyColumns",
 )
 
 
