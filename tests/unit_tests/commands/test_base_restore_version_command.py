@@ -61,6 +61,13 @@ def _validate_context(entity: MagicMock) -> Iterator[None]:
             return_value=entity,
         ),
         patch("superset.commands.version_restore.security_manager") as mock_sec,
+        # The chart/dataset commands re-run the create/update data-access check
+        # on the restored snapshot, resolving its data source first. That hook
+        # is not what these base-command tests exercise (and the MagicMock
+        # entity has no resolvable version), so stub its resolution to a no-op.
+        patch.object(
+            BaseRestoreVersionCommand, "_resolve_target_version", return_value=None
+        ),
     ):
         mock_sec.raise_for_editorship = MagicMock(return_value=None)
         yield
