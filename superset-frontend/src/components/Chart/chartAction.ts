@@ -32,6 +32,7 @@ import {
   DataMask,
   DatasourceType,
   LatestQueryFormData,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import type { ControlStateMapping } from '@superset-ui/chart-controls';
@@ -501,7 +502,7 @@ const v1ChartDataRequest = async (
   // consumer of the (shared) chart-data task — a later cancel/navigate-away from
   // this tab then detaches only this tab rather than aborting a task another tab
   // of the same user is still awaiting.
-  const body = JSON.stringify(
+  const body = stringifyWithBigInt(
     asyncMode ? { ...payload, async_mode: true, tab_id: getTabId() } : payload,
   );
 
@@ -1094,7 +1095,8 @@ export function redirectSQLLab(
       resultType: 'query',
     })
       .then(({ json }) => {
-        if (!json.result || json.result.length === 0) {
+        // ``query`` is omitted for roles without "can view query on Dashboard".
+        if (!json.result?.[0]?.query) {
           dispatch(addDangerToast(t('No SQL query found')));
           return;
         }
