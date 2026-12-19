@@ -326,8 +326,19 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
         // is measured from there too and a scroll moves neither.
         const x = origin ? clientX - origin.left : clientX;
         const y = origin ? clientY - origin.top : clientY;
+        // The canvas carries on below its last row.
+        //
+        // Every other grid is tested against its container's box, which
+        // reaches past the rows its children fill (see `bounds`). The root
+        // grid has no container, so its box stops at its content -- and the
+        // page below the canvas then belonged to no grid at all, which is
+        // where a widget dragged out of a group to the end of the canvas is
+        // let go. Finding nothing there, the drag went on reading the gesture
+        // as a move inside the group, so the widget stayed in it and the
+        // group stretched down to hold it.
+        const bottom = grid.depth === 0 ? Infinity : hit.bottom;
         const over =
-          x >= hit.left && x <= hit.right && y >= hit.top && y <= hit.bottom;
+          x >= hit.left && x <= hit.right && y >= hit.top && y <= bottom;
         // The innermost wins, as it does for presses: a nested grid is always
         // inside its container's, so both match and the deeper one is meant.
         if (over && (!found || grid.depth > found.grid.depth)) {
