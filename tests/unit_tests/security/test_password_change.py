@@ -329,7 +329,7 @@ def test_enforcement_redirects_to_profile_page(enforcement_app: Flask) -> None:
 def test_enforcement_skips_unreachable_profile_page_falls_back_to_logout(
     enforcement_app: Flask,
 ) -> None:
-    # A role without `can_read` on `user` (any custom role not based on
+    # A role without `can_userinfo` on `UserInfo` (any custom role not based on
     # Admin/Alpha/Gamma) can't reach `UserInfoView.list`: redirecting there
     # anyway would hit FAB's own access-denied redirect (to login), which,
     # since the user is already authenticated, bounces to the index, which
@@ -352,7 +352,9 @@ def test_enforcement_skips_unreachable_profile_page_falls_back_to_logout(
     assert resp.status_code == 302
     assert resp.headers["Location"].endswith("/logout")
     mock_url_for.assert_called_once_with("AuthDBView.logout")
-    enforcement_app.appbuilder.sm.has_access.assert_called_with("can_read", "user")
+    enforcement_app.appbuilder.sm.has_access.assert_called_with(
+        "can_userinfo", "UserInfo"
+    )
     assert any(
         "does not have access" in call.args[0] for call in mock_flash.call_args_list
     )
