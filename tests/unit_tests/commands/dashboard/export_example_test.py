@@ -33,6 +33,7 @@ from superset.commands.dashboard.export_example import (
     export_dataset_data,
     export_dataset_yaml,
     ExportExampleCommand,
+    prune_excluded_references,
     remap_position,
     sanitize_filename,
 )
@@ -637,3 +638,12 @@ def test_remap_position_tolerates_null_children() -> None:
 
     assert result["ROOT_ID"]["children"] is None
     assert result["CHART-a"]["meta"]["uuid"] == "uuid-a"
+
+
+def test_prune_excluded_references_accepts_null_native_filters() -> None:
+    """A null filter list is pruned to an empty list instead of failing."""
+    json_metadata: dict[str, Any] = {"native_filter_configuration": None}
+
+    prune_excluded_references(json_metadata, {1}, {7})
+
+    assert json_metadata["native_filter_configuration"] == []

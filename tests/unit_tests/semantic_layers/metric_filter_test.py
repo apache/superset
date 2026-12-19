@@ -561,7 +561,26 @@ def test_incompatible_dashboard_time_range_is_refused(
     payload["form_data"] = {"extra_form_data": {"time_range": time_range}}
     response: TestResponse = client.post("/api/v1/chart/data", json=payload)
     assert response.status_code == 400, response.json
-    assert "not supported in this query" in str(response.json)
+    assert "The filter on 'order_date' can't be combined" in str(response.json)
+    assert "Remove the filter" in str(response.json)
+    narrowed_view[1].get_table.assert_not_called()
+
+
+def test_chart_grouped_by_unreachable_dimension_says_what_to_change(
+    client: FlaskClient,
+    full_api_access: None,
+    narrowed_view: tuple[SemanticView, MagicMock],
+) -> None:
+    """Grouping by a dimension the metric can't reach names it and the remedy."""
+    payload: dict[str, Any] = _request([])
+    payload["queries"][0]["columns"] = ["category", "region"]
+    response: TestResponse = client.post("/api/v1/chart/data", json=payload)
+    assert response.status_code == 400, response.json
+    assert response.json is not None
+    assert response.json["message"] == (
+        "Error: 'region' can't be reached from the selected metrics. "
+        "Remove it, or choose a dimension these metrics share."
+    )
     narrowed_view[1].get_table.assert_not_called()
 
 
@@ -585,5 +604,6 @@ def test_chart_filter_on_incompatible_dimension_is_still_refused(
     """The chart's own predicates fail closed rather than silently widening."""
     response: TestResponse = client.post("/api/v1/chart/data", json=_request([filter_]))
     assert response.status_code == 400, response.json
-    assert "not supported in this query" in str(response.json)
+    assert f"The filter on '{filter_['col']}' can't be combined" in str(response.json)
+    assert "Remove the filter" in str(response.json)
     narrowed_view[1].get_table.assert_not_called()
