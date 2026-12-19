@@ -1388,8 +1388,7 @@ def test_get_engine_spec_unrecognized_driver_prefers_python_connector() -> None:
     definition order) when the driver string matches no registered spec exactly.
     For Databricks that fallback must land on the modern Python connector, not
     the legacy Hive spec, whose ``execute()`` passes an ``async`` kwarg that the
-    real ``databricks.sql.client.Cursor`` rejects (SUPERSET-PYTHON-179V,
-    apache/superset#24786).
+    real ``databricks.sql.client.Cursor`` rejects (apache/superset#24786).
     """
     from superset.db_engine_specs import get_engine_spec
     from superset.db_engine_specs.databricks import (

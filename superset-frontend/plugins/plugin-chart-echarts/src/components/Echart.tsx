@@ -24,11 +24,13 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useCallback,
+  useContext,
   Ref,
   useState,
 } from 'react';
 import { useSelector } from 'react-redux';
 import { ensureIsArray } from '@superset-ui/core';
+import { useNonTextContrastColor } from '@superset-ui/core/components';
 import type GlobalModel from 'echarts/types/src/model/Global';
 import type CartesianAxisModel from 'echarts/types/src/coord/cartesian/AxisModel';
 
@@ -59,6 +61,7 @@ import {
   GridComponent,
   VisualMapComponent,
   LegendComponent,
+  type LegendComponentOption,
   DataZoomComponent,
   type DataZoomComponentOption,
   ToolboxComponent,
@@ -76,6 +79,7 @@ import {
 } from '../types';
 import { DEFAULT_LOCALE } from '../constants';
 import { mergeEchartsThemeOverrides } from '../utils/themeOverrides';
+import { ChartLegendNamesContext } from './ChartLegendNamesContext';
 import { loadLocale } from './echartsLocale';
 import type { SpacedXAxisFormatter } from '../utils/formatters';
 
@@ -169,6 +173,7 @@ function Echart(
   ref: Ref<EchartsHandler>,
 ) {
   const theme = useTheme();
+  const axisLineColor = useNonTextContrastColor('colorSplit');
   const divRef = useRef<HTMLDivElement>(null);
   if (refs) {
     // eslint-disable-next-line no-param-reassign
@@ -182,6 +187,24 @@ function Echart(
     [selectedValues],
   );
   const previousSelection = useRef<string[]>([]);
+
+  const reportLegendNames = useContext(ChartLegendNamesContext);
+  const legend = echartOptions.legend as
+    | LegendComponentOption
+    | LegendComponentOption[]
+    | undefined;
+  useEffect(() => {
+    if (!reportLegendNames) return;
+
+    const legends = ensureIsArray(legend).filter(option =>
+      Array.isArray(option?.data),
+    );
+    const names = legends
+      .flatMap(option => option.data ?? [])
+      .map(item => (typeof item === 'string' ? item : item?.name))
+      .filter((name): name is string => typeof name === 'string');
+    reportLegendNames(legends.length ? [...new Set(names)] : undefined);
+  }, [legend, reportLegendNames]);
 
   useImperativeHandle(ref, () => ({
     getEchartInstance: () => chartRef.current,
@@ -277,30 +300,36 @@ function Echart(
             label: { color: antdTheme.colorText },
           },
         } as any;
-        if (options?.xAxis) {
-          echartsTheme.xAxis = {
-            axisLine: { lineStyle: { color: antdTheme.colorSplit } },
-            axisLabel: { color: antdTheme.colorTextSecondary },
-            splitLine: { lineStyle: { color: antdTheme.colorSplit } },
-            minorSplitLine: {
-              lineStyle: { color: antdTheme.colorBorderSecondary },
-            },
-          };
-        }
-        if (options?.yAxis) {
-          echartsTheme.yAxis = {
-            axisLine: { lineStyle: { color: antdTheme.colorSplit } },
-            axisLabel: { color: antdTheme.colorTextSecondary },
-            splitLine: { lineStyle: { color: antdTheme.colorSplit } },
-            minorSplitLine: {
-              lineStyle: { color: antdTheme.colorBorderSecondary },
-            },
-          };
-        }
+        const axisDefaults = {
+          axisLine: { lineStyle: { color: axisLineColor } },
+          axisLabel: { color: antdTheme.colorTextSecondary },
+          splitLine: { lineStyle: { color: axisLineColor } },
+          minorSplitLine: {
+            lineStyle: { color: antdTheme.colorBorderSecondary },
+          },
+        };
+        if (options?.xAxis) echartsTheme.xAxis = axisDefaults;
+        if (options?.yAxis) echartsTheme.yAxis = axisDefaults;
         return echartsTheme;
       };
 
       const baseTheme = getEchartsTheme(echartOptions);
+      // Array-shaped axes (e.g. dual y-axis) replace an object-shaped theme
+      // default wholesale when merged, so lay the defaults under each axis
+      // entry first; the chart's explicit axis settings still win.
+      const withPerAxisDefaults = (axisKey: 'xAxis' | 'yAxis') => {
+        const axes = echartOptions?.[axisKey];
+        if (!Array.isArray(axes) || !baseTheme[axisKey]) return {};
+        return {
+          [axisKey]: axes.map(axis =>
+            mergeEchartsThemeOverrides(baseTheme[axisKey], axis),
+          ),
+        };
+      };
+      const themedAxisOptions = {
+        ...withPerAxisDefaults('xAxis'),
+        ...withPerAxisDefaults('yAxis'),
+      };
       const globalOverrides = theme.echartsOptionsOverrides || {};
       const chartOverrides = vizType
         ? theme.echartsOptionsOverridesByChartType?.[vizType] || {}
@@ -326,6 +355,7 @@ function Echart(
         ariaDefault,
         baseTheme,
         echartOptions,
+        themedAxisOptions,
         globalOverrides,
         chartOverrides,
         animationOverride,
@@ -433,6 +463,7 @@ function Echart(
     queryEventHandlers,
     zrEventHandlers,
     theme,
+    axisLineColor,
     vizType,
   ]);
 

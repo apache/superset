@@ -259,13 +259,17 @@ class TagRestApi(BaseSupersetModelRestApi):
             all_tagged_objects: set[tuple[str, int]] = set()
             all_skipped_tagged_objects: set[tuple[str, int]] = set()
             for tag in item.get("tags"):
-                tagged_item: dict[str, Any] = self.add_model_schema.load(
-                    {
-                        "name": tag.get("name"),
-                        "description": tag.get("description"),
-                        "objects_to_tag": tag.get("objects_to_tag"),
-                    }
-                )
+                # Only forward the fields the caller actually provided:
+                # ``objects_to_tag`` is optional, and passing it as an
+                # explicit ``None`` fails the load below because the field
+                # does not allow null values.
+                tag_payload: dict[str, Any] = {
+                    "name": tag.get("name"),
+                    "description": tag.get("description"),
+                }
+                if tag.get("objects_to_tag") is not None:
+                    tag_payload["objects_to_tag"] = tag["objects_to_tag"]
+                tagged_item: dict[str, Any] = self.add_model_schema.load(tag_payload)
                 (
                     objects_tagged,
                     objects_skipped,

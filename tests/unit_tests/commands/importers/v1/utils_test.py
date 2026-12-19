@@ -523,6 +523,64 @@ class TestLoadConfigs:
         _assert_logged_as_warning(caplog, "Schema validation failed")
 
     @patch("superset.commands.importers.v1.utils.db")
+    def test_missing_password_validation_failure_logged_as_debug(
+        self, mock_db: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The "must provide a password for a masked field" rejection raised
+        by ``ImportV1DatabaseSchema.validate_password`` (a `_schema`-level
+        error) is the expected, user-recoverable outcome of importing a
+        bundle without supplying a replacement value, not a server-side
+        problem. It must be logged at DEBUG, not WARNING, so it doesn't
+        reach error-tracking (e.g. Sentry) as noise."""
+        from marshmallow import fields, Schema, validates_schema
+        from marshmallow.exceptions import ValidationError
+
+        from superset.commands.importers.v1.utils import load_configs
+
+        class _MaskedPasswordSchema(Schema):
+            uuid = fields.UUID(required=True)
+            database_name = fields.String(required=True)
+            sqlalchemy_uri = fields.String(required=True)
+            password = fields.String(required=False, allow_none=True)
+
+            @validates_schema
+            def validate_password(self, data: Any, **kwargs: Any) -> None:
+                if data.get("password") is None:
+                    raise ValidationError("Must provide a password for the database")
+
+        mock_db.session.query.return_value.all.return_value = []
+
+        contents = {
+            "databases/masked.yaml": (
+                "uuid: 6ff1d5b3-4b0f-4c6a-9d2f-9c8b7a6e5d4c\n"
+                "database_name: masked\n"
+                "sqlalchemy_uri: postgres://XXXXXXXXXX@localhost/db\n"
+            ),
+        }
+        exceptions: list[ValidationError] = []
+
+        caplog.set_level(logging.DEBUG)
+        configs = load_configs(
+            contents,
+            {"databases/": _MaskedPasswordSchema()},
+            {},
+            exceptions,
+            {},
+            {},
+            {},
+            {},
+        )
+
+        assert "databases/masked.yaml" not in configs
+        assert len(exceptions) == 1
+        matching = [
+            r for r in caplog.records if "Schema validation failed" in r.getMessage()
+        ]
+        assert matching, "no 'Schema validation failed' log record found"
+        assert all(r.levelno == logging.DEBUG for r in matching)
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    @patch("superset.commands.importers.v1.utils.db")
     def test_uuid_present_loads_successfully(self, mock_db: MagicMock) -> None:
         """Control: a well-formed databases config loads with no exceptions."""
         from marshmallow.exceptions import ValidationError
@@ -624,7 +682,7 @@ class TestLoadConfigsNonMappingYaml:
         """YAML that ``load_yaml`` cannot parse raises a ValidationError
         *before* ``config`` is assigned. The ``except ValidationError``
         handler's ``isinstance(config, dict)`` diagnostic must not then crash
-        with an UnboundLocalError (regression for SUPERSET-PYTHON-176W)."""
+        with an UnboundLocalError."""
         from superset.commands.importers.v1.utils import load_configs
         from superset.databases.schemas import ImportV1DatabaseSchema
         from superset.models.core import Database
@@ -633,7 +691,7 @@ class TestLoadConfigsNonMappingYaml:
         Database.metadata.create_all(engine)  # pylint: disable=no-member
 
         # An unterminated quoted scalar raises yaml.scanner.ScannerError,
-        # mirroring the malformed chart YAML seen in the Sentry report.
+        # mirroring a malformed chart YAML export.
         contents = {"databases/malformed.yaml": 'key: "unterminated string'}
         exceptions: list[ValidationError] = []
 
@@ -941,3 +999,93 @@ def test_get_contents_from_bundle_non_utf8_member() -> None:
 
     assert excinfo.value.message == "File metadata.yaml is not valid UTF-8"
     assert isinstance(excinfo.value.__cause__, UnicodeDecodeError)
+
+
+UNKNOWN = ["Unknown field."]
+
+
+@pytest.mark.parametrize(
+    "messages, expected_paths, expected_remaining",
+    [
+        pytest.param({"cluster": UNKNOWN}, [("cluster",)], None, id="top-level"),
+        pytest.param(
+            {"extra": {"zz": UNKNOWN}}, [("extra", "zz")], None, id="nested-object"
+        ),
+        pytest.param(
+            {"columns": {3: {"foo": UNKNOWN}}},
+            [("columns", 3, "foo")],
+            None,
+            id="nested-list-index",
+        ),
+        pytest.param(
+            {"_schema": UNKNOWN},
+            [],
+            {"_schema": UNKNOWN},
+            id="schema-entry-never-unknown",
+        ),
+        pytest.param(
+            {
+                "uuid": ["Not a valid UUID."],
+                "cluster": UNKNOWN,
+                "extra": {"a": ["Not a valid integer."], "zz": UNKNOWN},
+            },
+            [("cluster",), ("extra", "zz")],
+            {"uuid": ["Not a valid UUID."], "extra": {"a": ["Not a valid integer."]}},
+            id="mixed-unknown-and-real",
+        ),
+        pytest.param(
+            {"x": ["Unknown field.", "Not a valid integer."]},
+            [],
+            {"x": ["Unknown field.", "Not a valid integer."]},
+            id="unknown-plus-other-error-on-same-key-is-real",
+        ),
+    ],
+)
+def test_split_unknown_field_errors(
+    messages: dict[Any, Any],
+    expected_paths: list[tuple[Any, ...]],
+    expected_remaining: Any,
+) -> None:
+    from superset.commands.importers.v1.utils import split_unknown_field_errors
+
+    assert split_unknown_field_errors(messages) == (expected_paths, expected_remaining)
+
+
+@pytest.mark.parametrize(
+    "paths, expected",
+    [
+        pytest.param(
+            [("cluster",), ("extra", "zz"), ("columns", 1, "foo")],
+            {"extra": {"a": 1}, "columns": [{"name": "a"}, {"name": "b"}]},
+            id="dict-keys-and-list-items",
+        ),
+        pytest.param(
+            [("columns", 0)],
+            {
+                "cluster": "x",
+                "extra": {"zz": 1, "a": 1},
+                "columns": [{"name": "b", "foo": 2}],
+            },
+            id="list-index",
+        ),
+        pytest.param(
+            [("gone",), ("extra", "a", "deeper"), ("columns", 5, "foo")],
+            {
+                "cluster": "x",
+                "extra": {"zz": 1, "a": 1},
+                "columns": [{"name": "a"}, {"name": "b", "foo": 2}],
+            },
+            id="missing-paths-are-skipped",
+        ),
+    ],
+)
+def test_remove_paths(paths: list[tuple[Any, ...]], expected: dict[str, Any]) -> None:
+    from superset.commands.importers.v1.utils import remove_paths
+
+    config: dict[str, Any] = {
+        "cluster": "x",
+        "extra": {"zz": 1, "a": 1},
+        "columns": [{"name": "a"}, {"name": "b", "foo": 2}],
+    }
+    remove_paths(config, paths)
+    assert config == expected

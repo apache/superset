@@ -69,7 +69,7 @@ def mock_query():
     query.database.db_engine_spec = MagicMock()
     query.database.db_engine_spec.engine = "postgresql"
     query.database.mutate_sql_based_on_config.side_effect = lambda sql_, **kwargs: sql_
-    query.raise_for_access = MagicMock()
+    query.raise_for_results_access = MagicMock()
     return query
 
 
@@ -122,7 +122,7 @@ def test_validate_access_denied(mock_db, mock_query):
     """Test validate raises exception when access is denied."""
     mock_query_result = mock_db.session.query.return_value.filter_by.return_value
     mock_query_result.one_or_none.return_value = mock_query
-    mock_query.raise_for_access.side_effect = SupersetSecurityException(
+    mock_query.raise_for_results_access.side_effect = SupersetSecurityException(
         Mock(message="Access denied")
     )
 
@@ -142,7 +142,7 @@ def test_validate_jinja_template_error(mock_db, mock_query):
     """Test validate converts a Jinja TemplateError into a 400 error."""
     mock_query_result = mock_db.session.query.return_value.filter_by.return_value
     mock_query_result.one_or_none.return_value = mock_query
-    mock_query.raise_for_access.side_effect = TemplateSyntaxError(
+    mock_query.raise_for_results_access.side_effect = TemplateSyntaxError(
         "unexpected end of template", lineno=1
     )
 
@@ -165,7 +165,7 @@ def test_validate_success(mock_db, mock_query):
     command.validate()
 
     assert command._query == mock_query
-    mock_query.raise_for_access.assert_called_once()
+    mock_query.raise_for_results_access.assert_called_once()
 
 
 def test_csv_generation_with_select_sql(mocker, mock_query, mock_result_proxy):
