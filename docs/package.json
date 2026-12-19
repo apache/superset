@@ -116,7 +116,6 @@
     "qs": "^6.16.1",
     "tinypool": "^2.2.0",
     "swagger-ui-react/**/minimatch": "^11.0.1",
-    "docusaurus-plugin-openapi-docs/**/js-yaml": "^4.3.0",
     "**/file-loader/schema-utils": "^4.3.0",
     "**/null-loader/schema-utils": "^4.3.0",
     "**/url-loader/schema-utils": "^4.3.0"
