@@ -20,6 +20,7 @@ from typing import Optional, Union
 import pandas as pd
 from flask_babel import gettext as _
 from pandas import DataFrame
+from pandas.tseries.frequencies import to_offset
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.core import DTTM_ALIAS
@@ -38,6 +39,26 @@ def _prophet_parse_seasonality(
         return int(input_value)
     except ValueError:
         return input_value
+
+
+def _future_dates(last: pd.Timestamp, periods: int, freq: str) -> pd.DatetimeIndex:
+    """
+    Return the ``periods`` dates that follow ``last`` at ``freq``.
+
+    Calendar frequencies are anchored to period boundaries, but history is not
+    always dated exactly on one: buckets can be labelled in a timezone other than
+    the one they were truncated in, or resampled to the period end. The dates are
+    generated from the period boundary nearest to ``last`` and then shifted by
+    the history's offset from it, so the first forecast point lands in the next
+    period rather than inside the last period of history.
+    """
+    offset = to_offset(freq)
+    day = last.normalize()
+    after = offset.rollforward(day)
+    before = after if after == day else after - offset
+    anchor = before if last - before <= after - last else after
+    dates = pd.date_range(anchor, periods=periods + 1, freq=offset)[1:]
+    return dates + (last - anchor)
 
 
 def _prophet_fit_and_predict(  # pylint: disable=too-many-arguments
@@ -73,7 +94,18 @@ def _prophet_fit_and_predict(  # pylint: disable=too-many-arguments
         df["ds"] = df["ds"].dt.tz_convert(None)
     try:
         model.fit(df)
-        future = model.make_future_dataframe(periods=periods, freq=freq)
+        history = pd.Series(model.history_dates)
+        future = DataFrame(
+            {
+                "ds": pd.concat(
+                    [
+                        history,
+                        pd.Series(_future_dates(history.iloc[-1], periods, freq)),
+                    ],
+                    ignore_index=True,
+                )
+            }
+        )
         forecast = model.predict(future)[["ds", "yhat", "yhat_lower", "yhat_upper"]]
     except Exception as ex:  # noqa: BLE001
         raise InvalidPostProcessingError(

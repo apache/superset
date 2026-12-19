@@ -58,6 +58,7 @@ from superset.sql.parse import (
     KustoKQLStatement,
     LimitMethod,
     Partition,
+    partition_macro_table,
     process_jinja_sql,
     remove_quotes,
     RLSMethod,
@@ -7862,6 +7863,36 @@ def test_process_jinja_sql_rendered_sql_keeps_partition_macro_tables(
     }
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_process_jinja_sql_partition_macros_only(
+    mocker: MockerFixture,
+    engine: str,
+) -> None:
+    """
+    ``partition_macros_only=True`` extracts only the tables named in partition
+    macros without rendering the template or parsing the SQL body.
+    """
+    database = mocker.MagicMock(backend=engine)
+    database.db_engine_spec.engine = engine
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    result = process_jinja_sql(sql=sql, database=database, partition_macros_only=True)
+
+    assert result.tables == {Table(table="bar", schema="foo")}
+    assert result.script.statements == []
+
+    for conflicting_rendered_sql in ("SELECT 1", ""):
+        with pytest.raises(ValueError, match="partition_macros_only"):
+            process_jinja_sql(
+                sql=sql,
+                database=database,
+                rendered_sql=conflicting_rendered_sql,
+                partition_macros_only=True,
+            )
+
+
 @pytest.mark.parametrize(
     "sql, engine, expected",
     [
@@ -7935,6 +7966,7 @@ def test_remove_quotes() -> None:
     assert remove_quotes("'foo'") == "foo"
     assert remove_quotes("`foo`") == "foo"
     assert remove_quotes("'foo`") == "'foo`"
+    assert remove_quotes("") == ""
 
 
 @pytest.mark.parametrize(
@@ -10721,3 +10753,31 @@ def test_has_aliases_not_a_select() -> None:
     """A statement without an outermost SELECT can't be checked for aliases."""
     statement = SQLStatement("SHOW TABLES", "trino")
     assert statement._has_aliases("SHOW TABLES", {0: "_col0"}) is False
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("t", Table("t")),
+        ("s.t", Table("t", "s")),
+        ("c.s.t", Table("t", "s", "c")),
+        (' s . "t" ', Table("t", "s")),
+    ],
+)
+def test_partition_macro_table(name: str, expected: Table) -> None:
+    """
+    A partition macro's table name is read as ``[[catalog.]schema.]table``.
+    """
+    assert partition_macro_table(name) == expected
+
+
+@pytest.mark.parametrize(
+    "name", ["", "a.b.c.d", "s.", ".t", "s..t", '""', 'x.""', '"".t']
+)
+def test_partition_macro_table_rejects_a_malformed_name(name: str) -> None:
+    """
+    A malformed partition macro table name is a parse error, not a raw
+    ``TypeError`` or ``IndexError``.
+    """
+    with pytest.raises(SupersetParseError, match="Invalid table name"):
+        partition_macro_table(name)

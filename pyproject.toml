@@ -233,6 +233,8 @@ fastmcp = [
     # Security: CVE-2026-53537, CVE-2026-53538, CVE-2026-53539, CVE-2026-53540
     # - python-multipart (pulled in transitively via fastmcp-slim and mcp).
     "python-multipart>=0.0.33",
+    # The PNG chart preview kills a timed-out capture's browser process tree.
+    "psutil>=5.9.0,<8.0",
 ]
 # sqlalchemy-firebird >=2.0.0 unconditionally requires SQLAlchemy 2.0 on
 # Python >=3.8 (which covers Superset's >=3.11 floor), with no dual-compat
@@ -280,7 +282,7 @@ ocient = [
     "geojson",
 ]
 openobserve = ["sqlalchemy-openobserve>=0.1.1, <0.2"]
-opteryx = ["opteryx-sqlalchemy>=0.0.16, <0.1"]
+opteryx = ["opteryx-sqlalchemy>=0.0.17, <0.1"]
 oracle = ["oracledb>=26.2.0, <27"]
 parseable = ["sqlalchemy-parseable>=0.1.6,<0.2.0"]
 pinot = ["pinotdb[sqlalchemy]>=9.2.2, <10.0.0"]
