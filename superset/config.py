@@ -1728,6 +1728,44 @@ EXTENSIONS_PERSISTENT_STORAGE: dict[str, Any] = {
 # store cache keys by datasource UID (via CacheKey) for custom processing/invalidation
 STORE_CACHE_KEYS_IN_METADATA_DB = False
 
+# Extra checks for `superset doctor`, added after the built-in ones: a list of
+# superset.doctor.checks.Check objects or their import paths, such as
+# "my_company.doctor.vpn_check". A check's `needs` lists what it touches
+# ("config", "metadata_db", "network" and/or "write"); checks that need "write"
+# only run when asked for.
+DOCTOR_EXTRA_CHECKS: list[Any] = []
+
+# Limits that `superset doctor` checks compare against. Set only the keys you
+# change; a key left out keeps the default below.
+DOCTOR_THRESHOLDS: dict[str, Any] = {
+    # In force mode each auto refresh bypasses the cache for every open viewer,
+    # so dashboards that refresh more often than this (seconds) are reported.
+    "force_refresh_min_seconds": 60,
+    # Newest `logs` row ids read when chart data requests are analyzed. The
+    # table has no index on action, so the scan is bounded by id, not by time.
+    "scan_cap": 200_000,
+    # Cache usage check (superset.doctor.usage): a chart is judged with at
+    # least `min_requests` requests and reported when its hit rate is below
+    # `low_hit_rate`, `min_misses` of its misses are avoidable, its p90 miss
+    # takes `slow_p90_ms` ms or more (from `min_p90_misses` timed misses), its
+    # distinct query payloads are `split_ratio` of its requests or more, or it
+    # is forced `min_forces` times and `force_factor` times per cache expiry.
+    # A cache timeout is suggested from `min_expired_misses` expired repeats
+    # logged after the chart's last change, at most `max_timeout_factor` times
+    # the current timeout and never above `max_suggested_timeout` seconds.
+    "min_requests": 20,
+    "low_hit_rate": 0.5,
+    "min_misses": 5,
+    "min_p90_misses": 10,
+    "slow_p90_ms": 5000,
+    "split_ratio": 0.5,
+    "min_forces": 10,
+    "force_factor": 3,
+    "min_expired_misses": 5,
+    "max_timeout_factor": 4,
+    "max_suggested_timeout": 3600,
+}
+
 # Cache timeout (in seconds) specifically for native dashboard filter option queries.
 # Native filter queries use `DATA_CACHE_CONFIG` as their backend, but their TTL can be
 # configured independently here because they often require fresher data (e.g., for
