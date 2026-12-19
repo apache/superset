@@ -630,9 +630,9 @@ def test_motherduck_metadata() -> None:
 
 def _keyed_duckdb_database(path: Path) -> "Database":
     """
-    A DuckDB ``Database`` backed by a file with a ``customers`` table and an
+    A DuckDB ``Database`` backed by a file with a ``customers`` table, an
     ``orders`` table that has a primary key and a foreign key to
-    ``customers``.
+    ``customers``, and an ``events`` table that has no primary key.
     """
     from sqlalchemy import create_engine, text
 
@@ -649,6 +649,8 @@ def _keyed_duckdb_database(path: Path) -> "Database":
                 "status VARCHAR)"
             )
         )
+        # A table with no primary key.
+        conn.execute(text("CREATE TABLE events (status VARCHAR)"))
     engine.dispose()
 
     return Database(database_name="duck", sqlalchemy_uri=f"duckdb:///{path}")
@@ -668,6 +670,21 @@ def test_get_table_metadata_primary_key(tmp_path: Path) -> None:
 
     assert metadata["primaryKey"]["column_names"] == ["id"]
     assert metadata["primaryKey"]["type"] == "pk"
+
+
+def test_get_table_metadata_without_primary_key(tmp_path: Path) -> None:
+    """
+    ``DuckDBEngineSpec.get_table_metadata`` returns an empty ``primaryKey``,
+    with no name, no columns and no ``type``, for a DuckDB table without one.
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / "keys.duckdb")
+
+    metadata = DuckDBEngineSpec.get_table_metadata(database, Table("events"))
+
+    assert metadata["primaryKey"] == {"name": None, "column_names": []}
 
 
 def test_get_table_metadata_foreign_keys(tmp_path: Path) -> None:
