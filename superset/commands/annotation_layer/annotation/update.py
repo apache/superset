@@ -48,7 +48,9 @@ class UpdateAnnotationCommand(BaseAnnotationCommand):
         return AnnotationDAO.update(self._model, self._properties)
 
     def validate(self) -> None:
-        self._model = AnnotationDAO.find_by_id(self._model_id)
+        model_id = self._model_id
+        assert model_id is not None
+        self._model = AnnotationDAO.find_by_id(model_id)
         if not self._model:
             raise AnnotationNotFoundError()
         if self._layer_id is not None and self._model.layer_id != self._layer_id:
