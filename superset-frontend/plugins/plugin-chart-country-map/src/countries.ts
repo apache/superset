@@ -86,6 +86,7 @@ import french_polynesia from './countries/french_polynesia.geojson';
 import gabon from './countries/gabon.geojson';
 import gambia from './countries/gambia.geojson';
 import germany from './countries/germany.geojson';
+import germany_districts from './countries/germany_districts.geojson';
 import ghana from './countries/ghana.geojson';
 import greece from './countries/greece.geojson';
 import greenland from './countries/greenland.geojson';
@@ -290,6 +291,7 @@ export const countries = {
   gabon,
   gambia,
   germany,
+  germany_districts,
   ghana,
   greece,
   greenland,
@@ -432,14 +434,14 @@ export const countryOptions = Object.keys(countries).map(x => {
   if (x === 'italy_regions') {
     return [x, 'Italy (regions)'];
   }
-  if (x === 'italy_regions_and_autonomous_provinces') {
-    return [x, 'Italy (regions and autonomous provinces)'];
-  }
   if (x === 'france_regions') {
     return [x, 'France (regions)'];
   }
   if (x === 'france_overseas') {
     return [x, 'France (with overseas)'];
+  }
+  if (x === 'germany_districts') {
+    return [x, 'Germany (districts)'];
   }
   if (x === 'turkey_regions') {
     return [x, 'Turkey (regions)'];
