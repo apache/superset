@@ -21,6 +21,8 @@ import {
   useTheme,
   type SupersetTheme,
 } from '@apache-superset/core/theme';
+import { colord, extend } from 'colord';
+import namesPlugin from 'colord/plugins/names';
 import { ColorSchemeEnum } from '@superset-ui/chart-controls';
 import { CustomCellRendererProps } from '@superset-ui/core/components/ThemedAgGridReact';
 import { BasicColorFormatterType, InputColumn, ValueRange } from '../types';
@@ -115,6 +117,12 @@ function cellOffset({
   return Math.round((Math.min(negExtent + value, negExtent) / tot) * 100);
 }
 
+// Theme tokens may be named CSS colors
+extend([namesPlugin]);
+
+// 0x50 / 0xff, the tint the `${color}50` hex suffix gave
+const CELL_BAR_ALPHA = 0x50 / 0xff;
+
 /**
  * Cell background color calculation for horizontal bar chart
  */
@@ -131,8 +139,11 @@ function cellBackground({
     return 'transparent'; // Use transparent background when colorPositiveNegative is false
   }
 
-  // Same theme colors as the classic table chart's bars
-  return value < 0 ? `${theme.colorError}50` : `${theme.colorSuccess}50`;
+  // Same theme colors and tint as the classic table chart's bars. colord
+  // accepts any CSS color token, where a hex alpha suffix needs a 6-digit hex.
+  return colord(value < 0 ? theme.colorError : theme.colorSuccess)
+    .alpha(CELL_BAR_ALPHA)
+    .toRgbString();
 }
 
 /**
