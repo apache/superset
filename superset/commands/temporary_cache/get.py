@@ -18,6 +18,7 @@ import logging
 from abc import ABC, abstractmethod
 from typing import Optional
 
+from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
 from superset.commands.base import BaseCommand
@@ -36,6 +37,14 @@ class GetTemporaryCacheCommand(BaseCommand, ABC):
             return self.get(self._cmd_params)
         except SQLAlchemyError as ex:
             logger.exception("Error running get command")
+            raise TemporaryCacheGetFailedError() from ex
+        except (RedisError, OSError) as ex:
+            # A cache-backend connection/timeout error (e.g. a Redis socket
+            # timeout) is transient and shouldn't surface as an unhandled
+            # 500 to the client; degrade to a typed, warning-logged error.
+            logger.warning(
+                "Cache backend error while running get command", exc_info=True
+            )
             raise TemporaryCacheGetFailedError() from ex
 
     def validate(self) -> None:

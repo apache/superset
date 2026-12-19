@@ -79,6 +79,7 @@ const activityProps = {
   activityData: mockData,
   setActiveChild: mockSetActiveChild,
   user: { userId: '1' },
+  canSqlLab: true,
   isFetchingActivityData: false,
 };
 
@@ -87,6 +88,7 @@ const activityEditedTabProps = {
   activityData: mockData,
   setActiveChild: mockSetActiveChild,
   user: { userId: '1' },
+  canSqlLab: true,
   isFetchingActivityData: false,
 };
 
@@ -95,6 +97,7 @@ const activityViewedTabProps = {
   activityData: mockData,
   setActiveChild: mockSetActiveChild,
   user: { userId: '1' },
+  canSqlLab: true,
   isFetchingActivityData: false,
 };
 
@@ -103,6 +106,7 @@ const emptyActivityProps = {
   activityData: {},
   setActiveChild: mockSetActiveChild,
   user: { userId: '1' },
+  canSqlLab: true,
   isFetchingActivityData: false,
 };
 
@@ -154,4 +158,42 @@ test('refetches the Edited tab when refreshKey changes', async () => {
 test('show empty state if there is no data', () => {
   renderActivityTable(emptyActivityProps);
   expect(screen.getByText(/nothing here yet/i)).toBeInTheDocument();
+});
+
+const savedQueryActivityData = {
+  [TableTab.Created]: [
+    {
+      id: 7,
+      label: 'My saved query',
+      sql: 'SELECT 1',
+      changed_on_delta_humanized: '1 day ago',
+    },
+  ],
+};
+
+test('links saved queries to SQL Lab for a user with SQL Lab access', () => {
+  renderActivityTable({
+    ...activityProps,
+    activityData: savedQueryActivityData,
+  });
+  expect(screen.getByText('My saved query').closest('a')).toHaveAttribute(
+    'href',
+    '/sqllab?savedQueryId=7',
+  );
+});
+
+test('shows saved queries as plain text for a user without SQL Lab access', () => {
+  renderActivityTable({
+    ...activityProps,
+    canSqlLab: false,
+    activityData: {
+      ...savedQueryActivityData,
+      [TableTab.Created]: [
+        ...savedQueryActivityData[TableTab.Created],
+        ...mockData[TableTab.Created],
+      ],
+    },
+  });
+  expect(screen.getByText('My saved query').closest('a')).toBeNull();
+  expect(screen.getByText(/dashboard_test/i).closest('a')).not.toBeNull();
 });

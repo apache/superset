@@ -37,7 +37,12 @@ from pydantic import ValidationError
 from superset_core.canvas import GridPlacement, StoredWidget, WidgetResolver
 from superset_core.widgets import PropsVersionError, Widget
 
-from superset.canvas.definition.grid import place_index, swap_places
+from superset.canvas.definition.grid import (
+    drop_into_row,
+    place_index,
+    SpanLimits,
+    swap_places,
+)
 from superset.canvas.definition.pending import PendingWidgetResolver
 from superset.canvas.definition.placements import (
     new_placement_id,
@@ -63,6 +68,7 @@ from superset.canvas.definition.schemas import (
     SetSettingsOp,
     SETTINGS_ID,
     SwapOp,
+    TidyOp,
 )
 from superset.canvas.definition.validation import (
     DefinitionValidationError,
@@ -206,6 +212,28 @@ class WidgetContentError(ValueError):
         )
 
 
+def checked_props(
+    widget: type[Widget], props: dict[str, Any], version: int | None
+) -> dict[str, Any]:
+    """
+    ``props`` written at ``version``, upgraded to ``widget``'s current schema
+    version and checked by its own ``validate_control_values``. Raises
+    ``WidgetContentError`` naming what it refuses.
+    """
+    try:
+        upgraded = current_props(widget, props, version)
+    except ValueError as ex:
+        raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
+    messages: dict[str, list[str]] = {}
+    for error in widget.validate_control_values(upgraded):
+        messages.setdefault(pointer("props", *error["loc"]), []).append(
+            error["message"]
+        )
+    if messages:
+        raise WidgetContentError("props", messages)
+    return upgraded
+
+
 def entity_props(
     widget_type: str,
     props: dict[str, Any],
@@ -226,17 +254,7 @@ def entity_props(
         raise WidgetContentError(
             "widget_type", {"/widgetType": [f"unknown widget {widget_type!r}"]}
         )
-    try:
-        upgraded = current_props(widget, props, version)
-    except ValueError as ex:
-        raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
-    messages: dict[str, list[str]] = {}
-    for error in widget.validate_control_values(upgraded):
-        messages.setdefault(pointer("props", *error["loc"]), []).append(
-            error["message"]
-        )
-    if messages:
-        raise WidgetContentError("props", messages)
+    upgraded = checked_props(widget, props, version)
     try:
         denied = newly_unreadable(upgraded, previous)
     except ValueError as ex:
@@ -316,6 +334,11 @@ class _Applier:
         self.pending = copy.deepcopy(pending)
         self.resolver = PendingWidgetResolver(resolver, self.pending)
         self.new_widget_id = new_widget_id
+        # Grids to tidy: rows evened out, then compacted upward. Nothing else
+        # compacts, so a widget stays where it was put, gaps above included.
+        self.tidy: set[str] = set()
+        # Containers a write took content out of, shrunk back to what is left.
+        self.shrink: set[str] = set()
 
     def is_container(self, node_id: str) -> bool:
         # Placements that no longer resolve keep their stored children but
@@ -391,14 +414,20 @@ class _Applier:
             return self.set_settings(op, logged)
         if isinstance(op, SwapOp):
             return self.swap(op, logged)
+        if isinstance(op, TidyOp):
+            return self.tidy_up(op, logged)
         assert isinstance(op, PlaceOp)  # noqa: S101
         return self.place(op, logged)
 
     def place(self, op: PlaceOp, logged: dict[str, Any]) -> AppliedOperation:
         node = self.node(op.id)
-        layout = self.grid_layout(op.id, self.parent_of(op.id), op.layout)
-        node["layout"] = layout
-        self.bring_forward(op.id, layout)
+        parent_id = self.parent_of(op.id)
+        layout = self.grid_layout(op.id, parent_id, op.layout)
+        # Logged as asked: replaying it drops it into the same row again, and
+        # the change list reads it as a move. Growing to the row's height is
+        # layout help, not a resize anyone asked for.
+        node["layout"] = self.into_row(op.id, parent_id, node.get("layout"), layout)
+        self.bring_forward(op.id, node["layout"])
         return AppliedOperation(
             {**logged, "layout": layout}, [Touch(op.id, FieldGroup.LAYOUT)]
         )
@@ -490,7 +519,9 @@ class _Applier:
 
     def remove(self, op: RemoveOp, logged: dict[str, Any]) -> AppliedOperation:
         self.node(op.id)
-        self._siblings(self.parent_of(op.id)).remove(op.id)
+        parent_id = self.parent_of(op.id)
+        self._siblings(parent_id).remove(op.id)
+        self.shrink.add(parent_id)
         removed = self.subtree(op.id)
         for node_id in removed:
             del self.nodes[node_id]
@@ -543,6 +574,12 @@ class _Applier:
         if not self.node(op.id).get("widgetId"):
             raise ValueError(f"{op.id!r} holds no widget entity, which has a name")
         widget_id, stored = self.widget_of(op.id)
+        widget = self.widget_types.get(stored.widget_type)
+        if widget is None:
+            raise ValueError(f"{op.id!r} does not hold a registered widget")
+        # Its commit saves the widget by its type, so refuse here what that
+        # would refuse, against the operation instead.
+        current_props(widget, stored.props, stored.schema_version)
         if widget_id not in self.resolver.editable({widget_id}):
             raise ValueError(
                 f"you may not change widget {widget_id!r}, which {op.id!r} holds"
@@ -581,6 +618,61 @@ class _Applier:
         )
         others.insert(index, node_id)
         siblings[:] = others
+
+    def into_row(
+        self,
+        node_id: str,
+        parent_id: str,
+        previous: dict[str, Any] | None,
+        layout: dict[str, Any],
+    ) -> dict[str, Any]:
+        """``layout`` dropped into the row it lands on; see ``drop_into_row``."""
+        columns = self.grid_columns(parent_id)
+        if columns is None:
+            return layout
+        return drop_into_row(
+            [
+                self.nodes[child].get("layout") or {}
+                for child in self._siblings(parent_id)
+                if child != node_id
+            ],
+            previous,
+            layout,
+            columns,
+            self.span_limits(node_id),
+        )
+
+    def span_limits(self, node_id: str) -> SpanLimits:
+        resolved = placement_types(
+            {node_id: self.nodes[node_id]}, self.widget_types, self.resolver
+        )
+        widget = resolved.get(node_id)
+        if widget is None:
+            return SpanLimits()
+        return SpanLimits(widget.ui.min_row_span, widget.ui.max_row_span)
+
+    def tidy_up(self, op: TidyOp, logged: dict[str, Any]) -> AppliedOperation:
+        """Even out row heights and close gaps on one grid, or every grid."""
+        if op.parent is None:
+            resolved = placement_types(self.nodes, self.widget_types, self.resolver)
+            grids = [ROOT_ID] + [
+                node_id
+                for node_id, widget in resolved.items()
+                if widget.behavior.grid_columns is not None
+            ]
+        else:
+            if op.parent != ROOT_ID:
+                self.node(op.parent)
+            if self.grid_columns(op.parent) is None:
+                raise ValueError(
+                    f"{op.parent!r} does not lay its children out on a grid"
+                )
+            grids = [op.parent]
+        self.tidy.update(grids)
+        # Touches nothing: a tidy is layout help, so a child
+        # whose stored size predates a since-raised minimum is kept as stored
+        # rather than failing the whole tidy.
+        return AppliedOperation(logged, [])
 
     def grid_columns(self, parent_id: str) -> int | None:
         """Columns of ``parent_id``'s grid, or ``None`` if it isn't a grid."""
@@ -730,9 +822,17 @@ class _Applier:
         new_children = self.children(op.parent)
         self._siblings(old_parent).remove(op.id)
         self.insert(new_children, op.id, op.index)
+        if op.parent != old_parent:
+            self.shrink.add(old_parent)
         if op.layout is not None:
-            node["layout"] = self.grid_layout(op.id, op.parent, op.layout)
-            logged["layout"] = node["layout"]
+            layout = self.grid_layout(op.id, op.parent, op.layout)
+            node["layout"] = self.into_row(
+                op.id,
+                op.parent,
+                node.get("layout") if op.parent == old_parent else None,
+                layout,
+            )
+            logged["layout"] = layout
         elif op.parent != old_parent:
             # Placement is relative to the parent; re-flow in the new one.
             node["layout"] = {}
@@ -786,6 +886,8 @@ def apply_operations(
             applier.resolver,
             strict_nodes={touch.node_id for touch in touches},
             props_nodes={t.node_id for t in touches if t.group == FieldGroup.PROPS},
+            tidy=applier.tidy,
+            shrink=applier.shrink,
         )
     except DefinitionValidationError as ex:
         ex.operation = _culprit(ex, applied)

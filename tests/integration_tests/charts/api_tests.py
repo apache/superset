@@ -33,7 +33,7 @@ from sqlalchemy.sql import func
 from superset.charts.schemas import chart_get_list_schema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.commands.chart.exceptions import ChartDataQueryFailedError
-from superset.connectors.sqla.models import SqlaTable
+from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.extensions import cache_manager, db, security_manager
 from superset.models.core import Database, FavStar, FavStarClassName
 from superset.models.dashboard import Dashboard
@@ -1101,7 +1101,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         db.session.commit()
 
     def test_update_chart_refuses_externally_managed(self) -> None:
-        """sc-120011: PUT on an externally managed chart is refused with 403.
+        """PUT on an externally managed chart is refused with 403.
 
         Refused server-side even for an admin who could otherwise edit it:
         the update would be overwritten on the next external sync, and the
@@ -1428,23 +1428,74 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             .filter_by(slice_name="Girl Name Cloud")
             .one_or_none()
         )
-        # A valid, correctly-scoped image whose entry is in ERROR backoff.
-        payload = ScreenshotCachePayload(
-            b"fake image data",
-            scope=f"chart:{chart.id}",
-        )
-        payload.status = StatusValues.ERROR
-        mock_get_from_cache_key.return_value = payload
-
         # Resolve the digest under the requesting user, mirroring the thumbnail
         # test: THUMBNAIL_EXECUTORS defaults to CURRENT_USER.
         with override_user(self.get_user(ADMIN_USERNAME)):
             digest = chart.digest
 
+        # A valid, correctly-scoped image whose entry is in ERROR backoff,
+        # rendered under the requesting user's own digest.
+        payload = ScreenshotCachePayload(
+            b"fake image data",
+            scope=f"chart:{chart.id}",
+            digest=digest,
+        )
+        payload.status = StatusValues.ERROR
+        mock_get_from_cache_key.return_value = payload
+
         rv = self.client.get(f"api/v1/chart/{chart.id}/screenshot/{digest}/")
 
         assert rv.status_code == 200
         assert rv.data == b"fake image data"
+
+    @with_feature_flags(THUMBNAILS=True)
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    @patch("superset.charts.api.ChartScreenshot.get_from_cache_key")
+    def test_screenshot_rejects_render_bound_to_another_digest(
+        self, mock_get_from_cache_key
+    ):
+        """The cached entry is bound to the render key it was produced under. A
+        chart's digest captures the rendering context, so an entry produced
+        under one context carries a different digest than the same chart
+        produced under another. The read path must refuse (404) an entry whose
+        stored digest does not match the digest recomputed for the current
+        request, consistent with the thumbnail endpoint. The matching-digest
+        path still serves (200)."""
+        self.login(ADMIN_USERNAME)
+
+        chart = (
+            db.session.query(Slice)
+            .filter_by(slice_name="Girl Name Cloud")
+            .one_or_none()
+        )
+
+        # The digest the current requester (admin) would compute for this chart.
+        with override_user(self.get_user(ADMIN_USERNAME)):
+            requester_digest = chart.digest
+
+        # An entry produced under a different render key: same chart (scope
+        # matches), different digest.
+        foreign_payload = ScreenshotCachePayload(
+            b"render for a different key",
+            scope=f"chart:{chart.id}",
+            digest=f"{requester_digest}-different",
+        )
+        mock_get_from_cache_key.return_value = foreign_payload
+        rv = self.client.get(f"api/v1/chart/{chart.id}/screenshot/{requester_digest}/")
+        assert rv.status_code == 404
+        assert rv.data != b"render for a different key"
+
+        # The same read path still serves an entry whose digest matches the
+        # current request.
+        own_payload = ScreenshotCachePayload(
+            b"render for this key",
+            scope=f"chart:{chart.id}",
+            digest=requester_digest,
+        )
+        mock_get_from_cache_key.return_value = own_payload
+        rv = self.client.get(f"api/v1/chart/{chart.id}/screenshot/{requester_digest}/")
+        assert rv.status_code == 200
+        assert rv.data == b"render for this key"
 
     @with_feature_flags(THUMBNAILS=True)
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
@@ -1888,6 +1939,49 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         assert rv.status_code == 200
         data = json.loads(rv.data.decode("utf-8"))
         assert data["count"] == 33
+
+    @pytest.mark.usefixtures(
+        "load_energy_table_with_slice",
+        "load_birth_names_dashboard_with_slices",
+        "load_unicode_dashboard_with_slice",
+        "load_world_bank_dashboard_with_slices",
+    )
+    def test_get_charts_negative_page_returns_400(self):
+        """
+        Chart API: Test get charts with a negative page returns 400, not 500
+
+        Regression test: a negative ``page`` in the
+        rison query arg used to flow straight into the SQL ``OFFSET`` clause
+        (``page * page_size``), which Postgres rejects with
+        ``InvalidRowCountInResultOffsetClause``, surfacing as an unhandled
+        500 instead of a client error.
+        """
+        self.login(ADMIN_USERNAME)
+        arguments = {"page": -1, "page_size": 10}
+        uri = f"api/v1/chart/?q={rison.dumps(arguments)}"
+        rv = self.client.get(uri)
+        assert rv.status_code == 400
+        data = json.loads(rv.data.decode("utf-8"))
+        assert "error" in data or "errors" in data
+
+    @pytest.mark.usefixtures(
+        "load_energy_table_with_slice",
+        "load_birth_names_dashboard_with_slices",
+        "load_unicode_dashboard_with_slice",
+        "load_world_bank_dashboard_with_slices",
+    )
+    def test_get_charts_valid_pagination_unaffected(self):
+        """
+        Chart API: Test valid pagination still works after the negative-page fix
+        """
+        self.login(ADMIN_USERNAME)
+        arguments = {"page": 0, "page_size": 10}
+        uri = f"api/v1/chart/?q={rison.dumps(arguments)}"
+        rv = self.get_assert_metric(uri, "get_list")
+        assert rv.status_code == 200
+        data = json.loads(rv.data.decode("utf-8"))
+        assert data["count"] == 33
+        assert len(data["result"]) == 10
 
     @pytest.mark.usefixtures("load_energy_table_with_slice", "add_dashboard_to_chart")
     def test_get_charts_dashboards(self):
@@ -2762,7 +2856,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -2800,7 +2894,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # import again without overwrite flag
         buf = self.create_import_v1_zip_file("chart")
@@ -2832,7 +2926,45 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
+
+        # clean up
+        database = (
+            db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
+        )
+        dataset = database.tables[0]
+        chart = db.session.query(Slice).filter_by(uuid=chart_config["uuid"]).one()
+
+        db.session.delete(chart)
+        db.session.commit()
+        db.session.delete(dataset)
+        db.session.commit()
+        db.session.delete(database)
+        db.session.commit()
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_chart_ignore_unknown_fields(self, mock_add_permissions):
+        """
+        Chart API: Test import skips unknown fields with ignore_unknown_fields
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/chart/import/"
+
+        buf = self.create_import_v1_zip_file(
+            "chart", databases=[{**database_config, "cluster": "test"}]
+        )
+        form_data = {
+            "formData": (buf, "chart_export.zip"),
+            "ignore_unknown_fields": "true",
+        }
+        rv = self.client.post(uri, data=form_data, content_type="multipart/form-data")
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 200
+        assert response == {
+            "message": "OK",
+            "warnings": ["databases/chart_1.yaml: cluster"],
+        }
 
         # clean up
         database = (
@@ -3171,6 +3303,147 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         assert chart_data_response.status_code == 200
         assert chart_data_response.json["result"][0]["is_cached"] is True
 
+    @parameterized.expand(
+        [
+            ({"time_grain_sqla": "P1Y"},),  # Time Grain default
+            ({"granularity_sqla": "ds_alt"},),  # Time Column default
+            ({"time_grain_sqla": "P1Y", "granularity_sqla": "ds_alt"},),  # both
+        ]
+    )
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_warm_up_cache_native_time_grain_and_column_defaults_hit_browser_query_cache(  # noqa: E501
+        self, dashboard_defaults: dict[str, str]
+    ) -> None:
+        self.login(ADMIN_USERNAME)
+        chart = self.get_slice("Pivot Table v2")
+        dashboard = self.get_dash_by_slug("births")
+
+        # A second temporal column, so a Time Column default differs from the
+        # x-axis and the query factory swaps the axis to it
+        alt_column = TableColumn(
+            column_name="ds_alt",
+            type="TIMESTAMP",
+            expression="ds",
+            is_dttm=True,
+            table=chart.datasource,
+        )
+        db.session.add(alt_column)
+
+        # A chart with a temporal x-axis on ds, saved with a daily grain and no
+        # Time Column of its own
+        saved_query_context = json.loads(chart.query_context)
+        saved_query_context["form_data"] = {
+            **(saved_query_context.get("form_data") or {}),
+            "x_axis": "ds",
+        }
+        for query in saved_query_context["queries"]:
+            query["columns"] = [
+                {
+                    "columnType": "BASE_AXIS",
+                    "sqlExpression": "ds",
+                    "label": "ds",
+                    "expressionType": "SQL",
+                    "timeGrain": "P1D",
+                },
+                "gender",
+            ]
+            query["extras"] = {"time_grain_sqla": "P1D"}
+        chart.query_context = json.dumps(saved_query_context)
+
+        # A dashboard filter clause on the x-axis column, which the factory
+        # drops when the Time Column default swaps the axis
+        axis_clause = {"col": "ds", "op": "IS NOT NULL"}
+        native_filters = {
+            "time_grain_sqla": {
+                "id": "NATIVE_FILTER-time_grain",
+                "name": "Time grain",
+                "filterType": "filter_timegrain",
+            },
+            "granularity_sqla": {
+                "id": "NATIVE_FILTER-time_column",
+                "name": "Time column",
+                "filterType": "filter_timecolumn",
+            },
+        }
+        metadata = json.loads(dashboard.json_metadata or "{}")
+        metadata["native_filter_configuration"] = [
+            {
+                **native_filters[key],
+                "type": "NATIVE_FILTER",
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                "targets": [{"datasetId": chart.datasource_id}],
+                "defaultDataMask": {
+                    "extraFormData": {key: value},
+                    "filterState": {"value": [value]},
+                },
+                "controlValues": {},
+            }
+            for key, value in dashboard_defaults.items()
+        ] + [
+            {
+                "id": "NATIVE_FILTER-ds",
+                "name": "Has date",
+                "type": "NATIVE_FILTER",
+                "filterType": "filter_select",
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                "targets": [
+                    {"datasetId": chart.datasource_id, "column": {"name": "ds"}}
+                ],
+                "defaultDataMask": {
+                    "extraFormData": {"filters": [axis_clause]},
+                    "filterState": {"value": ["not null"]},
+                },
+                "controlValues": {},
+            }
+        ]
+        dashboard.json_metadata = json.dumps(metadata)
+        db.session.commit()
+
+        try:
+            warm_up_response = self.client.put(
+                "/api/v1/chart/warm_up_cache",
+                json={"chart_id": chart.id, "dashboard_id": dashboard.id},
+            )
+            assert warm_up_response.status_code == 200
+            assert warm_up_response.json["result"] == [
+                {"chart_id": chart.id, "viz_error": None, "viz_status": "success"}
+            ]
+
+            # The dashboard's initial load keeps the chart's x_axis in form_data.
+            # It sends its filter clause ahead of the saved filters, the Time
+            # Grain default in extras and on the x-axis, and the Time Column
+            # default as the granularity.
+            browser_query_context = json.loads(chart.query_context)
+            browser_query_context["force"] = False
+            browser_query_context["form_data"] = {
+                **browser_query_context["form_data"],
+                "extra_form_data": {
+                    **dashboard_defaults,
+                    "filters": [axis_clause],
+                },
+            }
+            assert browser_query_context["form_data"]["x_axis"] == "ds"
+            for query in browser_query_context["queries"]:
+                query["filters"] = [
+                    {**axis_clause, "isExtra": True},
+                    *(query.get("filters") or []),
+                ]
+                if time_grain := dashboard_defaults.get("time_grain_sqla"):
+                    query["extras"] = {"time_grain_sqla": time_grain}
+                    query["columns"][0]["timeGrain"] = time_grain
+                if time_column := dashboard_defaults.get("granularity_sqla"):
+                    query["granularity"] = time_column
+
+            chart_data_response = self.client.post(
+                "/api/v1/chart/data",
+                json=browser_query_context,
+            )
+            assert chart_data_response.status_code == 200
+            assert chart_data_response.json["result"][0]["is_cached"] is True
+        finally:
+            db.session.delete(alt_column)
+            db.session.commit()
+
     def test_warm_up_cache_chart_id_required(self):
         self.login(ADMIN_USERNAME)
         rv = self.client.put("/api/v1/chart/warm_up_cache", json={"dashboard_id": 1})
@@ -3320,7 +3593,6 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             db.session.query(Slice).filter(Slice.slice_name == "chart with tag").first()
         )
 
-        # get existing tag and add a new one
         new_tags = [tag.id for tag in chart.tags if tag.type == TagType.custom]
         new_tags.pop()
 

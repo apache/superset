@@ -30,6 +30,7 @@ import {
   getMetricLabel,
   isPhysicalColumn,
   removeDuplicates,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 
 import {
@@ -72,7 +73,7 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
   const isSemanticView = formData.datasource?.endsWith(
     `__${DatasourceType.SemanticView}`,
   );
-  const sortByMetric = ensureIsArray(formData.timeseries_limit_metric)[0];
+  const [sortByMetric] = ensureIsArray(formData.timeseries_limit_metric);
   const time_grain_sqla =
     extra_form_data?.time_grain_sqla || formData.time_grain_sqla;
   let formDataCopy = formData;
@@ -138,9 +139,6 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       timeOffsets = [extra_form_data.time_compare];
     }
 
-    let temporalColumnAdded = false;
-    let temporalColumn = null;
-
     if (queryMode === QueryMode.Aggregate) {
       metrics = metrics || [];
       // override orderby with timeseries metric when in aggregation mode
@@ -189,32 +187,32 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       }
 
       const temporalColumnsLookup = formData?.temporal_columns_lookup;
-      // Filter out the column if needed and prepare the temporal column object
-
-      columns = columns.filter(col => {
-        const shouldBeAdded =
+      let firstTemporalColumn: AdhocColumn | undefined;
+      columns = columns.map(col => {
+        if (
           isPhysicalColumn(col) &&
           time_grain_sqla &&
-          temporalColumnsLookup?.[col];
-
-        if (shouldBeAdded && !temporalColumnAdded) {
-          temporalColumn = {
+          temporalColumnsLookup?.[col]
+        ) {
+          const temporalColumn: AdhocColumn = {
             timeGrain: time_grain_sqla,
             columnType: 'BASE_AXIS',
             sqlExpression: col,
             label: col,
             expressionType: 'SQL',
-            ...(isSemanticView ? { isColumnReference: true } : {}),
-          } as AdhocColumn;
-          temporalColumnAdded = true;
-          return false; // Do not include this in the output; it's added separately
+            isColumnReference: true,
+          };
+          firstTemporalColumn ??= temporalColumn;
+          return temporalColumn;
         }
-        return true;
+        return col;
       });
 
-      // So we ensure the temporal column is added first
-      if (temporalColumn) {
-        columns = [temporalColumn, ...columns];
+      if (firstTemporalColumn) {
+        columns = [
+          firstTemporalColumn,
+          ...columns.filter(column => column !== firstTemporalColumn),
+        ];
       }
     }
 
@@ -310,8 +308,9 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     if (
       formData.server_pagination &&
       options?.extras?.cachedChanges?.[formData.slice_id] &&
-      JSON.stringify(options?.extras?.cachedChanges?.[formData.slice_id]) !==
-        JSON.stringify(queryObject.filters)
+      stringifyWithBigInt(
+        options?.extras?.cachedChanges?.[formData.slice_id],
+      ) !== stringifyWithBigInt(queryObject.filters)
     ) {
       // Reset to the first page: restore the full first-page row_limit rather
       // than carrying over the last page's capped value.
@@ -453,8 +452,9 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
           ? [
               {
                 ...queryObject,
-                // Only the percent metrics are summed; the grouping, filters
-                // and ordering stay the page's.
+                // The percent metrics are summed; the grouping, filters and
+                // ordering stay the page's. On a semantic view the server also
+                // selects the page's metrics, which decide its groups.
                 metrics: ensureIsArray(percentMetrics),
                 // An interactive sort names a metric by its label. The window
                 // does not select the display metrics, so an ad hoc metric is
@@ -510,19 +510,21 @@ export const cachedBuildQuery = (): BuildQuery<TableChartFormData> => {
     cachedChanges = { ...cachedChanges, ...newChanges };
   };
 
-  return (formData, options) =>
-    buildQuery(
+  return (formData, options) => {
+    const callerCachedChanges = options?.extras?.cachedChanges;
+    return buildQuery(
       { ...formData },
       {
-        extras: { cachedChanges },
+        extras: { cachedChanges: callerCachedChanges ?? cachedChanges },
         ownState: options?.ownState ?? {},
         hooks: {
           ...options?.hooks,
           setDataMask: () => {},
-          setCachedChanges,
+          setCachedChanges: callerCachedChanges ? () => {} : setCachedChanges,
         },
       },
     );
+  };
 };
 
 export default cachedBuildQuery();

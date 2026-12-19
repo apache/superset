@@ -87,7 +87,7 @@ test('datetime format description renders as one sentence with Python 3 and ISO 
   expect(sentenceMsgid()).toHaveLength(1);
   const [msgid] = sentenceMsgid();
 
-  const label = (await screen.findAllByText('Datetime format'))[0];
+  const [label] = await screen.findAllByText('Datetime format');
   const infoIcon = label.parentElement?.querySelector(
     '[aria-label="info-circle"]',
   );

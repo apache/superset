@@ -18,6 +18,7 @@
  */
 
 import {
+  CSSProperties,
   ReactNode,
   MouseEvent,
   useState,
@@ -26,7 +27,7 @@ import {
   useMemo,
   useEffect,
 } from 'react';
-import { safeHtmlSpan } from '@superset-ui/core';
+import { safeHtmlSpan, useCSSTextTruncation } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { supersetTheme } from '@apache-superset/core/theme';
 import PropTypes from 'prop-types';
@@ -123,6 +124,7 @@ interface TableRendererProps {
     filters?: Record<string, string>,
   ) => void;
   allowRenderHtml?: boolean;
+  rowLabelMaxWidth?: number;
   defaultRowExpansionDepth?: number;
   defaultColExpansionDepth?: number;
   leadingMetricAxis?: MetricsLayoutEnum;
@@ -147,6 +149,7 @@ interface PivotSettings {
   grandTotalCallback: ((e: MouseEvent) => void) | null;
   namesMapping: Record<string, string>;
   allowRenderHtml?: boolean;
+  rowLabelMaxWidth?: number;
   visibleRowKeys?: string[][];
   visibleColKeys?: string[][];
   maxRowVisible?: number;
@@ -303,6 +306,28 @@ function displayCell(value: unknown, allowRenderHtml?: boolean): ReactNode {
   }
   return parseLabel(value);
 }
+function TruncatedLabel({
+  className,
+  style,
+  children,
+}: {
+  className: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}) {
+  const [ref, isTruncated] = useCSSTextTruncation<HTMLSpanElement>();
+  return (
+    <span
+      className={className}
+      style={style}
+      ref={ref}
+      title={isTruncated ? (ref.current?.textContent ?? undefined) : undefined}
+    >
+      {children}
+    </span>
+  );
+}
+
 function displayHeaderCell(
   needToggle: boolean,
   ArrowIcon: ReactNode,
@@ -310,6 +335,7 @@ function displayHeaderCell(
   value: unknown,
   namesMapping: Record<string, string>,
   allowRenderHtml?: boolean,
+  maxWidth?: number,
 ): ReactNode {
   const name = namesMapping[String(value)] || value;
   const parsedLabel = parseLabel(name);
@@ -317,6 +343,17 @@ function displayHeaderCell(
     allowRenderHtml && typeof parsedLabel === 'string'
       ? safeHtmlSpan(parsedLabel)
       : parsedLabel;
+  const hasMaxWidth = typeof maxWidth === 'number' && maxWidth > 0;
+  const truncationStyle: CSSProperties | undefined = hasMaxWidth
+    ? {
+        display: 'inline-block',
+        maxWidth: `${maxWidth}px`,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        verticalAlign: 'bottom',
+      }
+    : undefined;
   return needToggle ? (
     <span className="toggle-wrapper">
       <button
@@ -326,8 +363,18 @@ function displayHeaderCell(
       >
         {ArrowIcon}
       </button>
-      <span className="toggle-val">{labelContent}</span>
+      {hasMaxWidth ? (
+        <TruncatedLabel className="toggle-val" style={truncationStyle}>
+          {labelContent}
+        </TruncatedLabel>
+      ) : (
+        <span className="toggle-val">{labelContent}</span>
+      )}
     </span>
+  ) : hasMaxWidth ? (
+    <TruncatedLabel className="pvtRowLabelText" style={truncationStyle}>
+      {labelContent}
+    </TruncatedLabel>
   ) : (
     labelContent
   );
@@ -488,6 +535,7 @@ export function TableRenderer(props: TableRendererProps) {
     namesMapping: namesMappingProp,
     onContextMenu,
     allowRenderHtml,
+    rowLabelMaxWidth,
     defaultRowExpansionDepth = 0,
     defaultColExpansionDepth = 0,
     leadingMetricAxis,
@@ -1068,6 +1116,7 @@ export function TableRenderer(props: TableRendererProps) {
     colAttrSpans: calcAttrSpans(visibleColKeys, colAttrs.length),
     visibleRowCount: visibleRowKeys.length + (colTotals ? 1 : 0),
     allowRenderHtml,
+    rowLabelMaxWidth,
     ...basePivotSettings,
   };
 
@@ -1522,6 +1571,7 @@ export function TableRenderer(props: TableRendererProps) {
         rowTotalCallbacks,
         namesMapping,
         allowRenderHtml: settingsAllowRenderHtml,
+        rowLabelMaxWidth: settingsRowLabelMaxWidth,
         visibleRowCount,
       } = settings;
 
@@ -1622,6 +1672,7 @@ export function TableRenderer(props: TableRendererProps) {
                 headerCellFormattedValue,
                 namesMapping,
                 settingsAllowRenderHtml,
+                settingsRowLabelMaxWidth,
               )}
             </th>
           );
