@@ -1702,6 +1702,13 @@ EXTENSIONS_EPHEMERAL_STORAGE: CacheConfig = {
     # Maximum size (in bytes) of a single stored value. Requests exceeding
     # this value are rejected. Defaults to 100 KB.
     "MAX_VALUE_SIZE": 100 * 1024,
+    # Maximum number of shared keys each extension may have that were created
+    # through the storage REST API (the frontend `.shared` accessor). A REST
+    # request creating a new shared key past this is rejected with a 413;
+    # updates to existing keys and writes from the extension's backend are
+    # not limited. Keys count until their TTL runs out. Defaults to 1000;
+    # set to None to turn the limit off.
+    "MAX_REST_SHARED_KEYS": 1000,
     # The following parameter only applies to `MetastoreCache`:
     # How should entries be serialized/deserialized?
     "CODEC": JsonKeyValueCodec(),
