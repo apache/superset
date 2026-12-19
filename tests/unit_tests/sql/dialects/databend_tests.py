@@ -268,9 +268,13 @@ VERIFIED_PRESENT_BUT_UNLISTED = {
 #     now(1, 2, 3)     -> no function matches signature `now(UInt8, UInt8, UInt8)`
 # AND, OR and XOR are operators there, as DIV and RLIKE are, and are not
 # callable: xor(1) answers "missing lhs or rhs for the binary operator".
+# dayofweek is ClickHouse's toDayOfWeek, whose optional mode and timezone
+# arguments newer sqlglot passes through to a ClickHouse call; Databend's
+# takes the date alone.
 CLICKHOUSE_ACCEPTS_UNVALIDATED = {
     "and",
     "date_part",
+    "dayofweek",
     "extract",
     "json_agg",
     "md5",
@@ -1551,3 +1555,14 @@ def test_no_expression_is_generated_away() -> None:
                 vanished.append(f"{name}({args})")
 
     assert not vanished, f"these generate away to nothing: {'; '.join(vanished)}"
+
+
+def test_struct_without_field_names_is_left_to_the_base_generator() -> None:
+    """
+    Only a struct of named fields is an object literal in Databend; one whose
+    fields are bare values has no such spelling and falls back to the base
+    generator rather than being written as ``{...}``.
+    """
+    node = exp.Struct(expressions=[exp.Literal.number(1), exp.Literal.number(2)])
+
+    assert not Databend().generate(node).startswith("{")
