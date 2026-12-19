@@ -23,6 +23,7 @@ import { css, styled } from '@apache-superset/core/theme';
 import { SafeMarkdown, Tabs, Typography } from '@superset-ui/core/components';
 import { registerWidgetRenderer } from 'src/core';
 import EchartsRenderer from './echarts/EchartsRenderer';
+import ChartRenderer from './ChartRenderer';
 import type { DataBinding } from './echarts/chartData';
 import { renderTemplate } from './markdownTemplate';
 import { MetricTileRenderer, TableRenderer } from './dataRenderers';
@@ -218,6 +219,7 @@ export const BUILTIN_RENDERERS: Record<string, ComponentType<Props>> = {
   'filter.time_range': FilterTimeRangeRenderer,
   markdown: MarkdownRenderer,
   echarts: EchartsRenderer,
+  chart: ChartRenderer,
   'metric-tile': MetricTileRenderer,
   'ag-grid-table': TableRenderer,
 };
