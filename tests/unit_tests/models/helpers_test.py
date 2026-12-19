@@ -7175,16 +7175,16 @@ def test_advanced_data_type_filters_with_unchanged_null_semantics(
 @pytest.mark.usefixtures("advanced_data_types")
 def test_ip_not_in_cidr_range_non_null_rows_unchanged(database: Database) -> None:
     """
-    Pins the current behavior for the non-NULL rows of a CIDR-range ``NOT IN``:
-    the range conjunction ``(col > end) AND (col < start)`` can never hold, so no
-    non-NULL row matches. Only the NULL row handling is meant to change.
+    A CIDR-range ``NOT IN`` matches the non-NULL rows outside the range: the
+    range exclusion is ``(col > end) OR (col < start)``, so the rows below and
+    above ``192.168.1.0/24`` match and only the row inside the range is excluded.
     """
     flt: QueryObjectFilterClause = {
         "col": "ip",
         "op": "NOT IN",
         "val": ["192.168.1.0/24"],
     }
-    assert _states_matching_filter(database, flt) - {None} == set()
+    assert _states_matching_filter(database, flt) - {None} == {"CA", "TX"}
 
 
 @pytest.fixture
