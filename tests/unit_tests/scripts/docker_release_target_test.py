@@ -21,7 +21,7 @@ from scripts import docker_release_target
 # A stage list representative of a Dockerfile predating #44100 (e.g. the
 # actual 6.1.0 release): has `lean` but no `superset` stage.
 PRE_44100_DOCKERFILE = """
-FROM --platform=${BUILDPLATFORM} node:20-trixie-slim AS superset-node-ci
+FROM --platform=${BUILDPLATFORM} node:26-trixie-slim AS superset-node-ci
 FROM superset-node-ci AS superset-node
 FROM python:${PY_VER} AS python-base
 FROM python-base AS python-translation-compiler
@@ -49,9 +49,9 @@ Building {target} layer
 dry-run: docker buildx build \\
       -t apache/superset:6.1.0 \\
       -t apache/superset:latest \\
-      --cache-from=type=registry,ref=apache/superset-cache:3.10-slim-bookworm \\
+      --cache-from=type=registry,ref=apache/superset-cache:3.12-slim-trixie \\
       --target {target} \\
-      --build-arg PY_VER=3.10-slim-bookworm \\
+      --build-arg PY_VER=3.12-slim-trixie \\
       --label target={target} \\
       .
 """
