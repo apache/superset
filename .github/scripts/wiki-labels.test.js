@@ -339,6 +339,14 @@ test('removedHolds: the latest removal decides', async () => {
   assert.deepEqual(await removedHoldsFor(github), []);
 });
 
+test('removedHolds: a later non-committer author removal replaces a reviewer removal', async () => {
+  const { github, calls } = fakeGitHub({
+    removals: [['hold:audit-config'], ['hold:audit-config', 'User', '2026-12-14T21:00:00Z', 'author']],
+  });
+  assert.deepEqual(await removedHoldsFor(github), []);
+  assert.deepEqual(calls.permission, ['author']);
+});
+
 test('removedHolds: no push since the removal leaves the hold off without a compare', async () => {
   const { github, calls } = fakeGitHub({
     removals: [['hold:audit-config']],
@@ -381,7 +389,7 @@ test('removedHolds: only a marker for this PR, set by the removal, counts as lab
 });
 
 test('removedHolds: a hold a non-committer PR author removed comes back', async () => {
-  for (const options of [{ authorPermission: 'read' }, { authorPermission: 'triage' }, { fail: 'permission' }]) {
+  for (const options of [{ authorPermission: 'read' }, { authorPermission: 'none' }, { fail: 'permission' }]) {
     const { github, calls } = fakeGitHub({ removals: [['hold:audit-config', 'User', REMOVED_AT, 'author']], ...options });
     assert.deepEqual(await removedHoldsFor(github), []);
     assert.deepEqual(calls.permission, ['author']);

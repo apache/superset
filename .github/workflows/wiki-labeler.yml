@@ -226,8 +226,8 @@ jobs:
 
     # https://github.com/apache/superset/wiki/Audit-Hold-Paths
     # Fails if the page cannot be read: these labels gate merges. Leaves out
-    # the hold labels a reviewer (not the author) removed whose paths have not
-    # changed since.
+    # the hold labels a reviewer, or an author with write access, removed whose
+    # paths have not changed since.
     - name: Read the path rules from the wiki
       id: paths
       if: steps.pr.outputs.mode == 'full'
