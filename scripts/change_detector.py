@@ -149,7 +149,7 @@ PATTERNS = {
     # build reads, and the scripts and setup actions the docker.yml build
     # runs through.
     # Pull requests build images only for "docker" or "docker-deps" changes;
-    # pushes keep building for any python/frontend/docker change.
+    # pushes build for any python/frontend/docker/docker-deps change.
     "docker-deps": [
         # "^docker.*" above does not match the leading dot.
         r"^\.dockerignore$",

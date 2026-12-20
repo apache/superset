@@ -472,6 +472,33 @@ def test_app_code_does_not_trigger_pr_docker_build(path: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("job", "expected"),
+    [
+        # One reference for the pull_request branch, one for the push branch.
+        ("docker-build", 2),
+        # Runs on master pushes only.
+        ("docker-build-arm64", 1),
+    ],
+)
+def test_docker_jobs_build_on_docker_deps_for_every_event(
+    job: str, expected: int
+) -> None:
+    """A push changing only a "docker-deps" path (`.dockerignore`, `MANIFEST.in`,
+    ...) matches none of python/frontend/docker, so the image jobs have to read
+    the group themselves on pushes as well as on pull requests."""
+    # pylint: disable=import-outside-toplevel
+    import yaml
+
+    workflow = yaml.safe_load(
+        (
+            Path(change_detector.__file__).parents[1] / ".github/workflows/docker.yml"
+        ).read_text(encoding="utf-8")
+    )
+    condition = workflow["jobs"][job]["if"]
+    assert condition.count("needs.setup.outputs.docker-deps == 'true'") == expected
+
+
 def test_fetch_changed_files_push_uses_full_push_range() -> None:
     changed_files = [
         {"filename": "superset/foo.py"},
