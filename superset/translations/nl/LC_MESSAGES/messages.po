@@ -26828,10 +26828,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "We hebben de volgende sleutels: %s"
-
 #, fuzzy
 msgid "We were unable to activate or deactivate this report."
 msgstr "We konden dit rapport niet activeren of deactiveren."
