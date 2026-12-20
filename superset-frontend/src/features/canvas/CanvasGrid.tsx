@@ -16,29 +16,29 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useMemo } from 'react';
+import { ReactNode, useMemo } from "react";
 import type {
   CanvasChild,
   CanvasColors,
   CanvasEvent,
   FilterValue,
   ScopeKind,
-} from 'src/core/canvas/types';
-import { t } from '@apache-superset/core/translation';
-import { css, styled, SupersetTheme } from '@apache-superset/core/theme';
-import { ErrorBoundary } from 'src/components/ErrorBoundary';
-import { useWidgetRenderers } from 'src/core';
-import CanvasGridSurface from './CanvasGridSurface';
-import type { CanvasLayout } from './useCanvasLayout';
-import { CanvasDefinitionResult, DraftChange } from './types';
-import { CONTENT, WidgetMarkContext } from './changeMarks';
-import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
-import { CanvasDragProvider } from './useCanvasDrag';
-import { useCanvasLogger } from './useCanvasLogger';
-import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
-import { fitPlacements } from './resolveGrid';
-import { CARD_PADDING_UNITS } from './widgetChrome';
-import WidgetTitleRow from './WidgetTitleRow';
+} from "src/core/canvas/types";
+import { t } from "@apache-superset/core/translation";
+import { css, styled, SupersetTheme } from "@apache-superset/core/theme";
+import { ErrorBoundary } from "src/components/ErrorBoundary";
+import { useWidgetRenderers } from "src/core";
+import CanvasGridSurface from "./CanvasGridSurface";
+import type { CanvasLayout } from "./useCanvasLayout";
+import { CanvasDefinitionResult, DraftChange } from "./types";
+import { CONTENT, WidgetMarkContext } from "./changeMarks";
+import { CanvasDraftContext, CanvasVersionContext } from "./useWidgetRows";
+import { CanvasDragProvider } from "./useCanvasDrag";
+import { useCanvasLogger } from "./useCanvasLogger";
+import { LOG_ACTIONS_CANVAS_ERROR } from "src/logger/LogUtils";
+import { fitPlacements } from "./resolveGrid";
+import { CARD_PADDING_UNITS } from "./widgetChrome";
+import WidgetTitleRow from "./WidgetTitleRow";
 
 /** Current values set by nodes, per scope kind, by node id. */
 export type ScopeValues = Record<ScopeKind, Record<string, unknown>>;
@@ -53,23 +53,23 @@ export const emptyScopeValues = (): ScopeValues => ({
 export type EventValues = Record<string, Record<string, unknown>>;
 
 const SCOPE_KINDS: ReadonlySet<string> = new Set<ScopeKind>([
-  'filter',
-  'crossFilter',
-  'customization',
+  "filter",
+  "crossFilter",
+  "customization",
 ]);
 
 const NO_VALUES: FilterValue[] = [];
 const NO_EVENTS: CanvasEvent[] = [];
-const NO_MARKS: Record<string, DraftChange['kind']> = {};
+const NO_MARKS: Record<string, DraftChange["kind"]> = {};
 
 /** Leaf widgets that label themselves rather than take the card's title row. */
 const SELF_TITLED: ReadonlySet<string> = new Set([
-  'filter.select',
-  'filter.time_range',
+  "filter.select",
+  "filter.time_range",
 ]);
 
 /** The key the root grid's child order is reported under. */
-const ROOT_NODE_ID = 'root';
+const ROOT_NODE_ID = "root";
 
 /** For each node, the values that reach it from the nodes whose scope includes it. */
 function valuesByNode(
@@ -79,7 +79,7 @@ function valuesByNode(
   const byNode: Record<string, FilterValue[]> = {};
   Object.entries(scopes).forEach(([filterNodeId, targets]) => {
     if (values[filterNodeId] === undefined) return;
-    targets.forEach(nodeId => {
+    targets.forEach((nodeId) => {
       (byNode[nodeId] ??= []).push({
         filterNodeId,
         value: values[filterNodeId],
@@ -120,7 +120,7 @@ const GridRoot = styled.div`
     }
 
     @media (prefers-reduced-motion: no-preference) {
-      [data-test='canvas-widget-mark'] {
+      .canvas-widget-mark {
         animation: canvas-fade-in ${theme.motionDurationMid} ease-out;
       }
     }
@@ -144,11 +144,11 @@ const Stack = styled.div`
   `}
 `;
 
-type CardMark = Extract<DraftChange['kind'], 'new' | 'edited'>;
+type CardMark = Extract<DraftChange["kind"], "new" | "edited">;
 
 const CARD_MARK_BORDER: Record<CardMark, (theme: SupersetTheme) => string> = {
-  new: theme => theme.colorSuccess,
-  edited: theme => theme.colorInfo,
+  new: (theme) => theme.colorSuccess,
+  edited: (theme) => theme.colorInfo,
 };
 
 /**
@@ -169,7 +169,7 @@ const Card = styled.div<{ $mark?: CardMark }>`
       `${theme.lineWidth}px ${theme.lineType} ${theme.colorBorder}`
     };
     border-radius: ${theme.dashboardTileBorderRadius ?? theme.borderRadius}px;
-    box-shadow: ${theme.dashboardTileBoxShadow ?? 'none'};
+    box-shadow: ${theme.dashboardTileBoxShadow ?? "none"};
     ${
       $mark &&
       css`
@@ -336,7 +336,7 @@ export default function CanvasGrid({
     // An id the layout knows but the definition does not yet (a widget an
     // agent just added) is skipped until the next fetch brings its node.
     (childOrder?.[nodeId] ?? children).filter(
-      child => !removed.has(child) && definition.nodes[child] !== undefined,
+      (child) => !removed.has(child) && definition.nodes[child] !== undefined,
     );
   // Props and schema version live on the placement for a structural widget,
   // and with the widget entity otherwise.
@@ -360,7 +360,7 @@ export default function CanvasGrid({
    * the list arrives newest first.
    */
   const found = useMemo(() => {
-    const byNode: Record<string, DraftChange['kind']> = {};
+    const byNode: Record<string, DraftChange["kind"]> = {};
     (changes ?? []).forEach(({ nodeId, kind }) => {
       const held = byNode[nodeId];
       if (held && (CONTENT.has(held) || !CONTENT.has(kind))) return;
@@ -375,8 +375,8 @@ export default function CanvasGrid({
   // what makes the new ones worth marking.
   const neverSaved =
     rootChildren.length > 0 &&
-    rootChildren.every(id => found[id] === 'new') &&
-    Object.values(found).every(kind => kind === 'new');
+    rootChildren.every((id) => found[id] === "new") &&
+    Object.values(found).every((kind) => kind === "new");
   const marks = neverSaved ? NO_MARKS : found;
   /** Whether a node holds no other widgets, and so sits on a card. */
   const isLeaf = (nodeId: string) =>
@@ -385,7 +385,7 @@ export default function CanvasGrid({
   /** Whether a card's title row, or a widget's own label, carries its tag. */
   const titledCard = (nodeId: string) =>
     isLeaf(nodeId) &&
-    (Boolean(titles[nodeId]) || SELF_TITLED.has(widgetTypes[nodeId] ?? ''));
+    (Boolean(titles[nodeId]) || SELF_TITLED.has(widgetTypes[nodeId] ?? ""));
 
   const filtersByNode = useMemo(
     () => valuesByNode(filterScopes, values.filter),
@@ -425,11 +425,11 @@ export default function CanvasGrid({
       columns={gridColumnCount}
       gap={gap}
       rowUnit={rowUnit}
-      isContainer={nodeId => gridColumns[nodeId] !== undefined}
+      isContainer={(nodeId) => gridColumns[nodeId] !== undefined}
       isCard={isLeaf}
       titlesOwnMark={titledCard}
       // What the widget is, rather than its id: the id is a slug nobody chose.
-      labelOf={nodeId => widgetTypes[nodeId] ?? nodeId}
+      labelOf={(nodeId) => widgetTypes[nodeId] ?? nodeId}
       placements={fitted}
       layouts={layouts}
       constraints={layoutConstraints}
@@ -452,10 +452,10 @@ export default function CanvasGrid({
     if (widgetType === undefined) {
       return (
         <Placeholder>
-          <span>{t('This widget is unavailable')}</span>
+          <span>{t("This widget is unavailable")}</span>
           {childIds.length > 0 && (
             <Stack>
-              {childIds.map(childId => (
+              {childIds.map((childId) => (
                 <div key={childId}>{renderNode(childId, depth + 1)}</div>
               ))}
             </Stack>
@@ -470,7 +470,7 @@ export default function CanvasGrid({
       // nothing to a viewer.
       return (
         <Placeholder>
-          <span>{t('This widget is unavailable')}</span>
+          <span>{t("This widget is unavailable")}</span>
         </Placeholder>
       );
     }
@@ -478,7 +478,7 @@ export default function CanvasGrid({
     // Built on first read: a grid container renders its children through
     // `renderGrid` and never reads `element`, so building it eagerly doubled
     // the work at every level of nesting.
-    const childNodes: CanvasChild[] = childIds.map(childId => {
+    const childNodes: CanvasChild[] = childIds.map((childId) => {
       let element: ReactNode | undefined;
       return {
         nodeId: childId,
@@ -501,7 +501,7 @@ export default function CanvasGrid({
       <ErrorBoundary
         onError={(error: Error) =>
           log(LOG_ACTIONS_CANVAS_ERROR, {
-            scope: 'widget_render',
+            scope: "widget_render",
             error_type: error.name,
             widget_type: widgetType,
             placement_id: nodeId,
@@ -520,15 +520,15 @@ export default function CanvasGrid({
           filters={filtersByNode[nodeId] ?? NO_VALUES}
           crossFilters={crossFiltersByNode[nodeId] ?? NO_VALUES}
           customizations={customizationsByNode[nodeId] ?? NO_VALUES}
-          setFilterValue={value => onValueChange('filter', nodeId, value)}
-          setCrossFilter={value => {
+          setFilterValue={(value) => onValueChange("filter", nodeId, value)}
+          setCrossFilter={(value) => {
             if (crossFilters.enabled) {
-              onValueChange('crossFilter', nodeId, value);
+              onValueChange("crossFilter", nodeId, value);
             }
           }}
           crossFiltersEnabled={crossFilters.enabled}
-          setCustomizationValue={value =>
-            onValueChange('customization', nodeId, value)
+          setCustomizationValue={(value) =>
+            onValueChange("customization", nodeId, value)
           }
           events={publishedByNode[nodeId] ?? NO_EVENTS}
           publish={(kind, value) => {
@@ -538,19 +538,19 @@ export default function CanvasGrid({
           showTimestamp={display.showTimestamps}
           refreshKey={refreshKeys[nodeId] ?? 0}
           childNodes={childNodes}
-          renderGrid={options =>
+          renderGrid={(options) =>
             childGridColumns !== undefined ? (
               renderGrid(
                 nodeId,
                 childIds,
                 childGridColumns,
-                childId => renderNode(childId, depth + 1),
+                (childId) => renderNode(childId, depth + 1),
                 depth + 1,
                 options?.chromeAbove,
               )
             ) : (
               <Stack>
-                {childNodes.map(child => (
+                {childNodes.map((child) => (
                   <div key={child.nodeId}>{child.element}</div>
                 ))}
               </Stack>
@@ -565,7 +565,7 @@ export default function CanvasGrid({
     const mark = marks[nodeId];
     return (
       <Card
-        $mark={mark === 'new' || mark === 'edited' ? mark : undefined}
+        $mark={mark === "new" || mark === "edited" ? mark : undefined}
         data-test="canvas-widget-card"
         data-change={mark}
       >
@@ -573,7 +573,7 @@ export default function CanvasGrid({
           <WidgetTitleRow
             title={title}
             mark={mark}
-            align={display.titleAlign ?? 'left'}
+            align={display.titleAlign ?? "left"}
           />
         )}
         <CardBody data-test="canvas-widget-body">

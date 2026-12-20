@@ -17,75 +17,75 @@
  * under the License.
  */
 /* eslint-env browser */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isFeatureEnabled,
   FeatureFlag,
   getExtensionsRegistry,
-} from '@superset-ui/core';
+} from "@superset-ui/core";
 import {
   styled,
   css,
   SupersetTheme,
   useTheme,
-} from '@apache-superset/core/theme';
-import { t } from '@apache-superset/core/translation';
-import { Global } from '@emotion/react';
-import { useDispatch, useSelector } from 'react-redux';
-import type { AppDispatch } from 'src/views/store';
-import { shallowEqual } from 'src/utils/shallowEqual';
-import { bindActionCreators } from 'redux';
-import { VisuallyHidden } from 'src/components/Accessibility';
-import { LOG_ACTIONS_TOGGLE_EDIT_DASHBOARD } from 'src/logger/LogUtils';
-import { Icons } from '@superset-ui/core/components/Icons';
+} from "@apache-superset/core/theme";
+import { t } from "@apache-superset/core/translation";
+import { Global } from "@emotion/react";
+import { useDispatch, useSelector } from "react-redux";
+import type { AppDispatch } from "src/views/store";
+import { shallowEqual } from "src/utils/shallowEqual";
+import { bindActionCreators } from "redux";
+import { VisuallyHidden } from "src/components/Accessibility";
+import { LOG_ACTIONS_TOGGLE_EDIT_DASHBOARD } from "src/logger/LogUtils";
+import { Icons } from "@superset-ui/core/components/Icons";
 import {
   Button,
   Tooltip,
   DeleteModal,
   UnsavedChangesModal,
-} from '@superset-ui/core/components';
-import { findPermission } from 'src/utils/findPermission';
-import { useIsMobile } from 'src/hooks/useIsMobile';
-import { safeStringify } from 'src/utils/safeStringify';
-import Subject from 'src/types/Subject';
-import { DashboardLayout, RootState } from 'src/dashboard/types';
-import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
-import { AlertObject } from 'src/features/alerts/types';
-import PublishedStatus from 'src/dashboard/components/PublishedStatus';
-import UndoRedoKeyListeners from 'src/dashboard/components/UndoRedoKeyListeners';
-import PropertiesModal from 'src/dashboard/components/PropertiesModal';
-import RefreshIntervalModal from 'src/dashboard/components/RefreshIntervalModal';
+} from "@superset-ui/core/components";
+import { findPermission } from "src/utils/findPermission";
+import { useIsMobile } from "src/hooks/useIsMobile";
+import { safeStringify } from "src/utils/safeStringify";
+import Subject from "src/types/Subject";
+import { DashboardLayout, RootState } from "src/dashboard/types";
+import { UserWithPermissionsAndRoles } from "src/types/bootstrapTypes";
+import { AlertObject } from "src/features/alerts/types";
+import PublishedStatus from "src/dashboard/components/PublishedStatus";
+import UndoRedoKeyListeners from "src/dashboard/components/UndoRedoKeyListeners";
+import PropertiesModal from "src/dashboard/components/PropertiesModal";
+import RefreshIntervalModal from "src/dashboard/components/RefreshIntervalModal";
 import {
   UNDO_LIMIT,
   SAVE_TYPE_OVERWRITE,
   DASHBOARD_POSITION_DATA_LIMIT,
   DASHBOARD_HEADER_ID,
-} from 'src/dashboard/util/constants';
-import { TagType, TagTypeEnum } from 'src/components/Tag/TagType';
-import ReportModal from 'src/features/reports/ReportModal';
+} from "src/dashboard/util/constants";
+import { TagType, TagTypeEnum } from "src/components/Tag/TagType";
+import ReportModal from "src/features/reports/ReportModal";
 import {
   deleteActiveReport,
   DeletableReport,
-} from 'src/features/reports/ReportModal/actions';
-import { PageHeaderWithActions } from '@superset-ui/core/components/PageHeaderWithActions';
-import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
-import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHistory/reducer';
-import { VERSION_HISTORY_TRIGGER_IDS } from 'src/features/versionHistory/constants';
-import DashboardEmbedModal from '../EmbeddedModal';
-import OverwriteConfirm from '../OverwriteConfirm';
-import CopyAdjustConfirm from '../CopyAdjustConfirm';
+} from "src/features/reports/ReportModal/actions";
+import { PageHeaderWithActions } from "@superset-ui/core/components/PageHeaderWithActions";
+import { useUnsavedChangesPrompt } from "src/hooks/useUnsavedChangesPrompt";
+import { selectIsDashboardVersionPreviewActive } from "src/features/versionHistory/reducer";
+import { VERSION_HISTORY_TRIGGER_IDS } from "src/features/versionHistory/constants";
+import DashboardEmbedModal from "../EmbeddedModal";
+import OverwriteConfirm from "../OverwriteConfirm";
+import CopyAdjustConfirm from "../CopyAdjustConfirm";
 import {
   addDangerToast,
   addSuccessToast,
   addWarningToast,
-} from '../../../components/MessageToasts/actions';
+} from "../../../components/MessageToasts/actions";
 import {
   dashboardTitleChanged,
   redoLayoutAction,
   undoLayoutAction,
   updateDashboardTitle,
   clearDashboardHistory,
-} from '../../actions/dashboardLayout';
+} from "../../actions/dashboardLayout";
 import {
   fetchCharts,
   fetchFaveStar,
@@ -100,21 +100,21 @@ import {
   setMaxUndoHistoryExceeded,
   setRefreshFrequency,
   setUnsavedChanges,
-} from '../../actions/dashboardState';
-import { logEvent } from '../../../logger/actions';
-import { dashboardInfoChanged } from '../../actions/dashboardInfo';
-import { ChartState } from 'src/explore/types';
-import { useChartIds } from '../../util/charts/useChartIds';
-import isDashboardLoading from '../../util/isDashboardLoading';
-import { useDashboardMetadataBar } from './useDashboardMetadataBar';
-import { useHeaderActionsMenu } from './useHeaderActionsDropdownMenu';
-import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
-import { AutoRefreshIndicator } from '../AutoRefreshIndicator';
-import { CacheFreshnessIndicator } from '../CacheFreshnessIndicator';
-import { RefreshButton } from '../RefreshButton';
-import ViewListExtension from 'src/components/ViewListExtension';
-import { ViewLocations } from 'src/core/viewLocations';
-import { registerDashboardSaveHandle } from 'src/core/dashboard';
+} from "../../actions/dashboardState";
+import { logEvent } from "../../../logger/actions";
+import { dashboardInfoChanged } from "../../actions/dashboardInfo";
+import { ChartState } from "src/explore/types";
+import { useChartIds } from "../../util/charts/useChartIds";
+import isDashboardLoading from "../../util/isDashboardLoading";
+import { useDashboardMetadataBar } from "./useDashboardMetadataBar";
+import { useHeaderActionsMenu } from "./useHeaderActionsDropdownMenu";
+import { useHeaderAutoRefresh } from "./useHeaderAutoRefresh";
+import { AutoRefreshIndicator } from "../AutoRefreshIndicator";
+import { CacheFreshnessIndicator } from "../CacheFreshnessIndicator";
+import { RefreshButton } from "../RefreshButton";
+import ViewListExtension from "src/components/ViewListExtension";
+import { ViewLocations } from "src/core/viewLocations";
+import { registerDashboardSaveHandle } from "src/core/dashboard";
 
 type DashboardPropertiesUpdate = {
   slug?: string;
@@ -130,12 +130,12 @@ type DashboardPropertiesUpdate = {
   title?: string;
 };
 
-type DashboardLayoutStateWithHistory = RootState['dashboardLayout'] & {
+type DashboardLayoutStateWithHistory = RootState["dashboardLayout"] & {
   past: DashboardLayout[];
   future: DashboardLayout[];
 };
 
-type DashboardInfoState = RootState['dashboardInfo'] & {
+type DashboardInfoState = RootState["dashboardInfo"] & {
   dash_save_perm?: boolean;
   dash_share_perm?: boolean;
   is_managed_externally?: boolean;
@@ -145,13 +145,13 @@ type DashboardInfoState = RootState['dashboardInfo'] & {
   certified_by?: string;
   certification_details?: string;
   tags?: TagType[];
-  metadata: RootState['dashboardInfo']['metadata'] & {
+  metadata: RootState["dashboardInfo"]["metadata"] & {
     timed_refresh_immune_slices?: number[];
     refresh_frequency?: number;
   };
 };
 
-type DashboardStateWithExtras = RootState['dashboardState'] & {
+type DashboardStateWithExtras = RootState["dashboardState"] & {
   expandedSlices: Record<number, boolean>;
   shouldPersistRefreshFrequency?: boolean;
   colorNamespace?: string;
@@ -161,7 +161,7 @@ type DashboardStateWithExtras = RootState['dashboardState'] & {
 
 type HeaderRootState = Omit<
   RootState,
-  'dashboardLayout' | 'dashboardInfo' | 'dashboardState' | 'charts' | 'user'
+  "dashboardLayout" | "dashboardInfo" | "dashboardState" | "charts" | "user"
 > & {
   dashboardLayout: DashboardLayoutStateWithHistory;
   dashboardInfo: DashboardInfoState;
@@ -234,7 +234,7 @@ const discardBtnStyle = (theme: SupersetTheme) => css`
 const discardChanges = () => {
   const url = new URL(window.location.href);
 
-  url.searchParams.delete('edit');
+  url.searchParams.delete("edit");
   window.location.assign(url);
 };
 
@@ -296,7 +296,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       refreshFrequency: state.dashboardState.refreshFrequency ?? 0,
       shouldPersistRefreshFrequency:
         !!state.dashboardState.shouldPersistRefreshFrequency,
-      customCss: state.dashboardInfo.css ?? '',
+      customCss: state.dashboardInfo.css ?? "",
       colorNamespace: state.dashboardState.colorNamespace,
       colorScheme: state.dashboardState.colorScheme,
       isStarred: !!state.dashboardState.isStarred,
@@ -317,8 +317,8 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
   const ctrlZTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousThemeRef = useRef(dashboardInfo.theme);
 
-  const dashboardTitle = layout[DASHBOARD_HEADER_ID]?.meta?.text ?? '';
-  const slug = dashboardInfo.slug ?? '';
+  const dashboardTitle = layout[DASHBOARD_HEADER_ID]?.meta?.text ?? "";
+  const slug = dashboardInfo.slug ?? "";
   const actualLastModifiedTime = Math.max(
     lastModifiedTime,
     dashboardInfo.last_modified_time ?? 0,
@@ -474,7 +474,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       slug,
       description: dashboardInfo.description,
       tags: (dashboardInfo.tags || []).filter(
-        item => item.type === TagTypeEnum.Custom || !item.type,
+        (item) => item.type === TagTypeEnum.Custom || !item.type,
       ),
       theme_id: themeId,
       metadata: {
@@ -496,7 +496,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     if (positionJSONLength >= limit) {
       boundActionCreators.addDangerToast(
         t(
-          'Your dashboard is too large to save: the serialized layout length is %s but the limit is %s. Reduce the dashboard size (for example, split it into multiple dashboards) or raise the SUPERSET_DASHBOARD_POSITION_DATA_LIMIT config setting.',
+          "Your dashboard is too large to save: the serialized layout length is %s but the limit is %s. Reduce the dashboard size (for example, split it into multiple dashboards) or raise the SUPERSET_DASHBOARD_POSITION_DATA_LIMIT config setting.",
           positionJSONLength.toLocaleString(),
           limit.toLocaleString(),
         ),
@@ -504,7 +504,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     } else {
       if (positionJSONLength >= limit * 0.9) {
         boundActionCreators.addWarningToast(
-          t('Your dashboard is near the size limit.'),
+          t("Your dashboard is near the size limit."),
         );
       }
 
@@ -602,7 +602,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     !!dashboardInfo.dash_save_perm && !isVersionPreviewActive;
   const userCanCurate =
     isFeatureEnabled(FeatureFlag.EmbeddedSuperset) &&
-    findPermission('can_set_embedded', 'Dashboard', user.roles);
+    findPermission("can_set_embedded", "Dashboard", user.roles);
   const userCanExport = !!dashboardInfo.dash_export_perm;
   const isEmbedded = !dashboardInfo?.userId;
 
@@ -611,7 +611,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       boundActionCreators.dashboardInfoChanged({
         slug: updates.slug,
         description: updates.description,
-        metadata: JSON.parse(updates.jsonMetadata || '{}'),
+        metadata: JSON.parse(updates.jsonMetadata || "{}"),
         certified_by: updates.certifiedBy,
         certification_details: updates.certificationDetails,
         editors: updates.editors,
@@ -656,7 +656,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     setShowingPropertiesModal(true);
   }, [requestedPropertiesSection, dispatch, editMode, handleEnterEditMode]);
 
-  const NavExtension = extensionsRegistry.get('dashboard.nav.right');
+  const NavExtension = extensionsRegistry.get("dashboard.nav.right");
 
   const editableTitleProps = useMemo(
     () => ({
@@ -671,8 +671,8 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
           : (localizedTitle ?? dashboardTitle),
       canEdit: userCanEdit && editMode,
       onSave: handleChangeText,
-      placeholder: t('Add the name of the dashboard'),
-      label: t('Dashboard title'),
+      placeholder: t("Add the name of the dashboard"),
+      label: t("Dashboard title"),
       showTooltip: false,
       // Matches dashboard_title Column(String(500)) / schema Length(0, 500)
       maxLength: 500,
@@ -773,7 +773,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                 <div className="undoRedo">
                   <Tooltip
                     id="dashboard-undo-tooltip"
-                    title={t('Undo the action')}
+                    title={t("Undo the action")}
                   >
                     <StyledUndoRedoButton
                       buttonStyle="link"
@@ -781,7 +781,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                       onClick={
                         undoLength > 0 ? boundActionCreators.onUndo : undefined
                       }
-                      aria-label={t('Undo the action')}
+                      aria-label={t("Undo the action")}
                     >
                       <Icons.Undo
                         css={[
@@ -797,7 +797,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                   </Tooltip>
                   <Tooltip
                     id="dashboard-redo-tooltip"
-                    title={t('Redo the action')}
+                    title={t("Redo the action")}
                   >
                     <StyledUndoRedoButton
                       buttonStyle="link"
@@ -805,7 +805,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                       onClick={
                         redoLength > 0 ? boundActionCreators.onRedo : undefined
                       }
-                      aria-label={t('Redo the action')}
+                      aria-label={t("Redo the action")}
                     >
                       <Icons.Redo
                         css={[
@@ -827,10 +827,10 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                   buttonStyle="secondary"
                   data-test="discard-changes-button"
                   aria-label={
-                    hasUnsavedChanges ? t('Discard') : t('Exit edit mode')
+                    hasUnsavedChanges ? t("Discard") : t("Exit edit mode")
                   }
                 >
-                  {hasUnsavedChanges ? t('Discard') : t('Exit edit mode')}
+                  {hasUnsavedChanges ? t("Discard") : t("Exit edit mode")}
                 </Button>
                 <Button
                   css={saveBtnStyle}
@@ -839,10 +839,10 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                   buttonStyle="primary"
                   onClick={overwriteDashboard}
                   data-test="header-save-button"
-                  aria-label={t('Save')}
+                  aria-label={t("Save")}
                 >
                   <Icons.SaveOutlined iconSize="m" />
-                  {t('Save')}
+                  {t("Save")}
                 </Button>
                 <ViewListExtension
                   viewId={ViewLocations.dashboard.editActions}
@@ -861,11 +861,11 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
                 buttonStyle="secondary"
                 onClick={handleEnterEditMode}
                 data-test="edit-dashboard-button"
-                className="action-button"
+                className="action-button edit-dashboard-button"
                 css={editButtonStyle}
-                aria-label={t('Edit dashboard')}
+                aria-label={t("Edit dashboard")}
               >
-                {t('Edit dashboard')}
+                {t("Edit dashboard")}
               </Button>
             )}
           </div>
@@ -941,7 +941,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       className="dashboard-header-container"
     >
       <VisuallyHidden as="h1">
-        {editableTitleProps.title || t('Dashboard')}
+        {editableTitleProps.title || t("Dashboard")}
       </VisuallyHidden>
       <PageHeaderWithActions
         editableTitleProps={editableTitleProps}
@@ -951,7 +951,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
           onOpenMobileFilters && (
             <Button
               buttonStyle="link"
-              aria-label={t('Open filters')}
+              aria-label={t("Open filters")}
               onClick={onOpenMobileFilters}
               data-test="mobile-filters-trigger"
             >
@@ -1011,7 +1011,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       {currentReportDeleting && (
         <DeleteModal
           description={t(
-            'This action will permanently delete %s.',
+            "This action will permanently delete %s.",
             currentReportDeleting?.name,
           )}
           onConfirm={() => {
@@ -1021,7 +1021,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
           }}
           onHide={() => setCurrentReportDeleting(null)}
           open
-          title={t('Delete Report?')}
+          title={t("Delete Report?")}
         />
       )}
 
@@ -1044,7 +1044,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       />
 
       <UnsavedChangesModal
-        title={t('Save changes to your dashboard?')}
+        title={t("Save changes to your dashboard?")}
         body={t("If you don't save, changes will be lost.")}
         showModal={showUnsavedChangesModal}
         onHide={() => setShowUnsavedChangesModal(false)}

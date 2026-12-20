@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { styled } from '@apache-superset/core/theme';
+import { styled } from "@apache-superset/core/theme";
 
 export interface MemberLabel {
   name: string;
@@ -29,10 +29,10 @@ export function getSemanticMemberLabels(
   columns: { column_name: string; verbose_name?: string | null }[],
 ): Map<string, MemberLabel> {
   const names = columns.map(
-    column => column.verbose_name || column.column_name,
+    (column) => column.verbose_name || column.column_name,
   );
   const counts = new Map<string, number>();
-  names.forEach(name => counts.set(name, (counts.get(name) ?? 0) + 1));
+  names.forEach((name) => counts.set(name, (counts.get(name) ?? 0) + 1));
   return new Map(
     columns.map((column, index) => {
       const name = names[index];
@@ -53,7 +53,7 @@ const Label = styled.span`
   white-space: normal;
   line-height: 1.3;
 
-  [data-test='semantic-member-id'] {
+  .semantic-member-id {
     overflow-wrap: anywhere;
   }
 `;
@@ -71,7 +71,9 @@ export function SemanticMemberLabel({
     <Label title={showTitle ? label.fullName : undefined}>
       {showName && <span>{label.name}</span>}
       {label.memberId && (
-        <span data-test="semantic-member-id">{label.memberId}</span>
+        <span className="semantic-member-id" data-test="semantic-member-id">
+          {label.memberId}
+        </span>
       )}
     </Label>
   );

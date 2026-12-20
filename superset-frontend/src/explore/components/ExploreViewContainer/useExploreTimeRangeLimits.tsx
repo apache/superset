@@ -23,16 +23,16 @@ import {
   useMemo,
   useRef,
   useState,
-} from 'react';
-import { useSelector } from 'react-redux';
-import { t } from '@apache-superset/core/translation';
+} from "react";
+import { useSelector } from "react-redux";
+import { t } from "@apache-superset/core/translation";
 import {
   ensureIsArray,
   ErrorTypeEnum,
   type Level,
   type TimeRangeLimits,
-} from '@superset-ui/core';
-import type { ControlStateMapping } from '@superset-ui/chart-controls';
+} from "@superset-ui/core";
+import type { ControlStateMapping } from "@superset-ui/chart-controls";
 import {
   ExploreTimeRangeCheck,
   ExploreTimeRangeLimits,
@@ -41,17 +41,17 @@ import {
   exploreRunRefused,
   limitsFailed,
   timeRangeCheckKey,
-} from 'src/explore/actions/timeRangeLimitsActions';
-import { createOwnStateWithChartState } from 'src/dashboard/util/chartStateConverter';
-import { ExploreTimeRangeLimitsContext } from 'src/explore/components/controls/DateFilterControl/ExploreTimeRangeLimitsContext';
-import type { ExploreState } from 'src/explore/reducers/exploreReducer';
-import { hasLimits } from 'src/utils/timeRangeLimits';
+} from "src/explore/actions/timeRangeLimitsActions";
+import { createOwnStateWithChartState } from "src/dashboard/util/chartStateConverter";
+import { ExploreTimeRangeLimitsContext } from "src/explore/components/controls/DateFilterControl/ExploreTimeRangeLimitsContext";
+import type { ExploreState } from "src/explore/reducers/exploreReducer";
+import { hasLimits } from "src/utils/timeRangeLimits";
 import {
   TIME_RANGE_FAILED_TEXT_ID,
   TIME_RANGE_REASON_ID,
-} from '../ExploreChartPanel/useTimeRangeAlert';
-import useExploreTimeRangeCheck from './useExploreTimeRangeCheck';
-import type { ExploreViewContainerProps } from '.';
+} from "../ExploreChartPanel/useTimeRangeAlert";
+import useExploreTimeRangeCheck from "./useExploreTimeRangeCheck";
+import type { ExploreViewContainerProps } from ".";
 
 /**
  * The time range limits guard of Explore's runs: whether a run may start
@@ -63,7 +63,7 @@ export function useExploreLimitsRun(props: ExploreViewContainerProps) {
     () =>
       limitsOn
         ? timeRangeCheckKey(props.controls, props.ownState, props.dashboardId)
-        : '',
+        : "",
     [limitsOn, props.controls, props.ownState, props.dashboardId],
   );
   const queryFormData = useMemo(
@@ -84,13 +84,13 @@ export function useExploreLimitsRun(props: ExploreViewContainerProps) {
     ownState: createOwnStateWithChartState(
       props.ownState || {},
       chartState,
-      props.vizType ?? '',
+      props.vizType ?? "",
     ),
     force: props.force,
     controls: props.controls,
     limits: props.timeRangeLimits,
     datasetName:
-      props.datasource.datasource_name ?? props.datasource.name ?? '',
+      props.datasource.datasource_name ?? props.datasource.name ?? "",
   });
   // The guards read the request at call time, not the last render's key.
   const currentCheckKey = useCallback(
@@ -123,7 +123,7 @@ export function useExploreLimitsRun(props: ExploreViewContainerProps) {
       return false;
     }
     if (!exploreRunRefused(props.timeRangeCheck, currentCheckKey())) {
-      props.actions.setTimeRangeRunOnValid('query');
+      props.actions.setTimeRangeRunOnValid("query");
     }
     return true;
   };
@@ -226,7 +226,7 @@ export function useExploreRunOnValid({
       return;
     }
     if (hasControlErrors) {
-      if (runOnValid === 'query') {
+      if (runOnValid === "query") {
         props.actions.setTimeRangeRunOnValid(null);
       }
       return;
@@ -235,7 +235,7 @@ export function useExploreRunOnValid({
       return;
     }
     props.actions.setTimeRangeRunOnValid(null);
-    if (runOnValid === 'query') {
+    if (runOnValid === "query") {
       onQuery();
     } else {
       props.actions.triggerQuery(true, props.chart.id);
@@ -251,12 +251,12 @@ export function useExploreRunOnValid({
 
   const limitRejection =
     !!props.timeRangeLimits &&
-    props.chart.chartStatus === 'failed' &&
-    ensureIsArray(props.chart.queriesResponse).some(response =>
+    props.chart.chartStatus === "failed" &&
+    ensureIsArray(props.chart.queriesResponse).some((response) =>
       ensureIsArray(
         (response as { errors?: { error_type?: string }[] } | null)?.errors,
       ).some(
-        error => error?.error_type === ErrorTypeEnum.TIME_RANGE_LIMIT_ERROR,
+        (error) => error?.error_type === ErrorTypeEnum.TIME_RANGE_LIMIT_ERROR,
       ),
     );
   const rejectionFocus = useRef<{ key: string; refreshed: boolean } | null>(
@@ -287,7 +287,7 @@ export function useExploreRunOnValid({
     if (
       props.timeRangeLimits?.refreshing ||
       check?.key !== checkKey ||
-      check.status === 'pending'
+      check.status === "pending"
     ) {
       pending.refreshed = true;
       return;
@@ -299,7 +299,7 @@ export function useExploreRunOnValid({
     const active = document.activeElement;
     if (
       exploreRunRefused(check, checkKey) &&
-      !active?.matches('input, textarea') &&
+      !active?.matches("input, textarea") &&
       !active?.closest('[contenteditable=""], [contenteditable="true"]')
     ) {
       requestFocus(check);
@@ -332,7 +332,7 @@ export function useExploreTimeRangeStatus({
     !queryAllowed &&
     (limitsFailed(props.timeRangeLimits) ||
       (props.timeRangeCheck?.key === checkKey &&
-        props.timeRangeCheck.status === 'unavailable'));
+        props.timeRangeCheck.status === "unavailable"));
   const timeRangeBusy =
     limitsOn &&
     !queryAllowed &&
@@ -344,7 +344,7 @@ export function useExploreTimeRangeStatus({
     }
     if (timeRangeFailed) {
       return t(
-        'Time range limits could not be loaded. Queries are paused to protect the database.',
+        "Time range limits could not be loaded. Queries are paused to protect the database.",
       );
     }
     const buttonErrors = exploreRunRefused(props.timeRangeCheck, checkKey)
@@ -353,13 +353,13 @@ export function useExploreTimeRangeStatus({
     if (buttonErrors.length) {
       return (
         <div>
-          {buttonErrors.map(message => (
+          {buttonErrors.map((message) => (
             <div key={message}>{message}</div>
           ))}
         </div>
       );
     }
-    return t('Loading...');
+    return t("Loading...");
   }, [queryAllowed, timeRangeFailed, props.timeRangeCheck, checkKey]);
   const buttonErrorMessage = errorMessage || timeRangeBlock;
 
@@ -368,7 +368,7 @@ export function useExploreTimeRangeStatus({
   const checkPending =
     limitsOn &&
     (props.timeRangeCheck?.key !== checkKey ||
-      props.timeRangeCheck.status === 'pending');
+      props.timeRangeCheck.status === "pending");
   const lastReason = useRef<string>();
   const reason =
     limitsOn && exploreRunRefused(props.timeRangeCheck, checkKey)
@@ -379,29 +379,29 @@ export function useExploreTimeRangeStatus({
         : undefined;
   lastReason.current = reason;
   const timeRangeReason =
-    props.chart.chartStatus !== 'loading' ? reason : undefined;
+    props.chart.chartStatus !== "loading" ? reason : undefined;
 
   // The Retry alert stays, with a loading Retry, until the retry answers.
-  const [retry, setRetry] = useState<'policy' | 'check' | null>(null);
+  const [retry, setRetry] = useState<"policy" | "check" | null>(null);
   const retrySent = useRef(false);
   const runAfterRetry = useRef(false);
   const retryFocus = useRef(false);
-  const checkRetrying = retry === 'check';
+  const checkRetrying = retry === "check";
   const rejectionRetryShown =
     limitsOn &&
     limitRejection &&
     refusedKey === checkKey &&
-    (retry === 'policy' || exploreRunRefused(props.timeRangeCheck, checkKey));
+    (retry === "policy" || exploreRunRefused(props.timeRangeCheck, checkKey));
   const onTimeRangeRetry = useCallback(() => {
     if (limitsFailed(props.timeRangeLimits)) {
-      setRetry('policy');
+      setRetry("policy");
       props.actions.refreshExploreTimeRangeLimits();
     } else if (rejectionRetryShown) {
       runAfterRetry.current = true;
-      setRetry('policy');
+      setRetry("policy");
       props.actions.refreshExploreTimeRangeLimits();
     } else {
-      setRetry('check');
+      setRetry("check");
       retryTimeRangeCheck();
     }
   }, [
@@ -415,7 +415,7 @@ export function useExploreTimeRangeStatus({
       return;
     }
     if (
-      retry === 'policy' ? !!props.timeRangeLimits?.refreshing : checkPending
+      retry === "policy" ? !!props.timeRangeLimits?.refreshing : checkPending
     ) {
       retrySent.current = true;
       return;
@@ -425,13 +425,13 @@ export function useExploreTimeRangeStatus({
       setRetry(null);
       // A policy refresh can finish before its replacement range check starts.
       retryFocus.current =
-        retry === 'policy'
+        retry === "policy"
           ? !limitsFailed(props.timeRangeLimits)
           : !timeRangeFailed;
       if (runAfterRetry.current) {
         runAfterRetry.current = false;
         if (!timeRangeFailed) {
-          props.actions.setTimeRangeRunOnValid('query');
+          props.actions.setTimeRangeRunOnValid("query");
         }
       }
     }
@@ -448,16 +448,14 @@ export function useExploreTimeRangeStatus({
     if (
       !retryFocus.current ||
       props.timeRangeRunOnValid ||
-      props.chart.chartStatus === 'loading' ||
+      props.chart.chartStatus === "loading" ||
       checkPending
     ) {
       return;
     }
     retryFocus.current = false;
     if (!document.activeElement || document.activeElement === document.body) {
-      document
-        .querySelector<HTMLElement>('[data-test="run-query-button"]')
-        ?.focus();
+      document.querySelector<HTMLElement>(".run-query-button")?.focus();
     }
   });
 
@@ -490,14 +488,14 @@ function explorePickerLimits(
   limits: ExploreTimeRangeLimits | undefined,
   dashboardId: number | undefined,
 ): TimeRangeLimits | undefined {
-  if (!exploreLimitsOn(limits, dashboardId) || limits?.status !== 'loaded') {
+  if (!exploreLimitsOn(limits, dashboardId) || limits?.status !== "loaded") {
     return undefined;
   }
   const { dashboard } = limits;
   const levels: Level[] = [
     ...limits.levels,
-    ...(dashboard?.status === 'loaded'
-      ? [{ source: 'dashboard' as const, policy: dashboard.policy }]
+    ...(dashboard?.status === "loaded"
+      ? [{ source: "dashboard" as const, policy: dashboard.policy }]
       : []),
   ];
   return hasLimits(levels) ? { levels, timezone: limits.timezone } : undefined;

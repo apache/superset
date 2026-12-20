@@ -23,20 +23,20 @@
  * Runs as a separate check without needing custom binaries
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import * as parser from '@babel/parser';
-import traverseModule from '@babel/traverse';
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import * as parser from "@babel/parser";
+import traverseModule from "@babel/traverse";
 
 const traverse = traverseModule.default;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // ANSI color codes
-const RED = '\x1B[31m';
-const YELLOW = '\x1B[33m';
-const RESET = '\x1B[0m';
+const RED = "\x1B[31m";
+const YELLOW = "\x1B[33m";
+const RESET = "\x1B[0m";
 
 let errorCount = 0;
 let warningCount = 0;
@@ -44,15 +44,15 @@ let warningCount = 0;
 /**
  * Check if a node has an eslint-disable comment
  */
-function hasEslintDisable(path, ruleName = 'theme-colors/no-literal-colors') {
+function hasEslintDisable(path, ruleName = "theme-colors/no-literal-colors") {
   const { node, parent } = path;
 
   // Check leadingComments on the node itself
   if (node.leadingComments) {
     const hasDisable = node.leadingComments.some(
-      comment =>
-        (comment.value.includes('eslint-disable-next-line') ||
-          comment.value.includes('eslint-disable')) &&
+      (comment) =>
+        (comment.value.includes("eslint-disable-next-line") ||
+          comment.value.includes("eslint-disable")) &&
         comment.value.includes(ruleName),
     );
     if (hasDisable) return true;
@@ -61,9 +61,9 @@ function hasEslintDisable(path, ruleName = 'theme-colors/no-literal-colors') {
   // Check leadingComments on parent nodes (for expressions in assignments, etc.)
   if (parent && parent.leadingComments) {
     const hasDisable = parent.leadingComments.some(
-      comment =>
-        (comment.value.includes('eslint-disable-next-line') ||
-          comment.value.includes('eslint-disable')) &&
+      (comment) =>
+        (comment.value.includes("eslint-disable-next-line") ||
+          comment.value.includes("eslint-disable")) &&
         comment.value.includes(ruleName),
     );
     if (hasDisable) return true;
@@ -75,9 +75,9 @@ function hasEslintDisable(path, ruleName = 'theme-colors/no-literal-colors') {
     current = current.parent;
     if (current.node && current.node.leadingComments) {
       const hasDisable = current.node.leadingComments.some(
-        comment =>
-          (comment.value.includes('eslint-disable-next-line') ||
-            comment.value.includes('eslint-disable')) &&
+        (comment) =>
+          (comment.value.includes("eslint-disable-next-line") ||
+            comment.value.includes("eslint-disable")) &&
           comment.value.includes(ruleName),
       );
       if (hasDisable) return true;
@@ -100,7 +100,7 @@ function checkNoLiteralColors(ast, filepath) {
   traverse(ast, {
     StringLiteral(path) {
       const { value } = path.node;
-      if (colorPatterns.some(pattern => pattern.test(value))) {
+      if (colorPatterns.some((pattern) => pattern.test(value))) {
         // Check if this line has an eslint-disable comment
         if (hasEslintDisable(path)) {
           return; // Skip this violation
@@ -115,7 +115,7 @@ function checkNoLiteralColors(ast, filepath) {
     },
     // Check styled-components template literals
     TemplateLiteral(path) {
-      path.node.quasis.forEach(quasi => {
+      path.node.quasis.forEach((quasi) => {
         const value = quasi.value.raw;
         // Look for CSS color properties
         if (
@@ -151,31 +151,14 @@ function checkNoLiteralColors(ast, filepath) {
  */
 const DATA_TEST_SELECTOR_PATTERN = /\[\s*data-test/;
 const DOM_QUERY_METHODS = new Set([
-  'querySelector',
-  'querySelectorAll',
-  'closest',
-  'matches',
+  "querySelector",
+  "querySelectorAll",
+  "closest",
+  "matches",
 ]);
 
-/**
- * Files that already query `[data-test...]` and still need converting.
- * Don't add to this list: fix the selector instead.
- */
-const DATA_TEST_SELECTOR_EXEMPT = [
-  'src/components/SemanticMemberLabel.tsx',
-  'src/dashboard/components/DashboardBuilder/TimeRangeLimitsEditorNotice.tsx',
-  'src/explore/components/ControlPanelsContainer.tsx',
-  'src/explore/components/ExploreViewContainer/useExploreTimeRangeLimits.tsx',
-  'src/explore/components/controls/DateFilterControl/useDateFilterLimits.tsx',
-  'src/features/alerts/AlertReportModal.tsx',
-  'src/features/alerts/ReportConfigurationModal.tsx',
-  'src/features/canvas/CanvasGrid.tsx',
-  'src/features/canvas/CanvasGridSurface.tsx',
-  'src/filters/components/Time/TimeFilterPlugin.tsx',
-];
-
 function reportDataTestSelector(node, filepath) {
-  const line = node.loc ? `:${node.loc.start.line}` : '';
+  const line = node.loc ? `:${node.loc.start.line}` : "";
   // eslint-disable-next-line no-console
   console.error(
     `${RED}✖${RESET} ${filepath}${line}: data-test attribute selector detected. ` +
@@ -186,11 +169,8 @@ function reportDataTestSelector(node, filepath) {
 }
 
 function checkNoDataTestSelectors(ast, filepath) {
-  const normalized = filepath.split(path.sep).join('/');
-  if (
-    /\.testHelpers\.(ts|tsx)$/.test(normalized) ||
-    DATA_TEST_SELECTOR_EXEMPT.some(exempt => normalized.endsWith(exempt))
-  ) {
+  const normalized = filepath.split(path.sep).join("/");
+  if (/\.testHelpers\.(ts|tsx)$/.test(normalized)) {
     return;
   }
   traverse(ast, {
@@ -202,8 +182,8 @@ function checkNoDataTestSelectors(ast, filepath) {
     CallExpression(nodePath) {
       const { callee, arguments: args } = nodePath.node;
       if (
-        callee.type !== 'MemberExpression' ||
-        callee.property.type !== 'Identifier' ||
+        callee.type !== "MemberExpression" ||
+        callee.property.type !== "Identifier" ||
         !DOM_QUERY_METHODS.has(callee.property.name)
       ) {
         return;
@@ -211,7 +191,7 @@ function checkNoDataTestSelectors(ast, filepath) {
       const [selector] = args;
       if (
         selector &&
-        selector.type === 'StringLiteral' &&
+        selector.type === "StringLiteral" &&
         DATA_TEST_SELECTOR_PATTERN.test(selector.value)
       ) {
         reportDataTestSelector(selector, filepath);
@@ -227,7 +207,7 @@ function checkNoFaIcons(ast, filepath) {
   traverse(ast, {
     ImportDeclaration(path) {
       const source = path.node.source.value;
-      if (source.includes('@fortawesome') || source.includes('font-awesome')) {
+      if (source.includes("@fortawesome") || source.includes("font-awesome")) {
         // eslint-disable-next-line no-console
         console.error(
           `${RED}✖${RESET} ${filepath}: FontAwesome import detected. Use @superset-ui/core/components/Icons instead.`,
@@ -236,12 +216,12 @@ function checkNoFaIcons(ast, filepath) {
       }
     },
     JSXAttribute(path) {
-      if (path.node.name.name === 'className') {
+      if (path.node.name.name === "className") {
         const { value } = path.node;
         if (
           value &&
-          value.type === 'StringLiteral' &&
-          value.value.includes('fa-')
+          value.type === "StringLiteral" &&
+          value.value.includes("fa-")
         ) {
           // eslint-disable-next-line no-console
           console.error(
@@ -271,17 +251,17 @@ const ANTD_DIRECT_IMPORT_EXEMPT = [
 ];
 
 function checkNoDirectAntdImports(ast, filepath) {
-  if (ANTD_DIRECT_IMPORT_EXEMPT.some(pattern => pattern.test(filepath))) {
+  if (ANTD_DIRECT_IMPORT_EXEMPT.some((pattern) => pattern.test(filepath))) {
     return;
   }
 
   traverse(ast, {
-    'ImportDeclaration|ExportNamedDeclaration|ExportAllDeclaration': function (
+    "ImportDeclaration|ExportNamedDeclaration|ExportAllDeclaration": function (
       path,
     ) {
-      const source = path.node.source?.value ?? '';
-      if (source === 'antd' || source.startsWith('antd/')) {
-        if (hasEslintDisable(path, 'no-restricted-imports')) return;
+      const source = path.node.source?.value ?? "";
+      if (source === "antd" || source.startsWith("antd/")) {
+        if (hasEslintDisable(path, "no-restricted-imports")) return;
 
         // eslint-disable-next-line no-console
         console.error(
@@ -303,11 +283,11 @@ function checkI18nTemplates(ast, filepath) {
       const { callee } = path.node;
       // Check for t() or tn() functions
       if (
-        callee.type === 'Identifier' &&
-        (callee.name === 't' || callee.name === 'tn')
+        callee.type === "Identifier" &&
+        (callee.name === "t" || callee.name === "tn")
       ) {
         const args = path.node.arguments;
-        if (args.length > 0 && args[0].type === 'TemplateLiteral') {
+        if (args.length > 0 && args[0].type === "TemplateLiteral") {
           const [templateLiteral] = args;
           if (templateLiteral.expressions.length > 0) {
             // eslint-disable-next-line no-console
@@ -333,7 +313,7 @@ function checkI18nTemplates(ast, filepath) {
  * problematic at scale; t() inside JSX or component bodies is evaluated at
  * render time and works fine.
  */
-const EAGER_T_WATCHED_PROPS = new Set(['label', 'description']);
+const EAGER_T_WATCHED_PROPS = new Set(["label", "description"]);
 
 function checkEagerTranslationsInConfig(ast, filepath) {
   if (!/controlPanel\.(ts|tsx|js|jsx)$/.test(filepath)) return;
@@ -344,29 +324,29 @@ function checkEagerTranslationsInConfig(ast, filepath) {
       if (node.computed || node.shorthand) return;
 
       const keyName =
-        node.key.type === 'Identifier'
+        node.key.type === "Identifier"
           ? node.key.name
-          : node.key.type === 'StringLiteral'
+          : node.key.type === "StringLiteral"
             ? node.key.value
             : null;
       if (!keyName || !EAGER_T_WATCHED_PROPS.has(keyName)) return;
 
       const { value } = node;
       if (
-        value.type !== 'CallExpression' ||
-        value.callee.type !== 'Identifier' ||
-        (value.callee.name !== 't' && value.callee.name !== 'tn')
+        value.type !== "CallExpression" ||
+        value.callee.type !== "Identifier" ||
+        (value.callee.name !== "t" && value.callee.name !== "tn")
       ) {
         return;
       }
 
-      if (hasEslintDisable(path, 'i18n-strings/no-eager-t-in-config')) return;
+      if (hasEslintDisable(path, "i18n-strings/no-eager-t-in-config")) return;
 
       // Warn (not error) because there are many pre-existing violations.
       // Promote to error once the codebase is clean.
       // eslint-disable-next-line no-console
       console.warn(
-        `${YELLOW}⚠${RESET} ${filepath}:${node.loc?.start.line ?? '?'}: ` +
+        `${YELLOW}⚠${RESET} ${filepath}:${node.loc?.start.line ?? "?"}: ` +
           `Eager \`${keyName}: ${value.callee.name}(...)\` is evaluated at ` +
           `module load, before i18n is initialized. Wrap in an arrow ` +
           `function: \`${keyName}: () => ${value.callee.name}(...)\`. `,
@@ -380,49 +360,49 @@ function checkEagerTranslationsInConfig(ast, filepath) {
  * Props that should contain translated strings
  */
 const TRANSLATABLE_PROPS = new Set([
-  'title',
-  'placeholder',
-  'label',
-  'alt',
-  'aria-label',
-  'aria-placeholder',
-  'aria-roledescription',
-  'aria-valuetext',
+  "title",
+  "placeholder",
+  "label",
+  "alt",
+  "aria-label",
+  "aria-placeholder",
+  "aria-roledescription",
+  "aria-valuetext",
 ]);
 
 /**
  * Props that should NOT be checked for translation
  */
 const IGNORED_PROPS = new Set([
-  'className',
-  'id',
-  'name',
-  'type',
-  'role',
-  'href',
-  'src',
-  'key',
-  'data-test',
-  'data-testid',
-  'htmlFor',
-  'target',
-  'rel',
-  'method',
-  'action',
-  'pattern',
-  'accept',
-  'autoComplete',
-  'inputMode',
-  'lang',
-  'dir',
-  'xmlns',
-  'viewBox',
-  'd',
-  'fill',
-  'stroke',
-  'transform',
-  'style',
-  'dangerouslySetInnerHTML',
+  "className",
+  "id",
+  "name",
+  "type",
+  "role",
+  "href",
+  "src",
+  "key",
+  "data-test",
+  "data-testid",
+  "htmlFor",
+  "target",
+  "rel",
+  "method",
+  "action",
+  "pattern",
+  "accept",
+  "autoComplete",
+  "inputMode",
+  "lang",
+  "dir",
+  "xmlns",
+  "viewBox",
+  "d",
+  "fill",
+  "stroke",
+  "transform",
+  "style",
+  "dangerouslySetInnerHTML",
 ]);
 
 /**
@@ -430,105 +410,105 @@ const IGNORED_PROPS = new Set([
  */
 const TECHNICAL_TERMS = new Set([
   // SQL keywords
-  'SELECT',
-  'FROM',
-  'WHERE',
-  'HAVING',
-  'GROUP',
-  'ORDER',
-  'BY',
-  'JOIN',
-  'LEFT',
-  'RIGHT',
-  'INNER',
-  'OUTER',
-  'FULL',
-  'CROSS',
-  'ON',
-  'AND',
-  'OR',
-  'NOT',
-  'IN',
-  'EXISTS',
-  'BETWEEN',
-  'LIKE',
-  'IS',
-  'NULL',
-  'TRUE',
-  'FALSE',
-  'ASC',
-  'DESC',
-  'LIMIT',
-  'OFFSET',
-  'UNION',
-  'ALL',
-  'DISTINCT',
-  'AS',
-  'CASE',
-  'WHEN',
-  'THEN',
-  'ELSE',
-  'END',
-  'CAST',
-  'CONVERT',
+  "SELECT",
+  "FROM",
+  "WHERE",
+  "HAVING",
+  "GROUP",
+  "ORDER",
+  "BY",
+  "JOIN",
+  "LEFT",
+  "RIGHT",
+  "INNER",
+  "OUTER",
+  "FULL",
+  "CROSS",
+  "ON",
+  "AND",
+  "OR",
+  "NOT",
+  "IN",
+  "EXISTS",
+  "BETWEEN",
+  "LIKE",
+  "IS",
+  "NULL",
+  "TRUE",
+  "FALSE",
+  "ASC",
+  "DESC",
+  "LIMIT",
+  "OFFSET",
+  "UNION",
+  "ALL",
+  "DISTINCT",
+  "AS",
+  "CASE",
+  "WHEN",
+  "THEN",
+  "ELSE",
+  "END",
+  "CAST",
+  "CONVERT",
   // SQL date functions (common in Superset)
-  'DATETIME',
-  'DATEADD',
-  'DATETRUNC',
-  'LASTDAY',
-  'HOLIDAY',
-  'DATE',
-  'TIME',
-  'TIMESTAMP',
-  'YEAR',
-  'MONTH',
-  'DAY',
-  'HOUR',
-  'MINUTE',
-  'SECOND',
-  'WEEK',
+  "DATETIME",
+  "DATEADD",
+  "DATETRUNC",
+  "LASTDAY",
+  "HOLIDAY",
+  "DATE",
+  "TIME",
+  "TIMESTAMP",
+  "YEAR",
+  "MONTH",
+  "DAY",
+  "HOUR",
+  "MINUTE",
+  "SECOND",
+  "WEEK",
   // Data types
-  'JSON',
-  'XML',
-  'CSV',
-  'INT',
-  'INTEGER',
-  'FLOAT',
-  'DOUBLE',
-  'VARCHAR',
-  'CHAR',
-  'TEXT',
-  'BOOLEAN',
-  'BOOL',
-  'BIGINT',
-  'SMALLINT',
-  'DECIMAL',
+  "JSON",
+  "XML",
+  "CSV",
+  "INT",
+  "INTEGER",
+  "FLOAT",
+  "DOUBLE",
+  "VARCHAR",
+  "CHAR",
+  "TEXT",
+  "BOOLEAN",
+  "BOOL",
+  "BIGINT",
+  "SMALLINT",
+  "DECIMAL",
   // Technical abbreviations
-  'SQL',
-  'API',
-  'URL',
-  'URI',
-  'HTML',
-  'CSS',
-  'JS',
-  'TS',
-  'ID',
-  'UUID',
-  'HTTP',
-  'HTTPS',
-  'GET',
-  'POST',
-  'PUT',
-  'DELETE',
-  'PATCH',
+  "SQL",
+  "API",
+  "URL",
+  "URI",
+  "HTML",
+  "CSS",
+  "JS",
+  "TS",
+  "ID",
+  "UUID",
+  "HTTP",
+  "HTTPS",
+  "GET",
+  "POST",
+  "PUT",
+  "DELETE",
+  "PATCH",
   // Error/status indicators that are typically not translated
-  'OK',
-  'ERROR',
-  'WARNING',
-  'INFO',
-  'DEBUG',
-  'N/A',
-  'TBD',
+  "OK",
+  "ERROR",
+  "WARNING",
+  "INFO",
+  "DEBUG",
+  "N/A",
+  "TBD",
 ]);
 
 /**
@@ -536,7 +516,7 @@ const TECHNICAL_TERMS = new Set([
  * Returns false for technical strings, identifiers, etc.
  */
 function needsTranslation(value) {
-  if (typeof value !== 'string') return false;
+  if (typeof value !== "string") return false;
 
   const trimmed = value.trim();
 
@@ -571,11 +551,11 @@ function needsTranslation(value) {
     return false;
 
   // snake_case or SCREAMING_SNAKE_CASE identifiers
-  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(trimmed) && trimmed.includes('_'))
+  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(trimmed) && trimmed.includes("_"))
     return false;
 
   // kebab-case identifiers (CSS classes, data attributes)
-  if (/^[a-z][a-z0-9-]*$/.test(trimmed) && trimmed.includes('-')) return false;
+  if (/^[a-z][a-z0-9-]*$/.test(trimmed) && trimmed.includes("-")) return false;
 
   // Looks like a variable or placeholder pattern
   if (/^[%$]\w+$/.test(trimmed) || /^\{\{?\w+\}?\}$/.test(trimmed))
@@ -627,18 +607,18 @@ function isWrappedInTranslation(node) {
   if (!node) return false;
 
   // Direct t() or tn() call
-  if (node.type === 'CallExpression') {
+  if (node.type === "CallExpression") {
     const { callee } = node;
     if (
-      callee.type === 'Identifier' &&
-      (callee.name === 't' || callee.name === 'tn')
+      callee.type === "Identifier" &&
+      (callee.name === "t" || callee.name === "tn")
     ) {
       return true;
     }
   }
 
   // JSX expression container with t() call
-  if (node.type === 'JSXExpressionContainer') {
+  if (node.type === "JSXExpressionContainer") {
     return isWrappedInTranslation(node.expression);
   }
 
@@ -664,9 +644,9 @@ function checkUntranslatedStrings(ast, filepath) {
       if (IGNORED_PROPS.has(attrName)) return;
 
       // Skip data-* and aria-* props that aren't in our translatable list
-      if (attrName.startsWith('data-') && !TRANSLATABLE_PROPS.has(attrName))
+      if (attrName.startsWith("data-") && !TRANSLATABLE_PROPS.has(attrName))
         return;
-      if (attrName.startsWith('aria-') && !TRANSLATABLE_PROPS.has(attrName))
+      if (attrName.startsWith("aria-") && !TRANSLATABLE_PROPS.has(attrName))
         return;
 
       // Only check props that should be translated
@@ -675,9 +655,9 @@ function checkUntranslatedStrings(ast, filepath) {
       const { value } = path.node;
 
       // String literal value
-      if (value && value.type === 'StringLiteral') {
+      if (value && value.type === "StringLiteral") {
         if (needsTranslation(value.value)) {
-          if (hasEslintDisable(path, 'i18n/no-untranslated-string')) {
+          if (hasEslintDisable(path, "i18n/no-untranslated-string")) {
             return;
           }
           // eslint-disable-next-line no-console
@@ -689,14 +669,14 @@ function checkUntranslatedStrings(ast, filepath) {
       }
 
       // JSX expression that's not a t() call
-      if (value && value.type === 'JSXExpressionContainer') {
+      if (value && value.type === "JSXExpressionContainer") {
         const { expression } = value;
         if (
-          expression.type === 'StringLiteral' &&
+          expression.type === "StringLiteral" &&
           needsTranslation(expression.value)
         ) {
           if (!isWrappedInTranslation(value)) {
-            if (hasEslintDisable(path, 'i18n/no-untranslated-string')) {
+            if (hasEslintDisable(path, "i18n/no-untranslated-string")) {
               return;
             }
             // eslint-disable-next-line no-console
@@ -714,12 +694,12 @@ function checkUntranslatedStrings(ast, filepath) {
       const text = path.node.value.trim();
 
       if (needsTranslation(text)) {
-        if (hasEslintDisable(path, 'i18n/no-untranslated-string')) {
+        if (hasEslintDisable(path, "i18n/no-untranslated-string")) {
           return;
         }
         // eslint-disable-next-line no-console
         console.error(
-          `${RED}✖${RESET} ${filepath}: Untranslated JSX text: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}". Wrap with {t('...')}.`,
+          `${RED}✖${RESET} ${filepath}: Untranslated JSX text: "${text.substring(0, 50)}${text.length > 50 ? "..." : ""}". Wrap with {t('...')}.`,
         );
         errorCount += 1;
       }
@@ -733,12 +713,12 @@ function checkUntranslatedStrings(ast, filepath) {
 function isUserEventSetupCall(node) {
   return (
     !!node &&
-    node.type === 'CallExpression' &&
-    node.callee.type === 'MemberExpression' &&
-    node.callee.object.type === 'Identifier' &&
-    node.callee.object.name === 'userEvent' &&
-    node.callee.property.type === 'Identifier' &&
-    node.callee.property.name === 'setup'
+    node.type === "CallExpression" &&
+    node.callee.type === "MemberExpression" &&
+    node.callee.object.type === "Identifier" &&
+    node.callee.object.name === "userEvent" &&
+    node.callee.property.type === "Identifier" &&
+    node.callee.property.name === "setup"
   );
 }
 
@@ -755,7 +735,7 @@ function isUserEventSession(scope, name) {
   const binding = scope.getBinding(name);
   return (
     !!binding &&
-    binding.path.node.type === 'VariableDeclarator' &&
+    binding.path.node.type === "VariableDeclarator" &&
     isUserEventSetupCall(binding.path.node.init)
   );
 }
@@ -784,18 +764,18 @@ function checkAwaitedUserEvent(ast, filepath) {
     ExpressionStatement(path) {
       const { expression } = path.node;
       if (
-        expression.type !== 'CallExpression' ||
-        expression.callee.type !== 'MemberExpression'
+        expression.type !== "CallExpression" ||
+        expression.callee.type !== "MemberExpression"
       ) {
         return;
       }
       const { object, property } = expression.callee;
-      if (object.type !== 'Identifier' || property.type !== 'Identifier') {
+      if (object.type !== "Identifier" || property.type !== "Identifier") {
         return;
       }
       if (
-        object.name === 'userEvent'
-          ? property.name === 'setup'
+        object.name === "userEvent"
+          ? property.name === "setup"
           : !isUserEventSession(path.scope, object.name)
       ) {
         return;
@@ -819,9 +799,9 @@ function checkAwaitedUserEvent(ast, filepath) {
  */
 function parseFile(filepath) {
   try {
-    return parser.parse(fs.readFileSync(filepath, 'utf8'), {
-      sourceType: 'module',
-      plugins: ['jsx', 'typescript', 'decorators-legacy'],
+    return parser.parse(fs.readFileSync(filepath, "utf8"), {
+      sourceType: "module",
+      plugins: ["jsx", "typescript", "decorators-legacy"],
       attachComments: true,
     });
   } catch (error) {
@@ -887,7 +867,7 @@ const TEST_FILE_PATTERN = /\.(test|spec)\.(ts|tsx|js|jsx)$/;
  * @param {string[]} candidateFiles paths relative to `superset-frontend/`
  */
 function checkTypeScriptOnlySource(candidateFiles) {
-  candidateFiles.forEach(file => {
+  candidateFiles.forEach((file) => {
     if (TS_ONLY_SOURCE_PATTERN.test(file) && /\.(js|jsx)$/.test(file)) {
       // eslint-disable-next-line no-console
       console.error(
@@ -939,33 +919,33 @@ function main() {
   // `*.test.jsx` is still rejected.
   const tsOnlyCandidates =
     args.length === 0
-      ? fs.globSync('{src,packages/*/src,plugins/*/src}/**/*.{js,jsx}', {
+      ? fs.globSync("{src,packages/*/src,plugins/*/src}/**/*.{js,jsx}", {
           exclude: [
-            '**/node_modules/**',
-            '**/esm/**',
-            '**/lib/**',
-            '**/dist/**',
+            "**/node_modules/**",
+            "**/esm/**",
+            "**/lib/**",
+            "**/dist/**",
           ],
         })
-      : args.map(f => f.replace(/^superset-frontend\//, ''));
+      : args.map((f) => f.replace(/^superset-frontend\//, ""));
   checkTypeScriptOnlySource(tsOnlyCandidates);
 
   // Run the test-only rules. Like the TypeScript-only check above, this works
   // from the raw file list, because the ignore patterns below strip out tests.
   const testCandidates =
     args.length === 0
-      ? fs.globSync('**/*.{test,spec}.{ts,tsx,js,jsx}', {
+      ? fs.globSync("**/*.{test,spec}.{ts,tsx,js,jsx}", {
           exclude: [
-            '**/node_modules/**',
-            '**/esm/**',
-            '**/lib/**',
-            '**/dist/**',
+            "**/node_modules/**",
+            "**/esm/**",
+            "**/lib/**",
+            "**/dist/**",
           ],
         })
       : args
-          .map(f => f.replace(/^superset-frontend\//, ''))
-          .filter(f => TEST_FILE_PATTERN.test(f));
-  testCandidates.forEach(file => {
+          .map((f) => f.replace(/^superset-frontend\//, ""))
+          .filter((f) => TEST_FILE_PATTERN.test(f));
+  testCandidates.forEach((file) => {
     const resolvedPath = path.resolve(file);
     if (fs.existsSync(resolvedPath)) {
       processTestFile(resolvedPath);
@@ -976,49 +956,49 @@ function main() {
 
   // If no files specified, check all
   if (files.length === 0) {
-    files = fs.globSync('src/**/*.{ts,tsx,js,jsx}', {
+    files = fs.globSync("src/**/*.{ts,tsx,js,jsx}", {
       exclude: [
-        '**/*.test.*',
-        '**/*.spec.*',
-        '**/test/**',
-        '**/tests/**',
-        '**/node_modules/**',
-        '**/storybook/**',
-        '**/*.stories.*',
-        '**/demo/**',
-        '**/examples/**',
-        '**/color/colorSchemes/**', // Color scheme definitions legitimately contain colors
-        '**/esm/**', // Build artifacts
-        '**/lib/**', // Build artifacts
-        '**/dist/**', // Build artifacts
-        'plugins/legacy-*/**', // Legacy plugins
-        'plugins/plugin-chart-point-cluster-map/src/controlPanel.*', // Data visualization color choices
-        '**/vendor/**',
-        'spec/fixtures/**',
-        '**/theme/exampleThemes/**',
-        '**/color/utils/**',
-        '**/theme/utils/**',
-        'packages/superset-ui-core/src/color/index.ts', // Core brand color constants
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/test/**",
+        "**/tests/**",
+        "**/node_modules/**",
+        "**/storybook/**",
+        "**/*.stories.*",
+        "**/demo/**",
+        "**/examples/**",
+        "**/color/colorSchemes/**", // Color scheme definitions legitimately contain colors
+        "**/esm/**", // Build artifacts
+        "**/lib/**", // Build artifacts
+        "**/dist/**", // Build artifacts
+        "plugins/legacy-*/**", // Legacy plugins
+        "plugins/plugin-chart-point-cluster-map/src/controlPanel.*", // Data visualization color choices
+        "**/vendor/**",
+        "spec/fixtures/**",
+        "**/theme/exampleThemes/**",
+        "**/color/utils/**",
+        "**/theme/utils/**",
+        "packages/superset-ui-core/src/color/index.ts", // Core brand color constants
       ],
     });
   } else {
     // Filter to only JS/TS files and remove superset-frontend prefix
     files = files
-      .filter(f => /\.(ts|tsx|js|jsx)$/.test(f))
-      .map(f => f.replace(/^superset-frontend\//, ''))
-      .filter(f => !ignorePatterns.some(pattern => pattern.test(f)));
+      .filter((f) => /\.(ts|tsx|js|jsx)$/.test(f))
+      .map((f) => f.replace(/^superset-frontend\//, ""))
+      .filter((f) => !ignorePatterns.some((pattern) => pattern.test(f)));
   }
 
   if (files.length === 0) {
     // eslint-disable-next-line no-console
-    console.log('No files to check.');
+    console.log("No files to check.");
   } else {
     // eslint-disable-next-line no-console
     console.log(
       `Checking ${files.length} files for Superset custom rules...\n`,
     );
 
-    files.forEach(file => {
+    files.forEach((file) => {
       // Resolve the file path
       const resolvedPath = path.resolve(file);
       if (fs.existsSync(resolvedPath)) {

@@ -16,19 +16,19 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useRef, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import { t } from '@apache-superset/core/translation';
-import { Alert } from '@apache-superset/core/components';
-import { Button, Flex } from '@superset-ui/core/components';
-import { URL_PARAMS } from 'src/constants';
-import { getUrlParam } from 'src/utils/urlUtils';
-import { RootState } from 'src/dashboard/types';
-import { acknowledgeEditorNotice } from 'src/dashboard/actions/timeRangeLimits';
-import { openPropertiesModal } from 'src/dashboard/actions/dashboardState';
-import { useCanEditDashboardProperties } from 'src/dashboard/util/useCanEditDashboardProperties';
-import type { DashboardLimitsPayload } from 'src/utils/timeRangeLimits';
-import { limitAlertIcon } from 'src/components/TimeRangeLimits/limitAlertIcon';
+import { useEffect, useRef, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
+import { t } from "@apache-superset/core/translation";
+import { Alert } from "@apache-superset/core/components";
+import { Button, Flex } from "@superset-ui/core/components";
+import { URL_PARAMS } from "src/constants";
+import { getUrlParam } from "src/utils/urlUtils";
+import { RootState } from "src/dashboard/types";
+import { acknowledgeEditorNotice } from "src/dashboard/actions/timeRangeLimits";
+import { openPropertiesModal } from "src/dashboard/actions/dashboardState";
+import { useCanEditDashboardProperties } from "src/dashboard/util/useCanEditDashboardProperties";
+import type { DashboardLimitsPayload } from "src/utils/timeRangeLimits";
+import { limitAlertIcon } from "src/components/TimeRangeLimits/limitAlertIcon";
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -40,13 +40,11 @@ const FOCUSABLE =
  */
 export function noticeFocusTarget(): HTMLElement | null {
   return (
-    document.querySelector<HTMLElement>(
-      '[data-test="time-range-limits-alert"] button',
-    ) ??
+    document.querySelector<HTMLElement>(".time-range-limits-alert button") ??
     document
-      .querySelector('.dashboard-content')
+      .querySelector(".dashboard-content")
       ?.querySelector<HTMLElement>(FOCUSABLE) ??
-    document.querySelector<HTMLElement>('[data-test="edit-dashboard-button"]')
+    document.querySelector<HTMLElement>(".edit-dashboard-button")
   );
 }
 
@@ -62,7 +60,7 @@ export default function TimeRangeLimitsEditorNotice() {
   const payload = useSelector<
     RootState,
     DashboardLimitsPayload | null | undefined
-  >(state => state.timeRangeLimits.payload);
+  >((state) => state.timeRangeLimits.payload);
   const dispatch = useDispatch();
   const canEditProperties = useCanEditDashboardProperties();
   const [hidden, setHidden] = useState(false);
@@ -91,7 +89,7 @@ export default function TimeRangeLimitsEditorNotice() {
   const editProperties = () => {
     setHidden(true);
     acknowledgeEditorNotice();
-    dispatch(openPropertiesModal('timeRangeLimits'));
+    dispatch(openPropertiesModal("timeRangeLimits"));
   };
 
   return (
@@ -99,7 +97,7 @@ export default function TimeRangeLimitsEditorNotice() {
       data-test="time-range-limits-editor-notice"
       type="info"
       banner
-      icon={limitAlertIcon('info')}
+      icon={limitAlertIcon("info")}
       closable={false}
       showIcon
       action={
@@ -110,20 +108,20 @@ export default function TimeRangeLimitsEditorNotice() {
               buttonSize="small"
               onClick={editProperties}
             >
-              {t('Dashboard properties')}
+              {t("Dashboard properties")}
             </Button>
           )}
           <Button buttonSize="small" onClick={gotIt}>
-            {t('Got it')}
+            {t("Got it")}
           </Button>
         </Flex>
       }
     >
-      {kind === 'tightened'
-        ? t('Your admin changed time range limits: %(limits)s.', {
+      {kind === "tightened"
+        ? t("Your admin changed time range limits: %(limits)s.", {
             limits,
           })
-        : t('Your admin turned on time range limits: %(limits)s.', {
+        : t("Your admin turned on time range limits: %(limits)s.", {
             limits,
           })}
     </Alert>

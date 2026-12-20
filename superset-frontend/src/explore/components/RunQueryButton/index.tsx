@@ -17,12 +17,12 @@
  * under the License.
  */
 
-import { ReactNode } from 'react';
-import { t } from '@apache-superset/core/translation';
-import { useTheme } from '@apache-superset/core/theme';
-import { Button } from '@superset-ui/core/components';
-import { Icons } from '@superset-ui/core/components/Icons';
-import useRunStopButton from 'src/hooks/useRunStopButton';
+import { ReactNode } from "react";
+import { t } from "@apache-superset/core/translation";
+import { useTheme } from "@apache-superset/core/theme";
+import { Button } from "@superset-ui/core/components";
+import { Icons } from "@superset-ui/core/components/Icons";
+import useRunStopButton from "src/hooks/useRunStopButton";
 
 export type RunQueryButtonProps = {
   loading: boolean;
@@ -50,17 +50,18 @@ export const RunQueryButton = ({
   return loading ? (
     <Button {...gestureHandlers} buttonStyle="danger" disabled={!canStopQuery}>
       <Icons.Square iconSize="xs" iconColor={theme.colorIcon} />
-      {t('Stop')}
+      {t("Stop")}
     </Button>
   ) : (
     <Button
       {...gestureHandlers}
-      buttonStyle={chartIsStale ? 'primary' : 'secondary'}
+      buttonStyle={chartIsStale ? "primary" : "secondary"}
       disabled={!!errorMessage}
       aria-describedby={describedBy}
+      className="run-query-button"
       data-test="run-query-button"
     >
-      {isNewChart ? t('Create chart') : t('Update chart')}
+      {isNewChart ? t("Create chart") : t("Update chart")}
     </Button>
   );
 };

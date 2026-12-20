@@ -16,11 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useContext, type ReactNode } from 'react';
-import { t } from '@apache-superset/core/translation';
-import { css, styled } from '@apache-superset/core/theme';
-import ChangeTag from './ChangeTag';
-import { WidgetMarkContext } from './changeMarks';
+import { useContext, type ReactNode } from "react";
+import { t } from "@apache-superset/core/translation";
+import { css, styled } from "@apache-superset/core/theme";
+import ChangeTag from "./ChangeTag";
+import { WidgetMarkContext } from "./changeMarks";
 
 /**
  * A floor only where the box has the room, so a narrow placement does not
@@ -70,13 +70,13 @@ const Label = styled.span`
 
 /** `order_date` as "Order date", for a filter nobody named. */
 export const humanize = (column: string): string => {
-  const words = column.replace(/[_-]+/g, ' ').trim().toLowerCase();
+  const words = column.replace(/[_-]+/g, " ").trim().toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
 /** What a filter is called: its widget's name, else its column's. */
 export const filterLabel = (title: string | undefined, column: string) =>
-  title || humanize(column) || t('Filter');
+  title || humanize(column) || t("Filter");
 
 /** A filter control under its small, muted label. */
 export default function FilterField({
@@ -93,8 +93,12 @@ export default function FilterField({
         <Label title={label} data-test="canvas-filter-label">
           {label}
         </Label>
-        {mark && mark !== 'removed' && (
-          <ChangeTag kind={mark} data-test="canvas-widget-mark" />
+        {mark && mark !== "removed" && (
+          <ChangeTag
+            kind={mark}
+            className="canvas-widget-mark"
+            data-test="canvas-widget-mark"
+          />
         )}
       </LabelRow>
       {children}

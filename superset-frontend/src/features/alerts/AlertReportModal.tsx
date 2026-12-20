@@ -26,11 +26,11 @@ import {
   useCallback,
   useRef,
   ReactNode,
-} from 'react';
+} from "react";
 
-import { t } from '@apache-superset/core/translation';
-import { logging } from '@apache-superset/core/utils';
-import { Alert } from '@apache-superset/core/components';
+import { t } from "@apache-superset/core/translation";
+import { logging } from "@apache-superset/core/utils";
+import { Alert } from "@apache-superset/core/components";
 import {
   isFeatureEnabled,
   FeatureFlag,
@@ -40,29 +40,29 @@ import {
   ClientErrorObject,
   getClientErrorObject,
   DatasourceType,
-} from '@superset-ui/core';
+} from "@superset-ui/core";
 import {
   css,
   styled,
   SupersetTheme,
   useTheme,
-} from '@apache-superset/core/theme';
-import rison from 'rison';
-import { useSingleViewResource } from 'src/views/CRUD/hooks';
-import DraftDashboardNotice from 'src/features/reports/DraftDashboardNotice';
-import reportErrorMessage from 'src/features/reports/reportErrorMessage';
-import withToasts from 'src/components/MessageToasts/withToasts';
-import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
+} from "@apache-superset/core/theme";
+import rison from "rison";
+import { useSingleViewResource } from "src/views/CRUD/hooks";
+import DraftDashboardNotice from "src/features/reports/DraftDashboardNotice";
+import reportErrorMessage from "src/features/reports/reportErrorMessage";
+import withToasts from "src/components/MessageToasts/withToasts";
+import { ErrorAlert, ErrorMessageWithStackTrace } from "src/components";
 import SubjectPicker, {
   mapSubjectPickerValuesToIds,
   mapSubjectsToPickerValues,
   normalizeSubjectToPickerValue,
   type SubjectPickerValue,
-} from 'src/features/subjects/SubjectPicker';
-import type Subject from 'src/types/Subject';
-import { SubjectType } from 'src/types/Subject';
+} from "src/features/subjects/SubjectPicker";
+import type Subject from "src/types/Subject";
+import { SubjectType } from "src/types/Subject";
 // import { Form as AntdForm } from 'src/components/Form';
-import { propertyComparator } from '@superset-ui/core/components/Select/utils';
+import { propertyComparator } from "@superset-ui/core/components/Select/utils";
 import {
   AsyncSelect,
   Checkbox,
@@ -80,14 +80,14 @@ import {
   TreeSelect,
   Button,
   type CheckboxChangeEvent,
-} from '@superset-ui/core/components';
+} from "@superset-ui/core/components";
 
-import { navigateTo } from 'src/utils/navigationUtils';
+import { navigateTo } from "src/utils/navigationUtils";
 
-import TimezoneSelector from '@superset-ui/core/components/TimezoneSelector';
-import { timezoneOptionsCache } from '@superset-ui/core/components/TimezoneSelector/TimezoneOptionsCache';
-import TextAreaControl from 'src/explore/components/controls/TextAreaControl';
-import { useCommonConf } from 'src/features/databases/state';
+import TimezoneSelector from "@superset-ui/core/components/TimezoneSelector";
+import { timezoneOptionsCache } from "@superset-ui/core/components/TimezoneSelector/TimezoneOptionsCache";
+import TextAreaControl from "src/explore/components/controls/TextAreaControl";
+import { useCommonConf } from "src/features/databases/state";
 import {
   NotificationMethodOption,
   NotificationSetting,
@@ -109,34 +109,34 @@ import {
   NativeFilterObject,
   DashboardTabsResponse,
   RunAsUser,
-} from 'src/features/alerts/types';
-import { StatusMessage } from 'src/filters/components/common';
-import { useSelector } from 'react-redux';
-import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
-import getBootstrapData from 'src/utils/getBootstrapData';
-import { getChartDataRequest } from 'src/components/Chart/chartAction';
-import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
-import { Icons } from '@superset-ui/core/components/Icons';
-import { StandardModal, ModalFormField } from 'src/components/Modal';
-import { isUserAdmin } from 'src/dashboard/util/permissionUtils';
-import NumberInput from './components/NumberInput';
-import { AlertReportCronScheduler } from './components/AlertReportCronScheduler';
-import { NotificationMethod } from './components/NotificationMethod';
+} from "src/features/alerts/types";
+import { StatusMessage } from "src/filters/components/common";
+import { useSelector } from "react-redux";
+import { UserWithPermissionsAndRoles } from "src/types/bootstrapTypes";
+import getBootstrapData from "src/utils/getBootstrapData";
+import { getChartDataRequest } from "src/components/Chart/chartAction";
+import DateFilterControl from "src/explore/components/controls/DateFilterControl";
+import { Icons } from "@superset-ui/core/components/Icons";
+import { StandardModal, ModalFormField } from "src/components/Modal";
+import { isUserAdmin } from "src/dashboard/util/permissionUtils";
+import NumberInput from "./components/NumberInput";
+import { AlertReportCronScheduler } from "./components/AlertReportCronScheduler";
+import { NotificationMethod } from "./components/NotificationMethod";
 import {
   getNotificationMethodOptions,
   supportsTeamsRecipients,
-} from './notificationMethods';
-import { buildErrorTooltipMessage } from './buildErrorTooltipMessage';
-import { useReportConfiguration } from './hooks/useReportConfiguration';
-import useDashboardFilterLimits from './hooks/useDashboardFilterLimits';
-import ReportTimeRangeFilter from './components/ReportTimeRangeFilter';
+} from "./notificationMethods";
+import { buildErrorTooltipMessage } from "./buildErrorTooltipMessage";
+import { useReportConfiguration } from "./hooks/useReportConfiguration";
+import useDashboardFilterLimits from "./hooks/useDashboardFilterLimits";
+import ReportTimeRangeFilter from "./components/ReportTimeRangeFilter";
 
 const EXECUTOR_TYPE_OPTIONS = [
-  { value: 'fixed_user', label: t('Specific user') },
+  { value: "fixed_user", label: t("Specific user") },
 ];
 
 const CONTENT_EXECUTOR_TYPE_OPTIONS = [
-  { value: 'legacy', label: t('Application default') },
+  { value: "legacy", label: t("Application default") },
   ...EXECUTOR_TYPE_OPTIONS,
 ];
 
@@ -144,7 +144,7 @@ const TIMEOUT_MIN = 1;
 const COLLAPSE_ANIMATION_DURATION = 220;
 const TEXT_BASED_VISUALIZATION_TYPES = [
   VizType.PivotTable,
-  'table',
+  "table",
   VizType.PairedTTest,
 ];
 
@@ -156,14 +156,14 @@ type NativeFilterOption = { value: string; label: string; disabled?: boolean };
 // its row keeps a readable name.
 const isSemanticViewFilter = (filter: NativeFilterObject): boolean =>
   (filter.targets ?? []).some(
-    target => target.datasourceType === DatasourceType.SemanticView,
+    (target) => target.datasourceType === DatasourceType.SemanticView,
   );
 
 const toNativeFilterOptions = (
   filters: NativeFilterObject[],
   savedFilterIds: Set<string>,
 ): NativeFilterOption[] =>
-  filters.flatMap(filter => {
+  filters.flatMap((filter) => {
     if (!isSemanticViewFilter(filter)) {
       return [{ value: filter.id, label: filter.name }];
     }
@@ -171,7 +171,7 @@ const toNativeFilterOptions = (
       ? [
           {
             value: filter.id,
-            label: t('%s (semantic view, not selectable)', filter.name),
+            label: t("%s (semantic view, not selectable)", filter.name),
             disabled: true,
           },
         ]
@@ -197,7 +197,7 @@ export interface AlertReportModalProps {
 }
 
 type AlertFormState = Partial<
-  Omit<AlertObject, 'editors' | 'run_as' | 'run_alert_query_as'> & {
+  Omit<AlertObject, "editors" | "run_as" | "run_alert_query_as"> & {
     run_as?: MetaObject | null;
     run_alert_query_as?: MetaObject | null;
     editors?: SubjectPickerValue[];
@@ -205,7 +205,7 @@ type AlertFormState = Partial<
 >;
 
 const DEFAULT_WORKING_TIMEOUT = 3600;
-const DEFAULT_CRON_VALUE = '0 0 * * *'; // every day
+const DEFAULT_CRON_VALUE = "0 0 * * *"; // every day
 const DEFAULT_RETENTION = 90;
 const EMAIL_REGEX =
   /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/;
@@ -214,93 +214,93 @@ const DEFAULT_NOTIFICATION_METHODS: NotificationMethodOption[] = [
   NotificationMethodOption.Email,
   NotificationMethodOption.Webhook,
 ];
-const DEFAULT_NOTIFICATION_FORMAT = 'PNG';
+const DEFAULT_NOTIFICATION_FORMAT = "PNG";
 const DEFAULT_EXTRA_DASHBOARD_OPTIONS: Extra = {
   dashboard: {
-    anchor: '',
+    anchor: "",
   },
 };
 
 const CONDITIONS = [
   {
-    label: t('< (Smaller than)'),
-    value: '<',
+    label: t("< (Smaller than)"),
+    value: "<",
   },
   {
-    label: t('> (Larger than)'),
-    value: '>',
+    label: t("> (Larger than)"),
+    value: ">",
   },
   {
-    label: t('<= (Smaller or equal)'),
-    value: '<=',
+    label: t("<= (Smaller or equal)"),
+    value: "<=",
   },
   {
-    label: t('>= (Larger or equal)'),
-    value: '>=',
+    label: t(">= (Larger or equal)"),
+    value: ">=",
   },
   {
-    label: t('== (Is equal)'),
-    value: '==',
+    label: t("== (Is equal)"),
+    value: "==",
   },
   {
-    label: t('!= (Is not equal)'),
-    value: '!=',
+    label: t("!= (Is not equal)"),
+    value: "!=",
   },
   {
-    label: t('Not null'),
-    value: 'not null',
+    label: t("Not null"),
+    value: "not null",
   },
 ];
 
 const RETENTION_OPTIONS = [
   {
-    label: t('None'),
+    label: t("None"),
     value: 0,
   },
   {
-    label: t('30 days'),
+    label: t("30 days"),
     value: 30,
   },
   {
-    label: t('60 days'),
+    label: t("60 days"),
     value: 60,
   },
   {
-    label: t('90 days'),
+    label: t("90 days"),
     value: 90,
   },
 ];
 
 const CONTENT_TYPE_OPTIONS = [
   {
-    label: t('Dashboard'),
-    value: 'dashboard',
+    label: t("Dashboard"),
+    value: "dashboard",
   },
   {
-    label: t('Chart'),
-    value: 'chart',
+    label: t("Chart"),
+    value: "chart",
   },
 ];
 const FORMAT_OPTIONS = {
   pdf: {
-    label: t('Send as PDF'),
-    value: 'PDF',
+    label: t("Send as PDF"),
+    value: "PDF",
   },
   png: {
-    label: t('Send as PNG'),
-    value: 'PNG',
+    label: t("Send as PNG"),
+    value: "PNG",
   },
   csv: {
-    label: t('Send as CSV'),
-    value: 'CSV',
+    label: t("Send as CSV"),
+    value: "CSV",
   },
   xlsx: {
-    label: t('Send as Excel'),
-    value: 'XLSX',
+    label: t("Send as Excel"),
+    value: "XLSX",
   },
   txt: {
-    label: t('Send as text'),
-    value: 'TEXT',
+    label: t("Send as text"),
+    value: "TEXT",
   },
 };
 
@@ -318,7 +318,7 @@ const userToOption = (
   if (!user) {
     return undefined;
   }
-  if ('value' in user && user.value !== undefined) {
+  if ("value" in user && user.value !== undefined) {
     return user as MetaObject;
   }
   const { id, first_name: firstName, last_name: lastName } = user as RunAsUser;
@@ -333,7 +333,7 @@ const noMarginBottom = css`
 // StyledModal replaced with StandardModal from shared components
 // Additional styles for inline containers
 const AdditionalStyles = (theme: SupersetTheme) => css`
-  [data-test='info-tooltip-icon'] {
+  .info-tooltip-icon {
     margin-left: ${theme.sizeUnit}px;
   }
 
@@ -446,14 +446,14 @@ export const StyledInputContainer = styled.div`
     }
 
     textarea,
-    input[type='text'],
-    input[type='number'] {
+    input[type="text"],
+    input[type="number"] {
       padding: ${theme.sizeUnit}px ${theme.sizeUnit * 2}px;
       border-style: none;
       border: 1px solid ${theme.colorBorder};
       border-radius: ${theme.borderRadius}px;
 
-      &[name='description'] {
+      &[name="description"] {
         flex: 1 1 auto;
       }
     }
@@ -506,7 +506,7 @@ export const StyledInputContainer = styled.div`
       }
 
       .filters-trashcan {
-        display: 'flex';
+        display: "flex";
         color: ${theme.colorIcon};
       }
     }
@@ -540,7 +540,7 @@ const inputSpacer = (theme: SupersetTheme) => css`
   margin-right: ${theme.sizeUnit * 3}px;
 `;
 
-type NotificationAddStatus = 'active' | 'disabled' | 'hidden';
+type NotificationAddStatus = "active" | "disabled" | "hidden";
 
 interface NotificationMethodAddProps {
   status: NotificationAddStatus;
@@ -549,42 +549,42 @@ interface NotificationMethodAddProps {
 
 export const TRANSLATIONS = {
   // Panel titles
-  GENERAL_TITLE: t('General information'),
-  ALERT_CONDITION_TITLE: t('Alert condition'),
-  ALERT_CONTENTS_TITLE: t('Alert contents'),
-  REPORT_CONTENTS_TITLE: t('Report contents'),
-  SCHEDULE_TITLE: t('Schedule'),
-  NOTIFICATION_TITLE: t('Notification method'),
+  GENERAL_TITLE: t("General information"),
+  ALERT_CONDITION_TITLE: t("Alert condition"),
+  ALERT_CONTENTS_TITLE: t("Alert contents"),
+  REPORT_CONTENTS_TITLE: t("Report contents"),
+  SCHEDULE_TITLE: t("Schedule"),
+  NOTIFICATION_TITLE: t("Notification method"),
   // Error text
-  NAME_ERROR_TEXT: t('name'),
-  EDITORS_ERROR_TEXT: t('editors'),
-  RUN_AS_ERROR_TEXT: t('run as'),
-  CONTENT_ERROR_TEXT: t('content type'),
-  DATABASE_ERROR_TEXT: t('database'),
-  SQL_ERROR_TEXT: t('sql'),
-  ALERT_CONDITION_ERROR_TEXT: t('alert condition'),
-  CRONTAB_ERROR_TEXT: t('crontab'),
-  WORKING_TIMEOUT_ERROR_TEXT: t('working timeout'),
-  RECIPIENTS_ERROR_TEXT: t('recipients'),
-  EMAIL_SUBJECT_ERROR_TEXT: t('email subject'),
-  EMAIL_VALIDATION_ERROR_TEXT: t('invalid email'),
+  NAME_ERROR_TEXT: t("name"),
+  EDITORS_ERROR_TEXT: t("editors"),
+  RUN_AS_ERROR_TEXT: t("run as"),
+  CONTENT_ERROR_TEXT: t("content type"),
+  DATABASE_ERROR_TEXT: t("database"),
+  SQL_ERROR_TEXT: t("sql"),
+  ALERT_CONDITION_ERROR_TEXT: t("alert condition"),
+  CRONTAB_ERROR_TEXT: t("crontab"),
+  WORKING_TIMEOUT_ERROR_TEXT: t("working timeout"),
+  RECIPIENTS_ERROR_TEXT: t("recipients"),
+  EMAIL_SUBJECT_ERROR_TEXT: t("email subject"),
+  EMAIL_VALIDATION_ERROR_TEXT: t("invalid email"),
   ERROR_TOOLTIP_MESSAGE: t(
-    'Not all required fields are complete. Please provide the following:',
+    "Not all required fields are complete. Please provide the following:",
   ),
-  NATIVE_FILTER_COLUMN_ERROR_TEXT: t('Native filter column is required'),
-  NATIVE_FILTER_NO_VALUES_ERROR_TEXT: t('Native filter values has no values'),
+  NATIVE_FILTER_COLUMN_ERROR_TEXT: t("Native filter column is required"),
+  NATIVE_FILTER_NO_VALUES_ERROR_TEXT: t("Native filter values has no values"),
 };
 
 const NotificationMethodAdd: FunctionComponent<NotificationMethodAddProps> = ({
-  status = 'active',
+  status = "active",
   onClick,
 }) => {
-  if (status === 'hidden') {
+  if (status === "hidden") {
     return null;
   }
 
   const checkStatus = () => {
-    if (status !== 'disabled') {
+    if (status !== "disabled") {
       onClick();
     }
   };
@@ -592,9 +592,9 @@ const NotificationMethodAdd: FunctionComponent<NotificationMethodAddProps> = ({
   return (
     <StyledNotificationAddButton className={status} onClick={checkStatus}>
       <Icons.PlusOutlined iconSize="m" />
-      {status === 'active'
-        ? t('Add another notification method')
-        : t('Add delivery method')}
+      {status === "active"
+        ? t("Add another notification method")
+        : t("Add delivery method")}
     </StyledNotificationAddButton>
   );
 };
@@ -611,11 +611,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const theme = useTheme();
   const extensionsRegistry = getExtensionsRegistry();
   const DateFilterControlExtension = extensionsRegistry.get(
-    'filter.dateFilterControl',
+    "filter.dateFilterControl",
   );
   const DateFilterComponent = DateFilterControlExtension ?? DateFilterControl;
   const currentUser = useSelector<any, UserWithPermissionsAndRoles>(
-    state => state.user,
+    (state) => state.user,
   );
   const currentUserSubjectId = getBootstrapData()?.common?.user_subject_id;
   // Check config for alternate notification methods setting
@@ -635,17 +635,19 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     name?: boolean;
     editors?: boolean;
   }>({});
-  const markTouched = (field: 'name' | 'editors') =>
-    setTouchedFields(prev => (prev[field] ? prev : { ...prev, [field]: true }));
+  const markTouched = (field: "name" | "editors") =>
+    setTouchedFields((prev) =>
+      prev[field] ? prev : { ...prev, [field]: true },
+    );
 
   const [activeCollapsePanel, setActiveCollapsePanel] = useState<
     string | string[]
-  >('general');
+  >("general");
   // Only delay TimezoneSelector for new alerts; render immediately for existing ones
   const [shouldRenderTimezoneSelector, setShouldRenderTimezoneSelector] =
     useState<boolean>(false);
 
-  const [contentType, setContentType] = useState<string>('dashboard');
+  const [contentType, setContentType] = useState<string>("dashboard");
   const [reportFormat, setReportFormat] = useState<string>(
     DEFAULT_NOTIFICATION_FORMAT,
   );
@@ -653,9 +655,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const [isScreenshot, setIsScreenshot] = useState<boolean>(false);
   useEffect(() => {
-    setIsScreenshot(reportFormat === 'PNG' || reportFormat === 'PDF');
+    setIsScreenshot(reportFormat === "PNG" || reportFormat === "PDF");
   }, [reportFormat]);
-  const isNoAttachment = reportFormat === 'NONE';
+  const isNoAttachment = reportFormat === "NONE";
 
   // Dropdown options
   const [conditionNotNull, setConditionNotNull] = useState<boolean>(false);
@@ -673,10 +675,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     [
       {
         nativeFilterId: null,
-        filterName: '',
-        filterType: '',
-        columnLabel: '',
-        columnName: '',
+        filterName: "",
+        filterType: "",
+        columnLabel: "",
+        columnName: "",
         filterValues: [],
       },
     ],
@@ -727,10 +729,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       errors: [],
     },
   });
-  const [errorTooltipMessage, setErrorTooltipMessage] = useState<ReactNode>('');
+  const [errorTooltipMessage, setErrorTooltipMessage] = useState<ReactNode>("");
 
   const updateValidationStatus = (section: Sections, errors: string[]) => {
-    setValidationStatus(currentValidationData => ({
+    setValidationStatus((currentValidationData) => ({
       ...currentValidationData,
       [section]: {
         hasErrors: errors.length > 0,
@@ -741,9 +743,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   // Chart metadata
-  const [chartVizType, setChartVizType] = useState<string>('');
+  const [chartVizType, setChartVizType] = useState<string>("");
 
-  const reportOrAlert = isReport ? 'report' : 'alert';
+  const reportOrAlert = isReport ? "report" : "alert";
   const isEditMode = alert !== null;
   // Global Alerts & Reports configuration (SIP-209). While it loads, fall back
   // to the legacy feature flag so the form renders the same as before.
@@ -753,7 +755,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     : isFeatureEnabled(FeatureFlag.AlertsAttachReports);
   const formatOptionEnabled = attachmentsEnabledForAlerts || isReport;
   const attachmentControlsVisible =
-    isReport || (attachmentsEnabledForAlerts && reportFormat !== 'NONE');
+    isReport || (attachmentsEnabledForAlerts && reportFormat !== "NONE");
   const teamsIntegrationAvailable = configuredNotificationMethods.includes(
     NotificationMethodOption.Teams,
   );
@@ -765,7 +767,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const allowedNotificationMethods = useMemo(
     () =>
       configuredNotificationMethods.filter(
-        method => method !== NotificationMethodOption.Teams || teamsSupported,
+        (method) => method !== NotificationMethodOption.Teams || teamsSupported,
       ),
     [configuredNotificationMethods, teamsSupported],
   );
@@ -785,15 +787,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     !isAdmin &&
     isEditMode &&
     !runAsSelf &&
-    (currentAlert?.run_as_type !== 'fixed_user' ||
+    (currentAlert?.run_as_type !== "fixed_user" ||
       !currentAlert?.run_as ||
       currentAlert.run_as.value !== currentUser.userId ||
       (currentAlert.run_as_type != null &&
-        currentAlert.run_as_type !== 'fixed_user') ||
+        currentAlert.run_as_type !== "fixed_user") ||
       (currentAlert.run_alert_query_as != null &&
         currentAlert.run_alert_query_as.value !== currentUser.userId) ||
       (currentAlert?.run_alert_query_as_type != null &&
-        (currentAlert.run_alert_query_as_type !== 'fixed_user' ||
+        (currentAlert.run_alert_query_as_type !== "fixed_user" ||
           !currentAlert.run_alert_query_as)));
   const currentUserOption: MetaObject | undefined = currentUser?.userId
     ? {
@@ -805,7 +807,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const [notificationSettings, setNotificationSettings] = useState<
     NotificationSetting[]
   >([]);
-  const [emailSubject, setEmailSubject] = useState<string>('');
+  const [emailSubject, setEmailSubject] = useState<string>("");
   const [emailError, setEmailError] = useState(false);
 
   const availableNotificationMethods = getNotificationMethodOptions(
@@ -813,15 +815,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     notificationSettings,
   );
   const notificationAddState: NotificationAddStatus = notificationSettings.some(
-    setting => !setting.method,
+    (setting) => !setting.method,
   )
-    ? 'disabled'
-    : 'active';
+    ? "disabled"
+    : "active";
 
   const onNotificationAdd = () => {
     setNotificationSettings([
       ...notificationSettings,
-      { recipients: '', options: availableNotificationMethods },
+      { recipients: "", options: availableNotificationMethods },
     ]);
   };
 
@@ -830,7 +832,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     ALERT_REPORTS_DEFAULT_CRON_VALUE,
     ALERT_REPORTS_DEFAULT_RETENTION,
     ALERT_REPORTS_RUN_AS_TOOLTIP,
-  } = useSelector<any, AlertsReportsConfig>(state => {
+  } = useSelector<any, AlertsReportsConfig>((state) => {
     const conf = state.common?.conf;
     return {
       ALERT_REPORTS_DEFAULT_WORKING_TIMEOUT:
@@ -845,23 +847,23 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const defaultAlert: AlertFormState = {
     active: true,
-    creation_method: 'alerts_reports',
+    creation_method: "alerts_reports",
     crontab: ALERT_REPORTS_DEFAULT_CRON_VALUE,
     extra: DEFAULT_EXTRA_DASHBOARD_OPTIONS,
     log_retention: ALERT_REPORTS_DEFAULT_RETENTION,
     working_timeout: ALERT_REPORTS_DEFAULT_WORKING_TIMEOUT,
-    name: '',
+    name: "",
     editors: [],
     recipients: [],
-    sql: '',
-    email_subject: '',
+    sql: "",
+    email_subject: "",
     validator_config_json: {},
-    validator_type: '',
+    validator_type: "",
     force_screenshot: false,
     include_cta: true,
     grace_period: undefined,
     ...(dynamicExecutorEnabled && {
-      run_as_type: 'fixed_user',
+      run_as_type: "fixed_user",
       run_alert_query_as_type: null,
       run_as: currentUserOption,
       run_alert_query_as: undefined,
@@ -879,10 +881,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     dashboardId: number | string | undefined,
     columnName: string,
     datasetId: number | string | null,
-    vizType = 'filter_select',
+    vizType = "filter_select",
     adhocFilters: any[] = [],
   ) => {
-    if (vizType === 'filter_time') {
+    if (vizType === "filter_time") {
       return;
     }
 
@@ -890,11 +892,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       formData: {
         datasource: `${datasetId}__table`,
         groupby: [columnName],
-        metrics: ['count'],
+        metrics: ["count"],
         row_limit: 1000,
         showSearch: true,
         viz_type: vizType,
-        type: 'NATIVE_FILTER',
+        type: "NATIVE_FILTER",
         dashboardId,
         adhoc_filters: adhocFilters,
       },
@@ -902,24 +904,24 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       ownState: {},
     };
 
-    const data = await getChartDataRequest(filterValues).then(response => {
+    const data = await getChartDataRequest(filterValues).then((response) => {
       const rawData = response.json.result[0].data;
       let filteredData = rawData;
 
-      if (vizType === 'filter_timecolumn') {
+      if (vizType === "filter_timecolumn") {
         // filter for time columns types
         filteredData = rawData.filter((item: any) => item.dtype === 2);
       }
 
       return filteredData.map((item: any) => {
-        if (vizType === 'filter_timegrain') {
+        if (vizType === "filter_timegrain") {
           return {
             value: item.duration,
             label: item.name,
           };
         }
 
-        if (vizType === 'filter_timecolumn') {
+        if (vizType === "filter_timecolumn") {
           return {
             value: item.column_name,
             label: item.verbose_name || item.column_name,
@@ -944,25 +946,27 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   ) => {
     const requestId = (requestIdRef.current[nativeFilterId] ?? 0) + 1;
     requestIdRef.current[nativeFilterId] = requestId;
-    setNativeFilterErrors(current => ({
+    setNativeFilterErrors((current) => ({
       ...current,
       [nativeFilterId]: undefined,
     }));
-    setNativeFilterData(current =>
-      current.map(filter =>
+    setNativeFilterData((current) =>
+      current.map((filter) =>
         filter.nativeFilterId === nativeFilterId
           ? { ...filter, optionFilterValues: undefined }
           : filter,
       ),
     );
-    setLoadingNativeFilterIds(current => new Set(current).add(nativeFilterId));
+    setLoadingNativeFilterIds((current) =>
+      new Set(current).add(nativeFilterId),
+    );
 
     const isLatestRequest = () =>
       requestId === requestIdRef.current[nativeFilterId];
     const handlers = {
       updateOptions: (optionFilterValues: SelectValue[] | undefined) => {
-        setNativeFilterData(current =>
-          current.map(filter =>
+        setNativeFilterData((current) =>
+          current.map((filter) =>
             filter.nativeFilterId === nativeFilterId && isLatestRequest()
               ? { ...filter, optionFilterValues }
               : filter,
@@ -974,8 +978,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       ) => {
         const clientError = await getClientErrorObject(error);
         if (isLatestRequest()) {
-          logging.warn('Failed to load filter values', clientError);
-          setNativeFilterErrors(current => ({
+          logging.warn("Failed to load filter values", clientError);
+          setNativeFilterErrors((current) => ({
             ...current,
             [nativeFilterId]: {
               error: clientError,
@@ -993,7 +997,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         }
       },
       finishLoading: () => {
-        setLoadingNativeFilterIds(current => {
+        setLoadingNativeFilterIds((current) => {
           if (!isLatestRequest()) return current;
           const next = new Set(current);
           next.delete(nativeFilterId);
@@ -1010,13 +1014,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   /** Invalidate responses when their selected filter is cleared or removed. */
   const invalidateNativeFilterRequest = (nativeFilterId: string | null) => {
     if (nativeFilterId) {
-      setNativeFilterErrors(current => ({
+      setNativeFilterErrors((current) => ({
         ...current,
         [nativeFilterId]: undefined,
       }));
       requestIdRef.current[nativeFilterId] =
         (requestIdRef.current[nativeFilterId] ?? 0) + 1;
-      setLoadingNativeFilterIds(current => {
+      setLoadingNativeFilterIds((current) => {
         const next = new Set(current);
         next.delete(nativeFilterId);
         return next;
@@ -1025,10 +1029,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const addNativeFilterOptions = (nativeFilters: NativeFilterObject[]) => {
-    nativeFilterData.map(nativeFilter => {
+    nativeFilterData.map((nativeFilter) => {
       if (!nativeFilter.nativeFilterId) return;
       const filter = nativeFilters.find(
-        f => f.id === nativeFilter.nativeFilterId,
+        (f) => f.id === nativeFilter.nativeFilterId,
       );
       if (!filter || isSemanticViewFilter(filter)) return;
 
@@ -1038,12 +1042,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       const dashboardId = currentAlert?.dashboard?.value;
       const { filterType } = filter;
 
-      if (filterType === 'filter_time') {
+      if (filterType === "filter_time") {
         return;
       }
 
-      setNativeFilterData(current =>
-        current.map(filter =>
+      setNativeFilterData((current) =>
+        current.map((filter) =>
           filter.nativeFilterId === nativeFilter.nativeFilterId
             ? { ...filter, filterType, filterName }
             : filter,
@@ -1063,7 +1067,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const filterNativeFilterOptions = (currentIdx?: number) =>
     nativeFilterOptions.filter(
-      option =>
+      (option) =>
         !nativeFilterData.some(
           (filter, idx) =>
             filter.nativeFilterId === option.value && idx !== currentIdx,
@@ -1086,7 +1090,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const updateAnchorState = (value: any) => {
-    setCurrentAlert(currentAlertData => {
+    setCurrentAlert((currentAlertData) => {
       const dashboardState = currentAlertData?.extra?.dashboard;
       const extra = {
         dashboard: {
@@ -1108,7 +1112,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     createResource,
     updateResource,
     clearError,
-  } = useSingleViewResource<AlertObject>('report', t('report'), addDangerToast);
+  } = useSingleViewResource<AlertObject>("report", t("report"), addDangerToast);
 
   // Functions
   const hide = () => {
@@ -1123,7 +1127,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     // Notification Settings
     const recipients: Recipient[] = [];
 
-    notificationSettings.forEach(setting => {
+    notificationSettings.forEach((setting) => {
       if (setting.method && setting.recipients.length) {
         recipients.push({
           recipient_config_json: {
@@ -1148,9 +1152,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     !attachmentControlsVisible &&
     (!isEditMode ||
       notificationSettings.some(
-        setting => setting.method === NotificationMethodOption.Teams,
+        (setting) => setting.method === NotificationMethodOption.Teams,
       ))
-      ? 'NONE'
+      ? "NONE"
       : reportFormat || DEFAULT_NOTIFICATION_FORMAT;
 
   const onSave = () => {
@@ -1160,9 +1164,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
     if (currentAlert?.extra?.dashboard) {
       // Filter out empty native filters (where both filter name and values are empty/null)
-      const validNativeFilters = nativeFilterData.filter(filter => {
+      const validNativeFilters = nativeFilterData.filter((filter) => {
         const hasFilterName =
-          filter.filterName && filter.filterName.trim() !== '';
+          filter.filterName && filter.filterName.trim() !== "";
         const hasFilterValues =
           filter.filterValues && filter.filterValues.length > 0;
         // Keep filter if it has either a name or values (or both)
@@ -1190,10 +1194,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
     const data: any = {
       ...currentAlert,
-      type: isReport ? 'Report' : 'Alert',
+      type: isReport ? "Report" : "Alert",
       force_screenshot: shouldEnableForceScreenshot || forceScreenshot,
       include_cta: currentAlert?.include_cta ?? true,
-      validator_type: conditionNotNull ? 'not null' : 'operator',
+      validator_type: conditionNotNull ? "not null" : "operator",
       validator_config_json: conditionNotNull
         ? {}
         : currentAlert?.validator_config_json,
@@ -1232,13 +1236,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     if (dynamicExecutorEnabled && isAdmin) {
       data.run_as_type = currentAlert?.run_as_type ?? null;
       data.run_as =
-        data.run_as_type === 'fixed_user'
+        data.run_as_type === "fixed_user"
           ? (currentAlert?.run_as?.value ?? null)
           : null;
       if (
         isEditMode &&
         !isReport &&
-        (!attachmentsEnabledForAlerts || reportFormat === 'NONE') &&
+        (!attachmentsEnabledForAlerts || reportFormat === "NONE") &&
         currentAlert?.run_alert_query_as_type &&
         currentAlert?.run_as?.value === resource?.run_as?.id &&
         currentAlert?.run_as_type === resource?.run_as_type
@@ -1250,7 +1254,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         data.run_alert_query_as_type =
           currentAlert?.run_alert_query_as_type ?? null;
         data.run_alert_query_as =
-          data.run_alert_query_as_type === 'fixed_user'
+          data.run_alert_query_as_type === "fixed_user"
             ? (currentAlert?.run_alert_query_as?.value ?? null)
             : null;
       }
@@ -1258,14 +1262,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
     if (dynamicExecutorEnabled && !isAdmin && runAsSelf) {
       data.run_as = currentUser.userId;
-      data.run_as_type = 'fixed_user';
+      data.run_as_type = "fixed_user";
       if (!isReport) {
         data.run_alert_query_as = currentUser.userId;
-        data.run_alert_query_as_type = 'fixed_user';
+        data.run_alert_query_as_type = "fixed_user";
       }
     }
 
-    data.context_markdown = 'string';
+    data.context_markdown = "string";
     if (isEditMode) {
       // Edit
       if (currentAlert?.id) {
@@ -1279,12 +1283,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         delete data.last_value_row_json;
 
         updateResource(update_id, data, true, true, () => true, true)
-          .then(response => {
+          .then((response) => {
             if (!response) {
               return;
             }
 
-            addSuccessToast(t('%s updated', data.type));
+            addSuccessToast(t("%s updated", data.type));
 
             if (onAdd) {
               onAdd();
@@ -1298,12 +1302,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       }
     } else if (currentAlert) {
       // Create
-      createResource(data, true).then(response => {
+      createResource(data, true).then((response) => {
         if (!response) {
           return;
         }
 
-        addSuccessToast(t('%s updated', data.type));
+        addSuccessToast(t("%s updated", data.type));
 
         if (onAdd) {
           onAdd(response);
@@ -1326,7 +1330,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       let result;
 
       // Cycle through source options to find the selected option
-      sourceOptions.forEach(source => {
+      sourceOptions.forEach((source) => {
         if (source.value === database.value || source.value === database.id) {
           result = source;
         }
@@ -1339,7 +1343,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   // Updating alert/report state
   const updateAlertState = (name: string, value: any) => {
-    setCurrentAlert(currentAlertData => ({
+    setCurrentAlert((currentAlertData) => ({
       ...currentAlertData,
       [name]: value,
     }));
@@ -1347,7 +1351,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const loadSourceOptions = useMemo(
     () =>
-      (input = '', page: number, pageSize: number) => {
+      (input = "", page: number, pageSize: number) => {
         const query = rison.encode({
           filter: input,
           page,
@@ -1355,7 +1359,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         });
         return SupersetClient.get({
           endpoint: `/api/v1/report/related/database?q=${query}`,
-        }).then(response => {
+        }).then((response) => {
           const list = response.json.result.map(
             (item: { value: number; text: string }) => ({
               value: item.value,
@@ -1371,21 +1375,21 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const loadRunAsOptions = useMemo(
     () =>
-      (relation: 'run_as' | 'run_alert_query_as') =>
-      (input = '', page: number, pageSize: number) => {
+      (relation: "run_as" | "run_alert_query_as") =>
+      (input = "", page: number, pageSize: number) => {
         const query = rison.encode_uri({
           filter: input,
           page,
           page_size: pageSize,
-          order_column: 'first_name',
-          order_direction: 'asc',
+          order_column: "first_name",
+          order_direction: "asc",
         });
         return SupersetClient.get({
           endpoint: `/api/v1/report/related/${relation}?q=${query}`,
-        }).then(response => {
+        }).then((response) => {
           const results = (response.json?.result ?? []) as RelatedUserOption[];
           const list = results
-            .filter(user => user.extra?.active !== false)
+            .filter((user) => user.extra?.active !== false)
             .map(({ value, text, extra }) => ({
               value,
               label: extra?.email ? `${text} <${extra.email}>` : text,
@@ -1396,11 +1400,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     [],
   );
   const loadRunAsUserOptions = useMemo(
-    () => loadRunAsOptions('run_as'),
+    () => loadRunAsOptions("run_as"),
     [loadRunAsOptions],
   );
   const loadRunAlertQueryAsUserOptions = useMemo(
-    () => loadRunAsOptions('run_alert_query_as'),
+    () => loadRunAsOptions("run_alert_query_as"),
     [loadRunAsOptions],
   );
 
@@ -1421,18 +1425,18 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       SupersetClient.get({
         endpoint: `/api/v1/dashboard/${dashboard.value}/tabs`,
       })
-        .then(response => {
+        .then((response) => {
           const {
             tab_tree: tabTree,
             all_tabs: allTabs,
             native_filters: nativeFilters,
           }: DashboardTabsResponse = response.json.result;
-          const allTabsWithOrder = tabTree.map(tab => tab.value);
+          const allTabsWithOrder = tabTree.map((tab) => tab.value);
 
           // Only show all tabs when there are more than one tab
           if (allTabsWithOrder.length > 1) {
             tabTree.push({
-              title: 'All Tabs',
+              title: "All Tabs",
               // select tree only works with string value
               value: JSON.stringify(allTabsWithOrder),
             });
@@ -1469,12 +1473,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               if (Array.isArray(parsedAnchor)) {
                 // Check if all elements in parsedAnchor list are in allTabs
                 const isValidSubset =
-                  allTabs && parsedAnchor.every(tab => tab in allTabs);
+                  allTabs && parsedAnchor.every((tab) => tab in allTabs);
                 if (!isValidSubset) {
                   updateAnchorState(undefined);
                 }
               } else {
-                throw new Error('Parsed value is not an array');
+                throw new Error("Parsed value is not an array");
               }
             } catch (error) {
               if (!allTabs || !(anchor in allTabs)) {
@@ -1488,7 +1492,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           }
         })
         .catch(() => {
-          addDangerToast(t('There was an error retrieving dashboard tabs.'));
+          addDangerToast(t("There was an error retrieving dashboard tabs."));
         });
     }
   }, [
@@ -1503,13 +1507,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   useEffect(() => {
     // Find source if current alert has one set
     if (databaseLabel) {
-      updateAlertState('database', getSourceData());
+      updateAlertState("database", getSourceData());
     }
   }, [databaseLabel, getSourceData]);
 
   const loadDashboardOptions = useMemo(
     () =>
-      (input = '', page: number, pageSize: number) => {
+      (input = "", page: number, pageSize: number) => {
         const query = rison.encode_uri({
           filter: input,
           page,
@@ -1517,7 +1521,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         });
         return SupersetClient.get({
           endpoint: `/api/v1/report/related/dashboard?q=${query}`,
-        }).then(response => {
+        }).then((response) => {
           const list = response.json.result.map(
             (item: {
               value: number;
@@ -1527,7 +1531,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               value: item.value,
               label:
                 item.extra?.published === false
-                  ? t('%s (Draft)', item.text)
+                  ? t("%s (Draft)", item.text)
                   : item.text,
             }),
           );
@@ -1548,7 +1552,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     let result;
 
     // Cycle through dashboard options to find the selected option
-    dashboardOptions.forEach(dash => {
+    dashboardOptions.forEach((dash) => {
       if (dash.value === dashboard.value || dash.value === dashboard.id) {
         result = dash;
       }
@@ -1568,7 +1572,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       let result;
 
       // Cycle through chart options to find the selected option
-      chartOptions.forEach(slice => {
+      chartOptions.forEach((slice) => {
         if (slice.value === chart.value || slice.value === chart.id) {
           result = slice;
         }
@@ -1583,13 +1587,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   useEffect(() => {
     // Find source if current alert has one set
     if (noChartLabel) {
-      updateAlertState('chart', getChartData());
+      updateAlertState("chart", getChartData());
     }
   }, [getChartData, noChartLabel]);
 
   const loadChartOptions = useMemo(
     () =>
-      (input = '', page: number, pageSize: number) => {
+      (input = "", page: number, pageSize: number) => {
         const query = rison.encode_uri({
           filter: input,
           page,
@@ -1597,7 +1601,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         });
         return SupersetClient.get({
           endpoint: `/api/v1/report/related/chart?q=${query}`,
-        }).then(response => {
+        }).then((response) => {
           const list = response.json.result.map(
             (item: { value: number; text: string }) => ({
               value: item.value,
@@ -1613,32 +1617,32 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   );
 
   const getChartVisualizationType = (chart: SelectValue) => {
-    if (!chart || typeof chart !== 'object' || chart.value === undefined) {
+    if (!chart || typeof chart !== "object" || chart.value === undefined) {
       return;
     }
     return SupersetClient.get({
       endpoint: `/api/v1/chart/${chart.value}`,
-    }).then(response => setChartVizType(response.json.result.viz_type));
+    }).then((response) => setChartVizType(response.json.result.viz_type));
   };
 
   const updateEmailSubject = () => {
     const chartLabel = currentAlert?.chart?.label;
     const dashboardLabel = currentAlert?.dashboard?.label;
     if (!currentAlert?.name) {
-      setEmailSubject('');
+      setEmailSubject("");
       return;
     }
     switch (contentType) {
       case ContentType.Chart:
-        setEmailSubject(`${currentAlert?.name}: ${chartLabel || ''}`);
+        setEmailSubject(`${currentAlert?.name}: ${chartLabel || ""}`);
         break;
 
       case ContentType.Dashboard:
-        setEmailSubject(`${currentAlert?.name}: ${dashboardLabel || ''}`);
+        setEmailSubject(`${currentAlert?.name}: ${dashboardLabel || ""}`);
         break;
 
       default:
-        setEmailSubject('');
+        setEmailSubject("");
     }
   };
 
@@ -1649,12 +1653,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     const {
       target: { type, value, name },
     } = event;
-    const parsedValue = type === 'number' ? parseInt(value, 10) || null : value;
+    const parsedValue = type === "number" ? parseInt(value, 10) || null : value;
 
     updateAlertState(name, parsedValue);
 
-    if (name === 'name') {
-      markTouched('name');
+    if (name === "name") {
+      markTouched("name");
       updateEmailSubject();
     }
   };
@@ -1664,8 +1668,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       ...nativeFilterData,
       {
         nativeFilterId: null,
-        columnLabel: '',
-        columnName: '',
+        columnLabel: "",
+        columnName: "",
         filterValues: [],
       },
     ]);
@@ -1675,7 +1679,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     invalidateNativeFilterRequest(
       nativeFilterData[filterIdx]?.nativeFilterId ?? null,
     );
-    setNativeFilterData(current =>
+    setNativeFilterData((current) =>
       current.filter((_, idx) => idx !== filterIdx),
     );
   };
@@ -1684,10 +1688,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     const numValue =
       value === null ||
       value === undefined ||
-      (typeof value === 'string' && Number.isNaN(Number(value)))
+      (typeof value === "string" && Number.isNaN(Number(value)))
         ? null
         : Number(value);
-    updateAlertState('custom_width', numValue);
+    updateAlertState("custom_width", numValue);
   };
 
   const onTimeoutVerifyChange = (
@@ -1708,36 +1712,36 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const onSQLChange = (value: string) => {
-    updateAlertState('sql', value || '');
+    updateAlertState("sql", value || "");
   };
 
   const onEditorsChange = (value: SubjectPickerValue[]) => {
-    markTouched('editors');
-    updateAlertState('editors', value || []);
+    markTouched("editors");
+    updateAlertState("editors", value || []);
   };
 
   const onRunAsChange: NonNullable<
-    ComponentProps<typeof AsyncSelect>['onChange']
-  > = value => {
-    updateAlertState('run_as', value || null);
+    ComponentProps<typeof AsyncSelect>["onChange"]
+  > = (value) => {
+    updateAlertState("run_as", value || null);
   };
 
   const onRunAlertQueryAsChange: NonNullable<
-    ComponentProps<typeof AsyncSelect>['onChange']
-  > = value => {
-    updateAlertState('run_alert_query_as', value || null);
+    ComponentProps<typeof AsyncSelect>["onChange"]
+  > = (value) => {
+    updateAlertState("run_alert_query_as", value || null);
   };
 
   const onSourceChange = (value: Array<SelectValue>) => {
-    updateAlertState('database', value || []);
+    updateAlertState("database", value || []);
   };
 
   const onDashboardChange = (dashboard: SelectValue) => {
-    updateAlertState('dashboard', dashboard || undefined);
-    updateAlertState('chart', null);
+    updateAlertState("dashboard", dashboard || undefined);
+    updateAlertState("chart", null);
     if (tabsEnabled) {
       setTabOptions([]);
-      updateAnchorState('');
+      updateAnchorState("");
     }
     if (tabsEnabled || filtersEnabled) {
       setNativeFilterOptions([]);
@@ -1748,11 +1752,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       setNativeFilterErrors({});
       setNativeFilterData([
         {
-          filterName: '',
-          filterType: '',
+          filterName: "",
+          filterType: "",
           nativeFilterId: null,
-          columnLabel: '',
-          columnName: '',
+          columnLabel: "",
+          columnName: "",
           filterValues: [],
         },
       ]);
@@ -1766,8 +1770,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const onChartChange = (chart: SelectValue) => {
     getChartVisualizationType(chart);
-    updateAlertState('chart', chart || undefined);
-    updateAlertState('dashboard', null);
+    updateAlertState("chart", chart || undefined);
+    updateAlertState("dashboard", null);
   };
 
   const openChartInNewTab = (chartId?: number | string | null) => {
@@ -1776,11 +1780,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const onActiveSwitch = (checked: boolean) => {
-    updateAlertState('active', checked);
+    updateAlertState("active", checked);
   };
 
   const onConditionChange = (op: Operator) => {
-    setConditionNotNull(op === 'not null');
+    setConditionNotNull(op === "not null");
 
     const config = {
       op,
@@ -1789,7 +1793,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         : undefined,
     };
 
-    updateAlertState('validator_config_json', config);
+    updateAlertState("validator_config_json", config);
   };
 
   const onThresholdChange = (value: number | null) => {
@@ -1798,15 +1802,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       threshold: value,
     };
 
-    updateAlertState('validator_config_json', config);
+    updateAlertState("validator_config_json", config);
   };
 
   const onLogRetentionChange = (retention: number) => {
-    updateAlertState('log_retention', retention);
+    updateAlertState("log_retention", retention);
   };
 
   const onTimezoneChange = (timezone: string) => {
-    updateAlertState('timezone', timezone);
+    updateAlertState("timezone", timezone);
   };
 
   const onContentTypeChange = (value: string) => {
@@ -1825,23 +1829,23 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const onChangeDashboardFilter = (idx: number, nativeFilterId: string) => {
     if (
       !nativeFilterId ||
-      nativeFilterId === 'undefined' ||
-      nativeFilterId === 'null'
+      nativeFilterId === "undefined" ||
+      nativeFilterId === "null"
     )
       return;
 
     // find specific filter tied to the selected filter
-    const filters = Object.values(tabNativeFilters).flatMap(arr => arr ?? []);
-    const filter = filters.find(f => f.id === nativeFilterId);
+    const filters = Object.values(tabNativeFilters).flatMap((arr) => arr ?? []);
+    const filter = filters.find((f) => f.id === nativeFilterId);
     if (!filter || isSemanticViewFilter(filter)) return;
 
     const { filterType, adhoc_filters: adhocFilters } = filter;
     const filterAlreadyExist = nativeFilterData.some(
-      filter => filter.nativeFilterId === nativeFilterId,
+      (filter) => filter.nativeFilterId === nativeFilterId,
     );
 
     if (filterAlreadyExist) {
-      addDangerToast(t('This filter already exist on the report'));
+      addDangerToast(t("This filter already exist on the report"));
       return;
     }
 
@@ -1849,9 +1853,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
     let columnName: string;
     if (
-      filterType === 'filter_time' ||
-      filterType === 'filter_timecolumn' ||
-      filterType === 'filter_timegrain'
+      filterType === "filter_time" ||
+      filterType === "filter_timecolumn" ||
+      filterType === "filter_timegrain"
     ) {
       columnName = filter.name;
     } else {
@@ -1861,7 +1865,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     const datasetId = filter.targets[0].datasetId || null;
 
     const columnLabel = nativeFilterOptions.filter(
-      filter => filter.value === nativeFilterId,
+      (filter) => filter.value === nativeFilterId,
     )[0].label;
     const dashboardId = currentAlert?.dashboard?.value;
 
@@ -1870,11 +1874,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       formData: {
         datasource: `${datasetId}__table`,
         groupby: [columnName],
-        metrics: ['count'],
+        metrics: ["count"],
         row_limit: 1000,
         showSearch: true,
-        viz_type: 'filter_select',
-        type: 'NATIVE_FILTER',
+        viz_type: "filter_select",
+        type: "NATIVE_FILTER",
         dashboardId,
         adhoc_filters: adhocFilters,
       },
@@ -1886,7 +1890,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       nativeFilterData[idx]?.nativeFilterId ?? null,
     );
 
-    setNativeFilterData(current =>
+    setNativeFilterData((current) =>
       current.map((currentFilter, index) =>
         index === idx
           ? {
@@ -1904,9 +1908,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     );
     loadNativeFilterOptions(nativeFilterId, () => {
       if (
-        filterType === 'filter_time' ||
-        filterType === 'filter_timecolumn' ||
-        filterType === 'filter_timegrain'
+        filterType === "filter_time" ||
+        filterType === "filter_timecolumn" ||
+        filterType === "filter_timegrain"
       ) {
         return fetchDashboardFilterValues(
           dashboardId,
@@ -1917,7 +1921,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         );
       }
 
-      return getChartDataRequest(filterValues).then(response =>
+      return getChartDataRequest(filterValues).then((response) =>
         response.json.result[0].data.map(
           (item: Record<string, string | number>) => ({
             value: item[columnName],
@@ -1931,15 +1935,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const onChangeDashboardFilterValue = (
     idx: number,
     filterValues:
-      | SelectValue
-      | SelectValue[]
-      | string
-      | string[]
-      | number
-      | number[],
+      SelectValue | SelectValue[] | string | string[] | number | number[],
   ) => {
     let values: any;
-    if (typeof filterValues === 'string') {
+    if (typeof filterValues === "string") {
       values = [filterValues];
     } else {
       values = filterValues;
@@ -1959,21 +1958,21 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     }
 
     const hasTeamsRecipients = notificationSettings.some(
-      setting => setting.method === NotificationMethodOption.Teams,
+      (setting) => setting.method === NotificationMethodOption.Teams,
     );
     // Match the backend's delivery-change check so unavailable integrations do
     // not prevent pausing or editing metadata on an existing alert.
     const normalizeRecipients = (
       recipients: {
         type: string;
-        recipient_config_json: string | Recipient['recipient_config_json'];
+        recipient_config_json: string | Recipient["recipient_config_json"];
       }[],
     ) =>
       JSON.stringify(
         recipients
           .map(({ type, recipient_config_json: config }) => {
             const parsed =
-              typeof config === 'string' ? JSON.parse(config) : config;
+              typeof config === "string" ? JSON.parse(config) : config;
             return JSON.stringify([
               type,
               Object.entries(parsed)
@@ -1982,8 +1981,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                     value !== undefined &&
                     !(
                       type !== NotificationMethodOption.Teams &&
-                      ['ccTarget', 'bccTarget'].includes(key) &&
-                      value === ''
+                      ["ccTarget", "bccTarget"].includes(key) &&
+                      value === ""
                     ),
                 )
                 .sort(([left], [right]) => left.localeCompare(right)),
@@ -1996,7 +1995,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       isEditMode &&
       resource &&
       !(currentAlert?.active && !resource.active) &&
-      resource.type === (isReport ? 'Report' : 'Alert') &&
+      resource.type === (isReport ? "Report" : "Alert") &&
       resource.report_format === effectiveReportFormat &&
       normalizeRecipients(resource.recipients || []) ===
         normalizeRecipients(getRecipients());
@@ -2005,7 +2004,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       ((!deliveryUnchanged &&
         (!teamsSupported || !teamsIntegrationAvailable)) ||
         notificationSettings.some(
-          setting =>
+          (setting) =>
             setting.method === NotificationMethodOption.Teams &&
             !setting.recipients,
         ));
@@ -2013,7 +2012,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
     let hasInfo = false;
 
-    notificationSettings.forEach(setting => {
+    notificationSettings.forEach((setting) => {
       if (!!setting.method && setting.recipients?.length) {
         hasInfo = true;
       }
@@ -2031,12 +2030,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       if (!emails) return true; // No emails to validate
       return emails
         .split(/[,;]/)
-        .every(email => EMAIL_REGEX.test(email.trim()));
+        .every((email) => EMAIL_REGEX.test(email.trim()));
     };
 
     // Use array method to check conditions
-    return notificationSettings.every(setting => {
-      if (!!setting.method && setting.method === 'Email') {
+    return notificationSettings.every((setting) => {
+      if (!!setting.method && setting.method === "Email") {
         return (
           (!setting.recipients?.length || validateEmails(setting.recipients)) &&
           (!setting.cc || validateEmails(setting.cc)) &&
@@ -2050,7 +2049,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const renderFilterValueSelect = (filter: ExtraNativeFilter, idx: number) => {
     if (!filter) return null;
     const { filterType, filterValues } = filter;
-    if (filterType === 'filter_range') {
+    if (filterType === "filter_range") {
       const min = filterValues?.[0];
       const max = filterValues?.[1];
       return (
@@ -2058,7 +2057,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           <div className="inline-container">
             <InputNumber
               value={min}
-              onChange={value => {
+              onChange={(value) => {
                 setNativeFilterData(
                   nativeFilterData.map((f: any) =>
                     f.nativeFilterId === filter.nativeFilterId
@@ -2071,7 +2070,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             <StyledDivider>-</StyledDivider>
             <InputNumber
               value={max}
-              onChange={value => {
+              onChange={(value) => {
                 setNativeFilterData(
                   nativeFilterData.map((f: any) =>
                     f.nativeFilterId === filter.nativeFilterId
@@ -2083,12 +2082,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             />
           </div>
           <StatusMessage status="help">
-            {t('Enter minimum and maximum values for the range filter')}
+            {t("Enter minimum and maximum values for the range filter")}
           </StatusMessage>
         </div>
       );
     }
-    const filterError = nativeFilterErrors[filter.nativeFilterId ?? ''];
+    const filterError = nativeFilterErrors[filter.nativeFilterId ?? ""];
     if (filterError) {
       const { error, isNetworkError, retry } = filterError;
       return (
@@ -2101,12 +2100,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           fallback={
             <ErrorAlert
               errorType={
-                isNetworkError ? t('Network error') : t('Cannot load filter')
+                isNetworkError ? t("Network error") : t("Cannot load filter")
               }
               message={
                 isNetworkError
-                  ? t('Network error while attempting to fetch resource')
-                  : t('Sorry, something went wrong. Try again later.')
+                  ? t("Network error while attempting to fetch resource")
+                  : t("Sorry, something went wrong. Try again later.")
               }
               type="error"
               compact
@@ -2115,19 +2114,19 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         />
       );
     }
-    let mode = 'multiple';
-    if (filterType === 'filter_time') {
+    let mode = "multiple";
+    if (filterType === "filter_time") {
       return (
         <ReportTimeRangeFilter
           DateFilterComponent={DateFilterComponent}
           filterId={filter.nativeFilterId ?? `time_range-${idx}`}
           limits={dashboardFilterLimits(
             Object.values(tabNativeFilters)
-              .flatMap(filters => filters ?? [])
+              .flatMap((filters) => filters ?? [])
               .find(({ id }) => id === filter.nativeFilterId)?.chartsInScope,
           )}
           onRetry={retryDashboardFilterLimits}
-          onChange={timeRange => {
+          onChange={(timeRange) => {
             setNativeFilterData(
               nativeFilterData.map((f: any) =>
                 filter.nativeFilterId === f.nativeFilterId
@@ -2143,24 +2142,24 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         />
       );
     }
-    const isLoading = loadingNativeFilterIds.has(filter.nativeFilterId ?? '');
+    const isLoading = loadingNativeFilterIds.has(filter.nativeFilterId ?? "");
 
     if (
-      filterType === 'filter_timegrain' ||
-      filterType === 'filter_timecolumn'
+      filterType === "filter_timegrain" ||
+      filterType === "filter_timecolumn"
     ) {
-      mode = 'single';
+      mode = "single";
     }
 
     return (
       <Select
-        ariaLabel={t('Select Value')}
-        placeholder={t('Select Value')}
+        ariaLabel={t("Select Value")}
+        placeholder={t("Select Value")}
         loading={isLoading}
         disabled={isLoading || !filter?.optionFilterValues}
         value={filter?.filterValues}
         options={filter?.optionFilterValues || []}
-        onChange={value =>
+        onChange={(value) =>
           onChangeDashboardFilterValue(
             idx,
             value as
@@ -2172,7 +2171,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               | SelectValue[],
           )
         }
-        mode={mode as 'multiple' | 'single'}
+        mode={mode as "multiple" | "single"}
         onClear={() => {
           // reset filter values on filter clear
           onChangeDashboardFilterValue(idx, []);
@@ -2192,7 +2191,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     }
     const needsContentExecutor =
       isReport ||
-      (attachmentsEnabledForAlerts && reportFormat !== 'NONE') ||
+      (attachmentsEnabledForAlerts && reportFormat !== "NONE") ||
       !currentAlert?.run_alert_query_as_type;
     const contentExecutorChanged =
       !isEditMode ||
@@ -2202,10 +2201,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       dynamicExecutorEnabled &&
       isAdmin &&
       (((needsContentExecutor || contentExecutorChanged) &&
-        currentAlert?.run_as_type === 'fixed_user' &&
+        currentAlert?.run_as_type === "fixed_user" &&
         !currentAlert?.run_as?.value) ||
         (!isReport &&
-          currentAlert?.run_alert_query_as_type === 'fixed_user' &&
+          currentAlert?.run_alert_query_as_type === "fixed_user" &&
           !currentAlert?.run_alert_query_as?.value))
     ) {
       errors.push(TRANSLATIONS.RUN_AS_ERROR_TEXT);
@@ -2226,8 +2225,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     }
 
     // validate native filter
-    nativeFilterData.forEach(filter => {
-      const columnNameCheck = !filter.columnName || filter.columnName === '';
+    nativeFilterData.forEach((filter) => {
+      const columnNameCheck = !filter.columnName || filter.columnName === "";
       const filterValuesCheck =
         !filter.filterValues || filter.filterValues.length === 0;
 
@@ -2318,9 +2317,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     ];
 
     const hasErrors = sections.some(
-      section => section && validationStatus[section].hasErrors,
+      (section) => section && validationStatus[section].hasErrors,
     );
-    const tooltip = hasErrors ? buildErrorTooltipMessage(validationStatus) : '';
+    const tooltip = hasErrors ? buildErrorTooltipMessage(validationStatus) : "";
     setErrorTooltipMessage(tooltip);
     setDisableSave(hasErrors);
   };
@@ -2357,9 +2356,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       });
       setNotificationSettings([
         {
-          recipients: '',
-          cc: '',
-          bcc: '',
+          recipients: "",
+          cc: "",
+          bcc: "",
           options: allowedNotificationMethods,
           method: NotificationMethodOption.Email,
         },
@@ -2378,25 +2377,25 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         setNativeFilterData(filters);
         // Seed options from saved data so names display while dashboard metadata loads
         const savedOptions = filters
-          .filter(f => f.nativeFilterId && f.filterName)
-          .map(f => ({ value: f.nativeFilterId!, label: f.filterName! }));
+          .filter((f) => f.nativeFilterId && f.filterName)
+          .map((f) => ({ value: f.nativeFilterId!, label: f.filterName! }));
         if (savedOptions.length > 0) {
           setNativeFilterOptions(savedOptions);
         }
       }
 
       // Add notification settings
-      const settings = (resource.recipients || []).map(setting => {
+      const settings = (resource.recipients || []).map((setting) => {
         const config =
-          typeof setting.recipient_config_json === 'string'
+          typeof setting.recipient_config_json === "string"
             ? JSON.parse(setting.recipient_config_json)
             : setting.recipient_config_json;
         return {
           method: setting.type,
           recipients: config.target || setting.recipient_config_json,
           options: allowedNotificationMethods,
-          cc: config.ccTarget || '',
-          bcc: config.bccTarget || '',
+          cc: config.ccTarget || "",
+          bcc: config.bccTarget || "",
         };
       });
 
@@ -2406,16 +2405,16 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       );
       setReportFormat(resource.report_format || DEFAULT_NOTIFICATION_FORMAT);
       setPreviousAttachmentFormat(
-        resource.report_format && resource.report_format !== 'NONE'
+        resource.report_format && resource.report_format !== "NONE"
           ? resource.report_format
           : DEFAULT_NOTIFICATION_FORMAT,
       );
       const validatorConfig =
-        typeof resource.validator_config_json === 'string'
+        typeof resource.validator_config_json === "string"
           ? JSON.parse(resource.validator_config_json)
           : resource.validator_config_json;
 
-      setConditionNotNull(resource.validator_type === 'not null');
+      setConditionNotNull(resource.validator_type === "not null");
 
       if (resource.chart) {
         setChartVizType((resource.chart as ChartObject).viz_type);
@@ -2450,9 +2449,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
         run_as: userToOption(resource.run_as),
         run_alert_query_as: userToOption(resource.run_alert_query_as),
         validator_config_json:
-          resource.validator_type === 'not null'
+          resource.validator_type === "not null"
             ? {
-                op: 'not null',
+                op: "not null",
               }
             : validatorConfig,
       });
@@ -2506,16 +2505,16 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
     switch (true) {
       case isEditMode && isReport:
-        titleText = t('Edit report');
+        titleText = t("Edit report");
         break;
       case isEditMode:
-        titleText = t('Edit alert');
+        titleText = t("Edit alert");
         break;
       case isReport:
-        titleText = t('Add report');
+        titleText = t("Add report");
         break;
       default:
-        titleText = t('Add alert');
+        titleText = t("Add alert");
         break;
     }
 
@@ -2532,32 +2531,32 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       onHide={hide}
       onSave={onSave}
       saveDisabled={disableSave}
-      saveText={isEditMode ? t('Save') : t('Add')}
+      saveText={isEditMode ? t("Save") : t("Add")}
       errorTooltip={errorTooltipMessage}
       title={getTitleText()}
       isEditMode={isEditMode}
       width={500}
-      wrapProps={{ 'data-test': 'alert-report-modal' }}
+      wrapProps={{ "data-test": "alert-report-modal" }}
     >
       <div css={AdditionalStyles(theme)}>
         {fetchError && (
           <Alert
             type="error"
             showIcon
-            message={t('Could not save this schedule')}
+            message={t("Could not save this schedule")}
             description={reportErrorMessage(fetchError)}
           />
         )}
         <Collapse
           expandIconPosition="end"
           activeKey={activeCollapsePanel}
-          onChange={key => {
+          onChange={(key) => {
             setActiveCollapsePanel(key);
             // Delay rendering TimezoneSelector until after panel animation completes
             // Skip delay if options are already cached (instant render on subsequent opens)
             const isSchedulePanel = Array.isArray(key)
-              ? key.includes('schedule')
-              : key === 'schedule';
+              ? key.includes("schedule")
+              : key === "schedule";
             if (isSchedulePanel) {
               const isCached = timezoneOptionsCache.isCached();
               if (isCached) {
@@ -2575,12 +2574,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           modalMode
           items={[
             {
-              key: 'general',
+              key: "general",
               label: (
                 <CollapseLabelInModal
                   title={TRANSLATIONS.GENERAL_TITLE}
                   subtitle={t(
-                    'Set up basic details, such as name and description.',
+                    "Set up basic details, such as name and description.",
                   )}
                   validateCheckStatus={
                     !validationStatus[Sections.General].hasErrors
@@ -2591,15 +2590,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               children: (
                 <div className="header-section">
                   <ModalFormField
-                    label={isReport ? t('Report name') : t('Alert name')}
+                    label={isReport ? t("Report name") : t("Alert name")}
                     required
                     error={
                       currentAlert &&
                       touchedFields.name &&
                       !currentAlert.name?.length
                         ? isReport
-                          ? t('Report name is required')
-                          : t('Alert name is required')
+                          ? t("Report name is required")
+                          : t("Alert name is required")
                         : undefined
                     }
                   >
@@ -2607,41 +2606,41 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                       name="name"
                       placeholder={
                         isReport
-                          ? t('Enter report name')
-                          : t('Enter alert name')
+                          ? t("Enter report name")
+                          : t("Enter alert name")
                       }
-                      value={currentAlert ? currentAlert.name : ''}
+                      value={currentAlert ? currentAlert.name : ""}
                       onChange={onInputChange}
-                      onBlur={() => markTouched('name')}
+                      onBlur={() => markTouched("name")}
                     />
                   </ModalFormField>
                   <ModalFormField
-                    label={t('Editors')}
+                    label={t("Editors")}
                     required
                     error={
                       currentAlert &&
                       touchedFields.editors &&
                       !currentAlert.editors?.length
-                        ? t('At least one editor is required')
+                        ? t("At least one editor is required")
                         : undefined
                     }
                   >
                     <SubjectPicker
                       relatedUrl="/api/v1/report/related/editors"
-                      ariaLabel={t('Editors')}
+                      ariaLabel={t("Editors")}
                       allowClear
-                      placeholder={t('Select editors')}
+                      placeholder={t("Select editors")}
                       value={currentAlert?.editors || []}
                       onChange={onEditorsChange}
                       dataTest="editors-select"
                     />
                   </ModalFormField>
-                  <ModalFormField label={t('Description')}>
+                  <ModalFormField label={t("Description")}>
                     <Input
                       name="description"
-                      value={currentAlert ? currentAlert.description || '' : ''}
+                      value={currentAlert ? currentAlert.description || "" : ""}
                       placeholder={t(
-                        'Include description to be sent with %s',
+                        "Include description to be sent with %s",
                         reportOrAlert,
                       )}
                       onChange={onInputChange}
@@ -2654,7 +2653,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                       onChange={onActiveSwitch}
                     />
                     <div className="switch-label">
-                      {isReport ? t('Report is active') : t('Alert is active')}
+                      {isReport ? t("Report is active") : t("Alert is active")}
                     </div>
                   </StyledSwitchContainer>
                 </div>
@@ -2664,12 +2663,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               ? []
               : [
                   {
-                    key: 'condition',
+                    key: "condition",
                     label: (
                       <CollapseLabelInModal
                         title={TRANSLATIONS.ALERT_CONDITION_TITLE}
                         subtitle={t(
-                          'Define the database, SQL query, and triggering conditions for alert.',
+                          "Define the database, SQL query, and triggering conditions for alert.",
                         )}
                         validateCheckStatus={
                           !validationStatus[Sections.Alert].hasErrors
@@ -2681,7 +2680,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                       <div>
                         {dynamicExecutorEnabled && isAdmin && (
                           <ModalFormField
-                            label={t('Run alert query as')}
+                            label={t("Run alert query as")}
                             tooltip={t(
                               'The user whose database credentials are used to run the alert condition query. Defaults to the "Run as" user.',
                             )}
@@ -2689,30 +2688,30 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                           >
                             <Flex vertical gap={theme.sizeUnit * 2}>
                               <Select
-                                ariaLabel={t('Run alert query as type')}
+                                ariaLabel={t("Run alert query as type")}
                                 options={[
                                   {
-                                    value: 'inherit',
+                                    value: "inherit",
                                     label: t('Same as "Run as"'),
                                   },
                                   ...EXECUTOR_TYPE_OPTIONS,
                                 ]}
                                 value={
                                   currentAlert?.run_alert_query_as_type ??
-                                  'inherit'
+                                  "inherit"
                                 }
                                 disabled={!isAdmin}
-                                onChange={value =>
+                                onChange={(value) =>
                                   updateAlertState(
-                                    'run_alert_query_as_type',
-                                    value === 'inherit' ? null : value,
+                                    "run_alert_query_as_type",
+                                    value === "inherit" ? null : value,
                                   )
                                 }
                               />
                               {currentAlert?.run_alert_query_as_type ===
-                                'fixed_user' && (
+                                "fixed_user" && (
                                 <AsyncSelect
-                                  ariaLabel={t('Run alert query as')}
+                                  ariaLabel={t("Run alert query as")}
                                   name="run_alert_query_as"
                                   allowClear={isAdmin}
                                   disabled={!isAdmin}
@@ -2741,14 +2740,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                         )}
                         <StyledInputContainer>
                           <div className="control-label">
-                            {t('Database')}
+                            {t("Database")}
                             <span className="required">*</span>
                           </div>
                           <div className="input-container">
                             <AsyncSelect
-                              ariaLabel={t('Database')}
+                              ariaLabel={t("Database")}
                               name="source"
-                              placeholder={t('Select database')}
+                              placeholder={t("Select database")}
                               value={
                                 currentAlert?.database?.label &&
                                 currentAlert?.database?.value
@@ -2765,7 +2764,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                         </StyledInputContainer>
                         <StyledInputContainer>
                           <div className="control-label">
-                            {t('SQL Query')}
+                            {t("SQL Query")}
                             <InfoTooltip
                               tooltip={t(
                                 'The result of this query must be a value capable of numeric interpretation e.g. 1, 1.0, or "1" (compatible with Python\'s float() function).',
@@ -2793,14 +2792,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                         >
                           <StyledInputContainer css={noMarginBottom}>
                             <div className="control-label" css={inputSpacer}>
-                              {t('Trigger Alert If...')}
+                              {t("Trigger Alert If...")}
                               <span className="required">*</span>
                             </div>
                             <div className="input-container">
                               <Select
-                                ariaLabel={t('Condition')}
+                                ariaLabel={t("Condition")}
                                 onChange={onConditionChange}
-                                placeholder={t('Condition')}
+                                placeholder={t("Condition")}
                                 value={
                                   currentAlert?.validator_config_json?.op ||
                                   undefined
@@ -2811,7 +2810,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                           </StyledInputContainer>
                           <StyledInputContainer css={noMarginBottom}>
                             <div className="control-label">
-                              {t('Value')}{' '}
+                              {t("Value")}{" "}
                               {!conditionNotNull && (
                                 <span className="required">*</span>
                               )}
@@ -2826,10 +2825,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                   !conditionNotNull
                                     ? currentAlert.validator_config_json
                                         .threshold
-                                    : ''
+                                    : ""
                                 }
                                 min={0}
-                                placeholder={t('Value')}
+                                placeholder={t("Value")}
                                 onChange={onThresholdChange}
                               />
                             </div>
@@ -2840,7 +2839,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                   },
                 ]),
             {
-              key: 'contents',
+              key: "contents",
               label: (
                 <CollapseLabelInModal
                   title={
@@ -2848,7 +2847,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                       ? TRANSLATIONS.REPORT_CONTENTS_TITLE
                       : TRANSLATIONS.ALERT_CONTENTS_TITLE
                   }
-                  subtitle={t('Customize data source, filters, and layout.')}
+                  subtitle={t("Customize data source, filters, and layout.")}
                   validateCheckStatus={
                     !validationStatus[Sections.Content].hasErrors
                   }
@@ -2859,12 +2858,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                 <>
                   {dynamicExecutorEnabled && !isAdmin && (
                     <Alert
-                      type={restrictedExecutor ? 'warning' : 'info'}
+                      type={restrictedExecutor ? "warning" : "info"}
                       showIcon
                       message={
                         restrictedExecutor
-                          ? t('Content and recipient edits are restricted')
-                          : t('Content and permissions')
+                          ? t("Content and recipient edits are restricted")
+                          : t("Content and permissions")
                       }
                       description={
                         restrictedExecutor ? (
@@ -2872,39 +2871,39 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                             <p>
                               {isReport
                                 ? t(
-                                    'You can edit the name and schedule, but changing the delivered content or recipients requires updating it to execute with your permissions. Only admins can select other users.',
+                                    "You can edit the name and schedule, but changing the delivered content or recipients requires updating it to execute with your permissions. Only admins can select other users.",
                                   )
                                 : t(
-                                    'You can edit the name and schedule. Changing the alert condition requires its query to execute with your permissions. Changing the attachment content or recipients requires updating it to execute with your permissions. Only admins can select other users.',
+                                    "You can edit the name and schedule. Changing the alert condition requires its query to execute with your permissions. Changing the attachment content or recipients requires updating it to execute with your permissions. Only admins can select other users.",
                                   )}
                             </p>
                             <Button
                               disabled={!currentUserOption}
                               onClick={() => {
                                 setRunAsSelf(true);
-                                setCurrentAlert(previous =>
+                                setCurrentAlert((previous) =>
                                   previous
                                     ? {
                                         ...previous,
                                         run_as: currentUserOption,
-                                        run_as_type: 'fixed_user',
+                                        run_as_type: "fixed_user",
                                         run_alert_query_as: isReport
                                           ? null
                                           : currentUserOption,
                                         run_alert_query_as_type: isReport
                                           ? null
-                                          : 'fixed_user',
+                                          : "fixed_user",
                                       }
                                     : previous,
                                 );
                               }}
                             >
-                              {t('Execute using my permissions')}
+                              {t("Execute using my permissions")}
                             </Button>
                           </>
                         ) : (
                           t(
-                            'This schedule will use your permissions. You need access to its content and, for alerts, its condition query. Changes take effect when you save.',
+                            "This schedule will use your permissions. You need access to its content and, for alerts, its condition query. Changes take effect when you save.",
                           )
                         )
                       }
@@ -2912,14 +2911,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                   )}
                   {dynamicExecutorEnabled && isAdmin && (
                     <ModalFormField
-                      label={t('Run as')}
+                      label={t("Run as")}
                       required={
-                        isAdmin && currentAlert?.run_as_type === 'fixed_user'
+                        isAdmin && currentAlert?.run_as_type === "fixed_user"
                       }
                       tooltip={
                         ALERT_REPORTS_RUN_AS_TOOLTIP ||
                         t(
-                          'The user whose permissions and database credentials are used to render this %s. Application default uses ALERT_REPORTS_EXECUTORS. Only admins can pick another user.',
+                          "The user whose permissions and database credentials are used to render this %s. Application default uses ALERT_REPORTS_EXECUTORS. Only admins can pick another user.",
                           reportOrAlert,
                         )
                       }
@@ -2927,24 +2926,24 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                     >
                       <Flex vertical gap={theme.sizeUnit * 2}>
                         <Select
-                          ariaLabel={t('Run as type')}
+                          ariaLabel={t("Run as type")}
                           options={CONTENT_EXECUTOR_TYPE_OPTIONS}
-                          value={currentAlert?.run_as_type ?? 'legacy'}
+                          value={currentAlert?.run_as_type ?? "legacy"}
                           disabled={!isAdmin}
-                          onChange={value =>
+                          onChange={(value) =>
                             updateAlertState(
-                              'run_as_type',
-                              value === 'legacy' ? null : value,
+                              "run_as_type",
+                              value === "legacy" ? null : value,
                             )
                           }
                         />
-                        {currentAlert?.run_as_type === 'fixed_user' && (
+                        {currentAlert?.run_as_type === "fixed_user" && (
                           <AsyncSelect
-                            ariaLabel={t('Run as')}
+                            ariaLabel={t("Run as")}
                             name="run_as"
                             allowClear={isAdmin}
                             disabled={!isAdmin}
-                            placeholder={t('Select user')}
+                            placeholder={t("Select user")}
                             value={
                               currentAlert?.run_as?.value !== undefined &&
                               currentAlert?.run_as?.value !== null
@@ -2964,26 +2963,26 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                   {!isReport && attachmentsEnabledForAlerts && (
                     <StyledSwitchContainer>
                       <Switch
-                        aria-label={t('Include attachment')}
-                        checked={reportFormat !== 'NONE'}
-                        onChange={checked => {
+                        aria-label={t("Include attachment")}
+                        checked={reportFormat !== "NONE"}
+                        onChange={(checked) => {
                           if (checked) {
                             setReportFormat(previousAttachmentFormat);
                           } else {
                             setPreviousAttachmentFormat(reportFormat);
-                            setReportFormat('NONE');
+                            setReportFormat("NONE");
                           }
                         }}
                       />
                       <div className="switch-label">
-                        {t('Include attachment')}
+                        {t("Include attachment")}
                       </div>
                     </StyledSwitchContainer>
                   )}
                   {!attachmentControlsVisible && (
                     <p>
                       {t(
-                        'No attachment will be generated. Saved attachment settings are retained.',
+                        "No attachment will be generated. Saved attachment settings are retained.",
                       )}
                     </p>
                   )}
@@ -2991,28 +2990,28 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                     <>
                       <StyledInputContainer>
                         <div className="control-label">
-                          {t('Content type')}
+                          {t("Content type")}
                           <span className="required">*</span>
                         </div>
                         <Select
-                          ariaLabel={t('Select content type')}
+                          ariaLabel={t("Select content type")}
                           onChange={onContentTypeChange}
                           value={contentType}
                           options={CONTENT_TYPE_OPTIONS}
-                          placeholder={t('Select content type')}
+                          placeholder={t("Select content type")}
                         />
                       </StyledInputContainer>
                       <StyledInputContainer>
                         {contentType === ContentType.Chart ? (
                           <>
                             <div className="control-label">
-                              {t('Select chart')}
+                              {t("Select chart")}
                               <span className="required">*</span>
                             </div>
                             <div className="input-container select-with-open-btn">
                               <div>
                                 <AsyncSelect
-                                  ariaLabel={t('Chart')}
+                                  ariaLabel={t("Chart")}
                                   name="chart"
                                   allowClear
                                   value={
@@ -3026,13 +3025,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                   }
                                   options={loadChartOptions}
                                   onChange={onChartChange}
-                                  placeholder={t('Select chart to use')}
+                                  placeholder={t("Select chart to use")}
                                 />
                               </div>
                               <div>
-                                <Tooltip title={t('Open chart in new tab')}>
+                                <Tooltip title={t("Open chart in new tab")}>
                                   <Button
-                                    aria-label={t('Open chart in new tab')}
+                                    aria-label={t("Open chart in new tab")}
                                     onClick={() =>
                                       openChartInNewTab(
                                         currentAlert?.chart?.value,
@@ -3049,13 +3048,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                         ) : (
                           <>
                             <div className="control-label">
-                              {t('Select dashboard')}
+                              {t("Select dashboard")}
                               <span className="required">*</span>
                             </div>
                             <div className="input-container select-with-open-btn">
                               <div>
                                 <AsyncSelect
-                                  ariaLabel={t('Dashboard')}
+                                  ariaLabel={t("Dashboard")}
                                   name="dashboard"
                                   value={
                                     currentAlert?.dashboard?.label &&
@@ -3068,13 +3067,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                   }
                                   options={loadDashboardOptions}
                                   onChange={onDashboardChange}
-                                  placeholder={t('Select dashboard to use')}
+                                  placeholder={t("Select dashboard to use")}
                                 />
                               </div>
                               <div>
-                                <Tooltip title={t('Open dashboard in new tab')}>
+                                <Tooltip title={t("Open dashboard in new tab")}>
                                   <Button
-                                    aria-label={t('Open dashboard in new tab')}
+                                    aria-label={t("Open dashboard in new tab")}
                                     onClick={() =>
                                       openDashboardInNewTab(
                                         currentAlert?.dashboard?.value,
@@ -3101,7 +3100,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                               }
                               executorName={
                                 dynamicExecutorEnabled &&
-                                typeof currentAlert?.run_as?.label === 'string'
+                                typeof currentAlert?.run_as?.label === "string"
                                   ? currentAlert.run_as.label
                                   : undefined
                               }
@@ -3115,7 +3114,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
                       <StyledInputContainer
                         css={
-                          ['PDF', 'TEXT', 'CSV', 'XLSX', 'NONE'].includes(
+                          ["PDF", "TEXT", "CSV", "XLSX", "NONE"].includes(
                             reportFormat,
                           ) && noMarginBottom
                         }
@@ -3123,17 +3122,17 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                         {formatOptionEnabled && (
                           <>
                             <div className="control-label">
-                              {t('Content format')}
+                              {t("Content format")}
                               <span className="required">*</span>
                             </div>
                             <Select
-                              ariaLabel={t('Select format')}
+                              ariaLabel={t("Select format")}
                               onChange={onFormatChange}
                               value={reportFormat}
                               options={
                                 contentType === ContentType.Dashboard
-                                  ? ['pdf', 'png'].map(
-                                      key =>
+                                  ? ["pdf", "png"].map(
+                                      (key) =>
                                         FORMAT_OPTIONS[
                                           key as FORMAT_OPTIONS_KEY
                                         ],
@@ -3144,14 +3143,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                         chartVizType,
                                       )
                                     ? Object.values(FORMAT_OPTIONS)
-                                    : ['pdf', 'png', 'csv', 'xlsx'].map(
-                                        key =>
+                                    : ["pdf", "png", "csv", "xlsx"].map(
+                                        (key) =>
                                           FORMAT_OPTIONS[
                                             key as FORMAT_OPTIONS_KEY
                                           ],
                                       )
                               }
-                              placeholder={t('Select format')}
+                              placeholder={t("Select format")}
                             />
                           </>
                         )}
@@ -3160,14 +3159,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                         <StyledInputContainer>
                           <>
                             <div className="control-label">
-                              {t('Select tab')}
+                              {t("Select tab")}
                             </div>
                             <StyledTreeSelect
                               disabled={tabOptions?.length === 0}
                               treeData={tabOptions}
                               value={currentAlert?.extra?.dashboard?.anchor}
                               onSelect={updateAnchorState}
-                              placeholder={t('Select a tab')}
+                              placeholder={t("Select a tab")}
                             />
                           </>
                         </StyledInputContainer>
@@ -3194,11 +3193,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                         <div className="filters-dash-container">
                                           <div className="control-label">
                                             <span className="label-with-tooltip">
-                                              {t('Dashboard Filter')}
+                                              {t("Dashboard Filter")}
                                             </span>
                                             <InfoTooltip
                                               tooltip={t(
-                                                'Choose from existing dashboard filters and select a value to refine your report results.',
+                                                "Choose from existing dashboard filters and select a value to refine your report results.",
                                               )}
                                             />
                                           </div>
@@ -3207,8 +3206,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                               nativeFilterOptions?.length < 1 &&
                                               !nativeFilterData[idx]?.filterName
                                             }
-                                            ariaLabel={t('Select Filter')}
-                                            placeholder={t('Select Filter')}
+                                            ariaLabel={t("Select Filter")}
+                                            placeholder={t("Select Filter")}
                                             value={
                                               nativeFilterData[idx]
                                                 ?.nativeFilterId
@@ -3216,7 +3215,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                             options={filterNativeFilterOptions(
                                               idx,
                                             )}
-                                            onChange={value =>
+                                            onChange={(value) =>
                                               onChangeDashboardFilter(
                                                 idx,
                                                 String(value),
@@ -3232,9 +3231,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                               ];
                                               updatedFilters[idx] = {
                                                 nativeFilterId: null,
-                                                columnLabel: '',
-                                                columnName: '',
-                                                filterName: '',
+                                                columnLabel: "",
+                                                columnName: "",
+                                                filterName: "",
                                                 filterValues: [],
                                               };
                                               setNativeFilterData(
@@ -3250,7 +3249,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                         </div>
                                         <div className="filters-dashvalue-container">
                                           <div className="control-label">
-                                            {t('Value')}
+                                            {t("Value")}
                                           </div>
                                           {renderFilterValueSelect(
                                             nativeFilterData[idx],
@@ -3279,7 +3278,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                           add();
                                         }}
                                       >
-                                        + {t('Apply another dashboard filter')}
+                                        + {t("Apply another dashboard filter")}
                                       </Button>
                                     )}
                                   </div>
@@ -3297,7 +3296,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                           }
                         >
                           <div className="control-label">
-                            {t('Screenshot width')}
+                            {t("Screenshot width")}
                           </div>
                           <div className="input-container">
                             <InputNumber
@@ -3305,7 +3304,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                               value={currentAlert?.custom_width || undefined}
                               min={600}
                               max={2400}
-                              placeholder={t('Input custom width in pixels')}
+                              placeholder={t("Input custom width in pixels")}
                               onChange={onCustomWidthChange}
                             />
                           </div>
@@ -3319,7 +3318,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                               checked={forceScreenshot}
                               onChange={onForceScreenshotChange}
                             >
-                              {t('Ignore cache when generating report')}
+                              {t("Ignore cache when generating report")}
                             </Checkbox>
                           </div>
                         )}
@@ -3330,10 +3329,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                       data-test="include-cta"
                       checked={currentAlert?.include_cta !== false}
                       onChange={(e: CheckboxChangeEvent) =>
-                        updateAlertState('include_cta', e.target.checked)
+                        updateAlertState("include_cta", e.target.checked)
                       }
                     >
-                      {t('Include a link back to Superset')}
+                      {t("Include a link back to Superset")}
                     </Checkbox>
                     <InfoTooltip
                       tooltip={t(
@@ -3345,12 +3344,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               ),
             },
             {
-              key: 'schedule',
+              key: "schedule",
               label: (
                 <CollapseLabelInModal
                   title={TRANSLATIONS.SCHEDULE_TITLE}
                   subtitle={t(
-                    'Define delivery schedule, timezone, and frequency settings.',
+                    "Define delivery schedule, timezone, and frequency settings.",
                   )}
                   validateCheckStatus={
                     !validationStatus[Sections.Schedule].hasErrors
@@ -3361,12 +3360,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               children: (
                 <>
                   <AlertReportCronScheduler
-                    value={currentAlert?.crontab || ''}
-                    onChange={newVal => updateAlertState('crontab', newVal)}
+                    value={currentAlert?.crontab || ""}
+                    onChange={(newVal) => updateAlertState("crontab", newVal)}
                   />
                   <StyledInputContainer>
                     <div className="control-label">
-                      {t('Timezone')} <span className="required">*</span>
+                      {t("Timezone")} <span className="required">*</span>
                     </div>
                     {shouldRenderTimezoneSelector ? (
                       <TimezoneSelector
@@ -3380,17 +3379,17 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                   </StyledInputContainer>
                   <StyledInputContainer>
                     <div className="control-label">
-                      {t('Log retention')}
+                      {t("Log retention")}
                       <span className="required">*</span>
                     </div>
                     <div className="input-container">
                       <Select
-                        ariaLabel={t('Log retention')}
-                        placeholder={t('Log retention')}
+                        ariaLabel={t("Log retention")}
+                        placeholder={t("Log retention")}
                         onChange={onLogRetentionChange}
                         value={currentAlert?.log_retention}
                         options={RETENTION_OPTIONS}
-                        sortComparator={propertyComparator('value')}
+                        sortComparator={propertyComparator("value")}
                       />
                     </div>
                   </StyledInputContainer>
@@ -3398,31 +3397,31 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                     {isReport ? (
                       <>
                         <div className="control-label">
-                          {t('Working timeout')}
+                          {t("Working timeout")}
                           <span className="required">*</span>
                         </div>
                         <div className="input-container">
                           <NumberInput
                             min={1}
                             name="working_timeout"
-                            value={currentAlert?.working_timeout || ''}
-                            placeholder={t('Time in seconds')}
+                            value={currentAlert?.working_timeout || ""}
+                            placeholder={t("Time in seconds")}
                             onChange={onTimeoutVerifyChange}
-                            timeUnit={t('seconds')}
+                            timeUnit={t("seconds")}
                           />
                         </div>
                       </>
                     ) : (
                       <>
-                        <div className="control-label">{t('Grace period')}</div>
+                        <div className="control-label">{t("Grace period")}</div>
                         <div className="input-container">
                           <NumberInput
                             min={1}
                             name="grace_period"
-                            value={currentAlert?.grace_period || ''}
-                            placeholder={t('Time in seconds')}
+                            value={currentAlert?.grace_period || ""}
+                            placeholder={t("Time in seconds")}
                             onChange={onTimeoutVerifyChange}
-                            timeUnit={t('seconds')}
+                            timeUnit={t("seconds")}
                           />
                         </div>
                       </>
@@ -3432,11 +3431,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
               ),
             },
             {
-              key: 'notification',
+              key: "notification",
               label: (
                 <CollapseLabelInModal
                   title={TRANSLATIONS.NOTIFICATION_TITLE}
-                  subtitle={t('Choose notification method and recipients.')}
+                  subtitle={t("Choose notification method and recipients.")}
                   validateCheckStatus={
                     !validationStatus[Sections.Notification].hasErrors
                   }
@@ -3464,8 +3463,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                         onUpdate={updateNotificationSetting}
                         onRemove={removeNotificationSetting}
                         onInputChange={onInputChange}
-                        email_subject={currentAlert?.email_subject || ''}
-                        defaultSubject={emailSubject || ''}
+                        email_subject={currentAlert?.email_subject || ""}
+                        defaultSubject={emailSubject || ""}
                         setErrorSubject={handleErrorUpdate}
                       />
                     </StyledNotificationMethodWrapper>
@@ -3483,12 +3482,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             ...(isFeatureEnabled(FeatureFlag.AlertReportsRetry)
               ? [
                   {
-                    key: 'error-handling',
+                    key: "error-handling",
                     label: (
                       <CollapseLabelInModal
-                        title={t('Error handling')}
+                        title={t("Error handling")}
                         subtitle={t(
-                          'Configure retries when alert or report generation fails before delivery.',
+                          "Configure retries when alert or report generation fails before delivery.",
                         )}
                         testId="error-handling-panel"
                       />
@@ -3503,37 +3502,37 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                           <Switch
                             checked={!!currentAlert?.retry_on_failure}
                             onChange={(checked: boolean) => {
-                              updateAlertState('retry_on_failure', checked);
+                              updateAlertState("retry_on_failure", checked);
                               if (!checked) {
-                                updateAlertState('send_failed_reports', false);
-                                updateAlertState('retry_notify_owners', true);
+                                updateAlertState("send_failed_reports", false);
+                                updateAlertState("retry_notify_owners", true);
                                 updateAlertState(
-                                  'retry_notify_recipients',
+                                  "retry_notify_recipients",
                                   false,
                                 );
-                                updateAlertState('retry_max_attempts', 3);
+                                updateAlertState("retry_max_attempts", 3);
                               }
                             }}
                           />
                           <div className="switch-label">
-                            {t('Enable Retries')}
+                            {t("Enable Retries")}
                           </div>
                           <InfoTooltip
                             tooltip={t(
-                              'Retry generation failures before delivery starts. Alerts re-check their condition on each attempt. Delivery failures are not replayed.',
+                              "Retry generation failures before delivery starts. Alerts re-check their condition on each attempt. Delivery failures are not replayed.",
                             )}
                           />
                         </StyledSwitchContainer>
                         {currentAlert?.retry_on_failure && (
                           <>
-                            <ModalFormField label={t('Maximum Retry Attempts')}>
+                            <ModalFormField label={t("Maximum Retry Attempts")}>
                               <InputNumber
                                 min={1}
                                 max={10}
                                 value={currentAlert?.retry_max_attempts ?? 3}
                                 onChange={(value: number | null) =>
                                   updateAlertState(
-                                    'retry_max_attempts',
+                                    "retry_max_attempts",
                                     value ?? 3,
                                   )
                                 }
@@ -3548,33 +3547,33 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                 checked={!!currentAlert?.send_failed_reports}
                                 onChange={(checked: boolean) =>
                                   updateAlertState(
-                                    'send_failed_reports',
+                                    "send_failed_reports",
                                     checked,
                                   )
                                 }
                               />
                               <div className="switch-label">
-                                {t('Send Failed Reports')}
+                                {t("Send Failed Reports")}
                               </div>
                               <InfoTooltip
                                 tooltip={t(
-                                  'Notify all recipients when the report fails after exhausting all retry attempts.',
+                                  "Notify all recipients when the report fails after exhausting all retry attempts.",
                                 )}
                               />
                             </StyledSwitchContainer>
-                            <ModalFormField label={t('Failure Notifications')}>
+                            <ModalFormField label={t("Failure Notifications")}>
                               <Checkbox
                                 checked={
                                   currentAlert?.retry_notify_owners ?? true
                                 }
                                 onChange={(e: CheckboxChangeEvent) =>
                                   updateAlertState(
-                                    'retry_notify_owners',
+                                    "retry_notify_owners",
                                     e.target.checked,
                                   )
                                 }
                               >
-                                {t('Owners')}
+                                {t("Owners")}
                               </Checkbox>
                               <Checkbox
                                 checked={
@@ -3582,12 +3581,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                                 }
                                 onChange={(e: CheckboxChangeEvent) =>
                                   updateAlertState(
-                                    'retry_notify_recipients',
+                                    "retry_notify_recipients",
                                     e.target.checked,
                                   )
                                 }
                               >
-                                {t('Report Recipients')}
+                                {t("Report Recipients")}
                               </Checkbox>
                             </ModalFormField>
                           </>

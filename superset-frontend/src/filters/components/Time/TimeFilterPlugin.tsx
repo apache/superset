@@ -21,22 +21,22 @@ import {
   DataMask,
   NO_TIME_RANGE,
   getExtensionsRegistry,
-} from '@superset-ui/core';
-import { styled } from '@apache-superset/core/theme';
-import { FormItem } from '@superset-ui/core/components';
-import { FocusEvent, useCallback, useContext, useEffect, useRef } from 'react';
-import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
+} from "@superset-ui/core";
+import { styled } from "@apache-superset/core/theme";
+import { FormItem } from "@superset-ui/core/components";
+import { FocusEvent, useCallback, useContext, useEffect, useRef } from "react";
+import DateFilterControl from "src/explore/components/controls/DateFilterControl";
 import {
   checkTimeRange,
   hasLimits,
   type LimitCheck,
-} from 'src/utils/timeRangeLimits';
-import { limitCheckMessage } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
-import { TimeRangeDraftContext } from 'src/dashboard/components/nativeFilters/FilterBar/timeRangeDraft';
-import { PluginFilterTimeProps } from './types';
-import { FilterPluginStyle, StatusMessage } from '../common';
-import { useSelector } from 'react-redux';
-import { RootState } from 'src/dashboard/types';
+} from "src/utils/timeRangeLimits";
+import { limitCheckMessage } from "src/dashboard/components/nativeFilters/FilterBar/utils";
+import { TimeRangeDraftContext } from "src/dashboard/components/nativeFilters/FilterBar/timeRangeDraft";
+import { PluginFilterTimeProps } from "./types";
+import { FilterPluginStyle, StatusMessage } from "../common";
+import { useSelector } from "react-redux";
+import { RootState } from "src/dashboard/types";
 
 const TimeFilterStyles = styled(FilterPluginStyle)`
   display: flex;
@@ -49,7 +49,7 @@ const TimeFilterStyles = styled(FilterPluginStyle)`
 `;
 
 const ControlContainer = styled.div<{
-  validateStatus?: 'error' | 'warning' | 'info';
+  validateStatus?: "error" | "warning" | "info";
 }>`
   display: flex;
   height: 100%;
@@ -58,13 +58,13 @@ const ControlContainer = styled.div<{
   & > div,
   & > div:hover {
     ${({ validateStatus, theme }) => {
-      if (!validateStatus) return '';
+      if (!validateStatus) return "";
       switch (validateStatus) {
-        case 'error':
+        case "error":
           return `border-color: ${theme.colorError}`;
-        case 'warning':
+        case "warning":
           return `border-color: ${theme.colorWarning}`;
-        case 'info':
+        case "info":
           return `border-color: ${theme.colorInfo}`;
         default:
           return `border-color: ${theme.colorError}`;
@@ -100,12 +100,12 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
   const extensionsRegistry = getExtensionsRegistry();
 
   const DateFilterControlExtension = extensionsRegistry.get(
-    'filter.dateFilterControl',
+    "filter.dateFilterControl",
   );
   const DateFilterComponent = DateFilterControlExtension ?? DateFilterControl;
 
   const customTimePresets = useSelector<RootState, string[] | undefined>(
-    state => state.dashboardInfo?.metadata?.custom_time_presets,
+    (state) => state.dashboardInfo?.metadata?.custom_time_presets,
   );
 
   const limits = props.formData?.timeRangeLimits;
@@ -145,11 +145,11 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
         cached.check.timeRange === value
           ? Promise.resolve(cached.check)
           : checkTimeRange(value, current.limits.levels);
-      check.then(result => {
+      check.then((result) => {
         if (request !== checkRequest.current) {
           return;
         }
-        if (result.status === 'checked') {
+        if (result.status === "checked") {
           lastCheck.current = { levelsKey: current.levelsKey, check: result };
         }
         const validateMessage = limitCheckMessage(result);
@@ -159,7 +159,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
                 ...dataMask,
                 filterState: {
                   ...dataMask.filterState,
-                  validateStatus: 'error',
+                  validateStatus: "error",
                   limitInvalid: true,
                   validateMessage,
                 },
@@ -185,7 +185,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
     },
     [nativeFilterId, setDraftInvalid],
   );
-  const messageId = `${nativeFilterId || 'time_range'}-limit-error`;
+  const messageId = `${nativeFilterId || "time_range"}-limit-error`;
   // In filter settings the Default Value field shows the error and sets
   // describedBy, so the plugin shows no message of its own there.
   const showMessage =
@@ -204,9 +204,9 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
       return;
     }
     const trigger = event.currentTarget.querySelector<HTMLElement>(
-      '[data-test="time-range-trigger"] button',
+      ".time-range-trigger button",
     );
-    if (trigger && trigger.getAttribute('aria-expanded') !== 'true') {
+    if (trigger && trigger.getAttribute("aria-expanded") !== "true") {
       trigger.focus();
     }
   };
@@ -222,7 +222,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
     >
       <DateFilterComponent
         value={filterState.value || NO_TIME_RANGE}
-        name={props.formData?.nativeFilterId || 'time_range'}
+        name={props.formData?.nativeFilterId || "time_range"}
         onChange={handleTimeRangeChange}
         onOpenPopover={() => setFilterActive(true)}
         onDraftInvalidChange={onDraftInvalidChange}

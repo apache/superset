@@ -16,24 +16,24 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   css,
   styled,
   SupersetTheme,
   useTheme,
-} from '@apache-superset/core/theme';
-import { Badge, Tooltip } from '@superset-ui/core/components';
-import ChangeTag from './ChangeTag';
-import { MARKS } from './changeMarks';
-import type { DraftChange } from './types';
+} from "@apache-superset/core/theme";
+import { Badge, Tooltip } from "@superset-ui/core/components";
+import ChangeTag from "./ChangeTag";
+import { MARKS } from "./changeMarks";
+import type { DraftChange } from "./types";
 
-type Align = 'left' | 'center' | 'right';
+type Align = "left" | "center" | "right";
 
 const ALIGNMENT = {
-  left: 'flex-start',
-  center: 'center',
-  right: 'flex-end',
+  left: "flex-start",
+  center: "center",
+  right: "flex-end",
 } as const;
 
 /** A title keeps about this many characters, in ems, before the tag gives way. */
@@ -42,7 +42,7 @@ export const MIN_TITLE_EMS = 4;
 /** The least of a title worth keeping beside a dot -- a letter and "…". */
 export const LEAST_TITLE_EMS = 2;
 
-export type MarkerFit = 'tag' | 'dot' | 'none';
+export type MarkerFit = "tag" | "dot" | "none";
 
 /**
  * How the change marker fits beside the title, which always wins: the full
@@ -67,12 +67,12 @@ export const markerFit = ({
   leastTitleWidth: number;
 }): MarkerFit => {
   if (rowWidth >= Math.min(titleWidth, minTitleWidth) + gap + tagWidth) {
-    return 'tag';
+    return "tag";
   }
   if (rowWidth >= Math.min(titleWidth, leastTitleWidth) + gap + dotWidth) {
-    return 'dot';
+    return "dot";
   }
-  return 'none';
+  return "none";
 };
 
 /**
@@ -115,24 +115,24 @@ const Dot = styled.span`
 `;
 
 /** The dot a collapsed tag leaves, in the kind's own colour. */
-const DOT_COLOR: Record<DraftChange['kind'], (theme: SupersetTheme) => string> =
+const DOT_COLOR: Record<DraftChange["kind"], (theme: SupersetTheme) => string> =
   {
-    new: theme => theme.colorSuccess,
-    edited: theme => theme.colorInfo,
-    moved: theme => theme.colorWarning,
+    new: (theme) => theme.colorSuccess,
+    edited: (theme) => theme.colorInfo,
+    moved: (theme) => theme.colorWarning,
     // The theme has no purple token; the tag uses antd's preset of that name.
-    resized: () => 'purple',
-    removed: theme => theme.colorError,
+    resized: () => "purple",
+    removed: (theme) => theme.colorError,
   };
 
 /** A card's title, and the change tag beside it while a draft is open. */
 export default function WidgetTitleRow({
   title,
   mark,
-  align = 'left',
+  align = "left",
 }: {
   title: string;
-  mark?: DraftChange['kind'];
+  mark?: DraftChange["kind"];
   align?: Align;
 }) {
   const theme = useTheme();
@@ -140,7 +140,7 @@ export default function WidgetTitleRow({
   const text = useRef<HTMLDivElement>(null);
   const tag = useRef<HTMLSpanElement>(null);
   const tagWidth = useRef(0);
-  const [fit, setFit] = useState<MarkerFit>('tag');
+  const [fit, setFit] = useState<MarkerFit>("tag");
   const [cut, setCut] = useState(false);
 
   const measuredFor = useRef(mark);
@@ -153,7 +153,7 @@ export default function WidgetTitleRow({
   // measured, so its last full width is kept until the kind changes.
   useLayoutEffect(() => {
     const rowElement = row.current;
-    if (!rowElement || !mark || mark === 'removed') return undefined;
+    if (!rowElement || !mark || mark === "removed") return undefined;
     const measure = () => {
       if (tag.current) tagWidth.current = tag.current.offsetWidth;
       const rowWidth = rowElement.clientWidth;
@@ -172,7 +172,7 @@ export default function WidgetTitleRow({
       );
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
+    if (typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(rowElement);
     return () => observer.disconnect();
@@ -184,7 +184,7 @@ export default function WidgetTitleRow({
         <TitleText
           ref={text}
           data-test="canvas-widget-title"
-          onMouseEnter={event =>
+          onMouseEnter={(event) =>
             setCut(
               event.currentTarget.scrollWidth > event.currentTarget.clientWidth,
             )
@@ -194,15 +194,16 @@ export default function WidgetTitleRow({
         </TitleText>
       </Tooltip>
       {mark &&
-        mark !== 'removed' &&
-        fit !== 'none' &&
-        (fit === 'dot' ? (
+        mark !== "removed" &&
+        fit !== "none" &&
+        (fit === "dot" ? (
           <Tooltip title={MARKS[mark].label()}>
             <Dot
               // A drawn dot, not an image file, named for what it marks.
               // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
               role="img"
               aria-label={MARKS[mark].label()}
+              className="canvas-widget-mark"
               data-test="canvas-widget-mark"
               data-collapsed="true"
             >
@@ -210,8 +211,12 @@ export default function WidgetTitleRow({
             </Dot>
           </Tooltip>
         ) : (
-          <span ref={tag} style={{ display: 'inline-flex', flex: 'none' }}>
-            <ChangeTag kind={mark} data-test="canvas-widget-mark" />
+          <span ref={tag} style={{ display: "inline-flex", flex: "none" }}>
+            <ChangeTag
+              kind={mark}
+              className="canvas-widget-mark"
+              data-test="canvas-widget-mark"
+            />
           </span>
         ))}
     </Row>

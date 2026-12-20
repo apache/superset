@@ -16,20 +16,20 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useState, useEffect, useMemo, useRef } from 'react';
-import { t } from '@apache-superset/core/translation';
-import { Alert } from '@apache-superset/core/components';
+import { ReactNode, useState, useEffect, useMemo, useRef } from "react";
+import { t } from "@apache-superset/core/translation";
+import { Alert } from "@apache-superset/core/components";
 import {
   NO_TIME_RANGE,
   useCSSTextTruncation,
   fetchTimeRange,
-} from '@superset-ui/core';
+} from "@superset-ui/core";
 import {
   css,
   styled,
   useTheme,
   SupersetTheme,
-} from '@apache-superset/core/theme';
+} from "@apache-superset/core/theme";
 import {
   Button,
   Constants,
@@ -38,36 +38,36 @@ import {
   Select,
   Flex,
   Typography,
-} from '@superset-ui/core/components';
-import ControlHeader from 'src/explore/components/ControlHeader';
-import PartitionPruningIndicator from 'src/explore/components/PartitionPruningIndicator';
-import { Icons } from '@superset-ui/core/components/Icons';
-import { useDebouncedEffect } from 'src/explore/exploreUtils';
-import { noOp } from 'src/utils/common';
-import ControlPopover from '../ControlPopover/ControlPopover';
-import { getAdvancedRange } from './components/AdvancedFrame';
+} from "@superset-ui/core/components";
+import ControlHeader from "src/explore/components/ControlHeader";
+import PartitionPruningIndicator from "src/explore/components/PartitionPruningIndicator";
+import { Icons } from "@superset-ui/core/components/Icons";
+import { useDebouncedEffect } from "src/explore/exploreUtils";
+import { noOp } from "src/utils/common";
+import ControlPopover from "../ControlPopover/ControlPopover";
+import { getAdvancedRange } from "./components/AdvancedFrame";
 
-import { DateFilterControlProps, FrameType } from './types';
+import { DateFilterControlProps, FrameType } from "./types";
 import {
   DateFilterTestKey,
   FRAME_OPTIONS,
   guessFrame,
   useDefaultTimeFilter,
-} from './utils';
+} from "./utils";
 import {
   LimitsTimeRangeRow,
   useDateFilterChecks,
   useDateFilterLimitsState,
   useDateFilterLimitsView,
-} from './useDateFilterLimits';
+} from "./useDateFilterLimits";
 import {
   CommonFrame,
   CalendarFrame,
   CustomFrame,
   AdvancedFrame,
   DateLabel,
-} from './components';
-import { CurrentCalendarFrame } from './components/CurrentCalendarFrame';
+} from "./components";
+import { CurrentCalendarFrame } from "./components/CurrentCalendarFrame";
 
 const StyledRangeType = styled(Select)`
   width: 272px;
@@ -215,6 +215,8 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     focusOnCheckRef,
     rangeTypeRef,
     triggerRef,
+    applyButtonRef,
+    cancelButtonRef,
   } = picker;
 
   useEffect(() => {
@@ -229,14 +231,14 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     }
     latestValueRequestId.current += 1;
     const requestId = latestValueRequestId.current;
-    fetchTimeRange(value, 'col', undefined, displayFormat).then(
+    fetchTimeRange(value, "col", undefined, displayFormat).then(
       ({ value: actualRange, error, isEmpty }) => {
         if (requestId !== latestValueRequestId.current) return;
-        setEmptyTimeRange(prev =>
+        setEmptyTimeRange((prev) =>
           !error && isEmpty ? value : prev === value ? null : prev,
         );
         if (error) {
-          setEvalResponse(error || '');
+          setEvalResponse(error || "");
           setValidTimeRange(false);
           setTooltipTitle(t(value) || null);
         } else {
@@ -252,17 +254,17 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             +--------------+------+----------+--------+----------+-----------+
           */
           if (
-            guessedFrame === 'Common' ||
-            guessedFrame === 'Calendar' ||
-            guessedFrame === 'Current' ||
-            guessedFrame === 'No filter'
+            guessedFrame === "Common" ||
+            guessedFrame === "Calendar" ||
+            guessedFrame === "Current" ||
+            guessedFrame === "No filter"
           ) {
             setActualTimeRange(value);
             setTooltipTitle(
               getTooltipTitle(labelIsTruncated, value, actualRange),
             );
           } else {
-            setActualTimeRange(actualRange || '');
+            setActualTimeRange(actualRange || "");
             setTooltipTitle(
               getTooltipTitle(labelIsTruncated, actualRange, value),
             );
@@ -308,10 +310,10 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       if (lastFetchedTimeRange !== timeRangeValue) {
         latestDraftRequestId.current += 1;
         const requestId = latestDraftRequestId.current;
-        fetchTimeRange(timeRangeValue, 'col', undefined, displayFormat).then(
+        fetchTimeRange(timeRangeValue, "col", undefined, displayFormat).then(
           ({ value: actualRange, error, isEmpty }) => {
             if (requestId !== latestDraftRequestId.current) return;
-            setEmptyTimeRange(prev =>
+            setEmptyTimeRange((prev) =>
               !error && isEmpty
                 ? timeRangeValue
                 : prev === timeRangeValue
@@ -319,10 +321,10 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
                   : prev,
             );
             if (error) {
-              setEvalResponse(error || '');
+              setEvalResponse(error || "");
               setValidTimeRange(false);
             } else {
-              setEvalResponse(actualRange || '');
+              setEvalResponse(actualRange || "");
               setValidTimeRange(true);
             }
             setLastFetchedTimeRange(timeRangeValue);
@@ -343,7 +345,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
   function onOpen() {
     setTimeRangeValue(value);
     setFrame(
-      limitsOn && guessedFrame === NO_TIME_RANGE ? 'Advanced' : guessedFrame,
+      limitsOn && guessedFrame === NO_TIME_RANGE ? "Advanced" : guessedFrame,
     );
     setShow(true);
     onOpenPopover();
@@ -372,7 +374,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     if (value === NO_TIME_RANGE) {
       setTimeRangeValue(NO_TIME_RANGE);
     }
-    if (limitsOn && value === 'Advanced') {
+    if (limitsOn && value === "Advanced") {
       setTimeRangeValue(getAdvancedRange(timeRangeValue));
     }
     setFrame(value);
@@ -402,7 +404,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     <LimitsTimeRangeRow
       row={pickerView.row}
       displayFormat={displayFormat}
-      renderError={message => (
+      renderError={(message) => (
         <IconWrapper className="warning">
           <Icons.ExclamationCircleOutlined
             iconColor={theme.colorError}
@@ -414,10 +416,10 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     />
   ) : (
     <div>
-      <div className="section-title">{t('Actual time range')}</div>
+      <div className="section-title">{t("Actual time range")}</div>
       {validTimeRange && (
         <div>
-          {evalResponse === 'No filter' ? t('No filter') : evalResponse}
+          {evalResponse === "No filter" ? t("No filter") : evalResponse}
         </div>
       )}
       {!validTimeRange && (
@@ -429,7 +431,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       {validTimeRange && emptyTimeRange === timeRangeValue && (
         <Alert type="warning" closable={false}>
           {t(
-            'This time range is empty. Choose an end time later than the start time.',
+            "This time range is empty. Choose an end time later than the start time.",
           )}
         </Alert>
       )}
@@ -446,13 +448,13 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
         focusOnCheckRef.current = false;
       }}
     >
-      <div className="control-label">{t('Range type')}</div>
+      <div className="control-label">{t("Range type")}</div>
       <StyledRangeType
         ref={limitsOn ? rangeTypeRef : undefined}
-        ariaLabel={t('Range type')}
+        ariaLabel={t("Range type")}
         options={
           limitsOn
-            ? FRAME_OPTIONS.filter(option => option.value !== NO_TIME_RANGE)
+            ? FRAME_OPTIONS.filter((option) => option.value !== NO_TIME_RANGE)
             : FRAME_OPTIONS
         }
         value={frame}
@@ -465,8 +467,8 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
           </Typography.Text>
         </div>
       )}
-      {frame !== 'No filter' && <Divider />}
-      {frame === 'Common' && (
+      {frame !== "No filter" && <Divider />}
+      {frame === "Common" && (
         <CommonFrame
           value={timeRangeValue}
           onChange={setTimeRangeValue}
@@ -474,28 +476,28 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
           customTimePresets={customTimePresets}
         />
       )}
-      {frame === 'Calendar' && (
+      {frame === "Calendar" && (
         <CalendarFrame
           value={timeRangeValue}
           onChange={setTimeRangeValue}
           limits={frameLimits}
         />
       )}
-      {frame === 'Current' && (
+      {frame === "Current" && (
         <CurrentCalendarFrame
           value={timeRangeValue}
           onChange={setTimeRangeValue}
           limits={frameLimits}
         />
       )}
-      {frame === 'Advanced' && (
+      {frame === "Advanced" && (
         <AdvancedFrame
           value={timeRangeValue}
           onChange={setTimeRangeValue}
           limits={frameLimits}
         />
       )}
-      {frame === 'Custom' && (
+      {frame === "Custom" && (
         <CustomFrame
           value={timeRangeValue}
           onChange={setTimeRangeValue}
@@ -503,7 +505,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
           limits={frameLimits}
         />
       )}
-      {frame === 'No filter' && <div data-test={DateFilterTestKey.NoFilter} />}
+      {frame === "No filter" && <div data-test={DateFilterTestKey.NoFilter} />}
       <Divider />
       {actualTimeRangeRow}
       <Divider />
@@ -515,7 +517,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
               aria-hidden
             />
             <span className="text error">
-              {t('Range not applied. Correct the highlighted dates.')}
+              {t("Range not applied. Correct the highlighted dates.")}
             </span>
           </IconWrapper>
         </div>
@@ -526,9 +528,10 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
           cta
           key="cancel"
           onClick={onHide}
+          ref={cancelButtonRef}
           data-test={DateFilterTestKey.CancelButton}
         >
-          {t('Cancel')}
+          {t("Cancel")}
         </Button>
         <Button
           buttonStyle="primary"
@@ -536,9 +539,10 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
           disabled={limitsOn ? !draftValid : !validTimeRange}
           key="apply"
           onClick={onSave}
+          ref={applyButtonRef}
           data-test={DateFilterTestKey.ApplyButton}
         >
-          {t('Apply')}
+          {t("Apply")}
         </Button>
       </div>
     </ContentStyleWrapper>
@@ -552,14 +556,14 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       title={
         <IconWrapper>
           <Icons.EditOutlined aria-hidden={limitsOn || undefined} />
-          <span className="text">{t('Edit time range')}</span>
+          <span className="text">{t("Edit time range")}</span>
         </IconWrapper>
       }
       defaultOpen={show}
       open={show}
       onOpenChange={toggleOverlay}
       afterOpenChange={limitsOn ? pickerView.afterOpenChange : undefined}
-      overlayStyle={{ width: 'min(600px, calc(100vw - 32px))' }}
+      overlayStyle={{ width: "min(600px, calc(100vw - 32px))" }}
       destroyOnHidden
       getPopupContainer={() => document.body}
       overlayClassName="time-range-popover"
@@ -572,13 +576,16 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             : tooltipTitle
         }
         mouseLeaveDelay={0}
-        overlayStyle={{ pointerEvents: 'none' }}
+        overlayStyle={{ pointerEvents: "none" }}
       >
         {/* Wrap in a span so the Popover gets a stable DOM ref target;
             DateLabel forwards its ref to an inner span used for measuring
             text truncation, which would otherwise become the popover's
             positioning anchor in React 18. */}
-        <span data-test={DateFilterTestKey.PopoverOverlay}>
+        <span
+          className="time-range-trigger"
+          data-test={DateFilterTestKey.PopoverOverlay}
+        >
           <DateLabel
             name={name}
             aria-labelledby={`filter-name-${props.name}`}
