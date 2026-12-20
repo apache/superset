@@ -20,11 +20,15 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from superset.jinja_context import RESERVED_TEMPLATE_PARAM_NAMES
 from superset.models.helpers import (
+    json_to_dict,
     template_params_equivalent,
     template_params_for_access_check,
 )
+from superset.utils.json import JSONDecodeError
 
 
 def test_template_params_equivalent_is_type_sensitive() -> None:
@@ -66,3 +70,60 @@ def test_template_params_for_access_check_drops_reserved_names() -> None:
         "removed_filters",
         "applied_filters",
     } <= RESERVED_TEMPLATE_PARAM_NAMES
+
+
+@pytest.mark.parametrize(
+    "json_str, expected",
+    [
+        # ", }" / ", ]" inside a string value is data, not a trailing comma.
+        ('{"p": "x, }"}', {"p": "x, }"}),
+        ('{"p": "x, ]"}', {"p": "x, ]"}),
+        ('{"p": "a, } b, ] c"}', {"p": "a, } b, ] c"}),
+        # Same in keys and in nested objects / arrays.
+        ('{"k, }": "v, ]"}', {"k, }": "v, ]"}),
+        (
+            '{"outer": {"p": "x, }"}, "items": ["y, ]", {"q": "z, }"}]}',
+            {"outer": {"p": "x, }"}, "items": ["y, ]", {"q": "z, }"}]},
+        ),
+        # Escaped quotes / backslashes do not end the string early.
+        (r'{"p": "a \", } b"}', {"p": 'a ", } b'}),
+        (r'{"p": "a\\", "q": "x, }"}', {"p": "a\\", "q": "x, }"}),
+        (r'{"p": "\"}", "q": "x, ]"}', {"p": '"}', "q": "x, ]"}),
+        # Escaped whitespace and unicode escapes inside strings are data too.
+        (r'{"p": "x,\n}"}', {"p": "x,\n}"}),
+        (r'{"p": "x,\t]"}', {"p": "x,\t]"}),
+        (r'{"p": "x, \u0022}"}', {"p": 'x, "}'}),
+        (r'{"p": "x, \u005d"}', {"p": "x, ]"}),
+        # Trailing commas outside strings are still tolerated, including
+        # when a string value itself contains the same sequence.
+        ('{"a": 1, }', {"a": 1}),
+        ('{"a": [1, 2, ], }', {"a": [1, 2]}),
+        ('{"a": {"b": [1, {"c": 2, }, ], }, }', {"a": {"b": [1, {"c": 2}]}}),
+        ('{"p": "x, }", }', {"p": "x, }"}),
+        ('{"p": ["x, ]", ], }', {"p": ["x, ]"]}),
+        (r'{"p": "a \", }", }', {"p": 'a ", }'}),
+        ('{"a": 1,\n\t}', {"a": 1}),
+        ('{"a": 1,}', {"a": 1}),
+        ('{"a": [1,2,]}', {"a": [1, 2]}),
+        ("", {}),
+    ],
+)
+def test_json_to_dict_preserves_string_values(
+    json_str: str, expected: dict[str, Any]
+) -> None:
+    assert json_to_dict(json_str) == expected
+
+
+@pytest.mark.parametrize(
+    "json_str",
+    [
+        '{"a": }',
+        '{"a": 1,, }',
+        '{"p": "x, }"',
+        '{"a": [1, 2}',
+        "{'a': 1, }",
+    ],
+)
+def test_json_to_dict_still_rejects_invalid_json(json_str: str) -> None:
+    with pytest.raises(JSONDecodeError):
+        json_to_dict(json_str)
