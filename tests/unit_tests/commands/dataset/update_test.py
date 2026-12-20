@@ -38,7 +38,7 @@ from superset.commands.dataset.update import (
     UpdateDatasetCommand,
     validate_folders,
 )
-from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY
+from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY, SqlaTable
 from superset.datasets.schemas import FolderSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -3295,3 +3295,40 @@ def test_an_unparseable_requested_extra_is_not_overwritten(
     command._mark_cleared_main_dttm_col()
 
     assert command._properties["extra"] == "not json"
+
+
+def test_clearing_over_null_keeps_the_marker_when_the_request_replaces_extra(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An API client that re-sends `main_dttm_col: null` on an already cleared
+    dataset, with its own `extra`, keeps the clear: otherwise the next sync
+    would pick a date column again.
+    """
+    command = _dttm_marker_command(
+        mocker,
+        {"main_dttm_col": None, "extra": json.dumps({"certified_by": "Ana"})},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+@pytest.mark.parametrize("stored_extra", ["null", "42", "[]"])
+def test_clearing_with_a_non_object_stored_extra_does_not_raise(
+    stored_extra: str,
+) -> None:
+    command = UpdateDatasetCommand(1, {"main_dttm_col": None})
+    command._model = SqlaTable(
+        table_name="web_events", main_dttm_col="event_time", extra=stored_extra
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {MAIN_DTTM_COL_CLEARED_KEY: True}

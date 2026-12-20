@@ -853,6 +853,19 @@ def test_fetch_metadata_defaults_a_synced_dataset_that_never_had_one(
     assert table.main_dttm_col == "event_time"
 
 
+@pytest.mark.parametrize("extra", ["null", "42", "[]"])
+def test_fetch_metadata_with_a_non_object_extra_still_defaults(
+    mocker: MockerFixture,
+    extra: str,
+) -> None:
+    """A stored `extra` that isn't a JSON object doesn't break the sync."""
+    table = _fetch_metadata_table(mocker, extra=extra)
+
+    table.fetch_metadata()
+
+    assert table.main_dttm_col == "event_time"
+
+
 def test_fetch_metadata_with_comment_field_new_columns(mocker: MockerFixture) -> None:
     """Test that fetch_metadata correctly assigns comment field to description
     for new columns

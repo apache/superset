@@ -3134,8 +3134,9 @@ class SqlaTable(
         # A default the owner cleared stays cleared: NULL alone can't tell
         # "cleared" from "never set", so the dataset update marks the clear
         # in `extra`.
-        if not self.main_dttm_col and not self.extra_dict.get(
-            MAIN_DTTM_COL_CLEARED_KEY
+        extra = self.extra_dict
+        if not self.main_dttm_col and not (
+            isinstance(extra, dict) and extra.get(MAIN_DTTM_COL_CLEARED_KEY)
         ):
             self.main_dttm_col = any_date_col
         self.add_missing_metrics(metrics)

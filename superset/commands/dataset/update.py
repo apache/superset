@@ -211,14 +211,23 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         The marker is merged into the ``extra`` this request sends (or the
         stored one), never replacing its other keys. Setting a column again
         removes it. Saving NULL over NULL is not a clear: the editor echoes the
-        field back on every save.
+        field back on every save. It does keep an existing marker when the
+        request replaces ``extra``.
         """
         assert self._model
         if "main_dttm_col" not in self._properties:
             return
+        stored_extra = self._model.extra_dict
+        if not isinstance(stored_extra, dict):
+            stored_extra = {}
         cleared = not self._properties["main_dttm_col"]
         if cleared and not self._model.main_dttm_col:
-            return
+            # Already cleared (or never set): only carry an existing marker
+            # into an `extra` the request replaces.
+            if "extra" not in self._properties or not stored_extra.get(
+                MAIN_DTTM_COL_CLEARED_KEY
+            ):
+                return
 
         if "extra" in self._properties:
             try:
@@ -226,7 +235,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             except (TypeError, json.JSONDecodeError):
                 return
         else:
-            extra = dict(self._model.extra_dict)
+            extra = dict(stored_extra)
         if not isinstance(extra, dict):
             return
 
