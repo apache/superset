@@ -856,6 +856,9 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
                 json={"name": "renamed_by_gamma", "description": "x"},
             )
             assert rv.status_code == 422
+            assert rv.json == {
+                "message": {"tags": ["Access denied to tag example_tag_1"]}
+            }
             assert db.session.query(Tag).filter(Tag.name == "example_tag_1").count()
             assert (
                 not db.session.query(Tag).filter(Tag.name == "renamed_by_gamma").count()
@@ -869,16 +872,102 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
                 json={"name": "renamed_system", "description": "x"},
             )
             assert rv.status_code == 422
+            assert rv.json == {
+                "message": {
+                    "tags": [
+                        "Tag type:put_example is a system tag and cannot be updated"
+                    ]
+                }
+            }
             assert db.session.query(Tag).filter(Tag.name == "type:put_example").count()
 
             # an admin may change a custom tag
-            rv = self.client.put(
-                f"api/v1/tag/{tag_id}",
-                json={"name": "renamed_by_admin", "description": "x"},
-            )
+            payload = {"name": "renamed_by_admin", "description": "x"}
+            rv = self.client.put(f"api/v1/tag/{tag_id}", json=payload)
             assert rv.status_code == 200
+            assert rv.json == {"id": tag_id, "result": payload}
+            db.session.expire_all()
+            assert db.session.query(Tag).filter(Tag.id == tag_id).one().name == (
+                "renamed_by_admin"
+            )
         finally:
             db.session.query(Tag).filter(Tag.id == system_tag_id).delete()
+            db.session.commit()
+
+    def test_put_tag_created_by_another_user(self):
+        """
+        Tag API: a Gamma user may not change a tag another user created, and
+        may change one they created themselves.
+        """
+        admin_tag = Tag(
+            name="put_admin_owned",
+            description="admin description",
+            type=TagType.custom,
+            created_by_fk=self.get_user(ADMIN_USERNAME).id,
+        )
+        gamma_tag = Tag(
+            name="put_gamma_owned",
+            type=TagType.custom,
+            created_by_fk=self.get_user(GAMMA_USERNAME).id,
+        )
+        db.session.add_all([admin_tag, gamma_tag])
+        db.session.commit()
+        admin_tag_id, gamma_tag_id = admin_tag.id, gamma_tag.id
+
+        try:
+            self.login(GAMMA_USERNAME)
+            rv = self.client.put(
+                f"api/v1/tag/{admin_tag_id}",
+                json={"name": "put_renamed_by_gamma", "description": "x"},
+            )
+            assert rv.status_code == 422
+            assert rv.json == {
+                "message": {"tags": ["Access denied to tag put_admin_owned"]}
+            }
+            db.session.expire_all()
+            unchanged = db.session.query(Tag).filter(Tag.id == admin_tag_id).one()
+            assert unchanged.name == "put_admin_owned"
+            assert unchanged.description == "admin description"
+
+            payload = {"name": "put_gamma_renamed", "description": "mine"}
+            rv = self.client.put(f"api/v1/tag/{gamma_tag_id}", json=payload)
+            assert rv.status_code == 200
+            assert rv.json == {"id": gamma_tag_id, "result": payload}
+            db.session.expire_all()
+            changed = db.session.query(Tag).filter(Tag.id == gamma_tag_id).one()
+            assert changed.name == "put_gamma_renamed"
+            assert changed.description == "mine"
+        finally:
+            db.session.query(Tag).filter(
+                Tag.id.in_([admin_tag_id, gamma_tag_id])
+            ).delete(synchronize_session=False)
+            db.session.commit()
+
+    def test_put_tag_unknown_object_type(self):
+        """
+        Tag API: an unknown object type in ``objects_to_tag`` returns a 422
+        that names the value.
+        """
+        self.login(ADMIN_USERNAME)
+        tag = Tag(name="put_bad_object_type", type=TagType.custom)
+        db.session.add(tag)
+        db.session.commit()
+        tag_id = tag.id
+
+        try:
+            rv = self.client.put(
+                f"api/v1/tag/{tag_id}",
+                json={
+                    "name": "put_bad_object_type",
+                    "objects_to_tag": [["not_a_type", 1]],
+                },
+            )
+            assert rv.status_code == 422
+            assert rv.json == {
+                "message": {"objects_to_tag": ["invalid object type not_a_type"]}
+            }
+        finally:
+            db.session.query(Tag).filter(Tag.id == tag_id).delete()
             db.session.commit()
 
     def test_put_tag_not_found(self):
@@ -890,6 +979,7 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
             json={"name": "missing", "description": "x"},
         )
         assert rv.status_code == 404
+        assert rv.json == {"message": "Not found"}
 
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     def test_post_bulk_tag(self):

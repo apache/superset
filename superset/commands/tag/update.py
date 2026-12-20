@@ -18,6 +18,7 @@ import logging
 from typing import Any, Optional
 
 from flask_appbuilder.models.sqla import Model
+from marshmallow import ValidationError
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
@@ -56,7 +57,7 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
         return self._model
 
     def validate(self) -> None:
-        exceptions = []
+        exceptions: list[ValidationError] = []
         # Validate/populate model exists
         self._model = TagDAO.find_by_id(self._model_id)
         if not self._model:
@@ -97,7 +98,10 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
                 # Validate object type
                 if not object_type:
                     exceptions.append(
-                        TagInvalidError(f"invalid object type {object_type}")
+                        ValidationError(
+                            f"invalid object type {obj_type}",
+                            field_name="objects_to_tag",
+                        )
                     )
                     continue
                 # Only tag objects the user can access; skip the rest, matching

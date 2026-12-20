@@ -227,7 +227,7 @@ def test_update_command_failed_validation(
         (0, dashboard.id),  # type: ignore
     ]
 
-    with pytest.raises(TagInvalidError):
+    with pytest.raises(TagInvalidError) as excinfo:
         UpdateTagCommand(
             tag_to_update.id,
             {
@@ -236,6 +236,11 @@ def test_update_command_failed_validation(
                 "objects_to_tag": objects_to_tag,
             },
         ).run()
+
+    # The error names the bad value, so the API's 422 body is not empty.
+    assert excinfo.value.normalized_messages() == {
+        "objects_to_tag": ["invalid object type 0"]
+    }
 
 
 def test_update_command_remove_all_tagged_objects(
@@ -636,6 +641,46 @@ def test_update_command_non_creator_non_admin_denied(
     assert unchanged is not None
     assert unchanged.description == "owned"
     assert TagDAO.find_by_name("renamed") is None
+
+
+def test_update_command_creatorless_tag_non_admin_denied(
+    session_with_owned_tags: Session, mocker: MockerFixture
+):
+    """A custom tag with no recorded creator can only be changed by an admin."""
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+
+    _as_user(mocker, "other")
+    tag = TagDAO.find_by_name("test_name")
+    assert tag.created_by is None
+
+    with pytest.raises(TagInvalidError) as excinfo:
+        UpdateTagCommand(tag.id, {"name": "renamed", "description": "new"}).run()
+
+    assert excinfo.value.normalized_messages() == {
+        "tags": ["Access denied to tag test_name"]
+    }
+    db.session.expire_all()
+    unchanged = TagDAO.find_by_name("test_name")
+    assert unchanged is not None
+    assert unchanged.description == "test_description"
+    assert TagDAO.find_by_name("renamed") is None
+
+
+def test_update_command_creatorless_tag_admin_allowed(
+    session_with_owned_tags: Session, mocker: MockerFixture
+):
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+
+    _as_user(mocker, "other", is_admin=True)
+    tag = TagDAO.find_by_name("test_name")
+    assert tag.created_by is None
+
+    UpdateTagCommand(tag.id, {"name": "renamed", "description": "new"}).run()
+
+    assert TagDAO.find_by_name("renamed") is not None
 
 
 def test_update_command_refuses_system_tag_even_for_admin(

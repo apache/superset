@@ -24,6 +24,16 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
+  the same rules as tag deletion. A custom tag can be changed only by an admin
+  or by the user who created it: anyone else used to get a `200` and now gets
+  a `422` with an `Access denied to tag <name>` message. System tags
+  (`type:*`, `editor:*`, `favorited_by:*`) are refused with a `422` for
+  everyone, admins included. A custom tag with no recorded creator (an empty
+  `created_by_fk`) can be changed only by an admin. A missing tag id returns `404`
+  rather than `500`, and an unknown object type in `objects_to_tag` returns a
+  `422` that names the value. Integrations that edit tags with a non-admin
+  service account should use the account that created the tags, or an admin.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
@@ -2666,9 +2676,11 @@ frontend explicitly excluded them — so the generation added continuous
 write overhead (13 SQLAlchemy event listeners across 5 models) with no
 user-visible benefit. That generation is removed.
 
-Manually-created (custom) tags are unaffected: creating, editing,
+Manually-created (custom) tags are unaffected by this change: creating,
 listing, and filtering tags still works exactly as before, including the
 `custom_tag` API filter used to distinguish custom from implicit tags.
+Editing a tag now follows the same ownership rules as deleting one; see
+the `PUT /api/v1/tag/<pk>` entry under "Next".
 
 Deployments already running with `TAGGING_SYSTEM` enabled keep any
 `type:`/`editor:`/`favorited_by:` tag rows created before upgrading — they
