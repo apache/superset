@@ -183,7 +183,8 @@ async def test_execute_sql_concurrent_calls_do_not_block_event_loop(
         execute_threads.append(threading.get_ident())
         # Breaks (and fails the call) unless the other call is executing too.
         both_executing.wait(timeout=5)
-        loop_ran_during_execute.wait(timeout=5)
+        # Fails the call if the loop never ran while both calls were blocked here.
+        assert loop_ran_during_execute.wait(timeout=5)
         return _create_select_result(rows=[{"id": 1}], columns=["id"])
 
     mock_database = _mock_database()
