@@ -177,6 +177,65 @@ def test_internal_link_spellings_are_not_rewritten(app: Flask, href: str) -> Non
     assert process_html_links(html) == html
 
 
+def test_unparseable_href_does_not_block_other_links(app: Flask) -> None:
+    """One href whose authority ``urlparse`` rejects (an unterminated IPv6
+    literal) is left as written; it must not stop the ordinary external
+    link next to it from being rewritten."""
+    bad = '<a href="https://[::1/page">Bad</a>'
+    html = bad + '<a href="https://evil.example/page">Click</a>'
+    result = process_html_links(html)
+    assert bad in result
+    target = "https://evil.example/page"
+    assert f"/redirect/?url={quote(target, safe='')}" in result
+
+
+@pytest.mark.parametrize(
+    "href, target",
+    [
+        # Percent-encoded TAB/LF/CR in the query is data the recipient's
+        # browser sends to the external site (a prefilled issue body, say),
+        # not a browser-stripped control character, so the target keeps it
+        # exactly as written.
+        (
+            "https://external.example/issues/new?body=line1%0Aline2",
+            "https://external.example/issues/new?body=line1%0Aline2",
+        ),
+        (
+            "https://external.example/search?q=a%09b%0Dc",
+            "https://external.example/search?q=a%09b%0Dc",
+        ),
+        # Backslashes in the query and fragment are literal characters
+        # there, unlike in the path where a browser reads them as slashes.
+        (
+            "https://external.example/page?q=a\\b#frag\\c",
+            "https://external.example/page?q=a\\b#frag\\c",
+        ),
+        (
+            "https://external.example\\page?q=a\\b",
+            "https://external.example/page?q=a\\b",
+        ),
+        # Spellings that need a scheme and authority supplied still keep
+        # the remainder as written.
+        (
+            "\\\\evil.example/page?body=line1%0Aline2&q=a\\b",
+            "https://evil.example/page?body=line1%0Aline2&q=a\\b",
+        ),
+        (
+            "https:evil.example/page?body=line1%0Aline2",
+            "https://evil.example/page?body=line1%0Aline2",
+        ),
+    ],
+)
+def test_rewritten_target_keeps_remainder_as_written(
+    app: Flask, href: str, target: str
+) -> None:
+    """Only the scheme and host are canonicalised for classification; the
+    path, query and fragment reach the warning page as written."""
+    html = f'<a href="{href}">Click</a>'
+    result = process_html_links(html)
+    assert f"/redirect/?url={quote(target, safe='')}" in result
+
+
 def test_rewritten_target_decodes_html_entities(app: Flask) -> None:
     """The href as written in HTML carries ``&amp;`` for a query separator;
     the redirect target must be the URL the browser would have followed,

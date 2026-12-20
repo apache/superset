@@ -76,24 +76,39 @@ def _canonical_external_target(
     ``scheme in ("http", "https") and netloc`` lets every one of those
     spellings reach the recipient unwarned.
 
-    The returned target is canonicalised to an absolute http(s) URL: the
+    The returned target carries a canonical scheme and authority: the
     redirect warning page refuses protocol-relative and backslash targets,
     so handing it the href as written would strand the recipient on a
     blocked page instead of warning them. A protocol-relative href takes
     the scheme of the redirect base, which is the scheme the deployment
-    itself is reached over.
+    itself is reached over. The remainder (path, query and fragment) is
+    kept as written, though: the normalized form exists to classify the
+    host the way a browser would, and emitting it would silently drop
+    percent-encoded TAB/LF/CR data from the query (a prefilled issue
+    body, say) and turn query/fragment backslashes into slashes. Only
+    backslashes in the path become slashes, because that is how a
+    browser reads them there, and literal TAB/LF/CR are dropped, because
+    a browser removes those wherever they appear.
 
     Internal and relative hrefs return ``None`` and are left untouched;
     that includes a link already pointing at this deployment's own
     redirect page, so no separate double-redirect guard is needed. An
     external URL whose path merely contains a ``/redirect/`` segment is
-    still external and is rewritten like any other.
+    still external and is rewritten like any other. An href whose
+    authority :func:`urllib.parse.urlparse` rejects outright (an
+    unterminated IPv6 literal, say) also returns ``None``: leaving that
+    one href as written must not stop every other link in the email from
+    being rewritten.
     """
     # The href as written in HTML encodes characters such as the query
     # separator (``&amp;``); decode before classifying so the target is
     # the URL the browser would have followed.
-    normalized = normalize_redirect_url(html.unescape(href.strip()))
-    parsed = urlparse(normalized)
+    decoded = html.unescape(href.strip())
+    normalized = normalize_redirect_url(decoded)
+    try:
+        parsed = urlparse(normalized)
+    except ValueError:
+        return None
 
     if parsed.scheme in ("http", "https"):
         scheme = parsed.scheme
@@ -107,7 +122,70 @@ def _canonical_external_target(
     authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
     if not authority or authority.lower() in base_hosts:
         return None
-    return f"{scheme}://{rest}"
+    remainder = _written_remainder(decoded, bool(parsed.scheme), authority)
+    if remainder is None:
+        remainder = rest[len(authority) :]
+    return f"{scheme}://{authority}{remainder}"
+
+
+def _written_remainder(
+    decoded: str,
+    has_scheme: bool,
+    authority: str,
+) -> str | None:
+    """
+    Return the path/query/fragment of *decoded* as written, or ``None``.
+
+    The scheme and authority come from the normalized form; this finds
+    where that same authority ends in the href as written so the
+    remainder can be kept verbatim. Spellings that only separate with
+    help from normalization (a percent-encoded TAB before the slashes of
+    a protocol-relative href, say) are walked over the same characters
+    normalization removes. When the authority as written does not line up
+    with the normalized one, the remainder is not separable and ``None``
+    tells the caller to fall back to the normalized remainder.
+    """
+    # Literal TAB/LF/CR are removed by browsers wherever they appear, so
+    # they are not part of the remainder as a browser reads it either.
+    written = _strip_edge_controls(decoded).translate({9: None, 10: None, 13: None})
+
+    index = 0
+    if has_scheme:
+        colon = written.find(":")
+        if colon == -1:
+            return None
+        index = colon + 1
+    # Walk over the slashes (or backslashes) that introduce the authority,
+    # plus anything normalization removes from between them.
+    while index < len(written):
+        if written[index] in "/\\" or ord(written[index]) <= 0x20:
+            index += 1
+        elif written[index : index + 3].lower() in ("%09", "%0a", "%0d"):
+            index += 3
+        else:
+            break
+    end = index
+    while end < len(written) and written[end] not in "/\\?#":
+        end += 1
+    written_authority = _URL_STRIPPED_CONTROL_CHARS.sub("", written[index:end])
+    if written_authority != authority:
+        return None
+
+    return _convert_path_backslashes(written[end:])
+
+
+def _convert_path_backslashes(remainder: str) -> str:
+    """Turn backslashes into slashes in the path part of *remainder* only.
+
+    Backslashes are slashes in the path of a special-scheme URL, but
+    literal characters in the query and fragment.
+    """
+    split = len(remainder)
+    for delimiter in ("?", "#"):
+        position = remainder.find(delimiter)
+        if position != -1:
+            split = min(split, position)
+    return remainder[:split].replace("\\", "/") + remainder[split:]
 
 
 def _replace_href(
@@ -165,14 +243,27 @@ def process_html_links(html_content: str) -> str:
 # encoded TAB only disappears after the browser parses the URL.
 _URL_STRIPPED_CONTROL_CHARS = re.compile(r"[\t\n\r]|%09|%0[ADad]")
 
-# Leading/trailing C0 controls and space, which the WHATWG URL parser also
-# removes before parsing. ``str.strip()`` alone leaves most C0 controls in
-# place, so a href like ``\x01//host`` would not read as protocol-relative
-# here even though the recipient's browser navigates to ``//host``; and
-# urllib, which does skip leading C0 controls when reading the scheme,
-# would report ``https`` for ``\x01https://host`` while the string still
-# carries the control character.
-_URL_EDGE_CONTROL_CHARS = re.compile(r"^[\s\x00-\x1f]+|[\s\x00-\x1f]+$")
+
+def _strip_edge_controls(url: str) -> str:
+    """
+    Remove leading/trailing C0 controls and whitespace from *url*.
+
+    The WHATWG URL parser removes leading/trailing C0 controls and space
+    before parsing. ``str.strip()`` alone leaves most C0 controls in
+    place, so a href like ``\\x01//host`` would not read as
+    protocol-relative here even though the recipient's browser navigates
+    to ``//host``; and urllib, which does skip leading C0 controls when
+    reading the scheme, would report ``https`` for ``\\x01https://host``
+    while the string still carries the control character. A plain scan
+    from both ends keeps this linear in the length of the URL.
+    """
+    start = 0
+    end = len(url)
+    while start < end and (url[start].isspace() or ord(url[start]) <= 0x1F):
+        start += 1
+    while end > start and (url[end - 1].isspace() or ord(url[end - 1]) <= 0x1F):
+        end -= 1
+    return url[start:end]
 
 
 def normalize_redirect_url(url: str) -> str:
@@ -193,9 +284,9 @@ def normalize_redirect_url(url: str) -> str:
     # Strip the edges again after removing TAB/LF/CR: deleting a
     # percent-encoded TAB at the edge can expose a C0 control behind it
     # (``%09\x01//host``), which the browser would then also remove.
-    stripped = _URL_EDGE_CONTROL_CHARS.sub("", url)
+    stripped = _strip_edge_controls(url)
     stripped = _URL_STRIPPED_CONTROL_CHARS.sub("", stripped)
-    stripped = _URL_EDGE_CONTROL_CHARS.sub("", stripped)
+    stripped = _strip_edge_controls(stripped)
     return stripped.replace("\\", "/")
 
 
