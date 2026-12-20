@@ -88,8 +88,9 @@ afterAll(() => {
 function transform(
   rows: DataRecord[] = data,
   colorScheme = params.color_scheme,
+  { id, ...overrides }: Partial<SqlaFormData> & { id?: number } = {},
 ) {
-  const formData = { ...params, color_scheme: colorScheme };
+  const formData = { ...params, color_scheme: colorScheme, ...overrides };
   const props = new ChartProps({
     theme: supersetTheme,
     queriesData: [
@@ -101,7 +102,7 @@ function transform(
     ],
   });
   return getChartConfigs(
-    { viz_type: 'pie', params: formData },
+    { id, viz_type: 'pie', params: formData },
     'geom',
     props,
     (child: EchartsPieChartProps) => pieTransform(child),
@@ -200,4 +201,20 @@ test('retains existing Dashboard colors when different labels already share a co
   ]);
   expect(labelsColorMap.colorMap.get('bar')).toBe(palette[0]);
   expect(labelsColorMap.colorMap.get('far')).toBe(palette[0]);
+});
+
+test('shares Dashboard colors across locations when the Pie params lack slice_id', () => {
+  labelsColorMap.source = LabelsColorMapSource.Dashboard;
+  // a chart saved only once stores params without slice_id
+  const groups = transform(data, params.color_scheme, {
+    id: 42,
+    slice_id: undefined,
+  });
+  expect(groups.flat().map(item => item.color)).toEqual(palette);
+  expect(labelsColorMap.chartsLabelsMap.get(42)?.labels).toEqual([
+    'bar',
+    'baz',
+    'far',
+    'faz',
+  ]);
 });

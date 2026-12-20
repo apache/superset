@@ -1903,6 +1903,28 @@ def test_sqla_table_data_includes_currency_code_column(mocker: MockerFixture) ->
     assert data["main_dttm_col"] == "ds"
 
 
+def test_data_builds_database_data_once(mocker: MockerFixture) -> None:
+    """
+    ``data`` fills both ``database`` and ``parent`` from one ``database.data``.
+    """
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    database_data = mocker.patch.object(
+        Database,
+        "data",
+        new_callable=PropertyMock,
+        return_value={"id": 1, "name": "my_db"},
+    )
+    table = SqlaTable(table_name="sales", database=database)
+    mocker.patch.object(SqlaTable, "columns", [])
+    mocker.patch.object(SqlaTable, "metrics", [])
+
+    data = table.data
+
+    database_data.assert_called_once_with()
+    assert data["database"] == {"id": 1, "name": "my_db"}
+    assert data["parent"] == {"name": "my_db"}
+
+
 def test_sqla_table_link_escapes_url(mocker: MockerFixture) -> None:
     """
     Test that link property properly escapes URL to prevent XSS.
@@ -3324,7 +3346,7 @@ def test_get_templatable_statements_covers_every_rendered_snippet(
         processor = get_processor(self, **kwargs)
         process_template = processor.process_template
 
-        def record(sql: str, **process_kwargs: Any) -> str:
+        def record(sql: str, /, **process_kwargs: Any) -> str:
             rendered.append(sql)
             return process_template(sql, **process_kwargs)
 
