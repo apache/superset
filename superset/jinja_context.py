@@ -75,22 +75,33 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Operators that carry no comparator value, in both spellings the adhoc
-# ("IS NULL") and native ("IS_NULL") filter formats use.
-NO_VALUE_OPERATORS = frozenset(
+# No-value operators other than IS NULL / IS NOT NULL, in both spellings
+# the adhoc ("IS TRUE") and native ("IS_TRUE") filter formats use.
+# ``get_filters`` returns them so templates can inspect and remove them,
+# but ``filter_values`` has no value to return for them, so it leaves
+# them in place for the outer query instead of removing them.
+PRESERVED_NO_VALUE_OPERATORS = frozenset(
     {
-        FilterOperator.IS_NULL,
-        FilterOperator.IS_NOT_NULL,
         FilterOperator.IS_TRUE,
         FilterOperator.IS_FALSE,
         FilterOperator.IS_EMPTY,
         FilterOperator.IS_NOT_EMPTY,
-        "IS_NULL",
-        "IS_NOT_NULL",
         "IS_TRUE",
         "IS_FALSE",
         "LATEST PARTITION",
         "LATEST_PARTITION",
+    }
+)
+
+# Every operator that carries no comparator value. IS NULL / IS NOT NULL
+# have always been returned by ``get_filters``, so ``filter_values``
+# removing them is established behaviour and is kept as is.
+NO_VALUE_OPERATORS = PRESERVED_NO_VALUE_OPERATORS | frozenset(
+    {
+        FilterOperator.IS_NULL,
+        FilterOperator.IS_NOT_NULL,
+        "IS_NULL",
+        "IS_NOT_NULL",
     }
 )
 
@@ -555,7 +566,23 @@ class ExtraCache:
         :return: returns a list of filter values
         """
         return_val: list[Any] = []
+        was_removed = column in self.removed_filters
+        was_applied = column in self.applied_filters
         filters = self.get_filters(column, remove_filter)
+        if filters and all(
+            flt.get("op") in PRESERVED_NO_VALUE_OPERATORS
+            and flt.get("val") in (None, "", [])
+            for flt in filters
+        ):
+            # ``get_filters`` marked the column as applied (and, with
+            # ``remove_filter``, removed), but there is no value here for
+            # the template to apply in its place. Undo that marking so
+            # these filters stay on the outer query, unless an earlier
+            # macro call already marked the column.
+            if not was_removed and column in self.removed_filters:
+                self.removed_filters.remove(column)
+            if not was_applied and column in self.applied_filters:
+                self.applied_filters.remove(column)
         for flt in filters:
             val = flt.get("val")
             if isinstance(val, list):
