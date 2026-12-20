@@ -2501,6 +2501,82 @@ def test_is_mutating_replace_function_is_read(engine: str) -> None:
     ).is_mutating()
 
 
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        # Keyword-only commands that parse as a bare column or alias.
+        ("SHUTDOWN", "mysql", True),
+        ("RESTART", "mysql", True),
+        ("FLUSH PRIVILEGES", "mysql", True),
+        ("FLUSH TABLES", "mysql", True),
+        ("RESET MASTER", "mysql", True),
+        ("CHECKPOINT", "postgresql", True),
+        ("LISTEN channel", "postgresql", True),
+        ("NOTIFY channel", "postgresql", True),
+        ("UNLISTEN channel", "postgresql", True),
+        ("CLUSTER t", "postgresql", True),
+        ("DISCARD ALL", "postgresql", True),
+        ("CHECKPOINT", "mssql", True),
+        ("SHUTDOWN", "mssql", True),
+        ("RECONFIGURE", "mssql", True),
+        ("DBCC FREEPROCCACHE", "mssql", True),
+        ("PURGE RECYCLEBIN", "oracle", True),
+        ("PURGE DBA_RECYCLEBIN", "oracle", True),
+        ("UNLOCK INSTANCE", "mysql", True),
+        ("CHECKPOINT", "snowflake", True),
+        ("CHECKPOINT", "duckdb", True),
+        # Commands that already fall back to exp.Command keep their result.
+        ("VACUUM t", "postgresql", True),
+        ("VACUUM", "sqlite", True),
+        # Queries and introspection statements stay non-mutating.
+        ("SELECT 1", "mysql", False),
+        ("SELECT col FROM t", "postgresql", False),
+        ("SELECT col AS alias FROM t", "postgresql", False),
+        ("WITH c AS (SELECT 1) SELECT * FROM c", "postgresql", False),
+        ("TABLE t", "postgresql", False),
+        ("VALUES (1)", "postgresql", False),
+        ("SHOW TABLES", "mysql", False),
+        ("SHOW search_path", "postgresql", False),
+        ("SHOW TABLES", "snowflake", False),
+        ("DESCRIBE t", "mysql", False),
+        ("DESCRIBE TABLE t", "snowflake", False),
+        ("EXPLAIN SELECT 1", "mysql", False),
+        ("EXPLAIN SELECT 1", "postgresql", False),
+        ("SELECT 1", "mssql", False),
+        ("PRAGMA database_list", "duckdb", False),
+    ],
+)
+def test_is_mutating_keyword_only_statements(
+    sql: str, engine: str, expected: bool
+) -> None:
+    """
+    A statement whose top-level expression is a bare identifier or alias
+    (e.g. ``CHECKPOINT``, ``FLUSH PRIVILEGES``) is a command, not a query, so
+    `is_mutating` classifies it as mutating. Queries keep their classification.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("MOVE c", "postgresql"),
+        ("CLOSE c", "postgresql"),
+        ("DEALLOCATE x", "postgresql"),
+        ("HELP 'contents'", "mysql"),
+        ("XA RECOVER", "mysql"),
+        ("EXISTS t", "clickhouse"),
+    ],
+)
+def test_is_mutating_keyword_only_reads_are_mutating(sql: str, engine: str) -> None:
+    """
+    These statements only read, but they are keyword-only and get the same
+    treatment as other commands. This is intended: keyword-only statements are
+    treated as commands and fail closed, so don't "fix" these to non-mutating.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is True
+
+
 @pytest.mark.parametrize("engine", ["hive", "spark"])
 def test_load_data_target_table_is_extracted(engine: str) -> None:
     """
