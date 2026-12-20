@@ -372,7 +372,7 @@ test('keeps an off-page role member named and searchable by email in the Users p
   render(<RoleListEditModal {...mockProps} />);
   await waitFor(() => expect(screen.getByText('Amy Adams')).toBeVisible());
   const combobox = screen.getByRole('combobox', { name: /users/i });
-  await waitFor(() => userEvent.click(combobox));
+  await userEvent.click(combobox);
 
   expect(
     await screen.findByRole('option', { name: 'Amy Adams' }),
