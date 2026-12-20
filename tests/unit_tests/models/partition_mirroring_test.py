@@ -2152,10 +2152,20 @@ def test_mirrored_predicates_reach_the_series_limit_subquery(app: Flask) -> None
 
 
 def _split_series_limit(sql: str) -> tuple[str, str]:
-    """The ranking subquery and the outer query, as separate text."""
+    """The ranking subqueries and the outer query, as separate text.
+
+    The ranking subquery is joined twice (once on plain equality, once
+    restricted to NULL-containing series), so both copies count as
+    subquery text and neither as outer query.
+    """
     _, marker, rest = sql.partition("JOIN (SELECT")
     assert marker, "expected a series-limit subquery"
     subquery, _, outer = rest.partition(") AS series_limit")
+    head, marker, rest = outer.partition("JOIN (SELECT")
+    if marker:
+        null_subquery, _, tail = rest.partition(") AS series_limit_null")
+        subquery += null_subquery
+        outer = head + tail
     return subquery, outer
 
 

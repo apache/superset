@@ -3975,7 +3975,9 @@ def test_calculated_column_series_limit_join_on_is_parenthesized(
     )
     sql = _compile(database, sqla_query)
 
-    assert f"({CALC_EXPR}) = is_ca_or_ny__" in sql, (
+    # The main join is a plain equality against the ranking subquery; the
+    # calculated expression must stay parenthesized.
+    assert f"({CALC_EXPR}) = series_limit.is_ca_or_ny__" in sql, (
         f"Series-limit JOIN ON should compare the parenthesized expression. SQL: {sql}"
     )
     # The bare (mis-parsing) form must be absent.
@@ -4022,7 +4024,301 @@ def test_series_limit_others_with_shortened_series_label(
     sql = _compile(database, sqla_query)
 
     assert "AS short_31" in sql
-    assert "series_limit.short_31 IS NOT NULL" in sql
+
+
+def _series_limit_null_table(database: Database) -> SqlaTable:
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    return SqlaTable(
+        database=database,
+        schema=None,
+        table_name="series_limit_null_t",
+        columns=[TableColumn(column_name="category", type="TEXT")],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+
+
+def _run_series_limit_query(
+    database: Database, *, group_others: bool, series_limit: int
+) -> set[tuple[Any, int]]:
+    """Execute the generated series-limit SQL against real rows in SQLite.
+
+    The NULL group is the largest (5 rows), then "A" (3), then "B" (1).
+    """
+    import sqlite3
+
+    table = _series_limit_null_table(database)
+    sqla_query = table.get_sqla_query(
+        groupby=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=series_limit,
+        group_others_when_limit_reached=group_others,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE series_limit_null_t (category TEXT)")
+    connection.executemany(
+        "INSERT INTO series_limit_null_t VALUES (?)",
+        [(None,)] * 5 + [("A",)] * 3 + [("B",)],
+    )
+    return set(connection.execute(sql).fetchall())
+
+
+def test_series_limit_keeps_null_group_in_top_series(database: Database) -> None:
+    """
+    The NULL group ranks first, so a series limit of 2 must return it
+    alongside "A". Joining the ranking subquery with plain ``=`` can never
+    match NULL, so the largest series silently disappeared from the chart.
+    """
+    assert _run_series_limit_query(database, group_others=False, series_limit=2) == {
+        (None, 5),
+        ("A", 3),
+    }
+
+
+def test_series_limit_others_keeps_null_group_out_of_others(
+    database: Database,
+) -> None:
+    """
+    With "Group remaining as Others", the top-ranked NULL group keeps its
+    own series and only "B" folds into "Others". Checking whether the
+    joined ranking column IS NOT NULL mislabels the matched NULL group as
+    "Others" and merges it with the genuinely remaining series.
+    """
+    assert _run_series_limit_query(database, group_others=True, series_limit=2) == {
+        (None, 5),
+        ("A", 3),
+        ("Others", 1),
+    }
+
+
+def test_series_limit_others_keeps_top_null_group_with_limit_one(
+    database: Database,
+) -> None:
+    """
+    When the limit is 1, only the NULL group is a top series, so "A" and
+    "B" fold into "Others" while the NULL group stays separate.
+    """
+    assert _run_series_limit_query(database, group_others=True, series_limit=1) == {
+        (None, 5),
+        ("Others", 4),
+    }
+
+
+def test_series_limit_join_keeps_plain_equality(database: Database) -> None:
+    """
+    The ranking subquery must not be joined with IS NOT DISTINCT FROM:
+    PostgreSQL cannot hash or merge join on it, so every series-limit query
+    would nested-loop over the whole table, and Redshift does not support
+    it at all. The main join stays a plain equality (hashable everywhere);
+    NULL-containing top series are matched by a second join restricted to
+    tuples that contain a NULL, using the portable ``= OR both IS NULL``
+    form.
+    """
+    table = _series_limit_null_table(database)
+    sqla_query = table.get_sqla_query(
+        groupby=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "IS NOT DISTINCT FROM" not in sql.upper(), sql
+    assert "category = series_limit.category__" in sql, sql
+    assert "AS series_limit_null ON" in sql, sql
+    assert "series_limit_null.superset_series_limit_has_null__" in sql, sql
+    assert "category IS NULL" in sql, sql
+    assert "series_limit_null.category__ IS NULL" in sql, sql
+    # The has-NULL flag is wrapped in MAX() so it is an aggregate: a bare
+    # expression over the group-by expressions is rejected by MySQL under
+    # ONLY_FULL_GROUP_BY.
+    assert "max(CASE WHEN (category IS NULL) THEN 1 ELSE 0 END)" in sql, sql
+    # Series columns break metric ties at the cutoff, so both joins of the
+    # ranking subquery pick the same winners among tied series.
+    assert "ORDER BY mme_inner__ DESC, category__" in sql, sql
+
+    # The same query must compile for the MySQL dialect, MAX() included.
+    from sqlalchemy.dialects import mysql
+
+    mysql_sql = str(
+        sqla_query.sqla_query.compile(
+            dialect=mysql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "max(CASE WHEN (category IS NULL) THEN 1 ELSE 0 END)" in mysql_sql, mysql_sql
+    assert "ORDER BY mme_inner__ DESC, category__" in mysql_sql, mysql_sql
+
+
+def test_series_limit_null_join_can_be_disabled_by_engine_spec(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Engines whose joins only accept plain equalities (Druid) opt out of the
+    NULL-safe second join via ``supports_series_limit_null_join``. The query
+    then keeps the single plain-equality join -- no second join, no marker
+    or has-NULL columns -- and a NULL-containing top series folds into
+    "Others" as it did before the second join existed.
+    """
+    import sqlite3
+
+    table = _series_limit_null_table(database)
+    mocker.patch.object(table.db_engine_spec, "supports_series_limit_null_join", False)
+
+    for group_others in (False, True):
+        sqla_query = table.get_sqla_query(
+            groupby=["category"],
+            metrics=["count"],
+            series_columns=["category"],
+            series_limit=2,
+            group_others_when_limit_reached=group_others,
+            extras={},
+            is_timeseries=False,
+        )
+        sql = _compile(database, sqla_query)
+
+        assert sql.count(" JOIN ") == 1, sql
+        assert "category = series_limit.category__" in sql, sql
+        assert "AS series_limit_null" not in sql, sql
+        assert "superset_series_limit_has_null__" not in sql, sql
+        assert "superset_series_limit_match__" not in sql, sql
+        # LEFT JOIN only when grouping others, INNER JOIN otherwise.
+        assert ("LEFT OUTER JOIN" in sql) is group_others, sql
+
+        if group_others:
+            connection = sqlite3.connect(":memory:")
+            connection.execute("CREATE TABLE series_limit_null_t (category TEXT)")
+            connection.executemany(
+                "INSERT INTO series_limit_null_t VALUES (?)",
+                [(None,)] * 5 + [("A",)] * 3 + [("B",)],
+            )
+            # The NULL group ranks first but cannot match the plain
+            # equality join, so it folds into "Others" with "B".
+            assert set(connection.execute(sql).fetchall()) == {
+                ("A", 3),
+                ("Others", 6),
+            }, sql
+
+
+def test_series_limit_multi_dimension_null_groups(database: Database) -> None:
+    """
+    With two series dimensions, a top series may contain a NULL in either
+    dimension. Only the exact top tuples are kept: (None, "C") shares its
+    NULL dimension with the top (None, "A") but is not itself a top series,
+    so it must still fold into "Others".
+    """
+    import sqlite3
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="series_limit_null_t",
+        columns=[
+            TableColumn(column_name="category", type="TEXT"),
+            TableColumn(column_name="subcategory", type="TEXT"),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    rows = [(None, "A")] * 5 + [("B", None)] * 3 + [(None, "C"), ("D", "E")]
+
+    for group_others, expected in (
+        (False, {(None, "A", 5), ("B", None, 3)}),
+        (True, {(None, "A", 5), ("B", None, 3), ("Others", "Others", 2)}),
+    ):
+        sqla_query = table.get_sqla_query(
+            groupby=["category", "subcategory"],
+            metrics=["count"],
+            series_columns=["category", "subcategory"],
+            series_limit=2,
+            group_others_when_limit_reached=group_others,
+            extras={},
+            is_timeseries=False,
+        )
+        sql = _compile(database, sqla_query)
+        connection = sqlite3.connect(":memory:")
+        connection.execute(
+            "CREATE TABLE series_limit_null_t (category TEXT, subcategory TEXT)"
+        )
+        connection.executemany("INSERT INTO series_limit_null_t VALUES (?, ?)", rows)
+        assert set(connection.execute(sql).fetchall()) == expected, sql
+
+
+def test_top_groups_predicate_matches_null_group(database: Database) -> None:
+    """
+    The prequery path (engines without joins/subqueries) builds the top
+    groups predicate from the prequery result. A NULL group in that result
+    must become ``IS NULL``; comparing against a null/NaN value with ``=``
+    never matches, dropping the group the same way.
+    """
+    import pandas as pd
+
+    from superset.connectors.sqla.models import TableColumn
+
+    table = _series_limit_null_table(database)
+    category_col = next(
+        column for column in table.columns if column.column_name == "category"
+    )
+    assert isinstance(category_col, TableColumn)
+    gby_obj = table.convert_tbl_column_to_sqla_col(tbl_column=category_col)
+
+    for null_value in (None, float("nan")):
+        df = pd.DataFrame({"category": [null_value, "A"]}, dtype=object)
+        predicate = table._get_top_groups(
+            df,
+            ["category"],
+            {"category": gby_obj},
+            {"category": category_col},
+        )
+        with database.get_sqla_engine() as engine:
+            sql = str(
+                predicate.compile(
+                    dialect=engine.dialect,
+                    compile_kwargs={"literal_binds": True},
+                )
+            )
+        assert "category IS NULL" in sql, sql
+        assert "category = 'A'" in sql, sql
+
+
+def test_top_groups_predicate_matches_null_temporal_group(
+    database: Database,
+) -> None:
+    """
+    A NULL in a temporal column comes back from the prequery as ``pd.NaT``,
+    which is neither None nor a float NaN. It must still become ``IS NULL``
+    in the top groups predicate rather than a ``= ?`` comparison that never
+    matches.
+    """
+    import pandas as pd
+
+    from superset.connectors.sqla.models import TableColumn
+
+    table = _series_limit_null_table(database)
+    category_col = next(
+        column for column in table.columns if column.column_name == "category"
+    )
+    assert isinstance(category_col, TableColumn)
+    gby_obj = table.convert_tbl_column_to_sqla_col(tbl_column=category_col)
+
+    df = pd.DataFrame({"category": pd.to_datetime([None, "2024-01-01"])})
+    predicate = table._get_top_groups(
+        df,
+        ["category"],
+        {"category": gby_obj},
+        {"category": category_col},
+    )
+    with database.get_sqla_engine() as engine:
+        sql = str(predicate.compile(dialect=engine.dialect))
+    assert "category IS NULL" in sql, sql
 
 
 def test_calculated_column_top_groups_predicate_is_parenthesized(
