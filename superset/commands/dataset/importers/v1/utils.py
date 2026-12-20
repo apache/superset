@@ -647,11 +647,15 @@ def _rls_write_required(table_name: str, names: set[str]) -> ForbiddenError:
     It names only what the bundle asked for, in the bundle's spelling, and
     reads the same whether a rule is missing or has to be linked.
     """
-    return ForbiddenError(
+    refusal = ForbiddenError(
         f"Linking dataset {table_name!r} to row level security rules "
         f"{', '.join(sorted(names))} requires can_write on Row Level Security. "
         "Ask a user who can manage row level security rules to run this import."
     )
+    # The message names who can run the import, so error reporting adds no
+    # second recovery step.
+    refusal.includes_recovery = True
+    return refusal
 
 
 def _missing_rls_filters(

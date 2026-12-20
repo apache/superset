@@ -27,8 +27,12 @@ from sqlalchemy.orm.session import Session
 from superset.commands.annotation_layer.importers.v1 import (
     ImportAnnotationLayersCommand,
 )
+from superset.commands.dataset.importers.v1.utils import _rls_write_required
 from superset.commands.exceptions import ForbiddenError
-from superset.commands.importers.v1.errors import ImportAssetError
+from superset.commands.importers.v1.errors import (
+    import_error_context,
+    ImportAssetError,
+)
 from superset.commands.query.importers.v1 import ImportSavedQueriesCommand
 from superset.models.core import Database
 from tests.unit_tests.fixtures.assets_configs import databases_config
@@ -154,3 +158,36 @@ def test_saved_query_import_metadata_failure_is_not_a_connection_error(
     assert "Reference:" in caught.value.message
     assert "destination database" not in caught.value.message
     assert "internal-detail" not in caught.value.message
+
+
+def test_row_level_security_refusal_has_one_recovery_sentence() -> None:
+    """A refusal that states its own recovery step does not get a second one."""
+    refusal = _rls_write_required("my_table", {"rule_a", "rule_b"})
+
+    with pytest.raises(ImportAssetError) as caught:
+        with import_error_context("datasets/examples/my_table.yaml"):
+            raise refusal
+
+    message = caught.value.message
+    assert caught.value.status == 403
+    assert "datasets/examples/my_table.yaml" in message
+    assert "requires can_write on Row Level Security." in message
+    assert (
+        "Ask a user who can manage row level security rules to run this import."
+        in message
+    )
+    assert message.count("Ask ") == 1
+    assert "Reference:" in message
+
+
+def test_forbidden_error_without_recovery_step_gets_one() -> None:
+    """A reason-only refusal still gets the shared recovery sentence."""
+    with pytest.raises(ImportAssetError) as caught:
+        with import_error_context("queries/examples/my_query.yaml"):
+            raise ForbiddenError("You can't overwrite this saved query.")
+
+    message = caught.value.message
+    assert caught.value.status == 403
+    assert "You can't overwrite this saved query." in message
+    assert message.count("Ask ") == 1
+    assert "Reference:" in message
