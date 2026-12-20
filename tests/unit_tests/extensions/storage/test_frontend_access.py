@@ -693,6 +693,45 @@ def test_ephemeral_update_after_index_entry_lapses_is_recounted(
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_update_of_a_rest_created_key_is_never_refused(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """An update of a REST-created key whose index entry lapsed takes its
+    slot again even when new keys filled the limit meanwhile."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 2)
+    with patch.object(ephemeral_dao, "_now", return_value=1000.0):
+        assert _rest_create(storage_app, "a", ttl=10) == 200
+        assert _rest_create(storage_app, "b", ttl=500) == 200
+    with patch.object(ephemeral_dao, "_now", return_value=1010.001):
+        assert _rest_create(storage_app, "c", ttl=500) == 200
+        assert _rest_create(storage_app, "a", ttl=500) == 200
+        assert len(_index(storage_app) or {}) == 3
+        assert _rest_create(storage_app, "d", ttl=500) == 413
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_failed_backend_overwrite_keeps_the_slot(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """A backend overwrite frees the slot only once its value is stored, so
+    a failed write leaves the REST-created value counted."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 1)
+    assert _rest_create(storage_app, "a") == 200
+
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    with (
+        patch.object(cache, "set", side_effect=RuntimeError("cache down")),
+        pytest.raises(RuntimeError),
+    ):
+        _backend_set_ephemeral(storage_app, "a", 2, "readwrite")
+    assert _backend_get_ephemeral(storage_app, "a") == "a"
+    assert len(_index(storage_app) or {}) == 1
+    assert _rest_create(storage_app, "b") == 413
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
 def test_ephemeral_index_lives_as_long_as_its_longest_key(
     mock_get_ext: MagicMock, storage_app: Flask
 ) -> None:
@@ -810,12 +849,7 @@ def test_ephemeral_backend_remove_or_overwrite_frees_a_slot(
     assert _rest_create(storage_app, "b") == 413
 
     if backend_write == "remove":
-        with (
-            storage_app.test_request_context(),
-            use_context(create_context()),
-        ):
-            g.user = MagicMock(id=1)
-            EphemeralState.shared.remove("a")
+        _backend_remove_ephemeral(storage_app, "a")
     else:
         _backend_set_ephemeral(storage_app, "a", 2, "readwrite")
     assert _rest_create(storage_app, "b") == 200
@@ -829,12 +863,16 @@ def test_ephemeral_backend_remove_or_overwrite_frees_a_slot(
 def test_ephemeral_turning_the_limit_off_clears_the_index(
     mock_get_ext: MagicMock, storage_app: Flask
 ) -> None:
-    """With the limit off, the next REST shared write drops the index, so
-    turning it back on starts a fresh count."""
+    """With the limit off, the next REST write to a new or REST-created
+    shared key drops the index, so turning it back on starts a fresh count.
+    A REST update of a backend-created key leaves it."""
     mock_get_ext.return_value = _extension()
     _set_shared_key_limit(storage_app, 1)
     assert _rest_create(storage_app, "a") == 200
+    _backend_set_ephemeral(storage_app, "from-backend", 1, "readwrite")
     _set_shared_key_limit(storage_app, None)
+    assert _rest_create(storage_app, "from-backend") == 200
+    assert _index(storage_app) is not None
     assert _rest_create(storage_app, "b") == 200
     assert _index(storage_app) is None
 
@@ -888,6 +926,55 @@ def test_ephemeral_invalid_key_limit_is_reported(
     )
     assert status == 500
     assert "MAX_REST_SHARED_KEYS" in body["message"]
+    assert repr(limit) not in body["message"]
+    assert _backend_get_ephemeral(storage_app, "a") is None
+
+
+def _backend_remove_ephemeral(app: Flask, key: str) -> None:
+    with app.test_request_context(), use_context(create_context()):
+        g.user = MagicMock(id=1)
+        EphemeralState.shared.remove(key)
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_invalid_key_limit_fails_a_rest_delete_before_it_deletes(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """A REST delete under an invalid limit is refused with the value still
+    in place, and the response leaves the configured value out."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 2)
+    assert _rest_create(storage_app, "a") == 200
+    _set_shared_key_limit(storage_app, "2")  # type: ignore[arg-type]
+
+    status, body = _rest(storage_app, "delete_ephemeral", "a")
+    assert status == 500
+    assert "MAX_REST_SHARED_KEYS" in body["message"]
+    assert "'2'" not in body["message"]
+    assert _backend_get_ephemeral(storage_app, "a") == "a"
+    assert len(_index(storage_app) or {}) == 1
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+@pytest.mark.parametrize("backend_write", ["remove", "overwrite"])
+def test_ephemeral_invalid_key_limit_leaves_backend_writes_alone(
+    mock_get_ext: MagicMock, storage_app: Flask, backend_write: str
+) -> None:
+    """Backend writes aren't limited, so an invalid limit doesn't stop a
+    backend remove or overwrite of a REST-created key, which still frees its
+    slot."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 2)
+    assert _rest_create(storage_app, "a") == 200
+    _set_shared_key_limit(storage_app, "2")  # type: ignore[arg-type]
+
+    if backend_write == "remove":
+        _backend_remove_ephemeral(storage_app, "a")
+        assert _backend_get_ephemeral(storage_app, "a") is None
+    else:
+        _backend_set_ephemeral(storage_app, "a", 2, "readwrite")
+        assert _backend_get_ephemeral(storage_app, "a") == 2
+    assert _index(storage_app) is None
 
 
 def test_config_default_key_limit_matches_the_dao() -> None:

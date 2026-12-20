@@ -90,10 +90,10 @@ class ExtensionEphemeralKeyLimitInvalid(SupersetGenericErrorException):
 
     status = 500
 
-    def __init__(self, limit: Any) -> None:
+    def __init__(self) -> None:
         super().__init__(
             message="EXTENSIONS_EPHEMERAL_STORAGE['MAX_REST_SHARED_KEYS'] must "
-            f"be a non-negative integer or None, not {limit!r}.",
+            "be a non-negative integer or None.",
         )
 
 
@@ -171,14 +171,31 @@ def _now() -> float:
     return time.time()
 
 
-def _max_rest_shared_keys() -> int | None:
-    limit = _get_ephemeral_config().get(
+def _configured_rest_shared_keys() -> Any:
+    """MAX_REST_SHARED_KEYS as configured, unchecked."""
+    return _get_ephemeral_config().get(
         "MAX_REST_SHARED_KEYS", DEFAULT_MAX_REST_SHARED_KEYS
     )
+
+
+def _max_rest_shared_keys() -> int | None:
+    """The checked limit. REST shared requests call this before they read or
+    write anything, so an invalid value fails them with nothing changed; the
+    value itself goes to the log, not the response.
+
+    :raises ExtensionEphemeralKeyLimitInvalid: if the value isn't a
+        non-negative integer or None.
+    """
+    limit = _configured_rest_shared_keys()
     if limit is not None and (
         isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
     ):
-        raise ExtensionEphemeralKeyLimitInvalid(limit)
+        logger.error(
+            "EXTENSIONS_EPHEMERAL_STORAGE['MAX_REST_SHARED_KEYS'] must be a "
+            "non-negative integer or None, not %r",
+            limit,
+        )
+        raise ExtensionEphemeralKeyLimitInvalid()
     return limit
 
 
@@ -234,28 +251,38 @@ def _clear_rest_index(extension_id: str) -> None:
 
 
 def _record_rest_write(
-    extension_id: str, key: str, ttl: int, record: bool = True
+    extension_id: str,
+    key: str,
+    ttl: int,
+    limit: int | None,
+    record: bool = True,
+    update: bool = False,
 ) -> None:
     """Count a REST write to a REST-created shared key against
     MAX_REST_SHARED_KEYS.
 
-    A key not in the index takes a slot, refused once the extension holds
-    the limit; that also re-counts a key whose entry lapsed or was evicted
-    before the key. The entry's expiry never moves earlier, so a value write
-    that fails after a shorter TTL leaves the older value counted.
+    A new key not in the index takes a slot, refused once the extension
+    holds the limit. An update of a stored REST-created key is never
+    refused: if its entry lapsed or was evicted before the key, it takes a
+    slot again even past the limit, so the index can run over by at most the
+    keys that already exist. The entry's expiry never moves earlier, so a
+    value write that fails after a shorter TTL leaves the older value
+    counted.
 
+    :param limit: The checked MAX_REST_SHARED_KEYS (see
+        `_max_rest_shared_keys`).
     :param record: False to check the limit without taking a slot, so a PUT
         to a hidden key answers as one to a missing key.
-    :raises ExtensionEphemeralKeyLimitReached: if the key needs a slot and
+    :param update: True when the key's stored value was created over REST.
+    :raises ExtensionEphemeralKeyLimitReached: if a new key needs a slot and
         the limit is reached.
     """
-    limit = _max_rest_shared_keys()
     if limit is None:
         _clear_rest_index(extension_id)
         return
     entry = _index_entry(key)
     with _rest_shared_index(extension_id) as index:
-        if entry not in index and len(index) >= limit:
+        if not update and entry not in index and len(index) >= limit:
             logger.warning(
                 "Extension %s reached MAX_REST_SHARED_KEYS (%d)", extension_id, limit
             )
@@ -266,8 +293,12 @@ def _record_rest_write(
 
 def _forget_rest_key(extension_id: str, key: str) -> None:
     """Free a key's slot after a REST delete, or a backend delete or
-    overwrite of a REST-created key."""
-    if _max_rest_shared_keys() is None:
+    overwrite of a REST-created key.
+
+    Reads the limit unchecked: backend writes aren't limited, so an invalid
+    value doesn't stop them, and REST requests have checked it by now.
+    """
+    if _configured_rest_shared_keys() is None:
         _clear_rest_index(extension_id)
         return
     with _rest_shared_index(extension_id) as index:
@@ -315,6 +346,14 @@ class ExtensionEphemeralDAO:
     at most MAX_REST_SHARED_KEYS shared keys per extension (see
     `_record_rest_write`). Their envelopes carry `"rest_created": True` until
     the backend writes or removes the key, which frees its slot.
+
+    Freeing that slot takes the extension-wide index lock, so a backend
+    `set` or `delete` of a REST-created key can, like a REST write, wait out
+    the backoff (about 12.7s) under contention and raise
+    `AcquireDistributedLockFailedException`. The value is written or deleted
+    before the slot is freed, so a call that fails there has taken effect and
+    its retry finds nothing REST-created to free: the slot stays counted
+    until its TTL runs out.
     """
 
     @staticmethod
@@ -395,11 +434,15 @@ class ExtensionEphemeralDAO:
             is left as it is, and the call returns as it would for a
             missing key.
         :raises ExtensionEphemeralKeyLimitReached: if a REST write would
-            create a shared key past MAX_REST_SHARED_KEYS.
+            create a shared key past MAX_REST_SHARED_KEYS. Updates of
+            existing keys are never refused.
+        :raises ExtensionEphemeralKeyLimitInvalid: if a REST shared write
+            finds MAX_REST_SHARED_KEYS misconfigured; nothing is written.
         """
         ttl = _validate_ttl(ttl)
         encoded = get_codec(codec).encode(value)
         _validate_value_size(encoded)
+        limit = _max_rest_shared_keys() if from_rest and shared else None
         cache_key = ExtensionEphemeralDAO._cache_key(extension_id, key, shared)
         cache = cache_manager.extension_ephemeral_state_cache
         with _shared_key_lock(extension_id, key, shared):
@@ -411,19 +454,21 @@ class ExtensionEphemeralDAO:
                 access = access_for_write(frontend_access, current, from_rest)
             except ExtensionStorageEntryHidden:
                 # Answered as for a missing key, leaving the entry as it is.
-                _record_rest_write(extension_id, key, ttl, record=False)
+                _record_rest_write(extension_id, key, ttl, limit, record=False)
                 return
             envelope = {
                 "codec": codec,
                 "value": base64.b64encode(encoded).decode("ascii"),
                 "frontend_access": access,
             }
-            if from_rest and (existing is None or _rest_created(existing)):
-                _record_rest_write(extension_id, key, ttl)
+            rest_created = existing is not None and _rest_created(existing)
+            if from_rest and (existing is None or rest_created):
+                _record_rest_write(extension_id, key, ttl, limit, update=rest_created)
                 envelope["rest_created"] = True
-            elif not from_rest and existing is not None and _rest_created(existing):
-                _forget_rest_key(extension_id, key)
             cache.set(cache_key, envelope, timeout=ttl)
+            # After the write, so a failed overwrite leaves the value counted.
+            if not from_rest and rest_created:
+                _forget_rest_key(extension_id, key)
 
     @staticmethod
     @backoff.on_exception(
@@ -444,7 +489,12 @@ class ExtensionEphemeralDAO:
         With `from_rest` set (a REST request on the shared scope), an
         entry the frontend may not read is left alone as if missing, and one
         it may read but not change raises `ExtensionStorageAccessDenied`.
+
+        :raises ExtensionEphemeralKeyLimitInvalid: if a REST shared delete
+            finds MAX_REST_SHARED_KEYS misconfigured; nothing is deleted.
         """
+        if from_rest and shared:
+            _max_rest_shared_keys()
         cache_key = ExtensionEphemeralDAO._cache_key(extension_id, key, shared)
         cache = cache_manager.extension_ephemeral_state_cache
         with _shared_key_lock(extension_id, key, shared):

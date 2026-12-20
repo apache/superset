@@ -34,8 +34,8 @@ assists people when migrating to a new version.
   without that entry gets the default of 1000. A backend remove or overwrite of
   a key frees its slot. To reset an extension's count, delete the cache entry
   `superset-ext:<extension id>:rest-shared-index` from the ephemeral cache, or
-  set the limit to `None` (the next REST shared write drops it). Hitting the
-  limit logs a warning naming the extension.
+  set the limit to `None` (the next REST write to a new or REST-created
+  shared key drops it). Hitting the limit logs a warning naming the extension.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
