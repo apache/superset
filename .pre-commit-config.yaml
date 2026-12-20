@@ -243,6 +243,13 @@ repos:
         # Advisory until pre-existing findings are resolved; remove
         # --no-exit-codes to make this hook blocking.
         args: [--no-exit-codes, .github/]
+      - id: draft-gate-ready-for-review
+        name: workflows that skip drafts also run on ready_for_review
+        entry: python scripts/check_draft_ready_for_review.py
+        language: python
+        additional_dependencies: [pyyaml==6.0.3]
+        files: ^(\.github/workflows/.*\.ya?ml|scripts/check_draft_ready_for_review\.py)$
+        pass_filenames: false
       - id: no-private-tracker-refs
         name: "no private tracker IDs/URLs (describe the problem or link an apache/superset issue)"
         # Describe the failure in plain words, or link a public
