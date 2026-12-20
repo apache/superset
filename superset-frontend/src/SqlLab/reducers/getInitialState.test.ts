@@ -339,3 +339,19 @@ test('skip unsaved changes for legacy cache data', () => {
     }),
   );
 });
+
+test('keeps the tab order the backend sends instead of sorting by id', () => {
+  const state = getInitialState({
+    ...apiDataWithTabState,
+    tab_state_ids: [
+      { id: 3, label: 'third' },
+      { id: 1, label: 'test' },
+      { id: 2, label: 'second' },
+    ],
+  });
+  expect(state.sqlLab?.queryEditors?.map(({ id }) => id)).toEqual([
+    '3',
+    '1',
+    '2',
+  ]);
+});

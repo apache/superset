@@ -441,3 +441,36 @@ def test_unexpected_errors_are_logged_not_returned(
     assert "10.0.0.5" not in response.get_data(as_text=True)
     assert "secret_prod" not in response.get_data(as_text=True)
     logger.exception.assert_called_once()
+
+
+def test_put_merges_extra_json_into_the_saved_keys(session: Session, mocker) -> None:
+    """
+    ``extra_json`` from a PUT is merged into what the tab already has, so a
+    reorder that only sends ``position`` keeps the editor's ``updatedAt`` and
+    ``version``, and a later autosave without ``position`` keeps the order.
+    """
+    owner_id = 2
+    tab_state, _query = _create_tab_state_and_query(
+        session, owner_id=owner_id, latest_query_client_id="owner-query-1"
+    )
+    tab_state.extra_json = json.dumps({"updatedAt": 1, "version": 1})
+    session.commit()
+
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=owner_id)
+
+    view = TabStateView()
+    with current_app.test_request_context(
+        method="PUT",
+        data={"extra_json": json.dumps(json.dumps({"position": 3}))},
+    ):
+        TabStateView.put.__wrapped__(view, tab_state.id)
+
+    with current_app.test_request_context(
+        method="PUT",
+        data={"extra_json": json.dumps(json.dumps({"updatedAt": 2, "version": 1}))},
+    ):
+        TabStateView.put.__wrapped__(view, tab_state.id)
+
+    session.expire_all()
+    refreshed = session.query(TabState).filter_by(id=tab_state.id).one()
+    assert refreshed.extra == {"updatedAt": 2, "version": 1, "position": 3}

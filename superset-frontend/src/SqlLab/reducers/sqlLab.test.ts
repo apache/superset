@@ -849,3 +849,34 @@ test('updates queries that have already been completed', () => {
   );
   expect(newState.queries.abcd.state).toBe(QueryState.Success);
 });
+
+test('should reorder the query editors', () => {
+  const queryEditors = [
+    { ...initialState.queryEditors[0], id: 'a' },
+    { ...initialState.queryEditors[0], id: 'b' },
+    { ...initialState.queryEditors[0], id: 'c' },
+  ];
+  const state = { ...initialState, queryEditors };
+  const action: SqlLabAction = {
+    type: actions.REORDER_QUERY_EDITORS,
+    queryEditorIds: ['c', 'a', 'b'],
+  };
+  const newState = sqlLabReducer(state, action);
+  expect(newState.queryEditors.map(({ id }) => id)).toEqual(['c', 'a', 'b']);
+  expect(newState.queryEditors[0]).toBe(queryEditors[2]);
+});
+
+test('should keep query editors missing from a reorder at the end', () => {
+  const queryEditors = [
+    { ...initialState.queryEditors[0], id: 'a' },
+    { ...initialState.queryEditors[0], id: 'b' },
+    { ...initialState.queryEditors[0], id: 'c' },
+  ];
+  const state = { ...initialState, queryEditors };
+  const action: SqlLabAction = {
+    type: actions.REORDER_QUERY_EDITORS,
+    queryEditorIds: ['b', 'a', 'unknown'],
+  };
+  const newState = sqlLabReducer(state, action);
+  expect(newState.queryEditors.map(({ id }) => id)).toEqual(['b', 'a', 'c']);
+});

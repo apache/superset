@@ -152,6 +152,7 @@ export const MIGRATE_QUERY = 'MIGRATE_QUERY';
 
 export const SET_DATABASES = 'SET_DATABASES';
 export const SET_ACTIVE_QUERY_EDITOR = 'SET_ACTIVE_QUERY_EDITOR';
+export const REORDER_QUERY_EDITORS = 'REORDER_QUERY_EDITORS';
 export const LOAD_QUERY_EDITOR = 'LOAD_QUERY_EDITOR';
 export const SET_TABLES = 'SET_TABLES';
 export const SET_ACTIVE_SOUTHPANE_TAB = 'SET_ACTIVE_SOUTHPANE_TAB';
@@ -190,6 +191,7 @@ export interface SqlLabAction {
   oldQueryEditor?: QueryEditor;
   newQueryEditor?: QueryEditor;
   queryEditorId?: string;
+  queryEditorIds?: string[];
   // Query related
   query?: Query | Partial<Query>;
   queries?: Query[];
@@ -881,6 +883,55 @@ export function setLastUpdatedActiveTab(queryEditorId: string): SqlLabAction {
   return {
     type: SET_LAST_UPDATED_ACTIVE_TAB,
     queryEditorId,
+  };
+}
+
+/**
+ * Moves the tab `activeId` to where `overId` is (drag and drop), and with
+ * backend persistence saves each tab's new place as `position` in its
+ * `extra_json`, which the bootstrap query sorts by on the next load.
+ */
+export function reorderQueryEditors(
+  activeId: string,
+  overId: string,
+): SqlLabThunkAction<Promise<unknown>> {
+  return (dispatch: AppDispatch, getState: GetState) => {
+    const { queryEditors } = getState().sqlLab;
+    const ids = queryEditors.map(({ id }) => id);
+    const from = ids.indexOf(activeId);
+    const to = ids.indexOf(overId);
+    if (from === -1 || to === -1 || from === to) {
+      return Promise.resolve();
+    }
+    const queryEditorIds = [...ids];
+    queryEditorIds.splice(to, 0, ...queryEditorIds.splice(from, 1));
+    dispatch({ type: REORDER_QUERY_EDITORS, queryEditorIds });
+
+    if (!isFeatureEnabled(FeatureFlag.SqllabBackendPersistence)) {
+      return Promise.resolve();
+    }
+    const byId = Object.fromEntries(queryEditors.map(qe => [qe.id, qe]));
+    return Promise.all(
+      queryEditorIds
+        .map(id => byId[id])
+        .map((qe, position) =>
+          qe.inLocalStorage
+            ? null
+            : SupersetClient.put({
+                endpoint: encodeURI(`/tabstateview/${qe.tabViewId ?? qe.id}`),
+                postPayload: { extra_json: JSON.stringify({ position }) },
+              }),
+        )
+        .filter(Boolean),
+    ).catch(() =>
+      dispatch(
+        addDangerToast(
+          t(
+            'An error occurred while saving the tab order. Please contact your administrator.',
+          ),
+        ),
+      ),
+    );
   };
 }
 

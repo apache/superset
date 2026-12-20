@@ -16,6 +16,7 @@
 # under the License.
 # pylint: disable=consider-using-transaction
 import logging
+from typing import Any
 
 from flask import request, Response
 from flask_appbuilder import expose
@@ -77,6 +78,29 @@ _TAB_STATE_PUT_FIELDS = frozenset(
         "extra_json",
     }
 )
+
+
+def _merge_extra_json(tab_state_id: int, extra_json: Any) -> Any:
+    """
+    Merge the keys of an incoming ``extra_json`` into the tab's saved ones, so
+    a write that only carries some keys (e.g. a tab's ``position`` after a
+    drag) doesn't drop the others. Anything that isn't a JSON object is
+    written as-is, as before.
+    """
+    try:
+        incoming = json.loads(extra_json)
+    except (TypeError, ValueError):
+        return extra_json
+    if not isinstance(incoming, dict):
+        return extra_json
+    saved = db.session.query(TabState.extra_json).filter_by(id=tab_state_id).scalar()
+    try:
+        existing = json.loads(saved or "{}")
+    except (TypeError, ValueError):
+        existing = {}
+    if not isinstance(existing, dict):
+        existing = {}
+    return json.dumps({**existing, **incoming})
 
 
 class TabStateView(BaseSupersetView):
@@ -208,6 +232,10 @@ class TabStateView(BaseSupersetView):
                 )
                 if owned_by_other:
                     del fields["latest_query_id"]
+            if "extra_json" in fields:
+                fields["extra_json"] = _merge_extra_json(
+                    tab_state_id, fields["extra_json"]
+                )
             db.session.query(TabState).filter_by(id=tab_state_id).update(fields)
             db.session.commit()
             return json_success(json.dumps(tab_state_id))

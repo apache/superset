@@ -3376,3 +3376,63 @@ test('postStopQuery keeps the error toast when a target commit wins before publi
   ]);
   post.mockRestore();
 });
+
+test('reorderQueryEditors moves the tab and saves every tab position', async () => {
+  setupBackendSync();
+  try {
+    const queryEditors = [
+      { ...queryEditor, id: '1' },
+      { ...queryEditor, id: '2', tabViewId: '20' },
+      { ...queryEditor, id: 'local', inLocalStorage: true },
+      { ...queryEditor, id: '3' },
+    ];
+    const store = mockStore({ sqlLab: { queryEditors } });
+    await store.dispatch(actions.reorderQueryEditors('3', '1'));
+
+    expect(store.getActions()).toEqual([
+      {
+        type: actions.REORDER_QUERY_EDITORS,
+        queryEditorIds: ['3', '1', '2', 'local'],
+      },
+    ]);
+    const calls = fetchMock.callHistory.calls(updateTabStateEndpoint);
+    expect(
+      calls.map(({ url, options }) => [
+        new URL(url).pathname,
+        JSON.parse(
+          JSON.parse(String((options.body as FormData).get('extra_json'))),
+        ),
+      ]),
+    ).toEqual([
+      ['/tabstateview/3', { position: 0 }],
+      ['/tabstateview/1', { position: 1 }],
+      ['/tabstateview/20', { position: 2 }],
+    ]);
+  } finally {
+    teardownBackendHistory();
+    teardownBackendFlag();
+  }
+});
+
+test('reorderQueryEditors only reorders locally without backend persistence', async () => {
+  isFeatureEnabledMock.mockReturnValue(false);
+  try {
+    const queryEditors = [
+      { ...queryEditor, id: '1' },
+      { ...queryEditor, id: '2' },
+    ];
+    const store = mockStore({ sqlLab: { queryEditors } });
+    await store.dispatch(actions.reorderQueryEditors('1', '2'));
+
+    expect(store.getActions()).toEqual([
+      {
+        type: actions.REORDER_QUERY_EDITORS,
+        queryEditorIds: ['2', '1'],
+      },
+    ]);
+    expect(fetchMock.callHistory.calls(updateTabStateEndpoint)).toHaveLength(0);
+  } finally {
+    teardownBackendHistory();
+    teardownBackendFlag();
+  }
+});

@@ -16,7 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { ComponentProps } from 'react';
+import type { DragEndEvent } from '@dnd-kit/core';
 import {
+  act,
+  createStore,
   fireEvent,
   render,
   screen,
@@ -34,6 +38,22 @@ import { commands, menus } from 'src/core';
 import { ViewLocations } from 'src/core/viewLocations';
 import ExtensionsLoader from 'src/extensions/ExtensionsLoader';
 import { SupersetClient } from '@superset-ui/core';
+import reducerIndex from 'spec/helpers/reducerIndex';
+
+const mockDndContextProps: { onDragEnd?: (event: DragEndEvent) => void } = {};
+jest.mock('@dnd-kit/core', () => {
+  const actual = jest.requireActual('@dnd-kit/core');
+  const { createElement } = jest.requireActual('react');
+  return {
+    ...actual,
+    DndContext: (props: ComponentProps<typeof actual.DndContext>) => {
+      if (props.onDragEnd) {
+        mockDndContextProps.onDragEnd = props.onDragEnd;
+      }
+      return createElement(actual.DndContext, props);
+    },
+  };
+});
 
 jest.mock('src/SqlLab/components/SqlEditor', () =>
   // eslint-disable-next-line react/display-name
@@ -448,4 +468,39 @@ test('new tab button ignores clicks while extensions load, then opens the dropdo
     window.featureFlags = previousFlags;
     resetLoader();
   }
+});
+
+test('tabs can be dragged', () => {
+  const { getAllByRole } = setup(undefined, initialState);
+  const tabs = getAllByRole('tab').filter(
+    tab => !tab.classList.contains('ant-tabs-tab-remove'),
+  );
+  tabs.forEach(tab =>
+    expect(tab.closest('[data-test="sqllab-draggable-tab"]')).not.toBeNull(),
+  );
+});
+
+test('dropping a tab on another moves it to that place', async () => {
+  const store = createStore(initialState, reducerIndex);
+  const { getAllByRole } = setup(store);
+  const ids = initialState.sqlLab.queryEditors.map(({ id }) => id);
+
+  act(() => {
+    mockDndContextProps.onDragEnd!({
+      active: { id: ids[2] },
+      over: { id: ids[0] },
+    } as unknown as DragEndEvent);
+  });
+
+  await waitFor(() =>
+    expect(
+      (store.getState() as unknown as RootState).sqlLab.queryEditors.map(
+        ({ id }: QueryEditor) => id,
+      ),
+    ).toEqual([ids[2], ids[0], ids[1]]),
+  );
+  const names = getAllByRole('tab')
+    .filter(tab => !tab.classList.contains('ant-tabs-tab-remove'))
+    .map(tab => tab.textContent);
+  expect(names[0]).toContain(initialState.sqlLab.queryEditors[2].name);
 });
