@@ -1802,8 +1802,8 @@ test('URL filters are rewritten when a clause was injected, even if routed claus
     'FR',
   ]);
   const f = new URLSearchParams(window.location.search).get('f');
-  expect(f).not.toContain('FR');
-  expect(f).toContain('NOT:(');
+  // Known behaviour, same as master (pending the lossless-encoder follow-up).
+  expect(f).toBe('(NOT:(country:Canada))');
 });
 
 test('does not save the loaded selections until the viewer changes a filter', async () => {
