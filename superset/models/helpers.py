@@ -1017,48 +1017,16 @@ def validate_rendered_expression(
     return _unwrap_select_clause(wrapped, engine)
 
 
-def _strip_trailing_commas(json_str: str) -> str:
-    """
-    Remove commas that directly precede a closing ``}`` or ``]``.
-
-    Only commas outside string literals are removed, so a value such as
-    ``"x, }"`` keeps its contents intact. Escaped quotes and backslashes
-    inside a string do not end the string.
-    """
-    result: list[str] = []
-    in_string = False
-    escaped = False
-    for index, char in enumerate(json_str):
-        if in_string:
-            result.append(char)
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            continue
-        if char == '"':
-            in_string = True
-            result.append(char)
-        elif char == ",":
-            rest = json_str[index + 1 :].lstrip(" \t\r\n")
-            if not rest.startswith(("}", "]")):
-                result.append(char)
-        else:
-            result.append(char)
-    return "".join(result)
-
-
 def json_to_dict(json_str: str) -> dict[Any, Any]:
+    """
+    Parse a stored JSON string, treating an empty value as ``{}``.
+
+    The value must be valid JSON: anything else, trailing commas included,
+    raises ``json.JSONDecodeError``.
+    """
     if not json_str:
         return {}
-    try:
-        return json.loads(json_str)
-    except json.JSONDecodeError:
-        # Stored params may carry trailing commas, which JSON rejects.
-        # Retry without them; anything still invalid raises as before.
-        return json.loads(_strip_trailing_commas(json_str))
+    return json.loads(json_str)
 
 
 def parse_template_params(value: str | dict[str, Any] | None) -> dict[str, Any]:

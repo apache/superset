@@ -24,6 +24,47 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Stored `params` and `template_params` must be valid JSON. `json_to_dict`,
+  which reads `slices.params`, `tables.params`, `tables.template_params` and
+  `dashboards.json_metadata` (through `params_dict` and
+  `template_params_dict`), used to strip trailing commas before parsing, so a
+  value such as `{"my_table": "foo", }` was accepted. It no longer does: such a
+  value raises `json.JSONDecodeError` when it is read, the same as any other
+  invalid JSON. The values Superset writes itself are serialized JSON and are
+  not affected; this concerns values typed by hand, most likely a dataset's
+  "Template parameters" field, or written by an API client or a script. With a
+  trailing comma in a dataset's template parameters, its charts fail with a
+  JSON decode error until the value is fixed, and creating, duplicating or
+  re-pointing (changing the SQL, template parameters or location of) a virtual
+  dataset with such a value is rejected as invalid. A chart or dashboard whose
+  stored value has one fails wherever that value is read, legacy (v0) imports
+  included, since they read every existing chart and dashboard; setting a
+  dashboard's time range limits replaces metadata it cannot read. Fix affected
+  rows before upgrading. To find them, run this in `superset shell` on the
+  current version (it lists every value that is not valid JSON, but not
+  soft-deleted rows, which need the same fix before they are restored), then
+  remove the trailing commas, either by editing the dataset, chart or dashboard
+  or by updating the column directly:
+
+  ```python
+  from superset import db
+  from superset.connectors.sqla.models import SqlaTable
+  from superset.models.dashboard import Dashboard
+  from superset.models.slice import Slice
+  from superset.utils import json
+
+  for model, columns in (
+      (SqlaTable, ("params", "template_params")),
+      (Slice, ("params",)),
+      (Dashboard, ("json_metadata",)),
+  ):
+      for row in db.session.query(model):
+          for column in columns:
+              try:
+                  json.loads(getattr(row, column) or "{}")
+              except json.JSONDecodeError as ex:
+                  print(model.__name__, row.id, column, ex)
+  ```
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
