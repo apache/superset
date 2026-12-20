@@ -46,7 +46,7 @@ from superset.common.db_query_status import QueryStatus
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
-from superset.errors import SupersetError, SupersetErrorType
+from superset.errors import SupersetErrorType
 from superset.exceptions import SupersetParseError, SupersetTemplateException
 from superset.models.sql_lab import Query
 from superset.models.sql_types.presto_sql_types import (
@@ -100,9 +100,6 @@ SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX = re.compile(
 )
 
 logger = logging.getLogger(__name__)
-
-# Named placeholders in an error message template, e.g. ``%(hostname)s``
-MESSAGE_PLACEHOLDER_REGEX = re.compile(r"%\((?P<name>[^)]+)\)")
 
 
 def get_children(column: ResultSetColumnType) -> list[ResultSetColumnType]:
@@ -1146,33 +1143,9 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
             return False
         try:
             return Version(version) >= Version("0.319")
-        except InvalidVersion:
+        except (InvalidVersion, TypeError):
             logger.warning("Unable to parse Presto version %r", version)
             return False
-
-    @classmethod
-    def extract_errors(
-        cls,
-        ex: Exception,
-        context: dict[str, Any] | None = None,
-        database_name: str | None = None,
-    ) -> list[SupersetError]:
-        """
-        Fill in any placeholder a matching message template needs but the context
-        lacks, so a sparse context yields a readable message instead of a KeyError.
-        """
-        raw_message = cls._extract_error_message(ex)
-        context = dict(context or {})
-        for regex, (message, _error_type, _extra) in [
-            *cls.get_database_custom_errors(database_name).items(),
-            *cls.custom_errors.items(),
-        ]:
-            if regex.search(raw_message):
-                # the first match is the one the base class formats
-                for name in MESSAGE_PLACEHOLDER_REGEX.findall(str(message or "")):
-                    context.setdefault(name, "")
-                break
-        return super().extract_errors(ex, context, database_name)
 
     @classmethod
     def impersonate_user(

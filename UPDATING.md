@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
+  the Superset meta database) now considers only physical datasets. A role
+  whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
+  dataset with the same name no longer gets that access to the table. To
+  restore it, rename the virtual dataset (dataset names are unique per
+  database, catalog and schema, so a physical dataset cannot be registered
+  while the same-named virtual one exists), register a physical dataset for the
+  table, and grant the role `datasource_access` on it.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named
@@ -243,6 +251,14 @@ assists people when migrating to a new version.
   `THEME_DARK` again to keep dark mode available.
 
 - The default Superset Docker image now uses Python 3.12.
+- [47111](https://github.com/apache/superset/pull/47111): The `pip` bundled with the system Python is
+  removed from the Docker images, and the `lean` and default (`superset`) images no longer ship `pip` at
+  all; every Python install in them goes through `uv`. (The `dev` image still gets `pip` in `/app/.venv`
+  from `requirements/development.txt`.) Anything that calls `pip` directly against these images will fail
+  with `pip: not found`, most likely custom Helm `bootstrapScript` overrides, `requirements-local.txt`
+  setups with their own install step, and images built `FROM apache/superset` that run `pip install`.
+  Replace `pip install <package>` with `uv pip install <package>` (as in the
+  [Docker builds docs](https://superset.apache.org/admin-docs/installation/docker-builds)).
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
@@ -945,6 +961,12 @@ assists people when migrating to a new version.
   `'weekday N', '-7 days'` put every Sunday (or Monday) in the week before.
   Existing charts using these grains will regroup, and cached results may show
   the old buckets until they expire.
+
+- The time grains for Ocient now use `DATE_TRUNC` instead of `ROUND`, so each
+  timestamp lands in the bucket it falls in. Previously `ROUND` could push a
+  row into the next bucket (with a Month grain, `2026-01-20` showed up under
+  February). Existing time-series charts on Ocient will regroup, and cached
+  results may show the old buckets until they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
