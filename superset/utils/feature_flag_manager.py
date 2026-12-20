@@ -42,6 +42,14 @@ class FeatureFlagManager:
         self._get_feature_flags_func = app.config["GET_FEATURE_FLAGS_FUNC"]
         self._is_feature_enabled_func = app.config["IS_FEATURE_ENABLED_FUNC"]
         self._feature_flags = app.config["DEFAULT_FEATURE_FLAGS"]
+        if unknown_flags := sorted(
+            set(app.config["FEATURE_FLAGS"]) - set(self._feature_flags)
+        ):
+            logger.warning(
+                "FEATURE_FLAGS contains keys Superset doesn't recognize: %s. "
+                "Check them for typos or flags that were renamed or removed.",
+                ", ".join(unknown_flags),
+            )
         self._feature_flags.update(app.config["FEATURE_FLAGS"])
 
         # Async chart-data queries run on the Global Task Framework, so enabling

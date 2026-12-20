@@ -1097,6 +1097,12 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @category: runtime_config
     # @docs: https://superset.apache.org/docs/configuration/cache
     "THUMBNAILS": False,
+    # Recompute chart and dashboard thumbnails when they are saved
+    # (requires THUMBNAILS)
+    # @lifecycle: stable
+    # @category: runtime_config
+    # @docs: https://superset.apache.org/docs/configuration/cache
+    "THUMBNAILS_SQLA_LISTENERS": False,
     # =================================================================
     # STABLE - INTERNAL/ADMIN
     # =================================================================
