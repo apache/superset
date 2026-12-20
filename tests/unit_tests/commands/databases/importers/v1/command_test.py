@@ -262,3 +262,47 @@ def test_import_database_invalid_dataset_is_400(
     assert "datasets/examples/video_game_sales.yaml" in caught.value.message
     assert 'database "examples"' in caught.value.message
     assert "internal-detail" not in caught.value.message
+
+
+def test_import_database_metadata_write_failure_stays_500(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    A failure writing the database to Superset's metadata storage stays a 500
+    with a reference, instead of a 400 pointing at the destination connection.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset import db, security_manager
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.models.core import Database
+
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    Database.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    configs = copy.deepcopy(databases_config)
+    configs["databases/examples.yaml"]["sqlalchemy_uri"] = "postgresql://user@host/db"
+    flush = db.session.flush
+
+    def fail_pending_writes(*args: Any, **kwargs: Any) -> None:
+        if db.session.new:
+            raise OperationalError(
+                "INSERT INTO dbs",
+                {},
+                Exception("canceling statement due to statement timeout"),
+            )
+        flush(*args, **kwargs)
+
+    mocker.patch.object(db.session, "flush", side_effect=fail_pending_writes)
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportDatabasesCommand._import(configs)
+
+    assert isinstance(caught.value.__cause__, OperationalError)
+    assert caught.value.status == 500
+    assert 'database "examples" (databases/examples.yaml)' in caught.value.message
+    assert "An unexpected error occurred" in caught.value.message
+    assert "Reference: " in caught.value.message
+    assert "connection" not in caught.value.message

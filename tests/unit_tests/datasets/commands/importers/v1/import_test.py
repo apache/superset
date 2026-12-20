@@ -21,6 +21,7 @@ import io
 import re
 import uuid
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 from urllib import request
@@ -4719,6 +4720,7 @@ def test_import_command_names_failing_database(
 
     from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
     from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
 
     SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
     db_config = copy.deepcopy(database_config)
@@ -4727,13 +4729,16 @@ def test_import_command_names_failing_database(
         "databases/imported_database.yaml": db_config,
         "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
     }
+    error = OperationalError(
+        None,
+        None,
+        Exception('password authentication failed for user "hidden-user"'),
+    )
+    # Raised by the imported connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
         "superset.commands.dataset.importers.v1.import_database",
-        side_effect=OperationalError(
-            None,
-            None,
-            Exception('password authentication failed for user "hidden-user"'),
-        ),
+        side_effect=error,
     )
 
     with pytest.raises(ImportAssetError) as excinfo:
@@ -4773,3 +4778,55 @@ def test_import_command_unexpected_dataset_failure_has_reference(
     assert "datasets/imported_dataset.yaml" in excinfo.value.message
     assert "Reference:" in excinfo.value.message
     assert "internal-secret" not in excinfo.value.message
+
+
+def test_import_command_metadata_write_failure_stays_500(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A failure writing the dataset to Superset's metadata storage stays a 500
+    with a reference, instead of a 400 pointing at the destination connection.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.dataset.importers import v1 as importer
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    configs = {
+        "databases/imported_database.yaml": copy.deepcopy(database_config),
+        "datasets/imported_dataset.yaml": copy.deepcopy(dataset_fixture),
+    }
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    import_database = importer.import_database
+    flush = db.session.flush
+
+    def fail_pending_writes(*args: Any, **kwargs: Any) -> None:
+        if db.session.new:
+            raise OperationalError(
+                "INSERT INTO tables",
+                {},
+                Exception("canceling statement due to statement timeout"),
+            )
+        flush(*args, **kwargs)
+
+    def import_database_then_fail_writes(*args: Any, **kwargs: Any) -> Database:
+        # The database is stored first, so the failing write is the dataset's.
+        database = import_database(*args, **kwargs)
+        mocker.patch.object(db.session, "flush", side_effect=fail_pending_writes)
+        return database
+
+    mocker.patch.object(
+        importer, "import_database", side_effect=import_database_then_fail_writes
+    )
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        importer.ImportDatasetsCommand._import(configs, overwrite=False)
+
+    assert isinstance(excinfo.value.__cause__, OperationalError)
+    assert excinfo.value.status == 500
+    assert "datasets/imported_dataset.yaml" in excinfo.value.message
+    assert "An unexpected error occurred" in excinfo.value.message
+    assert "Reference: " in excinfo.value.message
+    assert "connection" not in excinfo.value.message
