@@ -424,9 +424,13 @@ def load_configs(
                 # The tunnel credentials below are written into ``ssh_tunnel``
                 # and its endpoint is compared with the stored one, both before
                 # schema validation, so it has to be a mapping by then. A null
-                # tunnel is fine unless a credential for it was supplied.
-                if "ssh_tunnel" in config and not isinstance(
-                    config["ssh_tunnel"], dict
+                # tunnel is fine unless a credential for it was supplied. Only
+                # database files carry a tunnel; in any other file the key is
+                # left to the schema's unknown-field handling.
+                if (
+                    prefix == "databases"
+                    and "ssh_tunnel" in config
+                    and not isinstance(config["ssh_tunnel"], dict)
                 ):
                     tunnel_credential_supplied = any(
                         file_name in supplied
