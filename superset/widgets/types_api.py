@@ -24,10 +24,10 @@ from flask_appbuilder.api import expose, protect, safe
 from flask_appbuilder.hooks import before_request
 from flask_babel import gettext as _
 
-from superset import is_feature_enabled
 from superset.extensions import event_logger
 from superset.utils import json
 from superset.views.base_api import BaseSupersetApi, statsd_metrics
+from superset.widgets.flags import widgets_enabled
 from superset.widgets.registry import registry
 from superset.widgets.schema_tools import get_subtrees, SchemaPathError
 
@@ -47,7 +47,7 @@ class WidgetControlsRestApi(BaseSupersetApi):
 
     @before_request
     def ensure_widgets_enabled(self) -> Response | None:
-        if not (is_feature_enabled("WIDGETS") or is_feature_enabled("CANVAS")):
+        if not widgets_enabled():
             return self.response_404()
         return None
 

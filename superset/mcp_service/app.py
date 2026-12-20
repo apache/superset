@@ -1249,6 +1249,7 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
     removed: set[str] = set()
 
     from superset.extensions import feature_flag_manager  # noqa: PLC0415
+    from superset.widgets.flags import widgets_enabled  # noqa: PLC0415
 
     if not feature_flag_manager.is_feature_enabled("GLOBAL_TASK_FRAMEWORK"):
         for tool_name in ("list_tasks", "get_task_info"):
@@ -1263,10 +1264,7 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
         _remove_tool_quietly("commit_canvas_draft", "MCP_CANVAS_AGENT_PUBLISH off")
         removed.add("commit_canvas_draft")
 
-    if not (
-        feature_flag_manager.is_feature_enabled("WIDGETS")
-        or feature_flag_manager.is_feature_enabled("CANVAS")
-    ):
+    if not widgets_enabled():
         for tool_name in WIDGET_TOOLS:
             _remove_tool_quietly(tool_name, "WIDGETS and CANVAS not enabled")
             removed.add(tool_name)
