@@ -116,8 +116,10 @@ github:
   # ruleset is confirmed active; GitHub applies both in the meantime.
   #
   # Raw payload syntax, so repository and organization admins (ASF Infra) can
-  # bypass it, e.g. to merge a fix for a broken required check. That matches
-  # the classic rule, which isn't enforced for admins.
+  # bypass it only through a pull request, e.g. to merge a fix for a broken
+  # required check. bypass_mode `pull_request` keeps the deletion and
+  # non_fast_forward rules in force for admins, so they can't force-push to or
+  # delete master, matching the classic rule.
   #
   # Keep required_status_checks in sync with `protected_branches.master` until
   # that entry is removed. integration_id is left out because asfyaml sends it
@@ -134,10 +136,10 @@ github:
       bypass_actors:
         - actor_id: 5 # Repository admin role
           actor_type: RepositoryRole
-          bypass_mode: always
+          bypass_mode: pull_request
         - actor_id: 1
           actor_type: OrganizationAdmin
-          bypass_mode: always
+          bypass_mode: pull_request
       rules:
         - type: deletion
         - type: non_fast_forward
