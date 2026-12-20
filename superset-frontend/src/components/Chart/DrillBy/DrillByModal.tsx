@@ -489,6 +489,7 @@ export default function DrillByModal({
     handleDownloadCSV,
     handleDownloadXLSX,
     handleReload,
+    dataset.verbose_map,
   );
 
   useEffect(() => {

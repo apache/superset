@@ -57,14 +57,14 @@ TOOL_BUDGETS = {
     # Includes the canonical Canvas operation grammar inlined in the input
     # schema: 6,336 bytes, rounded up plus the standard 100-byte headroom.
     # Grew by the `swap` operation, which exchanges two siblings' places.
-    "apply_canvas_draft_ops": 6_500,
+    "apply_canvas_draft_ops": 6_800,
     "commit_canvas_draft": 800,
     "create_canvas_draft": 800,
     "delete_canvas_draft": 600,
     "get_canvas_draft": 700,
     # Includes the same operation grammar for the optional initial operations:
     # 6,336 bytes, rounded up plus the standard 100-byte headroom.
-    "create_canvas": 6_500,
+    "create_canvas": 6_800,
     "get_canvas": 700,
     "get_canvas_data": 1_600,
     "get_widget_control_schema": 1_100,
@@ -95,6 +95,7 @@ TOOL_BUDGETS = {
     "get_catalog": 1_600,
     "get_chart_data": 2_900,
     "get_chart_info": 3_600,
+    "get_chart_performance": 2_100,
     "get_chart_preview": 3_400,
     "get_chart_sql": 2_100,
     "get_chart_type_schema": 900,
@@ -121,9 +122,9 @@ TOOL_BUDGETS = {
     "get_saved_query_info": 1_200,
     "get_schema": 1_100,
     # Includes semantic_selection_version, explicit-reselection guidance,
-    # dimension_grains and filter grain: 4,198 bytes, rounded up plus the
-    # standard 100-byte headroom.
-    "get_table": 4_300,
+    # dimension_grains, filter grain and the inclusive start_date/end_date
+    # pair: 4,535 bytes, rounded up plus the standard 100-byte headroom.
+    "get_table": 4_700,
     "get_tag_info": 1_000,
     "get_task_info": 1_100,
     "get_theme_info": 1_000,

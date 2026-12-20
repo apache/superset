@@ -478,7 +478,7 @@ const ExtraOptions = ({
                       </Checkbox>
                       <InfoTooltip
                         tooltip={t(
-                          'For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost before running a query.',
+                          'For BigQuery, Presto, Trino, Postgres, Oracle and Snowflake, shows a button to compute cost before running a query.',
                         )}
                       />
                     </div>

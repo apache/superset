@@ -186,6 +186,16 @@ def test_currency_position_uses_request_locale() -> None:
         )
 
 
+def test_currency_position_follows_right_to_left_locale() -> None:
+    with patch("superset.utils.number_format.get_locale", return_value="ar"):
+        assert (
+            format_number_with_config(
+                ",.2f", {"symbol": "USD", "symbolPosition": None}, 1234.5
+            )
+            == "1,234.50 $"
+        )
+
+
 def test_currency_position_uses_configured_locale_without_request() -> None:
     with (
         patch("superset.utils.number_format.get_locale", return_value=None),
@@ -204,6 +214,9 @@ def test_currency_position_uses_configured_locale_without_request() -> None:
     [
         ("USD", "en_US", "prefix"),
         ("EUR", "fr_FR", "suffix"),
+        ("USD", "ar", "suffix"),
+        ("EUR", "he", "suffix"),
+        ("USD", "fa", "prefix"),
         ("ZZZ", "not_a_locale", "prefix"),
     ],
 )
@@ -256,7 +269,8 @@ def test_decimal_values_are_formatted() -> None:
 # library the Table/Pivot charts render with) for every number preset in
 # ``D3_FORMAT_OPTIONS``. ``+,`` is a legacy shim the frontend registers as
 # ``+,d``, so its row is d3's ``+,d`` output. Regenerate from
-# ``superset-frontend`` with::
+# ``superset-frontend/packages/superset-ui-core``, whose ``d3-format`` the charts
+# use, with::
 #
 #     node -e 'const {format}=require("d3-format");
 #     const p=["~g",",d",".1s",".3s",",.1%",".2%",".3%",".4r",
@@ -352,7 +366,7 @@ EXPECTED: dict[str, list[str]] = {
     ],  # noqa: E501
     ".4r": [
         "12350",
-        "0.000",
+        "0",
         "4725",
         "80680000",
         "1235000000",
@@ -548,6 +562,28 @@ def test_legacy_shim_with_currency_renders_like_the_frontend() -> None:
     ],
 )
 def test_rounding_matches_d3_binary_half_up(
+    d3_format: str, value: float, expected: str
+) -> None:
+    assert format_number_with_config(d3_format, None, value) == expected
+
+
+@pytest.mark.parametrize(
+    "d3_format,value,expected",
+    [
+        (".3p", 0.12345, "12.3%"),
+        (",.2p", 12.5, "1,300%"),
+        (".3p", -0.5, "-50.0%"),
+        (".3~p", 0.5, "50%"),
+        ("p", 0.5, "50.0000%"),
+        (".3p", 0, "0%"),
+        ("$.3r", 0, "$0"),
+        ("+.3r", 0, "+0"),
+        ("$.3p", 0.5, "$50.0"),
+        ("$.1%", 0.5, "$50.0"),
+        (".3s", 0, "0.00"),
+    ],
+)
+def test_significant_digit_types_match_d3(
     d3_format: str, value: float, expected: str
 ) -> None:
     assert format_number_with_config(d3_format, None, value) == expected

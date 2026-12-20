@@ -50,7 +50,7 @@ dependencies = [
     "flask-cors>=6.0.5, <7.0",
     "croniter>=6.2.4",
     "cron-descriptor",
-    "cryptography>=50.0.2, <51.0.0",
+    "cryptography>=51.0.1, <52.0.0",
     "deprecation>=2.1.0, <2.2.0",
     "flask>=2.2.5, <4.0.0",
     "flask-appbuilder>=5.3.0, <6.0.0",
@@ -76,7 +76,7 @@ dependencies = [
     "isodate",
     "jsonpath-ng>=1.16.0, <2",
     "Mako>=1.4.3",
-    "markdown>=3.11.3",
+    "markdown>=3.11.4",
     # marshmallow 4 compatibility: see superset/marshmallow_compatibility.py for a
     # Flask-AppBuilder workaround. Tracking issue:
     # https://github.com/apache/superset/issues/33162
@@ -103,9 +103,8 @@ dependencies = [
     "pyyaml>=6.0.3, <7.0.0",
     "PyJWT>=2.15.1, <3.0", # raise floor to match resolved pin; closes SCA false-positive on 2.4.x-range CVEs already fixed in 2.13.0
     "redis>=5.0.0, <9.0",
-    "rich>=13.9.4",
+    "rich>=15.0.0",
     "rison>=2.0.1, <3.0",
-
     "shillelagh[gsheetsapi]>=1.4.5, <2.0",
     "sshtunnel>=0.5.1, <0.6",
     "simplejson>=4.3.0",
@@ -123,7 +122,7 @@ dependencies = [
     # IANA tz database for zoneinfo; no longer pulled in transitively by kombu 5.7+
     "tzdata",
     "waitress; sys_platform == 'win32'",
-    "watchdog>=7.1.0",
+    "watchdog>=7.1.1",
     "wtforms>=3.3.0, <4",
     "wtforms-json",
     "xlsxwriter>=3.3.3, <3.4",
@@ -142,7 +141,7 @@ bigquery = [
     "pandas-gbq>=0.35.4",
     # 1.17.1 is likely the final release: googleapis/python-bigquery-sqlalchemy
     # was archived 2026-05-16. Both 1.17.0 and 1.17.1 support SQLAlchemy 1.4/2.0.
-    "sqlalchemy-bigquery>=1.18.0",
+    "sqlalchemy-bigquery>=1.19.0",
     "google-cloud-bigquery>=3.47.0",
 ]
 cfwae = ["sqlalchemy-cf-analytics-engine>=0.0.4, <0.1"]
@@ -157,7 +156,7 @@ clickhouse = ["clickhouse-connect>=1.13.0, <2.0"]
 # require picking one), so pull in the same psycopg2-binary pin as the
 # `postgres` extra -- CockroachDB speaks the Postgres wire protocol.
 cockroachdb = ["sqlalchemy-cockroachdb>=2.0.0, <3", "psycopg2-binary==2.9.13"]
-crate = ["sqlalchemy-cratedb>=0.43.1, <1"]
+crate = ["sqlalchemy-cratedb>=0.46.0, <1", "crate>=2.5.0"]
 # sqlalchemy-d1 0.2.0 is its first SQLAlchemy 2.0 release (2.0-only, no
 # dual-compat release). superset-engine-d1 and dbapi-d1 are retired: the
 # engine spec lives in superset/db_engine_specs/d1.py, and sqlalchemy-d1
@@ -209,7 +208,7 @@ excel-export = ["boto3"]
 # superset.utils.gcs, so this extra is an alternative to excel-export, not an
 # addition to it -- pick whichever matches your bucket's provider.
 # >=1.37 for ``Blob.open``, which superset.utils.gcs streams downloads through.
-excel-export-gcs = ["google-cloud-storage>=3.17.3"]
+excel-export-gcs = ["google-cloud-storage>=3.18.1"]
 fastmcp = [
     "fastmcp>=4.2.6,<5.0",
     # JWT verification imports authlib.jose directly; fastmcp 4.2.6 dropped
@@ -233,6 +232,8 @@ fastmcp = [
     # Security: CVE-2026-53537, CVE-2026-53538, CVE-2026-53539, CVE-2026-53540
     # - python-multipart (pulled in transitively via fastmcp-slim and mcp).
     "python-multipart>=0.0.33",
+    # The PNG chart preview kills a timed-out capture's browser process tree.
+    "psutil>=5.9.0,<8.0",
 ]
 # sqlalchemy-firebird >=2.0.0 unconditionally requires SQLAlchemy 2.0 on
 # Python >=3.8 (which covers Superset's >=3.11 floor), with no dual-compat
@@ -280,15 +281,15 @@ ocient = [
     "geojson",
 ]
 openobserve = ["sqlalchemy-openobserve>=0.1.1, <0.2"]
-opteryx = ["opteryx-sqlalchemy>=0.0.16, <0.1"]
-oracle = ["oracledb>=26.0.0, <27"]
+opteryx = ["opteryx-sqlalchemy>=0.0.17, <0.1"]
+oracle = ["oracledb>=26.2.0, <27"]
 parseable = ["sqlalchemy-parseable>=0.1.6,<0.2.0"]
 pinot = ["pinotdb[sqlalchemy]>=9.2.2, <10.0.0"]
-playwright = ["playwright>=1.65.2, <2"]
+playwright = ["playwright>=1.66.0, <2"]
 postgres = ["psycopg2-binary==2.9.13"]
 presto = ["pyhive[presto]>=0.7.0"]
 teams = ["microsoft-teams-apps==2.1.1"]
-trino = ["trino>=0.340.0"]
+trino = ["trino>=0.341.0"]
 prophet = [
     "prophet>=1.5.0, <2",
     # Security: fonttools (pulled in transitively via matplotlib) < 4.62.0
@@ -627,7 +628,7 @@ authorized_licenses = [
     "mit and psf-2.0",
     "mit-cmu",
     "mozilla public license 2.0 (mpl 2.0)",
-    "osi approved",
+    "mpl-2.0",
     "osi approved",
     "psf-2.0",
     "python software foundation",
@@ -646,7 +647,8 @@ numpy = "2"
 
 # TODO REMOVE THESE DEPS FROM CODEBASE
 paramiko = "5"  # GPL
-pyxlsb = "1"  # GPL
+pyxlsb = "1"    # GPL
+verlib2 = "26"  # BSD-2-Simplified but project's pyproject.toml not yet declared
 
 [tool.uv.sources]
 apache-superset-core = { path = "./superset-core", editable = true }

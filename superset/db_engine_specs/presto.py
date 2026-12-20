@@ -32,7 +32,7 @@ from urllib import parse
 import pandas as pd
 from flask import current_app as app
 from flask_babel import gettext as __, lazy_gettext as _
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 from sqlalchemy import Column, literal_column, text, types
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.engine.reflection import Inspector
@@ -74,7 +74,9 @@ if TYPE_CHECKING:
 COLUMN_DOES_NOT_EXIST_REGEX = re.compile(
     "line (?P<location>.+?): .*Column '(?P<column_name>.+?)' cannot be resolved"
 )
-TABLE_DOES_NOT_EXIST_REGEX = re.compile(".*Table (?P<table_name>.+?) does not exist")
+TABLE_DOES_NOT_EXIST_REGEX = re.compile(
+    ".*Table '?(?P<table_name>.+?)'? does not exist"
+)
 SCHEMA_DOES_NOT_EXIST_REGEX = re.compile(
     "line (?P<location>.+?): .*Schema '(?P<schema_name>.+?)' does not exist"
 )
@@ -309,6 +311,7 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         TimeGrain.FIVE_MINUTES: "date_trunc('minute', CAST({col} AS TIMESTAMP)) - interval '1' minute * (minute(CAST({col} AS TIMESTAMP)) % 5)",  # noqa: E501
         TimeGrain.TEN_MINUTES: "date_trunc('minute', CAST({col} AS TIMESTAMP)) - interval '1' minute * (minute(CAST({col} AS TIMESTAMP)) % 10)",  # noqa: E501
         TimeGrain.FIFTEEN_MINUTES: "date_trunc('minute', CAST({col} AS TIMESTAMP)) - interval '1' minute * (minute(CAST({col} AS TIMESTAMP)) % 15)",  # noqa: E501
+        TimeGrain.THIRTY_MINUTES: "date_trunc('minute', CAST({col} AS TIMESTAMP)) - interval '1' minute * (minute(CAST({col} AS TIMESTAMP)) % 30)",  # noqa: E501
         TimeGrain.HALF_HOUR: "date_trunc('minute', CAST({col} AS TIMESTAMP)) - interval '1' minute * (minute(CAST({col} AS TIMESTAMP)) % 30)",  # noqa: E501
         TimeGrain.HOUR: "date_trunc('hour', CAST({col} AS TIMESTAMP))",
         TimeGrain.SIX_HOURS: "date_trunc('hour', CAST({col} AS TIMESTAMP)) - interval '1' hour * (hour(CAST({col} AS TIMESTAMP)) % 6)",  # noqa: E501
@@ -380,6 +383,22 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
     @classmethod
     def epoch_to_dttm(cls) -> str:
         return "from_unixtime({col})"
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``{col}/1000`` is integer division for integer columns, which drops
+        # the milliseconds and truncates toward zero, rounding pre-1970 values
+        # up into the next second. ``from_unixtime`` takes a DOUBLE, which
+        # holds every millisecond epoch in the TIMESTAMP range exactly enough.
+        return "from_unixtime(CAST(({col}) AS DOUBLE) / 1000)"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # Floor to whole milliseconds in DECIMAL first: a microsecond epoch
+        # cast straight to DOUBLE loses precision past 2**53 and rounds
+        # 9999-12-31 23:59:59.999999 up into year 10000. TIMESTAMP(3) keeps
+        # milliseconds only, so nothing finer is lost.
+        return "from_unixtime(floor(CAST(({col}) AS DECIMAL(38, 3)) / 1000) / 1000)"
 
     @classmethod
     def get_default_catalog(cls, database: Database) -> str | None:
@@ -495,9 +514,11 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         """
 
         def humanize(value: Any, suffix: str) -> str:
+            if value is None:
+                return ""
             try:
                 value = int(value)
-            except ValueError:
+            except (TypeError, ValueError):
                 return str(value)
 
             prefixes = ["K", "M", "G", "T", "P", "E", "Z", "Y"]
@@ -537,7 +558,20 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         :param database: The database to get functions for
         :return: A list of function names useable in the database
         """
-        return database.get_df("SHOW FUNCTIONS")["Function"].tolist()
+        df = database.get_df("SHOW FUNCTIONS")
+        if "Function" in df:
+            return df["Function"].tolist()
+
+        columns = df.columns.values.tolist()
+        logger.error(
+            "Payload from `SHOW FUNCTIONS` has the incorrect format. "
+            "Expected column `Function`, found: %s.",
+            ", ".join(str(column) for column in columns),
+        )
+        # if the results have a single column, use that
+        if len(columns) == 1:
+            return df[columns[0]].tolist()
+        return []
 
     @classmethod
     def _partition_query(  # pylint: disable=too-many-arguments,too-many-locals,unused-argument
@@ -1105,7 +1139,13 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
     @classmethod
     def get_allow_cost_estimate(cls, extra: dict[str, Any]) -> bool:
         version = extra.get("version")
-        return version is not None and Version(version) >= Version("0.319")
+        if version is None:
+            return False
+        try:
+            return Version(version) >= Version("0.319")
+        except (InvalidVersion, TypeError):
+            logger.warning("Unable to parse Presto version %r", version)
+            return False
 
     @classmethod
     def impersonate_user(
@@ -1345,12 +1385,18 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
                 to_process.append((get_children(column)[0], level + 1))
 
                 # unnest array objects data into new rows
+                malformed = 0
                 i = 0
                 while i < len(data):
                     row = data[i]
                     values = row.get(name)
                     if isinstance(values, str):
-                        row[name] = values = destringify(values)
+                        try:
+                            row[name] = values = destringify(values)
+                        except ValueError:
+                            # leave a cell that isn't valid JSON as it is
+                            malformed += 1
+                            values = None
                     if values:
                         # how many extra rows we need to unnest the data?
                         extra_rows = len(values) - 1
@@ -1373,6 +1419,13 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
 
                     i += 1
 
+                if malformed:
+                    logger.warning(
+                        "Unable to parse %d ARRAY value(s) in column %s",
+                        malformed,
+                        name,
+                    )
+
             if column["type"] and column["type"].startswith("ROW("):
                 # expand columns; we append them to the left so they are added
                 # immediately after the parent
@@ -1381,13 +1434,27 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
                 expanded_columns.extend(expanded)
 
                 # expand row objects into new columns
+                malformed = 0
                 for row in data:
                     values = row.get(name) or []
                     if isinstance(values, str):
-                        values = cast(Optional[list[Any]], destringify(values))
-                        row[name] = values
+                        try:
+                            values = cast(Optional[list[Any]], destringify(values))
+                        except ValueError:
+                            # leave a cell that isn't valid JSON as it is
+                            malformed += 1
+                            values = None
+                        else:
+                            row[name] = values
                     for value, col in zip(values or [], expanded, strict=False):
                         row[col["column_name"]] = value
+
+                if malformed:
+                    logger.warning(
+                        "Unable to parse %d ROW value(s) in column %s",
+                        malformed,
+                        name,
+                    )
 
         data = [
             {k["column_name"]: row.get(k["column_name"], "") for k in all_columns}
@@ -1503,8 +1570,8 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
                 if state == "FINISHED":
                     break
 
-                completed_splits = float(stats.get("completedSplits"))
-                total_splits = float(stats.get("totalSplits"))
+                completed_splits = float(stats.get("completedSplits") or 0)
+                total_splits = float(stats.get("totalSplits") or 0)
                 if total_splits and completed_splits:
                     progress = 100 * (completed_splits / total_splits)
                     logger.info(
