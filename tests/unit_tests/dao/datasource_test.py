@@ -244,3 +244,102 @@ def test_build_semantic_view_query_filters_by_changed_by(session: Session) -> No
         names = {row.table_name for row in session.execute(query)}
 
     assert names == {"mine"}
+
+
+EDITOR_USER_ID = 2
+NON_EDITOR_USER_ID = 3
+
+
+def _names_without_full_access(
+    session: Session,
+    user_id: int | None,
+    *,
+    guest: bool = False,
+) -> set[str]:
+    """Names ``build_dataset_query`` returns for a user whose only grant is
+    ``datasource_access`` on the ``granted`` dataset.
+
+    Seeds one granted dataset, one live and one soft-deleted dataset edited
+    by user 2, and one dataset nobody edits.
+    """
+    from superset import db, security_manager
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.datasource import DatasourceDAO
+    from superset.models.core import Database
+    from superset.subjects.models import Subject
+    from superset.subjects.types import SubjectType
+
+    SqlaTable.metadata.create_all(session.get_bind())
+
+    database = Database(database_name="editor_leg_db", sqlalchemy_uri="sqlite://")
+    editor = Subject(label="editor", type=SubjectType.USER, user_id=EDITOR_USER_ID)
+    db.session.add_all([database, editor])
+    db.session.flush()
+    granted = SqlaTable(table_name="granted", database_id=database.id)
+    db.session.add_all(
+        [
+            granted,
+            SqlaTable(table_name="edited", database_id=database.id, editors=[editor]),
+            SqlaTable(
+                table_name="edited_deleted",
+                database_id=database.id,
+                editors=[editor],
+                deleted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            ),
+            SqlaTable(table_name="other", database_id=database.id),
+        ]
+    )
+    db.session.flush()
+    granted_perm = granted.perm
+
+    def view_menu_names(permission_name: str) -> set[str]:
+        if permission_name == "datasource_access":
+            return {granted_perm}
+        return set()
+
+    with (
+        patch.object(
+            security_manager, "can_access_all_datasources", return_value=False
+        ),
+        patch.object(security_manager, "is_guest_user", return_value=guest),
+        patch.object(security_manager, "get_accessible_databases", return_value=[]),
+        patch.object(
+            security_manager, "user_view_menu_names", side_effect=view_menu_names
+        ),
+        patch(
+            "superset.daos.datasource.get_user_id",
+            return_value=user_id,
+            create=True,
+        ),
+    ):
+        query = DatasourceDAO.build_dataset_query(name_filter=None, sql_filter=None)
+        return {row.table_name for row in session.execute(query)}
+
+
+def test_build_dataset_query_editor_sees_edited_dataset_without_grant(
+    session: Session,
+) -> None:
+    """An editor's live datasets are listed without a datasource, schema,
+    catalog or database grant, as ``DatasourceFilter`` lists them for
+    ``/api/v1/dataset/``. Soft-deleted rows stay out of this listing."""
+    assert _names_without_full_access(session, EDITOR_USER_ID) == {
+        "granted",
+        "edited",
+    }
+
+
+def test_build_dataset_query_non_editor_without_grant_does_not_see_dataset(
+    session: Session,
+) -> None:
+    assert _names_without_full_access(session, NON_EDITOR_USER_ID) == {"granted"}
+
+
+def test_build_dataset_query_no_user_gets_no_editor_leg(session: Session) -> None:
+    assert _names_without_full_access(session, None) == {"granted"}
+
+
+def test_build_dataset_query_guest_gets_no_editor_leg(session: Session) -> None:
+    """Guest-token principals are never editors (``is_editor``)."""
+    assert _names_without_full_access(session, EDITOR_USER_ID, guest=True) == {
+        "granted"
+    }
