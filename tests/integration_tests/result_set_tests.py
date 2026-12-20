@@ -151,7 +151,8 @@ class TestSupersetResultSet(SupersetTestCase):
         results = SupersetResultSet(data, cursor_descr, BaseEngineSpec)
         assert results.is_temporal("DATE") is True
         assert results.is_temporal("DATETIME") is True
-        assert results.is_temporal("TIME") is True
+        # time of day only, no date part
+        assert results.is_temporal("TIME") is False
         assert results.is_temporal("TIMESTAMP") is True
         assert results.is_temporal("STRING") is False
         assert results.is_temporal("") is False

@@ -259,7 +259,7 @@ def test_pivot_preserves_all_nan_metric_flat():
     Pivot with drop_missing_columns=True must not drop metric columns whose entries
     are all NaN. This prevents downstream post-processing (e.g. rename) from failing
     with "Referenced columns not available in DataFrame" when a Jinja metric
-    expression evaluates to NULL for every row (SC-100398).
+    expression evaluates to NULL for every row.
     """
     mock_df = DataFrame(
         {
@@ -1257,3 +1257,150 @@ def test_pivot_preserves_null_index_value_nullable_extension_dtype() -> None:
         f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
     )
     assert result.loc[NULL_STRING, "v"] == 99
+
+
+# --- NULL vs literal '<NULL>' collision tests -------------------------------
+#
+# Filling missing dimension values with NULL_STRING must not merge a genuine
+# NULL group with a group whose actual stored value is the string '<NULL>'.
+# The NULL group keeps the '<NULL>' label (the sentinel the rest of Superset
+# uses for a real NULL); the literal string group is escaped with quotes so
+# the two groups stay distinct and separately aggregated.
+
+
+def test_pivot_null_index_does_not_merge_with_literal_null_string() -> None:
+    """A NULL index value and a literal '<NULL>' index value are distinct
+    groups and must not be summed into a single '<NULL>' row.
+    """
+    df = DataFrame(
+        {
+            "region": [None, NULL_STRING],
+            "channel": ["x", "x"],
+            "sales": [1.0, 100.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        columns=["channel"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert sorted(result.index.tolist()) == [f"'{NULL_STRING}'", NULL_STRING]
+    assert result.loc[NULL_STRING, ("sales", "x")] == 1.0
+    assert result.loc[f"'{NULL_STRING}'", ("sales", "x")] == 100.0
+
+
+def test_pivot_null_column_does_not_merge_with_literal_null_string() -> None:
+    """A NULL series value and a literal '<NULL>' series value at the same
+    timestamp are distinct series and must not be averaged into one column.
+    """
+    df = DataFrame(
+        {
+            "__timestamp": to_datetime(["2026-01-01", "2026-01-01"]),
+            "series": [None, NULL_STRING],
+            "sales": [1.0, 100.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["__timestamp"],
+        columns=["series"],
+        aggregates={"sales": {"column": "sales", "operator": "mean"}},
+    )
+    assert sorted(label for _, label in result.columns) == [
+        f"'{NULL_STRING}'",
+        NULL_STRING,
+    ]
+    assert result.iloc[0][("sales", NULL_STRING)] == 1.0
+    assert result.iloc[0][("sales", f"'{NULL_STRING}'")] == 100.0
+
+
+def test_pivot_null_escape_avoids_existing_quoted_literal() -> None:
+    """Escaping the literal '<NULL>' must not collide with a group that is
+    already named "'<NULL>'": the escape is applied again until the label
+    is unique among the dimension's values.
+    """
+    df = DataFrame(
+        {
+            "region": [None, NULL_STRING, f"'{NULL_STRING}'"],
+            "sales": [1.0, 100.0, 1000.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert sorted(result.index.tolist()) == [
+        f"''{NULL_STRING}''",
+        f"'{NULL_STRING}'",
+        NULL_STRING,
+    ]
+    assert result.loc[NULL_STRING, "sales"] == 1.0
+    assert result.loc[f"''{NULL_STRING}''", "sales"] == 100.0
+    assert result.loc[f"'{NULL_STRING}'", "sales"] == 1000.0
+
+
+def test_pivot_null_categorical_index_does_not_merge_with_literal() -> None:
+    """The collision handling must also work for categorical dimensions,
+    where '<NULL>' is an existing category with observed rows.
+    """
+    df = DataFrame(
+        {
+            "region": pd.Categorical(
+                [None, NULL_STRING, "r2"],
+                categories=["r2", NULL_STRING],
+            ),
+            "sales": [1.0, 100.0, 10.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert result.loc[NULL_STRING, "sales"] == 1.0
+    assert result.loc[f"'{NULL_STRING}'", "sales"] == 100.0
+    assert result.loc["r2", "sales"] == 10.0
+
+
+def test_pivot_custom_column_fill_does_not_merge_with_literal() -> None:
+    """A custom column_fill_value has the same collision risk as the default
+    '<NULL>': a literal value equal to the fill value must stay distinct
+    from the NULL group.
+    """
+    df = DataFrame(
+        {
+            "row": ["r1", "r1"],
+            "col": [None, "CUSTOM_NULL"],
+            "sales": [1.0, 100.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        columns=["col"],
+        column_fill_value="CUSTOM_NULL",
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert result.loc["r1", ("sales", "CUSTOM_NULL")] == 1.0
+    assert result.loc["r1", ("sales", "'CUSTOM_NULL'")] == 100.0
+
+
+def test_pivot_literal_null_string_without_null_is_unchanged() -> None:
+    """Without any NULL in the dimension there is no collision, so a literal
+    '<NULL>' value keeps its exact label (no escaping).
+    """
+    df = DataFrame(
+        {
+            "region": [NULL_STRING, "r2"],
+            "sales": [100.0, 10.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert sorted(result.index.tolist()) == [NULL_STRING, "r2"]
+    assert result.loc[NULL_STRING, "sales"] == 100.0

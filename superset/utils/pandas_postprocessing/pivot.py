@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 import pandas as pd
 from flask_babel import gettext as _
-from pandas import DataFrame
+from pandas import DataFrame, Series
 
 from superset.constants import (
     NULL_STRING,
@@ -190,6 +190,46 @@ def _restore_dropped_metric_columns(
     return df
 
 
+def _escape_literal_fill_value(s: Series, fill_value: str) -> Series:
+    """Escape a genuine dimension value that equals the NULL fill label.
+
+    If the dimension contains both missing values and a stored value equal
+    to ``fill_value`` (for example the string ``"<NULL>"`` next to real
+    NULLs), filling the missing values with ``fill_value`` would merge two
+    distinct groups into one and silently aggregate them together. The
+    literal value is therefore escaped with quotes (``"'<NULL>'"``) before
+    filling, so the missing-value group keeps the ``fill_value`` label that
+    the rest of Superset treats as the NULL sentinel. The quoting is
+    repeated until the escaped label does not collide with any existing
+    value (or, for categoricals, any existing category), so the escape
+    itself can never merge the literal group with another group.
+
+    Only an observed literal value can collide with the filled NULL group;
+    an unobserved categorical category equal to ``fill_value`` has no rows
+    to merge, so it must not trigger the escape (renaming it would
+    materialize a spurious escaped group). The escaped label still has to
+    avoid every category, observed or not.
+    """
+    if not s.isna().any():
+        return s
+    observed_labels = {value for value in s.dropna().unique() if isinstance(value, str)}
+    if fill_value not in observed_labels:
+        return s
+    existing_labels = set(observed_labels)
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        existing_labels.update(
+            category for category in s.cat.categories if isinstance(category, str)
+        )
+    escaped = f"'{fill_value}'"
+    while escaped in existing_labels:
+        escaped = f"'{escaped}'"
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        # Rename the literal category; the fill in _fill_dimension_column
+        # then re-adds fill_value as its own category for the missing values.
+        return s.cat.rename_categories({fill_value: escaped})
+    return s.replace(fill_value, escaped)
+
+
 def _fill_dimension_column(df: DataFrame, col: str, fill_value: str) -> None:
     """Fill missing values in a groupby dimension column before pivoting.
 
@@ -197,9 +237,12 @@ def _fill_dimension_column(df: DataFrame, col: str, fill_value: str) -> None:
     dtypes (casting to object with fill_value for NaT, preserving Timestamp
     for non-null values), and nullable extension dtypes (casting to object
     so a string fill value is valid) to prevent dtype errors and preserve
-    NULL/NaN/NaT keys through pivot_table().
+    NULL/NaN/NaT keys through pivot_table(). A genuine value equal to
+    ``fill_value`` is escaped first (see ``_escape_literal_fill_value``) so
+    it is never merged with the missing-value group.
     """
-    s = df[col]
+    s = _escape_literal_fill_value(df[col], fill_value)
+    df[col] = s
     if isinstance(s.dtype, pd.CategoricalDtype):
         if s.isna().any():
             # Only add the category when there is a NULL to fill: adding it
