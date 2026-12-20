@@ -37,7 +37,6 @@ import pytest
 
 from superset.db_engine_specs.base import BaseEngineSpec
 from superset.db_engine_specs.cockroachdb import CockroachDbEngineSpec
-from superset.db_engine_specs.doris import DorisEngineSpec
 from superset.db_engine_specs.greenplum import GreenplumEngineSpec
 from superset.db_engine_specs.hana import HanaEngineSpec
 from superset.db_engine_specs.hologres import HologresEngineSpec
@@ -60,7 +59,6 @@ from superset.db_engine_specs.yugabytedb import YugabyteDBEngineSpec
         RisingWaveDbEngineSpec,
         YugabyteDBEngineSpec,
         HologresEngineSpec,
-        DorisEngineSpec,
         StarRocksEngineSpec,
         OceanBaseEngineSpec,
     ],

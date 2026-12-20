@@ -259,7 +259,7 @@ def test_pivot_preserves_all_nan_metric_flat():
     Pivot with drop_missing_columns=True must not drop metric columns whose entries
     are all NaN. This prevents downstream post-processing (e.g. rename) from failing
     with "Referenced columns not available in DataFrame" when a Jinja metric
-    expression evaluates to NULL for every row (SC-100398).
+    expression evaluates to NULL for every row.
     """
     mock_df = DataFrame(
         {
@@ -1257,3 +1257,310 @@ def test_pivot_preserves_null_index_value_nullable_extension_dtype() -> None:
         f"Expected '{NULL_STRING}' in pivot index; got {result.index.tolist()}"
     )
     assert result.loc[NULL_STRING, "v"] == 99
+
+
+# --- NULL vs literal '<NULL>' collision tests -------------------------------
+#
+# Filling missing dimension values with NULL_STRING must not merge a genuine
+# NULL group with a group whose actual stored value is the string '<NULL>'.
+# The NULL group keeps the '<NULL>' label (the sentinel the rest of Superset
+# uses for a real NULL); the literal string group is escaped with quotes so
+# the two groups stay distinct and separately aggregated.
+
+
+def test_pivot_null_index_does_not_merge_with_literal_null_string() -> None:
+    """A NULL index value and a literal '<NULL>' index value are distinct
+    groups and must not be summed into a single '<NULL>' row.
+    """
+    df = DataFrame(
+        {
+            "region": [None, NULL_STRING],
+            "channel": ["x", "x"],
+            "sales": [1.0, 100.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        columns=["channel"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert sorted(result.index.tolist()) == [f"'{NULL_STRING}'", NULL_STRING]
+    assert result.loc[NULL_STRING, ("sales", "x")] == 1.0
+    assert result.loc[f"'{NULL_STRING}'", ("sales", "x")] == 100.0
+
+
+def test_pivot_null_column_does_not_merge_with_literal_null_string() -> None:
+    """A NULL series value and a literal '<NULL>' series value at the same
+    timestamp are distinct series and must not be averaged into one column.
+    """
+    df = DataFrame(
+        {
+            "__timestamp": to_datetime(["2026-01-01", "2026-01-01"]),
+            "series": [None, NULL_STRING],
+            "sales": [1.0, 100.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["__timestamp"],
+        columns=["series"],
+        aggregates={"sales": {"column": "sales", "operator": "mean"}},
+    )
+    assert sorted(label for _, label in result.columns) == [
+        f"'{NULL_STRING}'",
+        NULL_STRING,
+    ]
+    assert result.iloc[0][("sales", NULL_STRING)] == 1.0
+    assert result.iloc[0][("sales", f"'{NULL_STRING}'")] == 100.0
+
+
+def test_pivot_null_escape_avoids_existing_quoted_literal() -> None:
+    """Escaping the literal '<NULL>' must not collide with a group that is
+    already named "'<NULL>'": the escape is applied again until the label
+    is unique among the dimension's values.
+    """
+    df = DataFrame(
+        {
+            "region": [None, NULL_STRING, f"'{NULL_STRING}'"],
+            "sales": [1.0, 100.0, 1000.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert sorted(result.index.tolist()) == [
+        f"''{NULL_STRING}''",
+        f"'{NULL_STRING}'",
+        NULL_STRING,
+    ]
+    assert result.loc[NULL_STRING, "sales"] == 1.0
+    assert result.loc[f"''{NULL_STRING}''", "sales"] == 100.0
+    assert result.loc[f"'{NULL_STRING}'", "sales"] == 1000.0
+
+
+def test_pivot_null_categorical_index_does_not_merge_with_literal() -> None:
+    """The collision handling must also work for categorical dimensions,
+    where '<NULL>' is an existing category with observed rows.
+    """
+    df = DataFrame(
+        {
+            "region": pd.Categorical(
+                [None, NULL_STRING, "r2"],
+                categories=["r2", NULL_STRING],
+            ),
+            "sales": [1.0, 100.0, 10.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert result.loc[NULL_STRING, "sales"] == 1.0
+    assert result.loc[f"'{NULL_STRING}'", "sales"] == 100.0
+    assert result.loc["r2", "sales"] == 10.0
+
+
+def test_pivot_custom_column_fill_does_not_merge_with_literal() -> None:
+    """A custom column_fill_value has the same collision risk as the default
+    '<NULL>': a literal value equal to the fill value must stay distinct
+    from the NULL group.
+    """
+    df = DataFrame(
+        {
+            "row": ["r1", "r1"],
+            "col": [None, "CUSTOM_NULL"],
+            "sales": [1.0, 100.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        columns=["col"],
+        column_fill_value="CUSTOM_NULL",
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert result.loc["r1", ("sales", "CUSTOM_NULL")] == 1.0
+    assert result.loc["r1", ("sales", "'CUSTOM_NULL'")] == 100.0
+
+
+def test_pivot_literal_null_string_without_null_is_unchanged() -> None:
+    """Without any NULL in the dimension there is no collision, so a literal
+    '<NULL>' value keeps its exact label (no escaping).
+    """
+    df = DataFrame(
+        {
+            "region": [NULL_STRING, "r2"],
+            "sales": [100.0, 10.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region"],
+        aggregates={"sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert sorted(result.index.tolist()) == [NULL_STRING, "r2"]
+    assert result.loc[NULL_STRING, "sales"] == 100.0
+
+
+def test_pivot_two_aggregates_over_same_source_column() -> None:
+    """Two aggregates over one source column must both survive the pivot.
+
+    ``aggregates`` maps the output name to its config, so ``total_sales``
+    and ``avg_sales`` can both read ``sales`` (the chart-data schema's own
+    example does this with ``age_q1``/``age_mean`` over ``age``). Keying
+    the pivot's aggfunc by source column collapsed them into a single
+    ``sales`` column carrying only the last operator.
+    """
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b", "b"],
+            "sales": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+    )
+    assert result.columns.tolist() == ["avg_sales", "total_sales"]
+    assert result.loc["a", "total_sales"] == 30.0
+    assert result.loc["a", "avg_sales"] == 15.0
+    assert result.loc["b", "total_sales"] == 70.0
+    assert result.loc["b", "avg_sales"] == 35.0
+
+
+def test_pivot_two_aggregates_over_same_source_column_with_columns() -> None:
+    """Same-source aggregates keep separate metric blocks with ``columns``."""
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b", "b"],
+            "region": ["x", "y", "x", "y"],
+            "sales": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        columns=["region"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+    )
+    assert result.columns.tolist() == [
+        ("avg_sales", "x"),
+        ("avg_sales", "y"),
+        ("total_sales", "x"),
+        ("total_sales", "y"),
+    ]
+    assert result.loc["a", ("total_sales", "x")] == 10.0
+    assert result.loc["b", ("avg_sales", "y")] == 40.0
+
+
+def test_pivot_renamed_aggregate_keeps_output_name() -> None:
+    """A single aggregate whose name differs from its source column is
+    reported under the aggregate name, not the source column name."""
+    df = DataFrame({"cat": ["a", "a", "b"], "sales": [10.0, 20.0, 30.0]})
+    result = pivot(
+        df=df,
+        index=["cat"],
+        aggregates={"total_sales": {"column": "sales", "operator": "sum"}},
+    )
+    assert result.columns.tolist() == ["total_sales"]
+    assert result.loc["a", "total_sales"] == 30.0
+
+
+def test_pivot_same_source_aggregates_with_margins_and_combine() -> None:
+    """Margins and ``combine_value_with_metric`` see both same-source
+    aggregates under their own names."""
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b", "b"],
+            "region": ["x", "y", "x", "y"],
+            "sales": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    aggregates = {
+        "total_sales": {"column": "sales", "operator": "sum"},
+        "avg_sales": {"column": "sales", "operator": "mean"},
+    }
+    margins = pivot(
+        df=df.copy(),
+        index=["cat"],
+        columns=["region"],
+        aggregates=aggregates,
+        marginal_distributions=True,
+        marginal_distribution_name="All",
+    )
+    assert set(margins.columns.get_level_values(0)) == {"total_sales", "avg_sales"}
+    assert margins.loc["All", ("total_sales", "All")] == 100.0
+
+    combined = pivot(
+        df=df.copy(),
+        index=["cat"],
+        columns=["region"],
+        aggregates=aggregates,
+        combine_value_with_metric=True,
+    )
+    assert set(combined.columns.get_level_values(1)) == {"total_sales", "avg_sales"}
+    assert combined.loc["a", ("x", "total_sales")] == 10.0
+
+
+def test_pivot_same_source_aggregates_drop_missing_columns_false() -> None:
+    """``drop_missing_columns=False`` keeps both same-source metrics and
+    does not resurrect Cartesian-product columns for either."""
+    df = DataFrame(
+        {
+            "cat": ["a", "b"],
+            "region": ["x", "y"],
+            "sales": [10.0, 30.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        columns=["region"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+        drop_missing_columns=False,
+    )
+    assert result.columns.tolist() == [
+        ("avg_sales", "x"),
+        ("avg_sales", "y"),
+        ("total_sales", "x"),
+        ("total_sales", "y"),
+    ]
+
+
+def test_pivot_aggregate_name_taken_by_input_column() -> None:
+    """An aggregate named after an unrelated input column still pivots on
+    its source column (via a temporary name renamed back afterwards), and
+    the caller's frame does not gain the materialised columns."""
+    df = DataFrame(
+        {
+            "cat": ["a", "a", "b"],
+            "sales": [10.0, 20.0, 30.0],
+            "total_sales": [1.0, 2.0, 3.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["cat"],
+        aggregates={
+            "total_sales": {"column": "sales", "operator": "sum"},
+            "avg_sales": {"column": "sales", "operator": "mean"},
+        },
+    )
+    assert result.loc["a", "total_sales"] == 30.0
+    assert result.loc["a", "avg_sales"] == 15.0
+    assert df.columns.tolist() == ["cat", "sales", "total_sales"]
+    assert df["total_sales"].tolist() == [1.0, 2.0, 3.0]

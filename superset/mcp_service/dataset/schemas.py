@@ -54,7 +54,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    validate_time_range,
+)
 from superset.mcp_service.privacy import (
     filter_user_directory_fields,
     strip_user_directory_fields_from_schema,
@@ -343,12 +346,13 @@ class ListDatasetsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) datasets: 'only' returns just "
-                "trashed datasets, 'include' returns live and trashed datasets "
-                "together. Omit for live datasets only (default). Trashed rows "
-                "carry a non-null deleted_at and are limited to datasets the "
-                "caller owns (admins see all); requires the SOFT_DELETE "
-                "feature flag to have produced trashed rows."
+                "Find soft-deleted datasets in Recently archived (trash). "
+                "Use 'only' for archived datasets or 'include' for live and "
+                "archived datasets. Omit for live datasets only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "datasets the caller can edit (admins see all). Some restorable "
+                "datasets may be missing. Only datasets deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]
@@ -1645,10 +1649,8 @@ class QueryDatasetRequest(QueryCacheControl):
             "Time range filter. Use Superset relative shorthands like "
             "'Last 7 days', 'Last month', 'Last year', 'Last quarter', "
             "'Current week', 'previous calendar year', or an ISO-8601 range "
-            "like '2024-01-01 : 2024-12-31'. Requires a temporal column "
-            "on the dataset. Bracket shorthands like '[year]' or "
-            "'[quarter]' are also accepted and normalized to the "
-            "equivalent 'Last <unit>' form."
+            f"like {EXPLICIT_RANGE_EXAMPLE}. Requires a temporal column "
+            "on the dataset. '[year]'-style shorthands mean 'Last <unit>'."
         ),
     )
     time_column: str | None = Field(

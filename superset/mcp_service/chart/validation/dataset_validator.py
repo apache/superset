@@ -46,7 +46,7 @@ from superset.mcp_service.utils.error_builder import (
     MAX_DID_YOU_MEAN_CANDIDATES,
     MAX_ERROR_SUGGESTIONS,
 )
-from superset.mcp_service.utils.tool_errors import MCPValidationError
+from superset.mcp_service.utils.tool_errors import MCPValidationError, safe_error
 from superset.utils.core import format_list
 
 _C = TypeVar("_C", bound=ChartConfig)
@@ -68,6 +68,9 @@ def resolve_exact_first_casefold(
     reference: str,
     candidates: Iterable[_T],
     name_getter: Callable[[_T], str],
+    *,
+    aliases_getter: Callable[[_T], Iterable[str]] | None = None,
+    trim: bool = False,
 ) -> tuple[_T | None, list[str]]:
     """Resolve an exact name, or one and only one Unicode-casefold match.
 
@@ -75,21 +78,35 @@ def resolve_exact_first_casefold(
     distinct names differ only by case.  A non-exact folded reference resolves
     only when it identifies exactly one candidate; callers reject the returned
     ambiguity list rather than selecting whichever metadata row came first.
+    Optional aliases participate only in the folded pass, never the exact pass.
+    Trimming is opt-in so physical column resolution keeps its existing rules.
     """
     materialized = list(candidates)
     for candidate in materialized:
         if name_getter(candidate) == reference:
             return candidate, []
 
-    folded_reference = reference.casefold()
+    def fold(value: str) -> str:
+        """Apply the same optional whitespace policy to references and names."""
+        return (value.strip() if trim else value).casefold()
+
+    folded_reference = fold(reference)
+    if trim and not folded_reference:
+        return None, []
     folded_matches = [
         candidate
         for candidate in materialized
-        if name_getter(candidate).casefold() == folded_reference
+        if any(
+            fold(name) == folded_reference
+            for name in (
+                name_getter(candidate),
+                *(aliases_getter(candidate) if aliases_getter else ()),
+            )
+        )
     ]
     if len(folded_matches) == 1:
         return folded_matches[0], []
-    return None, [name_getter(candidate) for candidate in folded_matches]
+    return None, sorted(name_getter(candidate) for candidate in folded_matches)
 
 
 def metadata_entry_name(candidate: Mapping[str, Any] | None) -> str:
@@ -213,6 +230,7 @@ def build_dataset_context_from_orm(dataset: Any) -> DatasetContext | None:
         metrics.append(
             {
                 "name": metric.metric_name,
+                "verbose_name": getattr(metric, "verbose_name", None),
                 "expression": metric.expression,
                 "description": metric.description,
             }
@@ -241,16 +259,23 @@ NORMALIZATION_EXCEPTIONS = (
 
 
 class AmbiguousDatasetReferenceError(MCPValidationError):
-    """A non-exact reference matches multiple names that differ only by case."""
+    """A non-exact reference matches multiple canonical names or display aliases."""
 
-    def __init__(self, name: str, matches: list[str], reference_kind: str) -> None:
+    def __init__(
+        self,
+        name: str,
+        matches: list[str],
+        reference_kind: str,
+        *,
+        reason: str = "it matches multiple names that differ only by case",
+    ) -> None:
         self.name = name
         self.matches = sorted(matches)
         self.reference_kind = reference_kind
         choices = ", ".join(repr(match) for match in self.matches)
         super().__init__(
             f"{reference_kind.capitalize()} reference {name!r} is ambiguous because "
-            f"the dataset contains names that differ only by case: {choices}. "
+            f"{reason}: {choices}. "
             f"Use the exact {reference_kind} name."
         )
 
@@ -325,14 +350,63 @@ class DatasetValidator:
         return resolve_exact_first_casefold(reference, candidates, metadata_entry_name)
 
     @staticmethod
+    def _resolve_metric_entry(
+        reference: str,
+        candidates: List[Dict[str, Any]],
+    ) -> tuple[Dict[str, Any] | None, list[str]]:
+        """Prefer exact saved identity; otherwise require one name/display match.
+
+        Fold both namespaces together so a display name cannot shadow another
+        metric's non-exact technical name. Count each metric only once when its
+        own technical and display names are equal after normalization.
+        """
+        return resolve_exact_first_casefold(
+            reference,
+            candidates,
+            metadata_entry_name,
+            aliases_getter=lambda candidate: (
+                (candidate["verbose_name"],)
+                if candidate is not None
+                and isinstance(candidate.get("verbose_name"), str)
+                else ()
+            ),
+            trim=True,
+        )
+
+    @staticmethod
+    def _resolve_column_entry(
+        reference: str, columns: list[dict[str, Any]]
+    ) -> tuple[dict[str, Any] | None, list[str]]:
+        """Try the literal column name before interpreting identifier delimiters."""
+        column, ambiguous = DatasetValidator._resolve_metadata_entry(reference, columns)
+        if column is not None or ambiguous:
+            return column, ambiguous
+
+        closing = {'"': '"', "[": "]"}.get(reference[:1])
+        if closing is None or not reference.endswith(closing):
+            return None, []
+        inner = reference[1:-1]
+        # An unescaped closing delimiter ends the identifier (e.g. [a].[b]).
+        if not inner or closing in inner.replace(closing * 2, ""):
+            return None, []
+        return DatasetValidator._resolve_metadata_entry(
+            inner.replace(closing * 2, closing), columns
+        )
+
+    @staticmethod
     def _ambiguous_reference_error(
-        reference: str, matches: list[str], reference_kind: str | None = None
+        reference: str,
+        matches: list[str],
+        reference_kind: str | None = None,
+        *,
+        include_display_names: bool = False,
     ) -> ChartGenerationError:
         """Build the common actionable error for ambiguous metadata names."""
         joined = ", ".join(repr(name) for name in matches)
+        names = "technical or display names" if include_display_names else "candidates"
         details = (
-            "The case-insensitive reference matches multiple candidates: "
-            f"{joined}. Use the exact dataset spelling."
+            f"The case-insensitive reference matches multiple {names}: "
+            f"{joined}. Use the exact technical spelling."
         )
         if reference_kind:
             details += (
@@ -341,22 +415,48 @@ class DatasetValidator:
             )
         return ChartGenerationError(
             error_type="ambiguous_dataset_reference",
-            message=f"Dataset reference {reference!r} is ambiguous",
+            message=f"Reference {reference!r} is ambiguous",
             details=details,
             suggestions=[f"Use the exact name {name!r}" for name in matches[:10]],
             error_code="AMBIGUOUS_DATASET_REFERENCE",
         )
 
     @staticmethod
+    def normalization_error(error: ValueError) -> ChartGenerationError:
+        """Preserve schema guidance using the existing client-safe error renderers."""
+        from pydantic import ValidationError
+
+        from superset.mcp_service.chart.validation.schema_validator import (
+            SchemaValidator,
+        )
+
+        if isinstance(error, ValidationError):
+            return SchemaValidator._enhance_validation_error(error, {})
+        logger.warning("Chart reference normalization failed: %s", error)
+        return ChartGenerationError(
+            error_type="chart_normalization_error",
+            message="Chart references could not be canonicalized",
+            details=safe_error(error).message,
+            suggestions=["Use distinct metric outputs and exact technical names"],
+            error_code="CHART_NORMALIZATION_ERROR",
+        )
+
+    @staticmethod
     def normalize_metric_references(
-        refs: list[ColumnRef], dataset_id: int | str
+        refs: list[ColumnRef],
+        dataset_id: int | str,
+        dataset_context: DatasetContext | None = None,
     ) -> tuple[list[ColumnRef], ChartGenerationError | None]:
         """Normalize and validate distinct patch refs without a chart/config mapper.
 
         Labels are query-local: identical refs across Mixed queries are validated
         once, while different expressions sharing a label remain distinct refs.
         """
-        context = DatasetValidator._get_dataset_context(dataset_id)
+        context = (
+            dataset_context
+            if dataset_context is not None
+            else DatasetValidator._get_dataset_context(dataset_id)
+        )
         if context is None:
             from superset.mcp_service.utils.error_builder import ChartErrorBuilder
 
@@ -482,11 +582,8 @@ class DatasetValidator:
             *(getattr(config, "filters_secondary", None) or []),
         ]
         for filter_ in filters:
-            candidates = list(dataset_context.available_columns)
-            match, ambiguous = resolve_exact_first_casefold(
-                filter_.column,
-                candidates,
-                metadata_entry_name,
+            match, ambiguous = DatasetValidator._resolve_column_entry(
+                filter_.column, dataset_context.available_columns
             )
             if ambiguous:
                 return DatasetValidator._ambiguous_reference_error(
@@ -549,7 +646,7 @@ class DatasetValidator:
         if not temporal_column:
             return None
 
-        matching_column, ambiguous_matches = DatasetValidator._resolve_metadata_entry(
+        matching_column, ambiguous_matches = DatasetValidator._resolve_column_entry(
             temporal_column, dataset_context.available_columns
         )
         if ambiguous_matches:
@@ -610,19 +707,28 @@ class DatasetValidator:
             if col_ref.name is None:
                 # Should be unreachable per validate_metric_shape; defensive.
                 continue
-            column, _column_ambiguity = DatasetValidator._resolve_metadata_entry(
+            column, _column_ambiguity = DatasetValidator._resolve_column_entry(
                 col_ref.name, dataset_context.available_columns
             )
             if column is not None:
                 continue
-            metric, _metric_ambiguity = DatasetValidator._resolve_metadata_entry(
+            metric, metric_ambiguity = DatasetValidator._resolve_metric_entry(
                 col_ref.name, dataset_context.available_metrics
             )
+            if metric_ambiguity:
+                return DatasetValidator._ambiguous_reference_error(
+                    col_ref.name,
+                    metric_ambiguity,
+                    "saved metric",
+                    include_display_names=True,
+                )
             if metric is not None:
                 # Name matches a saved metric but the ref didn't opt into
                 # saved-metric resolution. Surface a tailored hint so the
                 # caller (typically an LLM) can flip ``saved_metric=true``.
-                saved_metric_typo.append(col_ref)
+                saved_metric_typo.append(
+                    col_ref.model_copy(update={"name": metric["name"]})
+                )
             else:
                 invalid_columns.append(col_ref)
 
@@ -813,26 +919,41 @@ class DatasetValidator:
     def _validate_unambiguous_references(
         column_refs: List[ColumnRef], dataset_context: DatasetContext
     ) -> ChartGenerationError | None:
-        """Reject non-exact case-folded references with multiple candidates."""
+        """Reject non-exact references matching multiple names or display aliases."""
         for ref in column_refs:
             if ref.sql_expression or not ref.name:
                 continue
-            candidates = (
-                dataset_context.available_metrics
-                if ref.saved_metric
-                else dataset_context.available_columns
-            )
-            _entry, folded_matches = DatasetValidator._resolve_metadata_entry(
-                ref.name, candidates
-            )
+            if ref.saved_metric:
+                _entry, folded_matches = DatasetValidator._resolve_metric_entry(
+                    ref.name, dataset_context.available_metrics
+                )
+            else:
+                _entry, folded_matches = DatasetValidator._resolve_column_entry(
+                    ref.name, dataset_context.available_columns
+                )
             if len(folded_matches) <= 1:
                 continue
             return DatasetValidator._ambiguous_reference_error(
                 ref.name,
                 folded_matches,
                 "saved metric" if ref.saved_metric else "physical column",
+                include_display_names=bool(ref.saved_metric),
             )
         return None
+
+    @staticmethod
+    def get_canonical_physical_column_name(
+        column_name: str, dataset_context: DatasetContext
+    ) -> str | None:
+        """Return the physical column's dataset spelling, or None if it is missing."""
+        column, matches = DatasetValidator._resolve_column_entry(
+            column_name, dataset_context.available_columns
+        )
+        if matches:
+            raise AmbiguousDatasetReferenceError(
+                column_name, matches, "physical column"
+            )
+        return str(column["name"]) if column is not None else None
 
     @staticmethod
     def get_canonical_column_name(
@@ -859,15 +980,11 @@ class DatasetValidator:
         # physical role from a unique casefold column (for example physical
         # ``Sales`` plus saved metric ``sales``). Physical roles must finish
         # column resolution before the compatibility metric fallback begins.
-        column, folded_matches = DatasetValidator._resolve_metadata_entry(
-            column_name, dataset_context.available_columns
+        physical_name = DatasetValidator.get_canonical_physical_column_name(
+            column_name, dataset_context
         )
-        if column is not None:
-            return str(column["name"])
-        if folded_matches:
-            raise AmbiguousDatasetReferenceError(
-                column_name, folded_matches, "physical column"
-            )
+        if physical_name is not None:
+            return physical_name
 
         # This helper predates explicit saved-metric roles, so retain its
         # column-then-metric compatibility fallback only when no physical
@@ -894,19 +1011,24 @@ class DatasetValidator:
 
         Unlike get_canonical_column_name, this only searches available_metrics
         so that a same-named column with different casing cannot shadow the
-        metric's canonical name.  Use this whenever saved_metric=True.
+        metric's canonical name. Exact technical names win; trimmed,
+        case-insensitive technical/display names must identify one metric.
+        Use this whenever saved_metric=True.
 
         Returns the original name when no metric matches (validation catches
         the missing-metric case separately).
         """
-        entry, folded_matches = DatasetValidator._resolve_metadata_entry(
+        entry, folded_matches = DatasetValidator._resolve_metric_entry(
             metric_name, dataset_context.available_metrics
         )
         if entry is not None:
             return str(entry["name"])
         if folded_matches:
             raise AmbiguousDatasetReferenceError(
-                metric_name, folded_matches, "saved metric"
+                metric_name,
+                folded_matches,
+                "saved metric",
+                reason="it matches multiple technical or display names",
             )
         return metric_name
 
@@ -1199,7 +1321,7 @@ class DatasetValidator:
         for col_ref in column_refs:
             if not col_ref.saved_metric or col_ref.name is None:
                 continue
-            metric, _ambiguity = DatasetValidator._resolve_metadata_entry(
+            metric, _ambiguity = DatasetValidator._resolve_metric_entry(
                 col_ref.name, dataset_context.available_metrics
             )
             if metric is None:
@@ -1253,7 +1375,7 @@ class DatasetValidator:
                 # Should be unreachable per validate_metric_shape; defensive.
                 continue
 
-            col_info, ambiguous_matches = DatasetValidator._resolve_metadata_entry(
+            col_info, ambiguous_matches = DatasetValidator._resolve_column_entry(
                 col_ref.name, dataset_context.available_columns
             )
             if ambiguous_matches:

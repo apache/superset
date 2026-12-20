@@ -126,7 +126,7 @@ class TestChartRestoreApi(SupersetTestCase):
         db.session.commit()
 
     def test_restore_refuses_externally_managed_chart(self) -> None:
-        """sc-115616: restore is withheld server-side from an externally
+        """Restore is withheld server-side from an externally
         managed chart even for an admin who could otherwise edit it — the
         endpoint returns 403, not 200, so a direct API call cannot bypass the
         browser gate.
@@ -168,7 +168,7 @@ class TestChartRestoreApi(SupersetTestCase):
             db.session.commit()
 
     def test_restore_fully_overwrites_a_concurrently_committed_edit(self) -> None:
-        """sc-115423: end-to-end, a restore fully overwrites an edit committed
+        """End-to-end, a restore fully overwrites an edit committed
         by another connection — the concurrent value does not survive.
 
         The dialect-independent regression guard for the fix is the unit test
@@ -239,7 +239,7 @@ class TestChartRestoreApi(SupersetTestCase):
                 )
 
     def test_restore_raises_not_found_when_hard_deleted_before_lock(self) -> None:
-        """sc-115423: a concurrent hard delete committed between validate()'s
+        """A concurrent hard delete committed between validate()'s
         unlocked read and the FOR UPDATE lock must surface as the documented
         404 (``not_found_exc``), not the transaction wrapper's generic 422.
 
@@ -285,7 +285,7 @@ class TestChartRestoreApi(SupersetTestCase):
                 cmd.run()
 
     def test_restore_refuses_when_soft_deleted_before_lock(self) -> None:
-        """sc-115423: a concurrent soft delete (``deleted_at`` set) committed
+        """A concurrent soft delete (``deleted_at`` set) committed
         between validate() and the lock must refuse — not silently resurrect
         the archived entity and report success.
 
