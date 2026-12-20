@@ -483,11 +483,14 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                     )
                 )
 
-    def _post_display_control_csv(self, query: dict[str, Any]) -> tuple[Any, Mock]:
+    def _post_display_control_csv(
+        self, query: dict[str, Any], native_filter_id: str | None = None
+    ) -> tuple[Any, Mock]:
         """
         Post a chartless display-control request to ``/api/v1/chart/data`` as
         an embedded guest, as a CSV export that announces enough rows to be
-        streamed. Returns the response and the patched streaming command.
+        streamed. ``native_filter_id`` is sent in the form data when given.
+        Returns the response and the patched streaming command.
         """
         db.session.commit()
         token = security_manager.create_guest_access_token(
@@ -500,36 +503,59 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
             if isinstance(token, bytes)
             else token
         }
+        form_data: dict[str, Any] = {
+            "dashboardId": self.dash.id,
+            "type": "CHART_CUSTOMIZATION",
+        }
+        if native_filter_id is not None:
+            form_data["native_filter_id"] = native_filter_id
         body = {
             "datasource": {"id": self.chart.datasource_id, "type": "table"},
             "queries": [query],
-            "form_data": {
-                "dashboardId": self.dash.id,
-                "type": "CHART_CUSTOMIZATION",
-                "native_filter_id": "CHART_CUSTOMIZATION-ABCDEFGH",
-            },
+            "form_data": form_data,
             "result_format": "csv",
             "result_type": "full",
         }
-        threshold = current_app.config["CSV_STREAMING_ROW_THRESHOLD"]
-        with patch(
-            "superset.charts.data.api.StreamingCSVExportCommand"
-        ) as streaming_command:
-            response = self.client.post(
-                "/api/v1/chart/data",
-                data={
-                    "form_data": json.dumps(body),
-                    "expected_rows": str(threshold + 1),
-                },
-                headers=headers,
+        # A previous test in the class can leave an anonymous user cached on
+        # ``g``, which would be used instead of the guest token.
+        g.pop("_login_user", None)
+        # Other test modules leave the shared guest role without permissions;
+        # grant what this request needs and remove only what was added here.
+        guest_role = security_manager.find_role(current_app.config["GUEST_ROLE_NAME"])
+        added_permissions = [
+            permission
+            for permission in (
+                security_manager.find_permission_view_menu("can_read", "Chart"),
+                security_manager.find_permission_view_menu("can_csv", "Superset"),
             )
+            if permission not in guest_role.permissions
+        ]
+        for permission in added_permissions:
+            security_manager.add_permission_role(guest_role, permission)
+        threshold = current_app.config["CSV_STREAMING_ROW_THRESHOLD"]
+        try:
+            with patch(
+                "superset.charts.data.api.StreamingCSVExportCommand"
+            ) as streaming_command:
+                response = self.client.post(
+                    "/api/v1/chart/data",
+                    data={
+                        "form_data": json.dumps(body),
+                        "expected_rows": str(threshold + 1),
+                    },
+                    headers=headers,
+                )
+        finally:
+            for permission in added_permissions:
+                security_manager.del_permission_role(guest_role, permission)
         return response, streaming_command
 
     def test_chart_data__display_control_csv_with_selection_is_not_streamed(self):
         """
         A guest's chartless CSV request typed ``columns`` that names columns is
         refused without ``can_samples``, and never reaches the streaming
-        command.
+        command. It carries no ``native_filter_id``, so the ``can_samples``
+        check on the chartless path is what decides it.
         """
         response, streaming_command = self._post_display_control_csv(
             {"result_type": "columns", "columns": ["name"], "row_limit": 1000000}
@@ -544,7 +570,8 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
         result type, rather than by the streaming command.
         """
         response, streaming_command = self._post_display_control_csv(
-            {"result_type": "columns", "columns": [], "metrics": [], "orderby": []}
+            {"result_type": "columns", "columns": [], "metrics": [], "orderby": []},
+            native_filter_id="CHART_CUSTOMIZATION-ABCDEFGH",
         )
         assert response.status_code == 200
         streaming_command.assert_not_called()
