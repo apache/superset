@@ -2846,6 +2846,8 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "icebergS3Cluster",
         "icebergAzureCluster",
         "icebergHDFSCluster",
+        "icebergCluster",
+        "icebergLocalCluster",
         "deltaLake",
         "deltaLakeS3",
         "deltaLakeAzure",

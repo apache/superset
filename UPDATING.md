@@ -39,8 +39,8 @@ assists people when migrating to a new version.
   `sys_set`; the SQL Server row-set providers `openrowset`, `opendatasource`
   and `openquery`; and the ClickHouse table functions `azureBlobStorage`,
   `azureBlobStorageCluster`, `redis`, `sqlite`, `cosn`, the `iceberg*` family
-  (`iceberg`, `icebergS3`, `icebergAzure`, `icebergHDFS`, `icebergLocal` and
-  their `*Cluster` forms) and the `deltaLake*` family (`deltaLake`,
+  (`iceberg`, `icebergS3`, `icebergAzure`, `icebergHDFS`, `icebergLocal`,
+  their `*Cluster` forms and `icebergCluster`) and the `deltaLake*` family (`deltaLake`,
   `deltaLakeS3`, `deltaLakeAzure`, `deltaLakeLocal` and their `*Cluster`
   forms). New `hive`, `spark` and `databricks` entries name
   the JVM reflection functions `reflect`, `java_method` and `try_reflect`. The

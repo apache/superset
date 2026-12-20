@@ -870,6 +870,8 @@ def test_config_fingerprint_under_fips() -> None:
                 "icebergS3Cluster",
                 "icebergAzureCluster",
                 "icebergHDFSCluster",
+                "icebergCluster",
+                "icebergLocalCluster",
                 "deltaLake",
                 "deltaLakeS3",
                 "deltaLakeAzure",
@@ -934,6 +936,11 @@ def test_default_disallowed_functions(engine: str, function: str) -> None:
         ),
         ("clickhouse", "SELECT * FROM deltaLake('a')", {"deltaLake"}),
         ("clickhouse", "SELECT * FROM icebergS3('a')", {"icebergS3"}),
+        (
+            "clickhouse",
+            "SELECT * FROM icebergCluster('c', 'a')",
+            {"icebergCluster"},
+        ),
         (
             "clickhouse",
             "SELECT * FROM deltaLakeAzureCluster('c', 'a')",
