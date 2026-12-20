@@ -117,7 +117,7 @@ Draft PRs skip the gate jobs along with the tests they check. Marking the PR rea
 
 Workflows on PRs from first-time contributors don't start until a committer approves them, with the **Approve and run workflows** button on the PR. Runs approved together can start out of order, so a required check may end up cancelled by an older run; re-run it if that happens.
 
-The wiki labeler and Showtime run through `workflow_run`, from the copy of the workflow on `master`, so they work on fork PRs. The labeler never checks out the PR's code. Showtime builds it only after a committer has started, stopped or unblocked Showtime for that commit.
+The wiki labeler and Showtime run through `workflow_run`, from the copy of the workflow on `master`, so they work on fork PRs. The labeler never checks out the PR's code. For a fork PR, Showtime builds a new commit only after a committer has started, stopped or unblocked Showtime for it.
 
 ## Flaky checks and re-runs
 
