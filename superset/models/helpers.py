@@ -9022,32 +9022,47 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     inner_select_exprs.append(inner)
 
                 inner_select_exprs += [inner_main_metric_expr]
-                inner_select_exprs.append(
-                    self.make_sqla_column_compatible(
-                        sa.literal(1), SERIES_LIMIT_MATCH_COLUMN
-                    )
+                # Engines whose joins only accept plain equalities (Druid)
+                # cannot run the NULL-safe second join below; they keep the
+                # single plain-equality join, without the marker columns.
+                null_safe_series_join = getattr(
+                    db_engine_spec, "supports_series_limit_null_join", True
                 )
-                inner_select_exprs.append(
-                    self.make_sqla_column_compatible(
-                        sa.case(
-                            (
-                                or_(
-                                    *(
-                                        (
-                                            inner.element
-                                            if isinstance(inner, Label)
-                                            else inner
-                                        ).is_(None)
-                                        for inner in inner_groupby_exprs
-                                    )
-                                ),
-                                1,
+                if null_safe_series_join:
+                    inner_select_exprs.append(
+                        self.make_sqla_column_compatible(
+                            sa.literal(1), SERIES_LIMIT_MATCH_COLUMN
+                        )
+                    )
+                    inner_select_exprs.append(
+                        self.make_sqla_column_compatible(
+                            # MAX() makes this an aggregate: the value is
+                            # constant within a group, but a bare expression
+                            # over the group-by expressions (e.g.
+                            # ``CONCAT(...) IS NULL``) is rejected by MySQL
+                            # under ONLY_FULL_GROUP_BY, which does not treat
+                            # it as functionally dependent on the GROUP BY.
+                            sa.func.max(
+                                sa.case(
+                                    (
+                                        or_(
+                                            *(
+                                                (
+                                                    inner.element
+                                                    if isinstance(inner, Label)
+                                                    else inner
+                                                ).is_(None)
+                                                for inner in inner_groupby_exprs
+                                            )
+                                        ),
+                                        1,
+                                    ),
+                                    else_=0,
+                                )
                             ),
-                            else_=0,
-                        ),
-                        SERIES_LIMIT_HAS_NULL_COLUMN,
+                            SERIES_LIMIT_HAS_NULL_COLUMN,
+                        )
                     )
-                )
                 subq = sa.select(*inner_select_exprs).select_from(tbl)
                 inner_time_filter = []
 
@@ -9085,7 +9100,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         template_processor=template_processor,
                     )
                 direction = sa.desc if order_desc else sa.asc
-                subq = subq.order_by(direction(ob))
+                # The series columns break metric ties at the cutoff: the
+                # ranking subquery is joined twice below, and without a
+                # deterministic order each join could pick different
+                # winners among tied series.
+                subq = subq.order_by(direction(ob), *inner_groupby_exprs)
                 subq = subq.limit(series_limit)
 
                 # A NULL group can rank in the top series, and plain ``=``
@@ -9111,65 +9130,92 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # ``= OR both IS NULL`` form rather than IS NOT DISTINCT
                 # FROM for the engines that lack the latter. The price is
                 # computing the ranking subquery twice; the alternative
-                # nested loop is far more expensive.
+                # nested loop is far more expensive. Engines whose joins
+                # only accept plain equalities opt out of the second join
+                # via ``supports_series_limit_null_join`` on their spec and
+                # keep the single-join query below.
                 subq_alias = subq.alias(SERIES_LIMIT_SUBQ_ALIAS)
-                null_subq_alias = subq.alias(SERIES_LIMIT_NULL_SUBQ_ALIAS)
                 on_clause = [
                     gby_obj == subq_alias.c[gby_name + "__"]
                     for gby_name, gby_obj in groupby_series_columns.items()
                 ]
-                null_on_clause = [
-                    sa.case(
-                        (
-                            or_(
-                                *(
-                                    gby_obj.is_(None)
-                                    for gby_obj in groupby_series_columns.values()
-                                )
-                            ),
-                            1,
-                        ),
-                        else_=2,
+                if not null_safe_series_join:
+                    # Single plain-equality join, as before the NULL-safe
+                    # join existed: LEFT JOIN when grouping others, INNER
+                    # JOIN otherwise. A NULL-containing top series does not
+                    # match and folds into "Others" (or is dropped) -- the
+                    # tradeoff for engines that cannot run the second join.
+                    tbl = tbl.join(
+                        subq_alias,
+                        and_(*on_clause),
+                        isouter=group_others_when_limit_reached,
                     )
-                    == null_subq_alias.c[SERIES_LIMIT_HAS_NULL_COLUMN],
-                    *(
-                        or_(
-                            gby_obj == null_subq_alias.c[gby_name + "__"],
-                            and_(
-                                gby_obj.is_(None),
-                                null_subq_alias.c[gby_name + "__"].is_(None),
-                            ),
+                    if group_others_when_limit_reached:
+
+                        def _create_join_condition(col_name: str, expr: Any) -> Any:
+                            # The subquery keys its columns by the expected
+                            # label, which differs from the SQL alias when
+                            # the engine shortened it
+                            subq_col = subq_alias.c[col_name + "__"]
+                            return subq_col.is_not(None)
+
+                        qry, select_exprs, groupby_all_columns, orderby_exprs = (
+                            _reconstruct_others_query(_create_join_condition)
                         )
-                        for gby_name, gby_obj in groupby_series_columns.items()
-                    ),
-                ]
-                tbl = tbl.join(subq_alias, and_(*on_clause), isouter=True).join(
-                    null_subq_alias, and_(*null_on_clause), isouter=True
-                )
-
-                def _matched_top_series() -> Any:
-                    # A row matched a top series iff either join's marker
-                    # column survived. Checking the series column itself
-                    # cannot tell a matched NULL group from an unmatched
-                    # row, and ``IS NOT NULL`` is not a safe marker test
-                    # either: engines that fill unmatched join columns with
-                    # type defaults instead of NULL (ClickHouse with
-                    # join_use_nulls=0) would keep every series.
-                    return or_(
-                        subq_alias.c[SERIES_LIMIT_MATCH_COLUMN] == 1,
-                        null_subq_alias.c[SERIES_LIMIT_MATCH_COLUMN] == 1,
-                    )
-
-                if group_others_when_limit_reached:
-
-                    def _create_join_condition(col_name: str, expr: Any) -> Any:
-                        return _matched_top_series()
-
-                    qry, select_exprs, groupby_all_columns, orderby_exprs = (
-                        _reconstruct_others_query(_create_join_condition)
-                    )
                 else:
-                    qry = qry.where(_matched_top_series())
+                    null_subq_alias = subq.alias(SERIES_LIMIT_NULL_SUBQ_ALIAS)
+                    null_on_clause = [
+                        sa.case(
+                            (
+                                or_(
+                                    *(
+                                        gby_obj.is_(None)
+                                        for gby_obj in groupby_series_columns.values()
+                                    )
+                                ),
+                                1,
+                            ),
+                            else_=2,
+                        )
+                        == null_subq_alias.c[SERIES_LIMIT_HAS_NULL_COLUMN],
+                        *(
+                            or_(
+                                gby_obj == null_subq_alias.c[gby_name + "__"],
+                                and_(
+                                    gby_obj.is_(None),
+                                    null_subq_alias.c[gby_name + "__"].is_(None),
+                                ),
+                            )
+                            for gby_name, gby_obj in groupby_series_columns.items()
+                        ),
+                    ]
+                    tbl = tbl.join(subq_alias, and_(*on_clause), isouter=True).join(
+                        null_subq_alias, and_(*null_on_clause), isouter=True
+                    )
+
+                    def _matched_top_series() -> Any:
+                        # A row matched a top series iff either join's marker
+                        # column survived. Checking the series column itself
+                        # cannot tell a matched NULL group from an unmatched
+                        # row, and ``IS NOT NULL`` is not a safe marker test
+                        # either: engines that fill unmatched join columns
+                        # with type defaults instead of NULL (ClickHouse with
+                        # join_use_nulls=0) would keep every series.
+                        return or_(
+                            subq_alias.c[SERIES_LIMIT_MATCH_COLUMN] == 1,
+                            null_subq_alias.c[SERIES_LIMIT_MATCH_COLUMN] == 1,
+                        )
+
+                    if group_others_when_limit_reached:
+
+                        def _create_join_condition(col_name: str, expr: Any) -> Any:
+                            return _matched_top_series()
+
+                        qry, select_exprs, groupby_all_columns, orderby_exprs = (
+                            _reconstruct_others_query(_create_join_condition)
+                        )
+                    else:
+                        qry = qry.where(_matched_top_series())
             else:
                 prequery_orderby = orderby
                 if series_limit_metric:

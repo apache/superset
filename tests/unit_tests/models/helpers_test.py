@@ -4137,6 +4137,75 @@ def test_series_limit_join_keeps_plain_equality(database: Database) -> None:
     assert "series_limit_null.superset_series_limit_has_null__" in sql, sql
     assert "category IS NULL" in sql, sql
     assert "series_limit_null.category__ IS NULL" in sql, sql
+    # The has-NULL flag is wrapped in MAX() so it is an aggregate: a bare
+    # expression over the group-by expressions is rejected by MySQL under
+    # ONLY_FULL_GROUP_BY.
+    assert "max(CASE WHEN (category IS NULL) THEN 1 ELSE 0 END)" in sql, sql
+    # Series columns break metric ties at the cutoff, so both joins of the
+    # ranking subquery pick the same winners among tied series.
+    assert "ORDER BY mme_inner__ DESC, category__" in sql, sql
+
+    # The same query must compile for the MySQL dialect, MAX() included.
+    from sqlalchemy.dialects import mysql
+
+    mysql_sql = str(
+        sqla_query.sqla_query.compile(
+            dialect=mysql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "max(CASE WHEN (category IS NULL) THEN 1 ELSE 0 END)" in mysql_sql, mysql_sql
+    assert "ORDER BY mme_inner__ DESC, category__" in mysql_sql, mysql_sql
+
+
+def test_series_limit_null_join_can_be_disabled_by_engine_spec(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Engines whose joins only accept plain equalities (Druid) opt out of the
+    NULL-safe second join via ``supports_series_limit_null_join``. The query
+    then keeps the single plain-equality join -- no second join, no marker
+    or has-NULL columns -- and a NULL-containing top series folds into
+    "Others" as it did before the second join existed.
+    """
+    import sqlite3
+
+    table = _series_limit_null_table(database)
+    mocker.patch.object(table.db_engine_spec, "supports_series_limit_null_join", False)
+
+    for group_others in (False, True):
+        sqla_query = table.get_sqla_query(
+            groupby=["category"],
+            metrics=["count"],
+            series_columns=["category"],
+            series_limit=2,
+            group_others_when_limit_reached=group_others,
+            extras={},
+            is_timeseries=False,
+        )
+        sql = _compile(database, sqla_query)
+
+        assert sql.count(" JOIN ") == 1, sql
+        assert "category = series_limit.category__" in sql, sql
+        assert "AS series_limit_null" not in sql, sql
+        assert "superset_series_limit_has_null__" not in sql, sql
+        assert "superset_series_limit_match__" not in sql, sql
+        # LEFT JOIN only when grouping others, INNER JOIN otherwise.
+        assert ("LEFT OUTER JOIN" in sql) is group_others, sql
+
+        if group_others:
+            connection = sqlite3.connect(":memory:")
+            connection.execute("CREATE TABLE series_limit_null_t (category TEXT)")
+            connection.executemany(
+                "INSERT INTO series_limit_null_t VALUES (?)",
+                [(None,)] * 5 + [("A",)] * 3 + [("B",)],
+            )
+            # The NULL group ranks first but cannot match the plain
+            # equality join, so it folds into "Others" with "B".
+            assert set(connection.execute(sql).fetchall()) == {
+                ("A", 3),
+                ("Others", 6),
+            }, sql
 
 
 def test_series_limit_multi_dimension_null_groups(database: Database) -> None:
