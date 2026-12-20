@@ -46,6 +46,7 @@ from superset.commands.base import BaseCommand
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import db
 from superset.utils.decorators import on_error, transaction
+from superset.versioning.etag import raise_for_stale_write
 from superset.versioning.queries import find_active_by_uuid, resolve_version
 from superset.versioning.restore import restore_version, RestoreResult
 from superset.versioning.utils import capture_enabled
@@ -75,9 +76,24 @@ class BaseRestoreVersionCommand(BaseCommand):
     forbidden_exc: ClassVar[type[Exception]]
     failed_exc: ClassVar[type[Exception]]
 
-    def __init__(self, entity_uuid: UUID, version_uuid: UUID) -> None:
+    def __init__(
+        self,
+        entity_uuid: UUID,
+        version_uuid: UUID,
+        *,
+        enforce_if_match: bool = False,
+    ) -> None:
+        """
+        :param enforce_if_match: Check the request's ``If-Match`` header
+            against the entity's live version once the entity is locked, and
+            raise :class:`~superset.versioning.etag.StaleEntityError` when it
+            no longer matches. The REST endpoint sets it when the request
+            carries the header; callers without a request (MCP tools) leave
+            it off.
+        """
         self._uuid = entity_uuid
         self._version_uuid = version_uuid
+        self._enforce_if_match = enforce_if_match
 
     def run(self) -> RestoreResult:
         # Build the transactional wrapper at call time so ``on_error`` can
@@ -87,7 +103,7 @@ class BaseRestoreVersionCommand(BaseCommand):
         # ``catches`` widens past the SQLAlchemyError default so the
         # restore engine's fail-closed registry guard (``LookupError``
         # for a model missing from ``_RESTORE_RELATIONS``) maps to
-        # ``failed_exc`` → 422 instead of a raw 500 (sc-115326). The
+        # ``failed_exc`` → 422 instead of a raw 500. The
         # tuple is deliberately this narrow: other non-SQLAlchemy
         # exceptions must keep passing through untouched for the
         # endpoint to map explicitly.
@@ -143,8 +159,8 @@ class BaseRestoreVersionCommand(BaseCommand):
         # 404 — not the transaction wrapper's generic 422, and not via a
         # refresh() whose missing-row failure is a hard-to-catch
         # InvalidRequestError. This is the pessimistic (serialise) half; the
-        # restore endpoint does not yet also honor an If-Match precondition to
-        # *detect* (rather than serialise) a concurrent edit — a follow-up.
+        # optional If-Match check below is the optimistic half, which *detects*
+        # a concurrent edit the client never saw.
         #
         # This is deliberately its own formulation rather than
         # ``versioning.api_helpers.lock_entity_for_update`` (the conditional-
@@ -169,6 +185,10 @@ class BaseRestoreVersionCommand(BaseCommand):
         )
         if entity is None:
             raise self.not_found_exc()
+        live = self._before_revert(entity)
+
+        if self._enforce_if_match:
+            self._raise_for_stale_entity(entity)
 
         resolved = resolve_version(
             self.model_cls, self._uuid, self._version_uuid, entity=entity
@@ -216,7 +236,46 @@ class BaseRestoreVersionCommand(BaseCommand):
             # before the lock is already caught by the locking query above;
             # this covers the narrower window after it.)
             raise self.not_found_exc()
+        self._after_revert(entity, live)
         return result
+
+    def _before_revert(self, entity: Any) -> Any:
+        """What ``_after_revert`` needs from the live row, read under its lock.
+        Subclasses override; the default reads nothing."""
+        return None
+
+    def _after_revert(self, entity: Any, live: Any) -> None:
+        """Check the reverted ``entity`` before the restore commits; raising
+        rolls the whole restore back. Subclasses override; the default checks
+        nothing."""
+
+    def _raise_for_stale_entity(self, entity: Any) -> None:
+        """Refuse the restore when the request's ``If-Match`` is stale.
+
+        Runs after the entity's row lock, so no other writer can move the
+        live version between this check and the revert. The validator is the
+        same one the dataset PUT compares (``concurrency_token_from`` over a
+        locking read of the live transaction id), so an ``ETag`` read from
+        any versioning endpoint or PUT response round-trips here.
+        """
+        # pylint: disable=import-outside-toplevel
+        # Local import: api_helpers pulls the DAO/schema graph this module
+        # otherwise stays out of at import time.
+        from superset.versioning.api_helpers import (
+            concurrency_token_from,
+            current_entity_version_info,
+        )
+
+        raise_for_stale_write(
+            concurrency_token_from(
+                current_entity_version_info(
+                    self.model_cls,
+                    entity.id,
+                    self._uuid,
+                    lock_for_stale_check=True,
+                )
+            )
+        )
 
     def validate(self) -> Any:
         # With capture off, Continuum's write listeners are detached: a

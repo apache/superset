@@ -24,6 +24,7 @@ import { debounce } from 'lodash-es';
 import { Constants, Button, Icons, Input } from '@superset-ui/core/components';
 import { CopyToClipboard } from 'src/components';
 import {
+  ColumnDefinition,
   prepareCopyToClipboardTabularData,
   TabularDataRow,
 } from 'src/utils/common';
@@ -51,7 +52,7 @@ export const CopyToClipboardButton = ({
   disabled = false,
 }: {
   data?: TabularDataRow[];
-  columns?: string[];
+  columns?: (string | ColumnDefinition)[];
   disabled?: boolean;
 }) => {
   const theme = useTheme();
@@ -135,7 +136,7 @@ export const FilterInput = ({
         inputRef.current.focus();
       }
     }
-  }, []);
+  }, [shouldFocus]);
 
   const theme = useTheme();
   const debouncedChangeHandler = useMemo(

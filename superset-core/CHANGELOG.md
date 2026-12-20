@@ -29,6 +29,8 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 ### Added
 
+- `CompatibilityEvidence` and `SemanticView.get_compatibility_evidence()` for
+  optional, cache-only finite evidence that bounds Explore compatibility guidance.
 - Semantic-layer provider contracts for execution context
   (`superset_core.semantic_layers.context`), cache identity and result-cache
   versioning, provider HTTP transport (`superset_core.semantic_layers.transport`),
@@ -41,6 +43,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   `ADHOC_COLUMN_EXPRESSIONS` member is importable but reserved: declaring it
   grants no capability.
 - `StatementResult.truncated` in `superset_core.queries.types`.
+- `SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED`, for a query whose requested
+  rows lie past the provider's retrieval limit. See the
+  [query-error guide](../docs/developer_docs/semantic-query-errors.md).
 - `SemanticResultCompletenessError` for providers that cannot guarantee a complete
   result. See the [result-completeness guide](../docs/developer_docs/semantic-result-completeness.md).
 - A provider conformance test kit in `superset_core.semantic_layers.testing`; install
@@ -48,6 +53,15 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   that a provider refuses a caller-widened grain or native operand, compares
   grained ranges raw and grained equality by bucket, and declares grain
   defaults inside its grains.
+- Conformance kit checks for row counts (`rowcount` equal to the result
+  window), every grain the `grain` case's member declares in its query
+  context, and a declared `selection_identity_version`, plus opt-in checks, each enabled by
+  its own fixture, that a value list or an unlimited table past the
+  provider's own ceiling is whole, raises `SemanticResultCompletenessError`,
+  or (for tables) refuses with `RESULT_LIMIT_EXCEEDED` before returning rows,
+  and that a query missing a member's time requirement is refused before it
+  runs. The kit's docstring and guide now state that a conformance pass is not
+  an accuracy pass.
 - `SemanticQueryErrorCode.UNALIGNED_TIME_RANGE` for a range filter whose bound
   falls inside a period the metrics can only answer whole (for example
   mid-month on a month-only metric). The host shows fixed guidance to choose
@@ -69,9 +83,15 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   bundle. The matching host returns them as `short_name` and `logo_url` from
   `GET /api/v1/semantic_layer/types`. See
   [display name and logo](../docs/developer_docs/extensions/extension-points/semantic-layers.md#display-name-and-logo).
+- `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
+  read-only, before they save a canvas that changed a widget of that type, such
+  as what it asks of viewers. No notes by default.
 
 ### Compatibility
 
+- The conformance kit's row-count, declared-grain and selection identity
+  checks run on the fixtures providers already supply, so a provider that
+  passed the kit before can fail them. See `UPDATING.md`.
 - Breaking semantic-layer contract: `Dimension.grain` is removed. Each catalog
   `Dimension` is one member per `name` that declares its supported `grains`,
   whether native operands are allowed (`allows_default_grain`) and the

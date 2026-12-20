@@ -58,9 +58,6 @@ export class Select {
     return new Select(page, locator);
   }
 
-  /**
-   * Gets the select element locator
-   */
   get element(): Locator {
     return this.locator;
   }
@@ -119,9 +116,6 @@ export class Select {
       });
   }
 
-  /**
-   * Opens the dropdown
-   */
   async open(): Promise<void> {
     await this.locator.click();
   }
@@ -197,23 +191,14 @@ export class Select {
     }
   }
 
-  /**
-   * Clears the current selection
-   */
   async clear(): Promise<void> {
     await this.locator.clear();
   }
 
-  /**
-   * Checks if the select is visible
-   */
   async isVisible(): Promise<boolean> {
     return this.locator.isVisible();
   }
 
-  /**
-   * Checks if the select is enabled
-   */
   async isEnabled(): Promise<boolean> {
     return this.locator.isEnabled();
   }

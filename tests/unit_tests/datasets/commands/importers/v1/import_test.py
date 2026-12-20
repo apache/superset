@@ -54,11 +54,187 @@ from superset.exceptions import SupersetParseError, SupersetSecurityException
 from superset.models.core import Database
 from superset.utils import json
 from superset.utils.core import override_user
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag, span_policy
 from tests.integration_tests.fixtures.importexport import (
     database_config,
     dataset_config as dataset_fixture,
 )
 from tests.unit_tests.conftest import with_feature_flags
+
+
+@pytest.mark.parametrize("managed", [False, True])
+@pytest.mark.parametrize(
+    "overwrite,deleted", [(True, False), (False, False), (False, True)]
+)
+def test_import_dataset_changed_database(
+    mocker: MockerFixture,
+    session: Session,
+    managed: bool,
+    overwrite: bool,
+    deleted: bool,
+) -> None:
+    """A database change preserves the dataset and its chart references."""
+    from flask_appbuilder.security.sqla.models import ViewMenu
+
+    from superset.models.slice import Slice
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    SqlaTable.metadata.create_all(session.get_bind())
+    source = Database(database_name="source", sqlalchemy_uri="sqlite://")
+    target = Database(database_name="target", sqlalchemy_uri="sqlite://")
+    session.add_all([source, target])
+    session.flush()
+    config = {
+        "uuid": uuid.uuid4(),
+        "table_name": "moving_dataset",
+        "schema": "main",
+        "catalog": "primary",
+        "sql": "SELECT 1 AS id",
+        "database_id": source.id,
+        "is_managed_externally": managed,
+        "columns": [
+            {"column_name": "id", "type": "INTEGER", "uuid": str(uuid.uuid4())}
+        ],
+        "metrics": [
+            {
+                "metric_name": "count",
+                "expression": "COUNT(*)",
+                "uuid": str(uuid.uuid4()),
+            }
+        ],
+    }
+    original = import_dataset(copy.deepcopy(config))
+    chart = Slice(
+        slice_name="attached chart", datasource_id=original.id, datasource_type="table"
+    )
+    session.add(chart)
+    if deleted:
+        original.deleted_at = datetime(2026, 1, 1)
+    session.flush()
+    original_id = original.id
+    column_identity = (original.columns[0].id, original.columns[0].uuid)
+    metric_identity = (original.metrics[0].id, original.metrics[0].uuid)
+    original_perm = original.perm
+    assert original.database is source
+    config["database_id"] = target.id
+
+    imported = import_dataset(copy.deepcopy(config), overwrite=overwrite)
+    assert imported.database is (target if overwrite or deleted else source)
+    session.flush()
+    session.expire_all()
+
+    assert imported.id == original_id
+    assert imported.uuid == config["uuid"]
+    assert imported.database_id == (target.id if overwrite or deleted else source.id)
+    assert imported.database.id == imported.database_id
+    assert imported.is_managed_externally == managed
+    assert imported.deleted_at is None
+    assert chart.datasource_id == original_id
+    assert imported.perm == imported.get_perm()
+    assert chart.perm == imported.perm
+    assert (imported.columns[0].id, imported.columns[0].uuid) == column_identity
+    assert (imported.metrics[0].id, imported.metrics[0].uuid) == metric_identity
+    assert imported.schema_perm == imported.get_schema_perm()
+    assert imported.catalog_perm == security_manager.get_catalog_perm(
+        imported.database.database_name, imported.catalog
+    )
+    assert chart.schema_perm == imported.schema_perm
+    assert chart.catalog_perm == imported.catalog_perm
+    assert session.query(ViewMenu).filter_by(name=imported.perm).count() == 1
+    if overwrite or deleted:
+        assert session.query(ViewMenu).filter_by(name=original_perm).count() == 0
+    assert session.query(SqlaTable).filter_by(uuid=config["uuid"]).count() == 1
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("collision_deleted", [False, True])
+@pytest.mark.parametrize("collision_on_target", [False, True])
+def test_import_dataset_changed_database_collision(
+    mocker: MockerFixture,
+    session: Session,
+    deleted: bool,
+    collision_deleted: bool,
+    collision_on_target: bool,
+) -> None:
+    """Check the destination database before moving or restoring a dataset."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    SqlaTable.metadata.create_all(session.get_bind())
+    source = Database(database_name="source", sqlalchemy_uri="sqlite://")
+    target = Database(database_name="target", sqlalchemy_uri="sqlite://")
+    session.add_all([source, target])
+    session.flush()
+    original = SqlaTable(table_name="moving_dataset", schema="main", database=source)
+    collision = SqlaTable(
+        table_name="target_name",
+        schema="main",
+        database=target if collision_on_target else source,
+    )
+    session.add_all([original, collision])
+    if deleted:
+        original.deleted_at = datetime(2026, 1, 1)
+    if collision_deleted:
+        collision.deleted_at = datetime(2026, 1, 1)
+    session.flush()
+    config = {
+        "uuid": original.uuid,
+        "table_name": "target_name",
+        "schema": original.schema,
+        "database_id": target.id,
+    }
+
+    if collision_on_target:
+        with pytest.raises(ImportFailedError, match="another.*dataset"):
+            import_dataset(config, overwrite=True)
+        assert original.database_id == source.id
+        assert (original.deleted_at is not None) == deleted
+    else:
+        imported = import_dataset(config, overwrite=True)
+        assert imported.id == original.id
+        assert imported.database_id == target.id
+        assert imported.table_name == "target_name"
+        assert imported.deleted_at is None
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("null_key", ["schema", "catalog"])
+def test_import_dataset_changed_database_ambiguous_null_identity(
+    mocker: MockerFixture, session: Session, deleted: bool, null_key: str
+) -> None:
+    """An ambiguous lookup must not report success without moving the dataset."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    SqlaTable.metadata.create_all(session.get_bind())
+    source = Database(database_name="source", sqlalchemy_uri="sqlite://")
+    target = Database(database_name="target", sqlalchemy_uri="sqlite://")
+    original = SqlaTable(
+        table_name="moving_dataset", schema="main", catalog="primary", database=source
+    )
+    other = SqlaTable(
+        table_name="moving_dataset", schema="main", catalog="primary", database=target
+    )
+    setattr(other, null_key, "other")
+    if deleted:
+        original.deleted_at = datetime(2026, 1, 1)
+    session.add_all([source, target, original, other])
+    session.flush()
+    config = {
+        "uuid": str(original.uuid),
+        "table_name": original.table_name,
+        "schema": "main",
+        "catalog": "primary",
+        "database_id": target.id,
+        null_key: None,
+    }
+
+    with pytest.raises(ImportFailedError, match="cannot be moved.*ambiguous"):
+        import_dataset(config, overwrite=True)
+
+    assert original.database_id == source.id
+    assert (original.deleted_at is not None) == deleted
+    assert original.schema == "main"
+    assert original.catalog == "primary"
 
 
 def test_import_dataset(mocker: MockerFixture, session: Session) -> None:
@@ -889,10 +1065,6 @@ def test_import_dataset_database_repoint_runs_binding_check(
 
     mocker.patch.object(security_manager, "can_access", return_value=True)
     mocker.patch.object(security_manager, "is_editor", return_value=True)
-    # The access check runs before import_from_dict; stub the mutation so the
-    # test isolates whether the binding check ran (a real DB-identity change
-    # drives import_from_dict down an insert path that is orthogonal here).
-    mocker.patch.object(SqlaTable, "import_from_dict", return_value=existing)
     binding_checks: list[dict[str, Any]] = []
 
     def record(**kwargs: Any) -> None:
@@ -914,13 +1086,15 @@ def test_import_dataset_database_repoint_runs_binding_check(
             "columns": [],
         }
     )
-    import_dataset(config, overwrite=True)
+    imported = import_dataset(config, overwrite=True)
 
     assert len(binding_checks) == 1
     # Authorized against the REQUESTED connection, not the stored one.
     assert binding_checks[0]["database"] is db_b
     assert binding_checks[0]["table"].table == "orders"
     assert binding_checks[0].get("allow_editorship") is False
+    assert imported.id == existing.id
+    assert imported.database_id == db_b.id
 
 
 def test_import_dataset_template_params_only_change_runs_binding_check(
@@ -4142,6 +4316,324 @@ def test_an_unfinished_transform_survives_the_export_import_round_trip(
     drop_unusable_partition_transforms(config)
 
     assert config["columns"][0]["partition_value_transform"] == transform
+
+
+DATASET_FILE = "datasets/imported_dataset.yaml"
+
+
+def set_limits(mocker: MockerFixture, enabled: bool, global_policy: Any) -> None:
+    set_limits_flag(mocker, enabled)
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": global_policy})
+
+
+@pytest.fixture
+def time_range_limits_enabled(mocker: MockerFixture, session: Session) -> None:
+    set_limits(mocker, True, DEMO_GLOBAL)
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    SqlaTable.metadata.create_all(session.get_bind())
+
+
+def dataset_bundle(limits: Any = None) -> dict[str, str]:
+    import yaml
+
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        metadata_files,
+    )
+
+    dataset = copy.deepcopy(dataset_fixture)
+    if limits is not None:
+        dataset["extra"] = {"time_range_limits": limits}
+    return {
+        "metadata.yaml": yaml.safe_dump(metadata_files["dataset"]),
+        "databases/imported_database.yaml": yaml.safe_dump(database_config),
+        DATASET_FILE: yaml.safe_dump(dataset),
+    }
+
+
+def count_rows() -> tuple[int, int]:
+    return db.session.query(Database).count(), db.session.query(SqlaTable).count()
+
+
+@pytest.mark.parametrize(
+    ("limits", "field", "message"),
+    [
+        (
+            span_policy(13),
+            "max_span.quantity",
+            "Dataset maximum span must be 12 weeks or less.",
+        ),
+        (
+            span_policy(3, "P1M"),
+            "max_span.quantity",
+            "Dataset maximum span must be 12 weeks or less.",
+        ),
+        (
+            span_policy(2017, "PT1H"),
+            "max_span.quantity",
+            "Dataset maximum span must be 12 weeks or less.",
+        ),
+    ],
+)
+def test_import_v1_dataset_rejects_a_looser_extra(
+    time_range_limits_enabled: None, limits: Any, field: str, message: str
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    with pytest.raises(CommandInvalidError) as excinfo:
+        ImportDatasetsCommand(dataset_bundle(limits)).run()
+
+    assert excinfo.value.normalized_messages()[DATASET_FILE] == {
+        "extra": {f"time_range_limits.{field}": [message]}
+    }
+    assert count_rows() == (0, 0)
+
+
+def test_import_v1_dataset_accepts_a_stricter_extra_in_another_unit(
+    time_range_limits_enabled: None,
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+
+    ImportDatasetsCommand(dataset_bundle(span_policy(2, "P1M"))).run()
+    dataset = db.session.query(SqlaTable).one()
+    assert json.loads(dataset.extra)["time_range_limits"] == span_policy(2, "P1M")
+
+
+def test_import_v1_dataset_rejects_a_bad_shape(time_range_limits_enabled: None) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    with pytest.raises(CommandInvalidError) as excinfo:
+        ImportDatasetsCommand(dataset_bundle(span_policy(0))).run()
+
+    messages = excinfo.value.normalized_messages()[DATASET_FILE]
+    assert list(messages["extra"]) == ["time_range_limits.max_span.quantity"]
+    assert count_rows() == (0, 0)
+
+
+def test_import_v1_dataset_without_extra_or_a_valid_one_is_imported(
+    time_range_limits_enabled: None,
+) -> None:
+    import yaml
+
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+
+    contents = dataset_bundle()
+    config = yaml.safe_load(contents[DATASET_FILE])
+    del config["extra"]
+    contents[DATASET_FILE] = yaml.safe_dump(config)
+    ImportDatasetsCommand(contents).run()
+    assert db.session.query(SqlaTable).one().extra is None
+
+    ImportDatasetsCommand(dataset_bundle(span_policy(9)), overwrite=True).run()
+    dataset = db.session.query(SqlaTable).one()
+    assert json.loads(dataset.extra)["time_range_limits"] == span_policy(9)
+
+
+def test_import_v1_dataset_overwrite_keeps_an_unchanged_stale_extra(
+    time_range_limits_enabled: None,
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+    from tests.integration_tests.fixtures.importexport import database_config
+
+    stale = span_policy(20)
+    database = Database(
+        database_name=database_config["database_name"],
+        uuid=uuid.UUID(database_config["uuid"]),
+        sqlalchemy_uri="sqlite://",
+    )
+    db.session.add(
+        SqlaTable(
+            table_name="stale",
+            uuid=uuid.UUID(dataset_fixture["uuid"]),
+            database=database,
+            extra=json.dumps({"time_range_limits": stale}),
+        )
+    )
+    db.session.flush()
+
+    ImportDatasetsCommand(dataset_bundle(stale), overwrite=True).run()
+
+    dataset = db.session.query(SqlaTable).one()
+    assert dataset.table_name == "imported_dataset"
+    assert json.loads(dataset.extra)["time_range_limits"] == stale
+
+    with pytest.raises(CommandInvalidError):
+        ImportDatasetsCommand(dataset_bundle(span_policy(21)), overwrite=True).run()
+    db.session.refresh(dataset)
+    assert json.loads(dataset.extra)["time_range_limits"] == stale
+
+
+def _stored_dataset(limits: Any, **fields: Any) -> SqlaTable:
+    from tests.integration_tests.fixtures.importexport import database_config
+
+    database = Database(
+        database_name=database_config["database_name"],
+        uuid=uuid.UUID(database_config["uuid"]),
+        sqlalchemy_uri="sqlite://",
+    )
+    dataset = SqlaTable(
+        database=database,
+        extra=json.dumps({"time_range_limits": limits}),
+        **fields,
+    )
+    db.session.add(dataset)
+    db.session.commit()
+    return dataset
+
+
+def test_import_v1_dataset_restoring_a_soft_deleted_row_keeps_its_stale_extra(
+    time_range_limits_enabled: None,
+) -> None:
+    from datetime import datetime
+
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    stale = span_policy(20)
+    _stored_dataset(
+        stale,
+        table_name="stale",
+        uuid=uuid.UUID(dataset_fixture["uuid"]),
+        deleted_at=datetime(2026, 1, 1),
+    )
+
+    with pytest.raises(CommandInvalidError):
+        ImportDatasetsCommand(dataset_bundle(span_policy(21)), overwrite=True).run()
+
+    ImportDatasetsCommand(dataset_bundle(stale), overwrite=True).run()
+
+    dataset = db.session.query(SqlaTable).one()
+    assert dataset.deleted_at is None
+    assert json.loads(dataset.extra)["time_range_limits"] == stale
+
+
+def test_import_v1_dataset_matched_by_identity_keeps_its_stale_extra(
+    time_range_limits_enabled: None,
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    stale = span_policy(20)
+    existing = _stored_dataset(
+        stale,
+        table_name=dataset_fixture["table_name"],
+        schema=dataset_fixture["schema"],
+        catalog=dataset_fixture.get("catalog"),
+    )
+    assert str(existing.uuid) != dataset_fixture["uuid"]
+
+    with pytest.raises(CommandInvalidError):
+        ImportDatasetsCommand(dataset_bundle(span_policy(21)), overwrite=True).run()
+
+    ImportDatasetsCommand(dataset_bundle(stale), overwrite=True).run()
+
+    dataset = db.session.query(SqlaTable).one()
+    assert dataset.id == existing.id
+    assert json.loads(dataset.extra)["time_range_limits"] == stale
+
+
+def test_import_v1_dataset_flag_off_accepts_a_looser_extra(
+    time_range_limits_enabled: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+
+    set_limits(mocker, False, {})
+
+    ImportDatasetsCommand(dataset_bundle(span_policy(13))).run()
+    assert count_rows() == (1, 1)
+
+    ImportDatasetsCommand(dataset_bundle(span_policy(0)), overwrite=True).run()
+    assert count_rows() == (1, 1)
+
+
+def test_import_v1_dataset_no_global_accepts_any_eligible_rule(
+    time_range_limits_enabled: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+
+    set_limits(mocker, True, None)
+
+    ImportDatasetsCommand(dataset_bundle(span_policy(99, "P1Y"))).run()
+    assert count_rows() == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "global_policy",
+    [
+        {},
+        {**DEMO_GLOBAL, "max_look_back": None, "max_look_forward": None, "x": 1},
+        {
+            **DEMO_GLOBAL,
+            "max_look_back": {"quantity": 0, "time_grain": "P1D"},
+            "max_look_forward": {"quantity": 0, "time_grain": "P1D"},
+        },
+    ],
+    ids=["empty", "unknown-key", "zero-zero"],
+)
+def test_import_v1_dataset_bad_global_is_unavailable(
+    time_range_limits_enabled: None, mocker: MockerFixture, global_policy: Any
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
+
+    set_limits(mocker, True, global_policy)
+
+    with pytest.raises(TimeRangeLimitsUnavailableError):
+        ImportDatasetsCommand(dataset_bundle(span_policy(9))).run()
+    assert count_rows() == (0, 0)
+
+    set_limits(mocker, False, global_policy)
+    ImportDatasetsCommand(dataset_bundle(span_policy(9))).run()
+    assert count_rows() == (1, 1)
+
+
+def test_import_writes_audit_row(
+    time_range_limits_enabled: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+    from superset.models.core import Log
+    from superset.time_range_limits.audit import (
+        AUDIT_ACTION,
+        register_audit_listener,
+        remove_audit_listener,
+    )
+
+    mocker.patch.object(security_manager, "is_editor", return_value=True)
+    user = User(first_name="a", last_name="b", username="u", email="u@x", active=True)
+    db.session.add(user)
+    db.session.commit()
+    register_audit_listener(db.session)
+    try:
+        with (
+            current_app.test_request_context("/api/v1/dataset/import/"),
+            override_user(user),
+        ):
+            ImportDatasetsCommand(dataset_bundle(span_policy(9))).run()
+            ImportDatasetsCommand(dataset_bundle(span_policy(8)), overwrite=True).run()
+            ImportDatasetsCommand(dataset_bundle(span_policy(8)), overwrite=True).run()
+    finally:
+        remove_audit_listener(db.session)
+
+    dataset_id = db.session.query(SqlaTable).one().id
+    rows = db.session.query(Log).filter(Log.action == AUDIT_ACTION).order_by(Log.id)
+    assert [(row.user_id, row.dashboard_id, json.loads(row.json)) for row in rows] == [
+        (
+            user.id,
+            None,
+            {
+                "level": "dataset",
+                "dataset_id": dataset_id,
+                "old": old,
+                "new": new,
+                "path": "/api/v1/dataset/import/",
+            },
+        )
+        for old, new in [(None, span_policy(9)), (span_policy(9), span_policy(8))]
+    ]
 
 
 @with_feature_flags(PARTITION_FILTER_MAPPING=True)

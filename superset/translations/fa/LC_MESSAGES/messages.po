@@ -3876,6 +3876,9 @@ msgstr "پایه"
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 #, fuzzy
 msgid "Base exponent"
 msgstr "پورت پایگاه داده"
@@ -3905,6 +3908,9 @@ msgstr "سبک نقشه لایه پایه. به مستندات Mapbox مراجع
 #, fuzzy
 msgid "Base slope"
 msgstr "شیب پایه"
+
+msgid "Base title"
+msgstr ""
 
 #, fuzzy
 msgid "Base width"
@@ -5068,6 +5074,9 @@ msgstr "یک پایگاه داده انتخاب کنید..."
 msgid "Choose a delimiter"
 msgstr "یک جداکننده را انتخاب کنید"
 
+msgid "Choose a filter or the base title"
+msgstr ""
+
 msgid "Choose a metric for right axis"
 msgstr "یک معیار برای محور راست انتخاب کنید"
 
@@ -5959,6 +5968,9 @@ msgstr "پیکربندی تازه‌سازی خودکار داشبورد"
 #, fuzzy
 msgid "Configure caching and performance settings"
 msgstr "پیکربندی تنظیمات کش و عملکرد"
+
+msgid "Configure chart title"
+msgstr ""
 
 msgid "Configure custom time range"
 msgstr "تنظیم بازه زمانی سفارشی"
@@ -9176,6 +9188,9 @@ msgstr "گذرواژه جدید را وارد کنید"
 msgid "Enter a part of the object name"
 msgstr "آیا اشیا را پر کنیم؟"
 
+msgid "Enter a title template."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
@@ -9508,6 +9523,9 @@ msgid "Example export does not support charts or filters using semantic views."
 msgstr ""
 "خروجی گرفتن از نمونه، نمودارها یا فیلترهایی را که از نماهای معنایی "
 "استفاده می‌کنند پشتیبانی نمی‌کند."
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
 
 msgid "Examples"
 msgstr "نمونه‌ها"
@@ -11634,6 +11652,9 @@ msgstr "لایه را مخفی کنید"
 #, fuzzy
 msgid "Insert Layer title"
 msgstr "عنوان لایه را وارد کنید"
+
+msgid "Insert token"
+msgstr ""
 
 #, fuzzy
 msgid "Inside"
@@ -14249,6 +14270,9 @@ msgstr "هیچ رکوردی پیدا نشد"
 #, fuzzy
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "فعلاً هیچ فیلتری به این داشبورد اضافه نشده است."
+
+msgid "No native filters affect this chart."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17777,6 +17801,9 @@ msgstr "برای بازیابی یک نسخه، تغییرات ذخیره‌نش
 msgid "Save query"
 msgstr "ذخیره کوئری"
 
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Save the dataset before validating against data."
@@ -20972,6 +20999,11 @@ msgstr ""
 #, fuzzy
 msgid "The background color of the charts."
 msgstr "نام نمودار را اضافه کنید"
+
+msgid ""
+"The base title is shown when a referenced filter has no value or no "
+"longer affects this chart."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -24356,6 +24388,9 @@ msgstr "عنوان الزامی است"
 msgid "Title or Slug"
 msgstr "عنوان یا اسلاگ"
 
+msgid "Title template"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -25275,6 +25310,10 @@ msgstr "فواصل تازه‌سازی خودکار را تنظیم کنید"
 msgid "Update chart"
 msgstr "به‌روزرسانی نمودار"
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 msgid "Updating chart was stopped"
 msgstr "به‌روزرسانی نمودار متوقف شد"
 
@@ -25366,6 +25405,9 @@ msgid ""
 msgstr ""
 "از دستور زبان Handlebars برای ایجاد راهنمای ابزار سفارشی استفاده کنید. "
 "متغیرهای موجود بر اساس انتخاب محتوای راهنمای ابزار در بالا هستند."
+
+msgid "Use a dynamic title"
+msgstr ""
 
 msgid "Use a log scale"
 msgstr "از مقیاس لگاریتمی استفاده کنید"
@@ -25462,6 +25504,9 @@ msgstr "از این بخش استفاده کنید اگر می‌خواهید ر
 
 msgid "Use this to define a static color for all circles"
 msgstr "از این برای تعریف یک رنگ ثابت برای تمامی دایره‌ها استفاده کنید."
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
 
 msgid ""
 "Used internally to identify the plugin. Should be set to the package name"
@@ -27443,6 +27488,9 @@ msgstr "منطقه‌ی زوم"
 
 msgid "Zoom level of the map"
 msgstr "سطح زوم نقشه"
+
+msgid "[ untitled chart ]"
+msgstr ""
 
 msgid "[ untitled dashboard ]"
 msgstr "[ داشبورد بدون عنوان ]"

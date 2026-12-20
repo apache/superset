@@ -6,7 +6,9 @@ on:
       - "master"
       - "[0-9].[0-9]*"
   pull_request:
-    types: [synchronize, opened, reopened, ready_for_review]
+    # Not on ready_for_review: no job here skips drafts, and results stay
+    # on the commit, so marking a draft ready has nothing to re-check.
+    types: [synchronize, opened, reopened]
   # Nightly full-tree sweep. Per-PR runs only lint changed files, so a change
   # that invalidates an untouched file (e.g. a type change that breaks an
   # importing test) can pass every PR yet leave master red. This catches that.
@@ -179,11 +181,25 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-
+      # Prebuilt release binary pinned by sha256 (the Linux_x86_64 tarball
+      # entry in the release's checksums.txt). `go install` re-resolved and
+      # verified the module graph against sum.golang.org on every job, with
+      # no cache, and failed on transient errors there. Bump the version and
+      # pin together with the helm-docs `rev:` in .pre-commit-config.yaml.
       - name: Install helm-docs
-        run: go install github.com/norwoodj/helm-docs/cmd/helm-docs@v1.14.2
+        env:
+          HELM_DOCS_VERSION: "1.14.2"
+          HELM_DOCS_SHA256: a8cf72ada34fad93285ba2a452b38bdc5bd52cc9a571236244ec31022928d6cc
+        run: |
+          set -euo pipefail
+          tarball="${RUNNER_TEMP}/helm-docs.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 10 --max-time 120 \
+            -o "${tarball}" \
+            "https://github.com/norwoodj/helm-docs/releases/download/v${HELM_DOCS_VERSION}/helm-docs_${HELM_DOCS_VERSION}_Linux_x86_64.tar.gz"
+          echo "${HELM_DOCS_SHA256}  ${tarball}" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/helm-docs-bin"
+          tar -xzf "${tarball}" -C "${RUNNER_TEMP}/helm-docs-bin" helm-docs
+          echo "${RUNNER_TEMP}/helm-docs-bin" >> "${GITHUB_PATH}"
 
       - name: Setup Node.js
         if: steps.changed_files.outputs.needs_node == 'true'
@@ -250,7 +266,10 @@ jobs:
           CHANGED_FILES: ${{ steps.changed_files.outputs.files }}
         run: |
           set +e  # Don't exit immediately on failure
-          export SKIP=type-checking-frontend
+          # zizmor: the zizmor-action job in github-action-validator.yml is
+          # the CI gate for workflow security findings (uploaded to code
+          # scanning); the pre-commit hook stays for local use.
+          export SKIP=type-checking-frontend,zizmor
 
           case "${MODE}" in
             all)
