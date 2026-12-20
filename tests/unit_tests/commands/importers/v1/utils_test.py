@@ -641,6 +641,73 @@ class TestLoadConfigs:
             assert warnings == []
             assert file_name in configs
 
+    @pytest.mark.parametrize(
+        "tunnel_yaml",
+        ["ssh_tunnel: abc\n", "ssh_tunnel: null\n"],
+        ids=["string", "null"],
+    )
+    @pytest.mark.parametrize(
+        "secret_kwarg",
+        [
+            "ssh_tunnel_passwords",
+            "ssh_tunnel_private_keys",
+            "ssh_tunnel_priv_key_passwords",
+        ],
+    )
+    @pytest.mark.parametrize("ignore_unknown_fields", [False, True])
+    @pytest.mark.parametrize("prefix", ["charts", "datasets", "dashboards"])
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_non_mapping_ssh_tunnel_outside_databases_with_supplied_secret(
+        self,
+        mock_db: MagicMock,
+        prefix: str,
+        ignore_unknown_fields: bool,
+        secret_kwarg: str,
+        tunnel_yaml: str,
+    ) -> None:
+        """A tunnel credential supplied for a non-database file is still
+        written into ``ssh_tunnel``, so a non-mapping one there is a collected
+        ValidationError rather than a raw TypeError."""
+        from marshmallow import fields, Schema
+
+        from superset.commands.importers.v1.utils import load_configs
+
+        class AssetSchema(Schema):
+            uuid = fields.String(required=True)
+
+        mock_db.session.query.return_value.all.return_value = []
+
+        file_name = f"{prefix}/asset.yaml"
+        exceptions: list[ValidationError] = []
+        tunnel_secrets: dict[str, dict[str, str]] = {
+            "ssh_tunnel_passwords": {},
+            "ssh_tunnel_private_keys": {},
+            "ssh_tunnel_priv_key_passwords": {},
+        }
+        tunnel_secrets[secret_kwarg] = {file_name: "actual_secret"}
+
+        configs = load_configs(
+            contents={file_name: "uuid: abc-123\n" + tunnel_yaml},
+            schemas={f"{prefix}/": AssetSchema()},
+            passwords={},
+            exceptions=exceptions,
+            ssh_tunnel_passwords=tunnel_secrets["ssh_tunnel_passwords"],
+            ssh_tunnel_private_keys=tunnel_secrets["ssh_tunnel_private_keys"],
+            ssh_tunnel_priv_key_passwords=tunnel_secrets[
+                "ssh_tunnel_priv_key_passwords"
+            ],
+            encrypted_extra_secrets={},
+            ignore_unknown_fields=ignore_unknown_fields,
+            warnings=[],
+        )
+
+        assert file_name not in configs
+        assert len(exceptions) == 1
+        assert exceptions[0].messages[file_name] == {
+            "ssh_tunnel": ["Must be a mapping."]
+        }
+        assert "actual_secret" not in str(exceptions[0].messages)
+
     @patch("superset.commands.importers.v1.utils.db")
     def test_null_ssh_tunnel_without_supplied_secret_still_loads(
         self, mock_db: MagicMock

@@ -424,13 +424,11 @@ def load_configs(
                 # The tunnel credentials below are written into ``ssh_tunnel``
                 # and its endpoint is compared with the stored one, both before
                 # schema validation, so it has to be a mapping by then. A null
-                # tunnel is fine unless a credential for it was supplied. Only
-                # database files carry a tunnel; in any other file the key is
-                # left to the schema's unknown-field handling.
-                if (
-                    prefix == "databases"
-                    and "ssh_tunnel" in config
-                    and not isinstance(config["ssh_tunnel"], dict)
+                # tunnel is fine unless a credential for it was supplied. In
+                # files other than databases, a key with no credential supplied
+                # is left to the schema's unknown-field handling.
+                if "ssh_tunnel" in config and not isinstance(
+                    config["ssh_tunnel"], dict
                 ):
                     tunnel_credential_supplied = any(
                         file_name in supplied
@@ -440,7 +438,9 @@ def load_configs(
                             ssh_tunnel_priv_key_passwords,
                         )
                     )
-                    if config["ssh_tunnel"] is not None or tunnel_credential_supplied:
+                    if tunnel_credential_supplied or (
+                        prefix == "databases" and config["ssh_tunnel"] is not None
+                    ):
                         raise ValidationError({"ssh_tunnel": ["Must be a mapping."]})
                 incoming_tunnel = config.get("ssh_tunnel") or {}
                 stored_tunnel_server = db_ssh_tunnel_servers.get(
