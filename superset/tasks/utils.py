@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime
 from http.client import HTTPResponse
 from typing import Any, cast, Final, TYPE_CHECKING
 from urllib import request
@@ -236,25 +236,34 @@ def db_utcnow(connection: Connection | None = None) -> datetime:
     return db.session.scalar(query)
 
 
-def db_now_local(connection: Connection | None = None) -> datetime:
-    """Read the metastore's current time as this host's naive local time.
+def changed_on_now(connection: Connection | None = None) -> datetime:
+    """Return the value that stamps a task's ``changed_on``: the database clock.
 
-    ``changed_on`` (FAB AuditMixin) is naive local, so a task's ``changed_on`` on
-    a status transition and the ``status_changes`` poll cursor are both taken
-    from here: one clock (the database's) in the convention the column already
-    uses, whichever host does the stamping.
+    Naive UTC, not naive local like the AuditMixin's other columns. The
+    ``status_changes`` poll cursor is taken from here too (see
+    ``floored_status_cursor``), so the cursor and ``changed_on`` share one clock
+    and one convention whichever hosts stamp them and whatever their time zones.
+
+    :param connection: Connection to read on (a flush-time event passes its own);
+        defaults to the session
     """
-    utcnow = db_utcnow() if connection is None else db_utcnow(connection)
-    return utcnow.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+    return db_utcnow() if connection is None else db_utcnow(connection)
 
 
 def floored_status_cursor() -> datetime:
-    """Return the database's current time, as naive local, floored to seconds.
+    """Return the database's current time, as naive UTC, floored to seconds.
 
     Used as the ``status_changes`` poll cursor. It is stamped from the database
-    clock (see ``db_now_local``), the same clock a task's ``changed_on`` gets on
-    a status transition, so a web tier whose clock leads a worker's can't place
-    the cursor after a completion and make every poll skip it.
+    clock (see ``changed_on_now``), the same clock a task's ``changed_on`` gets
+    on every write, so a web tier whose clock leads a worker's can't place the
+    cursor after a completion and make every poll skip it.
+
+    Both sides are naive UTC, not naive local like the AuditMixin's other
+    columns: the cursor is stamped on a web host and ``changed_on`` on whichever
+    host writes the task, and hosts in different time zones would otherwise
+    disagree on the same instant by their offset (a worker west of the web tier
+    would land a completion under the cursor, one east of it would re-deliver
+    it every poll until the offset passed).
 
     ``changed_on`` is stored at the metastore column's precision, and MySQL
     ``DATETIME`` truncates to whole seconds, so a sub-second cursor could sit
@@ -264,9 +273,9 @@ def floored_status_cursor() -> datetime:
     status cursor (the 202 handshake and each poll response) share this helper so
     the clock and precision contract lives in one place.
 
-    :returns: Current database time in naive local, sub-second precision dropped
+    :returns: Current database time in naive UTC, sub-second precision dropped
     """
-    return db_now_local().replace(microsecond=0)
+    return changed_on_now().replace(microsecond=0)
 
 
 def generate_random_task_key() -> str:

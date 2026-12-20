@@ -1302,15 +1302,8 @@ def test_poll_sees_completion_when_web_tier_clock_runs_ahead(
 DB_CLOCK_UTC = datetime(2026, 8, 26, 12, 0, 0)
 
 
-def _db_clock_local() -> datetime:
-    """``DB_CLOCK_UTC`` in this host's naive local time (``changed_on``'s form)."""
-    from datetime import timezone
-
-    return DB_CLOCK_UTC.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
-
-
 def test_status_cursor_comes_from_database_clock(mocker: MockerFixture) -> None:
-    """The poll cursor is the database clock in naive local time, floored."""
+    """The poll cursor is the database clock in naive UTC, floored."""
     from superset.tasks.utils import floored_status_cursor
 
     mocker.patch(
@@ -1318,7 +1311,7 @@ def test_status_cursor_comes_from_database_clock(mocker: MockerFixture) -> None:
         return_value=DB_CLOCK_UTC.replace(microsecond=750_000),
     )
 
-    assert floored_status_cursor() == _db_clock_local()
+    assert floored_status_cursor() == DB_CLOCK_UTC
 
 
 def test_conditional_status_update_stamps_changed_on_from_database_clock(
@@ -1344,7 +1337,7 @@ def test_conditional_status_update_stamps_changed_on_from_database_clock(
     )
 
     session_with_task.refresh(task)
-    assert task.changed_on == _db_clock_local()
+    assert task.changed_on == DB_CLOCK_UTC
 
 
 def test_abort_pending_task_stamps_changed_on_from_database_clock(
@@ -1370,7 +1363,7 @@ def test_abort_pending_task_stamps_changed_on_from_database_clock(
 
     session_with_task.refresh(task)
     assert task.status == TaskStatus.ABORTED.value
-    assert task.changed_on == _db_clock_local()
+    assert task.changed_on == DB_CLOCK_UTC
 
 
 def test_set_properties_and_payload_stamps_changed_on_from_database_clock(
@@ -1393,7 +1386,7 @@ def test_set_properties_and_payload_stamps_changed_on_from_database_clock(
     )
 
     session_with_task.refresh(task)
-    assert task.changed_on == _db_clock_local()
+    assert task.changed_on == DB_CLOCK_UTC
 
 
 def test_set_status_writes_changed_on_equal_to_the_loaded_value(
@@ -1407,7 +1400,7 @@ def test_set_status_writes_changed_on_equal_to_the_loaded_value(
         task_key="db-clock-same-second-task",
         status=TaskStatus.PENDING,
     )
-    task.changed_on = _db_clock_local()
+    task.changed_on = DB_CLOCK_UTC
     session_with_task.flush()
     session_with_task.refresh(task)
     mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
@@ -1417,7 +1410,7 @@ def test_set_status_writes_changed_on_equal_to_the_loaded_value(
 
     session_with_task.refresh(task)
     assert task.status == TaskStatus.ABORTED.value
-    assert task.changed_on == _db_clock_local()
+    assert task.changed_on == DB_CLOCK_UTC
 
 
 @pytest.mark.parametrize("write", ["status", "payload"])
@@ -1542,7 +1535,7 @@ def test_orm_task_writes_stamp_changed_on_from_database_clock(
     session_with_task.flush()
 
     session_with_task.refresh(task)
-    assert task.changed_on == _db_clock_local()
+    assert task.changed_on == DB_CLOCK_UTC
 
 
 def test_orm_task_write_locks_the_row_before_reading_the_clock(
@@ -1652,12 +1645,12 @@ def test_second_orm_write_under_the_same_clock_value_keeps_the_database_stamp(
     task.update_properties({"dedupe_count": 1})
     session_with_task.flush()
     session_with_task.refresh(task)
-    assert task.changed_on == _db_clock_local()
+    assert task.changed_on == DB_CLOCK_UTC
 
     task.update_properties({"dedupe_count": 2})
     session_with_task.flush()
     session_with_task.refresh(task)
-    assert task.changed_on == _db_clock_local()
+    assert task.changed_on == DB_CLOCK_UTC
 
 
 def test_collection_only_change_does_not_move_changed_on(
@@ -1695,11 +1688,78 @@ def test_orm_task_write_reads_the_clock_on_the_flush_connection(
         task_key="unmocked-clock-task",
         status=TaskStatus.IN_PROGRESS,
     )
-    before = datetime.now().replace(microsecond=0)
+    before = naive_utcnow().replace(microsecond=0)
 
     task.update_properties({"dedupe_count": 1})
     session_with_task.flush()
     session_with_task.refresh(task)
 
     assert before - timedelta(seconds=1) <= task.changed_on
-    assert task.changed_on <= datetime.now() + timedelta(seconds=1)
+    assert task.changed_on <= naive_utcnow() + timedelta(seconds=1)
+
+
+@pytest.mark.parametrize(
+    ("web_tz", "worker_tz"),
+    [
+        ("UTC", "UTC"),
+        ("UTC", "America/New_York"),
+        ("Asia/Tokyo", "UTC"),
+    ],
+)
+def test_poll_sees_completion_across_host_time_zones(
+    session_with_task: Session,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    web_tz: str,
+    worker_tz: str,
+) -> None:
+    """A web host and a worker in different time zones must agree on the poll:
+    the cursor is stamped on the web host, ``changed_on`` on the worker, and a
+    completion after the cursor is delivered exactly once."""
+    from superset.daos.tasks import TaskDAO
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("Changing the process timezone requires tzset")
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    # One database clock, advancing a minute per read.
+    ticks = iter(DB_CLOCK_UTC + timedelta(minutes=n) for n in range(100))
+    mocker.patch("superset.tasks.utils.db_utcnow", side_effect=lambda *_: next(ticks))
+
+    def on_host(tz_name: str) -> None:
+        monkeypatch.setenv("TZ", tz_name)
+        time.tzset()
+
+    try:
+        on_host(worker_tz)
+        create_task(
+            session_with_task,
+            task_uuid=TASK_UUID,
+            task_key="cross-zone-task",
+            status=TaskStatus.IN_PROGRESS,
+        )
+        session_with_task.flush()
+
+        on_host(web_tz)
+        _, cursor = TaskDAO.get_statuses_changed_since(None)
+
+        on_host(worker_tz)
+        assert TaskDAO.conditional_status_update(
+            task_uuid=TASK_UUID,
+            new_status=TaskStatus.SUCCESS,
+            expected_status=TaskStatus.IN_PROGRESS,
+            set_ended_at=True,
+        )
+
+        on_host(web_tz)
+        statuses, cursor = TaskDAO.get_statuses_changed_since(cursor)
+        assert statuses == {
+            str(TASK_UUID): {"status": TaskStatus.SUCCESS.value, "progress": None}
+        }
+        # Delivered once: the next poll has nothing new.
+        statuses, _ = TaskDAO.get_statuses_changed_since(cursor)
+        assert statuses == {}
+    finally:
+        monkeypatch.delenv("TZ", raising=False)
+        time.tzset()

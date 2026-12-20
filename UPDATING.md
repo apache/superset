@@ -24,6 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
+- GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, read from
+  the metastore's clock, like `started_at` and `ended_at`, instead of the
+  writing host's local time. `created_on` is unchanged. On hosts whose time zone
+  isn't UTC, a task's `changed_on` in the API now differs from earlier values
+  by the host's UTC offset. The async status poll compares it with a cursor in
+  the same convention, so web and worker hosts in different time zones agree.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)

@@ -35,7 +35,7 @@ from superset.models.tasks import Task
 from superset.tasks.constants import ABORTABLE_STATES, ACTIVE_STATES, TERMINAL_STATES
 from superset.tasks.filters import TaskFilter
 from superset.tasks.utils import (
-    db_now_local,
+    changed_on_now,
     db_utcnow,
     db_utcnow_sql,
     floored_status_cursor,
@@ -293,7 +293,7 @@ class TaskDAO(BaseDAO[Task]):
 
         # Watermark for the *next* poll, captured before the read so a change
         # landing during the query is caught next time (>= is inclusive), never
-        # skipped. Same clock (the database's, as naive local) that stamps
+        # skipped. Same clock (the database's, as naive UTC) that stamps
         # ``changed_on`` on a status transition, floored to whole seconds (see
         # the baseline case above).
         next_cursor = floored_status_cursor()
@@ -924,7 +924,7 @@ class TaskDAO(BaseDAO[Task]):
         # Progress is delivered by the ``status_changes`` poll too, so stamp
         # ``changed_on`` from the poll cursor's clock (the database's) rather than
         # the AuditMixin's host-clock ``onupdate`` (see ``floored_status_cursor``).
-        update_values["changed_on"] = db_now_local()
+        update_values["changed_on"] = changed_on_now()
 
         # Execute targeted UPDATE - writes the caller's values as given
         rows_updated = (
@@ -1007,7 +1007,7 @@ class TaskDAO(BaseDAO[Task]):
         # can't land a completion under the cursor, where every poll would skip
         # it (see ``floored_status_cursor``). Read after the row is locked above so a
         # wait on that lock can't leave the stamp behind a poll in the meantime.
-        update_values["changed_on"] = db_now_local()
+        update_values["changed_on"] = changed_on_now()
 
         # Store as naive UTC (see ``naive_utcnow``), matching Task.set_status.
         if set_started_at:
