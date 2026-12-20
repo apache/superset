@@ -78,10 +78,8 @@ test('renders cards instead of table', async () => {
 
   await screen.findByTestId('dashboard-list-view');
 
-  // Verify no table in card view
   expect(screen.queryByTestId('listview-table')).not.toBeInTheDocument();
 
-  // Verify card view toggle is active
   const cardViewToggle = screen.getByRole('img', { name: 'appstore' });
   const cardViewButton = cardViewToggle.closest('button');
   expect(cardViewButton).toHaveClass('active');
@@ -231,7 +229,6 @@ test('can bulk deselect all dashboards', async () => {
   expect(bulkActions.find(btn => btn.textContent === 'Delete')).toBeTruthy();
   expect(bulkActions.find(btn => btn.textContent === 'Export')).toBeTruthy();
 
-  // Click deselect all
   const deselectAllButton = screen.getByTestId('bulk-select-deselect-all');
   fireEvent.click(deselectAllButton);
 
@@ -305,7 +302,6 @@ test('can bulk delete selected dashboards', async () => {
     expect(screen.getByTestId('bulk-select-controls')).toBeInTheDocument();
   });
 
-  // Select dashboards
   for (let i = 0; i < mockDashboards.length; i += 1) {
     const dashboardName = screen.getByText(mockDashboards[i].dashboard_title);
     fireEvent.click(dashboardName);
@@ -333,11 +329,9 @@ test('can bulk delete selected dashboards', async () => {
     message: 'Dashboards deleted',
   });
 
-  // Click confirm button
   const confirmButton = screen.getByTestId('modal-confirm-button');
   fireEvent.click(confirmButton);
 
-  // Verify bulk delete API was called
   await waitFor(() => {
     const deleteCalls = fetchMock.callHistory.calls(/api\/v1\/dashboard\/\?/, {
       method: 'DELETE',
@@ -364,7 +358,6 @@ test('exit bulk select by hitting x on bulk select bar', async () => {
     expect(screen.getByTestId('bulk-select-controls')).toBeInTheDocument();
   });
 
-  // Click the X button to close bulk select
   const bulkSelectBar = screen.getByTestId('bulk-select-controls');
   const closeButton = within(bulkSelectBar).getByRole('button', {
     name: /close/i,

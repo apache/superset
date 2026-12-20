@@ -50,6 +50,7 @@ import {
   focusStop,
   FocusRouterContext,
   FULL_WIDTH_ROW,
+  focusUndrawnRow,
   useRoutedArea,
 } from './focusRouting';
 
@@ -210,8 +211,14 @@ function ExpandedArea({
       return true;
     };
     if (focusAppendedRow()) return undefined;
+    const focusUndrawn = () => {
+      if (!focusUndrawnRow(root, `row-${row}`, EXPAND_COLUMN)) return false;
+      finish();
+      return true;
+    };
+    if (focusUndrawn()) return undefined;
     const observer = new MutationObserver(() => {
-      if (focusAppendedRow()) observer.disconnect();
+      if (focusAppendedRow() || focusUndrawn()) observer.disconnect();
     });
     observer.observe(root, { childList: true, subtree: true });
     return () => {
@@ -229,6 +236,18 @@ function ExpandedArea({
       entry.inRange
         ? t('No %s in the selected range', childrenName)
         : t('No %s', childrenName),
+      '',
+      '',
+      context?.depthsWithoutChildren?.has(path.length)
+        ? t(
+            'None of the %(parents)s on this page has %(children)s. Check the "Linked to %(parent)s by" column of the %(children)s level.',
+            {
+              parents: level?.name_plural || level?.name || '',
+              children: childrenName,
+              parent: level?.name || '',
+            },
+          )
+        : '',
     ];
   else if (entry.status === 'error') text = ['', errorLine];
   else
@@ -289,7 +308,7 @@ function ExpandedArea({
     (live === 'live' || (live === 'landed' && landedText.current === textKey))
       ? 'polite'
       : 'off';
-  const [stateText, errorText, pendingText] = ready ? text : [];
+  const [stateText, errorText, pendingText, warningText] = ready ? text : [];
   let action = null;
   if (entry?.status === 'error' || retrying) {
     action = (
@@ -401,6 +420,11 @@ function ExpandedArea({
                   {pendingText ? (
                     <Typography.Text type="secondary">
                       {pendingText}
+                    </Typography.Text>
+                  ) : null}
+                  {warningText ? (
+                    <Typography.Text type="warning">
+                      {warningText}
                     </Typography.Text>
                   ) : null}
                 </Flex>

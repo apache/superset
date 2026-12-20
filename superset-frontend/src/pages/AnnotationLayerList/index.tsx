@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import rison from 'rison';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
@@ -43,10 +43,87 @@ import AnnotationLayerModal from 'src/features/annotationLayers/AnnotationLayerM
 import { AnnotationLayerObject } from 'src/features/annotationLayers/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
-import { ensureAppRoot, navigateTo } from 'src/utils/navigationUtils';
+import { ensureAppRoot } from 'src/utils/navigationUtils';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 
 const PAGE_SIZE = 25;
+
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function AnnotationLayerNameCell({
+  row: {
+    original: { id, name },
+  },
+}: {
+  row: { original: AnnotationLayerObject };
+}) {
+  let hasHistory = true;
+
+  try {
+    useHistory();
+  } catch (err) {
+    // If error is thrown, we know not to use <Link> in render
+    hasHistory = false;
+  }
+
+  if (hasHistory) {
+    return <Link to={`/annotationlayer/${id}/annotation`}>{name}</Link>;
+  }
+
+  return (
+    <Typography.Link href={ensureAppRoot(`/annotationlayer/${id}/annotation`)}>
+      {name}
+    </Typography.Link>
+  );
+}
+
+function AnnotationLayerModifiedCell({
+  row: {
+    original: { changed_on_delta_humanized: changedOn, changed_by: changedBy },
+  },
+}: {
+  row: { original: AnnotationLayerObject };
+}) {
+  return <ModifiedInfo date={changedOn ?? ''} user={changedBy} />;
+}
+
+function AnnotationLayerActionsCell({
+  layer,
+  canEdit,
+  canDelete,
+  onEdit,
+  onDelete,
+}: {
+  layer: AnnotationLayerObject;
+  canEdit: boolean;
+  canDelete: boolean;
+  onEdit: (layer: AnnotationLayerObject) => void;
+  onDelete: (layer: AnnotationLayerObject) => void;
+}) {
+  const actions = [
+    canEdit
+      ? {
+          label: 'edit-action',
+          tooltip: t('Edit template'),
+          placement: 'bottom',
+          icon: 'EditOutlined',
+          onClick: () => onEdit(layer),
+        }
+      : null,
+    canDelete
+      ? {
+          label: 'delete-action',
+          tooltip: t('Delete template'),
+          placement: 'bottom',
+          icon: 'DeleteOutlined',
+          onClick: () => onDelete(layer),
+        }
+      : null,
+  ].filter(item => !!item);
+
+  return <ListViewActionsBar actions={actions as ListViewActionProps[]} />;
+}
 
 interface AnnotationLayersListProps {
   addDangerToast: (msg: string) => void;
@@ -63,6 +140,8 @@ function AnnotationLayersList({
   addSuccessToast,
   user,
 }: AnnotationLayersListProps) {
+  const history = useHistory();
+
   const {
     state: {
       loading,
@@ -125,10 +204,27 @@ function AnnotationLayersList({
   const canEdit = hasPerm('can_write');
   const canDelete = hasPerm('can_write');
 
-  function handleAnnotationLayerEdit(layer: AnnotationLayerObject | null) {
-    setCurrentAnnotationLayer(layer);
-    setAnnotationLayerModalOpen(true);
-  }
+  const handleAnnotationLayerEdit = useCallback(
+    (layer: AnnotationLayerObject | null) => {
+      setCurrentAnnotationLayer(layer);
+      setAnnotationLayerModalOpen(true);
+    },
+    [],
+  );
+
+  // Stable across renders so the actions cell is not recreated (see #45312).
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: AnnotationLayerObject } }) => (
+      <AnnotationLayerActionsCell
+        layer={original}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        onEdit={handleAnnotationLayerEdit}
+        onDelete={setLayerCurrentlyDeleting}
+      />
+    ),
+    [canEdit, canDelete, handleAnnotationLayerEdit],
+  );
 
   const initialSort = [{ id: 'name', desc: true }];
   const columns = useMemo<ListViewColumn<AnnotationLayerObject>[]>(
@@ -136,32 +232,7 @@ function AnnotationLayersList({
       {
         accessor: 'name',
         Header: t('Name'),
-        Cell: ({
-          row: {
-            original: { id, name },
-          },
-        }: any) => {
-          let hasHistory = true;
-
-          try {
-            useHistory();
-          } catch (err) {
-            // If error is thrown, we know not to use <Link> in render
-            hasHistory = false;
-          }
-
-          if (hasHistory) {
-            return <Link to={`/annotationlayer/${id}/annotation`}>{name}</Link>;
-          }
-
-          return (
-            <Typography.Link
-              href={ensureAppRoot(`/annotationlayer/${id}/annotation`)}
-            >
-              {name}
-            </Typography.Link>
-          );
-        },
+        Cell: AnnotationLayerNameCell,
         layout: 'title',
         id: 'name',
       },
@@ -172,49 +243,14 @@ function AnnotationLayersList({
         id: 'descr',
       },
       {
-        Cell: ({
-          row: {
-            original: {
-              changed_on_delta_humanized: changedOn,
-              changed_by: changedBy,
-            },
-          },
-        }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
+        Cell: AnnotationLayerModifiedCell,
         Header: t('Last modified'),
         accessor: 'changed_on',
         layout: 'dateRelative',
         id: 'changed_on',
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handleEdit = () => handleAnnotationLayerEdit(original);
-          const handleDelete = () => setLayerCurrentlyDeleting(original);
-
-          const actions = [
-            canEdit
-              ? {
-                  label: 'edit-action',
-                  tooltip: t('Edit template'),
-                  placement: 'bottom',
-                  icon: 'EditOutlined',
-                  onClick: handleEdit,
-                }
-              : null,
-            canDelete
-              ? {
-                  label: 'delete-action',
-                  tooltip: t('Delete template'),
-                  placement: 'bottom',
-                  icon: 'DeleteOutlined',
-                  onClick: handleDelete,
-                }
-              : null,
-          ].filter(item => !!item);
-
-          return (
-            <ListViewActionsBar actions={actions as ListViewActionProps[]} />
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         disableSortBy: true,
@@ -227,7 +263,7 @@ function AnnotationLayersList({
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [canDelete, canCreate],
+    [canEdit, canDelete, renderActionsCell],
   );
 
   const subMenuButtons: SubMenuProps['buttons'] = [];
@@ -294,8 +330,8 @@ function AnnotationLayersList({
     buttonIcon: <Icons.PlusOutlined iconSize="m" />,
   };
 
-  const onLayerAdd = (id?: number) => {
-    navigateTo(`/annotationlayer/${id}/annotation`);
+  const onLayerAdd = (id: number) => {
+    history.push(`/annotationlayer/${id}/annotation`);
   };
 
   const onModalHide = () => {

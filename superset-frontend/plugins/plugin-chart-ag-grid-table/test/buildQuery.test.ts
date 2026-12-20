@@ -22,7 +22,10 @@ import {
   VizType,
   TimeGranularity,
 } from '@superset-ui/core';
-import buildQuery, { buildQueryUncached } from '../src/buildQuery';
+import buildQuery, {
+  buildQueryUncached,
+  cachedBuildQuery,
+} from '../src/buildQuery';
 import { TableChartFormData } from '../src/types';
 
 const basicFormData: TableChartFormData = {
@@ -2138,8 +2141,7 @@ describe('plugin-chart-ag-grid-table', () => {
     });
 
     test('restores the full first-page row limit after a filter change reset', () => {
-      // Uncached export lets us seed cachedChanges directly; the default
-      // export overrides extras with its own closure.
+      // Uncached export lets us seed cachedChanges directly.
       const { queries } = buildQueryUncached(
         {
           ...serverPaginationFormData,
@@ -2168,6 +2170,33 @@ describe('plugin-chart-ag-grid-table', () => {
         row_limit: 50,
         row_offset: 0,
       });
+    });
+
+    test('compares BigInt filter values without throwing', () => {
+      // Integers outside the safe range arrive as native BigInt values
+      // (json-bigint), e.g. from a cross filter on a large ID column.
+      const { queries } = buildQueryUncached(
+        {
+          ...serverPaginationFormData,
+          slice_id: 108,
+          extra_form_data: {
+            filters: [
+              { col: 'id', op: 'IN', val: [BigInt('9007199254740993')] },
+            ],
+          },
+        },
+        {
+          ownState: { currentPage: 2, pageSize: 50 },
+          extras: {
+            cachedChanges: {
+              108: [{ col: 'id', op: 'IN', val: [BigInt('9007199254740995')] }],
+            },
+          },
+          hooks: { setDataMask: jest.fn(), setCachedChanges: jest.fn() },
+        },
+      );
+
+      expect(queries[0]).toMatchObject({ row_offset: 0 });
     });
 
     test('keeps the full export row limit on a download after a filter change', () => {
@@ -2309,6 +2338,60 @@ describe('plugin-chart-ag-grid-table', () => {
       });
     });
   });
+});
+
+const pagedFormData = (value: string): TableChartFormData => ({
+  ...basicFormData,
+  query_mode: QueryMode.Aggregate,
+  groupby: ['state'],
+  metrics: ['count'],
+  server_pagination: true,
+  server_page_length: 10,
+  row_limit: 100,
+  slice_id: 201,
+  adhoc_filters: [
+    {
+      expressionType: 'SIMPLE',
+      subject: 'state',
+      operator: '==',
+      comparator: value,
+      clause: 'WHERE',
+    },
+  ],
+});
+
+const thirdPage = { ownState: { currentPage: 2, pageSize: 10 } };
+
+test('cachedBuildQuery uses a caller page reset cache and leaves its own alone', () => {
+  const build = cachedBuildQuery();
+  const hooks = { setDataMask: jest.fn(), setCachedChanges: jest.fn() };
+
+  expect(build(pagedFormData('a'), thirdPage).queries[0].row_offset).toBe(20);
+
+  const withCallerCache = build(pagedFormData('b'), {
+    ...thirdPage,
+    extras: { cachedChanges: {} },
+    hooks,
+  });
+  expect(withCallerCache.queries[0].row_offset).toBe(20);
+  expect(hooks.setDataMask).not.toHaveBeenCalled();
+  expect(hooks.setCachedChanges).not.toHaveBeenCalled();
+
+  expect(build(pagedFormData('b'), thirdPage).queries[0].row_offset).toBe(0);
+});
+
+test('cachedBuildQuery resets from a caller cache without calling the caller setDataMask', () => {
+  const setDataMask = jest.fn();
+  const { queries } = cachedBuildQuery()(pagedFormData('b'), {
+    ...thirdPage,
+    extras: {
+      cachedChanges: { 201: [{ col: 'state', op: '==', val: 'a' }] },
+    },
+    hooks: { setDataMask, setCachedChanges: jest.fn() },
+  });
+
+  expect(queries[0].row_offset).toBe(0);
+  expect(setDataMask).not.toHaveBeenCalled();
 });
 
 test.each(['json', 'csv'])(

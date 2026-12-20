@@ -19,8 +19,7 @@ Bundle exports carry a connection's Secure Extra, masked, and imports ask for it
 
 A dashboard, chart or dataset bundle used to write the database YAML without
 ``encrypted_extra``, so promoting a dashboard dropped the connection's OAuth2
-client and embedded viewer credential with no warning (sc-126855, QA
-OEF-SECRET-14).
+client and embedded viewer credential with no warning.
 """
 
 from typing import Any
