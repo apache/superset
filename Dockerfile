@@ -25,6 +25,9 @@
 # (e.g. the py311/py312 presets) replaces both.
 ARG PY_VER=3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
+# uv release the Python stages install (from PyPI, refreshed by Renovate).
+ARG UV_VERSION=0.13.13
+
 # If BUILDPLATFORM is null, set it to 'amd64' (or leave as is otherwise).
 ARG BUILDPLATFORM=${BUILDPLATFORM:-amd64}
 
@@ -47,7 +50,7 @@ FROM python:${PY_VER} AS system-ca
 # Docker cannot COPY a glob while keeping the directory structure, hence
 # the copy-then-prune stage.
 ######################################################################
-FROM --platform=${BUILDPLATFORM} node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS superset-node-manifests
+FROM --platform=${BUILDPLATFORM} node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS superset-node-manifests
 WORKDIR /app/superset-frontend
 COPY superset-frontend /app/superset-frontend
 RUN find . -type f ! -name package.json ! -name package-lock.json ! -name .npmrc -delete \
@@ -56,7 +59,7 @@ RUN find . -type f ! -name package.json ! -name package-lock.json ! -name .npmrc
 ######################################################################
 # superset-node-ci used as a base for building frontend assets and CI
 ######################################################################
-FROM --platform=${BUILDPLATFORM} node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS superset-node-ci
+FROM --platform=${BUILDPLATFORM} node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS superset-node-ci
 ARG BUILD_TRANSLATIONS
 ENV BUILD_TRANSLATIONS=${BUILD_TRANSLATIONS}
 ARG DEV_MODE="false"           # Skip frontend build in dev mode
@@ -143,7 +146,7 @@ RUN if [ "${BUILD_TRANSLATIONS}" = "true" ]; then \
 # superset-websocket builds the realtime WebSocket (Node) server that
 # ships in the official image, launched via docker/entrypoints/run-websocket.sh
 ######################################################################
-FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS superset-websocket
+FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS superset-websocket
 
 # Harden `npm ci` against transient npm-registry network blips (e.g. ECONNRESET).
 ENV npm_config_fetch_retries=5 \
@@ -186,10 +189,16 @@ COPY --chmod=755 docker/*.sh /app/docker/
 
 # Use the system CA store for every download in the Python stages, rather than
 # the CA lists pip and uv bundle. UV_SYSTEM_CERTS needs uv>=0.11.0.
-ENV PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
-    UV_SYSTEM_CERTS=true
+ENV UV_SYSTEM_CERTS=true
 
-RUN pip install --no-cache-dir --upgrade "uv>=0.11.0"
+# uv handles every Python install in the image. The pip that the python base
+# image bundles installs the pinned uv release, then is removed, so pip
+# doesn't ship in the image. Derived images install packages with
+# `uv pip install`.
+ARG UV_VERSION
+RUN PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
+    pip install --no-cache-dir "uv==${UV_VERSION}" \
+    && uv pip uninstall --system pip
 
 # Using uv as it's faster/simpler than pip
 RUN uv venv /app/.venv
@@ -370,8 +379,19 @@ RUN /app/docker/apt-install.sh \
 # build-essential just for the build and purges it afterward (the lean base
 # ships no compiler). The mysql client lib installed above stays, so the
 # compiled extension can link against it at runtime.
+#
+# The extras are installed at the versions locked in
+# requirements/development.txt (compiled against base.txt, so the pins
+# agree with what `lean` already installed), used as a constraints file.
+# Its `-e` lines are local editable installs, which a constraints file
+# can't carry, so they're stripped first. Installing `-e .[...]` keeps the
+# editable install from `lean` instead of replacing it with a copy.
+COPY requirements/development.txt requirements/
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
-    /app/docker/pip-install.sh --requires-build-essential .[postgres,mysql,fastmcp]
+    grep -v -- "^-e " requirements/development.txt > /tmp/locked-constraints.txt && \
+    /app/docker/pip-install.sh --requires-build-essential \
+        -c /tmp/locked-constraints.txt -e ".[postgres,mysql,fastmcp]" && \
+    rm /tmp/locked-constraints.txt
 
 # Bundle Playwright + a headless Chromium so Alerts & Reports and thumbnail
 # generation work out of the box. Installed directly (rather than via the

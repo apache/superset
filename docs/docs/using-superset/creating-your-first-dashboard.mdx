@@ -1,5 +1,6 @@
 ---
 title: Creating Your First Dashboard
+description: Connect data, create charts, and build and customize a dashboard.
 hide_title: true
 sidebar_position: 1
 version: 1
@@ -276,6 +277,29 @@ to clear the default. Unrelated updates preserve the setting.
 Filter-value discovery reports `parent_unresolved` until an enabled automatic
 parent without an explicit value has settled.
 
+### Matching text in a Value filter
+
+A **Value** filter on a text column can match part of a value instead of picking
+exact values. In the filter's settings, choose a **Match type**:
+
+- **Exact match (IN)** (default): viewers pick values from a list.
+- **Contains text (ILIKE %x%)**, **Starts with (ILIKE x%)** or
+  **Ends with (ILIKE %x)**: the list becomes a text box, and charts are filtered
+  by a case-insensitive pattern match on what the viewer types.
+
+The text options only appear for string columns, and switching to a non-text
+column resets the setting to **Exact match**. `ILIKE` queries cannot use indexes
+effectively, so they may be slow on large datasets. Support for `ILIKE` and its
+case-insensitivity depends on the database engine.
+
+### Limiting the grains in a Time Grain filter
+
+A **Time grain** filter (or chart customization) offers every time grain the
+dataset's database supports. To show viewers fewer, turn on **Pre-filter
+available values** in its settings and pick the grains to keep. This is a UI
+allow-list only: it narrows the choices in the control and adds no conditions to
+the underlying queries. The option appears only when the dataset has time grains.
+
 ### Native filters on semantic views
 
 When the `SEMANTIC_LAYERS` feature flag is enabled, Superset can connect to external semantic layers
@@ -345,13 +369,18 @@ that produced a semantic-view chart's data:
 
 1. Run the chart and wait for its data to load.
 2. In Explore, open the chart's more options menu and select **View query**. On a dashboard, select
-   **View query** from the chart's header menu.
+   **Query inspector** from the chart's header menu and open the **Query** tab.
 3. Select **Copy** below a displayed block to copy its complete text, including the request-kind
    headers. Long requests are scrollable and are not truncated when copied.
 
-View query shows the requests from the chart's latest completed run in the current session. After
+Both views show the requests from the chart's latest completed run in the current session. After
 changing filters or other chart settings, let the chart run again to inspect the updated requests.
-Opening View query does not execute a query or provide a preview before the chart runs.
+Opening either view does not execute a new provider query.
+
+On a dashboard, users with **can view query** on Dashboard can also open **Stats** to see the
+query count, returned rows, cache hits, response size, and chart load time (including rendering).
+Users who can also explore the chart or use **View as table** can open **Response** to view and
+copy the latest chart response as JSON. Both tabs use data already loaded by the chart.
 
 Requests are displayed verbatim, in the order reported, with headers identifying their kind, such as
 SQL, JSON, or GraphQL. Recognized kinds receive syntax highlighting; other kinds appear as plain
@@ -362,10 +391,10 @@ runs.** Run the chart to make its reported requests available. If a run report i
 request text or an error for an entry, the message is **No provider query is available for this run.** This can
 occur when a provider does not report request text; it does not mean the chart returned no data.
 
-If the run fails, View query displays the chart's error message. For responses containing both
+If the run fails, each view displays the chart's error message. For responses containing both
 requests and errors, each error appears alongside the reported requests.
 
-View query for regular dataset charts is unchanged.
+For regular dataset charts, the **Query** tab shows the generated SQL.
 
 ### Creating charts in Explore view
 
@@ -442,6 +471,26 @@ Congrats! You’ve successfully linked, analyzed, and visualized data in Superse
 of other table configuration and visualization options, so please start exploring and creating
 slices and dashboards of your own.
 
+### Dynamic chart titles
+
+Chart titles can include values from native dashboard filters. In **Edit dashboard**
+mode, hover over a chart and click **Configure chart title**. Set a **Base title**,
+enable **Use a dynamic title**, and use **Insert token** to add the base chart title
+or a filter that affects this chart. For example, `{{chart_title}} in {{country}}`
+can display "Revenue in Brazil". The preview uses the currently applied filters.
+
+Click **Apply**, then save the dashboard. Canceling the editor discards its draft;
+applied changes support the dashboard's undo and redo controls. Each occurrence of
+a chart has its own title configuration, and the saved chart's name is unchanged.
+In dashboard edit mode, the chart header shows the base title for editing.
+
+Titles update when filter changes are applied. Multiple selections use the filter's
+display labels. If a referenced filter is cleared, deleted, or no longer affects
+the chart, the complete base title is shown. Filters rejected as incompatible by
+the chart's query also use this fallback. The editor identifies invalid tokens
+so they can be removed or replaced. Disable **Use a dynamic title** to restore a
+static title.
+
 ### Manage access to Dashboards
 
 Access to dashboards is managed via editors and permissions. Non-editor access can be controlled
@@ -481,6 +530,63 @@ Copying or emailing a permalink through the dashboard Share menu while fallback
 is active shares the default view and displays a warning toast. Tab and heading
 anchor links and the embedded permalink API do not display that warning.
 
+### Filtering a dashboard from the URL
+
+Add an `f` parameter to a dashboard URL to open it with filters applied. The value is a
+[Rison](https://github.com/Nanonid/rison) object that maps column names to values:
+
+| Filter | `f=` value |
+| ------ | ---------- |
+| Equal to a value | `(country:USA)` |
+| One of several values | `(country:!(USA,Canada))` |
+| Several columns (all must match) | `(country:USA,year:2024)` |
+| Greater than, at least, less than, at most | `(revenue:(gt:1000))`, `(revenue:(gte:1000))`, `(revenue:(lt:1000))`, `(revenue:(lte:1000))` |
+| Between two values (inclusive) | `(year:(between:!(2020,2024)))` |
+| SQL `LIKE` pattern (write `%` as `%25`) | `(name:(like:'Acme%25'))` |
+| Not equal, not one of | `(NOT:(status:archived))`, `(NOT:(status:!(archived,deleted)))` |
+| Either of two values for one column | `(OR:!((country:USA),(country:Canada)))` |
+
+For example:
+
+```text
+https://superset.example.com/superset/dashboard/sales/?f=(country:!(USA,Canada),year:(between:!(2020,2024)))
+```
+
+Strings that contain spaces or Rison punctuation go in single quotes, for example
+`(region:'North America')`. Browsers and other tools may percent-encode the value; Superset
+decodes it and rewrites the address bar to the readable form. A `+` in the value is read as a
+space, even when it's encoded as `%2B`, so a value that contains a literal plus sign can't be
+passed this way.
+
+Each entry is matched to a native filter on the dashboard by column name (ignoring case and
+surrounding spaces):
+
+- **When a native filter targets that column and can show the entry**, the entry becomes that
+  filter's value and is removed from the URL, since the dashboard's usual filter state carries it
+  from there. A select filter shows a value or a list (one value on a single-select filter),
+  unless it uses inverse selection or a contains/starts-with match. A numeric range filter shows
+  `between`, `gte`, `lte` or a single number; a range filter limited to a minimum, maximum or
+  exact value shows only that operator.
+- **Otherwise**, the condition is sent to every chart on the dashboard, even charts the column's
+  native filter isn't scoped to. This covers a column with no native filter, and entries the
+  native filter can't show, such as `NOT`, `like`, `gt`/`lt`, or a list on a range filter
+  (applied as `IN`). A matched native filter is cleared so its default doesn't also apply. A
+  required filter keeps its default, and both apply, so a condition that excludes the default
+  returns no rows.
+
+  Charts whose dataset has no such column ignore the condition, so on a dashboard that mixes
+  datasets some charts may still show unfiltered totals. The filter bar lists the condition in a
+  **URL Filters** section; remove an entry there to drop it from the charts and from the URL. On a
+  dashboard with no native filters, viewers who can't edit it don't get a filter bar, so they
+  remove the condition by editing `f` out of the address bar and reloading.
+
+`OR` is only kept when every branch is an equality or list on the same column, which turns
+it into one list. `NOT` covers equality, lists, comparisons and `like`, but not `between`.
+Other `OR` and `NOT` forms are ignored; use only the operators in the table above.
+
+As with other shared links, filters applied from the URL are not saved as the viewer's own
+filter selections unless the viewer then changes a filter.
+
 ### Mark a Dashboard as Favorite
 
 You can mark a dashboard as a favorite by clicking on the star icon next to the title of your dashboard. This makes it easier to find it in the list of dashboards or on the home page.
@@ -511,6 +617,65 @@ The following URL parameters can be used to modify how the dashboard is rendered
 For example, when running the local development build, the following will disable the
 Top Nav and remove the Filter Bar:
 `http://localhost:8088/superset/dashboard/my-dashboard/?standalone=1&show_filters=0`
+
+### Dashboard properties
+
+To change a dashboard's settings, click **Edit dashboard**, then open the **...** menu in the
+dashboard header and choose **Edit properties**. The properties modal groups settings into sections:
+general information, access, styling, refresh settings, certification, and
+advanced settings.
+
+#### Custom time range presets
+
+The **Last** tab of a dashboard's time range filters offers a fixed list of ranges
+(last day, last week, and so on). You can add your own ranges for one dashboard in
+**Advanced settings → Custom time presets**. Type a range and press Enter or type a
+comma to add it, for example `Last 5 minutes`, `Last 2 hours`, or `Last 90 days`.
+
+- Each preset has the form `Last <number> <unit>`. The number is 1 to 9999, and the
+  unit is `second`, `minute`, `hour`, `day`, `week`, `month`, `quarter`, or `year`
+  (singular or plural).
+- Presets are case-sensitive: `Last 5 minutes` is valid, but `last 5 minutes` and
+  `Last 5 Minutes` are rejected.
+- A dashboard can have up to 50 presets, and each must be unique. A range that
+  would reach back before year 1 is rejected.
+- Built-in ranges such as `Last week` are always listed. A preset like `Last 1 week` is
+  listed separately.
+
+After you save, the presets appear under **Last** in the time range picker of the
+dashboard's native time filters, after the built-in ranges. The presets are stored
+in the dashboard's JSON metadata as `custom_time_presets`, so you can also set them
+in the **JSON Metadata** editor or through the API:
+
+```json
+{
+  "custom_time_presets": ["Last 5 minutes", "Last 2 hours", "Last 90 days"]
+}
+```
+
+#### Custom CSS
+
+**Styling → CSS** applies custom CSS to the dashboard. You can start from a CSS
+template or write your own, targeting components by class name or element
+selector.
+
+Some constructs can't be saved in dashboard CSS: `@import` rules, `expression(...)`,
+and script URLs such as `javascript:`. If your CSS contains an `@import` (a Google
+Fonts stylesheet, for example), the editor shows a warning with a
+**Convert @import to inline CSS** button. The conversion runs in your browser:
+
+- Each top-level `@import` is replaced with the contents of the stylesheet it points
+  to. Relative `url(...)` references inside it, such as font files, are rewritten
+  to absolute URLs so they still load.
+- Media, `supports()`, and `layer` conditions on an import are kept by wrapping the
+  inlined rules in the matching `@media`, `@supports`, or `@layer` block.
+- Only one level is resolved. An `@import` inside a fetched stylesheet is left as
+  it is, isn't listed in the warning, and still has to be inlined or removed before saving.
+- An import that can't be fetched (blocked by CORS, a network error, an error
+  response, or a response that isn't CSS) is left in place, and a warning lists it.
+  Copy that stylesheet's contents in by hand, or remove the import, before saving.
+
+Review the converted CSS before you save the dashboard.
 
 ### Table Chart Features
 
@@ -679,6 +844,8 @@ The dropdown menu is briefly hidden while the screenshot or PDF is being capture
 
 These menu items respect your permissions: the dashboard export menu only appears if you can download, and the image/PDF options are disabled if you lack image-export permission.
 
+In a dashboard, the chart's **Download** submenu starts with an optional **File name** field. Any name entered there (spaces are removed) is used for every download format: CSV, Excel, PDF, JPEG and PNG, with the matching file extension added. If the field is left empty, each format keeps its usual default file name.
+
 ### Sharing a Specific Tab
 
 When a dashboard has tabs, each tab gets its own shareable URL. Navigate to the tab you want to share and copy the URL from your browser's address bar — the tab anchor is encoded in the URL so that anyone opening the link lands directly on that tab.
@@ -686,6 +853,18 @@ When a dashboard has tabs, each tab gets its own shareable URL. Navigate to the 
 When you return to a dashboard with selected native filters, those values apply to charts
 in each filter's configured scope. A filter scoped to one tab does not apply to charts
 outside that scope.
+
+### Styling dashboards for light and dark mode
+
+Superset sets a `data-theme-mode` attribute on the page's `<html>` element,
+with the value `light` or `dark` (the mode currently in effect), and updates it
+when the theme changes. Dashboard CSS can use it to style each mode separately:
+
+```css
+[data-theme-mode="dark"] .my-class {
+  background-color: #1f1f1f;
+}
+```
 
 ### Retrying a Filter
 
@@ -709,6 +888,14 @@ Charts can display a "Last queried at" timestamp showing when the chart data was
 ### Saving a Chart to a Specific Tab
 
 When saving or adding a chart to a dashboard from Explore, you can select which tab it should land on using the tab tree-select dropdown in the "Add to dashboard" modal.
+
+### Concurrent Dashboard Color Updates
+
+Background color synchronization preserves unrelated settings when it runs
+alongside a dashboard properties or layout save. Keys omitted by the later
+request are retained; when both requests specify the same setting, the later
+write takes precedence. Saving dashboard properties can still reset derived
+color mappings so that they are recomputed for the selected color scheme.
 
 :::resources
 

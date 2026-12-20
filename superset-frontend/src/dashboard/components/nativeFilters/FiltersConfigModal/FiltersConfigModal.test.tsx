@@ -1405,7 +1405,7 @@ const servePartitionedDataset = (evaluable: boolean | null) => {
 };
 
 test('a new filter on a partition-mapped dataset defaults to Last week only on a confirmed verdict', async () => {
-  // SC-130302. `evaluable: null` -- never probed, or the verdict expired -- used
+  // `evaluable: null` -- never probed, or the verdict expired -- used
   // to get the default, and for a transform that emits no predicate the value
   // list was then narrowed to last week while still scanning every partition.
   servePartitionedDataset(null);

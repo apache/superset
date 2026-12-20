@@ -195,6 +195,7 @@ SQLGLOT_DIALECTS = {
     "databricks": Dialects.DATABRICKS,
     "db2": DB2,
     # "denodo": ???
+    "doris": Dialects.DORIS,
     "dremio": Dremio,
     "drill": Dialects.DRILL,
     "druid": Dialects.DRUID,
@@ -437,6 +438,127 @@ def is_constant_expression(expression: str, engine: str = "base") -> bool:
     if isinstance(node, exp.Boolean):
         return dialect != Dialects.SQLITE
     return node.is_number or isinstance(node, (exp.Literal, exp.Null))
+
+
+def _parse_single_projection(expression: str, engine: str) -> exp.Expression | None:
+    """
+    Parse ``SELECT <expression>`` and return its only projection, or ``None``
+    when it doesn't parse, exceeds ``SQL_MAX_PARSE_LENGTH``, or carries more
+    than one projection or any other clause (``ds FROM t``).
+
+    The engine's dialect is tried first, then the permissive base dialect:
+    sqlglot doesn't model every engine function (e.g. MySQL's
+    ``DATE_ADD(ds, 1)``), and callers only need the shape of the expression.
+    """
+    sql = f"SELECT {expression}"
+    try:
+        _check_script_length(sql, engine)
+    except SupersetParseError:
+        return None
+    for dialect in dict.fromkeys((SQLGLOT_DIALECTS.get(engine), None)):
+        try:
+            parsed = sqlglot.parse_one(sql, dialect=dialect)
+        except Exception:  # pylint: disable=broad-except  # noqa: S112
+            continue
+        if (
+            isinstance(parsed, exp.Select)
+            and len(parsed.expressions) == 1
+            and not any(
+                value for key, value in parsed.args.items() if key != "expressions"
+            )
+        ):
+            return parsed.expressions[0]
+        return None
+    return None
+
+
+def _is_qualified_name(tokens: list[Token]) -> bool:
+    """``name`` or ``a.b.name``: names separated by single dots."""
+    if len(tokens) % 2 == 0:
+        return False
+    return all(
+        token.token_type == TokenType.DOT
+        if i % 2
+        else token.token_type == TokenType.IDENTIFIER
+        or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", token.text) is not None
+        for i, token in enumerate(tokens)
+    )
+
+
+def _closing_paren_index(tokens: list[Token], start: int) -> int | None:
+    """Index of the ``)`` matching the ``(`` at ``tokens[start]``."""
+    depth = 0
+    for i, token in enumerate(tokens[start:], start):
+        if token.token_type == TokenType.L_PAREN:
+            depth += 1
+        elif token.token_type == TokenType.R_PAREN:
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _is_call_or_parenthesized(expression: str, engine: str) -> bool:
+    """
+    Lexically, is ``expression`` one call (``name(...)``, optionally qualified
+    as ``a.b.name(...)``) or one pair of outer parentheses, with the closing
+    parenthesis of that call or pair as its last token?
+
+    This complements the AST check in ``is_atomic_expression``: sqlglot maps some
+    operators onto function nodes (ClickHouse's ``c ? a : f(b)`` parses as
+    ``exp.If``), which only the source tokens tell apart from a real call.
+    """
+    tokens = None
+    for dialect in dict.fromkeys((SQLGLOT_DIALECTS.get(engine), None)):
+        try:
+            tokens = Dialect.get_or_raise(dialect).tokenize(expression)
+            break
+        except Exception:  # pylint: disable=broad-except  # noqa: S112
+            continue
+    start = next(
+        (
+            i
+            for i, token in enumerate(tokens or [])
+            if token.token_type == TokenType.L_PAREN
+        ),
+        None,
+    )
+    if not tokens or start is None:
+        return False
+    if start and not _is_qualified_name(tokens[:start]):
+        return False
+    return _closing_paren_index(tokens, start) == len(tokens) - 1
+
+
+def is_atomic_expression(expression: str, engine: str = "base") -> bool:
+    """
+    Return True if the SQL expression is a single operand that needs no
+    parentheses to be embedded in a larger expression: a bare column, a single
+    function call (``DATE_ADD(ds, 1)``, or schema-qualified such as
+    ``analytics.to_date(ds)``), or an expression already wrapped in one pair of
+    outer parentheses.
+
+    Anything with a top-level operator (``a + b``, ``x OR y``, ``a || b``), a
+    ``CASE`` expression, an alias, a comment, or any other clause is not
+    atomic. Fails closed (returns False) when the expression doesn't parse, so
+    one that can't be proven atomic is parenthesized by the caller.
+    """
+    if any(marker in expression for marker in ("--", "#", "/*", "//")):
+        # A comment could swallow whatever SQL follows the expression.
+        return False
+    node = _parse_single_projection(expression, engine)
+    if isinstance(node, exp.Column):
+        return True
+    # A function call or outer parentheses span the whole expression; this also
+    # rules out ``CASE ... END``, postfix forms such as ``x::date`` and
+    # operators sqlglot models as functions.
+    if node is None or not _is_call_or_parenthesized(expression, engine):
+        return False
+    # The tokens are ``name(...)`` here, and whether sqlglot models the call as
+    # a function or an operator (MySQL's ``MOD(a, 2)`` is ``exp.Mod``) doesn't
+    # matter; only a prefix keyword operator such as ``NOT (x)`` looks the same
+    # and still binds loosely.
+    return isinstance(node, exp.Paren) or not isinstance(node, exp.Unary)
 
 
 class LimitMethod(enum.Enum):
@@ -1592,6 +1714,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "PG_TRY_ADVISORY_LOCK_SHARED",
             "PG_TRY_ADVISORY_XACT_LOCK",
             "PG_TRY_ADVISORY_XACT_LOCK_SHARED",
+            # pg_notify sends a notification that every session LISTENing on the
+            # channel observes, so the call changes shared state even though it
+            # reads like a SELECT.
+            "PG_NOTIFY",
         }
     )
 
@@ -4742,8 +4868,8 @@ def remove_quotes(val: T) -> T:
     """
     Helper that removes surrounding quotes from strings.
     """
-    if val is None:
-        return None
+    if not val:
+        return val
 
     if val[0] in {'"', "'", "`"} and val[0] == val[-1]:
         val = val[1:-1]
@@ -4751,18 +4877,92 @@ def remove_quotes(val: T) -> T:
     return val
 
 
-def partition_macro_table(name: str) -> Table:
+def partition_macro_table(name: str, engine: str | None = None) -> Table:
     """
     The table a partition macro (e.g. ``latest_partition``) names.
 
-    The name is ``[[catalog.]schema.]table``; whitespace and quotes around each
-    part are removed. Unqualified parts are left unset for the caller to
-    resolve.
+    The name is ``[[catalog.]schema.]table``, parsed in the engine's dialect
+    so quoting follows that engine: a dot inside a quoted part
+    (double-quoted on Presto, backtick-quoted on Hive) stays in that part
+    instead of separating schema from table. Unqualified parts are left unset
+    for the caller to resolve.
 
     :param name: The table name passed to the macro
+    :param engine: The engine whose dialect parses ``name``
     :returns: The table, as named
+    :raises SupersetParseError: If the name has more than three parts, an
+        empty part, or a comment that parsing would drop from the name
     """
-    return Table(*[remove_quotes(part.strip()) for part in str(name).split(".")[::-1]])
+
+    def invalid_name() -> SupersetParseError:
+        return SupersetParseError(
+            str(name),
+            engine,
+            message=(
+                f"Invalid table name {name!r} in a partition macro; expected "
+                "`[[catalog.]schema.]table`"
+            ),
+        )
+
+    dialect = SQLGLOT_DIALECTS.get(engine) if engine else None
+    text = str(name).strip()
+    # sqlglot drops a leading dot rather than reporting an empty first part.
+    if not text or text.startswith("."):
+        raise invalid_name()
+    try:
+        sqlglot.parse_one(text, into=exp.Table, dialect=dialect)
+    except SqlglotError:
+        # ``exp.to_table`` falls back to splitting on dots for a name the
+        # dialect cannot parse as a table. That keeps names macros have
+        # accepted, such as a backtick-quoted part on Presto, working; the
+        # parts it returns still carry their quotes and whitespace.
+        fallback = True
+    else:
+        fallback = False
+    try:
+        parsed = exp.to_table(text, dialect=dialect)
+    except (SqlglotError, ValueError) as ex:
+        raise invalid_name() from ex
+    catalog = parsed.args.get("catalog")
+    schema = parsed.args.get("db")
+    if (
+        # More than three parts leave a ``Dot`` where the table belongs,
+        # and an empty part (``a..b``) leaves an empty string.
+        not isinstance(parsed.this, exp.Identifier)
+        or (catalog is not None and not isinstance(catalog, exp.Identifier))
+        or (schema is not None and not isinstance(schema, exp.Identifier))
+        # A comment (``orders--archive``) is dropped from the name, which
+        # would read a different table than named.
+        or parsed.comments
+        # The fallback split drops an empty part (``a..t-x``) instead of
+        # keeping it.
+        or (fallback and any(not part.strip() for part in text.split(".")))
+    ):
+        raise invalid_name()
+    parts: list[str | None] = [
+        catalog.name if catalog else None,
+        schema.name if schema else None,
+        parsed.name,
+    ]
+    if fallback:
+        parts = [
+            remove_quotes(part.strip()) if part and part.strip() else part
+            for part in parts
+        ]
+        # A part still opening or closing with a quote is a fragment of a
+        # quoted name the fallback split at its quoted dot, such as a
+        # backtick-quoted name on Presto, where a backtick does not quote
+        # identifiers. Reading it would read a different table than named.
+        if any(part and (part[0] in "\"'`[" or part[-1] in "\"'`]") for part in parts):
+            raise invalid_name()
+    table = parts[2]
+    if (
+        not table
+        or not table.strip()
+        or any(part is not None and not part.strip() for part in parts[:2])
+    ):
+        raise invalid_name()
+    return Table(table=table, schema=parts[1], catalog=parts[0])
 
 
 # Jinja macros that execute statements against the analytical database when
@@ -4801,11 +5001,53 @@ def _stub_partition_macros(context: dict[str, Any], stub: Callable[..., Any]) ->
             }
 
 
+def _extract_partition_macro_tables(
+    ast: nodes.Template | None,
+    *,
+    neutralize: bool,
+    on_unresolvable: Callable[[], Any],
+    engine: str | None = None,
+) -> set[Table]:
+    """
+    Collect tables statically named in partition macro calls from a parsed
+    Jinja AST, optionally neutralizing those calls to ``NULL`` before rendering.
+    """
+    tables: set[Table] = set()
+    if ast is None:
+        return tables
+
+    for node in ast.find_all(nodes.Call):
+        if (
+            isinstance(node.node, nodes.Getattr)
+            and node.node.attr in PARTITION_MACRO_NAMES
+        ):
+            # Extract the table referenced in the macro. The reference must
+            # be statically evaluable; otherwise raise rather than render.
+            # A constant that is not a table name raises SupersetParseError
+            # from partition_macro_table, which callers already handle.
+            try:
+                if len(node.args) != 1:
+                    raise nodes.Impossible()
+                tables.add(partition_macro_table(node.args[0].as_const(), engine))
+            except nodes.Impossible:
+                on_unresolvable()
+
+            if neutralize:
+                # Replace the potentially problematic Jinja macro with some benign SQL.
+                node.__class__ = nodes.TemplateData
+                node.fields = nodes.TemplateData.fields
+                node.data = "NULL"
+
+    return tables
+
+
 def process_jinja_sql(
     sql: str,
     database: Database,
     template_params: Optional[dict[str, Any]] = None,
     rendered_sql: Optional[str] = None,
+    *,
+    partition_macros_only: bool = False,
 ) -> JinjaSQLResult:
     """
     Process Jinja-templated SQL and extract table references.
@@ -4824,14 +5066,19 @@ def process_jinja_sql(
     :param rendered_sql: The already-rendered text of ``sql``. When given, ``sql``
         is not rendered again: the tables named in its partition macros are read
         from the template, and ``rendered_sql`` is parsed as-is, so the result
-        describes exactly the text that is executed. An empty string yields only
-        the partition macro tables.
+        describes exactly the text that is executed.
+    :param partition_macros_only: When True, read only the tables named in
+        partition macros from ``sql`` without rendering or parsing the SQL body.
+        Cannot be combined with ``rendered_sql``.
     :returns: JinjaSQLResult containing the processed script and table references
+    :raises ValueError: If both ``partition_macros_only`` and ``rendered_sql`` are set
     :raises SupersetSecurityException: If SQLGlot is unable to parse the SQL statement
     :raises jinja2.exceptions.TemplateError: If the Jinjafied SQL could not be rendered
     :raises SupersetParseError: If a partition macro references a table that
         cannot be determined statically
     """
+    if partition_macros_only and rendered_sql is not None:
+        raise ValueError("Cannot combine partition_macros_only=True with rendered_sql")
 
     from superset.jinja_context import (  # pylint: disable=import-outside-toplevel
         get_template_processor,
@@ -4847,8 +5094,6 @@ def process_jinja_sql(
         else processor.env.parse(sql)
     )
 
-    tables = set()
-
     def raise_for_unresolvable_macro() -> Any:
         raise SupersetParseError(
             sql,
@@ -4859,24 +5104,18 @@ def process_jinja_sql(
             ),
         )
 
-    for node in ast.find_all(nodes.Call) if ast is not None else ():
-        if (
-            isinstance(node.node, nodes.Getattr)
-            and node.node.attr in PARTITION_MACRO_NAMES
-        ):
-            # Extract the table referenced in the macro. The reference must
-            # be statically evaluable; otherwise raise rather than render.
-            try:
-                if len(node.args) != 1:
-                    raise nodes.Impossible()
-                tables.add(partition_macro_table(node.args[0].as_const()))
-            except nodes.Impossible:
-                raise_for_unresolvable_macro()
+    tables = _extract_partition_macro_tables(
+        ast,
+        neutralize=rendered_sql is None and not partition_macros_only,
+        on_unresolvable=raise_for_unresolvable_macro,
+        engine=processor.engine,
+    )
 
-            # Replace the potentially problematic Jinja macro with some benign SQL.
-            node.__class__ = nodes.TemplateData
-            node.fields = nodes.TemplateData.fields
-            node.data = "NULL"
+    if partition_macros_only:
+        return JinjaSQLResult(
+            script=SQLScript("", engine=database.db_engine_spec.engine),
+            tables=tables,
+        )
 
     # Render the neutralized template once, using the same context
     # ``process_template`` builds at execution time, so the validated SQL
@@ -5418,3 +5657,26 @@ def transpile_to_dialect(
         raise QueryClauseValidationException(
             f"Cannot transpile SQL to {target_engine}: {sql}"
         ) from ex
+
+
+MAX_FRAGMENT_LENGTH = 10_000
+
+
+def extract_expression_column_names(
+    expression: str,
+    engine: str | None = None,
+) -> set[str] | None:
+    if len(expression) > MAX_FRAGMENT_LENGTH:
+        return None
+    try:
+        parsed = sqlglot.parse_one(
+            expression,
+            dialect=SQLGLOT_DIALECTS.get(engine) if engine else None,
+        )
+    except (SqlglotError, RecursionError):
+        return None
+    if parsed is None:
+        return None
+    return {
+        column.name.lower() for column in parsed.find_all(exp.Column) if column.name
+    }

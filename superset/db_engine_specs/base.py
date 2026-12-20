@@ -1987,7 +1987,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         :return: SQL Expression
         """
-        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
@@ -2004,7 +2004,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         :return: SQL Expression
         """
-        return cls.epoch_ms_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_ms_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def year_to_dttm(cls) -> str:
@@ -2486,7 +2486,16 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             if match := regex.search(raw_message):
                 params = {**context, **match.groupdict()}
                 extra["engine_name"] = cls.engine_name
-                formatted_message = (message % params) if message else raw_message
+                formatted_message = raw_message
+                if message:
+                    try:
+                        formatted_message = message % params
+                    except KeyError:
+                        # The template needs a placeholder (e.g. hostname or
+                        # port) that neither the context nor the regex groups
+                        # supply; keep the typed error but show the driver's
+                        # own message instead of crashing.
+                        formatted_message = raw_message
                 return [
                     SupersetError(
                         error_type=error_type,
@@ -3119,6 +3128,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         :param access_token: Personal access token for OAuth2
         :return: None
         """
+
+    @classmethod
+    def get_chart_cursor(cls, connection: Any, database: Database) -> Any:
+        """Open the cursor used by chart-data execution."""
+        return connection.cursor()
 
     @classmethod
     def execute(  # pylint: disable=unused-argument

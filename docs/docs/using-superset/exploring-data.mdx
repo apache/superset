@@ -58,6 +58,22 @@ if recording the target-committed marker fails after the target commit, changes
 can also persist without that marker. A stopped state is therefore not a general
 promise that database changes were rolled back.
 
+### Time-grain formatting
+
+When **Adaptive formatting** is used (or no timestamp format is set), 5-second
+and 30-second buckets display a full start datetime and a time-only end in tables
+and tooltips; ECharts x-axis ticks keep their compact labels.
+If a bucket crosses midnight, both ends include the date. For example, a 5-second
+bucket starting at `2026-12-07 08:35:05` displays
+`2026-12-07 08:35:05 — 08:35:09`. **Drill to detail** includes that
+bucket's start and excludes the next bucket's start (`08:35:10` in this example).
+
+Half-hour and 6-hour buckets display minute precision; a 6-hour bucket starting
+at `06:00` ends at `11:59` in the label. Quarter-year (`P0.25Y`) and
+three-month (`P3M`) grains share quarter labels such as `2026 Q4`, including in
+Sunburst and ECharts adaptive labels. Available grains depend on the database
+engine. Explicit Table date formats and raw-record formatting are unchanged.
+
 ### Semantic Table time grains
 
 For Table and Interactive Table charts backed by a semantic view, Time Grain applies when grouping by
@@ -503,6 +519,25 @@ tutorial dashboard to see the four charts side by side and compare the different
 
 ### Stopping chart queries
 
+For authenticated Explore users using the native Trino Python driver
+(`trino://`), **Stop** attempts to cancel the running warehouse query through
+`system.runtime.kill_query`. This administrative path requires a reachable
+cancellation cache and warehouse connection with permission to execute the
+procedure. It can interrupt warehouse execution while the original request is
+still waiting inside `execute()`. A Stop requested before Trino assigns its
+query ID is checked when the ID becomes available. This support does not extend
+to `trino+pyhive://` connections or add async task cancellation.
+
+When Stop is observed at the post-execute checkpoint, Superset attempts native
+`cursor.cancel()` cleanup instead of fetching the results, including when
+the administrative kill failed or permission was denied. This cleanup uses
+Trino's statement protocol rather than the SQL kill procedure. It cannot
+immediately interrupt a long query still waiting inside `execute()`, and a Stop
+that arrives after this checkpoint can miss the cleanup. Cancellation remains
+best effort: a late Stop or cache, connection or cleanup failures can leave
+warehouse work running. Closing the browser tab is not a substitute for pressing
+**Stop**.
+
 In Explore, a mouse, touch, pen, or Enter/Space key press that starts on **Stop** will not
 update the chart if the query finishes while the button is held, including when
 the browser delivers the release click without pointer metadata. With multiple touch
@@ -554,6 +589,41 @@ Time ranges include the start timestamp and exclude the end timestamp. If both
 endpoints resolve to the same timestamp, the picker warns that the range is empty;
 you can still apply it. To include a full day, use midnight on that day as the
 start and midnight on the following day as the end.
+
+### Dataset timezone
+
+If a dataset stores its timestamps in UTC but people think about the data in a
+local timezone, give the dataset a timezone. Edit the dataset, open the
+**Settings** tab, and add a `"timezone"` key with an
+[IANA timezone name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)
+to the **Extra** JSON field:
+
+```json
+{"timezone": "America/New_York"}
+```
+
+With a dataset timezone set:
+
+- Time range boundaries without an explicit UTC offset, such as `Last week` or
+  `2024-03-01 : 2024-04-01`, are read as local times in that zone and converted
+  to UTC before they are compared with the stored values.
+- Timestamps in the results are shown in that zone. Values stored without a
+  timezone are treated as UTC.
+- Charts with a time grain still group in UTC, and only the bucket labels move
+  into the zone. With a Day grain and `America/New_York`, each bucket is a UTC
+  day, labeled 19:00 or 20:00 on the previous local day.
+- Daylight saving time is handled, so a range that crosses a DST change stays
+  aligned with local midnight.
+- It takes precedence over the **Hours offset** setting on the dataset's
+  **Advanced** settings, which is a fixed shift that ignores daylight saving time.
+- `DATE` columns are not converted, since a date has no time of day: a filter on
+  a `DATE` column keeps the selected days and values are shown as stored.
+
+An unknown timezone name is ignored, and filters and displayed timestamps fall
+back to the dataset's **Hours offset**, if one is set. Time grains still group
+in UTC in this case, even on databases where an Hours offset with no dataset
+timezone is applied in SQL before grouping. Double-check the name against the
+IANA list if buckets look off by a few hours.
 
 ### Drill By Categories in Mixed Charts
 
@@ -640,6 +710,14 @@ On engines without SQL temporal shifts, grained comparisons (Drill to detail, gr
 original, unshifted grouping boundaries, undoing the display-only Hours offset for each
 selected value. A temporal level without a time grain is compared with the stored
 timestamp, so with an Hours offset its Drill to detail does not match the displayed value.
+
+### Calendar Heatmap cross-filtering
+
+On a dashboard with cross-filtering enabled, click a Calendar Heatmap cell to
+filter linked charts to the period that cell represents. Click a calendar block's
+header to filter to the entire block. Selecting another cell or header replaces
+the current selection. Click the selected cell or header again, or remove the
+cross-filter from the dashboard's **Filters and controls** sidebar, to clear it.
 
 ### Downloading Drill to Detail and Drill By Results
 
