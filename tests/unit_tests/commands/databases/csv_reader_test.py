@@ -399,6 +399,16 @@ def test_csv_reader_encoding_detection_reads_large_files_in_chunks():
     assert all(0 < size <= 65536 for size in read_sizes)
 
 
+def test_csv_reader_encoding_detection_keeps_utf8_start_with_stray_byte():
+    """A file whose start is real UTF-8 is not re-read as cp1252 over one bad byte."""
+    content = (
+        "name,city\nJosé,München\n".encode() + b"Anna,Berlin\n" * 200 + b"Bob,Caf\xe9\n"
+    )
+    file = FileStorage(io.BytesIO(content))
+
+    assert CSVReader._detect_encoding(file) == "utf-8"
+
+
 @pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
 def test_csv_reader_column_types_kept_for_detected_encoding(encoding: str) -> None:
     """Requested column types apply whichever encoding the file turns out to use."""

@@ -90,9 +90,9 @@ class CSVReader(BaseDataReader):
                     sample.decode(encoding)
                 except UnicodeDecodeError:
                     continue
-                # A start that is valid UTF-8 (often plain ASCII) says nothing about
-                # the rest of the file, so it only counts once the sample is the file
-                if whole_file or encoding != "utf-8":
+                # A plain ASCII start says nothing about the rest of the file, so it
+                # only counts once the sample is the file; real multi-byte UTF-8 does
+                if whole_file or encoding != "utf-8" or not sample.isascii():
                     file.seek(0)
                     return encoding
                 break
