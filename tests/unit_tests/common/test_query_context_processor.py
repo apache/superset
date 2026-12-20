@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from flask import Flask
+from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
@@ -409,20 +410,60 @@ def test_chart_backed_annotations_bind_viewer_identity(processor) -> None:
         ) != processor._annotation_cache_context(query)
 
 
-def test_query_cache_key_does_not_bind_annotation_scope(processor) -> None:
-    """The dataframe cache key must stay shared across viewers of the same
-    chart, even when the query has annotation layers — only the separate
-    annotation cache key (see above) carries access-scope material."""
+@pytest.mark.parametrize(
+    ("rls", "extra_cache_keys", "per_viewer"),
+    [
+        ([], [], False),
+        (["tenant = 1-"], [], True),
+        ([], ["extra"], True),
+    ],
+)
+def test_query_cache_key_shares_annotated_host_rows_only_without_rls_or_extras(
+    processor: QueryContextProcessor,
+    rls: list[str],
+    extra_cache_keys: list[str],
+    per_viewer: bool,
+) -> None:
+    """An annotated chart's dataframe key carries the viewer whenever host RLS
+    or collected extras apply, and is shared across viewers when neither does.
+    It never carries the annotation scope; that is the annotation key's."""
     query_obj = MagicMock()
     query_obj.annotation_layers = [{"sourceType": "NATIVE", "name": "a", "value": 1}]
+    with (
+        patch.object(
+            processor._qc_datasource,
+            "get_extra_cache_keys",
+            return_value=extra_cache_keys,
+        ),
+        patch(
+            "superset.common.query_context_processor.security_manager",
+            new_callable=MagicMock,
+        ) as security_manager,
+        patch(
+            "superset.common.query_context_processor.get_user_id", side_effect=[1, 2]
+        ),
+    ):
+        security_manager.get_rls_cache_key.return_value = rls
+        processor.query_cache_key(query_obj)
+        processor.query_cache_key(query_obj)
+    first, second = (call.kwargs for call in query_obj.cache_key.call_args_list)
+    assert "annotation_context" not in first
+    assert ("viewer" in first) is per_viewer
+    assert (first != second) is per_viewer
+
+
+def test_query_cache_key_keeps_unannotated_rows_shared(
+    processor: QueryContextProcessor,
+) -> None:
+    """Without annotation layers the dataframe key is never per viewer."""
+    query_obj = MagicMock(annotation_layers=[])
     with patch(
         "superset.common.query_context_processor.security_manager",
         new_callable=MagicMock,
-    ):
+    ) as security_manager:
+        security_manager.get_rls_cache_key.return_value = ["tenant = 1-"]
         processor.query_cache_key(query_obj)
-        processor.query_cache_key(query_obj)
-    for call in query_obj.cache_key.call_args_list:
-        assert "annotation_context" not in call.kwargs
+    assert "viewer" not in query_obj.cache_key.call_args.kwargs
 
 
 @pytest.fixture
@@ -816,6 +857,82 @@ def test_annotation_source_scope_keys_on_inherited_host_time_range(
     scope_no_host = processor._annotation_source_scope(layer)
     assert scope_no_host is not None
     assert scope_no_host["data_key"] == ["None|P1D"]
+
+
+def test_annotation_source_scope_keys_interval_overlap_on_logical_range(
+    processor: QueryContextProcessor, mock_annotation_chart: MagicMock
+) -> None:
+    """An Interval layer on a relative range runs with freshly resolved overlap
+    bounds, but its key carries the logical range, so the same request keys the
+    same as the clock advances."""
+    executed: list[QueryObject] = []
+
+    def cache_key(query_object: QueryObject) -> str:
+        executed.append(query_object)
+        return query_object.cache_key()
+
+    def fresh_query_context() -> MagicMock:
+        query_context = MagicMock()
+        query_context.result_type = ChartDataResultType.FULL
+        query_context.queries = [_source_query()]
+        query_context.datasource.column_names = ["order_date", "end_date"]
+        query_context.query_cache_key.side_effect = cache_key
+        return query_context
+
+    mock_annotation_chart.get_query_context.side_effect = lambda: fresh_query_context()
+    layer = {
+        "value": 1,
+        "annotationType": "INTERVAL",
+        "timeColumn": "order_date",
+        "intervalEndColumn": "end_date",
+        "overrides": {"time_range": None},
+    }
+
+    def data_key(time_range: str) -> Any:
+        scope = processor._annotation_source_scope(
+            layer, _host_query(filters=[], time_range=time_range)
+        )
+        assert scope is not None
+        return scope["data_key"]
+
+    with freeze_time("2026-01-10 12:00:00"):
+        key = data_key("Last week")
+    with freeze_time("2026-01-11 12:00:00"):
+        assert data_key("Last week") == key
+        assert data_key("Last month") != key
+    # The filters that run still carry each request's own bounds.
+    assert executed[0].filter != executed[1].filter
+    assert executed[1].filter == [
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": " : 2026-01-11 00:00:00"},
+        {"col": "end_date", "op": "TEMPORAL_RANGE", "val": "2026-01-04 00:00:00 : "},
+    ]
+
+
+def test_annotation_source_scope_applies_the_request_dashboard(
+    processor: QueryContextProcessor, mock_annotation_chart: MagicMock
+) -> None:
+    """The scope's access check applies the dashboard whose time range limits
+    the live fetch applies, so both reach the same answer."""
+    source_context = mock_annotation_chart.get_query_context.return_value
+    dashboard = MagicMock()
+
+    def applied_before_access_check() -> None:
+        mock_apply.assert_called_once_with(source_context, dashboard)
+
+    source_context.raise_for_access.side_effect = applied_before_access_check
+    with (
+        patch(
+            "superset.common.query_context_processor.request_dashboard",
+            return_value=dashboard,
+        ) as mock_request_dashboard,
+        patch(
+            "superset.common.query_context_processor.apply_request_dashboard"
+        ) as mock_apply,
+    ):
+        scope = processor._annotation_source_scope({"value": 1})
+    assert scope is not None
+    assert scope["access"] is True
+    mock_request_dashboard.assert_called_once_with(processor._query_context)
 
 
 def test_annotation_source_scope_skips_data_key_when_access_denied(
@@ -5346,6 +5463,43 @@ def test_get_df_payload_result_sums_dataframe_and_annotation_acquisition() -> No
     ):
         result = _run_annotated_payload(processor, query_obj, cache)
     assert result.timing.data_acquisition_ns == 50
+
+
+@pytest.mark.parametrize(("dataframe_cached", "expected_ns"), [(False, 50), (True, 20)])
+def test_get_df_payload_result_emits_annotation_time_as_data_acquisition(
+    dataframe_cached: bool, expected_ns: int
+) -> None:
+    """The ``chart_data.query.data_acquisition`` timer covers a live annotation
+    fetch, added to the dataframe fetch or alone on a dataframe cache hit."""
+    processor, query_obj, cache = _annotated_payload_fixture()
+    cache.is_loaded = dataframe_cached
+    clock = {"ns": 0}
+
+    def advance(by: int, result: Any) -> Any:
+        clock["ns"] += by
+        return result
+
+    with (
+        patch(
+            "superset.common.query_context_processor.time.perf_counter_ns",
+            side_effect=lambda: clock["ns"],
+        ),
+        patch("superset.common.query_context_processor.emit_timing") as emit_timing,
+        patch.object(
+            processor,
+            "get_query_result",
+            side_effect=lambda _: advance(30, MagicMock()),
+        ),
+        patch.object(
+            processor,
+            "_get_annotation_data_cached",
+            side_effect=lambda **_: advance(20, {}),
+        ),
+    ):
+        result = _run_annotated_payload(processor, query_obj, cache)
+    assert result.timing.data_acquisition_ns == expected_ns
+    emitted = {call.args[0]: call.args[1] for call in emit_timing.call_args_list}
+    assert emitted["chart_data.query.data_acquisition"] == expected_ns / 1_000_000
 
 
 def test_get_df_payload_result_full_cache_hit_reports_no_acquisition() -> None:

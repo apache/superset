@@ -417,11 +417,11 @@ def test_dataframe_payload_result_emits_cache_outcome(
         "chart_data.query.payload_assembly",
         "chart_data.query.total",
     } <= timers
-    # Datasource time is only measured when the datasource was queried.
-    assert ("chart_data.query.data_acquisition" in timers) is (not is_loaded)
     # Annotations resolve under their own cache entry, so they are timed even
-    # when the dataframe itself was served from cache.
+    # when the dataframe itself was served from cache. The fetch here is live,
+    # so it counts as datasource time on a dataframe hit too.
     assert "chart_data.query.annotations" in timers
+    assert "chart_data.query.data_acquisition" in timers
 
 
 @pytest.mark.parametrize(

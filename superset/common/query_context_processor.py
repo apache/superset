@@ -478,8 +478,9 @@ def _apply_interval_overlap(
     ``from_dttm``/``to_dttm`` are cleared so a legacy ``granularity`` bound
     on the start column does not drop the intervals again.
     """
+    time_range = query_object.time_range
     since, until = get_since_until_from_time_range(
-        query_object.time_range, extras=query_object.extras
+        time_range, extras=query_object.extras
     )
     query_object.filter = [
         flt
@@ -487,22 +488,19 @@ def _apply_interval_overlap(
         if flt.get("op") != FilterOperator.TEMPORAL_RANGE
         or flt.get("col") not in (start_column, end_column)
     ]
-    if until:
-        query_object.filter.append(
-            {
-                "col": start_column,
-                "op": FilterOperator.TEMPORAL_RANGE,
-                "val": f" : {until}",
-            }
-        )
-    if since:
-        query_object.filter.append(
-            {
-                "col": end_column,
-                "op": FilterOperator.TEMPORAL_RANGE,
-                "val": f"{since} : ",
-            }
-        )
+    # Each bound is keyed on the logical range, so a relative range keeps its
+    # cache key as the clock advances.
+    logical_values: dict[str, str] = {}
+    for column, bound, logical in (
+        (start_column, until and f" : {until}", f"overlap : {time_range}"),
+        (end_column, since and f"{since} : ", f"{time_range} : overlap"),
+    ):
+        if bound:
+            query_object.filter.append(
+                {"col": column, "op": FilterOperator.TEMPORAL_RANGE, "val": bound}
+            )
+            logical_values[bound] = logical
+    query_object.logical_filter_values = logical_values
     query_object.from_dttm = query_object.to_dttm = None
     mark_interval_overlap(query_object, start_column, end_column, since, until)
 
@@ -700,13 +698,13 @@ class QueryContextProcessor:
         annotation_key: str | None,
         annotation_force_query: bool,
         force_cached: bool | None,
-        data_acquisition_ns: int | None,
+        phases: dict[str, int],
         live_cache_key: Callable[[str], str | None] | None = None,
-    ) -> tuple[dict[str, Any], int | None]:
+    ) -> dict[str, Any]:
         """
         Resolve annotation data under its own cache entry, marking ``cache`` as
-        failed on a validation error and folding the time into the data
-        acquisition total unless the payload came from the cache.
+        failed on a validation error and adding the time to
+        ``phases["data_acquisition_ns"]`` unless the payload came from the cache.
         """
         annotation_data: dict[str, Any] = {}
         if (
@@ -739,10 +737,10 @@ class QueryContextProcessor:
                 # queried no datasource, so a full cache hit keeps reporting
                 # no acquisition time (and so its cache age).
                 if not served_from_cache:
-                    data_acquisition_ns = (data_acquisition_ns or 0) + max(
-                        0, time.perf_counter_ns() - annotation_start_ns
-                    )
-        return annotation_data, data_acquisition_ns
+                    phases["data_acquisition_ns"] = phases.get(
+                        "data_acquisition_ns", 0
+                    ) + max(0, time.perf_counter_ns() - annotation_start_ns)
+        return annotation_data
 
     @staticmethod
     def _schema_moved(schema_reads: list[tuple[Engine, str]]) -> bool:
@@ -863,7 +861,6 @@ class QueryContextProcessor:
             tags=tags,
         )
 
-        data_acquisition_ns: int | None = None
         if query_obj and cache_key and not cache.is_loaded:
             data_acquisition_start_ns = time.perf_counter_ns()
             phases["data_acquisition_start_ns"] = data_acquisition_start_ns
@@ -907,10 +904,9 @@ class QueryContextProcessor:
                 cache.error_message = QueryObjectValidationMessage(ex)
                 cache.status = QueryStatus.FAILED
             finally:
-                data_acquisition_ns = max(
+                phases["data_acquisition_ns"] = max(
                     0, time.perf_counter_ns() - data_acquisition_start_ns
                 )
-                phases["data_acquisition_ns"] = data_acquisition_ns
 
             if cache.status != QueryStatus.FAILED:
                 # Bind the stored rows to the live RLS.
@@ -937,13 +933,13 @@ class QueryContextProcessor:
         # resolved and cached under its own entry — independent of whether the
         # (shareable) dataframe above was a hit or a miss — rather than forcing
         # every viewer of the same chart onto their own full dataframe copy.
-        annotation_data, data_acquisition_ns = self._resolve_annotations(
+        annotation_data = self._resolve_annotations(
             query_obj=query_obj,
             cache=cache,
             annotation_key=annotation_key,
             annotation_force_query=annotation_force_query,
             force_cached=force_cached,
-            data_acquisition_ns=data_acquisition_ns,
+            phases=phases,
             live_cache_key=partial(self._live_annotation_key, query_obj, schema_reads),
         )
 
@@ -1044,7 +1040,7 @@ class QueryContextProcessor:
         timing = QueryAcquisitionTiming(
             query_planning_ns=query_planning_ns,
             cache_resolution_ns=cache_resolution_ns,
-            data_acquisition_ns=data_acquisition_ns,
+            data_acquisition_ns=phases.get("data_acquisition_ns"),
             payload_assembly_ns=payload_assembly_ns,
         )
         return QueryAcquisitionResult(payload=payload, timing=timing)
@@ -1146,15 +1142,22 @@ class QueryContextProcessor:
         """
         Returns a QueryObject cache key for objects in self.queries
 
-        This key covers the dataframe alone. It intentionally does not bind
-        the requesting user's identity, so distinct viewers of the same chart
-        share one cache entry. See :meth:`annotation_cache_key` for the
-        separate, user-scoped key covering annotation-layer data.
+        This key covers the dataframe alone; annotation-layer data has its own
+        key, see :meth:`annotation_cache_key`. An annotated chart's dataframe
+        is shared across viewers only when neither RLS nor collected extras
+        apply to its datasource; otherwise its key carries the viewer.
         """
         datasource: Explorable = self._qc_datasource
         # Reject unenforceable restrictions before provider identity or cache reads.
         rls: list[str] = security_manager.get_rls_cache_key(datasource)
         extra_cache_keys = datasource.get_extra_cache_keys(query_obj.to_dict())
+        if (
+            query_obj
+            and query_obj.annotation_layers
+            and "annotation_context" not in kwargs
+            and (rls or extra_cache_keys)
+        ):
+            kwargs["viewer"] = self._viewer_identity()
 
         # Downloads fetch past an engine's memory cap (see
         # ``_execute_query_object``), so key them apart: a capped on-screen
@@ -1180,6 +1183,11 @@ class QueryContextProcessor:
             else None
         )
         return cache_key
+
+    @staticmethod
+    def _viewer_identity() -> tuple[int | None, str | None, str | None]:
+        """The requesting user, for cache entries kept per viewer."""
+        return get_user_id(), get_username(), get_user_email()
 
     def annotation_cache_key(self, query_obj: QueryObject) -> str | None:
         """
@@ -1242,7 +1250,7 @@ class QueryContextProcessor:
         if source_scope:
             # Identity macros may appear in chart-backed source SQL or RLS.
             # Their formatting must not determine whether rows can be shared.
-            context["viewer"] = (get_user_id(), get_username(), get_user_email())
+            context["viewer"] = self._viewer_identity()
             context["source_scope"] = source_scope
 
         return context
@@ -1319,6 +1327,10 @@ class QueryContextProcessor:
                 # Key on the query ``get_viz_annotation_data`` runs, whose
                 # overrides may inherit the host chart's time range and grain.
                 _prepare_annotation_source(annotation_query_context, layer, host_query)
+                # Checked against the same time range limits as the live fetch.
+                apply_request_dashboard(
+                    annotation_query_context, request_dashboard(self._query_context)
+                )
                 try:
                     annotation_query_context.raise_for_access()
                     access: Any = True

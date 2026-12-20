@@ -143,6 +143,9 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     is_rowcount: bool
     is_timeseries: bool
     is_window_totals: bool
+    # Filter values resolved afresh on each request, mapped to the logical
+    # value the cache key carries in their place (see ``cache_key``).
+    logical_filter_values: dict[str, str] | None = None
     metrics: list[Metric] | None
     order_desc: bool
     orderby: list[OrderBy]
@@ -750,10 +753,23 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         def literal_kind(value: Any) -> tuple[type, bool | None]:
             return type(value), (value.isascii() if isinstance(value, str) else None)
 
+        # A filter bound resolved from a relative range is keyed on the range.
+        filters: list[Any] = self.filter
+        if logical := self.logical_filter_values:
+            filters = [
+                {**flt, "val": logical[val]}
+                if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+                and isinstance(val := flt.get("val"), str)
+                and val in logical
+                else flt
+                for flt in self.filter
+            ]
+            cache_dict["filter"] = filters
+
         set_ops = {FilterOperator.IN, FilterOperator.NOT_IN}
         normalized_filter: list[Any] = []
         reordered = False
-        for flt in self.filter:
+        for flt in filters:
             val = flt.get("val")
             if (
                 str(flt.get("op")).upper() in set_ops
