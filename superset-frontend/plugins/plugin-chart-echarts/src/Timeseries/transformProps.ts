@@ -2010,7 +2010,7 @@ export default function transformProps(
       // Bars ignore per-datum symbols, so the arrow cap uses markPoint. A
       // down arrow's body points at the label above it, so lift that label.
       const liftsLabel =
-        s.type !== 'bar' && (s.label as { show?: boolean } | undefined)?.show;
+        s.type !== 'bar' && (s as { label?: { show?: boolean } }).label?.show;
       const clampedMarks: { coord: AxisPoint; symbolRotate: number }[] = [];
       s.data = (clampedData as Record<string, unknown>[]).map(point => {
         const { value, originalValue } = point;
