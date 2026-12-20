@@ -14,14 +14,26 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from sqlite3 import IntegrityError as SQLiteIntegrityError
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.base import ColumnOperator
-from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
+from superset.daos.dataset import (
+    _is_unique_constraint_violation,
+    DatasetDAO,
+    find_invalid_date_format_column,
+)
+from superset.daos.exceptions import (
+    DatasetColumnUniqueConstraintError,
+    DatasetMetricUniqueConstraintError,
+)
 from superset.models.core import Database
 
 
@@ -426,3 +438,168 @@ def test_is_iso_python_date_format_accepts_glibc_shorthands() -> None:
         pytest.skip("glibc/BSD strftime shorthands")
     assert is_iso_python_date_format("%F")
     assert is_iso_python_date_format("%FT%T")
+def _sqlite_error(columns: str) -> IntegrityError:
+    """Build an IntegrityError with a SQLite uniqueness diagnostic."""
+    return IntegrityError(
+        None, None, SQLiteIntegrityError(f"UNIQUE constraint failed: {columns}")
+    )
+
+
+def _postgres_error(
+    constraint_name: str | None, sqlstate: str = "23505", *, psycopg3: bool = False
+) -> IntegrityError:
+    """Build a PostgreSQL diagnostic without importing either driver."""
+    original: MagicMock = MagicMock(spec=Exception)
+    original.pgcode = None if psycopg3 else sqlstate
+    original.sqlstate = sqlstate if psycopg3 else None
+    original.diag = MagicMock()
+    original.diag.constraint_name = constraint_name
+    return IntegrityError(None, None, original)
+
+
+def _mysql_error(key: str, errno: int = 1062) -> IntegrityError:
+    """Build a MySQL duplicate-key diagnostic without importing its driver."""
+    original: MagicMock = MagicMock(spec=Exception)
+    original.args = (errno, f"Duplicate entry 'value' for key '{key}'")
+    return IntegrityError(None, None, original)
+
+
+@pytest.mark.parametrize(
+    ("error", "constraint_name", "sqlite_columns", "expected"),
+    [
+        (
+            _sqlite_error("table_columns.table_id, table_columns.column_name"),
+            "uq_table_columns_column_name",
+            {"table_columns.table_id", "table_columns.column_name"},
+            True,
+        ),
+        (
+            _sqlite_error("table_columns.uuid"),
+            "uq_table_columns_column_name",
+            {"table_columns.table_id", "table_columns.column_name"},
+            False,
+        ),
+        (
+            _postgres_error("uq_table_columns_column_name"),
+            "uq_table_columns_column_name",
+            {"table_columns.table_id", "table_columns.column_name"},
+            True,
+        ),
+        (
+            _postgres_error("uq_table_columns_column_name", psycopg3=True),
+            "uq_table_columns_column_name",
+            {"table_columns.table_id", "table_columns.column_name"},
+            True,
+        ),
+        (
+            _postgres_error("uq_table_columns_uuid"),
+            "uq_table_columns_column_name",
+            {"table_columns.table_id", "table_columns.column_name"},
+            False,
+        ),
+        (
+            _postgres_error("uq_table_columns_column_name", sqlstate="23503"),
+            "uq_table_columns_column_name",
+            {"table_columns.table_id", "table_columns.column_name"},
+            False,
+        ),
+        (
+            _mysql_error("uq_table_columns_column_name"),
+            "uq_table_columns_column_name",
+            {"table_columns.table_id", "table_columns.column_name"},
+            True,
+        ),
+        (
+            _mysql_error("superset.uq_table_columns_column_name"),
+            "uq_table_columns_column_name",
+            {"table_columns.table_id", "table_columns.column_name"},
+            True,
+        ),
+        (
+            _mysql_error("uq_table_columns_uuid"),
+            "uq_table_columns_column_name",
+            {"table_columns.table_id", "table_columns.column_name"},
+            False,
+        ),
+        (
+            _mysql_error("uq_table_columns_column_name", errno=1048),
+            "uq_table_columns_column_name",
+            {"table_columns.table_id", "table_columns.column_name"},
+            False,
+        ),
+    ],
+)
+def test_is_unique_constraint_violation(
+    error: IntegrityError,
+    constraint_name: str,
+    sqlite_columns: set[str],
+    expected: bool,
+) -> None:
+    """Only diagnostics naming the requested constraint match."""
+    assert (
+        _is_unique_constraint_violation(
+            error,
+            constraint_name=constraint_name,
+            sqlite_columns=sqlite_columns,
+        )
+        is expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("attribute", "domain_error", "name_columns"),
+    [
+        (
+            "columns",
+            DatasetColumnUniqueConstraintError,
+            "table_columns.table_id, table_columns.column_name",
+        ),
+        (
+            "metrics",
+            DatasetMetricUniqueConstraintError,
+            "sql_metrics.table_id, sql_metrics.metric_name",
+        ),
+    ],
+)
+def test_update_children_translates_name_conflicts(
+    mocker: MockerFixture,
+    attribute: str,
+    domain_error: type[Exception],
+    name_columns: str,
+) -> None:
+    """The relevant child-name constraint maps to its existing domain error."""
+    cause = _sqlite_error(name_columns)
+    db_mock: MagicMock = mocker.patch("superset.daos.dataset.db")
+    db_mock.session.flush.side_effect = cause
+    mocker.patch.object(DatasetDAO, "update_columns", return_value=set())
+    mocker.patch.object(DatasetDAO, "update_metrics")
+
+    with pytest.raises(domain_error) as excinfo:
+        DatasetDAO._update_children(MagicMock(), {attribute: []}, False)
+
+    assert excinfo.value.__cause__ is cause
+
+
+@pytest.mark.parametrize(
+    ("attribute", "uuid_column"),
+    [
+        ("columns", "table_columns.uuid"),
+        ("metrics", "sql_metrics.uuid"),
+    ],
+)
+def test_update_children_reraises_unrelated_unique_conflicts(
+    mocker: MockerFixture,
+    attribute: str,
+    uuid_column: str,
+) -> None:
+    """A UUID uniqueness failure is not reported as a name conflict."""
+    cause = _sqlite_error(uuid_column)
+    db_mock: MagicMock = mocker.patch("superset.daos.dataset.db")
+    db_mock.session.flush.side_effect = cause
+    mocker.patch.object(DatasetDAO, "update_columns", return_value=set())
+    mocker.patch.object(DatasetDAO, "update_metrics")
+
+    with pytest.raises(IntegrityError) as excinfo:
+        DatasetDAO._update_children(MagicMock(), {attribute: []}, False)
+
+    assert excinfo.value is cause
