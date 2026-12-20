@@ -2358,7 +2358,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
 
         if parse_boolean_string(request.args.get("include_rendered_sql")):
             try:
-                processor = get_template_processor(database=table.database, table=table)
+                processor = get_template_processor(table.database, table)
                 response["result"] = self.render_dataset_fields(
                     response["result"], processor
                 )

@@ -235,7 +235,7 @@ class AlertCommand(BaseCommand):
 
             with override_user(user):
                 sql_template = jinja_context.get_template_processor(
-                    database=self._report_schedule.database
+                    self._report_schedule.database
                 )
                 rendered_sql = sql_template.process_template(self._report_schedule.sql)
                 self._validate_rendered_sql(rendered_sql)

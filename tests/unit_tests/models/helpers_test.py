@@ -36,6 +36,7 @@ from sqlalchemy.sql.elements import Cast, ColumnElement
 from sqlalchemy.sql.visitors import iterate
 
 from superset.superset_typing import AdhocColumn, AdhocMetric, OrderBy
+from superset.utils import json
 from superset.utils.core import (
     FilterOperator,
     GenericDataType,
@@ -8251,9 +8252,7 @@ def test_get_from_clause_aliases_unnamed_projections_for_trino(
         columns=[TableColumn(column_name="b"), TableColumn(column_name="_col1")],
     )
 
-    from_clause, cte = table.get_from_clause(
-        get_template_processor(database=database, table=table)
-    )
+    from_clause, cte = table.get_from_clause(get_template_processor(database, table))
 
     assert cte is None
     inner_sql = " ".join(str(from_clause.element).split())
@@ -8445,3 +8444,47 @@ def test_group_others_respects_supports_offset_flag(
     # SQLite always renders OFFSET 0 after LIMIT; check the statement itself
     assert sqla_query.sqla_query._offset_clause is None, sql
     assert "OFFSET 10" not in outer_tail, sql
+
+
+@pytest.mark.parametrize(
+    "name,sql",
+    [
+        ("database", "SELECT a FROM t WHERE a = {{ database }}"),
+        ("table", "SELECT a FROM t WHERE a = {{ table }}"),
+        ("query", "SELECT a FROM t WHERE a = {{ query }}"),
+        # Jinja binds ``self`` to the template, so only the context is checked
+        ("self", "SELECT a FROM t WHERE a = {{ 1 }}"),
+    ],
+)
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_template_params_can_use_any_name(
+    database: Database, name: str, sql: str
+) -> None:
+    """
+    A dataset template param is a template variable, whatever it is called.
+    Names that match the internal arguments of ``get_template_processor`` and
+    ``BaseTemplateProcessor.__init__`` must not collide with them.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql=sql,
+        template_params=json.dumps({name: 1}),
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+    )
+
+    query_str = table.get_query_str_extended(
+        {
+            "columns": ["a"],
+            "is_timeseries": False,
+            "row_limit": 10,
+        }
+    )
+    assert "WHERE a = 1" in query_str.sql
+
+    processor = table._get_cache_key_template_processor({"columns": ["a"]}, [])
+    assert processor._context[name] == 1
+    assert processor.process_template(sql) == "SELECT a FROM t WHERE a = 1"

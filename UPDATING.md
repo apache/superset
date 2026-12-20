@@ -55,6 +55,19 @@ assists people when migrating to a new version.
   through `CUSTOM_TEMPLATE_PROCESSORS`) that call `process_template(sql=...)` by
   keyword should pass the template text positionally instead, and overrides
   should add the `/` to match (type checkers flag an override without it).
+- `superset.jinja_context.get_template_processor`, `BaseTemplateProcessor.__init__`,
+  `BaseTemplateProcessor.set_context` and the datasource and query
+  `get_template_processor` methods now take their internal arguments as
+  positional-only: `get_template_processor(database, table=None, query=None, /,
+  **kwargs)` and `BaseTemplateProcessor.__init__(self, database, query=None,
+  table=None, /, extra_cache_keys=None, ...)`. Every other keyword argument is a
+  template variable, so dataset template params named `database`, `table`,
+  `query` or `self` now render instead of failing the chart request. Code that
+  calls these by keyword (`get_template_processor(database=db, table=t)`) should
+  pass the arguments positionally (`get_template_processor(db, t)`). Custom
+  template processors (set through `CUSTOM_TEMPLATE_PROCESSORS`) now receive
+  `database`, `query` and `table` positionally: an `__init__` or `set_context`
+  override should take them the same way and add the `/`.
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and

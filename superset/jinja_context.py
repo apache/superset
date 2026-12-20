@@ -1239,6 +1239,7 @@ class BaseTemplateProcessor:
         database: "Database",
         query: "Query" | None = None,
         table: "SqlaTable" | None = None,
+        /,
         extra_cache_keys: list[Any] | None = None,
         removed_filters: list[str] | None = None,
         applied_filters: list[str] | None = None,
@@ -1269,7 +1270,7 @@ class BaseTemplateProcessor:
         self.env.filters["where_in"] = WhereInMacro(database.get_dialect())
         self.env.filters["to_datetime"] = to_datetime
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         self._context.update(kwargs)
         self._context.update(context_addons())
 
@@ -1523,7 +1524,7 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
         }
     )
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         extra_cache = ExtraCache(
             extra_cache_keys=self._extra_cache_keys,
@@ -1630,7 +1631,7 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
 
     engine = "presto"
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         self._context[self.engine] = {
             "first_latest_partition": partial(safe_proxy, self.first_latest_partition),
@@ -1775,15 +1776,23 @@ def get_template_processor(
     database: "Database",
     table: "SqlaTable" | None = None,
     query: "Query" | None = None,
+    /,
     **kwargs: Any,
 ) -> BaseTemplateProcessor:
+    """
+    Build the template processor for a database.
+
+    ``database``, ``table`` and ``query`` are positional-only, so every keyword
+    argument is a template variable, whatever its name (a dataset's template
+    params can be named ``database`` or ``table``, for example).
+    """
     if feature_flag_manager.is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
         template_processor = get_template_processors().get(
             database.backend, JinjaTemplateProcessor
         )
     else:
         template_processor = NoOpTemplateProcessor
-    return template_processor(database=database, table=table, query=query, **kwargs)
+    return template_processor(database, query, table, **kwargs)
 
 
 def i18n_macro(default_text: str) -> str:
