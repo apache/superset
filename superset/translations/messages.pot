@@ -19929,10 +19929,6 @@ msgstr ""
 msgid "We couldn’t load the filters from this link, so you’re seeing the default view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr ""
-
 msgid "We were unable to activate or deactivate this report."
 msgstr ""
 
