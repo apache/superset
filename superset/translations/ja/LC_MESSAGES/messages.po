@@ -22485,10 +22485,6 @@ msgid ""
 " view."
 msgstr "このリンクのフィルターを読み込めなかったため、デフォルトのビューが表示されています。"
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "以下のキーがあります: %s"
-
 msgid "We were unable to activate or deactivate this report."
 msgstr "レポートの有効化/無効化を切り替えられませんでした。"
 
