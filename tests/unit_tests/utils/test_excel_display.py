@@ -53,12 +53,13 @@ def test_d3_number_to_excel_significant_digits_keep_full_value() -> None:
     """No type and ``g`` count significant digits, so they are not rounded."""
     euro = {"symbol": "EUR", "symbolPosition": "prefix"}
     assert d3_number_to_excel("~g") == "General"
+    assert d3_number_to_excel("~G") == "General"
     assert d3_number_to_excel(".3") == "General"
     assert d3_number_to_excel("+~g") == "+General;-General"
     assert d3_number_to_excel("(~g") == "General;(General)"
     assert d3_number_to_excel("~g", euro) == '"€"General'
     # General has no thousands separator
-    assert d3_number_to_excel("+,") == "+#,##0.00;-#,##0.00"
+    assert d3_number_to_excel("+,~g") == "+#,##0.00;-#,##0.00"
     assert d3_number_to_excel(",~g") == "#,##0.00"
 
 

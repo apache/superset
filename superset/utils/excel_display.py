@@ -109,7 +109,7 @@ def d3_number_to_excel(
     decimals = "" if digits == 0 else "." + ("0" * digits)
     grouped = "#,##0" if comma else "0"
     body = f"{grouped}{decimals}"
-    if match.group(10) in (None, "g") and not comma:
+    if (match.group(10) is None or ntype == "g") and not comma:
         # d3 reads no type as ".12~g". Excel has no significant-digit format,
         # so show the full value instead of rounding it to fixed decimals.
         body = "General"
