@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The built-in Gamma role receives `can get column values`,
+  `can validate expression` and `can compatible` on `Datasource` when
+  `superset init` next syncs role definitions. These are the read operations
+  behind Explore filter value suggestions, SQL expression validation and
+  compatible metric/dimension discovery; each endpoint still requires access
+  to the specific datasource, so no dataset becomes visible that was not
+  already granted. Custom roles are unchanged.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
