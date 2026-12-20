@@ -630,6 +630,16 @@ interface ImportResponseJson {
   warnings?: string[];
 }
 
+// Resources whose import errors already end with a recovery step and a
+// log reference from the server, so the generic recovery text is left off.
+const SERVER_RECOVERY_RESOURCES = new Set<ImportResourceName>([
+  'chart',
+  'dashboard',
+  'database',
+  'dataset',
+  'saved_query',
+]);
+
 export function useImportResource(
   resourceName: ImportResourceName,
   resourceLabel: string, // resourceLabel for translations
@@ -793,7 +803,9 @@ export function useImportResource(
                   resourceLabel,
                   [
                     ...error.errors.map(payload => payload.message),
-                    ...(resourceName !== 'dashboard' ? [RECOVERY_TEXT] : []),
+                    ...(SERVER_RECOVERY_RESOURCES.has(resourceName)
+                      ? []
+                      : [RECOVERY_TEXT]),
                   ].join('\n'),
                 ),
               );

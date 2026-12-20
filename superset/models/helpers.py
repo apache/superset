@@ -7313,17 +7313,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # Surface it as a typed, WARNING-level 4xx instead of letting
                 # it escape as an unhandled 500 -- the cause is almost always
                 # the datasource's own backend/config, not Superset's.
-                db_engine_spec = self.database.db_engine_spec
-                try:
-                    message = db_engine_spec.extract_errors(
-                        ex, database_name=self.database.unique_name
-                    )[0].message
-                except KeyError:
-                    # Some engines' connection-error templates interpolate
-                    # context (hostname, port, username) that only the
-                    # connection test supplies; a KeyError escaping here would
-                    # be reported as "Column name ... does not exist".
-                    message = db_engine_spec.extract_error_message(ex)
+                # Connection-error templates that need context (hostname,
+                # port, username) only the connection test supplies fall back
+                # to the driver's own message inside ``extract_errors``.
+                message = self.database.db_engine_spec.extract_errors(
+                    ex, database_name=self.database.unique_name
+                )[0].message
                 raise SupersetGenericDBErrorException(
                     message, level=ErrorLevel.WARNING
                 ) from ex
@@ -8826,8 +8821,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             # satisfies `DATE_TRUNC(...) < until` while the raw
                             # upper bound excludes it. Which direction a grain
                             # rounds is not knowable from the duration -- "week
-                            # ending Saturday" rounds forward, Ocient rounds to
-                            # nearest -- but the displacement is bounded by the
+                            # ending Saturday" rounds forward -- but the
+                            # displacement is bounded by the
                             # grain's own bucket width either way, so widening
                             # both bounds by one bucket is never narrower than
                             # the real predicate. A grain whose SQL an operator
