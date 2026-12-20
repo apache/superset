@@ -46,7 +46,7 @@ from flask_appbuilder.security.sqla.models import User
 from flask_babel import get_locale, gettext as __
 from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_wtf.form import FlaskForm
-from sqlalchemy import and_, or_
+from sqlalchemy import or_
 from sqlalchemy.orm import Query
 from wtforms.fields.core import Field, UnboundField
 
@@ -1023,27 +1023,24 @@ class DatasourceFilter(BaseFilter):  # pylint: disable=too-few-public-methods
             models.Database.id == self.model.database_id,
         )
         access_filter = get_dataset_access_filters(self.model)
-        # Editors keep sight of their own soft-deleted rows regardless of
-        # datasource grants: ``raise_for_access`` counts editorship as
-        # datasource access, and the restore audience is editors/admins.
-        # The leg is inert for live rows (``deleted_at IS NULL`` fails it)
-        # and only ever matters when a deleted-state rison filter has opted
-        # the request in to seeing soft-deleted rows — without that session
-        # bypass, no soft-deleted row reaches this query at all.
-        deleted_at = getattr(self.model, "deleted_at", None)
+        # Editors see their own datasets regardless of datasource grants:
+        # ``raise_for_access`` counts editorship as datasource access (the
+        # dataset-owner grant from #20382), so the list matches what the
+        # editor can already open. This covers live rows and, when a
+        # deleted-state rison filter has opted the request in to seeing
+        # soft-deleted rows, the editor's own trash (the restore audience
+        # is editors/admins). Guest-token principals are never editors
+        # (``is_editor``), so they get no leg here.
         editors = getattr(self.model, "editors", None)
         user_id = utils.get_user_id()
-        if deleted_at is not None and editors is not None and user_id:
+        if editors is not None and user_id and not security_manager.is_guest_user():
             from superset.subjects.models import Subject  # noqa: PLC0415
             from superset.subjects.utils import (  # noqa: PLC0415
                 get_user_subject_ids_subquery,
             )
 
-            editable_trash = and_(
-                deleted_at.is_not(None),
-                editors.any(Subject.id.in_(get_user_subject_ids_subquery(user_id))),
-            )
-            return query.filter(or_(access_filter, editable_trash))
+            edited = editors.any(Subject.id.in_(get_user_subject_ids_subquery(user_id)))
+            return query.filter(or_(access_filter, edited))
         return query.filter(access_filter)
 
 

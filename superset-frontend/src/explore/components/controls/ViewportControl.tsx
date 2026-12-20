@@ -18,7 +18,12 @@
  */
 import { useCallback, type ReactNode } from 'react';
 import { t } from '@apache-superset/core/translation';
-import { Popover, FormLabel, Label } from '@superset-ui/core/components';
+import {
+  Popover,
+  FormLabel,
+  InfoTooltip,
+  Label,
+} from '@superset-ui/core/components';
 import { decimalToSexagesimal } from 'geolib';
 
 import TextControl from './TextControl';
@@ -48,6 +53,35 @@ const PARAMS: (keyof Viewport)[] = [
   'pitch',
 ];
 
+// WGS 84 bounds, in decimal degrees.
+const COORDINATE_BOUNDS: Partial<Record<keyof Viewport, number>> = {
+  latitude: 90,
+  longitude: 180,
+};
+
+const coordinateTooltip = (ctrl: keyof Viewport): string =>
+  ctrl === 'latitude'
+    ? t(
+        'Enter decimal degrees (for example 40.7128), not degrees, minutes and seconds. Latitude ranges from -90 to 90.',
+      )
+    : t(
+        'Enter decimal degrees (for example 40.7128), not degrees, minutes and seconds. Longitude ranges from -180 to 180.',
+      );
+
+function clampCoordinate(
+  ctrl: keyof Viewport,
+  ctrlValue: number | string,
+): number | string {
+  const bound = COORDINATE_BOUNDS[ctrl];
+  const numeric = Number(ctrlValue);
+  if (bound === undefined || ctrlValue === '' || !Number.isFinite(numeric)) {
+    return ctrlValue;
+  }
+  if (numeric > bound) return bound;
+  if (numeric < -bound) return -bound;
+  return ctrlValue;
+}
+
 interface ViewportControlProps {
   onChange?: (value: Viewport) => void;
   value?: Viewport;
@@ -62,26 +96,44 @@ export default function ViewportControl({
   ...restProps
 }: ViewportControlProps): JSX.Element {
   const handleChange = useCallback(
-    (ctrl: keyof Viewport, ctrlValue: number): void => {
+    (ctrl: keyof Viewport, ctrlValue: number | string): void => {
       onChange({
         ...value,
-        [ctrl]: ctrlValue,
+        [ctrl]: clampCoordinate(ctrl, ctrlValue),
       });
     },
     [onChange, value],
   );
 
-  const renderTextControl = (ctrl: keyof Viewport): ReactNode => (
-    <div key={ctrl}>
-      <FormLabel>{ctrl}</FormLabel>
-      <TextControl
-        value={value?.[ctrl]}
-        onChange={(ctrlValue: number) => handleChange(ctrl, ctrlValue)}
-        isFloat
-        ariaLabel={ctrl}
-      />
-    </div>
-  );
+  const renderTextControl = (ctrl: keyof Viewport): ReactNode => {
+    const bound = COORDINATE_BOUNDS[ctrl];
+    return (
+      <div key={ctrl}>
+        <FormLabel>
+          {ctrl}
+          {bound !== undefined && (
+            <>
+              {' '}
+              <InfoTooltip label={ctrl} tooltip={coordinateTooltip(ctrl)} />
+            </>
+          )}
+        </FormLabel>
+        <TextControl
+          value={value?.[ctrl]}
+          onChange={(ctrlValue: number | string) =>
+            handleChange(ctrl, ctrlValue)
+          }
+          isFloat
+          ariaLabel={ctrl}
+          placeholder={
+            bound === undefined
+              ? undefined
+              : t('Decimal degrees, %s to %s', -bound, bound)
+          }
+        />
+      </div>
+    );
+  };
 
   const renderPopover = (): ReactNode => (
     <div id={`filter-popover-${name}`}>

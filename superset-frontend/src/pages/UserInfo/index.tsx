@@ -33,9 +33,12 @@ import {
   UserInfoResetPasswordModal,
 } from 'src/features/userInfo/UserInfoModal';
 import { Icons, Collapse, Descriptions } from '@superset-ui/core/components';
+import getBootstrapData from 'src/utils/getBootstrapData';
 import { ApiKeyList } from 'src/features/apiKeys/ApiKeyList';
 import { TotpSection } from 'src/features/userInfo/TotpSection';
-import getBootstrapData from 'src/utils/getBootstrapData';
+
+// Flask-AppBuilder's AUTH_DB, the only auth type with a local password
+const AUTH_DB = 1;
 
 const StyledHeader = styled.div`
   ${({ theme }) => css`
@@ -92,6 +95,7 @@ export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
   const totpEnabled = Boolean(
     getBootstrapData().common.conf.AUTH_SECOND_FACTOR_TOTP,
   );
+  const canResetPassword = getBootstrapData().common.conf.AUTH_TYPE === AUTH_DB;
   const [modalState, setModalState] = useState({
     resetPassword: false,
     edit: false,
@@ -126,26 +130,6 @@ export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
     {
       name: (
         <>
-          <Icons.LockOutlined
-            iconColor={theme.colorPrimary}
-            iconSize="m"
-            css={css`
-              margin: auto ${theme.sizeUnit * 2}px auto 0;
-              vertical-align: text-top;
-            `}
-          />
-          {t('Reset my password')}
-        </>
-      ),
-      buttonStyle: 'secondary',
-      onClick: () => {
-        openModal(ModalType.ResetPassword);
-      },
-      'data-test': 'reset-password-button',
-    },
-    {
-      name: (
-        <>
           <Icons.FormOutlined
             iconSize="m"
             css={css`
@@ -163,6 +147,29 @@ export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
       'data-test': 'edit-user-button',
     },
   ];
+
+  if (canResetPassword) {
+    SubMenuButtons.unshift({
+      name: (
+        <>
+          <Icons.LockOutlined
+            iconColor={theme.colorPrimary}
+            iconSize="m"
+            css={css`
+              margin: auto ${theme.sizeUnit * 2}px auto 0;
+              vertical-align: text-top;
+            `}
+          />
+          {t('Reset my password')}
+        </>
+      ),
+      buttonStyle: 'secondary',
+      onClick: () => {
+        openModal(ModalType.ResetPassword);
+      },
+      'data-test': 'reset-password-button',
+    });
+  }
 
   return (
     <StyledLayout>
@@ -247,7 +254,7 @@ export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
           )}
         </Collapse>
       </DescriptionsContainer>
-      {modalState.resetPassword && (
+      {canResetPassword && modalState.resetPassword && (
         <UserInfoResetPasswordModal
           onHide={() => closeModal(ModalType.ResetPassword)}
           show={modalState.resetPassword}

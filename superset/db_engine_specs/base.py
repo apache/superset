@@ -649,6 +649,13 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     supports_temporal_column_shift: bool = False
     allows_joins = True
     allows_subqueries = True
+    # Whether the series-limit ranking subquery may be joined a second time
+    # with a NULL-safe (``= OR both IS NULL``) condition so that a top series
+    # containing NULL is matched. Engines whose join support is limited to
+    # plain equalities set this to False; the query then keeps the single
+    # plain-equality join, and a NULL-containing top series is dropped (or
+    # folded into "Others") as it was before the second join existed.
+    supports_series_limit_null_join = True
     allows_alias_in_select = True
     # Appended to a ``SELECT`` that has no ``FROM`` -- evaluating expressions
     # and nothing else. Most engines accept a bare ``SELECT 1``; Oracle, DB2
@@ -2486,7 +2493,16 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             if match := regex.search(raw_message):
                 params = {**context, **match.groupdict()}
                 extra["engine_name"] = cls.engine_name
-                formatted_message = (message % params) if message else raw_message
+                formatted_message = raw_message
+                if message:
+                    try:
+                        formatted_message = message % params
+                    except KeyError:
+                        # The template needs a placeholder (e.g. hostname or
+                        # port) that neither the context nor the regex groups
+                        # supply; keep the typed error but show the driver's
+                        # own message instead of crashing.
+                        formatted_message = raw_message
                 return [
                     SupersetError(
                         error_type=error_type,
