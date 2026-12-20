@@ -47,23 +47,23 @@ import {
   useMemo,
   useRef,
   useState,
-} from "react";
+} from 'react';
 import {
   css,
   styled,
   SupersetTheme,
   useTheme,
-} from "@apache-superset/core/theme";
-import { t } from "@apache-superset/core/translation";
-import { Icons } from "@superset-ui/core/components";
-import ChangeTag from "./ChangeTag";
+} from '@apache-superset/core/theme';
+import { t } from '@apache-superset/core/translation';
+import { Icons } from '@superset-ui/core/components';
+import ChangeTag from './ChangeTag';
 import type {
   DraftChange,
   GestureKind,
   GridLayout,
   GridPlacement,
   SpanConstraints,
-} from "./types";
+} from './types';
 import {
   columnWidth,
   exactDelta,
@@ -83,18 +83,18 @@ import {
   type ResizeHandle,
   resizedPlacement,
   samePlacement,
-} from "./gridGeometry";
-import { insertIndex, previewGrid, resolveGrid, withRoom } from "./resolveGrid";
+} from './gridGeometry';
+import { insertIndex, previewGrid, resolveGrid, withRoom } from './resolveGrid';
 import {
   type Aim,
   changesAnything,
   chooseDrop,
   type GridState,
-} from "./dragStates";
-import type { LayoutGesture } from "./useCanvasLayout";
-import { useCanvasDrag } from "./useCanvasDrag";
-import { CanvasWidgetChromeContext, CARD_PADDING_UNITS } from "./widgetChrome";
-import { useCanvasSelection } from "./useCanvasSelection";
+} from './dragStates';
+import type { LayoutGesture } from './useCanvasLayout';
+import { useCanvasDrag } from './useCanvasDrag';
+import { CanvasWidgetChromeContext, CARD_PADDING_UNITS } from './widgetChrome';
+import { useCanvasSelection } from './useCanvasSelection';
 
 interface Gesture {
   nodeId: string;
@@ -180,11 +180,11 @@ const claimedPresses = new WeakSet<Event>();
  * clicking it -- neither moves the widget holding it, and neither selects it.
  */
 const CONTROLS = [
-  "input",
-  "textarea",
-  "select",
-  "button",
-  "a[href]",
+  'input',
+  'textarea',
+  'select',
+  'button',
+  'a[href]',
   '[role="slider"]',
   /*
    * A button inside the widget, but never the widget's own press surface,
@@ -201,7 +201,7 @@ const CONTROLS = [
 ];
 
 /** A control's click is its own, so it is not also a selection. */
-const OWN_CLICK = CONTROLS.join(",");
+const OWN_CLICK = CONTROLS.join(',');
 
 /**
  * What a press must not be read as a drag on, which is the controls plus two
@@ -217,8 +217,8 @@ const OWN_CLICK = CONTROLS.join(",");
 const OWN_GESTURE = [
   ...CONTROLS,
   '[draggable="true"]',
-  "[data-canvas-no-drag]",
-].join(",");
+  '[data-canvas-no-drag]',
+].join(',');
 
 /**
  * Whether a press landed on a scrollbar rather than inside the content.
@@ -302,7 +302,7 @@ const EmptyDrop = styled.div<{ $active: boolean }>`
     border-radius: ${theme.borderRadius}px;
     border: 1px dashed
       ${$active ? theme.colorPrimary : theme.colorBorderSecondary};
-    background: ${$active ? theme.colorPrimaryBg : "transparent"};
+    background: ${$active ? theme.colorPrimaryBg : 'transparent'};
     color: ${$active ? theme.colorPrimary : theme.colorTextTertiary};
     transition: background ${theme.motionDurationMid};
   `}
@@ -319,7 +319,7 @@ const Grid = styled.div<GridMetrics & { heldHeight?: number; $fill?: boolean }>`
    * makes the empty space below them part of the grid -- to drop into, and to
    * measure the real row count from.
    */
-  ${({ $fill }) => $fill && "flex: 1 1 auto; min-height: 0;"}
+  ${({ $fill }) => $fill && 'flex: 1 1 auto; min-height: 0;'}
   grid-template-columns: repeat(${({ columns }) => columns}, minmax(0, 1fr));
   grid-auto-rows: ${({ rowUnit }) => rowUnit}px;
   gap: ${({ gap }) => gap}px;
@@ -430,14 +430,14 @@ const DropPreview = styled.div<{ placement: GridPlacement }>`
 const Guide = styled.div<{ guide: AlignmentGuide }>`
   ${({ theme, guide }) => {
     const { axis, edge, line, from, to } = guide;
-    const track = edge === "start" ? line : line - 1;
-    const place = edge === "start" ? "start" : "end";
+    const track = edge === 'start' ? line : line - 1;
+    const place = edge === 'start' ? 'start' : 'end';
     return css`
-      ${axis === "x" ? "grid-column" : "grid-row"}: ${track} / span 1;
-      ${axis === "x" ? "grid-row" : "grid-column"}: ${from} / ${to};
-      ${axis === "x" ? "justify-self" : "align-self"}: ${place};
-      ${axis === "x" ? "width" : "height"}: 0;
-      ${axis === "x" ? "border-left" : "border-top"}: ${theme.lineWidth}px solid
+      ${axis === 'x' ? 'grid-column' : 'grid-row'}: ${track} / span 1;
+      ${axis === 'x' ? 'grid-row' : 'grid-column'}: ${from} / ${to};
+      ${axis === 'x' ? 'justify-self' : 'align-self'}: ${place};
+      ${axis === 'x' ? 'width' : 'height'}: 0;
+      ${axis === 'x' ? 'border-left' : 'border-top'}: ${theme.lineWidth}px solid
         ${theme.colorPrimary};
       pointer-events: none;
       z-index: 1;
@@ -471,7 +471,7 @@ const Interactive = styled.div<{
      * and leave the square resize corners off its curve.
      */
     &::before {
-      content: "";
+      content: '';
       position: absolute;
       inset: -${theme.sizeUnit * 2}px;
       border: 1px solid transparent;
@@ -517,7 +517,7 @@ const Interactive = styled.div<{
     /* Chrome is only made visible, never clickable as a whole: the layer is
        transparent to the pointer on purpose, and what it holds takes its own
        presses. */
-    &[aria-pressed="true"] > .canvas-chrome {
+    &[aria-pressed='true'] > .canvas-chrome {
       opacity: 1;
     }
 
@@ -652,7 +652,7 @@ const Content = styled.div<{ editable: boolean; overflow: string }>`
          * length of the gesture, which for a table means its rows -- and its
          * sticky header -- spilling out over whatever is below.
          */
-        &:has([data-dragging="true"]) {
+        &:has([data-dragging='true']) {
           overflow: visible;
         }
       `
@@ -713,10 +713,10 @@ const Chrome = styled.div<{ offset: number }>`
  * the border hides the thing being aimed.
  */
 export const overflowFor = (container: boolean, dragging: boolean): string => {
-  if (!container) return "auto";
+  if (!container) return 'auto';
   // Clipped rather than hidden, so the clip margin below can leave its
   // children's outlines room in the gap around them.
-  return dragging ? "visible" : "clip";
+  return dragging ? 'visible' : 'clip';
 };
 
 /**
@@ -897,10 +897,10 @@ const CORNER_UNITS = 5;
 
 /** Human-readable names for the four corners, for the handle labels. */
 const CORNER_NAMES: Record<ResizeCorner, () => string> = {
-  nw: () => t("top left"),
-  ne: () => t("top right"),
-  sw: () => t("bottom left"),
-  se: () => t("bottom right"),
+  nw: () => t('top left'),
+  ne: () => t('top right'),
+  sw: () => t('bottom left'),
+  se: () => t('bottom right'),
 };
 
 const ResizeCorner = styled.button<{
@@ -908,8 +908,8 @@ const ResizeCorner = styled.button<{
   depth: number;
 }>`
   ${({ theme, corner, depth }) => {
-    const west = corner === "nw" || corner === "sw";
-    const north = corner === "nw" || corner === "ne";
+    const west = corner === 'nw' || corner === 'sw';
+    const north = corner === 'nw' || corner === 'ne';
     /*
      * On the frame at every depth. Where a container's corner is also its
      * child's, the two never compete: only the innermost hovered widget's
@@ -920,15 +920,15 @@ const ResizeCorner = styled.button<{
     const inset = -theme.sizeUnit * 2;
     return css`
       position: absolute;
-      ${west ? "left" : "right"}: ${inset}px;
-      ${north ? "top" : "bottom"}: ${inset}px;
+      ${west ? 'left' : 'right'}: ${inset}px;
+      ${north ? 'top' : 'bottom'}: ${inset}px;
       z-index: ${3 + depth};
       width: ${theme.sizeUnit * CORNER_UNITS}px;
       height: ${theme.sizeUnit * CORNER_UNITS}px;
       padding: 0;
       border: none;
       background: transparent;
-      cursor: ${west === north ? "nwse-resize" : "nesw-resize"};
+      cursor: ${west === north ? 'nwse-resize' : 'nesw-resize'};
       touch-action: none;
 
       /* A two-line corner, the conventional resize affordance, laid on the
@@ -936,12 +936,12 @@ const ResizeCorner = styled.button<{
       &::after {
         content: '';
         position: absolute;
-        ${west ? "left" : "right"}: 0;
-        ${north ? "top" : "bottom"}: 0;
+        ${west ? 'left' : 'right'}: 0;
+        ${north ? 'top' : 'bottom'}: 0;
         width: ${theme.sizeUnit * 3}px;
         height: ${theme.sizeUnit * 3}px;
-        border-${west ? "left" : "right"}: 2px solid ${theme.colorIcon};
-        border-${north ? "top" : "bottom"}: 2px solid ${theme.colorIcon};
+        border-${west ? 'left' : 'right'}: 2px solid ${theme.colorIcon};
+        border-${north ? 'top' : 'bottom'}: 2px solid ${theme.colorIcon};
         transition: border-color ${theme.motionDurationMid};
       }
 
@@ -959,21 +959,21 @@ const ResizeCorner = styled.button<{
  */
 const ResizeEdgeZone = styled.button<{ edge: ResizeEdge; depth: number }>`
   ${({ theme, edge, depth }) => {
-    const across = edge === "e" || edge === "w";
+    const across = edge === 'e' || edge === 'w';
     const reach = theme.sizeUnit * 2;
     const clear = theme.sizeUnit * (CORNER_UNITS - 2);
-    const side = { n: "top", e: "right", s: "bottom", w: "left" }[edge];
+    const side = { n: 'top', e: 'right', s: 'bottom', w: 'left' }[edge];
     return css`
       position: absolute;
       ${side}: -${reach}px;
-      ${across ? "top" : "left"}: ${clear}px;
-      ${across ? "bottom" : "right"}: ${clear}px;
-      ${across ? "width" : "height"}: ${reach * 2}px;
+      ${across ? 'top' : 'left'}: ${clear}px;
+      ${across ? 'bottom' : 'right'}: ${clear}px;
+      ${across ? 'width' : 'height'}: ${reach * 2}px;
       z-index: ${3 + depth};
       padding: 0;
       border: none;
       background: transparent;
-      cursor: ${across ? "ew-resize" : "ns-resize"};
+      cursor: ${across ? 'ew-resize' : 'ns-resize'};
       touch-action: none;
     `;
   }}
@@ -988,7 +988,7 @@ function useElementWidth(): [(element: HTMLDivElement | null) => void, number] {
     if (!element) return undefined;
     const measure = () => setWidth(element.clientWidth);
     measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
+    if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
@@ -1040,7 +1040,7 @@ export interface CanvasGridSurfaceProps {
   /** What to call a widget out loud, for the selection's accessible name. */
   labelOf?: (nodeId: string) => string;
   /** Each changed widget's change in the draft, for its mark. */
-  marks?: Record<string, DraftChange["kind"]>;
+  marks?: Record<string, DraftChange['kind']>;
   onPlace: (
     nodeId: string,
     placement: GridPlacement,
@@ -1089,7 +1089,7 @@ export default function CanvasGridSurface({
   isContainer = () => false,
   isCard = () => false,
   titlesOwnMark = () => false,
-  labelOf = (nodeId) => nodeId,
+  labelOf = nodeId => nodeId,
   onPlace,
   onSwap,
   onMove,
@@ -1111,7 +1111,7 @@ export default function CanvasGridSurface({
   const snapshot = useCallback(() => contents.current, []);
   useEffect(() => {
     if (!gridNode) return undefined;
-    const node = gridNode.closest<HTMLElement>(".canvas-node");
+    const node = gridNode.closest<HTMLElement>('.canvas-node');
     // A tab has no grid item: its box is its pane, not the whole Tabs widget,
     // and a hidden pane measures as nothing so drops land in the visible one.
     const pane = gridNode.closest<HTMLElement>('[role="tabpanel"]');
@@ -1152,7 +1152,7 @@ export default function CanvasGridSurface({
    */
   const landingFor = useCallback(
     (current: Gesture, clientX: number, clientY: number) => {
-      if (current.kind !== "move") return undefined;
+      if (current.kind !== 'move') return undefined;
       // Not into itself: a container dragged across its own footprint is
       // still over its own grid, and asking the server to make it its own
       // child is refused -- taking an otherwise valid reposition with it.
@@ -1180,7 +1180,7 @@ export default function CanvasGridSurface({
       // applies on the drop.
       const there = over.snapshot();
       const resolved = resolveGrid(
-        there.childIds.map((id) => there.layouts[id] ?? {}),
+        there.childIds.map(id => there.layouts[id] ?? {}),
         over.columns,
       );
       return {
@@ -1212,7 +1212,7 @@ export default function CanvasGridSurface({
    * table inside them, which is most of the work.
    */
   const rendered = useMemo(
-    () => new Map(childIds.map((childId) => [childId, renderNode(childId)])),
+    () => new Map(childIds.map(childId => [childId, renderNode(childId)])),
     [childIds, renderNode],
   );
   // The handlers read the gesture directly, so committing never runs as a
@@ -1232,11 +1232,11 @@ export default function CanvasGridSurface({
       from: GridPlacement,
       dx: number,
       dy: number,
-      corner: ResizeHandle = "se",
+      corner: ResizeHandle = 'se',
     ) => {
       const metrics: GridMetrics = { columns, gap, rowUnit };
       const delta = width > 0 ? gridDelta(dx, dy, width, metrics) : NO_DELTA;
-      return kind === "move"
+      return kind === 'move'
         ? movedPlacement(from, delta, columns)
         : resizedPlacement(from, delta, columns, constraints[nodeId], corner);
     },
@@ -1308,7 +1308,7 @@ export default function CanvasGridSurface({
       //
       // A keyboard nudge reaches this through the same path as a drop, so
       // without it the nudge would be reported as a drag.
-      via: "pointer" | "keyboard" = "pointer",
+      via: 'pointer' | 'keyboard' = 'pointer',
     ) => {
       const placement = placements[nodeId];
       if (!snap || !placement) return;
@@ -1329,8 +1329,8 @@ export default function CanvasGridSurface({
       // The surface calls a pointer drag a "move"; the event says "drag", so
       // it cannot be confused with the `move` operation.
       const gesture: LayoutGesture =
-        via === "keyboard" ? "keyboard" : kind === "resize" ? "resize" : "drag";
-      if (drop.kind === "swap" && drop.partner) {
+        via === 'keyboard' ? 'keyboard' : kind === 'resize' ? 'resize' : 'drag';
+      if (drop.kind === 'swap' && drop.partner) {
         // Both halves of the exchange, where the grid settled them -- so the
         // drop holds still instead of jumping while the write is in flight.
         onSwap(
@@ -1352,7 +1352,7 @@ export default function CanvasGridSurface({
       nodeId: string,
       kind: GestureKind,
       armed = true,
-      corner: ResizeHandle = "se",
+      corner: ResizeHandle = 'se',
     ) =>
     (event: ReactPointerEvent<HTMLElement>) => {
       if (event.button !== 0) return;
@@ -1539,7 +1539,7 @@ export default function CanvasGridSurface({
           landed.parentId,
           landed.index,
           landed.placement,
-          "drag",
+          'drag',
         );
         return;
       }
@@ -1581,17 +1581,17 @@ export default function CanvasGridSurface({
     // Capture phase, so these run before anything in the document: a widget
     // that stops `pointerup` for its own reasons would otherwise keep the
     // release from ever reaching here.
-    window.addEventListener("pointermove", onPointerMove, true);
-    window.addEventListener("pointerup", onUp, true);
-    window.addEventListener("pointercancel", onCancel, true);
+    window.addEventListener('pointermove', onPointerMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
     // Capture phase for `scroll` as well, which does not bubble: a listener
     // here still sees a scroll on any element on its way down.
-    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
-      window.removeEventListener("pointermove", onPointerMove, true);
-      window.removeEventListener("pointerup", onUp, true);
-      window.removeEventListener("pointercancel", onCancel, true);
-      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener('pointermove', onPointerMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, [gestureLive, commit, targetOf, aimAt, update, drag, landingFor, onMove]);
 
@@ -1635,7 +1635,7 @@ export default function CanvasGridSurface({
       const placement = placements[nodeId];
       if (!placement) return;
       const target =
-        kind === "move"
+        kind === 'move'
           ? movedPlacement(placement, delta, columns)
           : resizedPlacement(
               placement,
@@ -1655,7 +1655,7 @@ export default function CanvasGridSurface({
         target,
         aimAt(target, 0, 0),
         undefined,
-        "keyboard",
+        'keyboard',
       );
     },
     [placements, commit, columns, constraints, aimAt],
@@ -1702,12 +1702,12 @@ export default function CanvasGridSurface({
       if (event.target !== event.currentTarget) return;
       // Leaves every shortcut to whoever owns it -- Cmd/Ctrl+Z to the toolbar.
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key === "Enter" || event.key === " ") {
+      if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         selection.select(nodeId);
         return;
       }
-      if (event.key === "Escape") {
+      if (event.key === 'Escape') {
         // Focus stays where it is, so Tab carries on from here.
         event.preventDefault();
         selection.select(undefined);
@@ -1723,7 +1723,7 @@ export default function CanvasGridSurface({
       if (live.current) return;
       // Or the page scrolls under the widget instead.
       event.preventDefault();
-      nudge(nodeId, event.shiftKey ? "resize" : "move", "se", step);
+      nudge(nodeId, event.shiftKey ? 'resize' : 'move', 'se', step);
     };
 
   /**
@@ -1732,7 +1732,7 @@ export default function CanvasGridSurface({
    * resize corner resizes it.
    */
   const onKeyDown =
-    (nodeId: string, kind: GestureKind, corner: ResizeHandle = "se") =>
+    (nodeId: string, kind: GestureKind, corner: ResizeHandle = 'se') =>
     (event: ReactKeyboardEvent<HTMLButtonElement>) => {
       const step = ARROW_STEPS[event.key];
       if (!step) return;
@@ -1797,9 +1797,9 @@ export default function CanvasGridSurface({
     }
     if (leaving) {
       // Resolved without it: it belongs to another grid now.
-      const without = childIds.filter((id) => id !== gesture?.nodeId);
+      const without = childIds.filter(id => id !== gesture?.nodeId);
       const resolved = resolveGrid(
-        without.map((id) => layouts[id] ?? {}),
+        without.map(id => layouts[id] ?? {}),
         columns,
       );
       return Object.fromEntries(
@@ -1820,7 +1820,7 @@ export default function CanvasGridSurface({
   // a resize. Nothing while it is over another grid.
   const aimed =
     gesture?.armed && !leaving
-      ? gesture.kind === "move"
+      ? gesture.kind === 'move'
         ? choice?.rect
         : shown[gesture.nodeId]
       : undefined;
@@ -1828,8 +1828,8 @@ export default function CanvasGridSurface({
     ? alignmentGuides(
         aimed,
         childIds
-          .filter((id) => id !== gesture?.nodeId && shown[id])
-          .map((id) => shown[id]),
+          .filter(id => id !== gesture?.nodeId && shown[id])
+          .map(id => shown[id]),
       )
     : [];
 
@@ -1890,7 +1890,7 @@ export default function CanvasGridSurface({
       {/* Nothing here yet, and nowhere to aim: say where the space is. */}
       {editable && childIds.length === 0 && (
         <EmptyDrop $active={drag.dragging} data-test="canvas-empty-drop">
-          {t("Drop a widget here")}
+          {t('Drop a widget here')}
         </EmptyDrop>
       )}
       {/* The widget is arriving from another grid: show where it lands. */}
@@ -1904,7 +1904,7 @@ export default function CanvasGridSurface({
       {!leaving &&
         choice &&
         gesture &&
-        gesture.kind === "move" &&
+        gesture.kind === 'move' &&
         !samePlacement(choice.drop.target, gesture.origin) && (
           <DropPreview
             // The chosen reading throughout -- whether to draw the outline as
@@ -1916,14 +1916,14 @@ export default function CanvasGridSurface({
             data-test="canvas-drop-preview"
           />
         )}
-      {guides.map((guide) => (
+      {guides.map(guide => (
         <Guide
           key={`${guide.axis}${guide.edge}${guide.line}`}
           guide={guide}
           data-test="canvas-snap-guide"
         />
       ))}
-      {childIds.map((childId) => {
+      {childIds.map(childId => {
         const dragging = gesture?.armed && gesture.nodeId === childId;
         // Neighbours follow the previewed layout, so they move aside while
         // the pointer is still down.
@@ -1934,7 +1934,7 @@ export default function CanvasGridSurface({
         // *resized* has no such offset, so it takes the previewed size
         // directly and grows and shrinks under the hand -- which is the
         // thing a resize is asking to see.
-        const carried = dragging && gesture?.kind === "move";
+        const carried = dragging && gesture?.kind === 'move';
         const placed = carried ? placements[childId] : shown[childId];
         // The handles stay in one row along the top. A child whose top-right
         // corner is its container's moves its cluster left of the container's
@@ -1958,7 +1958,7 @@ export default function CanvasGridSurface({
             key={childId}
             placement={carried && gesture ? gesture.origin : placed}
             dragging={carried}
-            data-dragging={carried ? "true" : undefined}
+            data-dragging={carried ? 'true' : undefined}
             offset={carried ? { x: gesture.dx, y: gesture.dy } : undefined}
             className="canvas-node"
             data-test="canvas-node"
@@ -1969,10 +1969,10 @@ export default function CanvasGridSurface({
               showBounds={drag.dragging}
               $editable={editable}
               $destination={destination}
-              data-destination={destination ? "true" : undefined}
+              data-destination={destination ? 'true' : undefined}
               {...(selectable
                 ? {
-                    onPointerDown: begin(childId, "move", false),
+                    onPointerDown: begin(childId, 'move', false),
                     onClick: selectOnClick(childId),
                     // The press surface is a button so it can be selected and
                     // reached by keyboard; `data-canvas-selectable` keeps it
@@ -1980,12 +1980,12 @@ export default function CanvasGridSurface({
                     // `OWN_GESTURE`), and the nested handles are the a11y
                     // price of that, as they are on any card whose whole face
                     // is clickable.
-                    "data-canvas-selectable": true,
+                    'data-canvas-selectable': true,
                     // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
-                    role: "button",
+                    role: 'button',
                     tabIndex: 0,
-                    "aria-pressed": selected,
-                    "aria-label": labelOf(childId),
+                    'aria-pressed': selected,
+                    'aria-label': labelOf(childId),
                     onKeyDown: keysOnWidget(childId, selected),
                   }
                 : {})}
@@ -1997,7 +1997,7 @@ export default function CanvasGridSurface({
               >
                 {rendered.get(childId)}
               </WidgetBody>
-              {mark && mark !== "removed" && !titlesOwnMark(childId) && (
+              {mark && mark !== 'removed' && !titlesOwnMark(childId) && (
                 <Mark depth={depth} shift={handleShift} rowTop={handlesTop}>
                   <ChangeTag
                     kind={mark}
@@ -2014,10 +2014,10 @@ export default function CanvasGridSurface({
                     shift={handleShift}
                     rowTop={handlesTop}
                     className="canvas-handle"
-                    aria-label={t("Move widget")}
+                    aria-label={t('Move widget')}
                     data-test="canvas-drag-handle"
-                    onPointerDown={begin(childId, "move")}
-                    onKeyDown={onKeyDown(childId, "move")}
+                    onPointerDown={begin(childId, 'move')}
+                    onKeyDown={onKeyDown(childId, 'move')}
                   >
                     <Icons.HolderOutlined iconSize="s" />
                   </Grip>
@@ -2027,7 +2027,7 @@ export default function CanvasGridSurface({
                     shift={handleShift}
                     rowTop={handlesTop}
                     className="canvas-handle"
-                    aria-label={t("Remove widget")}
+                    aria-label={t('Remove widget')}
                     data-test="canvas-remove-handle"
                     // A button, so `OWN_CLICK` already keeps this click from
                     // also selecting the widget being removed.
@@ -2035,7 +2035,7 @@ export default function CanvasGridSurface({
                   >
                     <Icons.DeleteOutlined iconSize="s" />
                   </Remove>
-                  {RESIZE_EDGES.map((edge) => (
+                  {RESIZE_EDGES.map(edge => (
                     // Pointer-only: the corners and Shift+arrows already
                     // resize from the keyboard.
                     <ResizeEdgeZone
@@ -2048,10 +2048,10 @@ export default function CanvasGridSurface({
                       aria-hidden
                       data-test="canvas-resize-edge"
                       data-edge={edge}
-                      onPointerDown={begin(childId, "resize", true, edge)}
+                      onPointerDown={begin(childId, 'resize', true, edge)}
                     />
                   ))}
-                  {RESIZE_CORNERS.map((corner) => (
+                  {RESIZE_CORNERS.map(corner => (
                     <ResizeCorner
                       key={corner}
                       type="button"
@@ -2059,13 +2059,13 @@ export default function CanvasGridSurface({
                       depth={depth}
                       className="canvas-handle"
                       aria-label={t(
-                        "Resize widget from the %s corner",
+                        'Resize widget from the %s corner',
                         CORNER_NAMES[corner](),
                       )}
                       data-test="canvas-resize-handle"
                       data-corner={corner}
-                      onPointerDown={begin(childId, "resize", true, corner)}
-                      onKeyDown={onKeyDown(childId, "resize", corner)}
+                      onPointerDown={begin(childId, 'resize', true, corner)}
+                      onKeyDown={onKeyDown(childId, 'resize', corner)}
                     />
                   ))}
                 </>

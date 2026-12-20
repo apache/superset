@@ -16,20 +16,20 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
-import { uniqueId } from "lodash-es";
-import { t } from "@apache-superset/core/translation";
-import { Alert } from "@apache-superset/core/components";
+import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from 'react';
+import { uniqueId } from 'lodash-es';
+import { t } from '@apache-superset/core/translation';
+import { Alert } from '@apache-superset/core/components';
 import {
   NO_TIME_RANGE,
   SEPARATOR,
   formatResolvedTimeRange,
   type Level,
   type TimeRangeLimits,
-} from "@superset-ui/core";
-import type { RefSelectProps } from "@superset-ui/core/components/Select/types";
-import { Button, Constants } from "@superset-ui/core/components";
-import { useDebouncedEffect } from "src/explore/exploreUtils";
+} from '@superset-ui/core';
+import type { RefSelectProps } from '@superset-ui/core/components/Select/types';
+import { Button, Constants } from '@superset-ui/core/components';
+import { useDebouncedEffect } from 'src/explore/exploreUtils';
 import {
   LimitCheck,
   calendarDayReason,
@@ -38,28 +38,28 @@ import {
   describeFailure,
   describeFirstFailure,
   hasLimits,
-} from "src/utils/timeRangeLimits";
-import { FrameLimits, FrameType } from "./types";
+} from 'src/utils/timeRangeLimits';
+import { FrameLimits, FrameType } from './types';
 import {
   CALENDAR_RANGE_OPTIONS,
   COMMON_RANGE_OPTIONS,
   COMMON_RANGE_VALUES_SET,
   CURRENT_RANGE_OPTIONS,
-} from "./utils";
+} from './utils';
 
-export const PRESET_FRAMES: FrameType[] = ["Common", "Calendar", "Current"];
+export const PRESET_FRAMES: FrameType[] = ['Common', 'Calendar', 'Current'];
 
 const PRESET_VALUES = [
   ...COMMON_RANGE_OPTIONS,
   ...CALENDAR_RANGE_OPTIONS,
   ...CURRENT_RANGE_OPTIONS,
-].map((option) => String(option.value));
+].map(option => String(option.value));
 
 const isOpenEnded = (timeRange: string) =>
   timeRange === NO_TIME_RANGE ||
   !timeRange.trim() ||
   (timeRange.includes(SEPARATOR) &&
-    timeRange.split(SEPARATOR).some((part) => !part.trim()));
+    timeRange.split(SEPARATOR).some(part => !part.trim()));
 
 async function presetReasons(
   values: string[],
@@ -68,13 +68,13 @@ async function presetReasons(
   withLength: (value: string) => boolean,
 ): Promise<Record<string, string | undefined> | undefined> {
   const checks = await checkTimeRanges(values, levels, { onDashboard });
-  if (checks.some((check) => check.status !== "checked")) {
+  if (checks.some(check => check.status !== 'checked')) {
     return undefined;
   }
   return Object.fromEntries(
-    checks.map((check) => [
+    checks.map(check => [
       check.timeRange,
-      check.status === "checked"
+      check.status === 'checked'
         ? describeFirstFailure(
             check.failures,
             onDashboard,
@@ -96,14 +96,14 @@ async function checkPresets(
 ): Promise<Record<string, string | undefined> | undefined> {
   const builtIn = new Set(PRESET_VALUES);
   const custom = Array.from(new Set(customPresets)).filter(
-    (value) => !builtIn.has(value),
+    value => !builtIn.has(value),
   );
   const [builtInReasons, customReasons] = await Promise.all([
     presetReasons(
       PRESET_VALUES,
       levels,
       onDashboard,
-      (value) => !COMMON_RANGE_VALUES_SET.has(value),
+      value => !COMMON_RANGE_VALUES_SET.has(value),
     ),
     custom.length
       ? presetReasons(custom, levels, onDashboard, () => false)
@@ -135,7 +135,7 @@ export function useDateFilterLimitsState({
   const customPresetsRef = useRef<string[]>([]);
   customPresetsRef.current = customPresets ?? [];
   const [ids] = useState(() => {
-    const base = uniqueId("date-filter-");
+    const base = uniqueId('date-filter-');
     return {
       start: `${base}-start`,
       end: `${base}-end`,
@@ -166,7 +166,7 @@ export function useDateFilterLimitsState({
     const request = { timeRange };
     draftRequest.current = request;
     checkTimeRange(timeRange, levelsRef.current, { onDashboard }).then(
-      (check) => {
+      check => {
         if (draftRequest.current === request) {
           setDraftCheck(check);
         }
@@ -180,7 +180,7 @@ export function useDateFilterLimitsState({
    */
   function focusAfterCheck() {
     focusOnCheckRef.current = true;
-    setFocusRequest((request) => request + 1);
+    setFocusRequest(request => request + 1);
   }
 
   /**
@@ -189,7 +189,7 @@ export function useDateFilterLimitsState({
    * moves to its first invalid field.
    */
   function recheckDraft(timeRange: string) {
-    setDraftCheck((current) => current && { ...current, seeded: true });
+    setDraftCheck(current => current && { ...current, seeded: true });
     focusOnCheckRef.current = true;
     checkDraft(timeRange);
   }
@@ -207,7 +207,7 @@ export function useDateFilterLimitsState({
     presetRequest.current += 1;
     const request = presetRequest.current;
     checkPresets(levelsRef.current, onDashboard, customPresetsRef.current).then(
-      (reasons) => {
+      reasons => {
         if (presetRequest.current === request) {
           setPresets(reasons);
         }
@@ -292,12 +292,12 @@ export function useDateFilterChecks({
       return undefined;
     }
     let cancelled = false;
-    checkTimeRange(value, levelsRef.current, { onDashboard }).then((check) => {
+    checkTimeRange(value, levelsRef.current, { onDashboard }).then(check => {
       if (cancelled) {
         return;
       }
       setAppliedCheck(check);
-      if (check.status !== "checked") {
+      if (check.status !== 'checked') {
         setActualTimeRange(value);
         setTooltipTitle(value || null);
         return;
@@ -389,47 +389,45 @@ export function useDateFilterLimitsView({
     !draftCheck ||
     !!draftCheck.seeded ||
     draftCheck.timeRange !== timeRangeValue;
-  const checked = draftCheck?.status === "checked" ? draftCheck : null;
+  const checked = draftCheck?.status === 'checked' ? draftCheck : null;
   const failures = checked?.failures ?? [];
   const draftValid = !draftPending && !!checked && !failures.length;
   const emptyRange =
     !draftPending &&
     !!checked?.range.since &&
     checked.range.since === checked.range.until;
-  const fieldFrame = frame === "Custom" || frame === "Advanced";
-  const fieldMessage = (field: "start" | "end") => {
+  const fieldFrame = frame === 'Custom' || frame === 'Advanced';
+  const fieldMessage = (field: 'start' | 'end') => {
     const messages = fieldFrame
-      ? failures.filter((failure) => failure.field === field)
+      ? failures.filter(failure => failure.field === field)
       : [];
     return messages.length
-      ? messages
-          .map((failure) => describeFailure(failure, onDashboard))
-          .join(" ")
+      ? messages.map(failure => describeFailure(failure, onDashboard)).join(' ')
       : undefined;
   };
-  const startMessage = fieldMessage("start");
-  const endMessage = fieldMessage("end");
+  const startMessage = fieldMessage('start');
+  const endMessage = fieldMessage('end');
   const rowFailures = failures.filter(
-    (failure) => !fieldFrame || failure.field === "range",
+    failure => !fieldFrame || failure.field === 'range',
   );
   const rowMessages: string[] = [];
-  if (draftCheck?.status === "error") {
+  if (draftCheck?.status === 'error') {
     rowMessages.push(draftCheck.message);
-  } else if (draftCheck?.status === "unavailable") {
-    rowMessages.push(t("Time range could not be checked."));
+  } else if (draftCheck?.status === 'unavailable') {
+    rowMessages.push(t('Time range could not be checked.'));
   } else {
-    rowFailures.forEach((failure) =>
+    rowFailures.forEach(failure =>
       rowMessages.push(describeFailure(failure, onDashboard)),
     );
   }
   const rowInvalid =
-    draftCheck?.status === "error" ||
-    rowFailures.some((failure) => failure.reason !== "NO_VALID_RANGE");
+    draftCheck?.status === 'error' ||
+    rowFailures.some(failure => failure.reason !== 'NO_VALID_RANGE');
   const spanErrorShown = failures.some(
-    (failure) => failure.reason === "MAX_SPAN_EXCEEDED",
+    failure => failure.reason === 'MAX_SPAN_EXCEEDED',
   );
   const shownLimits =
-    checked ?? (appliedCheck?.status === "checked" ? appliedCheck : null);
+    checked ?? (appliedCheck?.status === 'checked' ? appliedCheck : null);
   let limitLine: { line: string; timezone: string } | null = null;
   if (limitsOn && shownLimits) {
     const line =
@@ -438,8 +436,8 @@ export function useDateFilterLimitsView({
       line,
       timezone:
         line && limits?.timezone
-          ? t("Times in %(timezone)s.", { timezone: limits.timezone })
-          : "",
+          ? t('Times in %(timezone)s.', { timezone: limits.timezone })
+          : '',
     };
   }
   const dayLimits = shownLimits?.limits;
@@ -458,16 +456,16 @@ export function useDateFilterLimitsView({
           !draftPending && rowMessages.length ? ids.rowError : undefined,
         pending: draftPending,
         disabledStartDate: dayLimits
-          ? (current) => calendarDayReason(current, dayLimits, "start") !== null
+          ? current => calendarDayReason(current, dayLimits, 'start') !== null
           : undefined,
         disabledEndDate: dayLimits
-          ? (current) => calendarDayReason(current, dayLimits, "end") !== null
+          ? current => calendarDayReason(current, dayLimits, 'end') !== null
           : undefined,
         startDayReason: dayLimits
-          ? (current) => calendarDayReason(current, dayLimits, "start")
+          ? current => calendarDayReason(current, dayLimits, 'start')
           : undefined,
         endDayReason: dayLimits
-          ? (current) => calendarDayReason(current, dayLimits, "end")
+          ? current => calendarDayReason(current, dayLimits, 'end')
           : undefined,
         presets,
         groupLabelId: ids.groupLabel,
@@ -479,11 +477,11 @@ export function useDateFilterLimitsView({
   const appliedFails =
     !!appliedCheck &&
     appliedCheck.timeRange === value &&
-    (appliedCheck.status !== "checked" || appliedCheck.failures.length > 0);
+    (appliedCheck.status !== 'checked' || appliedCheck.failures.length > 0);
   const appliedOpenEnded =
     limitsOn &&
     (isOpenEnded(value) ||
-      (appliedCheck?.status === "checked" &&
+      (appliedCheck?.status === 'checked' &&
         appliedCheck.timeRange === value &&
         (!appliedCheck.range.since || !appliedCheck.range.until)));
 
@@ -505,7 +503,7 @@ export function useDateFilterLimitsView({
   // modal behind it.
   function onContentKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     focusOnCheckRef.current = false;
-    if (limitsOn && event.key === "Escape") {
+    if (limitsOn && event.key === 'Escape') {
       event.stopPropagation();
       if (!calendarOpen) {
         event.preventDefault();
@@ -513,7 +511,7 @@ export function useDateFilterLimitsView({
       }
       return;
     }
-    if (limitsOn && event.key === "Tab") {
+    if (limitsOn && event.key === 'Tab') {
       const first = contentRef.current?.querySelector('input[role="combobox"]');
       const last = (draftValid ? applyButtonRef : cancelButtonRef).current;
       if (event.target === (event.shiftKey ? first : last)) {
@@ -522,16 +520,16 @@ export function useDateFilterLimitsView({
       }
       return;
     }
-    if (!limitsOn || event.key !== "Enter") {
+    if (!limitsOn || event.key !== 'Enter') {
       return;
     }
     const target = event.target as HTMLInputElement;
     // Enter in a Custom date or quantity commits what was typed; the focus
     // move waits for that value's check.
     if (
-      frame === "Custom" &&
-      target.tagName === "INPUT" &&
-      target.getAttribute("role") !== "combobox"
+      frame === 'Custom' &&
+      target.tagName === 'INPUT' &&
+      target.getAttribute('role') !== 'combobox'
     ) {
       picker.focusAfterCheck();
       return;
@@ -539,9 +537,9 @@ export function useDateFilterLimitsView({
     if (event.defaultPrevented) {
       return;
     }
-    const fromPreset = PRESET_FRAMES.includes(frame) && target.type === "radio";
+    const fromPreset = PRESET_FRAMES.includes(frame) && target.type === 'radio';
     const fromAdvanced =
-      frame === "Advanced" &&
+      frame === 'Advanced' &&
       (target.id === ids.start || target.id === ids.end);
     if ((fromPreset || fromAdvanced) && !draftPending && !draftValid) {
       focusFirstInvalid();
@@ -597,7 +595,7 @@ export function useDateFilterLimitsView({
     openEndedLabel =
       limits?.dashboardId !== undefined
         ? t("Select a time range within this dashboard's limits.")
-        : t("Choose a start and an end date. Time range limits are on.");
+        : t('Choose a start and an end date. Time range limits are on.');
   }
 
   return {
@@ -612,15 +610,15 @@ export function useDateFilterLimitsView({
     labelProps: limitsOn
       ? {
           accessible: true,
-          "aria-labelledby": [limits?.labelledBy, `date-label-${name}`]
+          'aria-labelledby': [limits?.labelledBy, `date-label-${name}`]
             .filter(Boolean)
-            .join(" "),
-          "aria-describedby": [`date-label-${name}`, limits?.describedBy]
+            .join(' '),
+          'aria-describedby': [`date-label-${name}`, limits?.describedBy]
             .filter(Boolean)
-            .join(" "),
-          "aria-expanded": show,
-          "aria-controls": ids.popover,
-          "aria-invalid":
+            .join(' '),
+          'aria-expanded': show,
+          'aria-controls': ids.popover,
+          'aria-invalid':
             limits?.describedBy || appliedFails ? true : undefined,
         }
       : undefined,
@@ -635,7 +633,7 @@ export function useDateFilterLimitsView({
       limitLineId: ids.limitLine,
       retrying: draftPending,
       onRetry:
-        draftCheck?.status === "unavailable"
+        draftCheck?.status === 'unavailable'
           ? () => recheckDraft(timeRangeValue)
           : undefined,
     },
@@ -648,7 +646,7 @@ export function LimitsTimeRangeRow({
   displayFormat,
   renderError,
 }: {
-  row: ReturnType<typeof useDateFilterLimitsView>["row"];
+  row: ReturnType<typeof useDateFilterLimitsView>['row'];
   displayFormat?: string;
   renderError: (message: string) => ReactNode;
 }) {
@@ -666,20 +664,20 @@ export function LimitsTimeRangeRow({
   } = row;
   return (
     <div>
-      <div className="section-title">{t("Actual time range")}</div>
+      <div className="section-title">{t('Actual time range')}</div>
       {checked && !spanErrorShown && (
         <div>{formatResolvedTimeRange(checked.range, displayFormat)}</div>
       )}
       {rowMessages.length > 0 && (
         <div id={rowErrorId} role="alert">
-          {rowMessages.map((message) => (
+          {rowMessages.map(message => (
             <div key={message}>{renderError(message)}</div>
           ))}
         </div>
       )}
       {onRetry && (
         <Button buttonSize="small" loading={retrying} onClick={onRetry}>
-          {t("Retry")}
+          {t('Retry')}
         </Button>
       )}
       {limitLine?.line &&
@@ -690,13 +688,13 @@ export function LimitsTimeRangeRow({
           </div>
         ) : (
           <div id={limitLineId}>
-            {[limitLine.line, limitLine.timezone].filter(Boolean).join(" ")}
+            {[limitLine.line, limitLine.timezone].filter(Boolean).join(' ')}
           </div>
         ))}
       {emptyRange && (
         <Alert type="warning" closable={false}>
           {t(
-            "This time range is empty. Choose an end time later than the start time.",
+            'This time range is empty. Choose an end time later than the start time.',
           )}
         </Alert>
       )}

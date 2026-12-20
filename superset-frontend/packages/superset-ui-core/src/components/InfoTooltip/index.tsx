@@ -16,40 +16,40 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { KeyboardEvent, useMemo } from "react";
-import { SerializedStyles, CSSObject } from "@emotion/react";
-import { kebabCase } from "lodash-es";
-import { t } from "@apache-superset/core/translation";
-import { css, useTheme, getFontSize } from "@apache-superset/core/theme";
+import { KeyboardEvent, useMemo } from 'react';
+import { SerializedStyles, CSSObject } from '@emotion/react';
+import { kebabCase } from 'lodash-es';
+import { t } from '@apache-superset/core/translation';
+import { css, useTheme, getFontSize } from '@apache-superset/core/theme';
 import {
   CloseCircleOutlined,
   InfoCircleOutlined,
   WarningOutlined,
   ThunderboltOutlined,
   QuestionCircleOutlined,
-} from "@ant-design/icons";
-import { Button } from "antd";
-import { Tooltip, TooltipProps, TooltipPlacement } from "../Tooltip";
+} from '@ant-design/icons';
+import { Button } from 'antd';
+import { Tooltip, TooltipProps, TooltipPlacement } from '../Tooltip';
 
 export interface InfoTooltipProps {
   label?: string;
-  tooltip?: TooltipProps["title"];
+  tooltip?: TooltipProps['title'];
   onClick?: () => void;
   placement?: TooltipPlacement;
   className?: string;
   iconStyle?: CSSObject | SerializedStyles;
-  type?: "info" | "warning" | "notice" | "error" | "question";
-  iconSize?: "xs" | "s" | "m" | "l" | "xl" | "xxl";
+  type?: 'info' | 'warning' | 'notice' | 'error' | 'question';
+  iconSize?: 'xs' | 's' | 'm' | 'l' | 'xl' | 'xxl';
 }
 
 export const InfoTooltip = ({
-  type = "info",
-  iconSize = "s",
+  type = 'info',
+  iconSize = 's',
   label,
   tooltip,
   onClick,
-  className = "text-muted",
-  placement = "right",
+  className = 'text-muted',
+  placement = 'right',
   iconStyle,
 }: InfoTooltipProps) => {
   const theme = useTheme();
@@ -73,7 +73,7 @@ export const InfoTooltip = ({
   `;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
-    if (onClick && (event.key === "Enter" || event.key === " ")) {
+    if (onClick && (event.key === 'Enter' || event.key === ' ')) {
       onClick();
     }
   };
@@ -83,10 +83,10 @@ export const InfoTooltip = ({
       type="text"
       variant="text"
       data-test="info-tooltip-icon"
-      aria-label={t("Show info tooltip")}
-      className={["info-tooltip-icon", className].filter(Boolean).join(" ")}
+      aria-label={t('Show info tooltip')}
+      className={['info-tooltip-icon', className].filter(Boolean).join(' ')}
       css={[
-        (theme) => css`
+        theme => css`
           vertical-align: text-bottom;
           box-shadow: none;
           padding: 0;
@@ -99,7 +99,7 @@ export const InfoTooltip = ({
             background: none;
             color: ${theme.colorTextTertiary};
           }
-          ${onClick ? "cursor: pointer;" : ""}
+          ${onClick ? 'cursor: pointer;' : ''}
         `,
         iconCss,
         iconStyle,

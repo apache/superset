@@ -27,8 +27,8 @@ import {
   useMemo,
   useRef,
   useState,
-} from "react";
-import { t } from "@apache-superset/core/translation";
+} from 'react';
+import { t } from '@apache-superset/core/translation';
 import {
   ensureIsArray,
   getChartControlPanelRegistry,
@@ -41,13 +41,13 @@ import {
   isFeatureEnabled,
   FeatureFlag,
   VizType,
-} from "@superset-ui/core";
+} from '@superset-ui/core';
 import {
   styled,
   css,
   SupersetTheme,
   useTheme,
-} from "@apache-superset/core/theme";
+} from '@apache-superset/core/theme';
 import {
   ControlPanelSectionConfig,
   ControlState,
@@ -61,55 +61,55 @@ import {
   sections,
   syncTimeComparisonGroups,
   type HeaderGroupConfig,
-} from "@superset-ui/chart-controls";
-import { useDispatch, useSelector } from "react-redux";
+} from '@superset-ui/chart-controls';
+import { useDispatch, useSelector } from 'react-redux';
 import {
   requestTimeRangeFocus,
   type TimeRangeFocusRequest,
-} from "src/explore/actions/timeRangeLimitsActions";
-import { kebabCase, isEqual } from "lodash-es";
+} from 'src/explore/actions/timeRangeLimitsActions';
+import { kebabCase, isEqual } from 'lodash-es';
 
 import {
   Collapse,
   Loading,
   Label,
   Tooltip,
-} from "@superset-ui/core/components";
-import Tabs from "@superset-ui/core/components/Tabs";
-import { PluginContext } from "src/components";
-import { useConfirmModal } from "src/hooks/useConfirmModal";
-import { useToasts } from "src/components/MessageToasts/withToasts";
+} from '@superset-ui/core/components';
+import Tabs from '@superset-ui/core/components/Tabs';
+import { PluginContext } from 'src/components';
+import { useConfirmModal } from 'src/hooks/useConfirmModal';
+import { useToasts } from 'src/components/MessageToasts/withToasts';
 
-import { getSectionsToRender } from "src/explore/controlUtils";
-import { ExploreActions } from "src/explore/actions/exploreActions";
-import { ChartState, ExplorePageState } from "src/explore/types";
-import { Icons } from "@superset-ui/core/components/Icons";
-import ControlRow from "./ControlRow";
-import Control from "./Control";
-import { ExploreAlert } from "./ExploreAlert";
-import { RunQueryButton } from "./RunQueryButton";
-import { CONTROL_SECTIONS_ID, Operators } from "../constants";
-import { Clauses } from "./controls/FilterControl/types";
-import { presetOptions } from "./controls/DateFilterControl/components/limitFields";
-import type { DayBounds } from "src/utils/timeRangeLimits";
-import { useDefaultTimeFilter } from "./controls/DateFilterControl/utils";
-import StashFormDataContainer from "./StashFormDataContainer";
+import { getSectionsToRender } from 'src/explore/controlUtils';
+import { ExploreActions } from 'src/explore/actions/exploreActions';
+import { ChartState, ExplorePageState } from 'src/explore/types';
+import { Icons } from '@superset-ui/core/components/Icons';
+import ControlRow from './ControlRow';
+import Control from './Control';
+import { ExploreAlert } from './ExploreAlert';
+import { RunQueryButton } from './RunQueryButton';
+import { CONTROL_SECTIONS_ID, Operators } from '../constants';
+import { Clauses } from './controls/FilterControl/types';
+import { presetOptions } from './controls/DateFilterControl/components/limitFields';
+import type { DayBounds } from 'src/utils/timeRangeLimits';
+import { useDefaultTimeFilter } from './controls/DateFilterControl/utils';
+import StashFormDataContainer from './StashFormDataContainer';
 
 const TABS_KEYS = {
-  DATA: "DATA",
-  CUSTOMIZE: "CUSTOMIZE",
-  MATRIXIFY: "MATRIXIFY",
+  DATA: 'DATA',
+  CUSTOMIZE: 'CUSTOMIZE',
+  MATRIXIFY: 'MATRIXIFY',
 };
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
 
-const TIME_COMPARE_CONTROLS = ["time_compare", "time_compare_b"];
+const TIME_COMPARE_CONTROLS = ['time_compare', 'time_compare_b'];
 
 const controlField = (control: Element) => {
-  const header = control.querySelector(".ControlHeader");
+  const header = control.querySelector('.ControlHeader');
   return Array.from(control.querySelectorAll<HTMLElement>(FOCUSABLE)).find(
-    (element) =>
+    element =>
       !header ||
       (!header.contains(element) &&
         !!(
@@ -120,13 +120,13 @@ const controlField = (control: Element) => {
 };
 
 const controlItemName = (item: unknown): string | null => {
-  if (typeof item === "string") {
+  if (typeof item === 'string') {
     return item;
   }
   if (isValidElement(item)) {
     return (item.props as { name?: string }).name ?? null;
   }
-  if (item && typeof item === "object" && "name" in item) {
+  if (item && typeof item === 'object' && 'name' in item) {
     return String((item as { name: unknown }).name);
   }
   return null;
@@ -142,8 +142,8 @@ const MATRIXIFY_INCOMPATIBLE_CHARTS = new Set([
 ]);
 
 export type ControlPanelsContainerProps = {
-  exploreState: ExplorePageState["explore"];
-  actions: Pick<ExploreActions, "setControlValue" | "resetSemanticSelections">;
+  exploreState: ExplorePageState['explore'];
+  actions: Pick<ExploreActions, 'setControlValue' | 'resetSemanticSelections'>;
   datasource_type: DatasourceType;
   chart: ChartState & { legendNames?: string[] };
   controls: Record<string, ControlState>;
@@ -160,7 +160,7 @@ export type ControlPanelsContainerProps = {
 
 export type ExpandedControlPanelSectionConfig = Omit<
   ControlPanelSectionConfig,
-  "controlSetRows"
+  'controlSetRows'
 > & {
   controlSetRows: ExpandedControlItem[][];
 };
@@ -179,7 +179,7 @@ function PanelHeader({
   label,
   description,
   hasErrors,
-}: Pick<ControlPanelSectionConfig, "label" | "description"> & {
+}: Pick<ControlPanelSectionConfig, 'label' | 'description'> & {
   hasErrors: boolean;
 }) {
   const theme = useTheme();
@@ -192,13 +192,13 @@ function PanelHeader({
           line-height: 1.3;
         `}
       >
-        {typeof label === "function" ? (label as () => ReactNode)() : label}
-      </span>{" "}
+        {typeof label === 'function' ? (label as () => ReactNode)() : label}
+      </span>{' '}
       {description && (
         <Tooltip
           id={String(label)}
           title={
-            typeof description === "function"
+            typeof description === 'function'
               ? (description as () => ReactNode)()
               : description
           }
@@ -208,8 +208,8 @@ function PanelHeader({
       )}
       {hasErrors && (
         <Tooltip
-          id={`${kebabCase("validation-errors")}-tooltip`}
-          title={t("This section contains validation errors")}
+          id={`${kebabCase('validation-errors')}-tooltip`}
+          title={t('This section contains validation errors')}
         >
           <Icons.ExclamationCircleOutlined iconColor={theme.colorError} />
         </Tooltip>
@@ -293,7 +293,7 @@ const isTimeSection = (section: ControlPanelSectionConfig): boolean =>
   !!section.label && sections.legacyTimeseriesTime.label === section.label;
 
 const hasTimeColumn = (datasource: Dataset): boolean =>
-  datasource?.columns?.some((c) => c.is_dttm);
+  datasource?.columns?.some(c => c.is_dttm);
 const sectionsToExpand = (
   sections: ControlPanelSectionConfig[],
   datasource: Dataset,
@@ -318,26 +318,26 @@ function getState(
   const matrixifySections: ControlPanelSectionConfig[] = [];
   let matrixifyEnableControl: ControlPanelSectionConfig | null = null;
 
-  getSectionsToRender(vizType, datasourceType).forEach((section) => {
+  getSectionsToRender(vizType, datasourceType).forEach(section => {
     if (!section) return;
-    if (section.tabOverride === "matrixify") {
+    if (section.tabOverride === 'matrixify') {
       // Separate the enable control from other sections
-      if (section.label === t("Enable Matrixify")) {
+      if (section.label === t('Enable Matrixify')) {
         matrixifyEnableControl = section;
       } else {
         matrixifySections.push(section);
       }
     } else if (
-      section.tabOverride === "data" ||
-      section.controlSetRows.some((rows) =>
+      section.tabOverride === 'data' ||
+      section.controlSetRows.some(rows =>
         rows.some(
-          (control) =>
+          control =>
             control &&
-            typeof control === "object" &&
-            "config" in control &&
+            typeof control === 'object' &&
+            'config' in control &&
             control.config &&
             (!control.config.renderTrigger ||
-              control.config.tabOverride === "data"),
+              control.config.tabOverride === 'data'),
         ),
       )
     ) {
@@ -400,7 +400,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const controlsTransferred = useSelector<
     ExplorePageState,
     string[] | undefined
-  >((state) => state.explore.controlsTransferred);
+  >(state => state.explore.controlsTransferred);
 
   const defaultTimeFilter = useDefaultTimeFilter(props.exploreState.datasource);
 
@@ -452,7 +452,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     );
     const next = syncTimeComparisonGroups(current, timeComparisonGroups);
     if (!headerGroupsHaveSameContent(current, next)) {
-      setControlValue("header_groups", next, undefined, {
+      setControlValue('header_groups', next, undefined, {
         programmatic: true,
       });
     }
@@ -481,31 +481,31 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
       isTemporalColumn(x_axis, props.exploreState.datasource)
     ) {
       const noFilter = !adhoc_filters?.find(
-        (filter) =>
-          filter.expressionType === "SIMPLE" &&
+        filter =>
+          filter.expressionType === 'SIMPLE' &&
           filter.operator === Operators.TemporalRange &&
           filter.subject === x_axis,
       );
       if (noFilter) {
         showConfirm({
-          title: t("The X-axis is not on the filters list"),
+          title: t('The X-axis is not on the filters list'),
           body: t(
             `The X-axis is not on the filters list which will prevent it from being used in time range filters in dashboards. Would you like to add it to the filters list?`,
           ),
           onConfirm: () => {
-            setControlValue("adhoc_filters", [
+            setControlValue('adhoc_filters', [
               ...(adhoc_filters || []),
               {
                 clause: Clauses.Where,
                 subject: x_axis,
                 operator: Operators.TemporalRange,
                 comparator: defaultTimeFilter,
-                expressionType: "SIMPLE",
+                expressionType: 'SIMPLE',
               },
             ]);
           },
-          confirmText: t("Yes"),
-          cancelText: t("No"),
+          confirmText: t('Yes'),
+          cancelText: t('No'),
         });
       }
     }
@@ -543,9 +543,9 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
       value: JsonValue | undefined,
     ) => {
       if (
-        typeof value === "object" &&
+        typeof value === 'object' &&
         isDefined(value) &&
-        "datasourceWarning" in value &&
+        'datasourceWarning' in value &&
         value.datasourceWarning === true
       ) {
         shouldUpdateControls = true;
@@ -554,10 +554,10 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
       return value;
     };
     if (
-      props.chart.chartStatus === "success" &&
-      prevChartStatus !== "success"
+      props.chart.chartStatus === 'success' &&
+      prevChartStatus !== 'success'
     ) {
-      controlsTransferred?.forEach((controlName) => {
+      controlsTransferred?.forEach(controlName => {
         shouldUpdateControls = false;
         if (!isDefined(props.controls[controlName])) {
           return;
@@ -635,13 +635,13 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
         return;
       }
       const reasons = { ...optionReasons[name] };
-      ensureIsArray(control.value).forEach((selected) => {
+      ensureIsArray(control.value).forEach(selected => {
         delete reasons[String(selected)];
       });
       if (Object.keys(reasons).length) {
         result[name] = presetOptions(
           choices.map(([value, label]) => ({ value, label })),
-          "",
+          '',
           reasons,
         );
       }
@@ -664,7 +664,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const focusRequest = useSelector<
     ExplorePageState,
     TimeRangeFocusRequest | null | undefined
-  >((state) => state.explore.timeRangeFocusRequest);
+  >(state => state.explore.timeRangeFocusRequest);
   const limitsOn = isFeatureEnabled(FeatureFlag.TimeRangeLimits);
   const [openQuerySections, setOpenQuerySections] = useState<string[]>(
     () => expandedQuerySections,
@@ -676,8 +676,8 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
       return;
     }
     dispatch(requestTimeRangeFocus(null));
-    const section = querySections.find((item) =>
-      item.controlSetRows.flat().some((control) => {
+    const section = querySections.find(item =>
+      item.controlSetRows.flat().some(control => {
         const name = controlItemName(control);
         return name !== null && focusRequest.controls.includes(name);
       }),
@@ -685,12 +685,12 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     const name = section?.controlSetRows
       .flat()
       .map(controlItemName)
-      .find((item) => item !== null && focusRequest.controls.includes(item));
+      .find(item => item !== null && focusRequest.controls.includes(item));
     if (!section || !name) {
       return;
     }
     setActiveTabKey(TABS_KEYS.DATA);
-    setOpenQuerySections((keys) =>
+    setOpenQuerySections(keys =>
       Array.from(new Set([...keys, String(section.label)])),
     );
     setFocusControl(name);
@@ -700,10 +700,10 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     if (!limitsOn || !focusControl || activeTabKey !== TABS_KEYS.DATA) {
       return;
     }
-    const section = querySections.find((item) =>
+    const section = querySections.find(item =>
       item.controlSetRows
         .flat()
-        .some((control) => controlItemName(control) === focusControl),
+        .some(control => controlItemName(control) === focusControl),
     );
     const sectionNode =
       section && querySectionRefs.current[String(section.label)];
@@ -724,12 +724,11 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   }, [limitsOn, focusControl, activeTabKey, querySections, openQuerySections]);
 
   const resetTransferredControls = useCallback(() => {
-    ensureIsArray(props.exploreState.controlsTransferred).forEach(
-      (controlName) =>
-        props.actions.setControlValue(
-          controlName,
-          props.controls[controlName].default,
-        ),
+    ensureIsArray(props.exploreState.controlsTransferred).forEach(controlName =>
+      props.actions.setControlValue(
+        controlName,
+        props.controls[controlName].default,
+      ),
     );
   }, [props.actions, props.exploreState.controlsTransferred, props.controls]);
 
@@ -789,21 +788,21 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
       : undefined;
 
     const isHidden =
-      typeof hidden === "function"
+      typeof hidden === 'function'
         ? hidden.call(config, props, controlData)
         : hidden;
 
     const label =
-      typeof baseLabel === "function"
+      typeof baseLabel === 'function'
         ? baseLabel(exploreState, controls[name], chart)
         : baseLabel;
 
     const description =
-      typeof baseDescription === "function"
+      typeof baseDescription === 'function'
         ? baseDescription(exploreState, controls[name], chart)
         : baseDescription;
 
-    if (name.includes("adhoc_filters")) {
+    if (name.includes('adhoc_filters')) {
       restProps.canDelete = (
         valueToBeDeleted: Record<string, any>,
         values: Record<string, any>[],
@@ -822,7 +821,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
             }
             props.actions.setControlValue(
               name,
-              values.map((val) => {
+              values.map(val => {
                 if (isEqual(val, valueToBeDeleted)) {
                   return {
                     ...val,
@@ -858,7 +857,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
           {...(timeCompareOptions[name] && {
             options: timeCompareOptions[name],
           })}
-          {...(name === "start_date_offset" &&
+          {...(name === 'start_date_offset' &&
             limitsOn &&
             offsetDayLimits && { dayLimits: offsetDayLimits })}
         />
@@ -882,12 +881,12 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     // should probably add a `id` field to sections in the future.
     const sectionId = String(label);
     const isVisible = visibility?.call(this, props, controls) !== false;
-    const hasErrors = section.controlSetRows.some((rows) =>
-      rows.some((item) => {
+    const hasErrors = section.controlSetRows.some(rows =>
+      rows.some(item => {
         const controlName =
-          typeof item === "string"
+          typeof item === 'string'
             ? item
-            : item && "name" in item
+            : item && 'name' in item
               ? item.name
               : null;
         return (
@@ -911,12 +910,12 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
           shouldStash={!isVisible}
           fieldNames={section.controlSetRows
             .flat()
-            .map((item) =>
-              item && typeof item === "object"
-                ? "name" in item
+            .map(item =>
+              item && typeof item === 'object'
+                ? 'name' in item
                   ? item.name
-                  : ""
-                : String(item || ""),
+                  : ''
+                : String(item || ''),
             )
             .filter(Boolean)}
         />
@@ -925,7 +924,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
             {section.controlSetRows.map((controlSets, i) => {
               // Detect sub-section header rows (React elements with no name prop)
               const isSubSectionHeaderRow = controlSets.some(
-                (item) =>
+                item =>
                   isValidElement(item) &&
                   !(item as React.ReactElement<Record<string, unknown>>).props
                     ?.name,
@@ -935,7 +934,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
               }
 
               const renderedControls = controlSets
-                .map((controlItem) => {
+                .map(controlItem => {
                   if (!controlItem) {
                     // When the item is invalid
                     return null;
@@ -971,13 +970,13 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
                   }
                   if (
                     isCustomControlItem(controlItem) &&
-                    controlItem.name !== "datasource"
+                    controlItem.name !== 'datasource'
                   ) {
                     return renderControl(controlItem);
                   }
                   return null;
                 })
-                .filter((x) => x !== null);
+                .filter(x => x !== null);
               // don't show the row if it is empty
               if (renderedControls.length === 0) {
                 return null;
@@ -1013,8 +1012,8 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
         />
       ),
       children: PanelChildren,
-      className: section.label ? "" : "hidden-collapse-header",
-      style: { display: isVisible ? "block" : "none" },
+      className: section.label ? '' : 'hidden-collapse-header',
+      style: { display: isVisible ? 'block' : 'none' },
     };
   };
 
@@ -1025,24 +1024,24 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     () =>
       hasControlsTransferred ? (
         <ExploreAlert
-          title={t("Keep control settings?")}
+          title={t('Keep control settings?')}
           bodyText={t(
             "You've changed datasets. Any controls with data (columns, metrics) that match this new dataset have been retained.",
           )}
           primaryButtonAction={handleContinueClick}
           secondaryButtonAction={handleClearFormClick}
-          primaryButtonText={t("Continue")}
-          secondaryButtonText={t("Clear form")}
+          primaryButtonText={t('Continue')}
+          secondaryButtonText={t('Clear form')}
           type="info"
         />
       ) : (
         <ExploreAlert
-          title={t("No form settings were maintained")}
+          title={t('No form settings were maintained')}
           bodyText={t(
-            "We were unable to carry over any controls when switching to this new dataset.",
+            'We were unable to carry over any controls when switching to this new dataset.',
           )}
           primaryButtonAction={handleContinueClick}
-          primaryButtonText={t("Continue")}
+          primaryButtonText={t('Continue')}
           type="warning"
         />
       ),
@@ -1061,14 +1060,14 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
 
     return (
       <>
-        <span>{t("Data")}</span>
+        <span>{t('Data')}</span>
         {props.errorMessage && (
           <span
             css={(theme: SupersetTheme) => css`
               margin-left: ${theme.sizeUnit * 2}px;
             `}
           >
-            {" "}
+            {' '}
             <Tooltip
               id="query-error-tooltip"
               placement="right"
@@ -1106,9 +1105,9 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const matrixifyIsEnabled =
     form_data.matrixify_enable === true &&
     ((form_data.matrixify_mode_rows !== undefined &&
-      form_data.matrixify_mode_rows !== "disabled") ||
+      form_data.matrixify_mode_rows !== 'disabled') ||
       (form_data.matrixify_mode_columns !== undefined &&
-        form_data.matrixify_mode_columns !== "disabled"));
+        form_data.matrixify_mode_columns !== 'disabled'));
 
   // Auto-switch to Matrixify tab when it's enabled
   useEffect(() => {
@@ -1123,13 +1122,13 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const matrixifyHasErrors = useMemo(() => {
     if (!showMatrixifyTab) return false;
 
-    return matrixifySections.some((section) =>
-      section.controlSetRows.some((rows) =>
-        rows.some((item) => {
+    return matrixifySections.some(section =>
+      section.controlSetRows.some(rows =>
+        rows.some(item => {
           const controlName =
-            typeof item === "string"
+            typeof item === 'string'
               ? item
-              : item && "name" in item
+              : item && 'name' in item
                 ? item.name
                 : null;
           return (
@@ -1147,18 +1146,18 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const matrixifyTabLabel = useMemo(
     () => (
       <>
-        <span>{t("Matrixify")}</span>
+        <span>{t('Matrixify')}</span>
         {matrixifyHasErrors && (
           <span
             css={(theme: SupersetTheme) => css`
               margin-left: ${theme.sizeUnit * 2}px;
             `}
           >
-            {" "}
+            {' '}
             <Tooltip
               id="matrixify-validation-error-tooltip"
               placement="right"
-              title={t("This section contains validation errors")}
+              title={t('This section contains validation errors')}
             >
               <Icons.ExclamationCircleOutlined
                 data-test="matrixify-validation-error-tooltip-trigger"
@@ -1167,10 +1166,10 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
               />
             </Tooltip>
           </span>
-        )}{" "}
+        )}{' '}
         <Tooltip
           title={t(
-            "This feature is experimental and may change or have limitations",
+            'This feature is experimental and may change or have limitations',
           )}
           placement="top"
         >
@@ -1181,7 +1180,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
               font-size: ${theme.fontSizeSM}px;
             `}
           >
-            {t("beta")}
+            {t('beta')}
           </Label>
         </Tooltip>
       </>
@@ -1216,11 +1215,11 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
                 <>
                   {requiresSemanticReselection && (
                     <ExploreAlert
-                      title={t("Re-pick fields for this chart")}
+                      title={t('Re-pick fields for this chart')}
                       bodyText={t(
                         "This chart was saved with an older format of field names for this semantic view, so the fields it refers to can't be confirmed. Re-pick the metrics and dimensions to keep using it. The saved chart doesn't change until you save.",
                       )}
-                      primaryButtonText={t("Re-pick fields")}
+                      primaryButtonText={t('Re-pick fields')}
                       primaryButtonAction={() =>
                         actions.resetSemanticSelections(form_data.slice_id)
                       }
@@ -1250,12 +1249,12 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
                                 forceRender: section.controlSetRows
                                   .flat()
                                   .some(
-                                    (control) =>
+                                    control =>
                                       controlItemName(control) === focusControl,
                                   ),
                                 children: (
                                   <div
-                                    ref={(node) => {
+                                    ref={node => {
                                       querySectionRefs.current[item.key] = node;
                                     }}
                                   >
@@ -1275,7 +1274,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
               ? [
                   {
                     key: TABS_KEYS.CUSTOMIZE,
-                    label: t("Customize"),
+                    label: t('Customize'),
                     children: (
                       <Collapse
                         defaultActiveKey={expandedCustomizeSections}
@@ -1312,7 +1311,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
                                   (control: CustomControlItem, j: number) => {
                                     if (
                                       !control ||
-                                      typeof control === "string"
+                                      typeof control === 'string'
                                     ) {
                                       return null;
                                     }
@@ -1348,7 +1347,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
             onQuery={props.onQuery}
             onStop={props.onStop}
             errorMessage={props.buttonErrorMessage || props.errorMessage}
-            loading={props.chart.chartStatus === "loading"}
+            loading={props.chart.chartStatus === 'loading'}
             isNewChart={!props.chart.queriesResponse}
             canStopQuery={props.canStopQuery}
             chartIsStale={props.chartIsStale}

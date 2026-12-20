@@ -16,22 +16,22 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useCallback, useState, useEffect, FocusEvent } from "react";
-import { isEqual } from "lodash-es";
+import { ReactNode, useCallback, useState, useEffect, FocusEvent } from 'react';
+import { isEqual } from 'lodash-es';
 import {
   ControlType,
   ControlComponentProps as BaseControlComponentProps,
-} from "@superset-ui/chart-controls";
-import { JsonValue, QueryFormData, usePrevious } from "@superset-ui/core";
-import { styled } from "@apache-superset/core/theme";
-import { ErrorBoundary } from "src/components";
-import { ExploreActions } from "src/explore/actions/exploreActions";
-import controlMap from "./controls";
+} from '@superset-ui/chart-controls';
+import { JsonValue, QueryFormData, usePrevious } from '@superset-ui/core';
+import { styled } from '@apache-superset/core/theme';
+import { ErrorBoundary } from 'src/components';
+import { ExploreActions } from 'src/explore/actions/exploreActions';
+import controlMap from './controls';
 
 export type ControlProps = {
   // the actual action dispatcher (via bindActionCreators) has identical
   // signature to the original action factory.
-  actions: Partial<ExploreActions> & Pick<ExploreActions, "setControlValue">;
+  actions: Partial<ExploreActions> & Pick<ExploreActions, 'setControlValue'>;
   type: ControlType;
   label?: ReactNode;
   name: string;
@@ -53,7 +53,7 @@ export type ControlProps = {
  *
  */
 export type ControlComponentProps<ValueType extends JsonValue = JsonValue> =
-  Omit<ControlProps, "value"> & BaseControlComponentProps<ValueType>;
+  Omit<ControlProps, 'value'> & BaseControlComponentProps<ValueType>;
 
 const StyledControl = styled.div`
   padding-bottom: ${({ theme }) => theme.sizeUnit * 4}px;
@@ -115,7 +115,7 @@ export default function Control(props: ControlProps) {
   if (!type || isVisible === false) return null;
 
   const ControlComponent =
-    typeof type === "string"
+    typeof type === 'string'
       ? controlMap[type as keyof typeof controlMap]
       : type;
   if (!ControlComponent) {
@@ -129,7 +129,7 @@ export default function Control(props: ControlProps) {
       className="Control"
       data-control-name={name}
       data-test={name}
-      style={hidden ? { display: "none" } : undefined}
+      style={hidden ? { display: 'none' } : undefined}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}

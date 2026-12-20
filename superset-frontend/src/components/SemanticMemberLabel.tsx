@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { styled } from "@apache-superset/core/theme";
+import { styled } from '@apache-superset/core/theme';
 
 export interface MemberLabel {
   name: string;
@@ -29,10 +29,10 @@ export function getSemanticMemberLabels(
   columns: { column_name: string; verbose_name?: string | null }[],
 ): Map<string, MemberLabel> {
   const names = columns.map(
-    (column) => column.verbose_name || column.column_name,
+    column => column.verbose_name || column.column_name,
   );
   const counts = new Map<string, number>();
-  names.forEach((name) => counts.set(name, (counts.get(name) ?? 0) + 1));
+  names.forEach(name => counts.set(name, (counts.get(name) ?? 0) + 1));
   return new Map(
     columns.map((column, index) => {
       const name = names[index];

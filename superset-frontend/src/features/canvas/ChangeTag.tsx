@@ -16,10 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useTheme } from "@apache-superset/core/theme";
-import { Tag } from "@superset-ui/core/components";
-import { MARKS } from "./changeMarks";
-import type { DraftChange } from "./types";
+import { useTheme } from '@apache-superset/core/theme';
+import { Tag } from '@superset-ui/core/components';
+import { MARKS } from './changeMarks';
+import type { DraftChange } from './types';
 
 /**
  * What was done to a widget in a draft, as a tag. The kind's colour fills
@@ -29,11 +29,11 @@ import type { DraftChange } from "./types";
 export default function ChangeTag({
   kind,
   className,
-  "data-test": dataTest,
+  'data-test': dataTest,
 }: {
-  kind: DraftChange["kind"];
+  kind: DraftChange['kind'];
   className?: string;
-  "data-test"?: string;
+  'data-test'?: string;
 }) {
   const theme = useTheme();
   return (

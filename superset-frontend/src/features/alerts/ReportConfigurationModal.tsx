@@ -16,12 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { FunctionComponent, useEffect, useMemo, useState } from "react";
-import { t } from "@apache-superset/core/translation";
-import { css, styled, useTheme } from "@apache-superset/core/theme";
-import { SupersetClient } from "@superset-ui/core";
-import { getClientErrorObject } from "@superset-ui/core/query/getClientErrorObject";
-import { Alert } from "@apache-superset/core/components";
+import { FunctionComponent, useEffect, useMemo, useState } from 'react';
+import { t } from '@apache-superset/core/translation';
+import { css, styled, useTheme } from '@apache-superset/core/theme';
+import { SupersetClient } from '@superset-ui/core';
+import { getClientErrorObject } from '@superset-ui/core/query/getClientErrorObject';
+import { Alert } from '@apache-superset/core/components';
 import {
   Button,
   InfoTooltip,
@@ -30,10 +30,10 @@ import {
   InputNumber,
   Pagination,
   Switch,
-} from "@superset-ui/core/components";
-import { StandardModal, ModalFormField } from "src/components/Modal";
-import { useReportConfiguration } from "./hooks/useReportConfiguration";
-import type { ImpactedSchedule, ReportConfiguration } from "./types";
+} from '@superset-ui/core/components';
+import { StandardModal, ModalFormField } from 'src/components/Modal';
+import { useReportConfiguration } from './hooks/useReportConfiguration';
+import type { ImpactedSchedule, ReportConfiguration } from './types';
 
 const SECONDS_PER_MINUTE = 60;
 const EMAIL_DOMAIN_REGEX =
@@ -99,19 +99,19 @@ const toFormState = (
   ),
   limit_recipients_to_users: configuration?.limit_recipients_to_users ?? false,
   allowed_email_domains: (configuration?.allowed_email_domains ?? []).join(
-    ", ",
+    ', ',
   ),
 });
 
 export const normalizeDomain = (domain: string) =>
-  domain.trim().toLowerCase().replace(/^@/, "");
+  domain.trim().toLowerCase().replace(/^@/, '');
 
 const parseDomains = (value: string) =>
-  Array.from(new Set(value.split(",").map(normalizeDomain).filter(Boolean)));
+  Array.from(new Set(value.split(',').map(normalizeDomain).filter(Boolean)));
 
 const describeImpact = (schedule: ImpactedSchedule) =>
-  schedule.reason === "recipient"
-    ? t("recipient %s is not allowed", schedule.detail)
+  schedule.reason === 'recipient'
+    ? t('recipient %s is not allowed', schedule.detail)
     : t(
         'schedule "%s" runs more often than the minimum interval',
         schedule.detail,
@@ -147,14 +147,14 @@ const ReportConfigurationModal: FunctionComponent<
     [form.allowed_email_domains],
   );
   const invalidDomains = domains.filter(
-    (domain) => !EMAIL_DOMAIN_REGEX.test(domain),
+    domain => !EMAIL_DOMAIN_REGEX.test(domain),
   );
 
   const updateForm = <K extends keyof ConfigurationFormState>(
     key: K,
     value: ConfigurationFormState[K],
   ) => {
-    setForm((current) => ({ ...current, [key]: value }));
+    setForm(current => ({ ...current, [key]: value }));
     setImpacted([]);
     setSaveError(null);
   };
@@ -215,11 +215,11 @@ const ReportConfigurationModal: FunctionComponent<
     }
     try {
       const response = await SupersetClient.put({
-        endpoint: "/api/v1/report/configuration/",
+        endpoint: '/api/v1/report/configuration/',
         jsonPayload: changed,
       });
       const saved = (response.json?.result ?? payload) as ReportConfiguration;
-      addSuccessToast(t("Alerts & Reports configuration updated"));
+      addSuccessToast(t('Alerts & Reports configuration updated'));
       onSaved?.(saved);
       onHide();
     } catch (err) {
@@ -233,14 +233,14 @@ const ReportConfigurationModal: FunctionComponent<
         setSaveError(
           clientError.message ||
             t(
-              "Some existing alerts/reports conflict with the new configuration. Please update them first.",
+              'Some existing alerts/reports conflict with the new configuration. Please update them first.',
             ),
         );
       } else {
         const message =
           clientError.message ||
           clientError.error ||
-          t("An error occurred while saving the configuration");
+          t('An error occurred while saving the configuration');
         setSaveError(message);
         addDangerToast(message);
       }
@@ -255,13 +255,13 @@ const ReportConfigurationModal: FunctionComponent<
       width={440}
       onHide={onHide}
       onSave={onSave}
-      saveText={t("Save")}
+      saveText={t('Save')}
       saveDisabled={loading || error || invalidDomains.length > 0}
       saveLoading={saving}
       contentLoading={loading && !configuration}
-      title={t("Alerts & Reports configuration")}
+      title={t('Alerts & Reports configuration')}
       isEditMode
-      wrapProps={{ "data-test": "report-configuration-modal" }}
+      wrapProps={{ 'data-test': 'report-configuration-modal' }}
     >
       <Flex vertical gap={theme.marginLG} style={{ padding: theme.paddingLG }}>
         {error && (
@@ -269,10 +269,10 @@ const ReportConfigurationModal: FunctionComponent<
             type="error"
             showIcon
             closable={false}
-            message={t("Unable to load the Alerts & Reports configuration.")}
+            message={t('Unable to load the Alerts & Reports configuration.')}
             description={
               <Button buttonStyle="link" onClick={() => refresh()}>
-                {t("Retry")}
+                {t('Retry')}
               </Button>
             }
           />
@@ -283,15 +283,15 @@ const ReportConfigurationModal: FunctionComponent<
               checked={form.alerts_attach_reports}
               disabled={saving}
               onChange={(checked: boolean) =>
-                updateForm("alerts_attach_reports", checked)
+                updateForm('alerts_attach_reports', checked)
               }
-              aria-label={t("Enable attachments for alerts")}
+              aria-label={t('Enable attachments for alerts')}
             />
             <Flex align="center" gap={theme.sizeUnit}>
-              <span>{t("Enable attachments for alerts")}</span>
+              <span>{t('Enable attachments for alerts')}</span>
               <InfoTooltip
                 tooltip={t(
-                  "When disabled, alerts only send the message and link, without screenshots or data files. Applies to all alerts.",
+                  'When disabled, alerts only send the message and link, without screenshots or data files. Applies to all alerts.',
                 )}
               />
             </Flex>
@@ -301,15 +301,15 @@ const ReportConfigurationModal: FunctionComponent<
               checked={form.limit_recipients_to_users}
               disabled={saving}
               onChange={(checked: boolean) =>
-                updateForm("limit_recipients_to_users", checked)
+                updateForm('limit_recipients_to_users', checked)
               }
-              aria-label={t("Limit recipients to users")}
+              aria-label={t('Limit recipients to users')}
             />
             <Flex align="center" gap={theme.sizeUnit}>
-              <span>{t("Limit recipients to users")}</span>
+              <span>{t('Limit recipients to users')}</span>
               <InfoTooltip
                 tooltip={t(
-                  "Only e-mail addresses of existing active users can be used as recipients.",
+                  'Only e-mail addresses of existing active users can be used as recipients.',
                 )}
               />
             </Flex>
@@ -319,15 +319,15 @@ const ReportConfigurationModal: FunctionComponent<
               checked={form.date_format_in_email_subject}
               disabled={saving}
               onChange={(checked: boolean) =>
-                updateForm("date_format_in_email_subject", checked)
+                updateForm('date_format_in_email_subject', checked)
               }
-              aria-label={t("Format dates in email subjects")}
+              aria-label={t('Format dates in email subjects')}
             />
             <Flex align="center" gap={theme.sizeUnit}>
-              <span>{t("Format dates in email subjects")}</span>
+              <span>{t('Format dates in email subjects')}</span>
               <InfoTooltip
                 tooltip={t(
-                  "Replace strftime date placeholders such as %Y-%m-%d in alert and report email subjects with the UTC date when sent.",
+                  'Replace strftime date placeholders such as %Y-%m-%d in alert and report email subjects with the UTC date when sent.',
                 )}
               />
             </Flex>
@@ -336,13 +336,13 @@ const ReportConfigurationModal: FunctionComponent<
         <Flex vertical gap={theme.marginSM}>
           <Flex align="center" gap={theme.marginSM} wrap>
             <label htmlFor="alert_minimum_interval_minutes">
-              {t("Alert minimum interval")}
+              {t('Alert minimum interval')}
             </label>
             <Flex align="center" gap={theme.marginXS}>
               <InputNumber
                 id="alert_minimum_interval_minutes"
                 disabled={saving}
-                aria-label={t("Alert minimum interval")}
+                aria-label={t('Alert minimum interval')}
                 min={0}
                 step={1}
                 precision={0}
@@ -355,34 +355,34 @@ const ReportConfigurationModal: FunctionComponent<
                 }
                 onChange={(value: number | string | null) =>
                   updateForm(
-                    "alert_minimum_interval_minutes",
-                    value === null || value === ""
+                    'alert_minimum_interval_minutes',
+                    value === null || value === ''
                       ? null
                       : Math.max(0, Math.round(Number(value))),
                   )
                 }
               />
-              <span>{t("minutes")}</span>
+              <span>{t('minutes')}</span>
             </Flex>
           </Flex>
           {form.alert_minimum_interval_minutes != null &&
             !Number.isInteger(form.alert_minimum_interval_minutes) && (
               <span>
                 {t(
-                  "Existing minimum: %s seconds. Editing replaces it with whole minutes.",
+                  'Existing minimum: %s seconds. Editing replaces it with whole minutes.',
                   form.alert_minimum_interval_minutes * SECONDS_PER_MINUTE,
                 )}
               </span>
             )}
           <Flex align="center" gap={theme.marginSM} wrap>
             <label htmlFor="report_minimum_interval_minutes">
-              {t("Report minimum interval")}
+              {t('Report minimum interval')}
             </label>
             <Flex align="center" gap={theme.marginXS}>
               <InputNumber
                 id="report_minimum_interval_minutes"
                 disabled={saving}
-                aria-label={t("Report minimum interval")}
+                aria-label={t('Report minimum interval')}
                 min={0}
                 step={1}
                 precision={0}
@@ -395,41 +395,41 @@ const ReportConfigurationModal: FunctionComponent<
                 }
                 onChange={(value: number | string | null) =>
                   updateForm(
-                    "report_minimum_interval_minutes",
-                    value === null || value === ""
+                    'report_minimum_interval_minutes',
+                    value === null || value === ''
                       ? null
                       : Math.max(0, Math.round(Number(value))),
                   )
                 }
               />
-              <span>{t("minutes")}</span>
+              <span>{t('minutes')}</span>
             </Flex>
           </Flex>
           {form.report_minimum_interval_minutes != null &&
             !Number.isInteger(form.report_minimum_interval_minutes) && (
               <span>
                 {t(
-                  "Existing minimum: %s seconds. Editing replaces it with whole minutes.",
+                  'Existing minimum: %s seconds. Editing replaces it with whole minutes.',
                   form.report_minimum_interval_minutes * SECONDS_PER_MINUTE,
                 )}
               </span>
             )}
           <StyledInstruction>
-            {t("Use 0 or leave empty to allow any schedule.")}
+            {t('Use 0 or leave empty to allow any schedule.')}
           </StyledInstruction>
         </Flex>
         <StyledDomainField>
           <ModalFormField
-            label={t("Allowed e-mail domains")}
+            label={t('Allowed e-mail domains')}
             helperText={t(
-              "Separate domains with commas. Leave empty to allow any domain.",
+              'Separate domains with commas. Leave empty to allow any domain.',
             )}
             tooltip={t(
-              "Use example.com for an exact domain, *.example.com for subdomains, or preset.* for preset.io and preset.ai. A trailing wildcard matches one segment. Leave empty to allow any domain.",
+              'Use example.com for an exact domain, *.example.com for subdomains, or preset.* for preset.io and preset.ai. A trailing wildcard matches one segment. Leave empty to allow any domain.',
             )}
             error={
               invalidDomains.length
-                ? t("Invalid domain(s): %s", invalidDomains.join(", "))
+                ? t('Invalid domain(s): %s', invalidDomains.join(', '))
                 : undefined
             }
             bottomSpacing={false}
@@ -437,18 +437,18 @@ const ReportConfigurationModal: FunctionComponent<
             <Input.TextArea
               rows={3}
               disabled={saving}
-              aria-label={t("Allowed e-mail domains")}
-              placeholder={t("example.com, *.example.org")}
+              aria-label={t('Allowed e-mail domains')}
+              placeholder={t('example.com, *.example.org')}
               value={form.allowed_email_domains}
-              onChange={(event) =>
-                updateForm("allowed_email_domains", event.target.value)
+              onChange={event =>
+                updateForm('allowed_email_domains', event.target.value)
               }
             />
           </ModalFormField>
         </StyledDomainField>
         {saveError && (
           <Alert
-            type={impacted.length ? "warning" : "error"}
+            type={impacted.length ? 'warning' : 'error'}
             showIcon
             closable={false}
             message={saveError}
@@ -458,11 +458,11 @@ const ReportConfigurationModal: FunctionComponent<
                   <StyledImpactedList data-test="impacted-schedules">
                     {impacted
                       .slice((conflictPage - 1) * 10, conflictPage * 10)
-                      .map((schedule) => (
+                      .map(schedule => (
                         <li
                           key={`${schedule.id}-${schedule.reason}-${schedule.detail}`}
                         >
-                          <strong>{schedule.name}</strong> ({schedule.type}):{" "}
+                          <strong>{schedule.name}</strong> ({schedule.type}):{' '}
                           {describeImpact(schedule)}
                         </li>
                       ))}
