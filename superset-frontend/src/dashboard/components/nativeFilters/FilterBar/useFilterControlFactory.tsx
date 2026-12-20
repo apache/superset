@@ -35,8 +35,8 @@ export const useFilterControlFactory = (
   onFilterSelectionChange: (filter: Filter, dataMask: DataMask) => void,
   clearAllTriggers?: Record<string, boolean>,
   onClearAllComplete?: (filterId: string) => void,
-  cascadeClearTriggers?: Record<string, boolean>,
-  onCascadeClearComplete?: (filterId: string) => void,
+  cascadeReinitTriggers?: Record<string, number>,
+  onCascadeReinitComplete?: (filterId: string) => void,
 ) => {
   const filters = useFilters();
   const filterValues = useMemo(
@@ -79,8 +79,8 @@ export const useFilterControlFactory = (
           overflow={overflow}
           clearAllTrigger={clearAllTriggers?.[filter.id]}
           onClearAllComplete={() => onClearAllComplete?.(filter.id)}
-          cascadeClearTrigger={cascadeClearTriggers?.[filter.id]}
-          onCascadeClearComplete={() => onCascadeClearComplete?.(filter.id)}
+          cascadeReinitTrigger={cascadeReinitTriggers?.[filter.id]}
+          onCascadeReinitComplete={() => onCascadeReinitComplete?.(filter.id)}
         />
       );
     },
@@ -90,8 +90,8 @@ export const useFilterControlFactory = (
       onFilterSelectionChange,
       clearAllTriggers,
       onClearAllComplete,
-      cascadeClearTriggers,
-      onCascadeClearComplete,
+      cascadeReinitTriggers,
+      onCascadeReinitComplete,
     ],
   );
 

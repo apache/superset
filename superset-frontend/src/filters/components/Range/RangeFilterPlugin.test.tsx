@@ -31,6 +31,10 @@ import RangeFilterPlugin, { calculateStep } from './RangeFilterPlugin';
 import { RangeDisplayMode, type PluginFilterRangeProps } from './types';
 import { SingleValueType } from './SingleValueType';
 import transformProps from './transformProps';
+import {
+  injectRisonFiltersIntelligently,
+  parseRisonFilters,
+} from 'src/dashboard/util/risonFilters';
 
 const rangeProps = {
   formData: {
@@ -149,8 +153,8 @@ test('should set the data mask to error when the range is incorrect', async () =
   getWrapper({ filterState: { value: [null, null] } });
 
   const inputs = screen.getAllByRole('spinbutton');
-  const fromInput = inputs[0];
-  const toInput = inputs[1];
+  const [fromInput] = inputs;
+  const [, toInput] = inputs;
 
   await userEvent.clear(fromInput);
   await userEvent.type(fromInput, '20');
@@ -288,6 +292,65 @@ test('should call setDataMask with correct exact filter', () => {
   expect(inputs[0]).toHaveValue('10');
 });
 
+test('renders the value a ?f= between filter injects', () => {
+  const { updatedDataMask } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(SP_POP_TOTL:(between:!(20,50)))'),
+    {
+      range: {
+        id: 'range',
+        filterType: 'filter_range',
+        targets: [{ column: { name: 'SP_POP_TOTL' }, datasetId: 3 }],
+      },
+    },
+    {},
+  );
+
+  getWrapper({
+    filterState: updatedDataMask.range.filterState,
+    formData: { defaultValue: undefined },
+  });
+
+  const inputs = screen.getAllByRole('spinbutton');
+  expect(inputs[0]).toHaveValue('20');
+  expect(inputs[1]).toHaveValue('50');
+  expect(setDataMask).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({
+      extraFormData: updatedDataMask.range.extraFormData,
+    }),
+  );
+});
+
+test('a range filter cleared by a routed ?f= clause comes up empty, not at its default', () => {
+  const { updatedDataMask } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(SP_POP_TOTL:(gt:20))'),
+    {
+      range: {
+        id: 'range',
+        filterType: 'filter_range',
+        targets: [{ column: { name: 'SP_POP_TOTL' }, datasetId: 3 }],
+      },
+    },
+    {},
+  );
+
+  // The clause goes to URL Filters and the native filter is cleared.
+  expect(updatedDataMask.range.extraFormData).toEqual({});
+
+  getWrapper({
+    filterState: updatedDataMask.range.filterState,
+    formData: { defaultValue: [10, 70] },
+  });
+
+  const inputs = screen.getAllByRole('spinbutton');
+  expect(inputs[0]).toHaveValue('');
+  expect(inputs[1]).toHaveValue('');
+  expect(setDataMask).toHaveBeenCalled();
+  setDataMask.mock.calls.forEach(([mask]) => {
+    expect(mask.extraFormData).toEqual({});
+  });
+});
+
 test('should render only the slider in slider mode', () => {
   getWrapper({
     formData: {
@@ -387,7 +450,6 @@ test('should handle decimal ranges correctly (0.03 to 1.08)', () => {
   expect(inputs[0]).toHaveValue('0.5');
   expect(inputs[1]).toHaveValue('0.8');
 
-  // Verify the slider exists and can handle decimal values
   const sliders = screen.getAllByRole('slider');
   expect(sliders.length).toBeGreaterThan(0);
 });
@@ -472,7 +534,7 @@ test('should allow decimal input via keyboard', async () => {
   getWrapper(decimalProps);
 
   const inputs = screen.getAllByRole('spinbutton');
-  const fromInput = inputs[0];
+  const [fromInput] = inputs;
 
   await userEvent.clear(fromInput);
   await userEvent.type(fromInput, '2.5');
@@ -701,6 +763,22 @@ test('semantic range rejects reversed bounds and recovers when corrected', () =>
       }),
     }),
   );
+});
+
+test('a semantic range reports a re-initialization back even though it has no domain to resolve against', () => {
+  // Its bounds are author-configured, so there is no re-scoped domain to judge
+  // a default against and this branch returns early. It still has to hand the
+  // latch back, or the filter bar holds it forever and the next parent change
+  // never reaches this filter.
+  const onCascadeReinitComplete = jest.fn();
+  render(
+    <RangeFilterPlugin
+      {...semanticRangeProps()}
+      cascadeReinitTrigger={1}
+      onCascadeReinitComplete={onCascadeReinitComplete}
+    />,
+  );
+  expect(onCascadeReinitComplete).toHaveBeenCalled();
 });
 
 test('semantic range validates required empty saved state without discovered bounds', () => {

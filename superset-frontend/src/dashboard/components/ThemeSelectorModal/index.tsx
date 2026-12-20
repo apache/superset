@@ -18,7 +18,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import rison from 'rison';
-import { useDispatch } from 'react-redux';
+import { useAppDispatch } from 'src/views/store';
 import { SupersetClient } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { Button, Modal, Select } from '@superset-ui/core/components';
@@ -53,7 +53,7 @@ export default function ThemeSelectorModal({
   show,
   onHide,
 }: ThemeSelectorModalProps) {
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
   const { addDangerToast } = useToasts();
   // The override saved on this component itself. Inherited themes are not
   // preselected: applying one would pin the parent's current theme as an

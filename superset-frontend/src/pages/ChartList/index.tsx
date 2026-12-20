@@ -776,7 +776,7 @@ function ChartList(props: ChartListProps) {
                   label={t('Export')}
                   tooltip={t('Export')}
                   placement="bottom"
-                  icon={<Icons.UploadOutlined iconSize="l" />}
+                  icon={<Icons.DownloadOutlined iconSize="l" />}
                   dataTest="chart-row-export"
                   onClick={handleExport}
                 />
@@ -917,6 +917,7 @@ function ChartList(props: ChartListProps) {
               id: 'tags',
               input: 'select',
               operator: FilterOperator.ChartTagById,
+              selectMode: 'multiple',
               unfilteredLabel: t('All'),
               fetchSelects: loadTags,
             },
@@ -1098,7 +1099,7 @@ function ChartList(props: ChartListProps) {
           title={t('Import charts')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined
+          <Icons.Import
             iconSize="l"
             data-test="import-button"
             aria-label={t('Import charts')}

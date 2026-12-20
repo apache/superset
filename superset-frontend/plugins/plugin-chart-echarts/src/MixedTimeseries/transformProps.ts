@@ -69,6 +69,7 @@ import { BarValueLabelPosition } from '../Timeseries/types';
 import { parseAxisBound } from '../utils/controls';
 import { safeParseEChartOptions } from '../utils/safeEChartOptionsParser';
 import {
+  boundaryLabelsFitUnderBars,
   dedupSeries,
   extractDataTotalValues,
   extractSeries,
@@ -76,6 +77,8 @@ import {
   extractTooltipKeys,
   getAxisType,
   getColtypesMapping,
+  getDerivedSeriesDashPattern,
+  getDerivedSeriesPatternIndex,
   getHorizontalLegendAvailableWidth,
   getLegendProps,
   getLegendScrollDataIndex,
@@ -114,6 +117,7 @@ import {
 } from '../constants';
 import { getDefaultTooltip } from '../utils/tooltip';
 import {
+  createPaddedExtentFloorFormatter,
   createSpacedXAxisFormatter,
   getBoundaryTimeFormatter,
   getZoomLabelOptions,
@@ -505,6 +509,22 @@ export default function transformProps(
   // sharing the same comparison window (across both queries A and B) get
   // the same dash pattern, mirroring the regular Timeseries transform.
   const offsetPatterns: { [key: string]: number } = {};
+  const getDerivedLineStyle = (
+    entry: SeriesOption,
+    derivedSeries: boolean,
+    seriesName: string,
+  ): LineStyleOption => {
+    if (!derivedSeries || !timeShiftColor) {
+      return {};
+    }
+    const offset = getTimeOffset(entry, array) || seriesName;
+    return {
+      type: getDerivedSeriesDashPattern(
+        getDerivedSeriesPatternIndex(offsetPatterns, offset),
+      ),
+      opacity: OpacityEnum.DerivedSeries,
+    };
+  };
 
   // With "Truncate Metric", the backend drops the metric from the series names
   // of a single-metric query with dimensions (see renameOperator), so those
@@ -557,17 +577,7 @@ export default function transformProps(
       chartProps.rawFormData,
       seriesName,
     );
-    const lineStyle: LineStyleOption = {};
-    if (derivedSeries && timeShiftColor) {
-      const offset = getTimeOffset(entry, array) || seriesName;
-      if (!offsetPatterns[offset]) {
-        offsetPatterns[offset] = Object.keys(offsetPatterns).length + 1;
-      }
-      const patternIndex = offsetPatterns[offset];
-      // use a combination of dash and dot for the line style
-      lineStyle.type = [(patternIndex % 5) + 1, (patternIndex % 3) + 1];
-      lineStyle.opacity = OpacityEnum.DerivedSeries;
-    }
+    const lineStyle = getDerivedLineStyle(entry, derivedSeries, seriesName);
     const colorScaleKey = getOriginalSeries(seriesName, array);
 
     const labelMapValues = rawLabelMap?.[seriesName];
@@ -670,17 +680,7 @@ export default function transformProps(
       chartProps.rawFormData,
       seriesEntry,
     );
-    const lineStyle: LineStyleOption = {};
-    if (derivedSeries && timeShiftColor) {
-      const offset = getTimeOffset(entry, array) || seriesEntry;
-      if (!offsetPatterns[offset]) {
-        offsetPatterns[offset] = Object.keys(offsetPatterns).length + 1;
-      }
-      const patternIndex = offsetPatterns[offset];
-      // use a combination of dash and dot for the line style
-      lineStyle.type = [(patternIndex % 5) + 1, (patternIndex % 3) + 1];
-      lineStyle.opacity = OpacityEnum.DerivedSeries;
-    }
+    const lineStyle = getDerivedLineStyle(entry, derivedSeries, seriesEntry);
 
     const colorScaleKey = getOriginalSeries(seriesEntry, array);
 
@@ -800,26 +800,41 @@ export default function transformProps(
   // spacing check below (which blanks labels that would otherwise visually
   // collide) has to be bypassed too, not just ECharts' own hideOverlap.
   const showAllLabels = xAxisLabelInterval === '0';
-  const xAxisDomain = getXAxisDomain(
-    [
-      rebasedDataA as Record<string, unknown>[],
-      rebasedDataB as Record<string, unknown>[],
-    ],
-    xAxisLabel,
-  );
+  const xAxisDomain: [number | undefined, number | undefined] =
+    xAxisType === AxisType.Time
+      ? getXAxisDomain(
+          [
+            rebasedDataA as Record<string, unknown>[],
+            rebasedDataB as Record<string, unknown>[],
+          ],
+          xAxisLabel,
+        )
+      : [undefined, undefined];
   const boundaryFormatter = getBoundaryTimeFormatter(
     xAxisTimeFormat,
     resolvedTimeGrain,
   );
+  const plotWidth = Math.max(
+    width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft,
+    0,
+  );
+  const paddedExtentFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(xAxisFormatter, ...xAxisDomain)
+      : xAxisFormatter;
+  const paddedExtentBoundaryFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(boundaryFormatter, ...xAxisDomain)
+      : boundaryFormatter;
   const deduplicatedFormatter = showMaxLabel
     ? createSpacedXAxisFormatter(
-        xAxisFormatter,
+        paddedExtentFormatter,
         ...xAxisDomain,
-        Math.max(width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft, 0),
+        plotWidth,
         showAllLabels,
-        boundaryFormatter,
+        paddedExtentBoundaryFormatter,
       )
-    : xAxisFormatter;
+    : paddedExtentFormatter;
 
   const yAxisTitleMarginPx = convertInteger(yAxisTitleMargin);
   const xAxisTitleMarginPx = convertInteger(xAxisTitleMargin);
@@ -911,6 +926,14 @@ export default function transformProps(
     deduplicatedFormatter,
     false,
     zoomable,
+    (seriesType === EchartsTimeseriesSeriesType.Bar ||
+      seriesTypeB === EchartsTimeseriesSeriesType.Bar) &&
+      boundaryLabelsFitUnderBars(
+        xAxisDomain,
+        resolvedTimeGrain,
+        plotWidth,
+        boundaryFormatter,
+      ),
   );
 
   const echartOptions: EChartsCoreOption = {

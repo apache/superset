@@ -22,14 +22,23 @@ import {
   JsonResponse,
   SupersetClient,
   getChartMetadataRegistry,
+  getLabelsColorMap,
   isFeatureEnabled,
 } from '@superset-ui/core';
+import { createStore, applyMiddleware } from 'redux';
+import thunk from 'redux-thunk';
+import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
+import {
+  undoLayoutAction,
+  UPDATE_COMPONENTS_PARENTS_LIST,
+} from 'src/dashboard/actions/dashboardLayout';
 import { waitFor } from 'spec/helpers/testing-library';
 
 import {
   SAVE_DASHBOARD_STARTED,
   saveDashboardRequest,
   SET_OVERRIDE_CONFIRM,
+  SET_COPY_ADJUST_CONFIRM,
   fetchCharts,
   onRefresh,
   ON_FILTERS_REFRESH,
@@ -43,9 +52,13 @@ import {
   addSliceToDashboard,
   SET_UNSAVED_CHANGES,
   SAVE_DASHBOARD_FINISHED,
+  SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  ensureSyncedLabelsColorMap,
+  persistDashboardLabelsColor,
 } from 'src/dashboard/actions/dashboardState';
+import { DASHBOARD_INFO_UPDATED } from 'src/dashboard/actions/dashboardInfo';
 import { refreshChart } from 'src/components/Chart/chartAction';
-import { UPDATE_COMPONENTS_PARENTS_LIST } from 'src/dashboard/actions/dashboardLayout';
+import undoableLayoutReducer from 'src/dashboard/reducers/undoableDashboardLayout';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
 import { ToastType } from 'src/components/MessageToasts/types';
 import {
@@ -53,6 +66,7 @@ import {
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_OVERWRITE_CONFIRMED,
   SAVE_TYPE_NEWDASHBOARD,
+  SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
 } from 'src/dashboard/util/constants';
 import {
   filterId,
@@ -61,7 +75,7 @@ import {
 import { emptyFilters } from 'spec/fixtures/mockDashboardFilters';
 import mockDashboardData from 'spec/fixtures/mockDashboardData';
 import { getCrossFiltersConfiguration } from 'src/dashboard/util/crossFilters';
-import type { RootState } from 'src/dashboard/types';
+import type { DashboardLayout, RootState } from 'src/dashboard/types';
 import { navigateTo, navigateWithState } from 'src/utils/navigationUtils';
 import { onDeferred } from 'src/core/deferredWrites';
 
@@ -326,7 +340,7 @@ test('should post dashboard data with updated redux state', () => {
   const thunk = saveDashboardRequest(newDashboardData, 1, 'save_dash');
   thunk(dispatch, getState);
   expect(postStub.mock.calls.length).toBe(1);
-  const { jsonPayload } = postStub.mock.calls[0][0];
+  const [[{ jsonPayload }]] = postStub.mock.calls;
   const parsedJsonMetadata = JSON.parse(jsonPayload.json_metadata);
   expect(parsedJsonMetadata.positions[DASHBOARD_GRID_ID].parents).toStrictEqual(
     mockParentsList,
@@ -385,7 +399,7 @@ test('should post dashboard data with after confirm the overwrite values', async
     expect(getStub.mock.calls.length).toBe(0);
     expect(postStub.mock.calls.length).toBe(0);
     await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
-    const { body } = putStub.mock.calls[0][0];
+    const [[{ body }]] = putStub.mock.calls;
     expect(body).toBe(JSON.stringify(confirmedDashboardData));
   } finally {
     restoreFeatureFlagMock();
@@ -461,6 +475,57 @@ test('never runs the overwrite precheck', async () => {
   }
 });
 
+test('sends viewers as an id array on overwrite when provided', async () => {
+  disableConfirmDashboardDiff();
+  try {
+    const { getState, dispatch } = setup();
+    saveDashboardRequest(
+      { ...newDashboardData, viewers: [{ id: 3 }, { id: 4 }] },
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+    const body = JSON.parse(putStub.mock.calls[0][0].body);
+    expect(body.viewers).toEqual([3, 4]);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('sends an empty viewers array on overwrite to clear viewers', async () => {
+  disableConfirmDashboardDiff();
+  try {
+    const { getState, dispatch } = setup();
+    saveDashboardRequest(
+      { ...newDashboardData, viewers: [] },
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+    const body = JSON.parse(putStub.mock.calls[0][0].body);
+    expect(body.viewers).toEqual([]);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('omits viewers on overwrite when not provided', async () => {
+  disableConfirmDashboardDiff();
+  try {
+    const { getState, dispatch } = setup();
+    saveDashboardRequest(
+      newDashboardData,
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+    const body = JSON.parse(putStub.mock.calls[0][0].body);
+    expect(body).not.toHaveProperty('viewers');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
 // An unexpected failure used to reach the overwrite-confirm handler,
 // which reported it as "Please confirm the overwrite values." even with
 // the feature flag off, hiding the real error.
@@ -496,13 +561,14 @@ test('should navigate to the new dashboard after Save As', async () => {
 
   postStub.mockRestore();
   postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    response: new Response(),
     json: {
       result: {
         ...mockDashboardData,
         id: newDashboardId,
       },
     },
-  } as any);
+  });
 
   const thunk = saveDashboardRequest(
     newDashboardData,
@@ -598,7 +664,7 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
     ).toBe(false);
     expect(requestStub).not.toHaveBeenCalled();
     expect(putStub).not.toHaveBeenCalled();
-    const { endpoint, jsonPayload } = postStub.mock.calls[0][0];
+    const [[{ endpoint, jsonPayload }]] = postStub.mock.calls;
     expect(endpoint).toBe(`/api/v1/dashboard/${sourceDashboardId}/copy/`);
     const metadata = JSON.parse(jsonPayload.json_metadata);
     const { chartConfiguration, globalChartConfiguration } =
@@ -629,6 +695,128 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
     requestStub.mockRestore();
     getChartMetadataRegistry().remove(vizType);
   }
+});
+
+test('asks before a Save As that would adjust time ranges', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  const adjustments = [
+    {
+      kind: 'filter_default',
+      dashboard: 'Copy',
+      name: 'Date',
+      field: 'default',
+      old: null,
+      new: 'DATEADD(DATETIME("today"), -14, day) : today',
+      old_label: 'No filter',
+      new_label: 'Last 14 days',
+    },
+  ];
+  mockNavigateTo.mockClear();
+  postStub.mockRestore();
+  postStub = jest.spyOn(SupersetClient, 'post').mockRejectedValue(
+    new Response(
+      JSON.stringify({
+        message: "The dashboard time ranges don't fit",
+        time_range_adjustments: adjustments,
+        time_range_adjustments_fingerprint: 'fingerprint-1',
+      }),
+      { status: 422 },
+    ),
+  );
+
+  await saveDashboardRequest(
+    newDashboardData,
+    7,
+    SAVE_TYPE_NEWDASHBOARD,
+  )(dispatch, getState);
+
+  await waitFor(() =>
+    expect(dispatch).toHaveBeenCalledWith({
+      type: SET_COPY_ADJUST_CONFIRM,
+      copyAdjustConfirmMetadata: {
+        dashboardId: 7,
+        data: newDashboardData,
+        adjustments,
+        fingerprint: 'fingerprint-1',
+        changed: false,
+      },
+    }),
+  );
+  expect(postStub.mock.calls[0][0].jsonPayload).not.toHaveProperty(
+    'adjust_time_ranges',
+  );
+  expect(mockNavigateTo).not.toHaveBeenCalled();
+  expect(
+    dispatch.mock.calls.some(
+      ([action]) => action?.payload?.toastType === ToastType.Danger,
+    ),
+  ).toBe(false);
+});
+
+test('sends the time range consent on a confirmed Save As', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  postStub.mockRestore();
+  postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { result: { id: 8 } },
+  } as any);
+
+  await saveDashboardRequest(
+    newDashboardData,
+    7,
+    SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+    'fingerprint-1',
+  )(dispatch, getState);
+
+  expect(postStub.mock.calls[0][0].endpoint).toBe('/api/v1/dashboard/7/copy/');
+  expect(postStub.mock.calls[0][0].jsonPayload).toMatchObject({
+    adjust_time_ranges: true,
+    time_range_adjustments_fingerprint: 'fingerprint-1',
+  });
+  await waitFor(() =>
+    expect(mockNavigateTo).toHaveBeenCalledWith('/dashboard/8/'),
+  );
+});
+
+test('asks again when a confirmed Save As needs different changes', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  mockNavigateTo.mockClear();
+  postStub.mockRestore();
+  postStub = jest.spyOn(SupersetClient, 'post').mockRejectedValue(
+    new Response(
+      JSON.stringify({
+        message: "The dashboard time ranges don't fit",
+        time_range_adjustments: [],
+        time_range_adjustments_fingerprint: 'fingerprint-2',
+      }),
+      { status: 422 },
+    ),
+  );
+
+  await saveDashboardRequest(
+    newDashboardData,
+    7,
+    SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+    'fingerprint-1',
+  )(dispatch, getState);
+
+  await waitFor(() =>
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: SET_COPY_ADJUST_CONFIRM,
+        copyAdjustConfirmMetadata: expect.objectContaining({
+          fingerprint: 'fingerprint-2',
+          changed: true,
+        }),
+      }),
+    ),
+  );
+  expect(mockNavigateTo).not.toHaveBeenCalled();
 });
 
 // `navigateWithState` regression for the
@@ -1523,6 +1711,73 @@ test.each([
   },
 );
 
+const LIMITS_ENDPOINT = '/api/v1/dashboard/192/time_range_limits/';
+const SPAN_90 = {
+  max_span: { quantity: 90, time_grain: 'P1D' },
+  max_look_back: null,
+  max_look_forward: null,
+};
+
+async function saveWithLimits(saved: Record<string, unknown>) {
+  mockIsFeatureEnabled.mockImplementation(
+    (feature: string) => feature === 'TIME_RANGE_LIMITS',
+  );
+  putStub.mockResolvedValue({
+    json: {
+      result: {
+        ...mockDashboardData,
+        json_metadata: JSON.stringify({ time_range_limits: saved }),
+      },
+    },
+  } as unknown as JsonResponse);
+  const { getState } = setup({
+    timeRangeLimits: {
+      status: 'loaded',
+      dashboardId: 192,
+      request: 0,
+      payload: { global: null, dashboard: SPAN_90, datasets: [] },
+      charts: {},
+    },
+  });
+  const dispatch: jest.Mock = jest.fn(action =>
+    typeof action === 'function' ? action(dispatch, getState) : action,
+  );
+  await saveDashboardRequest(
+    newDashboardData,
+    192,
+    SAVE_TYPE_OVERWRITE_CONFIRMED,
+  )(dispatch, getState);
+  await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+  const limitGets = getStub.mock.calls.filter(
+    ([{ endpoint }]) => endpoint === LIMITS_ENDPOINT,
+  );
+  mockIsFeatureEnabled.mockReset();
+  return limitGets;
+}
+
+test('time range limits: a save that changed the dashboard limit loads them again', async () => {
+  const limitGets = await saveWithLimits({
+    schema_version: 1,
+    ...SPAN_90,
+    max_span: { quantity: 30, time_grain: 'P1D' },
+  });
+
+  expect(limitGets).toHaveLength(1);
+  expect(limitGets[0][0]).toMatchObject({
+    timeout: 10000,
+    fetchRetryOptions: { retries: 0 },
+  });
+});
+
+test('time range limits: a save with the same dashboard limit loads nothing', async () => {
+  const limitGets = await saveWithLimits({
+    schema_version: 1,
+    ...SPAN_90,
+  });
+
+  expect(limitGets).toHaveLength(0);
+});
+
 // A write the server accepted without applying answers 202 with no `result`.
 // These tests are flat rather than nested in a `describe`, matching the rest
 // of this file.
@@ -1725,4 +1980,317 @@ test('a held publish toggle does not move the dashboard to a state the server re
     ),
   ).toBe(false);
   expect(heard).toHaveLength(1);
+});
+
+test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
+  'save %s persists new tab URL names from the title without mutating captured positions',
+  async saveType => {
+    const positions = {
+      ROOT_ID: {
+        id: 'ROOT_ID',
+        type: 'ROOT',
+        children: ['TABS-root'],
+        meta: {},
+      },
+      'TABS-root': {
+        id: 'TABS-root',
+        type: 'TABS',
+        children: ['TAB-new'],
+        meta: {},
+      },
+      'TAB-new': {
+        id: 'TAB-new',
+        type: 'TAB',
+        children: [],
+        meta: { text: 'EMEA' },
+      },
+    };
+    const state = {
+      ...mockState,
+      dashboardLayout: {
+        past: [] as DashboardLayout[],
+        present: positions as DashboardLayout,
+        future: [] as DashboardLayout[],
+      },
+    };
+    const getState = () => state as unknown as RootState;
+    const dispatch = jest.fn(action => {
+      if (action.type === UPDATE_COMPONENTS_PARENTS_LIST) {
+        state.dashboardLayout = undoableLayoutReducer(
+          state.dashboardLayout,
+          action,
+        );
+      }
+    });
+    await saveDashboardRequest(
+      { ...newDashboardData, positions, metadata: { positions } },
+      1,
+      saveType,
+    )(dispatch, getState);
+    const payload: { json_metadata: string } =
+      saveType === SAVE_TYPE_OVERWRITE
+        ? JSON.parse(putStub.mock.calls[0][0].body)
+        : postStub.mock.calls[0][0].jsonPayload;
+    const metadata: {
+      positions: Record<string, { meta: { urlName?: string } }>;
+    } = JSON.parse(payload.json_metadata);
+    expect(metadata.positions['TAB-new'].meta.urlName).toBe('emea');
+    expect(positions['TAB-new'].meta).toEqual({ text: 'EMEA' });
+  },
+);
+
+test('Undo after a failed properties-only save preserves unsaved changes', async () => {
+  const positions: DashboardLayout = {
+    ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TAB-new'], meta: {} },
+    'TAB-new': {
+      id: 'TAB-new',
+      type: 'TAB',
+      children: [],
+      meta: { text: 'EMEA' },
+    },
+  };
+  const initialState = {
+    ...mockState,
+    dashboardFilters: {},
+    dashboardState: { ...mockState.dashboardState, editMode: true },
+    dashboardLayout: { past: [], present: positions, future: [] },
+  } as unknown as RootState;
+  const store = createStore(
+    (
+      state: RootState = initialState,
+      action: Parameters<typeof dashboardStateReducer>[1],
+    ): RootState => ({
+      ...state,
+      dashboardLayout: undoableLayoutReducer(state.dashboardLayout, action),
+      dashboardState: dashboardStateReducer(
+        state.dashboardState as unknown as Parameters<
+          typeof dashboardStateReducer
+        >[0],
+        action,
+      ) as RootState['dashboardState'],
+    }),
+    applyMiddleware(thunk),
+  );
+  putStub.mockRejectedValue({ statusText: 'Save failed' });
+  await saveDashboardRequest(
+    {
+      ...newDashboardData,
+      css: 'body { color: red; }',
+      positions,
+      metadata: { positions },
+    },
+    1,
+    SAVE_TYPE_OVERWRITE,
+  )(store.dispatch, store.getState);
+  expect(store.getState().dashboardState.editMode).toBe(true);
+  expect(store.getState().dashboardState.hasUnsavedChanges).toBe(true);
+  undoLayoutAction()(store.dispatch, store.getState);
+  expect(store.getState().dashboardState.hasUnsavedChanges).toBe(true);
+  expect(store.getState().dashboardLayout.present['TAB-new'].meta.urlName).toBe(
+    'emea',
+  );
+  expect(store.getState().dashboardLayout.past).toHaveLength(0);
+});
+
+function setupLabelsColorSync(metadata: Record<string, unknown>) {
+  const state = {
+    ...mockState,
+    dashboardInfo: { id: 1, metadata },
+    dashboardState: { labelsColorMapMustSync: false },
+  };
+  const getState = jest.fn(() => state) as unknown as () => any;
+  const dispatch: jest.Mock = jest.fn(action =>
+    typeof action === 'function' ? action(dispatch, getState) : action,
+  );
+  return { getState, dispatch };
+}
+
+function storedLabelColors(dispatch: jest.Mock) {
+  const updates = dispatch.mock.calls
+    .map(([action]) => action)
+    .filter(action => action?.type === DASHBOARD_INFO_UPDATED);
+  return updates.at(-1)?.newInfo.metadata.map_label_colors;
+}
+
+test('ensureSyncedLabelsColorMap pins rendered labels when the stored map is empty', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#111111', 1);
+  getLabelsColorMap().addSlice('Beta', '#222222', 2);
+  const metadata = { map_label_colors: {}, label_colors: {} };
+  const { getState, dispatch } = setupLabelsColorSync(metadata);
+
+  ensureSyncedLabelsColorMap(metadata)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toEqual({
+    Alpha: '#111111',
+    Beta: '#222222',
+  });
+  expect(dispatch).toHaveBeenCalledWith({
+    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
+
+test('ensureSyncedLabelsColorMap keeps stored labels of charts that have not rendered', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#111111', 1);
+  getLabelsColorMap().addSlice('Beta', '#222222', 1);
+  const metadata = {
+    map_label_colors: { Alpha: '#111111', Gamma: '#333333' },
+    label_colors: {},
+  };
+  const { getState, dispatch } = setupLabelsColorSync(metadata);
+
+  ensureSyncedLabelsColorMap(metadata)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toEqual({
+    Alpha: '#111111',
+    Beta: '#222222',
+    Gamma: '#333333',
+  });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
+
+test('ensureSyncedLabelsColorMap compares against the metadata current when it runs', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#aaaaaa', 1);
+  const dispatchedMetadata = {
+    map_label_colors: { Alpha: '#111111', Gamma: '#333333' },
+    label_colors: {},
+  };
+  const { getState, dispatch } = setupLabelsColorSync(dispatchedMetadata);
+
+  ensureSyncedLabelsColorMap(dispatchedMetadata)(dispatch, getState);
+  // a new color scheme replaces the stored map while the sync is pending
+  jest.advanceTimersByTime(250);
+  getState().dashboardInfo.metadata = {
+    map_label_colors: { Alpha: '#aaaaaa', Gamma: '#cccccc' },
+    label_colors: {},
+  };
+  jest.advanceTimersByTime(250);
+
+  // the stale snapshot colors must not be written back
+  expect(storedLabelColors(dispatch)).toBeUndefined();
+  expect(dispatch).not.toHaveBeenCalledWith({
+    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
+
+test('ensureSyncedLabelsColorMap drops stale stored labels once all charts have rendered', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#111111', 1);
+  getLabelsColorMap().addSlice('Beta', '#222222', 2);
+  const metadata = {
+    map_label_colors: { Alpha: '#111111', LastWeek: '#333333' },
+    label_colors: {},
+  };
+  const { getState, dispatch } = setupLabelsColorSync(metadata);
+
+  ensureSyncedLabelsColorMap(metadata, true)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toEqual({
+    Alpha: '#111111',
+    Beta: '#222222',
+  });
+  expect(dispatch).toHaveBeenCalledWith({
+    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
+
+test('ensureSyncedLabelsColorMap replaces a map that only has stale labels once all charts have rendered', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#111111', 1);
+  const metadata = {
+    map_label_colors: { Alpha: '#111111', LastWeek: '#333333' },
+    label_colors: {},
+  };
+  const { getState, dispatch } = setupLabelsColorSync(metadata);
+
+  ensureSyncedLabelsColorMap(metadata, true)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toEqual({ Alpha: '#111111' });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
+
+test('ensureSyncedLabelsColorMap leaves a synced map alone once all charts have rendered', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#111111', 1);
+  getLabelsColorMap().addSlice('Custom', '#999999', 1);
+  const metadata = {
+    map_label_colors: { Alpha: '#111111' },
+    label_colors: { Custom: '#999999' },
+  };
+  const { getState, dispatch } = setupLabelsColorSync(metadata);
+
+  ensureSyncedLabelsColorMap(metadata, true)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toBeUndefined();
+  expect(dispatch).not.toHaveBeenCalledWith({
+    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
+
+function setupColorPersist(canEdit: boolean) {
+  const state = {
+    ...mockState,
+    dashboardInfo: {
+      id: 1,
+      dash_edit_perm: canEdit,
+      metadata: { map_label_colors: { Alpha: '#111111' } },
+    },
+    dashboardState: {
+      labelsColorMapMustSync: true,
+      sharedLabelsColorsMustSync: false,
+    },
+  };
+  const getState = jest.fn(() => state) as unknown as () => any;
+  const dispatch = jest.fn();
+  return { getState, dispatch };
+}
+
+test('persistDashboardLabelsColor stores the colors for users who can edit', async () => {
+  const { getState, dispatch } = setupColorPersist(true);
+
+  await persistDashboardLabelsColor()(dispatch, getState);
+
+  expect(putStub).toHaveBeenCalledWith(
+    expect.objectContaining({
+      endpoint: '/api/v1/dashboard/1/colors?mark_updated=false',
+    }),
+  );
+});
+
+test('persistDashboardLabelsColor skips the request for users who cannot edit', async () => {
+  const { getState, dispatch } = setupColorPersist(false);
+
+  await persistDashboardLabelsColor()(dispatch, getState);
+
+  expect(putStub).not.toHaveBeenCalled();
+  expect(dispatch).toHaveBeenCalled();
 });

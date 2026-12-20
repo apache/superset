@@ -163,8 +163,7 @@ keeps. A row in the final partial bucket satisfies ``trunc(col) < until`` while
 
 Which direction a grain rounds is not knowable from the duration alone, and the
 obvious guess is wrong: ``WEEK_ENDING_SATURDAY`` rounds *forward* on Hive and
-Presto, and Ocient's grains are ``ROUND``, i.e. to nearest. What every grain
-does satisfy is a bound on the displacement::
+Presto. What every grain does satisfy is a bound on the displacement::
 
     |trunc(ts) - ts| < width(grain)
 
@@ -178,7 +177,6 @@ has no known width, and does not mirror at all.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import numbers
 import re
@@ -223,6 +221,7 @@ from superset.sql.parse import (
 from superset.superset_typing import FilterValues
 from superset.utils import core as utils, json
 from superset.utils.core import FilterOperator, get_username
+from superset.utils.hashing import md5_non_security
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable, TableColumn
@@ -315,7 +314,7 @@ EXECUTABLE_COMMENT_RE = re.compile(r"/\*M?!")
 UNICODE_ESCAPED_IDENTIFIER_RE = re.compile(r'\bU&"', re.IGNORECASE)
 
 #: Substituted for ``:value`` before parsing -- sqlglot rejects a bare ``:value``
-#: on most dialects. Mirrors the ``_JINJA_BLOCK_RE`` -> ``NULL`` trick used by
+#: on most dialects. Mirrors the Jinja-block -> ``NULL`` substitution used by
 #: ``validate_stored_expression``.
 _PARSE_STANDIN = "NULL"
 
@@ -2880,7 +2879,7 @@ def _probe_cache_key(
         ],
         default=repr,
     )
-    digest = hashlib.md5(payload.encode("utf-8")).hexdigest()  # noqa: S324
+    digest = md5_non_security(payload.encode("utf-8")).hexdigest()
     return f"partition_transform_probe:{PROBE_CACHE_VERSION}:{digest}"
 
 
@@ -3008,7 +3007,7 @@ def _mirror_verdict_cache_key(scope: MirrorVerdictScope, transform: str) -> str:
         ],
         default=repr,
     )
-    digest = hashlib.md5(payload.encode("utf-8")).hexdigest()  # noqa: S324
+    digest = md5_non_security(payload.encode("utf-8")).hexdigest()
     return f"partition_transform_verdict:{MIRROR_VERDICT_CACHE_VERSION}:{digest}"
 
 

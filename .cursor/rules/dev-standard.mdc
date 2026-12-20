@@ -26,7 +26,7 @@ Apache Superset is a data visualization platform with Flask/Python backend and R
 
 ### Backend Type Safety
 - **Add type hints** - All new Python code needs proper typing
-- **MyPy compliance** - Run `pre-commit run mypy` to validate
+- **MyPy compliance** - Run `prek run mypy` to validate
 - **SQLAlchemy typing** - Use proper model annotations
 
 ## Code Standards
@@ -40,7 +40,7 @@ Apache Superset is a data visualization platform with Flask/Python backend and R
 
 ### Python Backend
 - **Type hints required** for all new code
-- **MyPy compliant** - run `pre-commit run mypy`
+- **MyPy compliant** - run `prek run mypy`
 - **SQLAlchemy models** with proper typing
 - **pytest** for testing
 
@@ -102,13 +102,13 @@ Charts built from enriched datasets containing:
 
 ```bash
 # Install hooks
-pre-commit install
+prek install
 
 # Quick validation (faster than --all-files)
-pre-commit run                   # Staged files only
-pre-commit run mypy              # Python type checking
-pre-commit run format            # Code formatting
-pre-commit run eslint            # Frontend linting
+prek run                   # Staged files only
+prek run mypy              # Python type checking
+prek run ruff-format       # Python formatting
+prek run oxlint-frontend   # Frontend linting
 ```
 
 ## Development Guidelines
@@ -118,8 +118,8 @@ pre-commit run eslint            # Frontend linting
 - **Docstrings**: Required for new functions/classes
 - **Follow existing patterns**: Mimic code style, use existing libraries and utilities
 - **Type Safety**: This codebase is actively modernizing toward full TypeScript and type safety
-- **Always run `pre-commit run`** to validate changes before committing
+- **Always run `prek run`** to validate changes before committing
 
 ---
 
-**Note**: This codebase is actively modernizing toward full TypeScript and type safety. Always run `pre-commit run` to validate changes. Follow the ongoing refactors section to avoid deprecated patterns.
+**Note**: This codebase is actively modernizing toward full TypeScript and type safety. Always run `prek run` to validate changes. Follow the ongoing refactors section to avoid deprecated patterns.
