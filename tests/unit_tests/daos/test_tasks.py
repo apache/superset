@@ -1614,3 +1614,92 @@ def test_mariadb_reads_the_database_clock(mocker: MockerFixture) -> None:
     session.get_bind.return_value.dialect.name = "mariadb"
 
     assert db_utcnow_sql() == "UTC_TIMESTAMP()"
+
+
+def test_task_row_lock_does_not_wait_on_key_share_holders() -> None:
+    """The listener's row lock is ``FOR NO KEY UPDATE`` on PostgreSQL, so a
+    properties or payload write doesn't queue behind the ``FOR KEY SHARE``
+    locks that prerequisite lookups and subscriber inserts take."""
+    from unittest.mock import MagicMock
+
+    from sqlalchemy.dialects import mysql, postgresql
+
+    from superset.models.tasks import _lock_task_row
+
+    connection = MagicMock()
+    _lock_task_row(connection, 1)
+    statement = connection.execute.call_args.args[0]
+
+    assert "FOR NO KEY UPDATE" in str(statement.compile(dialect=postgresql.dialect()))
+    assert str(statement.compile(dialect=mysql.dialect())).endswith("FOR UPDATE")
+
+
+def test_second_orm_write_under_the_same_clock_value_keeps_the_database_stamp(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """Two ORM writes under one database clock value (the normal case on
+    MySQL's whole-second clock) both stamp from the database: the second stamp
+    equals the loaded value, and must still go into the UPDATE so the
+    host-clock ``onupdate`` doesn't fire instead."""
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="same-second-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    task.update_properties({"dedupe_count": 1})
+    session_with_task.flush()
+    session_with_task.refresh(task)
+    assert task.changed_on == _db_clock_local()
+
+    task.update_properties({"dedupe_count": 2})
+    session_with_task.flush()
+    session_with_task.refresh(task)
+    assert task.changed_on == _db_clock_local()
+
+
+def test_collection_only_change_does_not_move_changed_on(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """Adding a subscriber through the relationship changes no column on the
+    task row, so it leaves ``changed_on`` where it was."""
+    from superset.models.task_subscribers import TaskSubscriber
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="collection-only-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    session_with_task.refresh(task)
+    before = task.changed_on
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    task.subscribers.append(TaskSubscriber(user_id=TEST_USER_ID))
+    session_with_task.flush()
+    session_with_task.refresh(task)
+
+    assert task.changed_on == before
+
+
+def test_orm_task_write_reads_the_clock_on_the_flush_connection(
+    session_with_task: Session,
+) -> None:
+    """Unpatched, the listener reads the database clock on the flush's own
+    connection and stores a current timestamp."""
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="unmocked-clock-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    before = datetime.now().replace(microsecond=0)
+
+    task.update_properties({"dedupe_count": 1})
+    session_with_task.flush()
+    session_with_task.refresh(task)
+
+    assert before - timedelta(seconds=1) <= task.changed_on
+    assert task.changed_on <= datetime.now() + timedelta(seconds=1)

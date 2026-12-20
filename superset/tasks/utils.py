@@ -497,9 +497,9 @@ def merge_properties(
     (see :func:`merge_private_subtree`), so writing one namespace never clobbers
     the others. This is the pure form of
     :meth:`superset.models.tasks.Task.update_properties` — use it to build a
-    complete properties dict for a zero-read write (e.g. a terminal FAILURE that
-    must preserve the executor's runtime state while adding error detail) without
-    loading the ORM entity.
+    complete properties dict for a write that doesn't read the row first (e.g. a
+    terminal FAILURE that must preserve the executor's runtime state while adding
+    error detail) without loading the ORM entity.
     """
     merged: dict[str, Any] = dict(current or {})
     incoming: dict[str, Any] = dict(updates)

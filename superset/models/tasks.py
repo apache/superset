@@ -443,8 +443,16 @@ class Task(CoreTask, AuditMixinNullable, Model):
 
 
 def _lock_task_row(connection: Connection, task_id: int) -> None:
-    """Lock the task row under ``FOR UPDATE`` on the flush's connection."""
-    connection.execute(select(Task.id).where(Task.id == task_id).with_for_update())
+    """Lock the task row on the flush's connection.
+
+    ``key_share=True`` renders ``FOR NO KEY UPDATE`` on PostgreSQL, which still
+    serializes writers of the row but doesn't wait on the ``FOR KEY SHARE`` locks
+    prerequisite lookups and subscriber or dependency inserts take. Other
+    backends render plain ``FOR UPDATE``.
+    """
+    connection.execute(
+        select(Task.id).where(Task.id == task_id).with_for_update(key_share=True)
+    )
 
 
 @event.listens_for(Task, "before_update")
@@ -462,8 +470,8 @@ def _stamp_changed_on_from_database_clock(
     place. Bulk ``Query.update`` calls bypass this event and stamp explicitly
     (``conditional_status_update``, ``set_properties_and_payload``).
 
-    A ``changed_on`` the caller already set (``set_status``, which stamps after
-    its own row lock) is kept. The row is locked before the clock is read, so a
+    A ``changed_on`` the caller already set (``set_status``, whose callers lock
+    the row first) is kept. The row is locked before the clock is read, so a
     wait on a concurrent writer can't leave the stamp behind a cursor handed out
     during that wait.
     """
@@ -472,7 +480,9 @@ def _stamp_changed_on_from_database_clock(
         return
     if inspect(target).attrs.changed_on.history.has_changes():
         return
-    _lock_task_row(connection, target.id)
+    # The identity key gives the id without refreshing an expired instance
+    # mid-flush.
+    _lock_task_row(connection, inspect(target).identity[0])
     target.changed_on = db_now_local(connection)
     # Force it into the UPDATE even when equal to the loaded value, so the
     # host-clock ``onupdate`` can't fire instead.
