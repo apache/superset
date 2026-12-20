@@ -243,6 +243,35 @@ def test_update_command_failed_validation(
     }
 
 
+def test_update_command_names_every_invalid_object_type(
+    session_with_owned_tags: Session, mocker: MockerFixture
+) -> None:
+    """Several bad object types are all named in the error, not just the
+    last one."""
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+
+    _as_user(mocker, "owner")
+    tag = TagDAO.find_by_name("owned_tag")
+
+    with pytest.raises(TagInvalidError) as excinfo:
+        UpdateTagCommand(
+            tag.id,
+            {
+                "name": "owned_tag",
+                "objects_to_tag": [("bogus", 1), ("also_bogus", 2)],
+            },
+        ).run()
+
+    assert excinfo.value.normalized_messages() == {
+        "objects_to_tag": [
+            "invalid object type bogus",
+            "invalid object type also_bogus",
+        ]
+    }
+
+
 def test_update_command_remove_all_tagged_objects(
     session_with_data: Session, mocker: MockerFixture
 ):
@@ -645,7 +674,7 @@ def test_update_command_non_creator_non_admin_denied(
 
 def test_update_command_creatorless_tag_non_admin_denied(
     session_with_owned_tags: Session, mocker: MockerFixture
-):
+) -> None:
     """A custom tag with no recorded creator can only be changed by an admin."""
     from superset.commands.tag.exceptions import TagInvalidError
     from superset.commands.tag.update import UpdateTagCommand
@@ -668,9 +697,39 @@ def test_update_command_creatorless_tag_non_admin_denied(
     assert TagDAO.find_by_name("renamed") is None
 
 
+def test_update_command_creatorless_tag_denied_without_current_user(
+    session_with_owned_tags: Session, mocker: MockerFixture
+) -> None:
+    """With no current user, a tag with no recorded creator is still refused:
+    an empty creator never matches an empty current user."""
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.is_admin", return_value=False
+    )
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.current_user",
+        new_callable=PropertyMock,
+        return_value=None,
+    )
+    tag = TagDAO.find_by_name("test_name")
+    assert tag.created_by is None
+
+    with pytest.raises(TagInvalidError) as excinfo:
+        UpdateTagCommand(tag.id, {"name": "renamed", "description": "new"}).run()
+
+    assert excinfo.value.normalized_messages() == {
+        "tags": ["Access denied to tag test_name"]
+    }
+    db.session.expire_all()
+    assert TagDAO.find_by_name("renamed") is None
+
+
 def test_update_command_creatorless_tag_admin_allowed(
     session_with_owned_tags: Session, mocker: MockerFixture
-):
+) -> None:
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 

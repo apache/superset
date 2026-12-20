@@ -34,7 +34,7 @@ assists people when migrating to a new version.
   with a `422` for everyone, admins included. On a custom tag with no recorded
   creator (an empty `created_by_fk`), only an admin can change the name or
   description. A missing tag id returns `404` rather than `500`, an unknown
-  object type in `objects_to_tag` returns a `422` that names the value, and a
+  object type in `objects_to_tag` returns a `422` that names each bad value, and a
   database error such as renaming to a name that is taken returns a `422`
   rather than a `500`. Integrations that rename or re-describe tags with a
   non-admin service account should use the account that created the tags, or
@@ -2689,8 +2689,8 @@ user-visible benefit. That generation is removed.
 Manually-created (custom) tags are unaffected by this change: creating,
 listing, and filtering tags still works exactly as before, including the
 `custom_tag` API filter used to distinguish custom from implicit tags.
-Editing a tag now follows the same ownership rules as deleting one; see
-the `PUT /api/v1/tag/<pk>` entry under "Next".
+Editing a tag through `PUT /api/v1/tag/<pk>` now follows the same ownership
+rules as deleting one; see that entry under "Next".
 
 Deployments already running with `TAGGING_SYSTEM` enabled keep any
 `type:`/`editor:`/`favorited_by:` tag rows created before upgrading — they
