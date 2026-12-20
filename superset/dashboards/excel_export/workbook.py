@@ -31,12 +31,12 @@ from superset.charts.data.dashboard_filter_context import (
 )
 from superset.charts.schemas import ChartDataQueryContextSchema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
-from superset.commands.report.execute import _unpaged_data_query
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.form_data_query_context import (
     build_query_context_from_form_data,
     is_raw_query_mode,
 )
+from superset.common.unpaged_queries import unpage_queries
 from superset.dashboards.excel_export import email
 from superset.dashboards.excel_export.layout import get_charts_in_layout_order
 from superset.dashboards.excel_export.screenshot import render_chart_image
@@ -125,17 +125,7 @@ def _unpaged_query_context(saved: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(form_data, dict) or not form_data.get("server_pagination"):
         return saved
     row_limit: int | str = form_data.get("row_limit") or 0
-    queries: list[Any] = []
-    data_query_updated = False
-    for query in saved["queries"]:
-        if isinstance(query, dict) and (
-            query.get("is_rowcount") or query.get("is_window_totals")
-        ):
-            continue
-        if isinstance(query, dict) and not data_query_updated:
-            query = _unpaged_data_query(query, row_limit)
-            data_query_updated = True
-        queries.append(query)
+    queries = unpage_queries(saved["queries"], row_limit)
     return {**saved, "queries": queries}
 
 
