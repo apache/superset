@@ -801,31 +801,44 @@ def test_extract_errors_matches_all_custom_error_patterns(
         pytest.param(
             "Access Denied: Invalid credentials",
             "CONNECTION_ACCESS_DENIED_ERROR",
-            'Either the username "" or the password is incorrect.',
+            "Access Denied: Invalid credentials",
             id="access_denied",
         ),
         pytest.param(
             "Failed to establish a new connection: [Errno 8] nodename nor "
             "servname provided, or not known",
             "CONNECTION_INVALID_HOSTNAME_ERROR",
-            'The hostname "" cannot be resolved.',
+            "Failed to establish a new connection: [Errno 8] nodename nor "
+            "servname provided, or not known",
             id="invalid_hostname",
         ),
         pytest.param(
             "Failed to establish a new connection: [Errno 60] Operation timed out",
             "CONNECTION_HOST_DOWN_ERROR",
-            'The host "" might be down, and can\'t be reached on port .',
+            "Failed to establish a new connection: [Errno 60] Operation timed out",
             id="host_down",
         ),
         pytest.param(
             "Failed to establish a new connection: [Errno 61] Connection refused",
             "CONNECTION_PORT_CLOSED_ERROR",
-            'Port  on hostname "" refused the connection.',
+            "Failed to establish a new connection: [Errno 61] Connection refused",
             id="port_closed",
+        ),
+        pytest.param(
+            "HTTPConnectionPool(host='presto', port=8080): Max retries exceeded "
+            "with url: /v1/statement (Caused by NewConnectionError('<urllib3."
+            "connection.HTTPConnection object>: Failed to establish a new "
+            "connection: [Errno 61] Connection refused'))",
+            "CONNECTION_PORT_CLOSED_ERROR",
+            "HTTPConnectionPool(host='presto', port=8080): Max retries exceeded "
+            "with url: /v1/statement (Caused by NewConnectionError('<urllib3."
+            "connection.HTTPConnection object>: Failed to establish a new "
+            "connection: [Errno 61] Connection refused'))",
+            id="port_closed_urllib3_prefixed",
         ),
     ],
 )
-def test_extract_errors_without_context_blanks_missing_placeholders(
+def test_extract_errors_without_context_falls_back_to_raw_message(
     raw_message: str,
     expected_error_type: str,
     expected_message: str,
@@ -840,8 +853,9 @@ def test_extract_errors_without_context_blanks_missing_placeholders(
     assert result[0].message == expected_message
 
 
-def test_extract_errors_partial_context_keeps_known_values() -> None:
+def test_extract_errors_partial_context_falls_back_to_raw_message() -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.errors import SupersetErrorType
 
     result = PrestoEngineSpec.extract_errors(
         Exception(
@@ -850,8 +864,9 @@ def test_extract_errors_partial_context_keeps_known_values() -> None:
         context={"hostname": "presto.example.com"},
     )
 
+    assert result[0].error_type == SupersetErrorType.CONNECTION_PORT_CLOSED_ERROR
     assert result[0].message == (
-        'Port  on hostname "presto.example.com" refused the connection.'
+        "Failed to establish a new connection: [Errno 61] Connection refused"
     )
 
 
@@ -1135,6 +1150,8 @@ def test_get_function_names_propagates_connection_error() -> None:
         pytest.param({"version": "0.318"}, False, id="just_below_gate"),
         pytest.param({"version": "0.319"}, True, id="exactly_at_gate"),
         pytest.param({"version": "0.400"}, True, id="above_gate"),
+        pytest.param({"version": 0.319}, False, id="numeric_float"),
+        pytest.param({"version": 319}, False, id="numeric_int"),
     ],
 )
 def test_get_allow_cost_estimate_version_gate(

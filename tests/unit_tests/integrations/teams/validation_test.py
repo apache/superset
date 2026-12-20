@@ -134,7 +134,6 @@ def command_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
     for module in (create, update):
         monkeypatch.setattr(module, "is_feature_enabled", lambda name: False)
         monkeypatch.setattr(module, "ReportScheduleDAO", MagicMock())
-        module.ReportScheduleDAO.validate_update_uniqueness.return_value = True
         module.ReportScheduleDAO.validate_unique_creation_method.return_value = True
         monkeypatch.setattr(module, "DatabaseDAO", MagicMock())
         module.DatabaseDAO.find_by_id.return_value = SimpleNamespace(id=1)
