@@ -100,6 +100,10 @@ KNOWN_DIVERGENCES: dict[str, str] = {
     "echarts_timeseries_line/tooltip_metrics": (
         "tooltip-only metrics are not queried (#47097, fix in #47106)"
     ),
+    "echarts_timeseries_line/temporal_range_filter": (
+        "a form-data payload without `time_range` gets `No filter` injected, which "
+        "the server copies over the TEMPORAL_RANGE filter, unbounding the chart"
+    ),
     "gauge_chart/min_max_metrics": (
         "Gauge's `min_metric`/`max_metric` bounds are not queried"
     ),

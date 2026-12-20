@@ -85,6 +85,13 @@ const WHERE_COUNTRY = {
   operator: 'IN',
   comparator: ['US', 'CA'],
 };
+const TEMPORAL_RANGE_DS = {
+  expressionType: 'SIMPLE',
+  clause: 'WHERE',
+  subject: 'ds',
+  operator: 'TEMPORAL_RANGE',
+  comparator: 'Last quarter',
+};
 const WHERE_SQL = {
   expressionType: 'SQL',
   clause: 'WHERE',
@@ -218,6 +225,18 @@ export const PARITY_CASES: Record<string, ParityVizEntry> = {
   echarts_timeseries_line: {
     buildQuery: timeseriesBuildQuery,
     cases: timeseriesCases([
+      {
+        // The frontend sends no `time_range` here (the range lives in the
+        // filter), but the server copies a `time_range` of `No filter` over a
+        // TEMPORAL_RANGE filter, so the backend parity test must not treat
+        // that as absent.
+        name: 'temporal_range_filter',
+        formData: {
+          ...TIMESERIES_BASE,
+          adhoc_filters: [TEMPORAL_RANGE_DS],
+          time_range: undefined,
+        },
+      },
       {
         name: 'groupby_series_limit',
         formData: {
