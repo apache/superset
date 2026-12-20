@@ -777,6 +777,56 @@ def test_execute_with_cursor_survives_a_failed_publish(
     handle_cursor.assert_called_once()
 
 
+class _ExpiringQuery:
+    """
+    Shaped like a ``Query`` whose attributes are expired by a rollback:
+    reading ``id`` afterwards would reload the row through the session.
+    """
+
+    def __init__(self) -> None:
+        self.extra: dict[str, Any] = {}
+        self.status = "running"
+        self.database = MagicMock()
+        self.expired = False
+
+    @property
+    def id(self) -> int:
+        if self.expired:
+            raise RuntimeError("reloaded an expired query")
+        return 42
+
+    def set_extra_json_key(self, key: str, value: Any) -> None:
+        self.extra[key] = value
+
+
+def test_execute_with_cursor_does_not_reload_the_query_after_a_failed_publish(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The rollback after a failed publish expires the query; the warning logs
+    the id read up front, so it neither reopens a metadata transaction nor
+    lets a failed reload escape the callback.
+    """
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+
+    query = _ExpiringQuery()
+    mock_db = mocker.patch("superset.db_engine_specs.athena.db")
+    mock_db.session.commit.side_effect = Exception("metadata db down")
+    mock_db.session.rollback.side_effect = lambda: setattr(query, "expired", True)
+    handle_cursor = mocker.patch.object(AthenaEngineSpec, "handle_cursor")
+    warning = mocker.patch("superset.db_engine_specs.athena.logger.warning")
+
+    AthenaEngineSpec.execute_with_cursor(
+        _FakePyAthenaCursor(),
+        "SELECT 1",
+        query,  # type: ignore[arg-type]
+    )
+
+    handle_cursor.assert_called_once()
+    warning.assert_called_once()
+    assert warning.call_args.args[1] == 42
+
+
 def test_execute_with_cursor_rolls_back_a_failed_publish(
     mocker: MockerFixture,
 ) -> None:

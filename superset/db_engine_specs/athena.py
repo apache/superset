@@ -311,6 +311,9 @@ class AthenaEngineSpec(BaseEngineSpec):
         known only left the early-cancel flag (see ``prepare_cancel_query``);
         it is carried out here once the ID exists.
         """
+        # Read up front: after a failed publish the rollback expires the query,
+        # and reading ``query.id`` then would reload it through the session.
+        query_id = query.id
 
         def on_start(cancel_query_id: str) -> None:
             try:
@@ -330,13 +333,13 @@ class AthenaEngineSpec(BaseEngineSpec):
                 db.session.rollback()  # pylint: disable=consider-using-transaction
                 logger.warning(
                     "Query %s: could not publish Athena query execution ID",
-                    query.id,
+                    query_id,
                     exc_info=True,
                 )
 
-        logger.debug("Query %s: Running query: %s", query.id, sql)
+        logger.debug("Query %s: Running query: %s", query_id, sql)
         cls.execute(cursor, sql, query.database, on_start_query_execution=on_start)
-        logger.debug("Query %s: Handling cursor", query.id)
+        logger.debug("Query %s: Handling cursor", query_id)
         cls.handle_cursor(cursor, query)
 
     @classmethod
