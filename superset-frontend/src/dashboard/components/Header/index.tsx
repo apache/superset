@@ -73,6 +73,7 @@ import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHisto
 import { VERSION_HISTORY_TRIGGER_IDS } from 'src/features/versionHistory/constants';
 import DashboardEmbedModal from '../EmbeddedModal';
 import OverwriteConfirm from '../OverwriteConfirm';
+import CopyAdjustConfirm from '../CopyAdjustConfirm';
 import {
   addDangerToast,
   addSuccessToast,
@@ -94,6 +95,7 @@ import {
   saveDashboardRequest,
   saveFaveStar,
   savePublished,
+  propertiesModalRequestHandled,
   setEditMode,
   setMaxUndoHistoryExceeded,
   setRefreshFrequency,
@@ -249,6 +251,10 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
   const [emphasizeUndo, setEmphasizeUndo] = useState(false);
   const [emphasizeRedo, setEmphasizeRedo] = useState(false);
   const [showingPropertiesModal, setShowingPropertiesModal] = useState(false);
+  const [propertiesSection, setPropertiesSection] = useState<string>();
+  const requestedPropertiesSection = useSelector(
+    (state: HeaderRootState) => state.dashboardState.propertiesModalSection,
+  );
   const [showingRefreshModal, setShowingRefreshModal] = useState(false);
   const [showingEmbedModal, setShowingEmbedModal] = useState(false);
   const [showingReportModal, setShowingReportModal] = useState(false);
@@ -547,6 +553,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
   });
 
   const showPropertiesModal = useCallback(() => {
+    setPropertiesSection(undefined);
     setShowingPropertiesModal(true);
   }, []);
 
@@ -638,6 +645,16 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     boundActionCreators.clearDashboardHistory?.();
     boundActionCreators.setUnsavedChanges(false);
   }, [toggleEditMode, boundActionCreators]);
+
+  useEffect(() => {
+    if (!requestedPropertiesSection) return;
+    dispatch(propertiesModalRequestHandled());
+    if (!editMode) {
+      handleEnterEditMode();
+    }
+    setPropertiesSection(requestedPropertiesSection);
+    setShowingPropertiesModal(true);
+  }, [requestedPropertiesSection, dispatch, editMode, handleEnterEditMode]);
 
   const NavExtension = extensionsRegistry.get('dashboard.nav.right');
 
@@ -967,6 +984,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
           colorScheme={colorScheme}
           onSubmit={handleOnPropertiesChange}
           onlyApply
+          initialSection={propertiesSection}
         />
       )}
       {showingRefreshModal && (
@@ -1008,6 +1026,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       )}
 
       <OverwriteConfirm />
+      <CopyAdjustConfirm />
 
       {userCanCurate && (
         <DashboardEmbedModal

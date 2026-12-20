@@ -62,6 +62,7 @@ class DatabendBaseEngineSpec(BaseEngineSpec):
         TimeGrain.FIVE_MINUTES: "to_start_of_five_minutes(TO_DATETIME({col}))",
         TimeGrain.TEN_MINUTES: "to_start_of_ten_minutes(TO_DATETIME({col}))",
         TimeGrain.FIFTEEN_MINUTES: "to_start_of_fifteen_minutes(TO_DATETIME({col}))",
+        TimeGrain.THIRTY_MINUTES: "time_slot(TO_DATETIME({col}))",
         TimeGrain.HOUR: "to_start_of_hour(TO_DATETIME({col}))",
         TimeGrain.DAY: "to_start_of_day(TO_DATETIME({col}))",
         TimeGrain.WEEK: "to_monday(TO_DATETIME({col}))",
