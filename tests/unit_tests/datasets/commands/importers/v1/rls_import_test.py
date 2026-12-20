@@ -21,8 +21,10 @@
 from __future__ import annotations
 
 import copy
+import io
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 from unittest.mock import MagicMock
 
@@ -30,10 +32,12 @@ import pytest
 import yaml
 from flask_appbuilder.security.sqla.models import Role, User
 from pytest_mock import MockerFixture
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm.session import Session
 
 from superset import db, security_manager
 from superset.commands.database.export import ExportDatabasesCommand
+from superset.commands.dataset.exceptions import DatasetImportError
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
 from superset.commands.dataset.importers.v1.utils import import_dataset
@@ -703,7 +707,110 @@ def test_bundle_rolls_back_when_a_later_dataset_is_refused(
     with pytest.raises(ImportRefusedError, match="MISSING_RLS"):
         ImportDatasetsCommand(bundle(first, second)).run()
 
-    # The metadata and the RLS links roll back. Data an earlier dataset loaded
-    # into a database other than the metadata database would not.
+    # The metadata and the RLS links roll back.
     assert db.session.query(SqlaTable).filter_by(table_name="first").count() == 0
     assert RLSDAO.get_tables(rule) == []
+
+
+CSV = b"tenant_id,amount\n1,10\n2,20\n"
+
+
+def bundle_with_data(
+    mocker: MockerFixture,
+    target_uri: str,
+    *datasets: dict[str, Any],
+    fail_on: str | None = None,
+) -> dict[str, str]:
+    """A bundle whose database is ``target_uri``, with data URIs served locally."""
+
+    def open_uri(uri: str) -> io.BytesIO:
+        if fail_on and uri.endswith(fail_on):
+            raise OSError(f"cannot download {uri}")
+        return io.BytesIO(CSV)
+
+    mocker.patch(f"{UTILS}.validate_data_uri")
+    mocker.patch(f"{UTILS}.request.build_opener", return_value=MagicMock(open=open_uri))
+    contents = bundle(*datasets)
+    contents["databases/imported_database.yaml"] = yaml.safe_dump(
+        {**database_config, "sqlalchemy_uri": target_uri}
+    )
+    return contents
+
+
+def dataset_with_data(table_name: str, **extra: Any) -> dict[str, Any]:
+    return bundle_dataset(
+        table_name,
+        schema=None,
+        catalog=None,
+        columns=[],
+        metrics=[],
+        main_dttm_col=None,
+        currency_code_column=None,
+        data=f"https://example.org/{table_name}.csv",
+        **extra,
+    )
+
+
+def target_tables(target_uri: str) -> list[str]:
+    return sorted(inspect(create_engine(target_uri)).get_table_names())
+
+
+def test_bundle_rolls_back_data_loaded_into_another_database(
+    database: Database, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """
+    A dataset with ``data`` loads its table into the target database, which is
+    not the metadata database here, so the load runs on its own connection
+    outside the import transaction. A later dataset of the same bundle being
+    refused must not leave that table behind.
+    """
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    add_rule("TENANT_RLS")
+    first = dataset_with_data("first", rls_filters=["TENANT_RLS"])
+    second = bundle_dataset("second", rls_filters=["MISSING_RLS"])
+
+    with pytest.raises(ImportRefusedError, match="MISSING_RLS"):
+        ImportDatasetsCommand(bundle_with_data(mocker, target_uri, first, second)).run()
+
+    assert db.session.query(SqlaTable).filter_by(table_name="first").count() == 0
+    assert target_tables(target_uri) == []
+
+
+def test_bundle_loads_data_into_another_database(
+    database: Database, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    contents = bundle_with_data(
+        mocker, target_uri, dataset_with_data("first"), dataset_with_data("second")
+    )
+
+    ImportDatasetsCommand(contents).run()
+
+    assert target_tables(target_uri) == ["first", "second"]
+    with create_engine(target_uri).connect() as connection:
+        rows = connection.exec_driver_sql("SELECT * FROM first").fetchall()
+    assert [tuple(row) for row in rows] == [(1, 10), (2, 20)]
+
+
+def test_bundle_drops_loaded_tables_when_a_later_load_fails(
+    database: Database, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with create_engine(target_uri).begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE existing (id INTEGER)")
+    contents = bundle_with_data(
+        mocker,
+        target_uri,
+        dataset_with_data("first"),
+        dataset_with_data("existing"),
+        dataset_with_data("third"),
+        fail_on="third.csv",
+    )
+
+    with pytest.raises(DatasetImportError):
+        ImportDatasetsCommand(contents).run()
+
+    # The table the import created is dropped; one that was already there
+    # stays (no force_data, so it was not reloaded either).
+    assert target_tables(target_uri) == ["existing"]
+    assert db.session.query(SqlaTable).filter_by(table_name="first").count() == 0

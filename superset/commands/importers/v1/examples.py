@@ -37,6 +37,7 @@ from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.exceptions import CommandException
 from superset.commands.importers.v1 import ImportModelsCommand
+from superset.commands.importers.v1.data_loads import deferred_data_loads
 from superset.commands.importers.v1.utils import (
     safe_insert_dashboard_chart_relationships,
 )
@@ -130,11 +131,12 @@ class ImportExamplesCommand(ImportModelsCommand):
         self.validate()
 
         try:
-            self._import(
-                self._configs,
-                self.overwrite,
-                self.force_data,
-            )
+            with deferred_data_loads():
+                self._import(
+                    self._configs,
+                    self.overwrite,
+                    self.force_data,
+                )
         except SemanticReferenceError:
             raise
         except Exception as ex:
