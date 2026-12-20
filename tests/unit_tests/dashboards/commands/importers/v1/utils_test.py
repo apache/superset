@@ -1381,6 +1381,27 @@ def test_update_id_refs_keeps_uuid_scope_refs_for_missing_chart_id() -> None:
     assert native_filter["chartsInScope"] == [99]
 
 
+def test_update_id_refs_native_filter_scope_excluded_resolves_uuid() -> None:
+    """
+    ``scope.excluded`` on a native filter resolves UUID references (and a chart
+    node with no ``chartId``) like ``chartsInScope`` does.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {"CHART-1": {"type": "CHART", "meta": {"uuid": "u"}}},
+        "metadata": {
+            "native_filter_configuration": [
+                {"scope": {"rootPath": ["ROOT_ID"], "excluded": ["u"]}, "targets": []}
+            ],
+        },
+    }
+    fixed = update_id_refs(config, {"u": 99}, {})
+
+    native_filter = fixed["metadata"]["native_filter_configuration"][0]
+    assert native_filter["scope"]["excluded"] == [99]
+
+
 def test_iter_chart_metas_logs_skipped_chart_nodes(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

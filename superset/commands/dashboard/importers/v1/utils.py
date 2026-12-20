@@ -223,9 +223,9 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
 
         scope_excluded = native_filter.get("scope", {}).get("excluded", [])
         if scope_excluded:
-            native_filter["scope"]["excluded"] = [
-                id_map[old_id] for old_id in scope_excluded if old_id in id_map
-            ]
+            native_filter["scope"]["excluded"] = _remap_chart_ids(
+                scope_excluded, id_map, uuid_to_new_id
+            )
 
         charts_in_scope = native_filter.get("chartsInScope", [])
         if charts_in_scope:
