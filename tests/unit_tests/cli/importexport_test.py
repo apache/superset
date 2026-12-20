@@ -31,35 +31,40 @@ EXPORT_COMMANDS = [
     pytest.param(
         export_dashboards,
         "superset.commands.dashboard.export.ExportDashboardsCommand",
+        "superset.daos.dashboard.DashboardDAO.find_all",
         id="export_dashboards",
     ),
     pytest.param(
         export_datasources,
         "superset.commands.dataset.export.ExportDatasetsCommand",
+        "superset.daos.dataset.DatasetDAO.find_all",
         id="export_datasources",
     ),
 ]
 
 
-def _mock_export(mocker: MockerFixture, command_path: str) -> MagicMock:
+def _mock_export(
+    mocker: MockerFixture, command_path: str, find_all_path: str
+) -> tuple[MagicMock, MagicMock, MagicMock]:
     """Stub out the DB query and the export command so no metadata DB is needed."""
-    db = mocker.patch("superset.cli.importexport.db")
-    db.session.query.return_value.all.return_value = []
+    find_all = mocker.patch(find_all_path, return_value=[])
     command = mocker.patch(command_path)
     command.return_value.run.return_value = iter([])
-    return mocker.patch("superset.cli.importexport.security_manager.find_user")
+    find_user = mocker.patch("superset.cli.importexport.security_manager.find_user")
+    return find_user, find_all, command
 
 
-@pytest.mark.parametrize("command,command_path", EXPORT_COMMANDS)
+@pytest.mark.parametrize("command,command_path,find_all_path", EXPORT_COMMANDS)
 def test_export_uses_given_username(
     mocker: MockerFixture,
     app_context: None,
     tmp_path: Path,
     command: click.Command,
     command_path: str,
+    find_all_path: str,
 ) -> None:
     """The export runs as the user passed with --username."""
-    find_user = _mock_export(mocker, command_path)
+    find_user, _, _ = _mock_export(mocker, command_path, find_all_path)
     find_user.return_value = MagicMock()
 
     result = CliRunner().invoke(
@@ -70,16 +75,17 @@ def test_export_uses_given_username(
     find_user.assert_called_once_with(username="alice")
 
 
-@pytest.mark.parametrize("command,command_path", EXPORT_COMMANDS)
+@pytest.mark.parametrize("command,command_path,find_all_path", EXPORT_COMMANDS)
 def test_export_defaults_to_admin(
     mocker: MockerFixture,
     app_context: None,
     tmp_path: Path,
     command: click.Command,
     command_path: str,
+    find_all_path: str,
 ) -> None:
     """Without --username the export keeps running as "admin"."""
-    find_user = _mock_export(mocker, command_path)
+    find_user, _, _ = _mock_export(mocker, command_path, find_all_path)
     find_user.return_value = MagicMock()
 
     result = CliRunner().invoke(command, ["-f", str(tmp_path / "export.zip")])
@@ -88,16 +94,17 @@ def test_export_defaults_to_admin(
     find_user.assert_called_once_with(username="admin")
 
 
-@pytest.mark.parametrize("command,command_path", EXPORT_COMMANDS)
+@pytest.mark.parametrize("command,command_path,find_all_path", EXPORT_COMMANDS)
 def test_export_unknown_username(
     mocker: MockerFixture,
     app_context: None,
     tmp_path: Path,
     command: click.Command,
     command_path: str,
+    find_all_path: str,
 ) -> None:
     """An unknown user fails with a usage error instead of exporting."""
-    find_user = _mock_export(mocker, command_path)
+    find_user, _, _ = _mock_export(mocker, command_path, find_all_path)
     find_user.return_value = None
 
     result = CliRunner().invoke(
@@ -109,13 +116,14 @@ def test_export_unknown_username(
     assert not (tmp_path / "export.zip").exists()
 
 
-@pytest.mark.parametrize("command,command_path", EXPORT_COMMANDS)
+@pytest.mark.parametrize("command,command_path,find_all_path", EXPORT_COMMANDS)
 def test_export_restores_previous_user(
     mocker: MockerFixture,
     app_context: None,
     tmp_path: Path,
     command: click.Command,
     command_path: str,
+    find_all_path: str,
 ) -> None:
     """
     The export runs as the chosen user and puts the previous user back after.
@@ -124,7 +132,7 @@ def test_export_restores_previous_user(
     and inside each file's content callback, so the user is checked at both points
     rather than only when ``run()`` is called.
     """
-    find_user = _mock_export(mocker, command_path)
+    find_user, _, export_command = _mock_export(mocker, command_path, find_all_path)
     export_user = MagicMock(name="alice")
     find_user.return_value = export_user
     previous_user = MagicMock(name="previous")
@@ -140,7 +148,6 @@ def test_export_restores_previous_user(
         seen_users["iteration"] = g.user
         yield "metadata.yaml", content
 
-    export_command = mocker.patch(command_path)
     export_command.return_value.run.side_effect = run
 
     result = CliRunner().invoke(
@@ -154,3 +161,34 @@ def test_export_restores_previous_user(
         names = bundle.namelist()
     assert len(names) == 1
     assert names[0].endswith("/metadata.yaml")
+
+
+@pytest.mark.parametrize("command,command_path,find_all_path", EXPORT_COMMANDS)
+def test_export_uses_accessible_ids(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    command: click.Command,
+    command_path: str,
+    find_all_path: str,
+) -> None:
+    """Collect IDs through the DAO as the export user."""
+    find_user, find_all, export_command = _mock_export(
+        mocker, command_path, find_all_path
+    )
+    export_user = find_user.return_value
+
+    def accessible_assets() -> list[MagicMock]:
+        """Check the active user when the DAO selects assets."""
+        assert g.user is export_user
+        return [MagicMock(id=23), MagicMock(id=7)]
+
+    find_all.side_effect = accessible_assets
+
+    result = CliRunner().invoke(
+        command, ["--username", "alice", "-f", str(tmp_path / "export.zip")]
+    )
+
+    assert result.exit_code == 0, result.exception
+    find_all.assert_called_once_with()
+    export_command.assert_called_once_with([23, 7])

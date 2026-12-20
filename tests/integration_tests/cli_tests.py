@@ -76,6 +76,100 @@ def test_export_dashboards_versioned_export(app_context, fs):
     assert is_zipfile("dashboard_export_20210101T000000.zip")
 
 
+@pytest.fixture
+def restricted_export_assets(app_context):
+    """
+    Two dashboards and two datasets, of which "gamma" can only access one each.
+
+    "gamma" has no ``all_datasource_access``, so the assets it edits are the only
+    ones in the pair it can see.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.extensions import security_manager
+    from superset.utils.database import get_example_database
+    from tests.integration_tests.base_tests import subjects_from_users
+
+    gamma = subjects_from_users([security_manager.find_user("gamma")])
+    database = get_example_database()
+    assets = [
+        Dashboard(dashboard_title="cli export visible", editors=gamma),
+        Dashboard(dashboard_title="cli export hidden"),
+        SqlaTable(table_name="cli_export_visible", database=database, editors=gamma),
+        SqlaTable(table_name="cli_export_hidden", database=database),
+    ]
+    db.session.add_all(assets)
+    db.session.commit()
+
+    yield
+
+    for asset in assets:
+        db.session.delete(db.session.merge(asset))
+    db.session.commit()
+
+
+def _exported_values(zip_path: Path, folder: str, key: str) -> set[str]:
+    """Read ``key`` from every YAML file under ``folder`` in an export bundle."""
+    with ZipFile(zip_path) as bundle:
+        return {
+            yaml.safe_load(bundle.read(name))[key]
+            for name in bundle.namelist()
+            if name.split("/")[1] == folder
+        }
+
+
+@pytest.mark.parametrize(
+    "command_name,folder,key,visible,hidden",
+    [
+        (
+            "export_dashboards",
+            "dashboards",
+            "dashboard_title",
+            "cli export visible",
+            "cli export hidden",
+        ),
+        (
+            "export_datasources",
+            "datasets",
+            "table_name",
+            "cli_export_visible",
+            "cli_export_hidden",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("restricted_export_assets")
+def test_export_only_includes_what_the_user_can_access(
+    tmp_path: Path,
+    command_name: str,
+    folder: str,
+    key: str,
+    visible: str,
+    hidden: str,
+) -> None:
+    """
+    The export contains the assets the ``--username`` user can access, no more.
+
+    A user who cannot access every dashboard or dataset still gets a successful
+    export of the ones they can, while the default "admin" user keeps getting all
+    of them.
+    """
+    command = getattr(superset.cli.importexport, command_name)
+    runner = current_app.test_cli_runner()
+
+    restricted_zip = tmp_path / "restricted.zip"
+    response = runner.invoke(command, ("-u", "gamma", "-f", str(restricted_zip)))
+
+    assert response.exit_code == 0, response.output
+    exported = _exported_values(restricted_zip, folder, key)
+    assert visible in exported
+    assert hidden not in exported
+
+    admin_zip = tmp_path / "admin.zip"
+    response = runner.invoke(command, ("-f", str(admin_zip)))
+
+    assert response.exit_code == 0, response.output
+    assert {visible, hidden} <= _exported_values(admin_zip, folder, key)
+
+
 @mock.patch(
     "superset.commands.dashboard.export.ExportDashboardsCommand.run",
     side_effect=Exception(),

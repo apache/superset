@@ -27,7 +27,6 @@ from flask import g
 from flask.cli import with_appcontext
 
 from superset import security_manager
-from superset.extensions import db
 from superset.utils.core import override_user, write_zip_entry
 
 logger = logging.getLogger(__name__)
@@ -154,8 +153,8 @@ def import_directory(
     required=False,
     default="admin",
     help=(
-        "Specify the user name to export dashboards as. The user must be able "
-        "to access every dashboard, otherwise the export fails"
+        "Specify the user name to export dashboards as. Only dashboards this user "
+        "can access are exported"
     ),
 )
 def export_dashboards(
@@ -164,7 +163,7 @@ def export_dashboards(
     """Export dashboards to ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dashboard.export import ExportDashboardsCommand
-    from superset.models.dashboard import Dashboard
+    from superset.daos.dashboard import DashboardDAO
 
     user = security_manager.find_user(username=username)
     if user is None:
@@ -172,7 +171,7 @@ def export_dashboards(
             f"User '{username}' not found.", param_hint="'--username'"
         )
     with override_user(user=user):
-        dashboard_ids = [id_ for (id_,) in db.session.query(Dashboard.id).all()]
+        dashboard_ids = [dashboard.id for dashboard in DashboardDAO.find_all()]
         timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
         root = f"dashboard_export_{timestamp}"
         dashboard_file = dashboard_file or f"{root}.zip"
@@ -206,8 +205,8 @@ def export_dashboards(
     required=False,
     default="admin",
     help=(
-        "Specify the user name to export datasources as. The user must be able "
-        "to access every datasource, otherwise the export fails"
+        "Specify the user name to export datasources as. Only datasources this user "
+        "can access are exported"
     ),
 )
 def export_datasources(
@@ -216,7 +215,7 @@ def export_datasources(
     """Export datasources to ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dataset.export import ExportDatasetsCommand
-    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.dataset import DatasetDAO
 
     user = security_manager.find_user(username=username)
     if user is None:
@@ -224,7 +223,7 @@ def export_datasources(
             f"User '{username}' not found.", param_hint="'--username'"
         )
     with override_user(user=user):
-        dataset_ids = [id_ for (id_,) in db.session.query(SqlaTable.id).all()]
+        dataset_ids = [dataset.id for dataset in DatasetDAO.find_all()]
         timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
         root = f"dataset_export_{timestamp}"
         datasource_file = datasource_file or f"{root}.zip"
