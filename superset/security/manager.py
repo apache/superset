@@ -2682,6 +2682,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "UserGroupModelView",
         "Row Level Security",
         "Row Level Security Filters",
+        "TimeRangeLimits",
         "Security",
         "SQL Lab",
         "User Registrations",
@@ -6410,6 +6411,162 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         return []
 
+    def has_datasource_access(
+        self,
+        datasource: "BaseDatasource | Explorable",
+        form_data: Optional[dict[str, Any]] = None,
+        *,
+        allow_editorship: bool = True,
+        through_dashboard: bool = True,
+    ) -> bool:
+        """
+        Whether the current user may read ``datasource`` on a request with
+        ``form_data``: the datasource check of :meth:`raise_for_access`.
+
+        :param datasource: The datasource
+        :param form_data: The request's form data, which names the chart and
+            the dashboard the request is bound to
+        :param allow_editorship: As in :meth:`raise_for_access`
+        :param through_dashboard: When False, the access a dashboard named in
+            ``form_data`` gives to its charts' datasources does not count
+        :returns: Whether the user may read the datasource
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset import is_feature_enabled
+        from superset.models.dashboard import Dashboard
+        from superset.models.slice import Slice
+
+        def has_promiscuous_chart_access() -> bool:
+            # Bound to the request's chart: the datasource must be its own.
+            return bool(
+                form_data
+                and self._promiscuous_mode_applies()
+                and (viewer_slice_id := form_data.get("slice_id"))
+                and (
+                    viewer_slc := self.session.query(Slice)
+                    .filter(Slice.id == viewer_slice_id)
+                    .one_or_none()
+                )
+                and _datasource_matches(
+                    datasource, viewer_slc.datasource_id, viewer_slc.datasource_type
+                )
+                and self.has_promiscuous_chart_access(viewer_slc)
+            )
+
+        return bool(
+            self.can_access_schema(datasource)
+            or self.can_access("datasource_access", datasource.perm or "")
+            # A grant on a semantic view's parent layer covers the view,
+            # matching SemanticView.raise_for_access.
+            or self._semantic_layer_grant_allows(datasource)
+            # ``allow_editorship`` is honored here too so a caller that opts
+            # out of the editorship accept (e.g. dataset define/repoint
+            # validation) gets consistent behavior across both branches,
+            # rather than the flag silently applying only to the
+            # database+table / query branch above.
+            or (allow_editorship and self.is_editor(datasource))
+            or (
+                # Grant access to the datasource only if dashboard RBAC is enabled
+                # or the user is an embedded guest user with access to the dashboard
+                # and said datasource is associated with the dashboard chart in
+                # question.
+                through_dashboard
+                and form_data
+                and (dashboard_id := form_data.get("dashboardId"))
+                and (
+                    dashboard_ := self.session.query(Dashboard)
+                    .filter(Dashboard.id == dashboard_id)
+                    .one_or_none()
+                )
+                and (
+                    (is_feature_enabled("EMBEDDED_SUPERSET") and self.is_guest_user())
+                    or self.has_promiscuous_dashboard_access(dashboard_)
+                )
+                and (
+                    (
+                        # Native filter.
+                        form_data.get("type") == "NATIVE_FILTER"
+                        and (native_filter_id := form_data.get("native_filter_id"))
+                        and dashboard_.json_metadata
+                        and (json_metadata := json.loads(dashboard_.json_metadata))
+                        and any(
+                            _datasource_matches(
+                                datasource,
+                                target.get("datasetId"),
+                                target.get("datasourceType") or DatasourceType.TABLE,
+                            )
+                            for fltr in json_metadata.get("native_filter_configuration")
+                            or []
+                            for target in fltr.get("targets") or []
+                            if native_filter_id == fltr.get("id")
+                        )
+                    )
+                    or (
+                        form_data.get("type") != "NATIVE_FILTER"
+                        and (
+                            (
+                                # Chart.
+                                (slice_id := form_data.get("slice_id"))
+                                and (
+                                    # Direct chart access (no parent)
+                                    (
+                                        form_data.get("parent_slice_id") is None
+                                        and (
+                                            slc := self.session.query(Slice)
+                                            .filter(Slice.id == slice_id)
+                                            .one_or_none()
+                                        )
+                                        and slc in dashboard_.slices
+                                        and _datasource_matches(
+                                            datasource,
+                                            slc.datasource_id,
+                                            slc.datasource_type,
+                                        )
+                                    )
+                                    or
+                                    # Multi-layer chart child access (has parent)
+                                    (
+                                        (parent_id := form_data.get("parent_slice_id"))
+                                        and (
+                                            parent_slc := self.session.query(Slice)
+                                            .filter(Slice.id == parent_id)
+                                            .one_or_none()
+                                        )
+                                        and parent_slc in dashboard_.slices
+                                        # Validate child is actually part of parent's config    # noqa: E501
+                                        and self._validate_child_in_parent_multilayer(  # noqa: E501
+                                            child_slice_id=slice_id,
+                                            parent_slice=parent_slc,
+                                        )
+                                        # Bind the request to the child
+                                        # chart's own datasource, mirroring
+                                        # the direct-chart leg above.
+                                        and (
+                                            child_slc := self.session.query(Slice)
+                                            .filter(Slice.id == slice_id)
+                                            .one_or_none()
+                                        )
+                                        and _datasource_matches(
+                                            datasource,
+                                            child_slc.datasource_id,
+                                            child_slc.datasource_type,
+                                        )
+                                    )
+                                )
+                            )
+                            # D2D or Drill By
+                            or self.has_drill_access(form_data, dashboard_, datasource)
+                        )
+                    )
+                )
+                and self.can_access_dashboard(dashboard_)
+            )
+            # Chart-viewer/editor promiscuous mode: bypass datasource
+            # access if the user is a viewer or editor of the chart
+            # and promiscuous mode is enabled.
+            or has_promiscuous_chart_access()
+        )
+
     def raise_for_access(  # noqa: C901
         # pylint: disable=too-many-arguments,too-many-branches,too-many-locals,too-many-statements
         self,
@@ -6499,7 +6656,6 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         from superset import is_feature_enabled
         from superset.common.db_query_status import QueryStatus
         from superset.connectors.sqla.models import SqlaTable
-        from superset.models.dashboard import Dashboard
         from superset.models.slice import Slice
         from superset.models.sql_lab import Query
         from superset.utils.core import shortid
@@ -6986,146 +7142,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             assert datasource
             self.raise_for_unsupported_guest_rls(datasource)
 
-            def has_promiscuous_chart_access() -> bool:
-                # Bound to the request's chart: the datasource must be its own.
-                return bool(
-                    form_data
-                    and self._promiscuous_mode_applies()
-                    and (viewer_slice_id := form_data.get("slice_id"))
-                    and (
-                        viewer_slc := self.session.query(Slice)
-                        .filter(Slice.id == viewer_slice_id)
-                        .one_or_none()
-                    )
-                    and _datasource_matches(
-                        datasource, viewer_slc.datasource_id, viewer_slc.datasource_type
-                    )
-                    and self.has_promiscuous_chart_access(viewer_slc)
-                )
-
-            if not (
-                self.can_access_schema(datasource)
-                or self.can_access("datasource_access", datasource.perm or "")
-                # A grant on a semantic view's parent layer covers the view,
-                # matching SemanticView.raise_for_access.
-                or self._semantic_layer_grant_allows(datasource)
-                # ``allow_editorship`` is honored here too so a caller that opts
-                # out of the editorship accept (e.g. dataset define/repoint
-                # validation) gets consistent behavior across both branches,
-                # rather than the flag silently applying only to the
-                # database+table / query branch above.
-                or (allow_editorship and self.is_editor(datasource))
-                or (
-                    # Grant access to the datasource only if dashboard RBAC is enabled
-                    # or the user is an embedded guest user with access to the dashboard
-                    # and said datasource is associated with the dashboard chart in
-                    # question.
-                    form_data
-                    and (dashboard_id := form_data.get("dashboardId"))
-                    and (
-                        dashboard_ := self.session.query(Dashboard)
-                        .filter(Dashboard.id == dashboard_id)
-                        .one_or_none()
-                    )
-                    and (
-                        (
-                            is_feature_enabled("EMBEDDED_SUPERSET")
-                            and self.is_guest_user()
-                        )
-                        or self.has_promiscuous_dashboard_access(dashboard_)
-                    )
-                    and (
-                        (
-                            # Native filter.
-                            form_data.get("type") == "NATIVE_FILTER"
-                            and (native_filter_id := form_data.get("native_filter_id"))
-                            and dashboard_.json_metadata
-                            and (json_metadata := json.loads(dashboard_.json_metadata))
-                            and any(
-                                _datasource_matches(
-                                    datasource,
-                                    target.get("datasetId"),
-                                    target.get("datasourceType")
-                                    or DatasourceType.TABLE,
-                                )
-                                for fltr in json_metadata.get(
-                                    "native_filter_configuration"
-                                )
-                                or []
-                                for target in fltr.get("targets") or []
-                                if native_filter_id == fltr.get("id")
-                            )
-                        )
-                        or (
-                            form_data.get("type") != "NATIVE_FILTER"
-                            and (
-                                (
-                                    # Chart.
-                                    (slice_id := form_data.get("slice_id"))
-                                    and (
-                                        # Direct chart access (no parent)
-                                        (
-                                            form_data.get("parent_slice_id") is None
-                                            and (
-                                                slc := self.session.query(Slice)
-                                                .filter(Slice.id == slice_id)
-                                                .one_or_none()
-                                            )
-                                            and slc in dashboard_.slices
-                                            and _datasource_matches(
-                                                datasource,
-                                                slc.datasource_id,
-                                                slc.datasource_type,
-                                            )
-                                        )
-                                        or
-                                        # Multi-layer chart child access (has parent)
-                                        (
-                                            (
-                                                parent_id := form_data.get(
-                                                    "parent_slice_id"
-                                                )
-                                            )
-                                            and (
-                                                parent_slc := self.session.query(Slice)
-                                                .filter(Slice.id == parent_id)
-                                                .one_or_none()
-                                            )
-                                            and parent_slc in dashboard_.slices
-                                            # Validate child is actually part of parent's config    # noqa: E501
-                                            and self._validate_child_in_parent_multilayer(  # noqa: E501
-                                                child_slice_id=slice_id,
-                                                parent_slice=parent_slc,
-                                            )
-                                            # Bind the request to the child
-                                            # chart's own datasource, mirroring
-                                            # the direct-chart leg above.
-                                            and (
-                                                child_slc := self.session.query(Slice)
-                                                .filter(Slice.id == slice_id)
-                                                .one_or_none()
-                                            )
-                                            and _datasource_matches(
-                                                datasource,
-                                                child_slc.datasource_id,
-                                                child_slc.datasource_type,
-                                            )
-                                        )
-                                    )
-                                )
-                                # D2D or Drill By
-                                or self.has_drill_access(
-                                    form_data, dashboard_, datasource
-                                )
-                            )
-                        )
-                    )
-                    and self.can_access_dashboard(dashboard_)
-                )
-                # Chart-viewer/editor promiscuous mode: bypass datasource
-                # access if the user is a viewer or editor of the chart
-                # and promiscuous mode is enabled.
-                or has_promiscuous_chart_access()
+            if not self.has_datasource_access(
+                datasource, form_data, allow_editorship=allow_editorship
             ):
                 raise SupersetSecurityException(
                     self.get_datasource_access_error_object(datasource)
