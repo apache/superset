@@ -46,6 +46,7 @@ import { supersetTheme } from '@apache-superset/core/theme';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import { init, type SeriesOption } from 'echarts';
 import type { GridComponentOption } from 'echarts/components';
+import type { EChartsCoreOption } from 'echarts/core';
 import transformProps, {
   getLegendSeriesIcon,
 } from '../../src/Timeseries/transformProps';
@@ -2973,7 +2974,7 @@ test('adds no arrow marker when no point is clamped', () => {
     [1, 5, 10],
   );
 
-  expect(marks).toBeUndefined();
+  expect(marks).toEqual([]);
 });
 
 test('points the arrow along the value axis for horizontal bar charts', () => {
@@ -2990,6 +2991,108 @@ test('points the arrow along the value axis for horizontal bar charts', () => {
   expect(marks![1].coord[0]).toBe(10);
   expect(marks![1].symbolRotate).toBe(-90);
 });
+
+const getCategoricalClampedMarks = (
+  categories: (number | string)[],
+  formDataOverrides: Partial<SqlaFormData> = {},
+) => {
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['metric'],
+      groupby: [],
+      x_axis: 'category',
+      xAxisForceCategorical: true,
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      truncateYAxis: true,
+      yAxisBounds: [0, 10],
+      ...formDataOverrides,
+    },
+    queriesData: [
+      createTestQueryData(
+        categories.map((category, index) => ({
+          category,
+          metric: index === categories.length - 1 ? 1000 : 5,
+        })),
+        {
+          colnames: ['category', 'metric'],
+          coltypes: [
+            typeof categories[0] === 'number'
+              ? GenericDataType.Numeric
+              : GenericDataType.String,
+            GenericDataType.Numeric,
+          ],
+        },
+      ),
+    ],
+  });
+  const { echartOptions } = transformProps(chartProps);
+  const [series] = echartOptions.series as {
+    markPoint: { data: { coord: (number | string)[] }[] };
+  }[];
+  return { echartOptions, marks: series.markPoint.data };
+};
+
+const countRenderedPaths = (options: EChartsCoreOption) => {
+  const chart = init(null, null, {
+    height: 400,
+    renderer: 'svg',
+    ssr: true,
+    width: 600,
+  });
+  try {
+    chart.setOption(options);
+    return (chart.renderToSVGString().match(/<path/g) ?? []).length;
+  } finally {
+    chart.dispose();
+  }
+};
+
+test.each([
+  ['vertical', {}, 0],
+  ['horizontal', { orientation: OrientationType.Horizontal }, 1],
+])(
+  'places the arrow on a numeric category by its axis position for %s bars',
+  (_, overrides, categoryPos) => {
+    const getContext = jest
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({
+        measureText: (text: string) => ({ width: text.length * 7 }),
+      } as never);
+    try {
+      const { echartOptions, marks } = getCategoricalClampedMarks(
+        [2024, 2025],
+        overrides,
+      );
+
+      // ECharts reads a numeric coord on a category axis as the index, so
+      // the 2025 bar is category 1 rather than 2025.
+      expect(marks).toHaveLength(1);
+      expect(marks[0].coord[categoryPos]).toBe(1);
+
+      const [series] = echartOptions.series as { markPoint: object }[];
+      const withoutArrows = countRenderedPaths({
+        ...echartOptions,
+        series: [{ ...series, markPoint: undefined }],
+      });
+      expect(countRenderedPaths(echartOptions)).toBeGreaterThan(withoutArrows);
+    } finally {
+      getContext.mockRestore();
+    }
+  },
+);
+
+test.each([
+  ['vertical', {}, 0],
+  ['horizontal', { orientation: OrientationType.Horizontal }, 1],
+])(
+  'places the arrow on a string category by its axis position for %s bars',
+  (_, overrides, categoryPos) => {
+    const { marks } = getCategoricalClampedMarks(['a', 'b', 'c'], overrides);
+
+    expect(marks).toHaveLength(1);
+    expect(marks[0].coord[categoryPos]).toBe(2);
+  },
+);
 
 test('legend is visible on tall charts when enabled by the user', () => {
   const chartProps = createTestChartProps({
