@@ -125,7 +125,7 @@ def main() -> None:
 
     selected = (
         {name.strip() for name in args.countries.split(",") if name.strip()}
-        if args.countries
+        if args.countries is not None
         else None
     )
     modules = [m for m in REGISTRY if selected is None or m.NAME in selected]

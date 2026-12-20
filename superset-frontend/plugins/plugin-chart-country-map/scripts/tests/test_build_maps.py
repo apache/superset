@@ -146,3 +146,32 @@ def test_bare_filename_output_paths_write_to_cwd(
     assert os.path.isfile(tmp_path / "countries.ts")
     assert os.path.isfile(tmp_path / "countries.json")
     assert (tmp_path / "countries" / "france.geojson").exists()
+
+
+@pytest.mark.parametrize("value", ["", " ", ","])
+def test_empty_countries_subset_is_rejected(
+    patched_build: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+) -> None:
+    out_dir = tmp_path / "countries"
+    ts_path = tmp_path / "countries.ts"
+    docs_path = tmp_path / "countries.json"
+
+    with pytest.raises(SystemExit, match="No registered country module named"):
+        _run_main(
+            monkeypatch,
+            "--countries",
+            value,
+            "--data-dir",
+            str(tmp_path / "data"),
+            "--out-dir",
+            str(out_dir),
+            "--countries-ts-path",
+            str(ts_path),
+            "--docs-json-path",
+            str(docs_path),
+        )
+
+    # An empty subset must not fall through to a full build.
+    assert not list(out_dir.glob("*.geojson"))
+    assert not ts_path.exists()
+    assert not docs_path.exists()
