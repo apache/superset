@@ -170,7 +170,7 @@ def _delete_revocation_entries() -> None:
     from superset.key_value.models import KeyValueEntry
 
     db.session.query(KeyValueEntry).filter(
-        KeyValueEntry.uuid.in_(_revocation_uuids())
+        KeyValueEntry.__table__.c.uuid.in_(_revocation_uuids())
     ).delete(synchronize_session=False)
     db.session.commit()  # pylint: disable=consider-using-transaction
 

@@ -30,6 +30,37 @@ assists people when migrating to a new version.
   fields and their answers are read as before. A renderer that answers 404 or
   501 for a type it doesn't draw needs no change: those previews carry a
   warning instead of an image.
+- Import failures on the chart, dataset, database and saved-query
+  `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
+  one of those bundles, are reported the way dashboard imports have been since
+  #46394. A failure Superset recognizes (an invalid asset, a missing driver, a
+  connection, credential or catalog problem) now returns 400 instead of 500,
+  and a permission failure returns 403. The message names the failing file or
+  import step (charts are imported together and reported as `chart bundle`),
+  says how to recover, and carries a reference to the server log entry.
+  Unexpected errors still return 500. The dataset endpoint still returns 422
+  for a catalog its connection does not allow; the same failure inside a chart
+  or database bundle returns 400. Code calling the import commands directly
+  gets `ImportAssetError` for these failures instead of `ChartImportError`,
+  `DatasetImportError`, `DatabaseImportError`, `SavedQueryImportError` or
+  `AnnotationLayerImportError`, and also instead of `ForbiddenError` for a
+  refused import (the status is still 403). All of them except `ForbiddenError`
+  subclass `ImportFailedError`.
+- Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
+  the Superset meta database) now considers only physical datasets. A role
+  whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
+  dataset with the same name no longer gets that access to the table. To
+  restore it, rename the virtual dataset (dataset names are unique per
+  database, catalog and schema, so a physical dataset cannot be registered
+  while the same-named virtual one exists), register a physical dataset for the
+  table, and grant the role `datasource_access` on it.
+- `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
+  now take the template text as a positional-only argument
+  (`process_template(self, sql, /, **kwargs)`), so template parameters named
+  `sql` or `self` no longer collide with it. Custom template processors (set
+  through `CUSTOM_TEMPLATE_PROCESSORS`) that call `process_template(sql=...)` by
+  keyword should pass the template text positionally instead, and overrides
+  should add the `/` to match (type checkers flag an override without it).
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and
@@ -242,6 +273,14 @@ assists people when migrating to a new version.
   `THEME_DARK` again to keep dark mode available.
 
 - The default Superset Docker image now uses Python 3.12.
+- [47111](https://github.com/apache/superset/pull/47111): The `pip` bundled with the system Python is
+  removed from the Docker images, and the `lean` and default (`superset`) images no longer ship `pip` at
+  all; every Python install in them goes through `uv`. (The `dev` image still gets `pip` in `/app/.venv`
+  from `requirements/development.txt`.) Anything that calls `pip` directly against these images will fail
+  with `pip: not found`, most likely custom Helm `bootstrapScript` overrides, `requirements-local.txt`
+  setups with their own install step, and images built `FROM apache/superset` that run `pip install`.
+  Replace `pip install <package>` with `uv pip install <package>` (as in the
+  [Docker builds docs](https://superset.apache.org/admin-docs/installation/docker-builds)).
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
@@ -491,6 +530,27 @@ assists people when migrating to a new version.
   The old `"Query execution failed:"` and `"Database error:"` message prefixes
   are removed. Clients matching error types or message prefixes should handle
   these changes.
+
+- Some semantic view refusals now say what to change. A query that groups,
+  orders or ranks by a dimension its metrics can't be combined with names that
+  dimension. A time grain that the view offers but the query's metrics don't
+  support lists the grains they do, as does a grain requested per dimension
+  (`dimension_grains`) or on a filter; a chart-level time grain the view
+  doesn't offer at all keeps its existing text. Four refusal texts changed:
+  `"Semantic dimension '...' is not supported in this query."` (still used
+  for a name the view lacks), `"The time grain is not supported for '...'."`,
+  `"The filter dimension '...' is not supported in this query."` and
+  `"The time column is not supported in this query."` (still used for a
+  column the view lacks). The HTTP responses still carry only `message` and
+  status 400, so don't match on these texts. For MCP clients, the host's own
+  refusal of an unreachable grouping dimension or time range reports
+  `error_code="UNRELATED_FIELDS"` with `error_type="ValidationError"`, from
+  both the `get_table` pre-checks and the query path; a provider-raised
+  `UNRELATED_FIELDS` still reports `"QueryValidationError"`, and a chart
+  filter on an unreachable dimension reports `INVALID_QUERY` from the query
+  path. The `get_table` refusals of an unsupported `time_grain`,
+  `dimension_grains` entry or filter grain now report
+  `error_code="INVALID_QUERY"`.
 
 - Permissions on a resource an extension registers with `@api` are now
   classified admin-only during role sync. `_is_gamma_pvm` is a denylist, so
@@ -850,6 +910,16 @@ assists people when migrating to a new version.
   is not cached. Engines whose cancel id only exists once a query is running,
   such as Trino, still cannot cancel chart-data queries: their tasks stay
   non-abortable, as before.
+- Run `superset init` after upgrading to create the time range limits API and
+  admin-page permissions. The `TIME_RANGE_LIMITS` feature flag is off by default.
+  While it is off, only the shape of a dashboard's `time_range_limits` is checked.
+  Review stored values before enabling it: an invalid applicable policy makes
+  queries fail closed with HTTP 503. See the
+  [time range limits configuration](https://superset.apache.org/admin-docs/configuration/time-range-limits).
+  A version without time range limits answers 400 "Unknown field" for
+  `json_metadata.time_range_limits`, so after a rollback a dashboard that has the
+  key can't be saved until it is removed. Remove the key from the dashboards'
+  JSON metadata before rolling back, or after.
 
 - **Semantic-layer schema readiness and failures.** Both provider schema hooks
   require keyword-only `readiness: SemanticCredentialReadiness` alongside
@@ -913,6 +983,12 @@ assists people when migrating to a new version.
   `'weekday N', '-7 days'` put every Sunday (or Monday) in the week before.
   Existing charts using these grains will regroup, and cached results may show
   the old buckets until they expire.
+
+- The time grains for Ocient now use `DATE_TRUNC` instead of `ROUND`, so each
+  timestamp lands in the bucket it falls in. Previously `ROUND` could push a
+  row into the next bucket (with a Month grain, `2026-01-20` showed up under
+  February). Existing time-series charts on Ocient will regroup, and cached
+  results may show the old buckets until they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
@@ -3763,13 +3839,13 @@ Charts and dashboards using these anchors will compute a different (correct) tim
   it passes to `log()`: values under sensitive key names, the credentials and
   query values of a connection URI, and the JSON text of `extra`,
   `engine_params`, `metadata_params`, `templateParams` and `template_params`.
-  Custom loggers should read the redacted `records`. Only `explode=events`
-  batches are expanded into records: any other `explode` selector, and an
-  `events` batch that cannot be decoded as a list of objects, logs identifiers
-  only (path, URL rule, ids, engine and object reference). An accepted
-  `events` batch is no longer copied into `curated_payload`, so a custom
-  logger that lists `events` in `curated_payload_params` no longer finds that
-  key and should read the events from `records`. The built-in loggers,
+  Custom loggers should read the redacted `records`. On `/log/`, only
+  `explode=events` batches are expanded into records: any other `explode`
+  selector, and an `events` batch that cannot be decoded as a list of objects,
+  logs identifiers only (path, URL rule, ids, engine and object reference). An
+  accepted `events` batch is no longer copied into `curated_payload`, so a
+  custom logger that lists `events` in `curated_payload_params` no longer finds
+  that key and should read the events from `records`. The built-in loggers,
   `DBEventLogger` and `StdOutEventLogger`, receive the redacted payloads too;
   neither reads `events` from `curated_payload`, so the removal of that key does
   not affect them.
@@ -3784,6 +3860,10 @@ and `encrypted_extra`) and the keys on the shared list that the MCP list lacked.
 `authorization`, `cookie` and `draft_token` join the shared sensitive keys, so
 they are masked wherever the shared event-log redaction applies: request payload
 logging and MCP.
+
+### Event log `explode` is honored only on `/log/`
+
+The event logger now honors `explode=events` only on the `/log/` endpoint, which the frontend uses to send its batched events. On every other route, each logging call ignores `explode` and passes a single redacted payload record to `log()`. `AbstractEventLogger.log_with_context()` and `log_context()` take a new keyword, `allow_explode`, which defaults to `False`. A custom event logger that overrides `log_with_context()` with a fixed signature should accept it (or `**kwargs`); overriding `log()` needs no signature change, but outside `/log/` it now receives one record where a request with `explode=events` used to produce several.
 
 ## 6.1.0
 

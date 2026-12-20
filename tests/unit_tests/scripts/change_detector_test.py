@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import io
+import re
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -410,6 +411,16 @@ def test_docker_workflow_changes_trigger_docker_build() -> None:
     )
 
 
+def test_python_checks_workflow_changes_trigger_extensions_cli_tests() -> None:
+    """The extensions CLI tests are steps of superset-python-checks.yml, so a
+    change to only that workflow must still set the superset-extensions-cli
+    group, or the steps it gates never run on the PR that edits them."""
+    assert change_detector.detect_changes(
+        [".github/workflows/superset-python-checks.yml"],
+        change_detector.PATTERNS["superset-extensions-cli"],
+    )
+
+
 def test_grype_config_changes_trigger_docker_build() -> None:
     """A change to only `.grype.yaml` (the vulnerability-scan config) must
     still be classified as "docker", or an accidental broad exclusion in it
@@ -585,6 +596,75 @@ def test_lease_backend_changes_trigger_semantic_cache_coordination(path: str) ->
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/db_engine_specs/presto.py",
+        "superset/sql/parse.py",
+        "superset/models/core.py",
+        "superset/connectors/sqla/models.py",
+        "superset/common/query_context_processor.py",
+        "superset/sqllab/sql_json_executer.py",
+        "superset/sql_validators/presto_db.py",
+        "superset/jinja_context.py",
+        "superset/commands/chart/data/get_data_command.py",
+        "superset/commands/sql_lab/execute.py",
+        "superset/commands/chart/query_context_builder.py",
+        "superset/commands/database/validate_sql.py",
+        "tests/integration_tests/fixtures/query_context.py",
+        "requirements/base.txt",
+        "tests/integration_tests/charts/data/api_tests.py",
+        ".github/workflows/superset-python-presto-hive.yml",
+    ],
+)
+def test_engine_flow_changes_trigger_presto_hive(path: str) -> None:
+    """The Presto/Hive legs run on pull requests for what they exercise."""
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-engines"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/mcp_service/chart/tool/get_chart_info.py",
+        "superset/dashboards/api.py",
+        "tests/unit_tests/dao/base_dao_test.py",
+    ],
+)
+def test_unrelated_python_changes_skip_presto_hive(path: str) -> None:
+    """Python changes outside the group leave the legs to the master push."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+    assert not change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-engines"]
+    )
+
+
+PRESTO_HIVE_MARKERS = re.compile(
+    r"pytest\.mark\.(chart_data_flow|sql_json_flow|hive_engine_spec)\b"
+)
+
+
+def test_presto_hive_marked_tests_are_in_db_engines() -> None:
+    """Every test file the Presto/Hive legs select by marker matches the group,
+    so a PR that adds a marked test elsewhere doesn't skip the legs."""
+    repo_root = Path(change_detector.__file__).resolve().parent.parent
+    marked = sorted(
+        path.relative_to(repo_root).as_posix()
+        for path in (repo_root / "tests").rglob("*.py")
+        if PRESTO_HIVE_MARKERS.search(path.read_text(encoding="utf-8"))
+    )
+    assert marked, "no marked tests found; did the markers get renamed?"
+    missing = [
+        path
+        for path in marked
+        if not change_detector.detect_changes(
+            [path], change_detector.PATTERNS["db-engines"]
+        )
+    ]
+    assert not missing, f"marked tests outside db-engines: {missing}"
+
+
 def test_detect_languages_classifies_js_outside_frontend_dir() -> None:
     """A .js file outside superset-frontend/ is still "javascript", even
     though PATTERNS groups it under "python" by directory -- the gap
@@ -687,6 +767,75 @@ def test_composite_action_changes_trigger_tests(group: str) -> None:
 def test_sdk_changes_trigger_python_unit_workflow(path: str) -> None:
     """SDK-only changes must run the workflow that contains the SDK test step."""
     assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("superset/tasks/async_queries.py", True),
+        ("superset/tasks/api.py", True),
+        ("superset/commands/tasks/cancel.py", True),
+        ("superset/daos/tasks.py", True),
+        ("superset/models/tasks.py", True),
+        ("superset/coordination/cache_backend.py", True),
+        ("superset-core/src/superset_core/tasks/types.py", True),
+        ("tests/integration_tests/superset_test_config.py", True),
+        ("tests/integration_tests/superset_test_config_gaq.py", True),
+        ("superset-frontend/src/hooks/useTabId.ts", True),
+        (
+            "superset-frontend/src/dashboard/components/nativeFilters/"
+            "FilterBar/FilterControls/FilterValue.tsx",
+            True,
+        ),
+        ("superset-frontend/src/SqlLab/actions/sqlLab.ts", True),
+        ("superset-frontend/src/middleware/asyncEvent.ts", True),
+        (
+            "superset-frontend/playwright/tests/dashboard/global-async-query.spec.ts",
+            True,
+        ),
+        ("superset-frontend/src/components/Chart/chartAction.ts", True),
+        ("superset-frontend/src/utils/asyncMode.ts", True),
+        ("superset/realtime/publish.py", True),
+        ("superset/common/query_context_processor.py", True),
+        ("superset/common/query_serialization.py", True),
+        ("superset/sql_lab.py", True),
+        ("superset/commands/sql_lab/execute.py", True),
+        ("superset/commands/distributed_lock/acquire.py", True),
+        ("superset/distributed_lock/utils.py", True),
+        ("superset/models/task_subscribers.py", True),
+        ("superset/models/task_dependencies.py", True),
+        ("superset/utils/cache_manager.py", True),
+        ("superset/charts/data/api.py", True),
+        (
+            "superset-frontend/packages/superset-ui-core/src/connection/SupersetClientClass.ts",
+            True,
+        ),
+        (".github/workflows/superset-e2e.yml", True),
+        ("superset-frontend/playwright/pages/DashboardPage.ts", True),
+        ("superset-frontend/playwright/components/core/Modal.ts", True),
+        ("superset-frontend/playwright/helpers/fixtures/testAssets.ts", True),
+        (
+            "superset-frontend/playwright/tests/dashboard/dashboard-test-helpers.ts",
+            True,
+        ),
+        ("superset-frontend/playwright/tests/explore/chart.spec.ts", False),
+        ("superset/app.py", False),
+        ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
+        ("superset/mcp_service/chart/tool/get_chart_info.py", False),
+        # The suite runs with WEBSOCKET_ENABLE off, so the websocket server
+        # alone never changes its outcome.
+        ("superset-websocket/src/index.ts", False),
+    ],
+)
+def test_e2e_async_queries_group(path: str, expected: bool) -> None:
+    """On pull requests, E2E runs its GAQ suite only for the paths it guards;
+    everything else waits for the master push."""
+    assert (
+        change_detector.detect_changes(
+            [path], change_detector.PATTERNS["e2e-async-queries"]
+        )
+        is expected
+    )
 
 
 RUNS_URL = (
@@ -917,3 +1066,64 @@ def test_main_push_since_last_run_assumes_all_changed_without_a_covering_run(
     )
     for group in change_detector.PATTERNS:
         assert f"{group}=true" in output
+
+
+APP_ROOT_CASES = [
+    (".github/workflows/bashlib.sh", True),
+    (".github/actions/change-detector/action.yml", True),
+    ("scripts/change_detector.py", True),
+    ("requirements/base.txt", True),
+    ("pyproject.toml", True),
+    ("superset/app.py", True),
+    ("superset/config.py", True),
+    ("superset/initialization/__init__.py", True),
+    ("superset/middleware/legacy_prefix_redirect.py", True),
+    ("superset/templates/superset/spa.html", True),
+    ("superset/extensions/__init__.py", True),
+    ("superset/utils/urls.py", True),
+    ("superset/views/base.py", True),
+    ("superset/views/pwa_manifest.py", True),
+    ("superset-frontend/package.json", True),
+    ("superset-frontend/package-lock.json", True),
+    ("superset-frontend/webpack.config.js", True),
+    ("superset-frontend/playwright.config.ts", True),
+    ("superset-frontend/src/preamble.ts", True),
+    ("superset-frontend/src/setup/setupClient.ts", True),
+    ("superset-frontend/src/views/routes.tsx", True),
+    ("superset-frontend/src/embedded/index.tsx", True),
+    ("superset-frontend/src/pages/Login/index.tsx", True),
+    ("superset-frontend/src/utils/navigationUtils.ts", True),
+    ("superset-frontend/src/utils/pathUtils.ts", True),
+    ("superset-frontend/src/utils/getBootstrapData.ts", True),
+    (
+        "superset-frontend/packages/superset-ui-core/src/connection/SupersetClientClass.ts",
+        True,
+    ),
+    (".github/workflows/superset-e2e.yml", True),
+    ("superset-frontend/playwright/pages/DashboardPage.ts", True),
+    ("superset-frontend/playwright/components/core/Modal.ts", True),
+    ("superset-frontend/playwright/tests/explore/chart.spec.ts", True),
+    ("superset/tasks/async_queries.py", False),
+    ("superset/extensions/metastore_cache.py", False),
+    ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
+    ("superset/mcp_service/chart/tool/get_chart_info.py", False),
+]
+
+
+@pytest.mark.parametrize(("path", "expected"), APP_ROOT_CASES)
+def test_e2e_app_root_group(path: str, expected: bool) -> None:
+    """On pull requests, E2E runs its `/app/prefix` leg only for the paths it
+    guards; everything else waits for the master push."""
+    assert (
+        change_detector.detect_changes([path], change_detector.PATTERNS["e2e-app-root"])
+        is expected
+    )
+
+
+def test_e2e_app_root_group_patterns_each_have_a_case() -> None:
+    """A deleted or mistyped pattern fails here instead of leaving the group
+    test green."""
+    for pattern in change_detector.PATTERNS["e2e-app-root"]:
+        assert any(
+            expected and re.match(pattern, path) for path, expected in APP_ROOT_CASES
+        ), pattern

@@ -1932,7 +1932,11 @@ on other datasource types even when their numeric IDs overlap.
 
 ## Trash Listing (Soft-Deleted Objects)
 
-When the `SOFT_DELETE` feature flag is enabled, deleting a chart, dashboard or dataset moves it to trash rather than removing it outright. The `list_charts`, `list_dashboards` and `list_datasets` tools accept a `deleted_state` parameter to surface those trashed objects:
+With `SOFT_DELETE` enabled, `delete_chart`, `delete_dashboard` and `delete_dataset` archive the object by moving it to **Recently archived** (trash). This is a soft delete. Use `restore_chart`, `restore_dashboard` or `restore_dataset` to bring it back. With `SOFT_DELETE` disabled, deletion is permanent.
+
+On a successful delete, `soft_deleted` is `true` for an archive and `false` for a permanent deletion. `get_instance_info` reports accessible menus but does not expose this flag. Confirm that soft delete is enabled before using a delete tool to archive an object.
+
+The `list_charts`, `list_dashboards` and `list_datasets` tools accept a `deleted_state` parameter to find archived objects.
 
 - `deleted_state="only"` — return only trashed objects
 - `deleted_state="include"` — return live and trashed objects together

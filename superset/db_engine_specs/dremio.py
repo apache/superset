@@ -41,7 +41,6 @@ class DremioEngineSpec(BaseEngineSpec):
     engine_aliases = {"dremio+flight"}
     drivers = {
         "flight": "Arrow Flight driver for Dremio",
-        "pyodbc": "ODBC driver for Dremio",
     }
     default_driver = "flight"
     sqlalchemy_uri_placeholder = (
@@ -71,12 +70,13 @@ class DremioEngineSpec(BaseEngineSpec):
                 "pypi_package": "sqlalchemy_dremio",
                 "connection_string": (
                     "dremio+flight://{username}:{password}@{host}:32010/{schema}"
-                    "?UseEncryption=false"
+                    "?UseEncryption=true"
                 ),
                 "is_recommended": True,
                 "notes": (
                     "For self-hosted Dremio. 32010 is Dremio's default Arrow Flight "
-                    "port. Set UseEncryption=true if TLS is enabled."
+                    "port. Set UseEncryption=false only if TLS is not enabled on "
+                    "the Flight endpoint."
                 ),
             },
             {
