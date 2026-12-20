@@ -55,6 +55,7 @@ import {
 
 const {
   area,
+  connectNulls,
   logAxis,
   markerEnabled,
   markerSize,
@@ -124,6 +125,20 @@ const config: ControlPanelConfig = {
                 'Rebase each series to its percent change from a baseline ' +
                   'point, like the legacy Time-series Percent Change chart. ' +
                   'Drag the vertical baseline on the chart to re-index.',
+              ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'connectNulls',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Connect null values'),
+              renderTrigger: true,
+              default: connectNulls,
+              description: t(
+                'Draw the line through missing values instead of leaving a gap',
               ),
             },
           },

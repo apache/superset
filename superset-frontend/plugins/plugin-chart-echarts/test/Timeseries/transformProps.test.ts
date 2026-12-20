@@ -2231,6 +2231,24 @@ test('should apply dashed line style to time comparison series with metric__offs
   expect(comparisonSeries?.lineStyle?.type).toBe('dotted');
 });
 
+test.each([
+  { formData: {}, expected: false },
+  { formData: { connectNulls: false }, expected: false },
+  { formData: { connectNulls: true }, expected: true },
+])(
+  'sets series connectNulls to $expected for $formData',
+  ({ formData: options, expected }) => {
+    const { echartOptions } = transformProps(
+      createTestChartProps({ formData: options }),
+    );
+
+    expect(echartOptions.series).toMatchObject([
+      { connectNulls: expected },
+      { connectNulls: expected },
+    ]);
+  },
+);
+
 test('should apply connectNulls to time comparison series', () => {
   const queriesDataWithNulls = [
     createTestQueryData([

@@ -464,6 +464,7 @@ export default function transformProps(
     area,
     annotationLayers,
     colorScheme,
+    connectNulls,
     contributionMode,
     forecastEnabled,
     groupby,
@@ -1642,7 +1643,9 @@ export default function transformProps(
       colorScaleKey,
       {
         area,
-        connectNulls: Boolean(derivedSeries || timeCompareFullRange),
+        connectNulls: Boolean(
+          connectNulls || derivedSeries || timeCompareFullRange,
+        ),
         filterState,
         seriesContexts,
         markerEnabled,

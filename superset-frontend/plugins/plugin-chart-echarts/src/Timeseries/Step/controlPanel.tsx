@@ -50,6 +50,7 @@ import {
 
 const {
   area,
+  connectNulls,
   logAxis,
   markerEnabled,
   markerSize,
@@ -123,6 +124,20 @@ const config: ControlPanelConfig = {
               ),
               visibility: ({ controls }: ControlPanelsContainerProps) =>
                 Boolean(controls?.area?.value),
+            },
+          },
+        ],
+        [
+          {
+            name: 'connectNulls',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Connect null values'),
+              renderTrigger: true,
+              default: connectNulls,
+              description: t(
+                'Draw the line through missing values instead of leaving a gap',
+              ),
             },
           },
         ],

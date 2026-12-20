@@ -52,6 +52,7 @@ import {
 import { AreaChartStackControlOptions } from '../../constants';
 
 const {
+  connectNulls,
   logAxis,
   markerEnabled,
   markerSize,
@@ -140,6 +141,20 @@ const config: ControlPanelConfig = {
                 'Whether to show extra controls or not. Extra controls ' +
                   'include things like making multiBar charts stacked ' +
                   'or side by side.',
+              ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'connectNulls',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Connect null values'),
+              renderTrigger: true,
+              default: connectNulls,
+              description: t(
+                'Draw the line through missing values instead of leaving a gap',
               ),
             },
           },
