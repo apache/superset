@@ -93,6 +93,13 @@ class ScreenshotCachePayloadType(TypedDict):
     # until the entry is recomputed. Optional at the type level via `.get()`
     # in `from_dict` for that reason.
     scope: str | None
+    # Records the render key (digest) the entry was produced under. A chart's
+    # digest captures the rendering context (see
+    # ``superset.thumbnails.digest``), so entries produced under different
+    # contexts carry different digests. The read paths recompute the current
+    # digest and compare. Optional for the same backward-compatibility reason
+    # as ``scope`` (older entries lack the key).
+    digest: str | None
 
 
 class DashboardScreenshotPointerType(TypedDict):
@@ -127,11 +134,13 @@ class ScreenshotCachePayload:
         status: StatusValues = StatusValues.PENDING,
         timestamp: str = "",
         scope: str | None = None,
+        digest: str | None = None,
     ):
         self._image = image
         self._timestamp = timestamp or datetime.now().isoformat()
         self.status = StatusValues.UPDATED if image else status
         self._scope = scope
+        self._digest = digest
 
     @classmethod
     def from_dict(cls, payload: ScreenshotCachePayloadType) -> ScreenshotCachePayload:
@@ -142,6 +151,7 @@ class ScreenshotCachePayload:
             # `.get` rather than `payload["scope"]`: entries cached before this
             # field existed won't have the key.
             scope=payload.get("scope"),
+            digest=payload.get("digest"),
         )
         # `__init__` infers UPDATED whenever an image is present -- convenient for
         # the `ScreenshotCachePayload(image=bytes)` and legacy bytes-reconstruction
@@ -160,6 +170,7 @@ class ScreenshotCachePayload:
             "timestamp": self._timestamp,
             "status": self.status.value,
             "scope": self._scope,
+            "digest": self._digest,
         }
 
     def get_scope(self) -> str | None:
@@ -167,6 +178,12 @@ class ScreenshotCachePayload:
 
     def set_scope(self, scope: str | None) -> None:
         self._scope = scope
+
+    def get_digest(self) -> str | None:
+        return self._digest
+
+    def set_digest(self, digest: str | None) -> None:
+        self._digest = digest
 
     def update_timestamp(self) -> None:
         self._timestamp = datetime.now().isoformat()
@@ -686,6 +703,11 @@ class BaseScreenshot:
                     # rebind from a clean, imageless payload.
                     cache_payload = ScreenshotCachePayload()
                 cache_payload.set_scope(self.cache_scope)
+                # Stamp the render key (digest) this entry is produced under so
+                # the read paths can bind a served image to the rendering
+                # context it was produced for, not merely to the object id in
+                # the scope.
+                cache_payload.set_digest(self.digest)
                 cache_payload.computing()
                 last_good_image: bytes | None = None
                 if self.require_complete_capture:
