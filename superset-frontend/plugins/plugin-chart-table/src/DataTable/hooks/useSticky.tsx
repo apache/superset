@@ -229,10 +229,38 @@ function StickyWrap({
     });
   }, [maxWidth, maxHeight, setStickyState, scrollBarSize]);
 
-  // update scrollable area and header column sizes when mounted
+  // update scrollable area and header column sizes when mounted, and again
+  // whenever the column widths are cleared to ask for a fresh measurement
+  const needsColumnWidths = !columnWidths;
   useLayoutEffect(() => {
     measure();
-  }, [measure]);
+  }, [measure, needsColumnWidths]);
+
+  // Images in cells (an `<img>` rendered from an HTML string, for instance)
+  // usually finish loading after the measurement above, which makes their
+  // rows taller than the body height computed for them. A table that fit
+  // without scrolling then has its new content clipped, until something else
+  // (a window resize) measures again. So measure again when an image loads
+  // and the body content no longer fits. A table that already scrolls
+  // vertically is left alone: its content just scrolls further, and keeping
+  // the body mounted keeps the scroll position.
+  useEffect(() => {
+    const body = scrollBodyRef.current;
+    if (!body || hasVerticalScroll) {
+      return undefined;
+    }
+    const onLoad = (event: Event) => {
+      if (
+        (event.target as HTMLElement | null)?.tagName === 'IMG' &&
+        body.scrollHeight > body.clientHeight
+      ) {
+        setStickyState({ columnWidths: undefined });
+      }
+    };
+    // `load` doesn't bubble, so listen in the capture phase.
+    body.addEventListener('load', onLoad, true);
+    return () => body.removeEventListener('load', onLoad, true);
+  }, [columnWidths, bodyHeight, hasVerticalScroll, setStickyState]);
 
   // A `display: none` ancestor -- an inactive dashboard tab, for instance --
   // gives the table no box, so the measurement above bails out and no sticky
