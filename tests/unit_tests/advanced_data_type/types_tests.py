@@ -41,9 +41,11 @@ def test_ip_func_valid_ip():
         "display_value": "16843009",
         "valid_filter_operators": [
             FilterStringOperators.EQUALS,
+            FilterStringOperators.NOT_EQUALS,
             FilterStringOperators.GREATER_THAN_OR_EQUAL,
             FilterStringOperators.GREATER_THAN,
             FilterStringOperators.IN,
+            FilterStringOperators.NOT_IN,
             FilterStringOperators.LESS_THAN,
             FilterStringOperators.LESS_THAN_OR_EQUAL,
         ],
@@ -64,9 +66,11 @@ def test_cidr_func_invalid_ip():
         "display_value": "",
         "valid_filter_operators": [
             FilterStringOperators.EQUALS,
+            FilterStringOperators.NOT_EQUALS,
             FilterStringOperators.GREATER_THAN_OR_EQUAL,
             FilterStringOperators.GREATER_THAN,
             FilterStringOperators.IN,
+            FilterStringOperators.NOT_IN,
             FilterStringOperators.LESS_THAN,
             FilterStringOperators.LESS_THAN_OR_EQUAL,
         ],
@@ -87,9 +91,11 @@ def test_cidr_func_empty_ip():
         "display_value": "",
         "valid_filter_operators": [
             FilterStringOperators.EQUALS,
+            FilterStringOperators.NOT_EQUALS,
             FilterStringOperators.GREATER_THAN_OR_EQUAL,
             FilterStringOperators.GREATER_THAN,
             FilterStringOperators.IN,
+            FilterStringOperators.NOT_IN,
             FilterStringOperators.LESS_THAN,
             FilterStringOperators.LESS_THAN_OR_EQUAL,
         ],
@@ -111,9 +117,11 @@ def test_port_translation_func_valid_port_number():
         "display_value": "[80]",
         "valid_filter_operators": [
             FilterStringOperators.EQUALS,
+            FilterStringOperators.NOT_EQUALS,
             FilterStringOperators.GREATER_THAN_OR_EQUAL,
             FilterStringOperators.GREATER_THAN,
             FilterStringOperators.IN,
+            FilterStringOperators.NOT_IN,
             FilterStringOperators.LESS_THAN,
             FilterStringOperators.LESS_THAN_OR_EQUAL,
         ],
@@ -135,9 +143,11 @@ def test_port_translation_func_valid_port_name():
         "display_value": "[443]",
         "valid_filter_operators": [
             FilterStringOperators.EQUALS,
+            FilterStringOperators.NOT_EQUALS,
             FilterStringOperators.GREATER_THAN_OR_EQUAL,
             FilterStringOperators.GREATER_THAN,
             FilterStringOperators.IN,
+            FilterStringOperators.NOT_IN,
             FilterStringOperators.LESS_THAN,
             FilterStringOperators.LESS_THAN_OR_EQUAL,
         ],
@@ -159,9 +169,11 @@ def test_port_translation_func_invalid_port_name():
         "display_value": "",
         "valid_filter_operators": [
             FilterStringOperators.EQUALS,
+            FilterStringOperators.NOT_EQUALS,
             FilterStringOperators.GREATER_THAN_OR_EQUAL,
             FilterStringOperators.GREATER_THAN,
             FilterStringOperators.IN,
+            FilterStringOperators.NOT_IN,
             FilterStringOperators.LESS_THAN,
             FilterStringOperators.LESS_THAN_OR_EQUAL,
         ],
@@ -183,9 +195,11 @@ def test_port_translation_func_invalid_port_number():
         "display_value": "",
         "valid_filter_operators": [
             FilterStringOperators.EQUALS,
+            FilterStringOperators.NOT_EQUALS,
             FilterStringOperators.GREATER_THAN_OR_EQUAL,
             FilterStringOperators.GREATER_THAN,
             FilterStringOperators.IN,
+            FilterStringOperators.NOT_IN,
             FilterStringOperators.LESS_THAN,
             FilterStringOperators.LESS_THAN_OR_EQUAL,
         ],
@@ -207,9 +221,11 @@ def test_port_translation_func_empty_port_number():
         "display_value": "",
         "valid_filter_operators": [
             FilterStringOperators.EQUALS,
+            FilterStringOperators.NOT_EQUALS,
             FilterStringOperators.GREATER_THAN_OR_EQUAL,
             FilterStringOperators.GREATER_THAN,
             FilterStringOperators.IN,
+            FilterStringOperators.NOT_IN,
             FilterStringOperators.LESS_THAN,
             FilterStringOperators.LESS_THAN_OR_EQUAL,
         ],
@@ -606,3 +622,73 @@ def test_port_translate_filter_func_not_in_double():
     assert port.translate_filter(input_column, input_operation, input_values).compare(
         port_translate_filter_response
     )
+
+
+def test_valid_filter_operators_include_negations():
+    """Explore only offers the operators listed here, so the negation
+    operators both plugins already translate must be listed or they are
+    unreachable from the filter control."""
+    cidr_response = internet_address.translate_type(
+        {"advanced_data_type": "cidr", "values": ["10.0.0.0/8"]}
+    )
+    port_response = port.translate_type(
+        {"advanced_data_type": "port", "values": ["https"]}
+    )
+
+    for response in (cidr_response, port_response):
+        assert FilterStringOperators.NOT_EQUALS in response["valid_filter_operators"]
+        assert FilterStringOperators.NOT_IN in response["valid_filter_operators"]
+
+
+def test_negation_operators_match_rows_outside_the_values():
+    """Execute NOT_EQUALS and NOT_IN for both plugins against real rows."""
+    import ipaddress
+
+    from sqlalchemy import MetaData, Table, create_engine, select
+
+    metadata = MetaData()
+    events = Table(
+        "events",
+        metadata,
+        Column("user_ip", Integer),
+        Column("port", Integer),
+    )
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine)
+    rows = [
+        {"user_ip": int(ipaddress.ip_address("10.0.0.5")), "port": 443},
+        {"user_ip": int(ipaddress.ip_address("192.168.1.1")), "port": 80},
+        {"user_ip": int(ipaddress.ip_address("172.16.0.1")), "port": 22},
+    ]
+    with engine.begin() as connection:
+        connection.execute(events.insert(), rows)
+
+    def matched_ports(plugin, column, operator, values):
+        translated = plugin.translate_type(
+            {"advanced_data_type": "test", "values": values}
+        )["values"]
+        clause = plugin.translate_filter(column, operator, translated)
+        with engine.connect() as connection:
+            return sorted(
+                row[0]
+                for row in connection.execute(select(events.c.port).where(clause))
+            )
+
+    # Outside 10.0.0.0/8: the 192.168 and 172.16 rows.
+    assert matched_ports(
+        internet_address, events.c.user_ip, FilterOperator.NOT_EQUALS, ["10.0.0.0/8"]
+    ) == [22, 80]
+    assert matched_ports(
+        internet_address,
+        events.c.user_ip,
+        FilterOperator.NOT_IN,
+        ["10.0.0.0/8", "192.168.0.0/16"],
+    ) == [22]
+    # Not https / not in (https, ssh): only the port 80 row remains.
+    assert matched_ports(port, events.c.port, FilterOperator.NOT_EQUALS, ["https"]) == [
+        22,
+        80,
+    ]
+    assert matched_ports(
+        port, events.c.port, FilterOperator.NOT_IN, ["https", "ssh"]
+    ) == [80]
