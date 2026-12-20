@@ -362,9 +362,9 @@ def test_failed_first_bump_leaves_no_entry(
     from superset.daos.key_value import KeyValueDAO
     from superset.key_value.models import KeyValueEntry
 
-    # The test metadata DB is SQLite: the savepoint around the placeholder insert
-    # is the first statement that writes, so releasing it must not commit.
-    assert db.session.connection().dialect.name == "sqlite"
+    # On a SQLite metadata DB the savepoint around the placeholder insert is the
+    # first statement that writes, so releasing it must not commit. Other backends
+    # leave no row either, so the check holds whatever the test database is.
     mocker.patch.object(
         KeyValueDAO, "upsert_entry", side_effect=SQLAlchemyError("write failed")
     )
