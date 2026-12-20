@@ -612,7 +612,12 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             "port": "Default 5432",
             "database": "Database name",
         },
-        "notes": "The psycopg2 library comes bundled with Superset Docker images.",
+        "notes": (
+            "The psycopg2 library comes bundled with Superset Docker images.\n\n"
+            "Leave **Allow changing catalogs** unchecked in the advanced connection "
+            "settings to register permissions only for the database in the URI. "
+            "Enable it to enumerate other PostgreSQL databases as catalogs."
+        ),
         "connection_examples": [
             {
                 "description": "Basic connection",

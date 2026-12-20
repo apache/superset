@@ -208,6 +208,8 @@ When importing a dashboard ZIP with the **overwrite** option enabled, any existi
 
 If you import without the overwrite flag, existing charts with conflicting UUIDs are left unchanged and the import skips those objects. Use overwrite when you want to push a fully updated dashboard (including chart definitions) from a development or staging environment to production.
 
+Dashboard exports omit role and viewer assignments. After importing into another instance, use dashboard properties to assign viewers there. With `ENABLE_VIEWERS` enabled, you can also set `viewers` on `PUT /api/v1/dashboard/<id>` using subjects from the destination instance. On Superset 6.0 with `DASHBOARD_RBAC`, the same endpoint accepts `roles` with a list of destination role IDs.
+
 ## Charts and dashboards using semantic views
 
 Semantic charts and dashboard filter/display-control targets can be restored against

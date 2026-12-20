@@ -722,6 +722,10 @@ re-running the whole report.
 
 There are many reasons that reports might not be working. Try these steps to check for specific issues.
 
+### Private certificate authority
+
+If the report browser reports `ERR_CERT_AUTHORITY_INVALID`, set `WEBDRIVER_BASEURL` to an internal HTTP address the worker can reach and `WEBDRIVER_BASEURL_USER_FRIENDLY` to the public HTTPS URL recipients should open. If HTTPS is required internally, configure the browser to trust the private CA.
+
 ### Blank PDF or PNG captures
 
 Final screenshot bytes are validated independently of the capture implementation.

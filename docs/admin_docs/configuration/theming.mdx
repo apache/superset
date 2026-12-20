@@ -96,6 +96,20 @@ previously selected dark mode is returned to light mode on their next page load.
 This takes precedence over a system dark theme set through the UI, so dark mode
 stays off even on a deployment where one was designated earlier.
 
+### Custom categorical color schemes
+
+In `superset_config.py`, list the colors for each palette in the order charts should use them. The list has no fixed length. Set `isDefault` on the scheme you want charts to use by default.
+
+```python
+EXTRA_CATEGORICAL_COLOR_SCHEMES = [{
+    "id": "regional",
+    "label": "Regional colors",
+    "description": "Colors for regional charts",
+    "colors": ["#006699", "#DDAA77", "#557755"],
+    "isDefault": True,
+}]
+```
+
 ### Custom Theme Tokens
 
 The theme editor checks every key under `token` against the Ant Design and
@@ -604,7 +618,7 @@ Available chart types for `echartsOptionsOverridesByChartType`:
 
 ### Array Property Overrides
 
-Array properties (such as color palettes) are fully supported in overrides. Arrays are **replaced entirely** rather than merged, so specify the complete array:
+An array override replaces the entire array, so supply every color when overriding a palette. An object override on an array-valued option such as `series`, `xAxis`, `yAxis`, or `dataZoom` merges its properties into each object in the array. For example, a single `xAxis` object can style every x-axis.
 
 ```python
 THEME_DEFAULT = {
@@ -620,7 +634,7 @@ THEME_DEFAULT = {
 
 1. **Start with global overrides** for consistent styling across all charts
 2. **Use chart-specific overrides** for unique requirements per visualization type
-3. **Test thoroughly** as overrides use deep merge for objects, but arrays are completely replaced — always specify the full array value
+3. **Test thoroughly** when applying one object override to several axes or series
 4. **Document your overrides** to help team members understand custom styling
 5. **Consider performance** - complex overrides may impact chart rendering speed
 

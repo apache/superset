@@ -508,6 +508,8 @@ the median value within the seven daily data points. For more information on the
 various options in this section, refer to the
 [Pandas documentation](https://pandas.pydata.org/pandas-docs/stable/reference/api/pandas.DataFrame.resample.html).
 
+To show empty seven-day buckets, set **Advanced Analytics → Resample → Rule** to `7D`. Choose **Zero imputation** under **Fill method** to display missing values as zero, or **Null imputation** to leave gaps.
+
 By default, resampling only fills the periods between the first and the last data point returned by
 the query. If your data starts after the beginning of the selected time range, or stops before its
 end, enable **Fill the entire time range** to pad the series so it spans the whole range. This is
@@ -663,6 +665,10 @@ cross-filters on the underlying x-axis column, even when that column has a displ
 label. Drill by and Drill to detail also retain the column identity. Display labels
 in axes and tooltips stay unchanged. This applies to both SQL datasets and semantic
 views; Mixed Time-series retains the column identity in Drill to detail as well.
+
+To put categories in a custom order on an ECharts bar chart, choose a numeric sort metric such as `MAX(day_number)` under **Series limit → Sort By**. Select that metric in **X-Axis Sort By** and enable **X-Axis Sort Ascending**. The sort metric can order weekdays without adding another plotted series. Metrics already plotted are also available there, including when a dimension splits the series.
+
+On a time axis, the **Time format** control accepts custom d3-time-format strings. Type `%d/%m %H:%M` and select it from the dropdown to show day/month and 24-hour time.
 
 ### Highlight Chart Series
 
