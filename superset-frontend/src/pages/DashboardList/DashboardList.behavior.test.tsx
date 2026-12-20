@@ -86,7 +86,6 @@ test('can favorite a dashboard', async () => {
     })),
   });
 
-  // Mock the POST to favorite endpoint
   fetchMock.post('glob:*/api/v1/dashboard/*/favorites/', {
     result: 'OK',
   });
@@ -99,12 +98,10 @@ test('can favorite a dashboard', async () => {
     ).toBeInTheDocument();
   });
 
-  // Find and click an unstarred favorite icon
   const favoriteIcons = screen.getAllByTestId('fave-unfave-icon');
   expect(favoriteIcons.length).toBeGreaterThan(0);
   fireEvent.click(favoriteIcons[0]);
 
-  // Verify POST was made to favorites endpoint
   await waitFor(() => {
     const favCalls = fetchMock.callHistory.calls(/dashboard\/\d+\/favorites/, {
       method: 'POST',
@@ -148,7 +145,6 @@ test('can unfavorite a dashboard', async () => {
     throw new Error(`[fetchMock catch-all] Unmatched GET: ${reqUrl}`);
   });
 
-  // Mock the DELETE to unfavorite endpoint
   fetchMock.delete('glob:*/api/v1/dashboard/*/favorites/', {
     result: 'OK',
   });
@@ -165,7 +161,6 @@ test('can unfavorite a dashboard', async () => {
   const starredIcon = await screen.findByRole('img', { name: 'starred' });
   fireEvent.click(starredIcon);
 
-  // Verify DELETE was made to favorites endpoint
   await waitFor(() => {
     const unfavCalls = fetchMock.callHistory.calls(
       /dashboard\/\d+\/favorites/,
@@ -195,7 +190,6 @@ test('can delete a single dashboard from card menu', async () => {
   const moreButtons = screen.getAllByLabelText('more');
   fireEvent.click(moreButtons[0]);
 
-  // Click delete from the dropdown
   const deleteButton = await screen.findByTestId(
     'dashboard-card-option-delete-button',
   );
@@ -212,16 +206,13 @@ test('can delete a single dashboard from card menu', async () => {
   const deleteInput = screen.getByTestId('delete-modal-input');
   await userEvent.type(deleteInput, 'DELETE');
 
-  // Mock the DELETE endpoint
   fetchMock.delete('glob:*/api/v1/dashboard/*', {
     message: 'Dashboard deleted',
   });
 
-  // Click confirm button
   const confirmButton = screen.getByTestId('modal-confirm-button');
   fireEvent.click(confirmButton);
 
-  // Verify delete API was called
   await waitFor(() => {
     const deleteCalls = fetchMock.callHistory.calls(/api\/v1\/dashboard\//, {
       method: 'DELETE',
@@ -229,7 +220,6 @@ test('can delete a single dashboard from card menu', async () => {
     expect(deleteCalls).toHaveLength(1);
   });
 
-  // Verify the delete confirmation dialog closes
   await waitFor(() => {
     expect(
       screen.queryByText(/Are you sure you want to delete/i),
@@ -313,7 +303,6 @@ test('can edit dashboard title via properties modal', async () => {
   await userEvent.clear(titleInput);
   await userEvent.type(titleInput, 'Updated Dashboard Title');
 
-  // Mock the PUT endpoint
   fetchMock.put('glob:*/api/v1/dashboard/*', {
     result: {
       ...mockDashboards[0],
@@ -321,11 +310,9 @@ test('can edit dashboard title via properties modal', async () => {
     },
   });
 
-  // Click Save button
   const saveButton = screen.getByRole('button', { name: /save/i });
   fireEvent.click(saveButton);
 
-  // Verify PUT API was called
   await waitFor(() => {
     const putCalls = fetchMock.callHistory.calls(/api\/v1\/dashboard\//, {
       method: 'PUT',
@@ -333,7 +320,6 @@ test('can edit dashboard title via properties modal', async () => {
     expect(putCalls).toHaveLength(1);
   });
 
-  // Verify the properties modal closes after save
   await waitFor(() => {
     expect(
       screen.queryByTestId('dashboard-title-input'),
@@ -372,16 +358,13 @@ test('opens delete confirmation from list view trash icon', async () => {
   const deleteInput = screen.getByTestId('delete-modal-input');
   await userEvent.type(deleteInput, 'DELETE');
 
-  // Mock the DELETE endpoint
   fetchMock.delete('glob:*/api/v1/dashboard/*', {
     message: 'Dashboard deleted',
   });
 
-  // Click confirm button
   const confirmButton = screen.getByTestId('modal-confirm-button');
   fireEvent.click(confirmButton);
 
-  // Verify delete API was called
   await waitFor(() => {
     const deleteCalls = fetchMock.callHistory.calls(/api\/v1\/dashboard\//, {
       method: 'DELETE',
@@ -389,7 +372,6 @@ test('opens delete confirmation from list view trash icon', async () => {
     expect(deleteCalls).toHaveLength(1);
   });
 
-  // Verify the delete confirmation dialog closes
   await waitFor(() => {
     expect(
       screen.queryByText(/Are you sure you want to delete/i),

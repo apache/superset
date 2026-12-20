@@ -74,23 +74,23 @@ from tests.integration_tests.fixtures.importexport import (
 
 
 class TestCreateDatabaseCommand(SupersetTestCase):
-    @patch("superset.commands.database.test_connection.event_logger.log_with_context")
+    @patch("superset.commands.database.create.TestConnectionDatabaseCommand")
     @patch("superset.utils.core.g")
-    def test_create_duplicate_error(self, mock_g, mock_logger):
+    def test_create_duplicate_error(self, mock_g, mock_test_connection):
         example_db = get_example_database()
         mock_g.user = security_manager.find_user("admin")
         command = CreateDatabaseCommand(
-            {"database_name": example_db.database_name},
+            {
+                "database_name": example_db.database_name,
+                "sqlalchemy_uri": example_db.sqlalchemy_uri_decrypted,
+            },
         )
         with pytest.raises(DatabaseInvalidError) as excinfo:
             command.run()
         assert str(excinfo.value) == ("Database parameters are invalid.")
-        # logger should list classnames of all errors
-        mock_logger.assert_called_with(
-            action="db_connection_failed."
-            "DatabaseInvalidError."
-            "DatabaseExistsValidationError."
-            "DatabaseRequiredFieldValidationError"
+        messages = excinfo.value.normalized_messages()
+        assert str(messages["database_name"]) == (
+            "A database with the same name already exists."
         )
 
     @patch("superset.commands.database.test_connection.event_logger.log_with_context")
