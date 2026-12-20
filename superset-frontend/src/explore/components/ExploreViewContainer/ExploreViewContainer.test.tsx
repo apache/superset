@@ -2210,3 +2210,15 @@ test('leaving Explore after the chart has loaded sends no stop request', async (
   expect(stopCalls()).toHaveLength(0);
   fetchMock.removeRoute(STOP_URL);
 });
+
+test('compatibility cleanup fences pending replies on unmount', async () => {
+  const fetch = jest
+    .spyOn(exploreActions, 'fetchCompatibility')
+    .mockImplementation(() => async () => undefined);
+  const reset = jest.spyOn(exploreActions, 'resetCompatibility');
+  const { unmount } = renderWithRouter({ initialState: reduxState });
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  reset.mockClear();
+  unmount();
+  expect(reset).toHaveBeenCalledTimes(1);
+});
