@@ -192,9 +192,10 @@ class TestDatasourceApi(SupersetTestCase):
         datasource.cache_timeout = 300
         datasource.advisory_dimension_names.side_effect = lambda names, _grains: names
         datasource.get_compatible_metrics.return_value = ["bookings"]
-        datasource.get_compatible_dimension_metadata.return_value = {
-            Dimension(id="country", name="country", type=pa.string())
-        }
+        datasource.get_compatible_dimension_metadata.return_value = frozenset(
+            {Dimension(id="country", name="country", type=pa.string())}
+        )
+        datasource.get_compatibility_evidence.return_value = None
         self.login(ADMIN_USERNAME)
 
         cases: list[tuple[list[str], list[str], list[str]]] = [
@@ -323,10 +324,13 @@ class TestDatasourceApi(SupersetTestCase):
                 )
                 datasource.get_compatible_metrics.return_value = ["bookings"]
                 datasource.get_compatible_dimension_metadata.return_value = (
-                    {Dimension(id="country", name="country", type=pa.string())}
+                    frozenset(
+                        {Dimension(id="country", name="country", type=pa.string())}
+                    )
                     if has_members
-                    else set()
+                    else frozenset()
                 )
+                datasource.get_compatibility_evidence.return_value = None
                 selected: list[Any] = (
                     (["bookings"] if field == "selected_metrics" else ["country"])
                     if has_members
@@ -403,6 +407,7 @@ class TestDatasourceApi(SupersetTestCase):
         datasource: MagicMock = MagicMock(spec=SemanticView)
         datasource.uid = "semantic_view__5"
         datasource.metadata_generation = "generation-1"
+        datasource.get_compatibility_evidence.return_value = None
         self.login(ADMIN_USERNAME)
 
         with (
@@ -645,6 +650,7 @@ class TestDatasourceApi(SupersetTestCase):
             denormalize_column=False,
             array_elements=False,
             search=None,
+            time_window=None,
         )
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")
@@ -755,6 +761,7 @@ class TestDatasourceApi(SupersetTestCase):
             denormalize_column=True,
             array_elements=False,
             search=None,
+            time_window=None,
         )
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")

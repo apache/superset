@@ -47,7 +47,7 @@ const withNamespace = (name: string) => `__superset__/${name}`;
  * reference these globals instead of rebuilding them.
  *
  * @param name the module's name (should match name in package.json)
- * @param promise the promise resulting from a call to `import(name)`
+ * @param fetchModule loads the module on its first request
  */
 export async function defineSharedModule(
   name: string,
