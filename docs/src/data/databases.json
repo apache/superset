@@ -774,8 +774,8 @@
       },
       "extended_aggregations": {
         "MEDIAN": false,
-        "STDDEV_SAMP": false,
-        "VAR_SAMP": false
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
       },
       "module": "superset.db_engine_specs.doris",
       "limit_method": 1,
@@ -824,7 +824,7 @@
         "pypi_packages": ["mysqlclient", "pydoris"],
         "connection_string": "doris://{username}:{password}@{host}:{port}/{catalog}.{database}",
         "default_port": 9030,
-        "notes": "The SSL switch sets ssl_mode=VERIFY_CA. With MariaDB Connector/C, which mysqlclient uses in the Superset image, this also verifies the server hostname. Add ssl_ca=<path to the CA certificate> in Additional parameters and use a Doris FE certificate that matches the host. A Doris FE on its default self-signed certificate fails to connect once the switch is on.\n\nCharts support 5, 10, 15, and 30 minute time grains using MINUTE_FLOOR(column, period). For the 15 minute grain, 12:14:59 falls in the 12:00:00 bucket and 12:15:00 starts the next bucket. NULL timestamps remain NULL. DATETIME values are bucketed as wall-clock values without time zone conversion.",
+        "notes": "The SSL switch sets ssl_mode=VERIFY_CA. With MariaDB Connector/C, which mysqlclient uses in the Superset image, this also verifies the server hostname. Add ssl_ca=<path to the CA certificate> in Additional parameters and use a Doris FE certificate that matches the host. A Doris FE on its default self-signed certificate fails to connect once the switch is on.\n\nCharts support 5, 10, 15, and 30 minute time grains using MINUTE_FLOOR(column, period). For the 15 minute grain, 12:14:59 falls in the 12:00:00 bucket and 12:15:00 starts the next bucket. NULL timestamps remain NULL. DATETIME values are bucketed as wall-clock values without time zone conversion.\n\nFor numeric columns, the Simple metric editor supports Sample Standard Deviation (STDDEV_SAMP) and Sample Variance (VAR_SAMP). NULL inputs are ignored. Superset returns NULL when a group has fewer than two non-NULL values, including Doris versions that return zero for a single valid value.",
         "parameters": {
           "username": "User name",
           "password": "Password",
@@ -2525,16 +2525,16 @@
     "Azure Data Explorer (KQL)": {
       "time_grains": {
         "SECOND": true,
-        "FIVE_SECONDS": false,
+        "FIVE_SECONDS": true,
         "THIRTY_SECONDS": true,
         "MINUTE": true,
         "FIVE_MINUTES": true,
-        "TEN_MINUTES": false,
-        "FIFTEEN_MINUTES": false,
+        "TEN_MINUTES": true,
+        "FIFTEEN_MINUTES": true,
         "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
-        "SIX_HOURS": false,
+        "SIX_HOURS": true,
         "DAY": true,
         "WEEK": true,
         "WEEK_STARTING_SUNDAY": false,
@@ -2542,7 +2542,7 @@
         "WEEK_ENDING_SATURDAY": false,
         "WEEK_ENDING_SUNDAY": false,
         "MONTH": true,
-        "QUARTER": false,
+        "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
       },
@@ -2584,7 +2584,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 50,
+      "score": 55,
       "max_score": 201,
       "documentation": {
         "description": "Azure Data Explorer (Kusto) using native Kusto Query Language (KQL) for fast, exploratory telemetry and log analytics.",
@@ -2757,8 +2757,8 @@
     "ClickHouse": {
       "time_grains": {
         "SECOND": true,
-        "FIVE_SECONDS": false,
-        "THIRTY_SECONDS": false,
+        "FIVE_SECONDS": true,
+        "THIRTY_SECONDS": true,
         "MINUTE": true,
         "FIVE_MINUTES": true,
         "TEN_MINUTES": true,
@@ -2766,7 +2766,7 @@
         "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
-        "SIX_HOURS": false,
+        "SIX_HOURS": true,
         "DAY": true,
         "WEEK": true,
         "WEEK_STARTING_SUNDAY": false,
@@ -2816,7 +2816,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 72,
+      "score": 75,
       "max_score": 201,
       "documentation": {
         "description": "ClickHouse is an open-source column-oriented database for real-time analytics using SQL. It's known for extremely fast query performance on large datasets.",
@@ -2918,8 +2918,8 @@
     "ClickHouse (sqlalchemy)": {
       "time_grains": {
         "SECOND": true,
-        "FIVE_SECONDS": false,
-        "THIRTY_SECONDS": false,
+        "FIVE_SECONDS": true,
+        "THIRTY_SECONDS": true,
         "MINUTE": true,
         "FIVE_MINUTES": true,
         "TEN_MINUTES": true,
@@ -2927,7 +2927,7 @@
         "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
-        "SIX_HOURS": false,
+        "SIX_HOURS": true,
         "DAY": true,
         "WEEK": true,
         "WEEK_STARTING_SUNDAY": false,
@@ -2977,7 +2977,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 52,
+      "score": 55,
       "max_score": 201,
       "documentation": {
         "description": "ClickHouse is an open-source column-oriented database for real-time analytics using SQL (legacy clickhouse-sqlalchemy driver).",
@@ -3483,7 +3483,7 @@
         "FIVE_MINUTES": true,
         "TEN_MINUTES": true,
         "FIFTEEN_MINUTES": true,
-        "THIRTY_MINUTES": false,
+        "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
         "SIX_HOURS": false,
@@ -3536,7 +3536,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 51,
+      "score": 52,
       "max_score": 201,
       "documentation": {
         "description": "Databend is a modern cloud-native data warehouse with instant elasticity and pay-as-you-go pricing. Built in Rust for high performance.",
@@ -4241,17 +4241,18 @@
         },
         "drivers": [
           {
-            "name": "Arrow Flight (Recommended)",
+            "name": "Arrow Flight (Dremio Software)",
             "pypi_package": "sqlalchemy_dremio",
-            "connection_string": "dremio+flight://data.dremio.cloud:443/?Token={token}&UseEncryption=true",
-            "is_recommended": true
+            "connection_string": "dremio+flight://{username}:{password}@{host}:32010/{schema}?UseEncryption=true",
+            "is_recommended": true,
+            "notes": "For self-hosted Dremio. 32010 is Dremio's default Arrow Flight port. Set UseEncryption=false only if TLS is not enabled on the Flight endpoint."
           },
           {
-            "name": "ODBC",
+            "name": "Arrow Flight (Dremio Cloud)",
             "pypi_package": "sqlalchemy_dremio",
-            "connection_string": "dremio+pyodbc://{token}@{host}:31010/dremio",
-            "is_recommended": false,
-            "notes": "Requires Dremio ODBC drivers installed."
+            "connection_string": "dremio+flight://data.dremio.cloud:443/?Token={token}&UseEncryption=true",
+            "is_recommended": true,
+            "notes": "Authenticates with a Personal Access Token (PAT)."
           }
         ],
         "category": "Other Databases"
@@ -4678,7 +4679,7 @@
         "WEEK_ENDING_SATURDAY": false,
         "WEEK_ENDING_SUNDAY": false,
         "MONTH": true,
-        "QUARTER": false,
+        "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
       },
@@ -4720,7 +4721,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 26,
+      "score": 27,
       "max_score": 201,
       "documentation": {
         "description": "Firebird is an open-source relational database.",
@@ -6125,7 +6126,7 @@
         "WEEK_ENDING_SATURDAY": false,
         "WEEK_ENDING_SUNDAY": false,
         "MONTH": true,
-        "QUARTER": false,
+        "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
       },
@@ -6167,7 +6168,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 26,
+      "score": 27,
       "max_score": 201,
       "documentation": {
         "description": "MonetDB is an open-source column-oriented relational database for high-performance analytics.",
@@ -8653,7 +8654,7 @@
       "get_metrics": false,
       "where_latest_partition": false,
       "expand_data": false,
-      "query_cost_estimation": false,
+      "query_cost_estimation": true,
       "sql_validation": false,
       "score": 82,
       "max_score": 201,
@@ -8685,6 +8686,21 @@
             "description": "Use RSA key pair instead of password",
             "requirements": "Key pair must be generated and public key registered in Snowflake",
             "notes": "Merge multi-line private key to one line with \\n between lines."
+          },
+          {
+            "name": "OAuth 2.0",
+            "description": "Run each user's queries with their own Snowflake OAuth token",
+            "requirements": "A Snowflake custom OAuth security integration whose OAUTH_REDIRECT_URI is Superset's redirect URI (/api/v1/database/oauth2/ by default), and 'Impersonate logged in user' turned on for the connection",
+            "secure_extra": {
+              "oauth2_client_info": {
+                "id": "<client_id>",
+                "secret": "<client_secret>",
+                "scope": "session:role:<role> refresh_token",
+                "authorization_request_uri": "https://<account>.snowflakecomputing.com/oauth/authorize",
+                "token_request_uri": "https://<account>.snowflakecomputing.com/oauth/token-request"
+              }
+            },
+            "notes": "Enter the client details under 'OAuth2 client information' in the connection dialog, or configure a deployment-wide client in DATABASE_OAUTH2_CLIENTS['Snowflake']. Not used for queries run outside a web request (such as alert queries and async chart queries), which connect with the connection's own credentials."
           }
         ],
         "notes": "Schema is not required in connection string. Ensure user has privileges for all databases/schemas/tables/views/warehouses.",
@@ -9318,6 +9334,7 @@
           "port": "Trino coordinator port (default 8080)",
           "catalog": "Catalog name"
         },
+        "notes": "In the connection form, enter the host, port, catalog name, username and password (the password is only needed when authentication is enabled). Clicking Connect also checks that the catalog exists on the server. Turn on the SSL toggle to connect over HTTPS; Trino requires this when a password is used, and TLS-enabled clusters usually listen on port 443 instead of 8080. If the server uses a private CA or a self-signed certificate, paste the CA certificate (PEM) into the Root certificate field that appears when SSL is on.",
         "drivers": [
           {
             "name": "trino",
