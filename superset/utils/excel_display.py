@@ -153,7 +153,7 @@ def detected_currency_from_frame(
         return None
     names = _sheet_headers_for_column(raw, verbose_map)
     column = next((name for name in names if name in df.columns), None)
-    if column is None:
+    if column is None or (df.columns == column).sum() > 1:
         return None
     from superset.utils.currency import detect_currency_from_df
 
