@@ -412,6 +412,27 @@ test.each([LegendOrientation.Left, LegendOrientation.Right])(
   },
 );
 
+test('keeps an array of X axes intact when fitting a Plain legend title', () => {
+  const xAxis = [{ name: 'Order date' }, { name: 'Ship date' }];
+  renderTimeseries({
+    customLegend: getCustomLegend(2, { orientation: LegendOrientation.Right }),
+    echartOptions: {
+      xAxis,
+      yAxis: { name: 'Total sales', nameLocation: 'end' },
+    },
+  });
+  mockChart.getWidth.mockReturnValue(100);
+  mockChart.getModel.mockReturnValue({
+    getComponent: () => ({
+      coordinateSystem: { getRect: () => ({ x: 60, width: 40 }) },
+    }),
+  });
+  act(() => getLatestEchartProps().eventHandlers?.rendered?.({}));
+  const { echartOptions } = getLatestEchartProps();
+  expect(echartOptions.xAxis).toBe(xAxis);
+  expect(echartOptions.yAxis).toMatchObject({ nameTruncate: { maxWidth: 40 } });
+});
+
 test('dispatches the native ECharts toggle, All, and Inverse legend actions', () => {
   renderTimeseries({
     ...({ customLegend: getCustomLegend(2) } as any),
