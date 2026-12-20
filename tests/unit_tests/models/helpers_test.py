@@ -143,14 +143,15 @@ def test_values_for_column_wraps_query_error(database: Database) -> None:
     assert excinfo.value.error.level == ErrorLevel.WARNING
 
 
-def test_values_for_column_extract_errors_key_error(database: Database) -> None:
+def test_values_for_column_template_missing_placeholder(database: Database) -> None:
     """
     Engine connection-error templates that need context (hostname, port,
-    username) make ``extract_errors`` raise ``KeyError``; that must not escape
-    (it would be reported as a missing column) and falls back to the plain
-    engine message.
+    username) the column-values path can't supply fall back to the plain
+    engine message instead of escaping as ``KeyError`` (which would be
+    reported as a missing column).
     """
     from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.errors import SupersetErrorType
     from superset.exceptions import SupersetGenericDBErrorException
 
     table = SqlaTable(
@@ -164,14 +165,20 @@ def test_values_for_column_extract_errors_key_error(database: Database) -> None:
         patch("pandas.read_sql_query", side_effect=Exception("Login failed")),
         patch.object(
             database.db_engine_spec,
-            "extract_errors",
-            side_effect=KeyError("hostname"),
+            "custom_errors",
+            {
+                re.compile("Login failed"): (
+                    'Login to "%(hostname)s" failed.',
+                    SupersetErrorType.CONNECTION_ACCESS_DENIED_ERROR,
+                    {},
+                )
+            },
         ),
     ):
         with pytest.raises(SupersetGenericDBErrorException) as excinfo:
             table.values_for_column("a")
 
-    assert "Login failed" in excinfo.value.message
+    assert excinfo.value.message == "Login failed"
 
 
 def test_build_like_predicate_is_case_insensitive_and_escaped() -> None:
