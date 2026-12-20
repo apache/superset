@@ -744,6 +744,15 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         }
       : null;
 
+  // `pagehide` also fires when the page enters the back/forward cache. If the
+  // browser later restores it, the chart would sit at "Updating chart was
+  // stopped" with nothing re-running it, so remember that pagehide stopped a
+  // run and re-run it on a `pageshow` with `persisted` set.
+  const stoppedByPageHideRef = useRef(false);
+  const rerunChartRef = useRef<() => void>(() => {});
+  rerunChartRef.current = () =>
+    props.actions.triggerQuery(true, props.chart.id);
+
   useEffect(() => {
     const stopRunningQuery = () => {
       const running = runningQueryRef.current;
@@ -751,6 +760,7 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         return;
       }
       runningQueryRef.current = null;
+      stoppedByPageHideRef.current = true;
       running.controller?.abort();
       if (running.clientId) {
         // keepalive lets the request finish after the page is gone
@@ -761,9 +771,17 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         );
       }
     };
+    const rerunAfterRestore = (event: PageTransitionEvent) => {
+      if (event.persisted && stoppedByPageHideRef.current) {
+        stoppedByPageHideRef.current = false;
+        rerunChartRef.current();
+      }
+    };
     window.addEventListener('pagehide', stopRunningQuery);
+    window.addEventListener('pageshow', rerunAfterRestore);
     return () => {
       window.removeEventListener('pagehide', stopRunningQuery);
+      window.removeEventListener('pageshow', rerunAfterRestore);
       stopRunningQuery();
     };
   }, []);

@@ -2184,6 +2184,76 @@ test('closing or reloading the tab while the chart is loading stops its database
   fetchMock.removeRoute(STOP_URL);
 });
 
+test('restoring Explore from the back/forward cache re-runs a chart that pagehide stopped', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  renderWithRouter({
+    initialState: loadingChartState(new AbortController()),
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+  triggerQuerySpy.mockClear();
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await waitFor(() => expect(stopCalls()).toHaveLength(1));
+
+  // a pageshow that is not a bfcache restore (initial load) must not re-run
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: false }),
+    );
+  });
+  expect(triggerQuerySpy).not.toHaveBeenCalled();
+
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(triggerQuerySpy).toHaveBeenCalledTimes(1);
+  expect(triggerQuerySpy).toHaveBeenCalledWith(true, 1);
+
+  // only once per stop
+  act(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+  expect(triggerQuerySpy).toHaveBeenCalledTimes(1);
+  triggerQuerySpy.mockRestore();
+  fetchMock.removeRoute(STOP_URL);
+});
+
+test('restoring Explore from the back/forward cache does not re-run a chart that had finished', async () => {
+  const triggerQuerySpy = jest.spyOn(chartActions, 'triggerQuery');
+  renderWithRouter({
+    initialState: {
+      ...reduxState,
+      charts: {
+        1: {
+          ...reduxState.charts[1],
+          chartStatus: 'success',
+          chartUpdateEndTime: 1700000000000,
+          latestQueryId: 'finished-query-id',
+        },
+      },
+    },
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+  triggerQuerySpy.mockClear();
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+  });
+
+  expect(triggerQuerySpy).not.toHaveBeenCalled();
+  triggerQuerySpy.mockRestore();
+});
+
 test('leaving Explore after the chart has loaded sends no stop request', async () => {
   fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
   const { unmount } = renderWithRouter({
