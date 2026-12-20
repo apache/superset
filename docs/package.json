@@ -118,7 +118,8 @@
     "swagger-ui-react/**/minimatch": "^11.0.1",
     "**/file-loader/schema-utils": "^4.3.0",
     "**/null-loader/schema-utils": "^4.3.0",
-    "**/url-loader/schema-utils": "^4.3.0"
+    "**/url-loader/schema-utils": "^4.3.0",
+    "**/postman-collection/semver": "^7.8.6"
   },
   "packageManager": "yarn@1.22.22+sha1.ac34549e6aa8e7ead463a7407e1c7390f61a6610"
 }
