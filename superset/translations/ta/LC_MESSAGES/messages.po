@@ -24890,10 +24890,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "எங்களிடம் பின்வரும் விசைகள் உள்ளன: %s"
-
 msgid "We were unable to activate or deactivate this report."
 msgstr "இந்த அறிக்கையைச் செயல்படுத்தவோ அல்லது முடக்கவோ எங்களால் முடியவில்லை."
 

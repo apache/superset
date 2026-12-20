@@ -22589,13 +22589,6 @@ msgid ""
 " view."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
-# uk]
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "我们有以下密钥：%s"
-
 msgid "We were unable to activate or deactivate this report."
 msgstr "我们无法激活或禁用该报告。"
 
