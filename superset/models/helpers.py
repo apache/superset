@@ -3646,6 +3646,48 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         index = (get_base_axis_labels(query_object.columns) or [DTTM_ALIAS])[0]
         sql_buckets = df.attrs.get("_sql_time_columns", {}).get(index)
 
+        # The main query's row limit/offset select a page of groups under the
+        # main period's ordering. Re-applying that limit to an offset query
+        # ranks groups by the offset period instead, so a group on the main
+        # page can fall outside the offset page and join to a null comparison
+        # value even though the offset period has data for it. The offset
+        # query therefore runs without a limit or ordering, restricted to the
+        # groups already on the main page so it stays bounded. A full-range
+        # comparison also keeps groups that only exist in the offset period,
+        # so it cannot be restricted that way.
+        group_filters: list[QueryObjectFilterClause] = []
+        if (
+            (query_object.row_limit or query_object.row_offset)
+            and not getattr(query_object, "time_compare_full_range", False)
+            and not df.empty
+        ):
+            series_columns = {
+                col
+                for col in (query_object.series_columns or [])
+                if isinstance(col, str)
+            }
+            for col in query_object.columns or []:
+                if not isinstance(col, str) or col == index or col not in df.columns:
+                    continue
+                # With "group others" the main frame holds a synthetic
+                # "Others" series that no stored value matches.
+                if (
+                    query_object.group_others_when_limit_reached
+                    and col in series_columns
+                ):
+                    continue
+                try:
+                    values = list(dict.fromkeys(df[col].tolist()))
+                except TypeError:
+                    continue
+                group_filters.append(
+                    {
+                        "col": col,
+                        "op": FilterOperator.IN,
+                        "val": [None if pd.isna(value) else value for value in values],
+                    }
+                )
+
         for offset in query_object.time_offsets:
             # Clone per offset so filter and time-bound mutations never leak
             # across offsets.
@@ -3825,6 +3867,20 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
             ]
 
+            # Bound the offset query to the main page's groups (see
+            # ``group_filters`` above) instead of limiting its rows. The clone
+            # is reused across offsets, so drop any copy added for a previous
+            # offset before adding it again. These filters are part of the
+            # query, so they must be in place before the cache key is built.
+            query_object_clone.filter = [
+                flt for flt in query_object_clone.filter if flt not in group_filters
+            ]
+            query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
+            query_object_clone.filter.extend(copy.deepcopy(group_filters))
+            query_object_clone.row_limit = None
+            query_object_clone.row_offset = 0
+            query_object_clone.orderby = []
+
             # Continue with the rest of the method (caching, execution, etc.)
             cached_time_offset_key = (
                 offset if offset == original_offset else f"{offset}_{original_offset}"
@@ -3859,19 +3915,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 metric: TIME_COMPARISON.join([metric, original_offset])
                 for metric in metric_names
             }
-
-            # The subquery drops row_offset (the offset period's own row ordering
-            # differs from the main query's, so applying the same offset would skew
-            # the join). It must still fetch enough rows to cover the main query's
-            # window, hence row_limit + row_offset when a chart limit is set.
-            if query_object.row_limit or query_object.row_offset:
-                if query_object.row_limit:
-                    query_object_clone_dct["row_limit"] = (
-                        query_object.row_limit + query_object.row_offset
-                    )
-                else:
-                    query_object_clone_dct["row_limit"] = app.config["ROW_LIMIT"]
-                query_object_clone_dct["row_offset"] = 0
 
             # Call the unified query method on the datasource
             result = self.query(query_object_clone_dct)

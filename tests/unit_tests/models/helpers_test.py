@@ -8627,6 +8627,110 @@ def test_date_range_and_relative_comparisons_on_a_series_chart_in_either_order(
     assert df[RELATIVE_COMPARISON_COLUMN].tolist() == expected
 
 
+@pytest.mark.parametrize("row_offset", [0, 2])
+def test_time_comparison_keeps_groups_outside_offset_period_top_rows(
+    database: Database, row_offset: int
+) -> None:
+    """
+    A row limit selects the main period's top groups, so the comparison query
+    must not re-apply that limit under the offset period's own ordering.
+
+    The main page holds groups ``a`` and ``b``. In the previous period ``b``
+    and ``c`` outrank ``a``, so limiting the offset query to the page size
+    drops ``a`` and its comparison value comes back null even though the
+    previous period has a value for it. The stub honours the filters, ordering
+    and limit it is handed, the way the real query would.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="grp", type="TEXT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[
+            {
+                "label": "event_ts",
+                "sqlExpression": "event_ts",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            },
+            "grp",
+        ],
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=2,
+        row_offset=row_offset,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "grp": ["a", "b"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    previous = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-05"] * 3),
+            "grp": ["a", "b", "c"],
+            "COUNT(*)": [40, 90, 80],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        frame = previous
+        for flt in query_dict.get("filter", []):
+            if flt.get("op") == FilterOperator.IN:
+                frame = frame[frame[flt["col"]].isin(flt["val"])]
+        if query_dict.get("orderby"):
+            frame = frame.sort_values("COUNT(*)", ascending=False)
+        if query_dict.get("row_limit"):
+            frame = frame.iloc[: query_dict["row_limit"]]
+        return QueryResult(
+            df=frame.reset_index(drop=True),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    df = result["df"].sort_values("grp").reset_index(drop=True)
+    assert df["grp"].tolist() == ["a", "b"]
+    assert df[RELATIVE_COMPARISON_COLUMN].tolist() == [40, 90]
+    assert seen[0]["row_limit"] is None
+    assert seen[0]["row_offset"] == 0
+    assert not seen[0].get("orderby")
+
+
 def test_get_from_clause_aliases_unnamed_projections_for_trino(
     mocker: MockerFixture,
     database: Database,
