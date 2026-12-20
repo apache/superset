@@ -106,7 +106,9 @@ def tool(
 
             Only one extension may replace a given host tool; a second one fails
             at registration, and so does a function that already replaces a
-            different tool. Replacing an extension tool is not supported.
+            different tool. A replacement function cannot also be registered as
+            another tool, and a function already registered as a tool cannot be
+            used as a replacement. Replacing an extension tool is not supported.
 
             These checks compare declared permissions only. Any check the host
             tool does in its body (e.g. database and table access in

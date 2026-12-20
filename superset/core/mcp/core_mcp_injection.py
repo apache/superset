@@ -326,6 +326,40 @@ class _ToolReplacement:
 # functions replacing the same host tool.
 _tool_replacements: dict[str, _ToolReplacement] = {}
 
+# Set on a tool function (and its auth wrapper) once registered. Call-time auth
+# reads __name__ and the permission attributes off the live function, so one
+# function must not back both a replacement and another tool.
+_REGISTERED_TOOL_ATTR = "_superset_mcp_registered_tool"
+_REPLACES_TOOL_ATTR = "_superset_mcp_replaces_tool"
+
+
+def _mark_registered(attr: str, tool_name: str, *funcs: Callable[..., Any]) -> None:
+    """Record on each function which tool it was registered as."""
+    for func in funcs:
+        setattr(func, attr, tool_name)
+
+
+def _check_not_a_replacement(func: Callable[..., Any], tool_name: str) -> None:
+    """Refuse an ordinary registration of a function that replaces a host tool.
+
+    Raises:
+        ToolReplacementError: If ``func`` already replaces a host tool.
+    """
+    replaced = getattr(func, _REPLACES_TOOL_ATTR, None) or next(
+        (
+            other_name
+            for other_name, other in _tool_replacements.items()
+            if other.replaced_by is func
+        ),
+        None,
+    )
+    if replaced is not None:
+        raise ToolReplacementError(
+            f"{_function_identity(func)} already replaces MCP tool {replaced!r} "
+            f"and cannot also be registered as {tool_name!r}. Use a separate "
+            "function for each tool."
+        )
+
 
 def _function_identity(func: Callable[..., Any]) -> str:
     """A readable label for a tool function, used in messages and logs."""
@@ -402,6 +436,12 @@ def _check_tool_replacement(
         raise ToolReplacementError(
             f"{identity} cannot replace MCP tool {replaces!r} because it is less "
             f"restrictive than the original: {'; '.join(problems)}"
+        )
+    if (registered_as := getattr(func, _REGISTERED_TOOL_ATTR, None)) is not None:
+        raise ToolReplacementError(
+            f"{identity} is already registered as MCP tool {registered_as!r} and "
+            f"cannot also replace {replaces!r}. Use a separate function for each "
+            "tool."
         )
     return original, original_function_name
 
@@ -509,6 +549,8 @@ def create_tool_decorator(  # noqa: C901
             as restrictive as the original (see
             ``_ToolPermissionProfile.weaker_than``), only one function may
             replace a given host tool, and a function may replace only one.
+            A replacement function cannot also be registered as another tool,
+            and a function already registered as a tool cannot replace one.
 
     Returns:
         Decorator that registers and wraps the tool with optional authentication,
@@ -518,7 +560,9 @@ def create_tool_decorator(  # noqa: C901
     Raises:
         ToolReplacementError: If ``replaces`` names an extension tool or a tool
             that is not registered, if another function already replaced it, if
-            the function already replaces a different tool, if
+            the function already replaces a different tool, if a replacement
+            function is registered as another tool or a registered tool
+            function is used as a replacement, if
             ``name`` is given and differs from ``replaces``, or if the replacement
             is less restrictive than the original.
     """
@@ -577,6 +621,8 @@ def create_tool_decorator(  # noqa: C901
                     ),
                 )
                 tool_name = replaces
+            else:
+                _check_not_a_replacement(func, tool_name)
 
             # Store RBAC permission metadata on the function so
             # mcp_auth_hook can read them at call time.
@@ -620,6 +666,7 @@ def create_tool_decorator(  # noqa: C901
 
             protected_status = "protected" if protect else "public"
             if replaces is not None and original_profile is not None:
+                _mark_registered(_REPLACES_TOOL_ATTR, replaces, func, wrapped_func)
                 if not _swap_in_replacement(
                     mcp,
                     tool,
@@ -640,6 +687,7 @@ def create_tool_decorator(  # noqa: C901
                 return wrapped_func
 
             mcp.add_tool(tool)
+            _mark_registered(_REGISTERED_TOOL_ATTR, tool_name, func, wrapped_func)
             logger.info(
                 "Registered MCP tool: %s (%s, %s)",
                 tool_name,

@@ -414,6 +414,68 @@ def test_replaces_rejects_function_already_replacing_another_tool(
     assert host_tool.description == "Original host tool."
 
 
+def test_replacement_function_cannot_be_registered_again_as_another_tool(
+    host_tools: None,
+) -> None:
+    """An ordinary registration of a function that already replaces a host
+    tool would overwrite the permission attributes call-time auth reads, so
+    the replaced tool would check the second registration's gate. It is
+    refused, and the replacement keeps the gate validated at registration."""
+    own_name = "replaces_test_also_mine"
+
+    def faster() -> dict[str, str]:
+        """Faster replacement."""
+        return {}
+
+    try:
+        with _extension_context():
+            create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(
+                faster
+            )
+            with pytest.raises(ToolReplacementError, match="already replaces"):
+                create_tool_decorator(name=own_name, class_permission_name="Dashboard")(
+                    faster
+                )
+    finally:
+        _remove_if_registered(f"extensions.acme.speedups.{own_name}")
+
+    assert getattr(faster, CLASS_PERMISSION_ATTR) == "Chart"
+    assert not _registered(f"extensions.acme.speedups.{own_name}")
+    [tool] = _registered(HOST_TOOL)
+    assert tool.description == "Faster replacement."
+
+
+def test_registered_tool_function_cannot_replace_a_host_tool(
+    host_tools: None,
+) -> None:
+    """Replacing renames the function to the host function's ``__name__``,
+    which name-keyed allow-lists read, so a function already registered as an
+    extension's own tool would be treated as the host tool there. Using it for
+    ``replaces=`` is refused, even when its permissions match."""
+    own_name = "replaces_test_own_tool"
+
+    def own() -> dict[str, str]:
+        """Extension's own tool."""
+        return {}
+
+    try:
+        with _extension_context():
+            registered = create_tool_decorator(
+                name=own_name, class_permission_name="Chart"
+            )(own)
+            for candidate in (own, registered):
+                with pytest.raises(ToolReplacementError, match="already registered"):
+                    create_tool_decorator(
+                        replaces=HOST_TOOL, class_permission_name="Chart"
+                    )(candidate)
+    finally:
+        _remove_if_registered(f"extensions.acme.speedups.{own_name}")
+
+    assert own.__name__ == "own"
+    [tool] = _registered(HOST_TOOL)
+    assert tool.description == "Original host tool."
+
+
 def test_replaces_logs_warning_with_extension_id(
     host_tools: None, caplog: pytest.LogCaptureFixture
 ) -> None:

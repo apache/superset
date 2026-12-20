@@ -237,7 +237,7 @@ Registration fails with an error, rather than serving the replacement, when:
 
 - no built-in tool with that name is registered, or the name belongs to another extension's tool;
 - another extension already replaced the same tool;
-- the same function already replaces a different tool (use a separate function for each);
+- the same function already replaces a different tool, or is also registered as another tool (use a separate function for each);
 - `name` is also given and differs from `replaces`;
 - the replacement is less restrictive than the built-in tool. It must use `protect=True` (even when the built-in tool is unprotected), declare the same `class_permission_name` and resolved `method_permission_name` as the built-in tool (or none, if the built-in tool declares none, since a class permission also adds a token scope that unlocks the tool), declare no `manual_class_permissions` the built-in tool lacks, and keep `@requires_data_model_metadata_access` if the built-in tool has it.
 
