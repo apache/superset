@@ -45,6 +45,8 @@ def _patch_op(mocker: MockerFixture, dialect: object) -> MagicMock:
     op = MagicMock()
     op.get_bind.return_value.dialect = dialect
     op.get_context.return_value.as_sql = False
+    # No INVALID index left over from an earlier failed PostgreSQL build.
+    op.get_bind.return_value.scalar.return_value = None
     mocker.patch.object(migration, "op", op)
     mocker.patch("superset.migrations.shared.utils.op", op)
     mocker.patch.object(migration, "table_has_index", return_value=False)
@@ -185,5 +187,52 @@ def test_postgres_upgrade_builds_index_concurrently(mocker: MockerFixture) -> No
 
     op.execute.assert_called_once_with(
         f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {migration.INDEX_NAME} "
+        f"ON {migration.TABLE_NAME} (lower(username))"
+    )
+
+
+_PG_CREATE = (
+    f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {migration.INDEX_NAME} "
+    f"ON {migration.TABLE_NAME} (lower(username))"
+)
+_PG_DROP = f"DROP INDEX CONCURRENTLY IF EXISTS {migration.INDEX_NAME}"
+
+
+def test_postgres_upgrade_rebuilds_invalid_index(mocker: MockerFixture) -> None:
+    # A failed CREATE INDEX CONCURRENTLY leaves an INVALID index that
+    # IF NOT EXISTS would keep, so it has to be dropped and built again.
+    op = _patch_op(mocker, PGDialect())
+    op.get_bind.return_value.scalar.return_value = 1
+
+    migration.upgrade()
+
+    assert [c.args[0] for c in op.execute.call_args_list] == [_PG_DROP, _PG_CREATE]
+    query, params = op.get_bind.return_value.scalar.call_args.args
+    assert "indisvalid" in str(query)
+    assert params == {"name": migration.INDEX_NAME}
+
+
+@pytest.mark.parametrize("found", [None, 0], ids=["no_index", "valid_index"])
+def test_postgres_upgrade_keeps_missing_or_valid_index(
+    mocker: MockerFixture, found: int | None
+) -> None:
+    op = _patch_op(mocker, PGDialect())
+    op.get_bind.return_value.scalar.return_value = found
+
+    migration.upgrade()
+
+    op.execute.assert_called_once_with(_PG_CREATE)
+
+
+def test_offline_postgres_upgrade_runs_no_live_query(mocker: MockerFixture) -> None:
+    op = _patch_op(mocker, PGDialect())
+    op.get_context.return_value.as_sql = True
+
+    migration.upgrade()
+
+    op.get_bind.return_value.scalar.assert_not_called()
+    op.get_bind.return_value.execute.assert_not_called()
+    op.execute.assert_called_once_with(
+        f"CREATE INDEX IF NOT EXISTS {migration.INDEX_NAME} "
         f"ON {migration.TABLE_NAME} (lower(username))"
     )
