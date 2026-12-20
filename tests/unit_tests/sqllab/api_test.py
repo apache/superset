@@ -543,6 +543,11 @@ def _post_execute_with_template(
         "superset.jinja_context.feature_flag_manager.is_feature_enabled",
         return_value=True,
     )
+    # ``_validate`` reads the flag through its own import.
+    mocker.patch(
+        "superset.sqllab.query_render.is_feature_enabled",
+        return_value=True,
+    )
 
     response = client.post(
         "/api/v1/sqllab/execute/",
@@ -588,13 +593,58 @@ def test_execute_answers_a_template_error_with_400(
     sql_json_executor.execute.assert_not_called()
 
 
+def test_execute_template_error_message_has_no_double_brace_hint(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A render failure carries its own message; the double-brace hint is for
+    malformed parameters and would not fit it.
+    """
+    response, _ = _post_execute_with_template(
+        mocker, client, "SELECT {{ 5|to_datetime }}"
+    )
+
+    assert response.status_code == 400
+    message = response.json["errors"][0]["message"]
+    assert "Jinja2 template error (ValueError)" in message
+    assert "double braces" not in message
+
+
+def test_execute_answers_a_missing_template_parameter_with_400(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """An undefined template parameter is a 400 that names the parameter."""
+    response, sql_json_executor = _post_execute_with_template(
+        mocker, client, "SELECT * FROM t WHERE state = '{{ missing }}'"
+    )
+
+    assert response.status_code == 400
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.MISSING_TEMPLATE_PARAMS_ERROR
+    assert error["extra"]["undefined_parameters"] == ["missing"]
+    assert error["extra"]["issue_codes"][0]["code"] == 1006
+    sql_json_executor.execute.assert_not_called()
+
+
 @pytest.mark.parametrize(
-    "sql",
+    "sql, status, error_type",
     [
         # Too many parts: refused by the name parser (``SupersetParseError``).
-        "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('a.b.c.d') }}'",
+        (
+            "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('a.b.c.d') }}'",
+            422,
+            SupersetErrorType.INVALID_SQL_ERROR,
+        ),
         # A catalog part: refused by the partition macro (``ValueError``).
-        "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('c.s.t') }}'",
+        (
+            "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('c.s.t') }}'",
+            400,
+            SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR,
+        ),
     ],
 )
 def test_execute_answers_a_bad_partition_table_name_with_4xx(
@@ -602,11 +652,36 @@ def test_execute_answers_a_bad_partition_table_name_with_4xx(
     client: Any,
     full_api_access: None,
     sql: str,
+    status: int,
+    error_type: SupersetErrorType,
 ) -> None:
     """A partition macro given a table name it can't use is a 4xx, not a 500."""
     response, sql_json_executor = _post_execute_with_template(
         mocker, client, sql, sqlalchemy_uri="presto://localhost/hive"
     )
 
-    assert 400 <= response.status_code < 500
+    assert response.status_code == status
+    assert response.json["errors"][0]["error_type"] == error_type
+    sql_json_executor.execute.assert_not_called()
+
+
+def test_execute_keeps_an_internal_template_error_at_500(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A failure inside the template engine itself (the compile step's catch-all)
+    is a server problem, so it stays a 500 rather than joining the 400s.
+    """
+    mocker.patch(
+        "jinja2.Environment.from_string",
+        side_effect=RuntimeError("engine failure"),
+    )
+
+    response, sql_json_executor = _post_execute_with_template(
+        mocker, client, "SELECT 1"
+    )
+
+    assert response.status_code == 500
     sql_json_executor.execute.assert_not_called()

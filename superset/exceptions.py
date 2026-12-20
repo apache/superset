@@ -217,6 +217,11 @@ class SupersetTemplateException(SupersetException):
     status = 422
 
 
+class SupersetTemplateEngineException(SupersetTemplateException):
+    """A failure inside the template engine itself rather than in the
+    template's own expressions, so callers can answer it as a server error."""
+
+
 class SpatialException(SupersetException):
     pass
 

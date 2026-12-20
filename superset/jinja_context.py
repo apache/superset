@@ -49,6 +49,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetParseError,
     SupersetSyntaxErrorException,
+    SupersetTemplateEngineException,
     SupersetTemplateException,
 )
 from superset.extensions import feature_flag_manager
@@ -1390,7 +1391,7 @@ class BaseTemplateProcessor:
                 exc_info=True,
             )
 
-            raise SupersetTemplateException(message) from ex
+            raise SupersetTemplateEngineException(message) from ex
 
         context = self.get_template_context(**kwargs)
 
