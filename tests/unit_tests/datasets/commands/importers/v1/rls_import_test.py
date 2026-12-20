@@ -785,6 +785,8 @@ def test_bundle_loads_data_into_another_database(
     )
 
     ImportDatasetsCommand(contents).run()
+    # Once the metadata is committed, a later rollback leaves the tables alone.
+    db.session.rollback()
 
     assert target_tables(target_uri) == ["first", "second"]
     with create_engine(target_uri).connect() as connection:
@@ -814,3 +816,24 @@ def test_bundle_drops_loaded_tables_when_a_later_load_fails(
     # stays (no force_data, so it was not reloaded either).
     assert target_tables(target_uri) == ["existing"]
     assert db.session.query(SqlaTable).filter_by(table_name="first").count() == 0
+
+
+def test_bundle_drops_loaded_tables_when_the_metadata_commit_fails(
+    database: Database, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """
+    The deferred loads run before the command commits the metadata. When that
+    commit fails, the tables the loads created are dropped too.
+    """
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with create_engine(target_uri).begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE existing (id INTEGER)")
+    contents = bundle_with_data(
+        mocker, target_uri, dataset_with_data("first"), dataset_with_data("existing")
+    )
+    mocker.patch.object(db.session, "commit", side_effect=RuntimeError("commit failed"))
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        ImportDatasetsCommand(contents).run()
+
+    assert target_tables(target_uri) == ["existing"]
