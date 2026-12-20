@@ -195,7 +195,8 @@ async def test_unscoped_api_key_is_refused_when_scopes_are_required(
 async def test_api_key_missing_a_required_scope_is_refused(
     app: SupersetApp,
 ) -> None:
-    _configure(app, REQUIRED)
+    """A key matching only one of two required scopes is insufficient."""
+    _configure(app, ["superset:read", "superset:dashboard:read"])
     async with _client(app, api_key_scopes=["superset:dashboard:read"]) as client:
         _assert_insufficient_scope(await _initialize(client, "sst_narrow_key"))
 
@@ -220,10 +221,13 @@ async def test_guest_token_is_refused_when_scopes_are_required(
 
 
 @pytest.mark.asyncio
-async def test_without_required_scopes_unscoped_credentials_are_accepted(
-    app: SupersetApp,
+@pytest.mark.parametrize("jwt_enabled", [True, False])
+async def test_without_enforced_scopes_unscoped_credentials_are_accepted(
+    app: SupersetApp, jwt_enabled: bool
 ) -> None:
-    _configure(app, [])
+    """An empty requirement or disabled JWT auth leaves both credentials usable."""
+    _configure(app, [] if jwt_enabled else REQUIRED)
+    app.config["MCP_AUTH_ENABLED"] = jwt_enabled
     async with _client(app, api_key_scopes=[]) as client:
         api_key = await _initialize(client, "sst_unscoped_key")
         guest = await _initialize(client, _mint_guest_token())
@@ -267,6 +271,19 @@ def test_startup_warning_says_guest_tokens_are_refused(
         "MCP_REQUIRED_SCOPES" in w and "guest" in w.lower() and "403" in w
         for w in warnings
     )
+
+
+def test_both_scope_warnings_with_inherited_api_key_auth(
+    app: SupersetApp, caplog: pytest.LogCaptureFixture
+) -> None:
+    """FAB-inherited key auth and guest auth must each produce a warning."""
+    _configure(app, REQUIRED)
+    app.config.update(MCP_API_KEY_ENABLED=None, FAB_API_KEY_ENABLED=True)
+    warnings = [w for w in _startup_warnings(app, caplog) if "MCP_REQUIRED_SCOPES" in w]
+    assert len(warnings) == 2
+    assert all("403" in w and "superset:read" in w for w in warnings)
+    assert any("API key" in w for w in warnings)
+    assert any("guest" in w for w in warnings)
 
 
 def test_no_required_scopes_warning_without_required_scopes(
