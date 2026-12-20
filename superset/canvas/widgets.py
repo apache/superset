@@ -24,7 +24,7 @@ from uuid import UUID
 from superset_core.canvas import StoredWidget
 
 from superset import db
-from superset.daos.widget import WidgetDAO
+from superset.daos.widget import editor_widget_ids, WidgetDAO
 from superset.widgets.models import Widget
 
 
@@ -73,4 +73,6 @@ class DatabaseWidgetResolver:
         return {str(row.uuid): stored(row) for row in _rows(widget_ids)}
 
     def editable(self, widget_ids: Iterable[str]) -> set[str]:
-        return WidgetDAO.editable_widget_ids(widget_ids)
+        # Editorship alone: the canvas routes making the change check their own
+        # Canvas permission, not the widget API's.
+        return editor_widget_ids(widget_ids)

@@ -20,7 +20,35 @@ from uuid import UUID
 from superset import db, security_manager
 from superset.daos.base import BaseDAO
 from superset.widgets.filters import WidgetFilter
+from superset.widgets.flags import widgets_enabled
 from superset.widgets.models import Widget
+
+
+def editor_widget_ids(widget_ids: Iterable[str]) -> set[str]:
+    """
+    Those of the saved widgets ``widget_ids`` (UUIDs) the current user is an
+    editor of: an admin, or an editor through their user, roles or groups, as
+    widget writes check it. Embedded guests edit none; ids that name no widget
+    are left out.
+
+    Editorship alone. Each caller adds the permission of the routes that make
+    the change: ``WidgetDAO.editable_widget_ids`` the widget API's, a canvas
+    its own ``Canvas`` permission.
+    """
+    if security_manager.is_guest_user():
+        return set()
+    uuids: set[UUID] = set()
+    for widget_id in widget_ids:
+        try:
+            uuids.add(UUID(str(widget_id)))
+        except (TypeError, ValueError):
+            continue
+    if not uuids:
+        return set()
+    widgets = db.session.query(Widget).filter(Widget.uuid.in_(uuids)).all()
+    return {
+        str(widget.uuid) for widget in widgets if security_manager.is_editor(widget)
+    }
 
 
 class WidgetDAO(BaseDAO[Widget]):
@@ -28,23 +56,13 @@ class WidgetDAO(BaseDAO[Widget]):
 
     @classmethod
     def editable_widget_ids(cls, widget_ids: Iterable[str]) -> set[str]:
-        """Return saved widget UUIDs editable by the current principal.
-
-        Use the same object-level editor check as widget writes, including
-        role and group subjects and the embedded-guest denial. The write
-        permission of the route making the change is the caller's to check.
         """
-        if security_manager.is_guest_user():
+        Those of the saved widgets ``widget_ids`` (UUIDs) the current user may
+        change through the widget API: it is on, the user's role has
+        ``can_write`` on ``Widget``, and the user is an editor of the widget.
+        """
+        if not widgets_enabled() or not security_manager.can_access(
+            "can_write", "Widget"
+        ):
             return set()
-        uuids: set[UUID] = set()
-        for widget_id in widget_ids:
-            try:
-                uuids.add(UUID(str(widget_id)))
-            except (TypeError, ValueError):
-                continue
-        if not uuids:
-            return set()
-        widgets = db.session.query(Widget).filter(Widget.uuid.in_(uuids)).all()
-        return {
-            str(widget.uuid) for widget in widgets if security_manager.is_editor(widget)
-        }
+        return editor_widget_ids(widget_ids)

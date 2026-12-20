@@ -52,12 +52,15 @@ class WidgetDAO(BaseDAO[WidgetModel]):
     @abstractmethod
     def editable_widget_ids(cls, widget_ids: Iterable[str]) -> set[str]:
         """
-        Those of the saved widgets ``widget_ids`` (UUIDs) the current user is
-        an editor of: an admin, or an editor through their user, roles or
-        groups. Embedded guests edit none; ids that name no widget are left out.
+        Those of the saved widgets ``widget_ids`` (UUIDs) the current user may
+        change through the widget API. That takes all three of: the widget API
+        is on (the ``WIDGETS`` or ``CANVAS`` feature flag), the user's role has
+        ``can_write`` on ``Widget``, and the user is an editor of the widget,
+        as an admin or through their user, roles or groups. Embedded guests
+        change none, and ids that name no widget are left out.
 
-        This is the widget's own editorship. A change also needs ``can_write``
-        on the resource whose routes make it: ``Widget`` for the widget API,
-        ``Canvas`` for a canvas draft.
+        A canvas decides this for the widgets it places from editorship and
+        its own ``Canvas`` permission instead, through
+        ``superset_core.canvas.WidgetResolver.editable``.
         """
         ...

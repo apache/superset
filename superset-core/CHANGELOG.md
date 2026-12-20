@@ -83,6 +83,10 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   bundle. The matching host returns them as `short_name` and `logo_url` from
   `GET /api/v1/semantic_layer/types`. See
   [display name and logo](../docs/developer_docs/extensions/extension-points/semantic-layers.md#display-name-and-logo).
+- `WidgetDAO.editable_widget_ids(widget_ids)` in `superset_core.widgets.daos`: those
+  of some saved widgets the current user may change through the widget API, which
+  takes the widget API being on (`WIDGETS` or `CANVAS`), `can_write` on `Widget`
+  and editorship of the widget.
 - `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
   read-only, before they save a canvas that changed a widget of that type, such
   as what it asks of viewers. No notes by default.
