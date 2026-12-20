@@ -4894,3 +4894,18 @@ def test_escape_value_handles_dialect_missing_double_percents() -> None:
     sql_dialect = dialect()
     delattr(sql_dialect.identifier_preparer, "_double_percents")
     assert _unescape_double_percents("O''Brien 50%%", sql_dialect) == "O''Brien 50%%"
+
+
+@pytest.mark.parametrize("value", ["50%", "%%", "%s", "%(value)s"])
+def test_escape_value_bigquery_parameterless_execution(value: str) -> None:
+    """BigQuery's DB-API halves ``%%`` even without parameters, so it stays doubled."""
+    pytest.importorskip("sqlalchemy_bigquery")
+    from google.cloud.bigquery.dbapi.cursor import _format_operation
+    from sqlalchemy_bigquery import BigQueryDialect
+
+    with current_app.test_request_context(query_string={"pct": value}):
+        cache = ExtraCache(dialect=BigQueryDialect())
+        rendered = f"SELECT '{cache.url_param('pct')}' AS value"
+
+    # Use the same parameterless path as cursor.execute(query).
+    assert _format_operation(rendered, None)[0] == f"SELECT '{value}' AS value"
