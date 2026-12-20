@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The bootstrap payload (`menu_data.navbar_right.version_string`) now includes
+  the release version string for signed-in users only; for anonymous users,
+  such as on the login page, it is an empty string. The `/version` endpoint is
+  unchanged. To include the version string for anonymous users again, set
+  `EXPOSE_BUILD_DETAILS_TO_USERS = True` in `superset_config.py` (or the
+  `SUPERSET_EXPOSE_BUILD_DETAILS` environment variable), which also sends the
+  git SHA and build number to every user.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)

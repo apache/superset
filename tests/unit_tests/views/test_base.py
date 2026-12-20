@@ -144,7 +144,9 @@ _FULL_METADATA = {
 }
 
 
-def _menu_data_navbar(*, is_admin: bool, config_opt_in: bool) -> dict[str, Any]:
+def _menu_data_navbar(
+    *, is_admin: bool, config_opt_in: bool, is_anonymous: bool = False
+) -> dict[str, Any]:
     """Call menu_data with appbuilder isolated, returning navbar_right."""
     from superset.views import base as base_module
 
@@ -164,7 +166,8 @@ def _menu_data_navbar(*, is_admin: bool, config_opt_in: bool) -> dict[str, Any]:
             base_module.app.config,
             {"EXPOSE_BUILD_DETAILS_TO_USERS": config_opt_in},
         ):
-            return base_module.menu_data(MagicMock())["navbar_right"]
+            user = MagicMock(is_anonymous=is_anonymous)
+            return base_module.menu_data(user)["navbar_right"]
 
 
 def test_menu_data_exposes_build_details_to_admin() -> None:
@@ -187,6 +190,26 @@ def test_menu_data_exposes_build_details_when_config_opts_in() -> None:
     navbar_right = _menu_data_navbar(is_admin=False, config_opt_in=True)
     assert navbar_right["version_sha"] == "abcdef12"
     assert navbar_right["build_number"] == "build-42"
+
+
+def test_menu_data_omits_version_string_for_anonymous_user() -> None:
+    """Anonymous users (e.g. on the login page) get no version string."""
+    navbar_right = _menu_data_navbar(
+        is_admin=False, config_opt_in=False, is_anonymous=True
+    )
+    assert navbar_right["user_is_anonymous"] is True
+    assert navbar_right["version_string"] == ""
+    assert navbar_right["version_sha"] == ""
+    assert navbar_right["build_number"] is None
+
+
+def test_menu_data_keeps_version_string_for_anonymous_user_on_opt_in() -> None:
+    """The config opt-in sends the version details to anonymous users too."""
+    navbar_right = _menu_data_navbar(
+        is_admin=False, config_opt_in=True, is_anonymous=True
+    )
+    assert navbar_right["version_string"] == "4.0.0"
+    assert navbar_right["version_sha"] == "abcdef12"
 
 
 def test_scarf_analytics_is_exposed_to_frontend_config() -> None:

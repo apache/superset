@@ -38,6 +38,25 @@ def test_visible_version_metadata_hides_build_details_when_not_exposed() -> None
     assert result["build_number"] is None
 
 
+def test_visible_version_metadata_hides_version_string_when_not_exposed() -> None:
+    """The release version string is blanked when it is not to be exposed."""
+    result = visible_version_metadata(
+        _metadata(), expose_build_details=False, expose_version_string=False
+    )
+    assert result["version_string"] == ""
+    assert result["version_sha"] == ""
+    assert result["build_number"] is None
+
+
+def test_visible_version_metadata_build_details_imply_version_string() -> None:
+    """Exposing the build details keeps the version string as well."""
+    metadata = _metadata()
+    result = visible_version_metadata(
+        metadata, expose_build_details=True, expose_version_string=False
+    )
+    assert result == metadata
+
+
 def test_visible_version_metadata_drops_full_sha_when_not_exposed() -> None:
     """The exact commit SHA must not survive redaction."""
     metadata = {**_metadata(), "full_sha": "abcdef1234567890"}

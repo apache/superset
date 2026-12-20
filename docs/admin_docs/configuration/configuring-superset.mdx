@@ -174,8 +174,10 @@ SQL_MAX_PARSE_LENGTH = 5_000_000  # allow scripts up to 5 MB
 
 The git SHA and build number of a deployment are included in the **About**
 section of the user menu, the bootstrap payload and the `/version` endpoint for
-admins only. Other users see the release version string. To show the build
-details to every user, set `EXPOSE_BUILD_DETAILS_TO_USERS = True` in
+admins only. Other signed-in users see the release version string, and the
+bootstrap payload for anonymous users (e.g. on the login page) carries neither.
+The `/version` endpoint always returns the release version string. To show the
+build details and the version string to every user, set `EXPOSE_BUILD_DETAILS_TO_USERS = True` in
 `superset_config.py`, or set the `SUPERSET_EXPOSE_BUILD_DETAILS` environment
 variable to `true`. The default is `False`.
 
