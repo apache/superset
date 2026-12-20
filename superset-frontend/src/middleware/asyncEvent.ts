@@ -41,7 +41,7 @@ import {
 import { logging } from '@apache-superset/core/utils';
 import getBootstrapData from 'src/utils/getBootstrapData';
 import { getTabId } from 'src/hooks/useTabId';
-import { getAsyncQueryError } from './asyncQueryError';
+import { getAsyncQueryError, TimeRangeLimitTaskError } from './asyncQueryError';
 import {
   connectRealtime,
   getRealtimeState,
@@ -199,10 +199,15 @@ const cancelTask = (taskId: string, tabId: string) => {
   // still watching the shared task, it keeps running and only aborts once its
   // last tab leaves. Reading getTabId() at cancel time could send a reassigned id
   // (a duplicate-tab collision) and orphan the original per-tab subscription.
+  //
+  // keepalive lets the cancel outlive the page when the abort comes from the
+  // tab being closed or reloaded (Explore aborts its running query on
+  // `pagehide`).
   SupersetClient.post({
     endpoint: `/api/v1/task/${taskId}/cancel`,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tab_id: tabId }),
+    keepalive: true,
   }).catch(error => {
     logging.warn('Failed to cancel task', taskId, error);
   });
@@ -575,6 +580,8 @@ export const waitForAsyncData = async <T = unknown[]>(
   // and orphan the original per-tab subscription.
   const submitTabId = asyncJob.tab_id ?? getTabId();
 
+  let resendWithoutNonces = false;
+
   // Register the waiter synchronously, in the same tick the 202 was received —
   // NOT after an await — so a completion socket event can't arrive before the
   // waiter exists and be dropped.
@@ -613,7 +620,7 @@ export const waitForAsyncData = async <T = unknown[]>(
       typeof asyncJob.cursor === 'string' &&
       (cursor === null || asyncJob.cursor < cursor)
     ) {
-      cursor = asyncJob.cursor;
+      ({ cursor } = asyncJob);
     }
     taskIds.forEach(taskId => {
       let waiters = waitersByTaskId.get(taskId);
@@ -683,8 +690,17 @@ export const waitForAsyncData = async <T = unknown[]>(
     if (signal?.aborted || generation !== pollingGeneration) {
       throw new DOMException('Aborted', 'AbortError');
     }
+    if (queryError instanceof TimeRangeLimitTaskError) {
+      // The synchronous re-send answers with the full limit error (or with
+      // data, if the limits allow the query again). `refetch` never runs
+      // async, so this happens at most once.
+      resendWithoutNonces = true;
+      return;
+    }
     throw Object.assign(queryError, { error: queryError.message });
   });
+
+  if (resendWithoutNonces) return refetch();
 
   // Read the warmed results back synchronously. The per-query task ids double as
   // forced-refresh idempotency nonces (see chartAction.requestChartDataResolved),

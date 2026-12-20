@@ -22,6 +22,7 @@ import {
   SqlaFormData,
 } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
+import { t } from '@apache-superset/core/translation';
 import type { PieSeriesOption } from 'echarts/charts';
 import type { LegendComponentOption } from 'echarts/components';
 import type {
@@ -129,10 +130,8 @@ describe('Pie transformProps', () => {
       theme: supersetTheme,
     });
 
-    const series = (
-      transformProps(nullMixedChartProps as EchartsPieChartProps).echartOptions
-        .series as PieSeriesOption[]
-    )[0];
+    const [series] = transformProps(nullMixedChartProps as EchartsPieChartProps)
+      .echartOptions.series as PieSeriesOption[];
     const data = series.data as PieChartDataItem[];
 
     // every input row must still produce a slice -- none are dropped
@@ -930,4 +929,261 @@ test('clamps the total anchor into the arc box for narrow arcs', () => {
   const graphic = getGraphic(transformProps(getAngleChartProps(true, 20, 100)));
   expect(graphic.x).toBe(400);
   expect(graphic.y).toBeCloseTo(421.37, 1);
+});
+
+// The Cartodiagram transforms props without a size and renders each pie at
+// a zoom-dependent size later.
+const getUnsizedAngleChartProps = (
+  donut: boolean,
+  sweptAngle: number,
+  startAngle?: number,
+) =>
+  ({
+    ...getAngleChartProps(donut, sweptAngle, startAngle),
+    width: null,
+    height: null,
+  }) as unknown as EchartsPieChartProps;
+
+test('centers a full pie with percentages when the chart size is unknown', () => {
+  const series = getSeries(getUnsizedAngleChartProps(false, 360, 90));
+  expect(series[0].center).toEqual(['50%', '50%']);
+  expect(series[0].radius).toEqual(['0%', '70%']);
+});
+
+test('recenters a top half-donut with percentages when the chart size is unknown', () => {
+  // Laid out in a square rect: the 2x1 box doesn't scale, and the origin
+  // shifts down by half the box height (0.5 * 70% of the 50% basis).
+  const series = getSeries(getUnsizedAngleChartProps(true, 180, 180));
+  expect(series[0].center).toEqual(['50%', '67.5%']);
+  expect(series[0].radius).toEqual(['30%', '70%']);
+});
+
+test('anchors the total on the pie origin when the chart size is unknown', () => {
+  const donutGraphic = getGraphic(
+    transformProps(getUnsizedAngleChartProps(true, 360, 90)),
+  );
+  expect(donutGraphic).toMatchObject({
+    type: 'group',
+    left: '50%',
+    top: '50%',
+    bounding: 'raw',
+  });
+  expect(donutGraphic).not.toHaveProperty('x');
+
+  // The text is centered on the group's origin, not offset by its own size.
+  const halfDonutGraphic = getGraphic(
+    transformProps(getUnsizedAngleChartProps(true, 180, 180)),
+  ) as unknown as {
+    left: string;
+    top: string;
+    children: ReturnType<typeof getGraphic>[];
+  };
+  expect(halfDonutGraphic).toMatchObject({ left: '50%', top: '67.5%' });
+  expect(halfDonutGraphic.children[0]).toMatchObject({
+    type: 'text',
+    style: { align: 'center', verticalAlign: 'middle' },
+  });
+  expect(halfDonutGraphic.children[0]).not.toHaveProperty('left');
+
+  const pieGraphic = getGraphic(
+    transformProps(getUnsizedAngleChartProps(false, 360, 90)),
+  );
+  expect(pieGraphic).toMatchObject({ left: 'center', top: 0 });
+  expect(pieGraphic.style.verticalAlign).toBe('top');
+});
+
+test('clamps the percentage total anchor for narrow arcs when the chart size is unknown', () => {
+  const graphic = getGraphic(
+    transformProps(getUnsizedAngleChartProps(true, 20, 100)),
+  );
+  expect(graphic).toMatchObject({ left: '50%', top: '70.23%' });
+});
+
+test('getPieLayout returns a percentage total anchor when the chart size is unknown', () => {
+  const layout = getPieLayout({
+    width: null,
+    height: null,
+    padding: { top: 0, bottom: 0, left: 0, right: 0 },
+    startAngle: 90,
+    sweptAngle: 360,
+    donut: true,
+    innerRadius: 30,
+    outerRadius: 70,
+  });
+  expect(layout.center).toEqual(['50%', '50%']);
+  expect(layout.radius).toEqual(['30%', '70%']);
+  expect(layout.totalAnchor).toEqual({ left: '50%', top: '50%' });
+});
+
+const getDynamicTotalChartProps = ({
+  showTotal = true,
+  donut = true,
+  legendState,
+  filterState,
+  formData = {},
+  queriesData,
+}: {
+  showTotal?: boolean;
+  donut?: boolean;
+  legendState?: Record<string, boolean>;
+  filterState?: { selectedValues?: string[] };
+  formData?: Partial<SqlaFormData>;
+  queriesData?: Array<{ data: Array<Record<string, string | number>> }>;
+} = {}): EchartsPieChartProps =>
+  new ChartProps({
+    formData: {
+      colorScheme: 'bnbColors',
+      datasource: '3__table',
+      granularity_sqla: 'ds',
+      metric: 'sum__num',
+      groupby: ['category'],
+      viz_type: 'pie',
+      show_total: showTotal,
+      donut,
+      ...formData,
+    } as SqlaFormData,
+    width: 800,
+    height: 600,
+    queriesData: queriesData || [
+      {
+        data: [
+          { category: 'A', sum__num: 10, sum__num__contribution: 0.1 },
+          { category: 'B', sum__num: 20, sum__num__contribution: 0.2 },
+          { category: 'C', sum__num: 30, sum__num__contribution: 0.3 },
+          { category: 'D', sum__num: 40, sum__num__contribution: 0.4 },
+        ],
+      },
+    ],
+    theme: supersetTheme,
+    legendState,
+    filterState,
+  }) as EchartsPieChartProps;
+
+test('dynamic total sums all slices when legendState is undefined or all visible', () => {
+  const propsUndefined = getDynamicTotalChartProps();
+  expect(getGraphic(transformProps(propsUndefined)).style.text).toBe(
+    'Total: 100',
+  );
+
+  const propsAllTrue = getDynamicTotalChartProps({
+    legendState: { A: true, B: true, C: true, D: true },
+  });
+  expect(getGraphic(transformProps(propsAllTrue)).style.text).toBe(
+    'Total: 100',
+  );
+});
+
+test('dynamic total updates when one category is hidden', () => {
+  const props = getDynamicTotalChartProps({
+    legendState: { B: false },
+  });
+  const graphic = getGraphic(transformProps(props));
+  expect(graphic.style.text).toBe('Total: 80');
+});
+
+test('dynamic total works on both donut and standard pie', () => {
+  const donutProps = getDynamicTotalChartProps({
+    donut: true,
+    legendState: { A: false },
+  });
+  const donutGraphic = getGraphic(transformProps(donutProps));
+  expect(donutGraphic.style.text).toBe('Total: 90');
+
+  const pieProps = getDynamicTotalChartProps({
+    donut: false,
+    legendState: { A: false },
+  });
+  const pieGraphic = getGraphic(transformProps(pieProps));
+  expect(pieGraphic.style.text).toBe('Total: 90');
+});
+
+test('dynamic total treats slices omitted from partial legendState as visible', () => {
+  const props = getDynamicTotalChartProps({
+    legendState: { A: true, C: false },
+  });
+  const graphic = getGraphic(transformProps(props));
+  // A(10) + B(20) + D(40) = 70
+  expect(graphic.style.text).toBe('Total: 70');
+});
+
+test('dynamic total displays Total: 0 when all slices are hidden in legendState', () => {
+  const props = getDynamicTotalChartProps({
+    legendState: { A: false, B: false, C: false, D: false },
+  });
+  const graphic = getGraphic(transformProps(props));
+  expect(graphic.style.text).toBe('Total: 0');
+});
+
+test('dynamic total reflects legend isolation (single visible slice)', () => {
+  const props = getDynamicTotalChartProps({
+    legendState: { A: true, B: false, C: false, D: false },
+  });
+  expect(getGraphic(transformProps(props)).style.text).toBe('Total: 10');
+});
+
+test('dynamic total excludes or includes Other category value based on legendState when threshold_for_other is used', () => {
+  const otherQueriesData = [
+    {
+      data: [
+        { category: 'A', sum__num: 40, sum__num__contribution: 0.4 },
+        { category: 'B', sum__num: 35, sum__num__contribution: 0.35 },
+        { category: 'C', sum__num: 15, sum__num__contribution: 0.15 },
+        { category: 'D', sum__num: 10, sum__num__contribution: 0.1 },
+      ],
+    },
+  ];
+
+  // Keeping Other visible (no legendState or Other: true) includes otherSum (25)
+  const propsOtherVisible = getDynamicTotalChartProps({
+    formData: { threshold_for_other: 20 },
+    queriesData: otherQueriesData,
+    legendState: { [t('Other')]: true },
+  });
+  expect(getGraphic(transformProps(propsOtherVisible)).style.text).toBe(
+    'Total: 100',
+  );
+
+  // Hiding regular category 'A' while Other is visible
+  const propsHideA = getDynamicTotalChartProps({
+    formData: { threshold_for_other: 20 },
+    queriesData: otherQueriesData,
+    legendState: { A: false },
+  });
+  expect(getGraphic(transformProps(propsHideA)).style.text).toBe('Total: 60');
+
+  // Hiding Other in legendState excludes otherSum (25)
+  const propsOtherHidden = getDynamicTotalChartProps({
+    formData: { threshold_for_other: 20 },
+    queriesData: otherQueriesData,
+    legendState: { [t('Other')]: false },
+  });
+  expect(getGraphic(transformProps(propsOtherHidden)).style.text).toBe(
+    'Total: 75',
+  );
+});
+
+test('dynamic total does not affect total value when filterState.selectedValues is set', () => {
+  const propsWithFilter = getDynamicTotalChartProps({
+    filterState: { selectedValues: ['A'] },
+  });
+  expect(getGraphic(transformProps(propsWithFilter)).style.text).toBe(
+    'Total: 100',
+  );
+
+  const propsWithFilterAndLegend = getDynamicTotalChartProps({
+    filterState: { selectedValues: ['A'] },
+    legendState: { B: false },
+  });
+  expect(getGraphic(transformProps(propsWithFilterAndLegend)).style.text).toBe(
+    'Total: 80',
+  );
+});
+
+test('dynamic total keeps graphic as null when showTotal is false regardless of legendState', () => {
+  const props = getDynamicTotalChartProps({
+    showTotal: false,
+    legendState: { A: false },
+  });
+  const transformed = transformProps(props);
+  expect(transformed.echartOptions.graphic).toBeNull();
 });

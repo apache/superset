@@ -22,8 +22,9 @@ from functools import partial
 from typing import Any
 
 from flask_appbuilder.models.sqla import Model
+from sqlalchemy.exc import IntegrityError
 
-from superset import db
+from superset import db, security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.database.exceptions import (
     DatabaseConnectionFailedError,
@@ -103,6 +104,22 @@ class UpdateDatabaseCommand(BaseCommand):
         # build new DB
         database = DatabaseDAO.update(self._model, self._properties)
         database.set_sqlalchemy_uri(database.sqlalchemy_uri)
+        try:
+            # Surface the UPDATE here rather than at the transaction decorator's
+            # commit, so a duplicate name can be reported as a validation error.
+            db.session.flush()
+        except IntegrityError as ex:
+            # Only a name collision becomes the validation error; anything else
+            # (e.g. a client-supplied ``uuid`` already in use) keeps its own path.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            name = self._properties.get("database_name")
+            if name and not DatabaseDAO.validate_update_uniqueness(
+                self._model_id, name
+            ):
+                raise DatabaseInvalidError(
+                    exceptions=[DatabaseExistsValidationError()]
+                ) from ex
+            raise
 
         new_catalog = database.get_default_catalog()
 
@@ -110,8 +127,7 @@ class UpdateDatabaseCommand(BaseCommand):
         # configured with multi-catalog support; if it was enabled or is enabled in the
         # update we don't update the assets
         if (
-            force_update
-            or new_catalog != original_catalog
+            (force_update or new_catalog != original_catalog)
             and not self._model.allow_multi_catalog
             and not database.allow_multi_catalog
         ):
@@ -273,14 +289,14 @@ class UpdateDatabaseCommand(BaseCommand):
             update = {"catalog": new_catalog}
             db.session.query(model).filter_by(**predicate).update(update)
 
-    def validate(self) -> None:
-        if database_name := self._properties.get("database_name"):
-            if not DatabaseDAO.validate_update_uniqueness(
-                self._model_id,
-                database_name,
-            ):
-                raise DatabaseInvalidError(exceptions=[DatabaseExistsValidationError()])
+        # The bulk update above bypasses ``saved_query_before_update``, so
+        # re-copy the saved queries' perm strings onto their dependent charts.
+        if database := db.session.query(Database).get(database_id):
+            security_manager.sync_database_saved_query_chart_perms(
+                db.session.connection(), database
+            )
 
+    def validate(self) -> None:
         if self._model:
             self._check_no_unsafe_secret_rebind()
 

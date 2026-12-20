@@ -18,13 +18,18 @@
  */
 export * as common from './common';
 export * as authentication from './authentication';
+export * as canvas from './canvas';
+export * as charts from './charts';
 export * as chat from './chat';
 export * as commands from './commands';
+export * as dashboard from './dashboard';
+export * as deferredWrites from './deferredWrites';
 export * as editors from './editors';
 export * as extensions from './extensions';
 export * as menus from './menus';
 export * as navigation from './navigation';
 export * as sqlLab from './sqlLab';
+export * as window from './window';
 export * as views from './views';
 export * as contributions from './contributions';
 export * as theme from './theme';

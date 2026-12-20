@@ -24,7 +24,11 @@ from uuid import UUID
 import yaml
 
 from superset import db, security_manager
-from superset.commands.exceptions import ImportFailedError
+from superset.commands.chart.query_context_builder import (
+    bind_slice_id,
+    build_query_context_config,
+)
+from superset.commands.exceptions import ForbiddenError
 from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
@@ -72,6 +76,20 @@ def filter_chart_annotations(
     params["annotation_layers"] = annotation_layers
 
 
+def _ensure_can_read_existing_chart(
+    existing: Slice,
+    user: Any,
+    error_message: str,
+) -> None:
+    # Reusing an existing chart matched by UUID (returning it so the bundle
+    # attaches it unchanged) requires the same read access the create / update
+    # paths already enforce. Keyed on ``user``: background / example-loader
+    # paths run without a request user and have established trust at the
+    # command level, mirroring the editorship checks below.
+    if user and not security_manager.can_access_chart(existing):
+        raise ForbiddenError(error_message)
+
+
 def _ensure_can_edit_existing_chart(
     existing: Slice,
     user: Any,
@@ -81,7 +99,7 @@ def _ensure_can_edit_existing_chart(
         not security_manager.can_access_chart(existing)
         or not security_manager.is_editor(existing)
     ):
-        raise ImportFailedError(error_message)
+        raise ForbiddenError(error_message)
 
 
 def _restore_existing_chart_for_import(
@@ -101,7 +119,7 @@ def _restore_existing_chart_for_import(
         # Name the chart: a dashboard bundle imports many charts, and
         # without the identity the operator can't tell which of N
         # charts in the bundle hit the soft-deleted match.
-        raise ImportFailedError(
+        raise ForbiddenError(
             f"Chart {existing.slice_name!r} (uuid {config['uuid']}) "
             f"was deleted and re-import requires can_write "
             f"permission to restore it"
@@ -149,8 +167,16 @@ def _prepare_existing_chart_for_import(
 
     # OVERWRITE path — existing alive row. Without ``overwrite`` or
     # write permission, return it unchanged (the pre-soft-delete
-    # overwrite-without-permission behaviour).
+    # overwrite-without-permission behaviour). The caller still has to
+    # be able to read the chart it is reusing, matching the read access
+    # the create / update paths enforce.
     if not overwrite or not can_write:
+        _ensure_can_read_existing_chart(
+            existing,
+            user,
+            f"Chart {existing.slice_name!r} (uuid {config['uuid']}) "
+            f"already exists and user doesn't have permission to read it",
+        )
         return existing
     _ensure_can_edit_existing_chart(
         existing,
@@ -159,6 +185,89 @@ def _prepare_existing_chart_for_import(
     )
     config["id"] = existing.id
     return None
+
+
+def _synthesize_query_context_if_absent(config: dict[str, Any]) -> bool:
+    """
+    Synthesize a ``query_context`` for an imported chart that arrives without
+    one, so the first ``GET /api/v1/chart/{pk}/data/`` returns data instead of
+    HTTP 400 "Chart has no query context saved" (issue #33615). Guarded
+    on an ABSENT context so an existing/remapped one is never overwritten;
+    mutates ``config`` in place and returns whether it synthesized one.
+
+    The context is derived from the chart's (migrated) ``params`` + the
+    importer-resolved datasource by the canonical server-side form-data builder
+    (``build_query_context_config`` -> ``build_query_context_from_form_data``,
+    the same mapping the read path, the Excel export and the MCP service use),
+    so it reproduces the chart's real ``buildQuery`` output rather than an
+    approximation. The datasource is the importer-resolved id/type ONLY, never a
+    value carried in params (authz/RLS), and the exported ``slice_id`` is
+    dropped so the context binds to no foreign chart (the new row's own id is
+    bound afterwards by ``_bind_synthesized_slice_id``). A per-chart derivation
+    error must never abort the bundle.
+    """
+    if config.get("query_context"):
+        return False
+    try:
+        params = config.get("params") or {}
+        # ``params`` is a dict early in the import flow but a JSON string once
+        # serialized ahead of migration; accept either so synthesis can run
+        # after ``migrate_chart`` on the migrated form data.
+        if isinstance(params, str):
+            try:
+                params = json.loads(params) or {}
+            except (json.JSONDecodeError, TypeError):
+                params = {}
+
+        query_context_config = build_query_context_config(
+            params,
+            config["viz_type"],
+            config.get("datasource_id"),
+            config.get("datasource_type", "table"),
+        )
+
+        if query_context_config is not None:
+            config["query_context"] = json.dumps(query_context_config)
+            logger.info(
+                "Synthesized query_context for imported chart %s (queryable)",
+                config.get("uuid"),
+            )
+            return True
+        logger.info(
+            "Imported chart %s classified non-derivable; query_context left empty",
+            config.get("uuid"),
+        )
+        return False
+    except Exception:  # pylint: disable=broad-except
+        # Non-derivable on error: leave query_context unset and keep going.
+        logger.warning(
+            "query_context synthesis failed for imported chart %s; "
+            "importing without a query_context",
+            config.get("uuid"),
+        )
+        return False
+
+
+def _bind_synthesized_slice_id(chart: Slice) -> None:
+    """
+    Bind a just-synthesized ``query_context`` to the imported chart's own id.
+
+    Synthesis runs before the row has an id and drops the exported ``slice_id``,
+    so the stored context's embedded ``form_data`` carries none and the read
+    path cannot resolve the chart's own cache timeout / guest-token access. Once
+    ``import_from_dict`` has assigned the local id, inject it so
+    ``QueryContextFactory`` resolves THIS chart at read time (#33615 review).
+    Only called for contexts this importer synthesized.
+    """
+    raw = chart.query_context
+    if not raw:
+        return
+    try:
+        context = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return
+    if isinstance(context, dict):
+        chart.query_context = json.dumps(bind_slice_id(context, chart.id))
 
 
 def import_chart(
@@ -222,7 +331,7 @@ def import_chart(
         ):
             return existing_chart
     elif not can_write:
-        raise ImportFailedError(
+        raise ForbiddenError(
             "Chart doesn't exist and user doesn't have permission to create charts"
         )
 
@@ -243,10 +352,23 @@ def import_chart(
     # migrate old viz types to new ones
     config = migrate_chart(config)
 
+    # Synthesize the query_context AFTER migration so legacy viz types (e.g.
+    # dual_line -> mixed_timeseries) derive their queries from the migrated
+    # viz_type and params rather than the pre-migration form data (#33615
+    # review). Guarded on an absent context, so a chart that shipped its own
+    # query_context (already patched by migrate_chart) is never overwritten.
+    synthesized_query_context = _synthesize_query_context_if_absent(config)
+
     extra = config.pop("extra", None)
     chart = Slice.import_from_dict(config, recursive=False, allow_reparenting=True)
     if chart.id is None:
         db.session.flush()
+
+    # Bind a just-synthesized context to the chart's own id (now that
+    # import_from_dict has assigned one) so the read path resolves THIS chart's
+    # cache timeout / guest-token access rather than a foreign or absent slice.
+    if synthesized_query_context:
+        _bind_synthesized_slice_id(chart)
 
     # Only newly created charts inherit the creator's editor/viewer defaults;
     # re-importing over an existing chart (overwrite or soft-delete restore)

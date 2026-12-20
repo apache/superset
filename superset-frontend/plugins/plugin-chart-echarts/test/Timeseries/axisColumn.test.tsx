@@ -111,6 +111,7 @@ test.each([
     } = {
       data: [{ [column]: value, count: 3 }],
       colnames: [column, 'count'],
+      collabels: [column, 'count'],
       coltypes: [
         temporal ? GenericDataType.Temporal : GenericDataType.String,
         GenericDataType.Numeric,
@@ -190,7 +191,7 @@ test.each([
         </ThemeProvider>,
       );
     }
-    const { eventHandlers = {} } = mockEchart.mock.calls.at(-1)![0];
+    const [{ eventHandlers = {} }] = mockEchart.mock.calls.at(-1)!;
     const event = {
       componentType: 'series',
       seriesName: 'count',

@@ -138,6 +138,10 @@ export async function resolveSnapshotCharts(
           slice_id: id,
           slice_url: `/explore/?slice_id=${id}`,
           slice_name: slice.slice_name ?? t('Untitled chart'),
+          // Charts absent from the live dashboard are rebuilt here, so the
+          // localized name has to come along or the preview shows canonical
+          // names for exactly those charts.
+          localized_name: slice.localized_name,
           form_data: { ...form_data, slice_id: id },
           description: slice.description ?? '',
           description_markeddown: '',
@@ -204,6 +208,8 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
   // when the preview closes. Captured once per live -> preview transition so
   // switching between previewed versions keeps the original live state.
   const liveDataMaskRef = useRef<DataMaskStateWithId | null>(null);
+  // Captured with the selections, so a link's value keeps naming the link.
+  const liveLinkTimeFiltersRef = useRef<Record<string, string>>({});
   const appliedVersionRef = useRef<string | null>(null);
   const fetchIdRef = useRef(0);
   const restoreCount = useSelector(selectVersionRestoreCount);
@@ -265,6 +271,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
       charts: HydrateChartData[],
       dataMask: DataMaskStateWithId,
       editMode?: boolean,
+      linkTimeFilters?: Record<string, string>,
     ) => {
       if (!isMountedRef.current) {
         return;
@@ -284,6 +291,7 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           activeTabs: null,
           chartStates: null,
           editMode,
+          linkTimeFilters,
         }),
       );
     };
@@ -389,6 +397,8 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           // Entering preview from the live dashboard: remember the user's
           // filter selections so closing the preview can bring them back.
           liveDataMaskRef.current = store.getState().dataMask;
+          liveLinkTimeFiltersRef.current =
+            store.getState().timeRangeLimits?.linkTimeFilters ?? {};
         }
         appliedVersionRef.current = versionUuid;
         // The snapshot renders with its own filter defaults (from its
@@ -397,6 +407,12 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           {
             ...dashboard,
             dashboard_title: snapshot.dashboard_title,
+            // No translation was resolved for the historical title, and the
+            // live one belongs to a different title entirely -- keeping it
+            // would render the live name over historical content, which
+            // happens with the feature off too since localized_title then
+            // mirrors the live canonical title.
+            localized_title: undefined,
             css: snapshot.css ?? '',
             metadata: snapshot.json_metadata
               ? JSON.parse(snapshot.json_metadata)
@@ -462,9 +478,11 @@ export function useDashboardVersionPreview(uuid: string | undefined) {
           liveData.charts,
           liveDataMaskRef.current ?? {},
           false,
+          liveLinkTimeFiltersRef.current,
         );
       }
       liveDataMaskRef.current = null;
+      liveLinkTimeFiltersRef.current = {};
     }
   }, [
     addDangerToast,

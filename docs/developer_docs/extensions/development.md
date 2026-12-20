@@ -169,7 +169,7 @@ The following code demonstrates more examples of the existing frontend APIs:
 
 ```typescript
 import React from 'react';
-import { views, commands, sqlLab, authentication, Button } from '@apache-superset/core';
+import { views, commands, sqlLab, authentication, theme, Button } from '@apache-superset/core';
 import MyPanel from './MyPanel';
 
 // Register a new panel (view) in SQL Lab and use shared UI components in your extension's React code
@@ -200,7 +200,19 @@ sqlLab.onDidQueryRun(queryContext => {
 authentication.getCSRFToken().then(token => {
   // Use token as needed
 });
+
+// Read the categorical color schemes registered in Superset
+const schemes = theme.getCategoricalSchemes(); // [{ id, label, colors, isDefault, ... }]
+const colors = theme.getSchemeColors('supersetColors'); // string[] | null
 ```
+
+The `theme` namespace gives read-only access to Superset's registered categorical color schemes:
+
+- `getCategoricalSchemeNames()` returns the scheme names, sorted alphabetically.
+- `getCategoricalSchemes()` returns each scheme's `id`, `label`, `colors`, `description`, `group` and `isDefault`, where `isDefault` marks the scheme Superset applies when a chart selects none.
+- `getSchemeColors(name)` returns the colors of one scheme, or `null` if no scheme has that name.
+
+These calls return copies, so changing the results does not change Superset's palettes. Extensions cannot register their own schemes through this API, and sequential schemes are not exposed yet.
 
 ### Backend APIs
 
