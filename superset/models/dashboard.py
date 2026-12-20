@@ -707,10 +707,10 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 # Filter out unneeded fields from the datasource payload
                 declaration: ExplorableCapabilities | None = None
                 try:
-                    declaration = declared_capabilities(datasource)
                     payload: dict[str, Any] = dict(
                         datasource.data_for_slices(list(slices))
                     )
+                    declaration = declared_capabilities(datasource)
                 except AmbiguousDimensionError as ex:
                     if not isinstance(datasource, SemanticView):
                         raise
