@@ -30,6 +30,7 @@ Usage: python scripts/check_draft_ready_for_review.py [workflow.yml ...]
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -51,15 +52,23 @@ def _triggers(doc: dict[Any, Any]) -> dict[str, Any]:
     return on if isinstance(on, dict) else {}
 
 
+def _normalize_if(expr: object) -> str:
+    """Convert quoted bracket keys to dot access and remove whitespace."""
+    dotted = re.sub(r"""\[\s*(['"])([^'"]*)\1\s*\]""", r".\2", str(expr))
+    return "".join(dotted.split())
+
+
 def _draft_gates(doc: dict[Any, Any]) -> list[str]:
     gates = []
     for job_id, job in (doc.get("jobs") or {}).items():
         if not isinstance(job, dict):
             continue
-        if DRAFT_EXPR in str(job.get("if", "")):
+        if DRAFT_EXPR in _normalize_if(job.get("if", "")):
             gates.append(f"job `{job_id}`")
         for i, step in enumerate(job.get("steps") or []):
-            if isinstance(step, dict) and DRAFT_EXPR in str(step.get("if", "")):
+            if isinstance(step, dict) and DRAFT_EXPR in _normalize_if(
+                step.get("if", "")
+            ):
                 gates.append(f"step `{step.get('name') or step.get('id') or i}`")
     return gates
 

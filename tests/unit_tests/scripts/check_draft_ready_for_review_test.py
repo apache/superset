@@ -78,6 +78,22 @@ def test_passes(workflow: str) -> None:
         ("on:\n  pull_request:\n    branches: [master]\n" + JOB_GATE, "(defaults)"),
         ("on: pull_request\n" + JOB_GATE, "(defaults)"),
         ("on: [push, pull_request_target]\n" + JOB_GATE, "pull_request_target"),
+        # Bracket-index syntax is the same expression as dot access.
+        (
+            "on: pull_request\n"
+            + JOB_GATE.replace(
+                "github.event.pull_request.draft", "github.event['pull_request'].draft"
+            ),
+            "job `test`",
+        ),
+        (
+            "on: pull_request\n"
+            + STEP_GATE.replace(
+                "github.event.pull_request.draft",
+                'github.event["pull_request"][ "draft" ]',
+            ),
+            "step `Heavy step`",
+        ),
     ],
 )
 def test_fails(workflow: str, expected: str) -> None:
