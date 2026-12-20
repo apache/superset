@@ -164,6 +164,18 @@ class ChartDataRestApi(ChartRestApi):
             message=_("A database error occurred. Please try again shortly."),
         )
 
+    def _execution_operational_error_response(self, ex: OperationalError) -> Response:
+        """
+        Map a metadata-DB ``OperationalError`` raised while executing the chart
+        query (permission lookups, async task creation) to the same 503 as one
+        raised while building the query context. An error the analytics
+        database's engine raised is not a metadata-DB outage, so it propagates
+        unchanged.
+        """
+        if is_database_engine_error(ex):
+            raise ex
+        return self._metadata_db_unavailable_response(ex)
+
     @expose("/<int:pk>/data/", methods=("GET",))
     @start_pre_handler_timer
     @protect()
@@ -374,10 +386,6 @@ class ChartDataRestApi(ChartRestApi):
         except OperationalError as ex:
             return self._metadata_db_unavailable_response(ex)
 
-        # TODO: support CSV, SQL query and other non-JSON types
-        if self._should_run_async(json_body, query_context):
-            return self._run_async(json_body, command, add_extra_log_payload)
-
         try:
             form_data = json.loads(chart.params)
         except (TypeError, json.JSONDecodeError):
@@ -385,14 +393,21 @@ class ChartDataRestApi(ChartRestApi):
         if not isinstance(form_data, dict):
             form_data = {}
 
-        return self._get_data_response(
-            command=command,
-            form_data=form_data,
-            datasource=query_context.datasource,
-            add_extra_log_payload=add_extra_log_payload,
-            dashboard_filter_context=dashboard_filter_context,
-            slice_=chart,
-        )
+        try:
+            # TODO: support CSV, SQL query and other non-JSON types
+            if self._should_run_async(json_body, query_context):
+                return self._run_async(json_body, command, add_extra_log_payload)
+
+            return self._get_data_response(
+                command=command,
+                form_data=form_data,
+                datasource=query_context.datasource,
+                add_extra_log_payload=add_extra_log_payload,
+                dashboard_filter_context=dashboard_filter_context,
+                slice_=chart,
+            )
+        except OperationalError as ex:
+            return self._execution_operational_error_response(ex)
 
     @expose("/data", methods=("POST",))
     @start_pre_handler_timer
@@ -517,20 +532,23 @@ class ChartDataRestApi(ChartRestApi):
         except OperationalError as ex:
             return self._metadata_db_unavailable_response(ex)
 
-        # TODO: support CSV, SQL query and other non-JSON types
-        if self._should_run_async(json_body, query_context):
-            return self._run_async(json_body, command, add_extra_log_payload)
-
         form_data = json_body.get("form_data")
 
-        return self._get_data_response(
-            command,
-            form_data=form_data,
-            datasource=query_context.datasource,
-            add_extra_log_payload=add_extra_log_payload,
-            filename=filename,
-            expected_rows=expected_rows,
-        )
+        try:
+            # TODO: support CSV, SQL query and other non-JSON types
+            if self._should_run_async(json_body, query_context):
+                return self._run_async(json_body, command, add_extra_log_payload)
+
+            return self._get_data_response(
+                command,
+                form_data=form_data,
+                datasource=query_context.datasource,
+                add_extra_log_payload=add_extra_log_payload,
+                filename=filename,
+                expected_rows=expected_rows,
+            )
+        except OperationalError as ex:
+            return self._execution_operational_error_response(ex)
 
     @expose("/data/stop", methods=("POST",))
     @protect()
