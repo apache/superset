@@ -110,10 +110,21 @@ jobs:
             // be a full wiki labeling pass that puts back a cleared
             // hold:audit-* label. The unlabeled event already started a
             // trigger run of its own.
-            const cancelled = runs.filter(r =>
-              r.conclusion === 'cancelled'
-              && r.path !== '.github/workflows/wiki-labeler-trigger.yml'
-            );
+            const skip = '.github/workflows/wiki-labeler-trigger.yml';
+
+            // Only the newest run per workflow and event counts. An older
+            // cancelled run (for example a draft-time run that a ready run
+            // superseded) would replay its stale payload, and its re-run
+            // could cancel the newer run's re-run. If the newest run
+            // finished, nothing is re-run for that workflow.
+            const newest = new Map();
+            for (const r of runs) {
+              if (r.path === skip) continue;
+              const key = `${r.path}:${r.event}`;
+              const seen = newest.get(key);
+              if (!seen || r.run_number > seen.run_number) newest.set(key, r);
+            }
+            const cancelled = [...newest.values()].filter(r => r.conclusion === 'cancelled');
             core.info(`Found ${cancelled.length} cancelled run(s) to re-trigger for SHA ${sha}`);
 
             for (const run of cancelled) {
