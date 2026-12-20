@@ -256,6 +256,14 @@ function collectBarrelExports(barrelPath, visited = new Set()) {
   return exports;
 }
 
+// What `@apache-superset/core/components` exports is what extensions can
+// import, wherever a component's story lives: components that moved there
+// keep their stories in `@superset-ui/core`, which Storybook loads.
+const EXTENSION_IMPORT = '@apache-superset/core/components';
+const EXTENSION_EXPORTS = collectBarrelExports(
+  path.join(FRONTEND_DIR, 'packages/superset-core/src/components/index.ts'),
+);
+
 const SOURCE_PUBLIC_EXPORTS = new Map();
 function getPublicExports(sourceConfig) {
   if (SOURCE_PUBLIC_EXPORTS.has(sourceConfig)) {
@@ -445,7 +453,9 @@ function parseStoryFile(filePath, sourceConfig) {
     sourceConfig,
     resolvedImportPath,
     isDefaultExport,
-    extensionCompatible: Boolean(sourceConfig.extensionCompatible),
+    extensionCompatible:
+      Boolean(sourceConfig.extensionCompatible) ||
+      EXTENSION_EXPORTS.has(componentName),
   };
 }
 
@@ -1275,6 +1285,7 @@ function generateMDX(component, storyContent) {
     sourceConfig,
     resolvedImportPath,
     isDefaultExport,
+    extensionCompatible,
   } = component;
 
   const {
@@ -1357,8 +1368,8 @@ function generateMDX(component, storyContent) {
   const componentImportPath = resolvedImportPath || sourceConfig.importPrefix;
 
   // The displayed import in user docs should reflect the public package path,
-  // not the internal storybook alias.
-  const docImportPath = sourceConfig.importPrefix.startsWith('@superset/')
+  // not the internal storybook alias or the story's path in the repo.
+  const docImportPath = sourceConfig.importPrefix.startsWith('@')
     ? sourceConfig.docImportPrefix
     : componentImportPath;
 
@@ -1512,7 +1523,13 @@ ${
     ? `## Import
 
 \`\`\`tsx
-${useDefaultImport ? `import ${componentName} from '${docImportPath}';` : `import { ${componentName} } from '${docImportPath}';`}
+${useDefaultImport ? `import ${componentName} from '${docImportPath}';` : `import { ${componentName} } from '${docImportPath}';`}${
+        extensionCompatible && docImportPath !== EXTENSION_IMPORT
+          ? `
+// In an extension:
+import { ${componentName} } from '${EXTENSION_IMPORT}';`
+          : ''
+      }
 \`\`\`
 
 ---`
@@ -2006,7 +2023,11 @@ async function main() {
   console.log(`  ✓ components.json (${componentMetadata.length} components)`);
 
   // Generate type declarations for extension-compatible components
-  const extensionComponents = components.filter(c => c.extensionCompatible);
+  // Types are read from the file beside each story, so only stories that sit
+  // beside their component in `@apache-superset/core` can supply them.
+  const extensionComponents = components.filter(
+    c => c.sourceConfig.extensionCompatible,
+  );
   if (extensionComponents.length > 0) {
     if (!fs.existsSync(TYPES_OUTPUT_DIR)) {
       fs.mkdirSync(TYPES_OUTPUT_DIR, { recursive: true });
