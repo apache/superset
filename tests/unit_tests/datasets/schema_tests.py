@@ -97,6 +97,10 @@ def test_validate_python_date_format(payload) -> None:
         # 12-hour clock, so it would read a different time than Python does.
         "%d/%m/%Y %H:%M %p",
         "%Y-%m-%d %H:%M %p",
+        # Both a 24-hour ``%H`` and a 12-hour ``%I``: the two hour fields
+        # conflict, and PostgreSQL refuses ``HH24`` next to ``HH12``.
+        "%d/%m/%Y %H %I %p",
+        "%d/%m/%Y %H %I:%M",
     ],
 )
 def test_validate_python_date_format_raises(payload) -> None:

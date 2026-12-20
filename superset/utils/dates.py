@@ -114,8 +114,8 @@ def _is_parseable_python_date_format(fmt: str) -> bool:
     Whether ``fmt`` is a ``strftime`` format made of the directives in
     ``PYTHON_DATE_FORMAT_DIRECTIVES``, with ASCII letters, digits and the
     characters in ``PYTHON_DATE_FORMAT_SEPARATORS`` between them, that has a
-    year directive, uses ``%p`` only alongside ``%I``, and reads back with
-    ``strptime``.
+    year directive, uses ``%p`` only alongside ``%I``, doesn't combine ``%H``
+    with ``%I``, and reads back with ``strptime``.
     """
     directives: set[str] = set()
     i = 0
@@ -143,6 +143,11 @@ def _is_parseable_python_date_format(fmt: str) -> bool:
     # switches the whole hour to the 12-hour clock (PostgreSQL reads
     # ``HH24:MI AM`` as ``HH12``), so the two would read different times.
     if "p" in directives and "I" not in directives:
+        return False
+
+    # A 24-hour ``%H`` next to a 12-hour ``%I`` names the hour twice; an engine
+    # refuses the pair (PostgreSQL's ``HH24`` with ``HH12``) at query time.
+    if {"H", "I"} <= directives:
         return False
 
     try:
