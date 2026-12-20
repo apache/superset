@@ -2556,7 +2556,8 @@ def test_command_heads_without_command_form(engine: str, sql: str) -> None:
     """
     UNDROP on ClickHouse and PURGE on Oracle do not parse in the pinned
     sqlglot, so they raise a parse error rather than reaching the Command
-    fallback.
+    fallback. If a sqlglot upgrade makes this fail, the statement now parses:
+    replace the case with an assertion that it is classified as mutating.
     """
     with pytest.raises(SupersetParseError):
         SQLStatement(sql, engine)
