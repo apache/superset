@@ -1008,13 +1008,48 @@ def validate_rendered_expression(
     return _unwrap_select_clause(wrapped, engine)
 
 
-def json_to_dict(json_str: str) -> dict[Any, Any]:
-    if json_str:
-        val = re.sub(",[ \t\r\n]+}", "}", json_str)
-        val = re.sub(",[ \t\r\n]+\\]", "]", val)
-        return json.loads(val)
+def _strip_trailing_commas(json_str: str) -> str:
+    """
+    Remove commas that directly precede a closing ``}`` or ``]``.
 
-    return {}
+    Only commas outside string literals are removed, so a value such as
+    ``"x, }"`` keeps its contents intact. Escaped quotes and backslashes
+    inside a string do not end the string.
+    """
+    result: list[str] = []
+    in_string = False
+    escaped = False
+    for index, char in enumerate(json_str):
+        if in_string:
+            result.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+            result.append(char)
+        elif char == ",":
+            rest = json_str[index + 1 :].lstrip(" \t\r\n")
+            if not rest.startswith(("}", "]")):
+                result.append(char)
+        else:
+            result.append(char)
+    return "".join(result)
+
+
+def json_to_dict(json_str: str) -> dict[Any, Any]:
+    if not json_str:
+        return {}
+    try:
+        return json.loads(json_str)
+    except json.JSONDecodeError:
+        # Stored params may carry trailing commas, which JSON rejects.
+        # Retry without them; anything still invalid raises as before.
+        return json.loads(_strip_trailing_commas(json_str))
 
 
 def parse_template_params(value: str | dict[str, Any] | None) -> dict[str, Any]:
@@ -7313,17 +7348,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # Surface it as a typed, WARNING-level 4xx instead of letting
                 # it escape as an unhandled 500 -- the cause is almost always
                 # the datasource's own backend/config, not Superset's.
-                db_engine_spec = self.database.db_engine_spec
-                try:
-                    message = db_engine_spec.extract_errors(
-                        ex, database_name=self.database.unique_name
-                    )[0].message
-                except KeyError:
-                    # Some engines' connection-error templates interpolate
-                    # context (hostname, port, username) that only the
-                    # connection test supplies; a KeyError escaping here would
-                    # be reported as "Column name ... does not exist".
-                    message = db_engine_spec.extract_error_message(ex)
+                # Connection-error templates that need context (hostname,
+                # port, username) only the connection test supplies fall back
+                # to the driver's own message inside ``extract_errors``.
+                message = self.database.db_engine_spec.extract_errors(
+                    ex, database_name=self.database.unique_name
+                )[0].message
                 raise SupersetGenericDBErrorException(
                     message, level=ErrorLevel.WARNING
                 ) from ex
@@ -8826,8 +8856,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             # satisfies `DATE_TRUNC(...) < until` while the raw
                             # upper bound excludes it. Which direction a grain
                             # rounds is not knowable from the duration -- "week
-                            # ending Saturday" rounds forward, Ocient rounds to
-                            # nearest -- but the displacement is bounded by the
+                            # ending Saturday" rounds forward -- but the
+                            # displacement is bounded by the
                             # grain's own bucket width either way, so widening
                             # both bounds by one bucket is never narrower than
                             # the real predicate. A grain whose SQL an operator

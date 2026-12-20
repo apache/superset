@@ -87,7 +87,9 @@ def d3_number_to_excel(
     Translate a d3-format specifier into an Excel ``numFmt``.
 
     SMART_NUMBER / SI (``s``) have no Excel equivalent and return ``None`` so
-    the cell stays General. Unknown specifiers also return ``None``.
+    the cell stays General. Unknown specifiers also return ``None``. No type
+    and ``g`` count significant digits, so they use General too, unless the
+    format groups thousands, which General cannot do.
     """
     if not d3_format or d3_format in {SMART_NUMBER, SMART_NUMBER_SIGNED}:
         return _currency_excel_format("#,##0.00", currency) if currency else None
@@ -111,6 +113,10 @@ def d3_number_to_excel(
     decimals = "" if digits == 0 else "." + ("0" * digits)
     grouped = "#,##0" if comma else "0"
     body = f"{grouped}{decimals}"
+    if (match.group(10) is None or ntype == "g") and not comma:
+        # d3 reads no type as ".12~g". Excel has no significant-digit format,
+        # so show the full value instead of rounding it to fixed decimals.
+        body = "General"
 
     if ntype == "%":
         body = f"{body}%"
