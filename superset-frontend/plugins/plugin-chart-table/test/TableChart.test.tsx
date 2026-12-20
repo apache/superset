@@ -23,6 +23,7 @@ import {
   getTextColorForBackground,
   ObjectFormattingEnum,
   ColorSchemeEnum,
+  getBasicColorStyle,
 } from '@superset-ui/chart-controls';
 import { supersetTheme } from '@apache-superset/core/theme';
 import {
@@ -3483,7 +3484,8 @@ describe('plugin-chart-table', () => {
         const [styledCell] = screen.getAllByTitle('100');
         expect(styledCell).toHaveTextContent('↑100');
         expect(getComputedStyle(styledCell).background).toContain(
-          'rgba(0, 150, 0, 0.2)',
+          getBasicColorStyle(1, ColorSchemeEnum.Green, supersetTheme)
+            .backgroundColor,
         );
 
         // the row missing a formatter entry falls back to the row-level
@@ -3496,7 +3498,8 @@ describe('plugin-chart-table', () => {
           .find(cell => cell.querySelector('span'));
         expect(arrowCell).toHaveTextContent('↑110');
         expect(getComputedStyle(arrowCell!).background).toContain(
-          'rgba(0, 150, 0, 0.2)',
+          getBasicColorStyle(1, ColorSchemeEnum.Green, supersetTheme)
+            .backgroundColor,
         );
         // the fallback arrow itself must also keep the "increase" color --
         // asserting only the cell background would still pass if the arrow's
@@ -5060,4 +5063,51 @@ test('the generic bar stays out of a time-comparison column without an explicit 
   // The comparison colors own the cell background on this column, so the
   // global toggle alone must not paint a bar over it.
   expect(container.querySelectorAll('div.cell-bar').length).toBe(0);
+});
+
+test('positive/negative cell bars keep their tint for non-hex theme colors', () => {
+  const theme = {
+    ...supersetTheme,
+    colorSuccess: '#0a0',
+    colorError: 'rgb(200, 0, 0)',
+  };
+  const props = cellBarProps({
+    values: [5, -5],
+    showCellBars: true,
+    rule: [],
+    base: {
+      ...testData.raw,
+      rawFormData: { ...testData.raw.rawFormData, color_pn: true },
+    },
+  });
+  const { container } = render(
+    ProviderWrapper({
+      children: <TableChart {...props} sticky={false} />,
+      theme,
+    }),
+  );
+  // The bar's color comes from its own emotion class rule (cache key
+  // `test`), not an inline style; shared `.cell-bar` rules are skipped.
+  const barColor = (bar: Element | null) => {
+    const ownClasses = Array.from(bar!.classList)
+      .filter(cls => cls.startsWith('test-'))
+      .map(cls => `.${cls}`);
+    return Array.from(document.styleSheets)
+      .flatMap(sheet => Array.from(sheet.cssRules))
+      .filter(
+        rule =>
+          rule instanceof CSSStyleRule &&
+          rule.selectorText
+            .split(/[\s,>]+/)
+            .some(sel => ownClasses.includes(sel)),
+      )
+      .map(rule => rule.cssText.match(/background-color:\s*([^;]+)/)?.[1])
+      .find(Boolean);
+  };
+  const [positive, negative] = Array.from(
+    container.querySelectorAll('tbody tr'),
+  ).map(row => row.querySelector('td div.cell-bar'));
+
+  expect(barColor(positive)).toBe('rgba(0, 170, 0, 0.314)');
+  expect(barColor(negative)).toBe('rgba(200, 0, 0, 0.314)');
 });
