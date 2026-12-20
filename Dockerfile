@@ -221,10 +221,12 @@ RUN if [ "${BUILD_TRANSLATIONS}" = "true" ]; then \
 # python-common step that uses them (and every layer after it, `lean`'s
 # base.txt install included) stays cached when unrelated dev pins move.
 # greenlet is Playwright's one dependency; a new Playwright dependency
-# needs adding to this pattern. grep fails the build if a pin goes missing.
+# needs its own grep here. One grep per pin, so the build fails if either
+# pin goes missing.
 FROM python-base AS playwright-constraints
 RUN --mount=type=bind,source=requirements/development.txt,target=/run/locked/development.txt \
-    grep -E "^(playwright|greenlet)==" /run/locked/development.txt > /playwright-constraints.txt
+    grep -E "^playwright==" /run/locked/development.txt > /playwright-constraints.txt && \
+    grep -E "^greenlet==" /run/locked/development.txt >> /playwright-constraints.txt
 
 ######################################################################
 # Python APP common layer
