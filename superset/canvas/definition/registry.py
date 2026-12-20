@@ -23,12 +23,9 @@ into with ``@widget``; widget entities through a ``WidgetResolver``.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-
 from superset_core.canvas import WidgetResolver
-from superset_core.widgets import Widget
 
-WidgetTypes = Mapping[str, type[Widget]]
+from superset.widgets.registry import WidgetTypes
 
 
 def get_widget_types() -> WidgetTypes:
