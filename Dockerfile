@@ -26,6 +26,8 @@
 ARG PY_VER=3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 # uv release the Python stages install (from PyPI, refreshed by Renovate).
+# A PyPI version pin stands in for an image digest: PyPI files are immutable
+# and PyPI is already a build dependency.
 ARG UV_VERSION=0.13.13
 
 # If BUILDPLATFORM is null, set it to 'amd64' (or leave as is otherwise).
