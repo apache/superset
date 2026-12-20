@@ -68,7 +68,10 @@ export default function setupCodeOverrides(
 
 Some call sites read the registry once when their module first loads rather than
 on every render, so register overrides in `setupCodeOverrides` and not later in the
-page's life. Without a registered value, every point keeps Superset's default
+page's life. One exception: the database connection dialog's dynamic form reads
+`ssh_tunnel.form.switch` when the main bundle loads, before `setupCodeOverrides`
+runs, so an override registered there replaces the switch in the SQLAlchemy URI
+form only. Without a registered value, every point keeps Superset's default
 behavior. The full type of every key is `Extensions` in
 `superset-frontend/packages/superset-ui-core/src/ui-overrides/types.ts`.
 
@@ -98,7 +101,7 @@ renders instead of Superset's default.
 | `dashboard.slice.header.menu` | `(context: { sliceId, sliceName, dashboardId }) => MenuItem[]` | Each chart's more-options (…) menu on a dashboard | Adds the returned items at the top of the menu, followed by a divider. Items need their own `onClick`. An empty array or a non-array return adds nothing; a function that throws is logged and ignored. |
 | `explore.chart.header` | `ComponentType<ExploreChartHeaderProps>` | Above the chart in Explore | Replaces the wrapper around the chart's status pills (row count, timer, cached indicator), which are passed as `children`; render them to keep them. `ExploreChartHeaderProps` doesn't declare `children`, so type the component as `ComponentType<PropsWithChildren<ExploreChartHeaderProps>>`. Receives `chartId`, `queriesResponse`, `sliceFormData`, `queryFormData`, `latestQueryFormData`, `lastRendered`, `chartUpdateStartTime`, `chartUpdateEndTime`, `queryController` and `triggerQuery`. |
 | `load.drillby.options` | `(datasetId: number, formData) => Promise<JsonResponse>` | Drill by, in a chart's context menu | Replaces the request for the dataset's drill-by columns; the dataset is read from `response.json.result`. Column labels still come from Superset's API when it is reachable. Not used for semantic views. |
-| `filter.dateFilterControl` | `ComponentType<DateFilterControlProps>` | Time range control in Explore, ad hoc filters, the dashboard's native time range filter and its configuration, the time filter in the alert and report modal, and the dataset editor's default time filter | Replaces the date range control. Receives `name`, `value`, `onChange(timeRange)` and display props such as `overlayStyle` and `isOverflowingFilterBar`. |
+| `filter.dateFilterControl` | `ComponentType<DateFilterControlProps>` | Time range control in Explore, ad hoc filters, the dashboard's native time range filter and its configuration, the time filter in the alert and report modal, the dataset editor's default time filter, and Canvas time range filters (behind the `CANVAS` feature flag) | Replaces the date range control. Receives `name`, `value`, `onChange(timeRange)` and display props such as `overlayStyle` and `isOverflowingFilterBar`. |
 | `versionHistory.panel.footer` | `ComponentType<{ entityType }>` | Bottom of the chart and dashboard version history panel | Adds the component. See [Version history footer](./version-history.md). |
 
 ### Embedding
