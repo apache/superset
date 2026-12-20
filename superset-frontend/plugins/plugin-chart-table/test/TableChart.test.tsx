@@ -5096,6 +5096,43 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'keeps the sort on its column when the columns move (server pagination: %s)',
+  serverPagination => {
+    const savedSort = {
+      ownState: {
+        chartState: { sortModel: [{ colId: 'name', sort: 'desc' }] },
+        sortBy: [{ id: 'name', key: 'name', desc: true }],
+      },
+    };
+    const { data } = sortableProps(serverPagination);
+    const renderTable = (colnames: string[]) =>
+      ProviderWrapper({
+        children: (
+          <TableChart
+            {...sortableProps(serverPagination, {
+              ...savedSort,
+              queriesData: [
+                {
+                  ...testData.raw.queriesData[0],
+                  colnames,
+                  coltypes: colnames.map(() => GenericDataType.String),
+                  data,
+                },
+              ],
+            })}
+            sticky={false}
+          />
+        ),
+      });
+    const { rerender } = render(renderTable(['city', 'name']));
+    rerender(renderTable(['name', 'city']));
+
+    expect(screen.getByText('name').closest('th')).toHaveClass('is-sorted');
+    expect(screen.getByText('city').closest('th')).not.toHaveClass('is-sorted');
+  },
+);
+
 test('ignores a saved sort on a column the table no longer has', () => {
   const { container } = render(
     ProviderWrapper({

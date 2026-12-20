@@ -277,6 +277,7 @@ export default typedMemo(function DataTable<D extends object>({
     setPageSize: setPageSize_,
     wrapStickyTable,
     setColumnOrder,
+    setSortBy,
     allColumns,
     state: {
       pageIndex,
@@ -334,6 +335,13 @@ export default typedMemo(function DataTable<D extends object>({
       setColumnOrder(columnOrderKey ? columnOrderKey.split('\0') : []);
     }
   }, [columnOrderKey, resetColumnOrder, setColumnOrder]);
+
+  // the sort ids depend on the column position
+  useEffect(() => {
+    if (!isEqual(sortBy, sortByFromParent)) {
+      setSortBy(sortByFromParent);
+    }
+  }, [columnOrderKey]);
 
   const rowSignature = useMemo(
     // sort the rows by id to ensure the total is not recalculated when the rows are only reordered
