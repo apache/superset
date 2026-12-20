@@ -51,8 +51,8 @@ class SupersetAuthView(BaseSupersetView, AuthView):
         # bootstrap payload, so messages can't bleed between users.
         #
         # ``@has_access`` flashes "Access is Denied" before sending a
-        # logged-out user here. That message is dropped for every auth
-        # type: the user is only being asked to sign in.
+        # logged-out user here. That message is dropped whatever the auth
+        # type, since the user is only being asked to sign in.
         access_denied = ("danger", str(FLAMSG_ERR_SEC_ACCESS_DENIED))
         auth_messages = [
             flashed
