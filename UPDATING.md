@@ -24,6 +24,11 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The widget type API (`/api/v1/widgets/types` and `/api/v1/widgets/type/<widget_type>/…`)
+  is governed by the `Widget` permission, as the widget API is, instead of `Chart`: a
+  role reads it with `can_read` on `Widget`. Saved widgets, their APIs and their MCP
+  tools can also be turned on without Canvas, through the new `WIDGETS` feature flag;
+  `CANVAS` still turns them on.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named
