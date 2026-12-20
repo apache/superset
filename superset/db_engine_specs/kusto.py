@@ -147,13 +147,14 @@ class KustoSqlEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
     _time_grain_expressions = {
         None: "{col}",
         TimeGrain.SECOND: "DATEADD(second, \
-            'DATEDIFF(second, 2000-01-01', {col}), '2000-01-01')",
+            DATEDIFF(second, '2000-01-01', {col}), '2000-01-01')",
         TimeGrain.MINUTE: "DATEADD(minute, DATEDIFF(minute, 0, {col}), 0)",
         TimeGrain.FIVE_MINUTES: "DATEADD(minute, DATEDIFF(minute, 0, {col}) / 5 * 5, 0)",  # noqa: E501
         TimeGrain.TEN_MINUTES: "DATEADD(minute, \
             DATEDIFF(minute, 0, {col}) / 10 * 10, 0)",
         TimeGrain.FIFTEEN_MINUTES: "DATEADD(minute, \
             DATEDIFF(minute, 0, {col}) / 15 * 15, 0)",
+        TimeGrain.THIRTY_MINUTES: "DATEADD(minute, DATEDIFF(minute, 0, {col}) / 30 * 30, 0)",  # noqa: E501
         TimeGrain.HALF_HOUR: "DATEADD(minute, DATEDIFF(minute, 0, {col}) / 30 * 30, 0)",
         TimeGrain.HOUR: "DATEADD(hour, DATEDIFF(hour, 0, {col}), 0)",
         TimeGrain.DAY: "DATEADD(day, DATEDIFF(day, 0, {col}), 0)",
@@ -209,24 +210,16 @@ class KustoSqlEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
 
 
 class KustoKqlEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
-    """Azure Data Explorer engine spec using native KQL query language.
-
-    Note: Documentation is consolidated in KustoSqlEngineSpec (Azure Data Explorer).
-    This spec exists for runtime support of the kustokql driver.
-    """
+    """Azure Data Explorer engine spec using native KQL query language."""
 
     engine = "kustokql"
     engine_name = "Azure Data Explorer (KQL)"
     time_groupby_inline = True
-    allows_joins = True
-    allows_subqueries = True
-    allows_sql_comments = False
-    run_multiple_statements_as_one = True
 
     metadata = {
         "description": (
             "Azure Data Explorer (Kusto) using native Kusto Query Language (KQL) "
-            "for high-performance log and telemetry analytics."
+            "for fast, exploratory telemetry and log analytics."
         ),
         "logo": "kusto.png",
         "homepage_url": "https://azure.microsoft.com/en-us/products/data-explorer/",
@@ -249,19 +242,44 @@ class KustoKqlEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
             "client_secret": "Azure AD application secret",
             "tenant_id": "Azure AD tenant ID",
         },
+        "docs_url": "https://learn.microsoft.com/en-us/azure/data-explorer/",
+        "sqlalchemy_docs_url": "https://github.com/dodopizza/sqlalchemy-kusto",
+        "known_incompatibilities": [
+            {
+                "dependency": "SQLAlchemy 2.0",
+                "reason": (
+                    "setup.py on the sqlalchemy-kusto main branch hard-pins "
+                    "sqlalchemy==1.4.*; no SQLAlchemy 2.0 work has started."
+                ),
+                "tracking_url": "https://github.com/dodopizza/sqlalchemy-kusto",
+                "since": "2026-10-27",
+            }
+        ],
     }
+    allows_joins = True
+    allows_subqueries = True
+    allows_sql_comments = False
+    run_multiple_statements_as_one = True
 
     _time_grain_expressions = {
         None: "{col}",
         TimeGrain.SECOND: "bin({col},1s)",
+        TimeGrain.FIVE_SECONDS: "bin({col},5s)",
         TimeGrain.THIRTY_SECONDS: "bin({col},30s)",
         TimeGrain.MINUTE: "bin({col},1m)",
         TimeGrain.FIVE_MINUTES: "bin({col},5m)",
+        TimeGrain.TEN_MINUTES: "bin({col},10m)",
+        TimeGrain.FIFTEEN_MINUTES: "bin({col},15m)",
         TimeGrain.THIRTY_MINUTES: "bin({col},30m)",
         TimeGrain.HOUR: "bin({col},1h)",
+        TimeGrain.SIX_HOURS: "bin({col},6h)",
         TimeGrain.DAY: "startofday({col})",
         TimeGrain.WEEK: "startofweek({col})",
         TimeGrain.MONTH: "startofmonth({col})",
+        # KQL has no startofquarter(); integer division of ints truncates.
+        TimeGrain.QUARTER: (
+            "make_datetime(getyear({col}), toint((getmonth({col}) - 1) / 3 * 3 + 1), 1)"
+        ),
         TimeGrain.YEAR: "startofyear({col})",
     }
 

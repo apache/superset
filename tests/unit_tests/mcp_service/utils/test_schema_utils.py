@@ -274,11 +274,9 @@ class TestPydanticIntegration:
                 """Parse config from JSON or dict."""
                 return parse_json_or_passthrough(v, "config")
 
-        # Test with JSON string
         schema = TestSchema.model_validate({"config": '{"key": "value"}'})
         assert schema.config == {"key": "value"}
 
-        # Test with dict
         schema = TestSchema.model_validate({"config": {"key": "value"}})
         assert schema.config == {"key": "value"}
 
@@ -297,15 +295,12 @@ class TestPydanticIntegration:
                 """Parse items from various formats."""
                 return parse_json_or_list(v, "items")
 
-        # Test with JSON array
         schema = TestSchema.model_validate({"items": '["a", "b", "c"]'})
         assert schema.items == ["a", "b", "c"]
 
-        # Test with list
         schema = TestSchema.model_validate({"items": ["a", "b", "c"]})
         assert schema.items == ["a", "b", "c"]
 
-        # Test with CSV string
         schema = TestSchema.model_validate({"items": "a, b, c"})
         assert schema.items == ["a", "b", "c"]
 

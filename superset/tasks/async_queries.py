@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import threading
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Any, cast, Iterator, TYPE_CHECKING
 from uuid import UUID
 
@@ -27,6 +28,7 @@ from flask_appbuilder.security.sqla.models import User
 from flask_babel import gettext as _
 from superset_core.tasks.types import TaskOptions, TaskScope
 
+from superset.common.chart_data_timing import to_ms
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_serialization import (
     load_serialized_query,
@@ -41,8 +43,10 @@ from superset.exceptions import (
     SupersetException,
 )
 from superset.extensions import (
+    event_logger,
     security_manager,
 )
+from superset.semantic_layers.chart_types import validate_query_context_chart_type
 from superset.tasks.ambient_context import get_context
 from superset.tasks.decorators import task
 from superset.tasks.query_cancel import (
@@ -57,7 +61,20 @@ from superset.tasks.utils import (
     floored_status_cursor,
     SUBSCRIPTION_PRIVATE_NAMESPACE,
 )
-from superset.utils.core import override_user
+from superset.time_range_limits.enforcement import (
+    check_query_context_date_ranges,
+    limit_task_key,
+)
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
+from superset.time_range_limits.telemetry import limit_path
+from superset.utils.core import (
+    get_query_log_context,
+    override_query_log_context,
+    override_user,
+)
 
 if TYPE_CHECKING:
     from superset_core.tasks.models import Task as CoreTask
@@ -79,6 +96,10 @@ logger = logging.getLogger(__name__)
 # type is versioned to allow the serialization/execution contract to evolve.
 CHART_QUERY_TASK = "superset.query_object_v1"
 CACHE_KEY_PAYLOAD_KEY = "cache_key"
+# Task payload key holding the closed ``reason_code`` of a time range limit
+# rejection. On it the client re-sends its request, whose synchronous check
+# answers with the full error.
+TIME_RANGE_LIMIT_PAYLOAD_KEY = "time_range_limit_error"
 
 # Key under ``private["task"]`` holding the chart-data consumer list (see
 # ``ChartQueryConsumerPolicy``).
@@ -179,6 +200,17 @@ def _resolve_user(user_id: int | None, guest_token: "GuestToken | None") -> User
     return security_manager.get_anonymous_user()
 
 
+def _is_window_totals_frame(df: Any, page: "QueryObject") -> bool:
+    """Whether ``df`` has the shape only a window-totals query produces.
+
+    One row of sums whose every column is one of the page's metrics -- so no
+    grouping column of any kind (ad hoc, temporal). A divided column it does
+    not hold (a window that left out a non-numeric metric) is refused by the
+    page's ``contribution`` step, as on the synchronous path.
+    """
+    return len(df.index) == 1 and set(df.columns) <= set(page.metric_names)
+
+
 def _inject_contribution_totals(
     query_obj: "QueryObject", totals_cache_key: str
 ) -> None:
@@ -193,7 +225,7 @@ def _inject_contribution_totals(
     populated instead of re-running the totals query. ``contribution_totals`` is
     stripped from the cache key, so this affects only the result, not the key.
     """
-    from superset.common.query_context_processor import is_summable
+    from superset.common.query_context_processor import declares_window, is_summable
     from superset.common.utils.query_cache_manager import QueryCacheManager
 
     cache = QueryCacheManager.get(key=totals_cache_key, region=CacheRegion.DATA)
@@ -208,6 +240,14 @@ def _inject_contribution_totals(
             f"Contribution totals not found in cache under {totals_cache_key}"
         )
     df = cache.df
+    if declares_window(query_obj) and not _is_window_totals_frame(df, query_obj):
+        # The prerequisite did not compute window totals -- e.g. a worker from
+        # before this protocol ran the window query as an ordinary grouped read,
+        # which may also be truncated. Fail rather than cache page shares of a
+        # wrong denominator under the page's window-declaring key.
+        raise SupersetException(
+            f"Window totals expected but not found under {totals_cache_key}"
+        )
     totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
     for post_processing in query_obj.post_processing or []:
         if post_processing.get("operation") == "contribution":
@@ -426,6 +466,44 @@ def _capture_query_cancellation(query_context: "QueryContext") -> Iterator[None]
         yield
 
 
+def _log_async_query_event(
+    query_context: "QueryContext",
+    result: "QueryAcquisitionResult",
+    query_index: int | None = None,
+    is_totals_prerequisite: bool = False,
+    dashboard_id: int | None = None,
+) -> None:
+    """Record async miss latency in the event log (the 202 request row has none).
+
+    ``query_ms`` is Superset's wall-clock fetch time, not pure warehouse time.
+    Cache hits (no fetch) are not logged; a query that ran and came back failed is,
+    with its ``status``. Never fails the task.
+    """
+    try:
+        query_ns = result.timing.data_acquisition_ns
+        if query_ns is None:
+            return
+        status = result.payload.get("status")
+        slice_ = query_context.slice_
+        query_ms = cast(float, to_ms(query_ns))
+        event_logger.log_with_context(
+            action="async_chart_query",
+            duration=timedelta(milliseconds=query_ms),
+            log_to_statsd=False,
+            include_request_data=False,
+            job_id=str(get_context().task_uuid),
+            slice_id=slice_.id if slice_ else None,
+            dashboard_id=dashboard_id or get_query_log_context().get("dashboard_id"),
+            query_index=query_index,
+            is_totals_prerequisite=is_totals_prerequisite,
+            query_ms=query_ms,
+            status=str(status) if status else None,
+            cache_key=result.payload.get(CACHE_KEY_PAYLOAD_KEY),
+        )
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Failed to log async chart query event", exc_info=True)
+
+
 @task(
     name=CHART_QUERY_TASK,
     scope=TaskScope.SHARED,
@@ -437,6 +515,7 @@ def execute_chart_query(
     guest_token: "GuestToken | None" = None,
     requires_totals: bool = False,
     is_totals_prerequisite: bool = False,
+    query_log_context: dict[str, Any] | None = None,
 ) -> None:
     """Execute a single chart-data query and cache it under its query_cache_key.
 
@@ -450,8 +529,12 @@ def execute_chart_query(
     """
     from superset.charts.data.form_data import set_query_context_form_data
 
-    with override_user(_resolve_user(user_id, guest_token), force=False):
+    with (
+        override_user(_resolve_user(user_id, guest_token), force=False),
+        override_query_log_context(query_log_context),
+    ):
         query_context = load_serialized_query(serialized_query)
+        validate_query_context_chart_type(query_context)
         # Re-establish ``g.form_data`` from the serialized payload. There is no
         # request context in the worker, and Jinja helpers (``filter_values``,
         # ``url_param``, ``get_filters``) resolve form data from ``g`` via
@@ -481,6 +564,7 @@ def execute_chart_query(
         query_obj.force_nonce = str(get_context().task_uuid)
         if requires_totals:
             _inject_contribution_totals(query_obj, _get_dependency_cache_key())
+        _check_time_range_limits(query_context)
         # Executes on cache miss and writes CacheRegion.DATA under query_cache_key.
         try:
             with _capture_query_cancellation(query_context):
@@ -513,6 +597,33 @@ def execute_chart_query(
             get_context().update_task(
                 payload={CACHE_KEY_PAYLOAD_KEY: cache_key}, immediate=True
             )
+        _log_async_query_event(
+            query_context,
+            result,
+            serialized_query.get("query_index"),
+            is_totals_prerequisite,
+            serialized_query.get("dashboard_id"),
+        )
+
+
+def _check_time_range_limits(query_context: "QueryContext") -> None:
+    """Check the query against the time range limits again before its SQL,
+    as they may have tightened while it was queued. Publishes the rejection's
+    closed reason code in the task payload, then fails the task."""
+    try:
+        with limit_path("async_worker"):
+            check_query_context_date_ranges(query_context)
+            query_context.check_annotation_layers()
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as error:
+        get_context().update_task(
+            payload={
+                TIME_RANGE_LIMIT_PAYLOAD_KEY: (error.error.extra or {}).get(
+                    "reason_code"
+                )
+            },
+            immediate=True,
+        )
+        raise
 
 
 def _query_task_cache_key(query_context: "QueryContext", index: int) -> str | None:
@@ -526,6 +637,19 @@ def _query_task_cache_key(query_context: "QueryContext", index: int) -> str | No
     query_obj = query_context.queries[index]
     query_obj.validate()
     return query_context.query_cache_key(query_obj)
+
+
+def _query_task_keys(query_context: "QueryContext") -> list[str | None]:
+    """Each query's SHARED task key: its cache key, plus the dashboard whose time
+    range limits apply while they are on (see ``limit_task_key``), so a
+    task's re-check holds for every request that joins it."""
+    keys = [
+        _query_task_cache_key(query_context, index)
+        for index in range(len(query_context.queries))
+    ]
+    if (limit_key := limit_task_key(query_context)) is None:
+        return keys
+    return [f"{key}:{limit_key}" if key is not None else None for key in keys]
 
 
 def submit_chart_data_query_tasks(
@@ -569,6 +693,15 @@ def submit_chart_data_query_tasks(
     # helper so it can't sit after a same-second change under the metastore's
     # ``changed_on`` precision (see floored_status_cursor).
     poll_cursor = floored_status_cursor()
+    request_log_context = get_query_log_context()
+    query_log_context = (
+        request_log_context if current_app.config["QUERY_LOG_COMMENT_FUNC"] else None
+    )
+    # Carried in the serialized query so the worker's event row has the id the
+    # request resolved (URL ``dashboard_id`` argument or body), which never
+    # reaches the worker's ``g.form_data``, whether or not QUERY_LOG_COMMENT_FUNC
+    # forwards the log context.
+    dashboard_id = request_log_context.get("dashboard_id")
 
     queries = query_context.queries
     # Contribution queries normalize against a shared totals row. Identify the coupling
@@ -576,11 +709,10 @@ def submit_chart_data_query_tasks(
     # its dependents read).
     needs_totals, totals_idx = query_context.prepare_contribution_totals()
 
-    query_cache_keys = [
-        _query_task_cache_key(query_context, index) for index in range(len(queries))
-    ]
+    query_cache_keys = _query_task_keys(query_context)
     serialized_queries = [
-        serialize_query(query_context, index) for index in range(len(queries))
+        serialize_query(query_context, index, dashboard_id)
+        for index in range(len(queries))
     ]
 
     def _needs_prerequisite_totals(index: int) -> bool:
@@ -623,6 +755,7 @@ def submit_chart_data_query_tasks(
             guest_token,
             _needs_prerequisite_totals(index),
             **({"is_totals_prerequisite": True} if is_totals_prerequisite else {}),
+            **({"query_log_context": query_log_context} if query_log_context else {}),
             options=TaskOptions(
                 task_key=task_key,
                 task_name=_task_name(index),

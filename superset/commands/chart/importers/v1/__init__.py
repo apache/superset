@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from marshmallow import Schema
@@ -34,6 +35,7 @@ from superset.commands.chart.importers.v1.utils import (
 from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.importers.v1 import ImportModelsCommand
+from superset.commands.importers.v1.errors import import_error_context
 from superset.commands.importers.v1.utils import import_tag
 from superset.commands.utils import update_chart_config_dataset
 from superset.connectors.sqla.models import SqlaTable
@@ -47,6 +49,8 @@ from superset.semantic_layers.import_export import (
     resolve_bundle_references,
 )
 from superset.subjects.utils import get_default_viewers_for_current_user
+
+logger = logging.getLogger(__name__)
 
 
 class ImportChartsCommand(ImportModelsCommand):
@@ -97,10 +101,15 @@ class ImportChartsCommand(ImportModelsCommand):
 
         # import related databases
         database_ids: dict[str, int] = {}
+        database_configs: dict[str, dict[str, Any]] = {}
         for file_name, config in configs.items():
             if file_name.startswith("databases/") and config["uuid"] in database_uuids:
-                database = import_database(config, overwrite=False)
+                # Keep engine metadata after import_database consumes the config.
+                database_config = config.copy()
+                with import_error_context(file_name, database_config):
+                    database = import_database(config, overwrite=False)
                 database_ids[str(database.uuid)] = database.id
+                database_configs[str(database.uuid)] = database_config
 
         # import datasets with the correct parent ref
         datasets: dict[str, SqlaTable] = {}
@@ -110,7 +119,10 @@ class ImportChartsCommand(ImportModelsCommand):
                 and config["database_uuid"] in database_ids
             ):
                 config["database_id"] = database_ids[config["database_uuid"]]
-                dataset: SqlaTable = import_dataset(config, overwrite=False)
+                with import_error_context(
+                    file_name, database_configs[config["database_uuid"]]
+                ):
+                    dataset: SqlaTable = import_dataset(config, overwrite=False)
                 # Key on the bundle's own uuid, which is what the bundle's
                 # charts reference. An import that resolves onto an existing
                 # dataset by physical identity returns a row whose uuid
@@ -121,7 +133,8 @@ class ImportChartsCommand(ImportModelsCommand):
         annotation_layer_ids: dict[str, int] = {}
         for file_name, config in configs.items():
             if file_name.startswith("annotation_layers/"):
-                layer = import_annotation_layer(config, overwrite=overwrite)
+                with import_error_context(file_name):
+                    layer = import_annotation_layer(config, overwrite=overwrite)
                 annotation_layer_ids[str(layer.uuid)] = layer.id
 
         # Resolve the creator's default viewers once for the whole bundle
@@ -129,7 +142,17 @@ class ImportChartsCommand(ImportModelsCommand):
         default_viewers = get_default_viewers_for_current_user()
 
         # import charts with the correct parent ref
+        # Per-chart query_context synthesis outcome, for operator visibility of a
+        # bulk import: how many charts were made queryable, left as-is,
+        # or classified non-derivable. Logged as a one-line summary below.
+        n_queryable = 0
+        n_preserved = 0
+        n_non_derivable = 0
         chart_configs: list[dict[str, Any]] = []
+        # Pre-import query_context presence per chart UUID, captured before the
+        # import synthesizes one, so the summary counts what THIS import did
+        # rather than a pre-existing context (#33615 review).
+        had_query_context: dict[str, bool] = {}
         for file_name, config in configs.items():
             if file_name.startswith("charts/") and (
                 "datasource_ref" in config or config.get("dataset_uuid") in datasets
@@ -149,6 +172,12 @@ class ImportChartsCommand(ImportModelsCommand):
                         "datasource_type": "table",
                         "datasource_name": dataset.table_name,
                     }
+                # Snapshot the pre-import context state before the import
+                # synthesizes into config["query_context"] (import_charts calls
+                # import_chart, which mutates config in place).
+                had_query_context[str(config["uuid"])] = bool(
+                    config.get("query_context")
+                )
                 chart_configs.append(update_chart_config_dataset(config, dataset_dict))
 
         # Charts bundled only as annotation sources are reused when they exist,
@@ -173,16 +202,41 @@ class ImportChartsCommand(ImportModelsCommand):
         )
 
         # annotation source charts are imported before the charts using them
-        for config, chart in import_charts(
-            chart_configs,
-            overwrite=overwrite,
-            default_viewers=default_viewers,
-            annotation_layer_ids=annotation_layer_ids,
-            dependency_chart_uuids=dependency_chart_uuids,
-        ):
+        with import_error_context("chart bundle"):
+            imported_charts = import_charts(
+                chart_configs,
+                overwrite=overwrite,
+                default_viewers=default_viewers,
+                annotation_layer_ids=annotation_layer_ids,
+                dependency_chart_uuids=dependency_chart_uuids,
+            )
+        for config, chart in imported_charts:
             if str(config["uuid"]) in reused_chart_uuids:
                 continue
+            # Count the query_context synthesis outcome from what was persisted.
+            # ``import_chart`` synthesizes onto a deep-copied config (via
+            # ``migrate_chart``) and ``import_charts`` yields the caller's
+            # ORIGINAL config, so ``config.get("query_context")`` is falsy for a
+            # freshly synthesized chart; read the persisted ``chart`` instead so
+            # synthesized charts count as queryable, not non-derivable (#33615
+            # review). Keyed off the pre-import snapshot so a chart that already
+            # had a context is counted as preserved, not as newly synthesized.
+            if had_query_context.get(str(config["uuid"])):
+                n_preserved += 1
+            elif chart.query_context:
+                n_queryable += 1
+            else:
+                n_non_derivable += 1
             # Handle tags using import_tag function
             if feature_flag_manager.is_feature_enabled("TAGGING_SYSTEM"):
                 if "tags" in config:
                     import_tag(config["tags"], contents, chart.id, "chart", db.session)
+
+        if n_queryable or n_preserved or n_non_derivable:
+            logger.info(
+                "Chart import query_context synthesis: "
+                "%d queryable, %d preserved, %d non-derivable",
+                n_queryable,
+                n_preserved,
+                n_non_derivable,
+            )

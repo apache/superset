@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-19 09:45+1100\n"
+"POT-Creation-Date: 2026-12-19 08:12+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -92,26 +92,11 @@ msgstr ""
 msgid " at line %(line)d"
 msgstr ""
 
-msgid " expression which needs to adhere to the "
-msgstr ""
-
 msgid " for details."
 msgstr ""
 
 #, python-format
 msgid " near '%(highlight)s'"
-msgstr ""
-
-msgid ""
-" standard to ensure that the lexicographical ordering\n"
-"                      coincides with the chronological ordering. If the\n"
-"                      timestamp format does not adhere to the ISO 8601 standard\n"
-"                      you will need to define an expression and type for\n"
-"                      transforming the string into a date or timestamp. Note\n"
-"                      currently time zones are not supported. If time is stored\n"
-"                      in epoch format, put `epoch_s`, `epoch_ms` or `epoch_us`. If no pattern\n"
-"                      is specified we fall back to using the optional defaults on a per\n"
-"                      database/column name level via the extra parameter."
 msgstr ""
 
 msgid " to add calculated columns"
@@ -150,19 +135,19 @@ msgstr ""
 msgid "% calculation"
 msgstr ""
 
-#, python-format
+#, no-python-format
 msgid "% of"
 msgstr ""
 
-#, python-format
+#, no-python-format
 msgid "% of column"
 msgstr ""
 
-#, python-format
+#, no-python-format
 msgid "% of column total"
 msgstr ""
 
-#, python-format
+#, no-python-format
 msgid "% of grand total"
 msgstr ""
 
@@ -170,7 +155,7 @@ msgstr ""
 msgid "% of parent"
 msgstr ""
 
-#, python-format
+#, no-python-format
 msgid "% of row total"
 msgstr ""
 
@@ -179,7 +164,39 @@ msgid "% of total"
 msgstr ""
 
 #, python-format
-msgid "%(alertType)s \"%(alertName)s\" triggered successfully"
+msgid "%(chart)s (%(range)s)"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s (%(range)s): %(message)s"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: Time range limits could not be checked for this chart."
+msgstr ""
+
+#, python-format
+msgid "%(charts)s can't be limited: its dataset has no time column."
+msgid_plural "%(charts)s can't be limited: their datasets have no time column."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(charts)s uses its own time range, longer than %(limit)s. Viewers see \"Waiting for a valid time range\" on it until you change it."
+msgid_plural "%(charts)s use their own time range, longer than %(limit)s. Viewers see \"Waiting for a valid time range\" on them until you change it."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
 msgstr ""
 
 #, python-format
@@ -201,11 +218,79 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%(count)s more"
+msgid_plural "%(count)s more"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(dataset)s: %(rules)s"
+msgstr ""
+
+#, python-format
 msgid "%(dialect)s cannot be used as a data source for security reasons."
 msgstr ""
 
 #, python-format
+msgid "%(duration)s after %(time)s"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s ago"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s before %(time)s"
+msgstr ""
+
+#, python-format
+msgid "%(duration)s from now"
+msgstr ""
+
+#, python-format
+msgid "%(engine)s doesn't support partition filter mapping, so charts won't mirror filters onto the partition column."
+msgstr ""
+
+#, python-format
+msgid "%(fields)s can't be combined with the other selected fields. Remove it, or choose fields the semantic view relates."
+msgid_plural "%(fields)s can't be combined with the other selected fields. Remove them, or choose fields the semantic view relates."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(fields)s can't be reached from the selected metrics. Remove it, or choose a dimension these metrics share."
+msgid_plural "%(fields)s can't be reached from the selected metrics. Remove them, or choose dimensions these metrics share."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(file)s (database \"%(name)s\")"
+msgstr ""
+
+#, python-format
+msgid "%(first)s and %(last)s"
+msgstr ""
+
+#. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
+#. parameter name except the last one, which is %(lastSuggestion)s.
+#, python-format
+msgid "%(firstSuggestions)s or %(lastSuggestion)s instead of \"%(undefinedParameter)s\"?"
+msgstr ""
+
+#, python-format
+msgid "%(global)s and %(dashboard)s; both enforced"
+msgstr ""
+
+#, python-format
 msgid "%(label)s file"
+msgstr ""
+
+#, python-format
+msgid "%(length)s, longer than this dashboard allows (%(limit)s)"
+msgstr ""
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
 msgstr ""
 
 #, python-format
@@ -255,6 +340,58 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%(num)s day"
+msgid_plural "%(num)s days"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s hour"
+msgid_plural "%(num)s hours"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s minute"
+msgid_plural "%(num)s minutes"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s month"
+msgid_plural "%(num)s months"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s quarter"
+msgid_plural "%(num)s quarters"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s second"
+msgid_plural "%(num)s seconds"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s week"
+msgid_plural "%(num)s weeks"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(num)s year"
+msgid_plural "%(num)s years"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr ""
 
@@ -267,6 +404,10 @@ msgid "%(prefix)sResults truncated to %(row_count)s rows due to memory constrain
 msgstr ""
 
 #, python-format
+msgid "%(reason)s Ask the asset owner or an administrator for the required access, then retry."
+msgstr ""
+
+#, python-format
 msgid "%(report_type)s schedule frequency exceeding limit. Please configure a schedule with a minimum interval of %(minimum_interval)d minutes per execution."
 msgstr ""
 
@@ -275,10 +416,45 @@ msgid "%(rows)d rows returned"
 msgstr ""
 
 #, python-format
-msgid "%(suggestion)s instead of \"%(undefinedParameter)s?\""
-msgid_plural "%(firstSuggestions)s or %(lastSuggestion)s instead of \"%(undefinedParameter)s\"?"
-msgstr[0] ""
-msgstr[1] ""
+msgid "%(rule)s %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s %(limit)s (both limits apply)"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s quantity"
+msgstr ""
+
+#, python-format
+msgid "%(rule)s unit"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
+#. i18n: %(suggestion)s is one quoted parameter name.
+#, python-format
+msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
+msgstr ""
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid "%(username)s is named in %(setting)s; change that setting before deleting the account."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -292,11 +468,43 @@ msgid "%s %s"
 msgstr ""
 
 #, python-format
+msgid "%s (%s → %s)"
+msgstr ""
+
+#, python-format
+msgid "%s (Bot installation required)"
+msgstr ""
+
+#, python-format
 msgid "%s (Draft)"
 msgstr ""
 
 #, python-format
+msgid "%s (Unavailable)"
+msgstr ""
+
+#, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
+msgstr ""
+
+#, python-format
 msgid "%s (copy from %s)"
+msgstr ""
+
+#, python-format
+msgid "%s (missing)"
+msgstr ""
+
+#, python-format
+msgid "%s (now temporal)"
+msgstr ""
+
+#, python-format
+msgid "%s (semantic view, not selectable)"
 msgstr ""
 
 #, python-format
@@ -386,14 +594,34 @@ msgid "%s aggregates(s)"
 msgstr ""
 
 #, python-format
+msgid "%s bytes"
+msgstr ""
+
+#, python-format
+msgid "%s change(s)"
+msgstr ""
+
+#, python-format
 msgid "%s chart"
 msgid_plural "%s charts"
 msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%s chart updated"
 msgid_plural "%s charts updated"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s chart, dashboard or filter uses this semantic view and will show an error until it is restored."
+msgid_plural "%s charts, dashboards or filters use this semantic view and will show an error until it is restored."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -405,6 +633,10 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s column(s)"
+msgstr ""
+
+#, python-format
+msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
 #, python-format
@@ -438,6 +670,18 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s details"
+msgstr ""
+
+#, python-format
+msgid "%s expired"
+msgstr ""
+
+#, python-format
+msgid "%s expires soon"
+msgstr ""
+
+#, python-format
 msgid "%s field"
 msgid_plural "%s fields"
 msgstr[0] ""
@@ -451,6 +695,10 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s imported"
+msgstr ""
+
+#, python-format
+msgid "%s is required"
 msgstr ""
 
 #, python-format
@@ -474,6 +722,18 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%s metric"
 msgid_plural "%s metrics"
 msgstr[0] ""
@@ -486,10 +746,8 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
-msgid "%s of the selected items is a semantic view, which cannot be archived: it will be deleted permanently and cannot be recovered."
-msgid_plural "%s of the selected items are semantic views, which cannot be archived: they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-msgstr[1] ""
+msgid "%s ms"
+msgstr ""
 
 #, python-format
 msgid "%s operator(s)"
@@ -554,6 +812,10 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s selected"
+msgstr ""
+
+#, python-format
 msgid "%s semantic view(s) added"
 msgstr ""
 
@@ -571,6 +833,14 @@ msgstr ""
 
 #, python-format
 msgid "%s updated"
+msgstr ""
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
 msgstr ""
 
 #, python-format
@@ -690,6 +960,12 @@ msgstr ""
 msgid "0 Selected"
 msgstr ""
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr ""
 
@@ -790,6 +1066,9 @@ msgstr ""
 msgid "1T"
 msgstr ""
 
+msgid "2 (smoother)"
+msgstr ""
+
 msgid "2 years"
 msgstr ""
 
@@ -797,9 +1076,6 @@ msgid "2 years ago"
 msgstr ""
 
 msgid "2/98 percentiles"
-msgstr ""
-
-msgid "22"
 msgstr ""
 
 msgid "24 hours"
@@ -971,13 +1247,34 @@ msgstr ""
 msgid "A chart on this dashboard or in this version was permanently deleted while the dashboard was being restored, so nothing was changed. Please try again."
 msgstr ""
 
+#, python-format
+msgid "A chart on this dashboard uses a time range longer than this dashboard allows (%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid "A chart on this dashboard uses a time range that ends later than this dashboard allows (%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid "A chart on this dashboard uses a time range that starts earlier than this dashboard allows (%(limit)s)."
+msgstr ""
+
 msgid "A comma separated list of columns that should be parsed as dates"
 msgstr ""
 
 msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr ""
 
+msgid "A configured Teams destination key is required"
+msgstr ""
+
 msgid "A dashboard filter or display control has incompatible semantic selections. Dynamic group-by is unsupported on versioned semantic views; remove this chart from that control's scope. For other filters or controls, reset and reselect fields or saved values. If it targets another semantic view, remove this chart from its scope."
+msgstr ""
+
+msgid "A database error occurred. Please try again shortly."
+msgstr ""
+
+msgid "A database operation failed. Test the destination database connection and check its credentials and permissions. If it still fails, contact an administrator with the reference below."
 msgstr ""
 
 msgid "A database port is required when connecting via SSH Tunnel."
@@ -994,6 +1291,9 @@ msgstr ""
 
 #, python-brace-format
 msgid "A dictionary with column names and their data types if you need to change the defaults. Example: {\"user_id\":\"int\"}. Check Python's Pandas library for supported data types."
+msgstr ""
+
+msgid "A download reason is required"
 msgstr ""
 
 msgid "A filter value carrying a UTC offset is not mirrored: a transform is evaluated in the database's own time frame, so the mirrored predicate could ask for a partition the matching rows are not in. Write the bound without an offset to mirror this filter."
@@ -1092,7 +1392,13 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr ""
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
+msgstr ""
+
+msgid "A referenced database, schema, or table is unavailable. Check that it exists in the destination connection and that the database account can access it, then retry."
 msgstr ""
 
 #, python-format
@@ -1108,7 +1414,13 @@ msgstr ""
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid "A semantic layer cannot be deleted while it contains semantic views. Its semantic views could not be listed."
+msgstr ""
+
 msgid "A semantic query filter is invalid. Check its operator and values, then try again."
+msgstr ""
+
+msgid "A semantic view with the same name and definition already exists in this semantic layer. Delete or rename it before restoring this one."
 msgstr ""
 
 msgid "A semantic view's provider query is produced when the chart runs and returned with its data."
@@ -1163,6 +1475,12 @@ msgid ""
 msgstr ""
 
 msgid "A-Z"
+msgstr ""
+
+msgid "AI"
+msgstr ""
+
+msgid "AI assistant"
 msgstr ""
 
 msgid "AND"
@@ -1228,7 +1546,10 @@ msgstr ""
 msgid "Access token"
 msgstr ""
 
-msgid "Account"
+msgid "Accessible"
+msgstr ""
+
+msgid "Account identifier"
 msgstr ""
 
 msgid "Action"
@@ -1328,9 +1649,6 @@ msgstr ""
 msgid "Add a new tab to create SQL Query"
 msgstr ""
 
-msgid "Add additional custom parameters"
-msgstr ""
-
 msgid "Add alert"
 msgstr ""
 
@@ -1352,6 +1670,9 @@ msgstr ""
 msgid "Add another notification method"
 msgstr ""
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr ""
 
@@ -1368,6 +1689,9 @@ msgid "Add colors to cell bars for +/- for all columns"
 msgstr ""
 
 msgid "Add columns to filter by. When typing or pasting filter values, commas will separate values into multiple entries. To include a comma within a value, wrap it in double quotes: \"San Francisco, CA\""
+msgstr ""
+
+msgid "Add condition"
 msgstr ""
 
 msgid "Add cross-filter"
@@ -1417,6 +1741,9 @@ msgstr ""
 msgid "Add item"
 msgstr ""
 
+msgid "Add level"
+msgstr ""
+
 msgid "Add metric"
 msgstr ""
 
@@ -1451,6 +1778,12 @@ msgid "Add required control values to preview chart"
 msgstr ""
 
 msgid "Add required control values to save chart"
+msgstr ""
+
+msgid "Add semantic views"
+msgstr ""
+
+msgid "Add semantic views to chart its metrics and dimensions."
 msgstr ""
 
 msgid "Add service credentials"
@@ -1491,6 +1824,12 @@ msgid "Added %s '%s'"
 msgstr ""
 
 #, python-format
+msgid "Added %s widget"
+msgid_plural "Added %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "Added '%s' dimension"
 msgstr ""
 
@@ -1520,10 +1859,8 @@ msgid_plural "Added to %s dashboards"
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "Additional Parameters"
-msgstr ""
-
-msgid "Additional fields may be required"
+#, python-format
+msgid "Added: %s"
 msgstr ""
 
 msgid "Additional information"
@@ -1553,10 +1890,26 @@ msgstr ""
 msgid "Adhoc metric aggregate is invalid"
 msgstr ""
 
+msgid "Adjust and copy"
+msgstr ""
+
+msgid "Adjust and import"
+msgstr ""
+
+msgid "Adjust and import to import with these changes, or cancel to import nothing."
+msgstr ""
+
 msgid "Adjust how this database will interact with SQL Lab."
 msgstr ""
 
 msgid "Adjust performance settings of this database."
+msgstr ""
+
+msgid "Adjust time ranges?"
+msgstr ""
+
+#, python-format
+msgid "Admin limit: %(limits)s."
 msgstr ""
 
 msgid "Advanced"
@@ -1598,13 +1951,17 @@ msgstr ""
 msgid "Affected Datasets"
 msgstr ""
 
-msgid "Affected semantic views"
-msgstr ""
-
 msgid "After"
 msgstr ""
 
 msgid "After making the changes, copy the query and paste in the virtual dataset SQL snippet settings."
+msgstr ""
+
+#, python-format
+msgid "After the latest end allowed (%(date)s)"
+msgstr ""
+
+msgid "After today"
 msgstr ""
 
 msgid "Aggregate"
@@ -1637,6 +1994,13 @@ msgstr ""
 msgid "Alert"
 msgstr ""
 
+#, python-format
+msgid "Alert \"%(alertName)s\" triggered successfully"
+msgstr ""
+
+msgid "Alert History Chart"
+msgstr ""
+
 msgid "Alert Triggered, In Grace Period"
 msgstr ""
 
@@ -1647,6 +2011,9 @@ msgid "Alert contents"
 msgstr ""
 
 msgid "Alert ended grace period."
+msgstr ""
+
+msgid "Alert execution failed. Contact the alert owner for details."
 msgstr ""
 
 msgid "Alert failed"
@@ -1665,6 +2032,9 @@ msgid "Alert minimum interval"
 msgstr ""
 
 msgid "Alert name"
+msgstr ""
+
+msgid "Alert name is required"
 msgstr ""
 
 msgid "Alert on grace period"
@@ -1767,10 +2137,16 @@ msgstr ""
 msgid "All groupable columns"
 msgstr ""
 
+msgid "All levels come from this dataset. Each child row is linked to its parent. Parent columns must be the same on every row. Child level columns must be the same on every dataset row for one child ID; otherwise the count and Load more can disagree."
+msgstr ""
+
 msgid "All panels"
 msgstr ""
 
 msgid "All records"
+msgstr ""
+
+msgid "All selected tables already have datasets."
 msgstr ""
 
 msgid "All time"
@@ -1818,6 +2194,9 @@ msgstr ""
 msgid "Allow the execution of DDL (Data Definition Language: CREATE, DROP, TRUNCATE, etc.) and DML (Data Modification Language: INSERT, UPDATE, DELETE, etc)"
 msgstr ""
 
+msgid "Allow these addresses in your firewall or network policy."
+msgstr ""
+
 msgid "Allow this database to be explored"
 msgstr ""
 
@@ -1836,10 +2215,13 @@ msgstr ""
 msgid "Alphabetical"
 msgstr ""
 
+msgid "Already a dataset (will be skipped)"
+msgstr ""
+
 msgid "Already at this version"
 msgstr ""
 
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles."
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
 msgid "Also overwrite all assets (charts, datasets and databases)"
@@ -1865,7 +2247,16 @@ msgstr ""
 msgid "An alert named \"%(name)s\" already exists"
 msgstr ""
 
+msgid "An alert or report uses this semantic view. Remove or repoint it before archiving the view."
+msgstr ""
+
+msgid "An archived semantic view has the same name and definition. Restore it from Recently Archived, or delete it permanently."
+msgstr ""
+
 msgid "An enclosed time range (both start and end) must be specified when using a Time Comparison."
+msgstr ""
+
+msgid "An end date is required."
 msgstr ""
 
 msgid "An engine must be specified when passing individual parameters to a database."
@@ -1875,6 +2266,10 @@ msgid "An error has occurred"
 msgstr ""
 
 msgid "An error occurred"
+msgstr ""
+
+#, python-format
+msgid "An error occurred (status %s)"
 msgstr ""
 
 msgid "An error occurred saving dataset"
@@ -2017,6 +2412,10 @@ msgid "An error occurred while fetching function names."
 msgstr ""
 
 #, python-format
+msgid "An error occurred while fetching modifiers: %s"
+msgstr ""
+
+#, python-format
 msgid "An error occurred while fetching row level security subject values: %s"
 msgstr ""
 
@@ -2075,6 +2474,10 @@ msgstr ""
 
 #, python-format
 msgid "An error occurred while importing %s: %s"
+msgstr ""
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
 msgstr ""
 
 msgid "An error occurred while loading SQL Lab. This may be caused by a corrupted query state."
@@ -2150,6 +2553,9 @@ msgid "An export for this dashboard is already in progress."
 msgstr ""
 
 msgid "An unexpected error occurred"
+msgstr ""
+
+msgid "An unexpected error occurred. Contact an administrator with this reference and the time of the import."
 msgstr ""
 
 msgid "Anchor to"
@@ -2274,6 +2680,9 @@ msgstr ""
 msgid "Another save is in progress for this dataset. Retry the same request."
 msgstr ""
 
+msgid "Another tab at this level already uses this URL name."
+msgstr ""
+
 msgid "Ant Design Theme Editor"
 msgstr ""
 
@@ -2292,10 +2701,7 @@ msgstr ""
 msgid "Any dashboards using this theme will be automatically dissociated from it."
 msgstr ""
 
-msgid "Any databases that allow connections via SQL Alchemy URIs can be added. "
-msgstr ""
-
-msgid "Any databases that allow connections via SQL Alchemy URIs can be added. Learn about how to connect a database driver "
+msgid "Any database with a SQLAlchemy URI can be added."
 msgstr ""
 
 msgid "Application default"
@@ -2324,7 +2730,7 @@ msgstr ""
 msgid "Applied filters: %s"
 msgstr ""
 
-msgid "Applies only when \"Cell bars\" formatting is selected: the background of the histogram columns is displayed if the \"Show cell bars\" flag is enabled."
+msgid "Applies only when \"Cell bars\" formatting is selected: cells matching the rule draw a bar even with \"Show cell bars\" off; enabling that flag also draws bars for the whole column."
 msgstr ""
 
 msgid "Apply"
@@ -2334,6 +2740,9 @@ msgid "Apply Filter"
 msgstr ""
 
 msgid "Apply another dashboard filter"
+msgstr ""
+
+msgid "Apply conditional color formatting to columns"
 msgstr ""
 
 msgid "Apply conditional color formatting to metric"
@@ -2348,10 +2757,19 @@ msgstr ""
 msgid "Apply custom CSS to the dashboard. Use class names or element selectors to target specific components."
 msgstr ""
 
+msgid "Apply date filter to children"
+msgstr ""
+
 msgid "Apply filters"
 msgstr ""
 
 msgid "Apply metrics on"
+msgstr ""
+
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgstr ""
+
+msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
 msgid "April"
@@ -2377,6 +2795,15 @@ msgstr ""
 msgid "Archive selected dashboards?"
 msgstr ""
 
+#, python-format
+msgid "Archive the other semantic view, %s? You can restore it from Recently Archived."
+msgid_plural "Archive the other semantic views, %s? You can restore them from Recently Archived."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 msgid "Archived"
 msgstr ""
 
@@ -2385,10 +2812,15 @@ msgid "Archived %s item(s)"
 msgstr ""
 
 #, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr ""
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Archived by"
+msgstr ""
+
+msgid "Archived charts and dashboards may still depend on this dataset, including assets you cannot view. Archiving or permanently deleting this dataset can prevent those assets from working after they are recovered."
 msgstr ""
 
 msgid "Archived items must be recovered before they can be opened."
@@ -2396,6 +2828,9 @@ msgstr ""
 
 #, python-format
 msgid "Archived: %s"
+msgstr ""
+
+msgid "Archiving is blocked while an alert or report uses a selected semantic view. Charts and dashboards on archived semantic views show an error until the views are restored."
 msgstr ""
 
 msgid "Archiving or deleting this chart will be blocked while the following alerts or reports use it. Detach or delete them first."
@@ -2419,6 +2854,9 @@ msgid "Are you sure you want to delete the selected %s?"
 msgstr ""
 
 msgid "Are you sure you want to delete the selected annotations?"
+msgstr ""
+
+msgid "Are you sure you want to delete the selected canvases?"
 msgstr ""
 
 msgid "Are you sure you want to delete the selected charts?"
@@ -2495,6 +2933,10 @@ msgstr ""
 msgid "Arrow"
 msgstr ""
 
+#, python-format
+msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
+msgstr ""
+
 msgid "Assign a set of parameters as"
 msgstr ""
 
@@ -2507,10 +2949,16 @@ msgstr ""
 msgid "Asynchronous query execution"
 msgstr ""
 
+msgid "At least one editor is required"
+msgstr ""
+
 msgid "Athena work group to run queries against"
 msgstr ""
 
 msgid "Attribution"
+msgstr ""
+
+msgid "Audit info"
 msgstr ""
 
 msgid "August"
@@ -2546,6 +2994,9 @@ msgstr ""
 msgid "Auto-detect"
 msgstr ""
 
+msgid "Auto-select when only one value is available"
+msgstr ""
+
 msgid "Autocomplete"
 msgstr ""
 
@@ -2553,6 +3004,9 @@ msgid "Autocomplete filters"
 msgstr ""
 
 msgid "Autocomplete query predicate"
+msgstr ""
+
+msgid "Automatic selection cleared: more than one option is available"
 msgstr ""
 
 msgid "Automatically adjust column width based on available space"
@@ -2627,6 +3081,12 @@ msgstr ""
 msgid "Back to all"
 msgstr ""
 
+msgid "Back to current"
+msgstr ""
+
+msgid "Back to execution log"
+msgstr ""
+
 msgid "Back to sign in"
 msgstr ""
 
@@ -2662,6 +3122,9 @@ msgstr ""
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 msgid "Base exponent"
 msgstr ""
 
@@ -2679,6 +3142,9 @@ msgid "Base layer map style. See MapLibre documentation: %s"
 msgstr ""
 
 msgid "Base slope"
+msgstr ""
+
+msgid "Base title"
 msgstr ""
 
 msgid "Base width"
@@ -2712,6 +3178,13 @@ msgstr ""
 msgid "Before"
 msgstr ""
 
+#, python-format
+msgid "Before the earliest start allowed (%(date)s)"
+msgstr ""
+
+msgid "Before you save"
+msgstr ""
+
 msgid "Big Number"
 msgstr ""
 
@@ -2719,6 +3192,9 @@ msgid "Big Number with Time Period Comparison"
 msgstr ""
 
 msgid "Big Number with Trendline"
+msgstr ""
+
+msgid "BigQuery quota exceeded while listing projects. Please retry later or request a quota increase from Google Cloud."
 msgstr ""
 
 msgid "Bins"
@@ -2789,7 +3265,13 @@ msgid ""
 "                the axis range. It won't narrow the data's extent."
 msgstr ""
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
+msgstr ""
+
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
 msgid "Break"
@@ -2896,10 +3378,19 @@ msgstr ""
 msgid "CSS template not found."
 msgstr ""
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr ""
 
 msgid "CSS templates could not be deleted."
+msgstr ""
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
 msgstr ""
 
 msgid "CSV Export"
@@ -2935,6 +3426,9 @@ msgstr ""
 msgid "Cache data separately for each user based on their data access roles and permissions. When disabled, a single cache will be used for all users."
 msgstr ""
 
+msgid "Cache hits"
+msgstr ""
+
 msgid "Cache timeout"
 msgstr ""
 
@@ -2948,6 +3442,18 @@ msgstr ""
 msgid "Cached %s"
 msgstr ""
 
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
+
 msgid "Calculate contribution per series or row"
 msgstr ""
 
@@ -2955,6 +3461,10 @@ msgid "Calculate from first step"
 msgstr ""
 
 msgid "Calculate from previous step"
+msgstr ""
+
+#, python-format
+msgid "Calculated column \"%s\" (%s)"
 msgstr ""
 
 #, python-format
@@ -2974,10 +3484,28 @@ msgstr ""
 msgid "Calendar Heatmap"
 msgstr ""
 
+msgid "Calendar Heatmap is not yet supported on semantic views. Use a Line or Bar chart."
+msgstr ""
+
+msgid "Can make limits stricter, never looser"
+msgstr ""
+
 msgid "Can not move top level tab into nested tabs"
 msgstr ""
 
 msgid "Can select multiple values"
+msgstr ""
+
+#, python-format
+msgid "Can't be earlier than the admin limit (%(limit)s)"
+msgstr ""
+
+#, python-format
+msgid "Can't be later than the admin limit (%(limit)s)"
+msgstr ""
+
+#, python-format
+msgid "Can't be longer than the admin limit (%(limit)s)"
 msgstr ""
 
 msgid "Can't parse transform"
@@ -3005,6 +3533,17 @@ msgid "Candlestick draws a filled body between open and close. OHLC draws ticks 
 msgstr ""
 
 msgid "Cannot access the query"
+msgstr ""
+
+msgid "Cannot archive semantic views"
+msgstr ""
+
+#, python-format
+msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
+msgstr ""
+
+#, python-format
+msgid "Cannot compute percentages over the row limit: the result has no %(columns)s column."
 msgstr ""
 
 msgid "Cannot delete a database that has datasets attached"
@@ -3046,6 +3585,28 @@ msgstr ""
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr ""
 
+#, python-format
+msgid "Cannot sort by metric %(metric)s because it is not among the chart's metrics. Add it to the chart's metrics or change the sort."
+msgstr ""
+
+msgid "Canvas"
+msgstr ""
+
+msgid "Canvas could not be created."
+msgstr ""
+
+msgid "Canvas could not be deleted."
+msgstr ""
+
+msgid "Canvas could not be updated."
+msgstr ""
+
+msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvases"
+msgstr ""
+
 msgid "Captcha"
 msgstr ""
 
@@ -3053,6 +3614,9 @@ msgid "Cartodiagram"
 msgstr ""
 
 msgid "Catalog"
+msgstr ""
+
+msgid "Catalog name"
 msgstr ""
 
 msgid "Categorical"
@@ -3190,11 +3754,20 @@ msgstr ""
 msgid "Changed color palette"
 msgstr ""
 
+msgid "Changed details"
+msgstr ""
+
 #, python-format
 msgid "Changed filter on '%s'"
 msgstr ""
 
+msgid "Changed filter scopes"
+msgstr ""
+
 msgid "Changed on"
+msgstr ""
+
+msgid "Changed settings"
 msgstr ""
 
 msgid "Changed the time range"
@@ -3202,6 +3775,16 @@ msgstr ""
 
 #, python-format
 msgid "Changed time range to '%s'"
+msgstr ""
+
+#, python-format
+msgid "Changed: %s"
+msgstr ""
+
+msgid "Changes discarded"
+msgstr ""
+
+msgid "Changes saved"
 msgstr ""
 
 msgid "Changes saved."
@@ -3220,6 +3803,9 @@ msgid "Changing these settings will affect all charts using this dataset, includ
 msgstr ""
 
 msgid "Changing this Dashboard is forbidden"
+msgstr ""
+
+msgid "Changing this canvas is forbidden"
 msgstr ""
 
 msgid "Changing this chart is forbidden"
@@ -3255,6 +3841,9 @@ msgstr ""
 msgid "Changing this theme is forbidden"
 msgstr ""
 
+msgid "Changing this widget is forbidden."
+msgstr ""
+
 msgid "Character to interpret as decimal point"
 msgstr ""
 
@@ -3263,6 +3852,10 @@ msgstr ""
 
 #, python-format
 msgid "Chart \"%(chart)s\" is used by alerts or reports: %(names)s."
+msgstr ""
+
+#, python-format
+msgid "Chart \"%s\" (%s)"
 msgstr ""
 
 #, python-format
@@ -3313,6 +3906,10 @@ msgstr ""
 msgid "Chart [%s] was added to dashboard [%s]"
 msgstr ""
 
+#, python-format
+msgid "Chart archived: %s"
+msgstr ""
+
 msgid "Chart cache timeout"
 msgstr ""
 
@@ -3350,6 +3947,9 @@ msgid "Chart height"
 msgstr ""
 
 msgid "Chart imported"
+msgstr ""
+
+msgid "Chart load time"
 msgstr ""
 
 msgid "Chart name"
@@ -3392,6 +3992,9 @@ msgstr ""
 msgid "Chart type"
 msgstr ""
 
+msgid "Chart type must be a string."
+msgstr ""
+
 #, python-format
 msgid "Chart updated: %s"
 msgstr ""
@@ -3412,6 +4015,9 @@ msgstr ""
 msgid "Charts could not be deleted."
 msgstr ""
 
+msgid "Charts on these datasets are held to the dataset's limit."
+msgstr ""
+
 msgid "Charts per row"
 msgstr ""
 
@@ -3430,6 +4036,9 @@ msgstr ""
 msgid "Check out this dashboard: "
 msgstr ""
 
+msgid "Check the import file and destination connection settings. If the problem continues, contact an administrator with the error and time of the import."
+msgstr ""
+
 msgid "Check the value transform →"
 msgstr ""
 
@@ -3443,6 +4052,9 @@ msgid "Checking charts and dashboards that use this dataset…"
 msgstr ""
 
 msgid "Checking for affected charts and dashboards…"
+msgstr ""
+
+msgid "Checking what uses these columns..."
 msgstr ""
 
 msgid "Checking which charts will be removed…"
@@ -3464,10 +4076,19 @@ msgstr ""
 msgid "Choose a chart or dashboard not both"
 msgstr ""
 
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
+
+msgid "Choose a database"
+msgstr ""
+
 msgid "Choose a database..."
 msgstr ""
 
 msgid "Choose a delimiter"
+msgstr ""
+
+msgid "Choose a filter or the base title"
 msgstr ""
 
 msgid "Choose a metric for right axis"
@@ -3479,10 +4100,10 @@ msgstr ""
 msgid "Choose a number format"
 msgstr ""
 
-msgid "Choose a semantic layer type to see its setup information."
+msgid "Choose a source"
 msgstr ""
 
-msgid "Choose a source"
+msgid "Choose a start and an end date. Time range limits are on."
 msgstr ""
 
 msgid "Choose a target"
@@ -3507,6 +4128,9 @@ msgid "Choose from existing dashboard filters and select a value to refine your 
 msgstr ""
 
 msgid "Choose how many X-Axis labels to show"
+msgstr ""
+
+msgid "Choose how many children to load at a time for each parent."
 msgstr ""
 
 msgid "Choose index column"
@@ -3534,7 +4158,28 @@ msgstr ""
 msgid "Choose the annotation layer type"
 msgstr ""
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid "Choose the date or time column that \"Apply date filter to children\" uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 msgid "Choose the format for legend values"
+msgstr ""
+
+msgid "Choose the initial row order for this level."
 msgstr ""
 
 msgid "Choose the position of the legend"
@@ -3601,6 +4246,9 @@ msgstr ""
 msgid "Clear all filters"
 msgstr ""
 
+msgid "Clear cached metadata so it is fetched again on next use."
+msgstr ""
+
 msgid "Clear default dark theme"
 msgstr ""
 
@@ -3614,6 +4262,9 @@ msgid "Clear local theme"
 msgstr ""
 
 msgid "Clear search"
+msgstr ""
+
+msgid "Clear selection"
 msgstr ""
 
 msgid "Clear the selection to revert to the system default theme"
@@ -3712,6 +4363,9 @@ msgid "Close version history"
 msgstr ""
 
 msgid "Closing value for each period."
+msgstr ""
+
+msgid "Cluster"
 msgstr ""
 
 msgid "Cluster label aggregator"
@@ -3860,6 +4514,9 @@ msgstr ""
 msgid "Color used for the arrow and symbols when the metric increased from the comparison value. Defaults to green."
 msgstr ""
 
+msgid "Color used to fill every feature."
+msgstr ""
+
 msgid "Color used when the close value is greater than or equal to the open value."
 msgstr ""
 
@@ -3917,6 +4574,9 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 #, python-format
@@ -4037,6 +4697,9 @@ msgstr ""
 msgid "Comparator option"
 msgstr ""
 
+msgid "Compare"
+msgstr ""
+
 msgid "Compare multiple time series charts (as sparklines) and related metrics quickly."
 msgstr ""
 
@@ -4088,10 +4751,6 @@ msgstr ""
 msgid "Configuration"
 msgstr ""
 
-#, python-format
-msgid "Configure %s"
-msgstr ""
-
 msgid "Configure Advanced Time Range "
 msgstr ""
 
@@ -4108,6 +4767,9 @@ msgid "Configure automatic dashboard refresh"
 msgstr ""
 
 msgid "Configure caching and performance settings"
+msgstr ""
+
+msgid "Configure chart title"
 msgstr ""
 
 msgid "Configure custom time range"
@@ -4135,6 +4797,10 @@ msgid "Configure your how you overlay is displayed here."
 msgstr ""
 
 msgid "Configured"
+msgstr ""
+
+#, python-format
+msgid "Configured time grain %(value)s is no longer available. Select a supported unit."
 msgstr ""
 
 msgid "Confirm"
@@ -4171,6 +4837,12 @@ msgid "Connect Google Sheets as tables to this database"
 msgstr ""
 
 msgid "Connect a database"
+msgstr ""
+
+msgid "Connect a semantic layer"
+msgstr ""
+
+msgid "Connect data"
 msgstr ""
 
 msgid "Connect database"
@@ -4265,6 +4937,10 @@ msgstr ""
 msgid "Copied"
 msgstr ""
 
+#, python-format
+msgid "Copied link to the \"%s\" tab"
+msgstr ""
+
 msgid "Copied to clipboard!"
 msgstr ""
 
@@ -4272,6 +4948,9 @@ msgid "Copied!"
 msgstr ""
 
 msgid "Copy"
+msgstr ""
+
+msgid "Copy IP addresses"
 msgstr ""
 
 msgid "Copy SELECT statement"
@@ -4290,6 +4969,12 @@ msgid "Copy code to clipboard"
 msgstr ""
 
 msgid "Copy column name"
+msgstr ""
+
+msgid "Copy link to this tab"
+msgstr ""
+
+msgid "Copy link with current filters"
 msgstr ""
 
 #, python-format
@@ -4311,16 +4996,13 @@ msgstr ""
 msgid "Copy query link to your clipboard"
 msgstr ""
 
+msgid "Copy the HTTP path of your cluster."
+msgstr ""
+
 msgid "Copy the current data"
 msgstr ""
 
 msgid "Copy the identifier of the account you are trying to connect to."
-msgstr ""
-
-msgid "Copy the name of the HTTP Path of your cluster."
-msgstr ""
-
-msgid "Copy the name of the database you are trying to connect to."
 msgstr ""
 
 msgid "Copy to Clipboard"
@@ -4351,6 +5033,9 @@ msgstr ""
 msgid "Could not automatically fetch: %s. This is often blocked by the remote server (CORS); copy its contents in manually instead."
 msgstr ""
 
+msgid "Could not check what uses these columns."
+msgstr ""
+
 #, python-format
 msgid "Could not check which charts and dashboards depend on the selected %s. Archiving them may make charts unavailable."
 msgstr ""
@@ -4359,11 +5044,21 @@ msgstr ""
 msgid "Could not check which charts and dashboards depend on the selected %s. Deleting them may break charts and dashboards."
 msgstr ""
 
+msgid "Could not check which charts and dashboards use this semantic view. Archiving it may make them unavailable."
+msgstr ""
+
 msgid "Could not check which charts will be removed. Restoring may remove charts added after this version."
 msgstr ""
 
 #, python-format
+msgid "Could not compute percentages over the row limit: %(error)s"
+msgstr ""
+
+#, python-format
 msgid "Could not connect to database: \"%(database)s\""
+msgstr ""
+
+msgid "Could not enrich the controls for this widget; showing the default form. See the server logs for details."
 msgstr ""
 
 msgid "Could not fetch all saved charts"
@@ -4373,7 +5068,15 @@ msgstr ""
 msgid "Could not find %s"
 msgstr ""
 
+#, python-format
+msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
+msgstr ""
+
 msgid "Could not load SQL Lab"
+msgstr ""
+
+#, python-format
+msgid "Could not load TileJSON: %s. Showing dataset columns instead."
 msgstr ""
 
 msgid "Could not load database driver"
@@ -4412,6 +5115,21 @@ msgstr ""
 msgid "Could not verify which dimensions are compatible. All dimensions are shown."
 msgstr ""
 
+#, python-format
+msgid "Couldn't connect to %(name)s: %(reason)s"
+msgstr ""
+
+#, python-format
+msgid "Couldn't connect to the database: %(reason)s"
+msgstr ""
+
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
+
+msgid "Couldn't validate the selected fields. Check the selection and try again."
+msgstr ""
+
 msgid "Couldn't validate this semantic view: it may not exist, or the semantic layer is unreachable."
 msgstr ""
 
@@ -4447,6 +5165,9 @@ msgid "Country Field Type"
 msgstr ""
 
 msgid "Country Map"
+msgstr ""
+
+msgid "Coverage"
 msgstr ""
 
 msgid "Create"
@@ -4487,13 +5208,13 @@ msgstr ""
 msgid "Create dataset"
 msgstr ""
 
+msgid "Create datasets"
+msgstr ""
+
 msgid "Create new chart"
 msgstr ""
 
 msgid "Create or select schema..."
-msgstr ""
-
-msgid "Create semantic layer"
 msgstr ""
 
 msgid "Created"
@@ -4531,7 +5252,7 @@ msgstr ""
 msgid "Cross-filter column"
 msgstr ""
 
-msgid "Cross-filter will be applied to all of the charts that use this dataset."
+msgid "Cross-filter will be applied to the charts in this chart's cross-filtering scope."
 msgstr ""
 
 msgid "Cross-filtering is not enabled for this dashboard."
@@ -4595,6 +5316,9 @@ msgstr ""
 msgid "Currently rendered: %s"
 msgstr ""
 
+msgid "Curve smoothness"
+msgstr ""
+
 msgid "Custom"
 msgstr ""
 
@@ -4641,6 +5365,9 @@ msgid "Custom fields not available in aggregated heatmap cells"
 msgstr ""
 
 msgid "Custom time filter plugin"
+msgstr ""
+
+msgid "Custom time presets"
 msgstr ""
 
 msgid "Custom width of the screenshot in pixels"
@@ -4754,11 +5481,42 @@ msgstr ""
 msgid "Dark mode"
 msgstr ""
 
+msgid "Dark mode is turned off by the THEME_DARK configuration setting, so a system dark theme would have no effect"
+msgstr ""
+
 msgid "Dashboard"
 msgstr ""
 
 #, python-format
+msgid "Dashboard \"%(dashboard)s\": %(rule)s %(old)s → %(new)s"
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%(dashboard)s\": time range filter \"%(name)s\" applied range \"%(old)s\" → \"%(new)s\""
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%(dashboard)s\": time range filter \"%(name)s\" default \"%(old)s\" → \"%(new)s\""
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\" (%s)"
+msgstr ""
+
+#, python-format
+msgid "Dashboard \"%s\", filters %s (%s)"
+msgstr ""
+
+#, python-format
 msgid "Dashboard %(dashboard_id)s not found"
+msgstr ""
+
+#, python-format
+msgid "Dashboard %(id)s not found"
 msgstr ""
 
 msgid "Dashboard Filter"
@@ -4789,6 +5547,9 @@ msgstr ""
 msgid "Dashboard color configuration could not be updated."
 msgstr ""
 
+msgid "Dashboard content"
+msgstr ""
+
 msgid "Dashboard could not be deleted."
 msgstr ""
 
@@ -4804,6 +5565,9 @@ msgstr ""
 msgid "Dashboard does not exist"
 msgstr ""
 
+msgid "Dashboard editors"
+msgstr ""
+
 msgid "Dashboard exported as example successfully"
 msgstr ""
 
@@ -4814,6 +5578,21 @@ msgid "Dashboard has no charts to export."
 msgstr ""
 
 msgid "Dashboard imported"
+msgstr ""
+
+msgid "Dashboard limits will be removed when you save."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum look-back must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum look-forward must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dashboard maximum span must be %(limit)s or less."
 msgstr ""
 
 msgid "Dashboard name and URL configuration"
@@ -4848,6 +5627,9 @@ msgid ""
 "Dashboard time range filters apply to temporal columns defined in\n"
 "          the filter section of each chart. Add temporal columns to the chart\n"
 "          filters to have this dashboard filter impact those charts."
+msgstr ""
+
+msgid "Dashboard time range limits could not be saved."
 msgstr ""
 
 msgid "Dashboard title"
@@ -4934,6 +5716,9 @@ msgstr ""
 msgid "DataFrame include at least one series"
 msgstr ""
 
+msgid "DataFrame must include at least one numeric series"
+msgstr ""
+
 msgid "DataFrame must include temporal column"
 msgstr ""
 
@@ -4941,9 +5726,6 @@ msgid "Database"
 msgstr ""
 
 msgid "Database Connections"
-msgstr ""
-
-msgid "Database Creation Error"
 msgstr ""
 
 msgid "Database connected"
@@ -5022,10 +5804,17 @@ msgid "Dataset"
 msgstr ""
 
 #, python-format
+msgid "Dataset \"%(name)s\" already exists in Recently Archived. Restore it to use the existing dataset, or delete it permanently before creating a new dataset with the same name."
+msgstr ""
+
+#, python-format
 msgid "Dataset %(table)s already exists"
 msgstr ""
 
 msgid "Dataset Name"
+msgstr ""
+
+msgid "Dataset already exists."
 msgstr ""
 
 msgid "Dataset cannot be restored because another active dataset already references the same physical table (same database, catalog, schema, and table name). Delete the duplicate or rename the table before restoring."
@@ -5058,6 +5847,21 @@ msgstr ""
 msgid "Dataset is required"
 msgstr ""
 
+msgid "Dataset limits will be removed when you save."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum look-back must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum look-forward must be %(limit)s or less."
+msgstr ""
+
+#, python-format
+msgid "Dataset maximum span must be %(limit)s or less."
+msgstr ""
+
 msgid "Dataset metric delete failed."
 msgstr ""
 
@@ -5070,6 +5874,9 @@ msgstr ""
 msgid "Dataset parameters are invalid."
 msgstr ""
 
+msgid "Dataset registration results"
+msgstr ""
+
 msgid "Dataset renamed"
 msgstr ""
 
@@ -5079,6 +5886,9 @@ msgstr ""
 
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
+msgstr ""
+
+msgid "Dataset time range limits could not be saved."
 msgstr ""
 
 #, python-format
@@ -5101,6 +5911,9 @@ msgid "Datasets could not be deleted."
 msgstr ""
 
 msgid "Datasets do not contain a temporal column"
+msgstr ""
+
+msgid "Datasets with stricter limits"
 msgstr ""
 
 msgid "Datasource"
@@ -5128,6 +5941,13 @@ msgid "Datasources"
 msgstr ""
 
 msgid "Date Time Format"
+msgstr ""
+
+msgid "Date arithmetic out of range"
+msgstr ""
+
+#, python-format
+msgid "Date arithmetic out of range: %(phrase)s"
 msgstr ""
 
 msgid "Date format"
@@ -5209,6 +6029,9 @@ msgstr ""
 msgid "Default color"
 msgstr ""
 
+msgid "Default column expansion depth"
+msgstr ""
+
 msgid "Default datetime column"
 msgstr ""
 
@@ -5227,7 +6050,16 @@ msgstr ""
 msgid "Default minimal column width in pixels, actual width may still be larger than this if other columns don't need much space"
 msgstr ""
 
+msgid "Default row expansion depth"
+msgstr ""
+
 msgid "Default schema (database) to connect to"
+msgstr ""
+
+msgid "Default sort"
+msgstr ""
+
+msgid "Default time filter"
 msgstr ""
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
@@ -5356,6 +6188,12 @@ msgstr ""
 msgid "Delete annotation"
 msgstr ""
 
+msgid "Delete canvas"
+msgstr ""
+
+msgid "Delete canvas?"
+msgstr ""
+
 msgid "Delete component"
 msgstr ""
 
@@ -5429,6 +6267,12 @@ msgstr[1] ""
 #, python-format
 msgid "Deleted %(num)d annotation layer"
 msgid_plural "Deleted %(num)d annotation layers"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "Deleted %(num)d canvas"
+msgid_plural "Deleted %(num)d canvases"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -5541,9 +6385,6 @@ msgstr ""
 msgid "Deleting this dataset is permanent. The affected charts and dashboards will remain, but they may no longer work."
 msgstr ""
 
-msgid "Deleting this semantic layer also permanently deletes any semantic views it contains. This cannot be undone. The affected views could not be listed."
-msgstr ""
-
 #, python-format
 msgid "Deletion is blocked by %s dependent assets (%s archived). Remove or repoint them before deleting."
 msgstr ""
@@ -5561,6 +6402,9 @@ msgid "Delivery method"
 msgstr ""
 
 msgid "Density"
+msgstr ""
+
+msgid "Density requires numeric values"
 msgstr ""
 
 msgid "Dependencies"
@@ -5590,10 +6434,22 @@ msgstr ""
 msgid "Deselect all"
 msgstr ""
 
+msgid "Deselect the items you cannot modify and try again."
+msgstr ""
+
+msgid "Deselected series"
+msgstr ""
+
+msgid "Deselected series opacity"
+msgstr ""
+
 msgid "Design with"
 msgstr ""
 
 msgid "Detach or delete them first."
+msgstr ""
+
+msgid "Detail fields"
 msgstr ""
 
 msgid "Details"
@@ -5666,6 +6522,10 @@ msgstr ""
 msgid "Dimensions contain qualitative values such as names, dates, or geographical data. Use dimensions to categorize, segment, and reveal the details in your data. Dimensions affect the level of detail in the view."
 msgstr ""
 
+#, python-format
+msgid "Dimensions not in this semantic view: %(names)s. They may have been removed or renamed in the semantic layer. Select available dimensions or remove them."
+msgstr ""
+
 msgid "Directional"
 msgstr ""
 
@@ -5688,6 +6548,13 @@ msgid "Disables the drill to detail feature for this database."
 msgstr ""
 
 msgid "Discard"
+msgstr ""
+
+#, python-format
+msgid "Discard %s change(s)?"
+msgstr ""
+
+msgid "Discard changes?"
 msgstr ""
 
 msgid "Discard the value transform?"
@@ -5788,6 +6655,9 @@ msgstr ""
 msgid "Distribution"
 msgstr ""
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr ""
 
@@ -5828,6 +6698,9 @@ msgid "Download as Image"
 msgstr ""
 
 msgid "Download is on the way"
+msgstr ""
+
+msgid "Download reason"
 msgstr ""
 
 msgid "Download to CSV"
@@ -5880,6 +6753,12 @@ msgstr ""
 msgid "Draw split lines for the main value axis ticks."
 msgstr ""
 
+msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
+msgstr ""
+
+msgid "Draws vector tiles (MVT) fetched directly from a tile server. Only the tiles visible on screen are loaded."
+msgstr ""
+
 msgid "Drill by"
 msgstr ""
 
@@ -5928,6 +6807,9 @@ msgstr[1] ""
 msgid "Drop a temporal column here or click"
 msgstr ""
 
+msgid "Drop a widget here"
+msgstr ""
+
 msgid "Drop columns/metrics here or click"
 msgstr ""
 
@@ -5968,7 +6850,10 @@ msgstr ""
 msgid "Duration (in seconds) of the caching timeout for charts of this database. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the global timeout if undefined."
 msgstr ""
 
-msgid "Duration (in seconds) of the caching timeout for this chart. Set to -1 to bypass the cache. Note this defaults to the dataset's timeout if undefined."
+msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
 msgid "Duration (in seconds) of the metadata caching timeout for schemas of this database. If left unset, the cache never expires."
@@ -6033,11 +6918,16 @@ msgstr ""
 msgid "ERROR"
 msgstr ""
 
-#, python-format
-msgid "ERROR: %s"
+msgid "Each level needs an id_column"
 msgstr ""
 
 msgid "Each metric's own"
+msgstr ""
+
+msgid "Earliest start"
+msgstr ""
+
+msgid "Earliest start from now."
 msgstr ""
 
 msgid "Edge length"
@@ -6126,6 +7016,9 @@ msgstr ""
 msgid "Edit group"
 msgstr ""
 
+msgid "Edit in dashboard properties"
+msgstr ""
+
 msgid "Edit properties"
 msgstr ""
 
@@ -6136,6 +7029,9 @@ msgid "Edit report"
 msgstr ""
 
 msgid "Edit role"
+msgstr ""
+
+msgid "Edit semantic layer"
 msgstr ""
 
 msgid "Edit tag"
@@ -6165,7 +7061,22 @@ msgstr ""
 msgid "Edited"
 msgstr ""
 
+#, python-format
+msgid "Edited %s widget"
+msgid_plural "Edited %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Edited widget content"
+msgstr ""
+
+msgid "Editing"
+msgstr ""
+
 msgid "Editing 1 filter:"
+msgstr ""
+
+msgid "Editing could not be started."
 msgstr ""
 
 msgid "Editor"
@@ -6178,6 +7089,9 @@ msgid "Editors is a list of subjects who can alter the dashboard."
 msgstr ""
 
 msgid "Editors is a list of subjects who can alter the dashboard. Searchable by name."
+msgstr ""
+
+msgid "Effective"
 msgstr ""
 
 msgid "Either the database is spelled incorrectly or does not exist."
@@ -6194,6 +7108,9 @@ msgid "Elapsed"
 msgstr ""
 
 msgid "Elevation"
+msgstr ""
+
+msgid "Elevation Scale"
 msgstr ""
 
 msgid "Email"
@@ -6322,6 +7239,9 @@ msgstr ""
 msgid "Enable server side pagination of results (experimental feature)"
 msgstr ""
 
+msgid "Enable the Highlight button in the legend."
+msgstr ""
+
 msgid "Enables rendering of icons for GeoJSON points"
 msgstr ""
 
@@ -6329,9 +7249,6 @@ msgid "Enables rendering of labels for GeoJSON points"
 msgstr ""
 
 msgid "Encrypted extra field must be a mapping from string keys to values."
-msgstr ""
-
-msgid "Encrypted extra fields"
 msgstr ""
 
 msgid "End"
@@ -6352,6 +7269,10 @@ msgstr ""
 msgid "End angle"
 msgstr ""
 
+#, python-format
+msgid "End can't be later than %(date)s."
+msgstr ""
+
 msgid "End date"
 msgstr ""
 
@@ -6359,6 +7280,9 @@ msgid "End date excluded from time range"
 msgstr ""
 
 msgid "End date must be after start date"
+msgstr ""
+
+msgid "End is required on this dashboard"
 msgstr ""
 
 msgid "Ends With"
@@ -6397,10 +7321,20 @@ msgstr ""
 msgid "Enter a part of the object name"
 msgstr ""
 
+msgid "Enter a title template."
+msgstr ""
+
 msgid "Enter a value transform before validating against data."
 msgstr ""
 
+#, python-format
+msgid "Enter a whole number from %(low)s to %(high)s."
+msgstr ""
+
 msgid "Enter alert name"
+msgstr ""
+
+msgid "Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 hours\"). The number can be up to 4 digits (1 to 9999), and the range cannot reach before year 1."
 msgstr ""
 
 msgid "Enter duration in seconds"
@@ -6424,6 +7358,9 @@ msgstr ""
 msgid "Enter stored epoch partition keys, not timestamps"
 msgstr ""
 
+msgid "Enter the database passwords to import them."
+msgstr ""
+
 msgid "Enter the email address of your account and we will send you a link to reset your password."
 msgstr ""
 
@@ -6443,9 +7380,6 @@ msgstr ""
 msgid "Enter the scopes allowed by your Snowflake integration, for example session:role:ANALYST refresh_token. Without a role scope, Snowflake uses the user's default role."
 msgstr ""
 
-msgid "Enter the unique project id for your database."
-msgstr ""
-
 msgid "Enter the user's email"
 msgstr ""
 
@@ -6461,10 +7395,21 @@ msgstr ""
 msgid "Enter the user's username"
 msgstr ""
 
+msgid "Enter the values that were masked on export to import this database."
+msgstr ""
+
 msgid "Enter theme name"
 msgstr ""
 
 msgid "Enter values"
+msgstr ""
+
+#, python-format
+msgid "Enter your %(dbModelName)s database connection details"
+msgstr ""
+
+#, python-format
+msgid "Enter your %(provider)s connection details"
 msgstr ""
 
 msgid "Enter your current password"
@@ -6523,6 +7468,12 @@ msgid "Error fetching charts"
 msgstr ""
 
 msgid "Error handling"
+msgstr ""
+
+msgid "Error importing dashboard"
+msgstr ""
+
+msgid "Error importing dataset"
 msgstr ""
 
 msgid "Error importing theme."
@@ -6653,6 +7604,9 @@ msgstr ""
 msgid "Example export does not support charts or filters using semantic views."
 msgstr ""
 
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
+
 msgid "Examples"
 msgstr ""
 
@@ -6715,6 +7669,10 @@ msgstr ""
 msgid "Expand %s"
 msgstr ""
 
+#, python-format
+msgid "Expand %s level(s)"
+msgstr ""
+
 msgid "Expand All"
 msgstr ""
 
@@ -6722,6 +7680,9 @@ msgid "Expand JSON"
 msgstr ""
 
 msgid "Expand all"
+msgstr ""
+
+msgid "Expand all to level"
 msgstr ""
 
 msgid "Expand data panel"
@@ -6734,6 +7695,10 @@ msgid "Expand row to edit"
 msgstr ""
 
 msgid "Expand settings"
+msgstr ""
+
+#, python-format
+msgid "Expand to %s"
 msgstr ""
 
 msgid "Expected geographic query data to be a list of records"
@@ -6765,11 +7730,13 @@ msgstr ""
 msgid "Explicit formats validate all values against bundled boundaries. Supported countries: USA, Canada, Australia, Japan, UK. Unrecognized or ambiguous values fail rather than displaying blank regions."
 msgstr ""
 
+msgid "Explicit grain required"
+msgstr ""
+
 msgid "Explore"
 msgstr ""
 
-#, python-format
-msgid "Explore - %(table)s"
+msgid "Explore chart"
 msgstr ""
 
 msgid "Explore the result set in the data exploration view"
@@ -6800,6 +7767,9 @@ msgid "Export as PDF"
 msgstr ""
 
 msgid "Export cancelled"
+msgstr ""
+
+msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
 msgstr ""
 
 msgid "Export dashboards?"
@@ -6886,6 +7856,9 @@ msgstr ""
 msgid "Expression evaluated — data not checked"
 msgstr ""
 
+msgid "Expression is nested too deeply"
+msgstr ""
+
 #, python-format
 msgid "Extension '%(extension_id)s' has exceeded its persistent storage quota of %(quota)d bytes."
 msgstr ""
@@ -6894,6 +7867,10 @@ msgid "Extensions"
 msgstr ""
 
 msgid "Extensions are not enabled on this server"
+msgstr ""
+
+#, python-format
+msgid "Extensions failed to load: %s"
 msgstr ""
 
 msgid "Extent"
@@ -6918,6 +7895,9 @@ msgstr ""
 msgid "Extra field must be a mapping from string keys to values."
 msgstr ""
 
+msgid "Extra must be a JSON object to keep the time range limits."
+msgstr ""
+
 msgid "Extra parameters for use in jinja templated queries"
 msgstr ""
 
@@ -6928,6 +7908,9 @@ msgid "Extra url parameters for use in Jinja templated queries"
 msgstr ""
 
 msgid "Extruded"
+msgstr ""
+
+msgid "Extruded (3D)"
 msgstr ""
 
 msgid "FEB"
@@ -6965,6 +7948,10 @@ msgid "Failed to copy stack trace to clipboard"
 msgstr ""
 
 msgid "Failed to create API key"
+msgstr ""
+
+#, python-format
+msgid "Failed to create API key: %s"
 msgstr ""
 
 msgid "Failed to create a new chart from this version"
@@ -7112,7 +8099,11 @@ msgid "Failed to tag items"
 msgstr ""
 
 #, python-format
-msgid "Failed to trigger %(alertType)s \"%(alertName)s\": %(error)s"
+msgid "Failed to trigger alert \"%(alertName)s\": %(error)s"
+msgstr ""
+
+#, python-format
+msgid "Failed to trigger report \"%(alertName)s\": %(error)s"
 msgstr ""
 
 msgid "Failed to update report"
@@ -7176,10 +8167,20 @@ msgstr ""
 msgid "Field is required"
 msgstr ""
 
+#, python-format
+msgid "Fields missing in semantic view: %(invalid_columns)s. Reselect them from the semantic view; they may have been renamed or removed."
+msgstr ""
+
 msgid "File extension is not allowed."
 msgstr ""
 
 msgid "File handling is not supported in this browser. Please use a modern browser like Chrome or Edge."
+msgstr ""
+
+msgid "File name"
+msgstr ""
+
+msgid "File name (optional)"
 msgstr ""
 
 msgid "File settings"
@@ -7236,6 +8237,9 @@ msgid "Filter column '%(column)s' is not in this semantic view. Select a dimensi
 msgstr ""
 
 msgid "Filter has default value"
+msgstr ""
+
+msgid "Filter has default value (required while time range limits are on)"
 msgstr ""
 
 msgid "Filter menu"
@@ -7413,7 +8417,7 @@ msgstr ""
 msgid "Font size for the smallest value in the list"
 msgstr ""
 
-msgid "For Bigquery, Presto and Postgres, shows a button to compute cost before running a query."
+msgid "For BigQuery, Presto, Trino, Postgres, Oracle and Snowflake, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid "For Trino, describe full schemas of nested ROW types, expanding them with dotted paths"
@@ -7563,10 +8567,16 @@ msgstr ""
 msgid "From date cannot be larger than to date"
 msgstr ""
 
+msgid "From now to the end of the current hour"
+msgstr ""
+
 msgid "Full name"
 msgstr ""
 
 msgid "Fullscreen is not supported in this browser."
+msgstr ""
+
+msgid "Fully expanded"
 msgstr ""
 
 msgid "Funnel Chart"
@@ -7637,7 +8647,13 @@ msgstr ""
 msgid "Give access to multiple catalogs in a single database connection."
 msgstr ""
 
+msgid "Global"
+msgstr ""
+
 msgid "Go to Recently Archived to restore and repoint archived assets, or delete them permanently, or ask an admin for help."
+msgstr ""
+
+msgid "Go to Secure extra"
 msgstr ""
 
 msgid "Go to Welcome Page"
@@ -7652,10 +8668,10 @@ msgstr ""
 msgid "Google Sheet Name and URL"
 msgstr ""
 
-msgid "Grace period"
+msgid "Got it"
 msgstr ""
 
-msgid "Grain"
+msgid "Grace period"
 msgstr ""
 
 msgid "Graph Chart"
@@ -7722,6 +8738,9 @@ msgstr ""
 msgid "Group remaining as \"Others\" cannot be calculated for this metric on a semantic view. Turn it off, or choose a sum, count, minimum, or maximum metric."
 msgstr ""
 
+msgid "Group remaining as \"Others\" is not supported on this semantic view. Turn it off to continue."
+msgstr ""
+
 msgid "Groupable columns"
 msgstr ""
 
@@ -7743,9 +8762,22 @@ msgstr ""
 msgid "Guest user cannot modify chart payload"
 msgstr ""
 
+msgid "H3"
+msgstr ""
+
+msgid "H3 Column"
+msgstr ""
+
 msgid "HTTP Path"
 msgstr ""
 
+msgid "HTTPS will be used to connect to the Druid SQL endpoint."
+msgstr ""
+
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
+
+#. do-not-translate
 msgid "Handlebars"
 msgstr ""
 
@@ -7777,6 +8809,12 @@ msgid "Height of each row in pixels"
 msgstr ""
 
 msgid "Height of the sparkline"
+msgstr ""
+
+msgid "Hexagon"
+msgstr ""
+
+msgid "Hexagon size multiplier (0-1)"
 msgstr ""
 
 msgid "Hidden"
@@ -7818,13 +8856,28 @@ msgstr ""
 msgid "Highest value for each period."
 msgstr ""
 
+msgid "Highest zoom level the tile server has tiles for. When zoomed in further, these tiles are enlarged instead of fetching new ones."
+msgstr ""
+
+msgid "Highlight"
+msgstr ""
+
 msgid "Histogram"
+msgstr ""
+
+msgid "Histogram is not yet supported on semantic views. Use a Bar or Table chart with an explicit count metric."
+msgstr ""
+
+msgid "Hive requires a partition filter for this table. Add a filter on the partition column, or a time range on a column with a working partition mapping, and try again."
 msgstr ""
 
 msgid "Home"
 msgstr ""
 
 msgid "Horizon Chart"
+msgstr ""
+
+msgid "Horizon is not yet supported on semantic views. Use a Line or Bar chart."
 msgstr ""
 
 msgid "Horizontal"
@@ -7866,7 +8919,13 @@ msgstr ""
 msgid "How many buckets should the data be grouped in."
 msgstr ""
 
+msgid "How many column group levels to show expanded on initial load. Select \"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-level columns (children collapsed)."
+msgstr ""
+
 msgid "How many periods into the future do we want to predict"
+msgstr ""
+
+msgid "How many row group levels to show expanded on initial load. Select \"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-level rows (children collapsed)."
 msgstr ""
 
 msgid "How many top values to select"
@@ -7878,13 +8937,26 @@ msgstr ""
 msgid "Huge"
 msgstr ""
 
+msgid "ID"
+msgstr ""
+
+msgid "ID column"
+msgstr ""
+
+#, python-format
+msgid "ID: %s"
+msgstr ""
+
+msgid "IP addresses"
+msgstr ""
+
+msgid "IP addresses to allow"
+msgstr ""
+
 msgid "ISO 3166-2"
 msgstr ""
 
 msgid "ISO 3166-2 Codes"
-msgstr ""
-
-msgid "ISO 8601"
 msgstr ""
 
 msgid "ISO suffix / abbreviation"
@@ -7947,6 +9019,9 @@ msgstr ""
 msgid "Ignore time"
 msgstr ""
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr ""
 
@@ -7961,6 +9036,9 @@ msgstr ""
 
 #, python-format
 msgid "Import %s"
+msgstr ""
+
+msgid "Import CSS templates"
 msgstr ""
 
 msgid "Import Error"
@@ -8002,6 +9080,16 @@ msgstr ""
 msgid "Imported"
 msgstr ""
 
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
+msgstr ""
+
 msgid "In"
 msgstr ""
 
@@ -8018,6 +9106,9 @@ msgid "In this view you can preview the first 25 rows. "
 msgstr ""
 
 msgid "Inactive"
+msgstr ""
+
+msgid "Include :value in the transform to represent the filter value."
 msgstr ""
 
 msgid "Include Series"
@@ -8101,6 +9192,9 @@ msgstr ""
 msgid "Insert Layer title"
 msgstr ""
 
+msgid "Insert token"
+msgstr ""
+
 msgid "Inside"
 msgstr ""
 
@@ -8137,6 +9231,9 @@ msgstr ""
 msgid "Inside top right"
 msgstr ""
 
+msgid "Install the notification bot in the approved team before delivery. You can save this alert, but delivery requires an active installation."
+msgstr ""
+
 msgid "Intensity"
 msgstr ""
 
@@ -8159,6 +9256,9 @@ msgid "Interval End column"
 msgstr ""
 
 msgid "Interval bounds"
+msgstr ""
+
+msgid "Interval bounds as percentages"
 msgstr ""
 
 msgid "Interval colors"
@@ -8189,6 +9289,15 @@ msgstr ""
 msgid "Invalid SQL: %(error)s"
 msgstr ""
 
+msgid "Invalid Teams deployment configuration"
+msgstr ""
+
+msgid "Invalid Teams recipient configuration"
+msgstr ""
+
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 #, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
 msgstr ""
@@ -8201,6 +9310,10 @@ msgid "Invalid certificate"
 msgstr ""
 
 msgid "Invalid color"
+msgstr ""
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
 msgstr ""
 
 msgid "Invalid connection string, a valid string usually follows: backend+driver://user:password@database-host/database-name"
@@ -8223,7 +9336,18 @@ msgstr ""
 msgid "Invalid currency code in saved metrics"
 msgstr ""
 
+msgid "Invalid custom time preset"
+msgstr ""
+
+#, python-format
+msgid "Invalid dashboard id: %(id)s"
+msgstr ""
+
 msgid "Invalid date/timestamp format"
+msgstr ""
+
+#, python-format
+msgid "Invalid default time filter: %(range)s"
 msgstr ""
 
 #, python-format
@@ -8264,6 +9388,10 @@ msgstr ""
 
 #, python-format
 msgid "Invalid metric object: %(metric)s"
+msgstr ""
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
 msgstr ""
 
 msgid "Invalid number format: must be a d3-format specifier or a supported named format"
@@ -8308,6 +9436,10 @@ msgstr ""
 
 #, python-format
 msgid "Invalid temporal filter value for column %(column)s"
+msgstr ""
+
+#, python-format
+msgid "Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. \"Last 5 minutes\"."
 msgstr ""
 
 #, python-format
@@ -8436,6 +9568,9 @@ msgstr ""
 msgid "Jinja templating is not supported in a partition value transform. The transform is evaluated in a different context and at a different time from the chart query, so a template would not render the same way."
 msgstr ""
 
+msgid "Join"
+msgstr ""
+
 msgid "July"
 msgstr ""
 
@@ -8553,6 +9688,10 @@ msgstr ""
 msgid "Last"
 msgstr ""
 
+#, python-format
+msgid "Last %(duration)s"
+msgstr ""
+
 msgid "Last 30 days"
 msgstr ""
 
@@ -8620,6 +9759,12 @@ msgstr ""
 msgid "Lat"
 msgstr ""
 
+msgid "Latest end"
+msgstr ""
+
+msgid "Latest end from now."
+msgstr ""
+
 msgid "Latest save"
 msgstr ""
 
@@ -8641,6 +9786,9 @@ msgstr ""
 msgid "Layer configuration"
 msgstr ""
 
+msgid "Layer style"
+msgstr ""
+
 msgid "Layer title"
 msgstr ""
 
@@ -8660,6 +9808,9 @@ msgid "Layout type of graph"
 msgstr ""
 
 msgid "Layout type of tree"
+msgstr ""
+
+msgid "Learn how to connect a database driver"
 msgstr ""
 
 msgid "Least recently modified"
@@ -8764,6 +9915,25 @@ msgstr ""
 msgid "Less than (<)"
 msgstr ""
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: with \"Apply date filter to children\" on, its time column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 msgid "Liberty (OpenFreeMap)"
 msgstr ""
 
@@ -8788,13 +9958,34 @@ msgstr ""
 msgid "Limit"
 msgstr ""
 
+msgid "Limit how wide a time range any chart on this dashboard can query"
+msgstr ""
+
+#, python-format
+msgid "Limit on this dashboard: %(limits)s"
+msgstr ""
+
+#, python-format
+msgid "Limit on this dashboard: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid "Limit on this dataset: %(limits)s."
+msgstr ""
+
 msgid "Limit recipients to users"
+msgstr ""
+
+msgid "Limit time ranges on all dashboards"
 msgstr ""
 
 msgid "Limit type"
 msgstr ""
 
 msgid "Limit which MCP resources and actions this key can access. These scopes do not restrict REST API requests and never grant permissions the user does not already have. Leave empty for legacy RBAC-only behavior."
+msgstr ""
+
+msgid "Limits of a day or longer count whole calendar days, from midnight in the server's time zone."
 msgstr ""
 
 msgid "Limits the number of cells that get retrieved. Not applied when non-additive metrics (e.g. ratios, COUNT_DISTINCT, AVG, percentiles) are present, since totals and subtotals are then computed via a database rollup query that must see every row to stay correct."
@@ -8860,6 +10051,17 @@ msgstr ""
 msgid "Link Copied!"
 msgstr ""
 
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
+
+#, python-format
+msgid "Links to this tab use ?active_tabs=%s"
+msgstr ""
+
 msgid "List"
 msgstr ""
 
@@ -8918,6 +10120,10 @@ msgid "Loaded from semantic cache"
 msgstr ""
 
 msgid "Loading"
+msgstr ""
+
+#, python-format
+msgid "Loading %s"
 msgstr ""
 
 msgid "Loading dependent semantic views"
@@ -8984,9 +10190,6 @@ msgstr ""
 msgid "Logarithmic y-axis"
 msgstr ""
 
-msgid "Login"
-msgstr ""
-
 msgid "Login count"
 msgstr ""
 
@@ -9005,6 +10208,17 @@ msgstr ""
 msgid "Long dashed"
 msgstr ""
 
+#, python-format
+msgid "Longer than %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "Longer than this dashboard allows (%(limit)s)"
+msgstr ""
+
+msgid "Longest range"
+msgstr ""
+
 msgid "Longitude"
 msgstr ""
 
@@ -9018,6 +10232,9 @@ msgid "Longitude and Latitude"
 msgstr ""
 
 msgid "Longitude of default viewport"
+msgstr ""
+
+msgid "Look-back and look-forward can't both be 0: no time range would fit."
 msgstr ""
 
 msgid "Low color"
@@ -9040,6 +10257,9 @@ msgid "Lower threshold must be lower than upper threshold"
 msgstr ""
 
 msgid "Lowest value for each period."
+msgstr ""
+
+msgid "Lowest zoom level the tile server has tiles for."
 msgstr ""
 
 msgid "MAR"
@@ -9092,9 +10312,6 @@ msgid "Manage email report"
 msgstr ""
 
 msgid "Manage filters and customizations to set scoping, descriptions, and limitations. Create new elements for better dashboard insights."
-msgstr ""
-
-msgid "Manage your databases"
 msgstr ""
 
 msgid "Mandatory"
@@ -9176,6 +10393,9 @@ msgstr ""
 msgid "Marks charts created through the MCP geographic contract so Explore keeps their validation guards."
 msgstr ""
 
+msgid "Marks the column as a time column for time range filters and time grains. If the column type in the database is not a date or timestamp, set a Datetime format below: for strings it sets how time range filter values are written, and for epoch numbers (epoch_s, epoch_ms, epoch_us) it converts them to timestamps. A Datetime format does not convert a string column, so on some databases a time grain on it can fail or return wrong results; a calculated column that casts the value to a timestamp avoids this."
+msgstr ""
+
 msgid "Markup type"
 msgstr ""
 
@@ -9193,6 +10413,9 @@ msgid "Matched %(rows)s sampled rows across %(partitions)s partition"
 msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "Materialize cluster to run queries on."
+msgstr ""
 
 msgid "Matrixify"
 msgstr ""
@@ -9212,7 +10435,13 @@ msgstr ""
 msgid "Max bound should be greater than target value"
 msgstr ""
 
+msgid "Max from metric"
+msgstr ""
+
 msgid "Max value"
+msgstr ""
+
+msgid "Max zoom"
 msgstr ""
 
 msgid "Max. features"
@@ -9239,6 +10468,12 @@ msgstr ""
 msgid "Maximum folder nesting depth reached"
 msgstr ""
 
+msgid "Maximum look-back"
+msgstr ""
+
+msgid "Maximum look-forward"
+msgstr ""
+
 msgid "Maximum number of features to fetch from service"
 msgstr ""
 
@@ -9248,10 +10483,13 @@ msgstr ""
 msgid "Maximum radius size of the circle, in pixels. As the zoom level changes, this insures that the circle respects this maximum radius."
 msgstr ""
 
+msgid "Maximum span"
+msgstr ""
+
 msgid "Maximum value"
 msgstr ""
 
-msgid "Maximum value on the gauge axis"
+msgid "Maximum value on the gauge axis. Ignored when Max from metric returns a value."
 msgstr ""
 
 msgid "Maximum width (in pixels) of each line of a slice label. Set to 0 for no limit."
@@ -9261,6 +10499,9 @@ msgid "Maximum width size of the path, in pixels or meters."
 msgstr ""
 
 msgid "May"
+msgstr ""
+
+msgid "May be affected:"
 msgstr ""
 
 msgid "Mean of values over specified period"
@@ -9327,6 +10568,10 @@ msgid "Metric"
 msgstr ""
 
 #, python-format
+msgid "Metric \"%s\" (%s)"
+msgstr ""
+
+#, python-format
 msgid "Metric '%(metric)s' does not exist"
 msgstr ""
 
@@ -9362,6 +10607,9 @@ msgid "Metric displayed on the right side of the butterfly chart"
 msgstr ""
 
 msgid "Metric factor change from `since` to `until`"
+msgstr ""
+
+msgid "Metric for hexagon elevation/color"
 msgstr ""
 
 msgid "Metric for node values"
@@ -9417,6 +10665,10 @@ msgstr ""
 msgid "Metrics folder can only contain metric items"
 msgstr ""
 
+#, python-format
+msgid "Metrics not in this semantic view: %(names)s. They may have been removed or renamed in the semantic layer. Select available metrics or remove them."
+msgstr ""
+
 msgid "Metrics should be inside folders"
 msgstr ""
 
@@ -9453,6 +10705,9 @@ msgstr ""
 msgid "Min bound should be smaller than target value"
 msgstr ""
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr ""
 
@@ -9463,6 +10718,9 @@ msgid "Min value cannot be greater than max value"
 msgstr ""
 
 msgid "Min value should be smaller or equal to max value"
+msgstr ""
+
+msgid "Min zoom"
 msgstr ""
 
 msgid "Min/max (no outliers)"
@@ -9510,7 +10768,7 @@ msgstr ""
 msgid "Minimum value for label to be displayed on graph."
 msgstr ""
 
-msgid "Minimum value on the gauge axis"
+msgid "Minimum value on the gauge axis. Ignored when Min from metric returns a value."
 msgstr ""
 
 msgid "Minimum width size of the path, in pixels or meters."
@@ -9540,6 +10798,10 @@ msgid "Missing URL parameter"
 msgstr ""
 
 msgid "Missing URL parameters"
+msgstr ""
+
+#, python-format
+msgid "Missing time range limits key(s): %(keys)s"
 msgstr ""
 
 msgid "Mixed Chart"
@@ -9619,6 +10881,12 @@ msgstr ""
 msgid "Move only"
 msgstr ""
 
+msgid "Move widget"
+msgstr ""
+
+msgid "Moved"
+msgstr ""
+
 #, python-format
 msgid "Moved %s '%s'"
 msgstr ""
@@ -9659,6 +10927,13 @@ msgid "Multiple result rows resolve to %s; normalize source values before aggreg
 msgstr ""
 
 msgid "Multiplier"
+msgstr ""
+
+msgid "Multiplier for hexagon elevation"
+msgstr ""
+
+#, python-format
+msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
 msgstr ""
 
 msgid "Must be a chart editor to overwrite this chart. Save as a new chart instead."
@@ -9708,6 +10983,12 @@ msgstr ""
 msgid "Name"
 msgstr ""
 
+msgid "Name a group of items at this level."
+msgstr ""
+
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 msgid "Name is required"
 msgstr ""
 
@@ -9723,7 +11004,7 @@ msgstr ""
 msgid "Name of the id column"
 msgstr ""
 
-msgid "Name of the semantic layer"
+msgid "Name of the layer inside each tile to draw. Leave empty to draw every layer."
 msgstr ""
 
 msgid "Name of the source nodes"
@@ -9733,6 +11014,9 @@ msgid "Name of the target nodes"
 msgstr ""
 
 msgid "Name of your tag"
+msgstr ""
+
+msgid "Name one item at this level."
 msgstr ""
 
 msgid "Name used for the candlestick series in the legend and tooltip when no series dimension is set."
@@ -9747,16 +11031,26 @@ msgstr ""
 msgid "Named instances can't be entered as the host. Enter only the host and the port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Native"
+msgstr ""
+
+msgid "Native allowed"
+msgstr ""
+
 msgid "Native filter column is required"
 msgstr ""
 
 msgid "Native filter values has no values"
 msgstr ""
 
+msgid "Native grain"
+msgstr ""
+
 msgid "Need help? Learn how to connect your database"
 msgstr ""
 
-msgid "Need help? Learn more about"
+#, python-format
+msgid "Need help? Read the %(dbModelName)s setup guide"
 msgstr ""
 
 msgid "Network Error"
@@ -9778,9 +11072,6 @@ msgid "Network throughput in bytes/s as bits (1000000 => 8Mbps)"
 msgstr ""
 
 msgid "New"
-msgstr ""
-
-msgid "New Semantic Layer"
 msgstr ""
 
 msgid "New chart"
@@ -9810,13 +11101,28 @@ msgstr ""
 msgid "Next"
 msgstr ""
 
+#, python-format
+msgid "Next %(duration)s"
+msgstr ""
+
 msgid "Nightingale"
 msgstr ""
 
 msgid "Nightingale Rose Chart"
 msgstr ""
 
+msgid "Nightingale Rose is not yet supported on semantic views. Use a Line or Bar chart."
+msgstr ""
+
 msgid "No"
+msgstr ""
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
 msgstr ""
 
 #, python-format
@@ -9861,6 +11167,9 @@ msgid "No annotation yet"
 msgstr ""
 
 msgid "No applied filters"
+msgstr ""
+
+msgid "No approved Teams destinations are configured. Contact your administrator."
 msgstr ""
 
 msgid "No archived items"
@@ -9911,19 +11220,19 @@ msgstr ""
 msgid "No data in file"
 msgstr ""
 
-msgid "No databases available"
-msgstr ""
-
-msgid "No databases match your search"
-msgstr ""
-
 msgid "No description available."
+msgstr ""
+
+msgid "No eligible time grains configured"
 msgstr ""
 
 msgid "No ending is available for this secret."
 msgstr ""
 
 msgid "No entities have this tag currently assigned"
+msgstr ""
+
+msgid "No extension provides a page with this name."
 msgstr ""
 
 msgid "No filter"
@@ -9934,6 +11243,9 @@ msgid "No filter is mirrored onto %(partition)s — queries will scan every part
 msgstr ""
 
 msgid "No filter is selected."
+msgstr ""
+
+msgid "No filter isn't offered while time range limits are on."
 msgstr ""
 
 msgid "No filters"
@@ -9966,6 +11278,9 @@ msgstr ""
 msgid "No items"
 msgstr ""
 
+msgid "No limit"
+msgstr ""
+
 msgid "No mapping"
 msgstr ""
 
@@ -9978,7 +11293,13 @@ msgstr ""
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr ""
 
+msgid "No native filters affect this chart."
+msgstr ""
+
 msgid "No partition column is set."
+msgstr ""
+
+msgid "No past runs with a numeric value yet. The chart appears once the alert has run a few times."
 msgstr ""
 
 msgid "No provider query is available for this run."
@@ -9987,7 +11308,13 @@ msgstr ""
 msgid "No records found"
 msgstr ""
 
+msgid "No response data is available yet."
+msgstr ""
+
 msgid "No results"
+msgstr ""
+
+msgid "No results for the current filters"
 msgstr ""
 
 msgid "No results found"
@@ -10031,14 +11358,21 @@ msgstr ""
 msgid "No semantic layer types are available. Ask your administrator to check the semantic layer setup for this deployment."
 msgstr ""
 
-msgid "No semantic layers are available to you. A semantic layer connects your data to its business definitions. Create a semantic layer before adding a semantic view."
+msgid "No semantic layers are available to you. A semantic layer connects your data to its business definitions. Connect a semantic layer before adding a semantic view."
 msgstr ""
 
 msgid "No semantic layers are available to you. Ask your administrator to set up a semantic layer or grant you access to one."
 msgstr ""
 
 #, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
+
+#, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
+msgstr ""
+
+msgid "No series available"
 msgstr ""
 
 msgid "No sort (original order)"
@@ -10060,6 +11394,10 @@ msgid "No temporal columns found"
 msgstr ""
 
 msgid "No time columns"
+msgstr ""
+
+#, python-format
+msgid "No time range fits the limits: the earliest start (%(earliest)s) is not before the latest end (%(latest)s). Ask an editor or admin to fix the limits."
 msgstr ""
 
 msgid "No user registrations yet"
@@ -10103,6 +11441,10 @@ msgstr ""
 msgid "None -> None"
 msgstr ""
 
+#, python-format
+msgid "None of the %(parents)s on this page has %(children)s. Check the \"Linked to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 msgid "None of this dashboard's charts can be downloaded directly. Ask an administrator to enable background exports."
 msgstr ""
 
@@ -10140,16 +11482,28 @@ msgstr ""
 msgid "Not a valid ZIP file"
 msgstr ""
 
+msgid "Not a valid mapping type."
+msgstr ""
+
 msgid "Not added to any dashboard"
 msgstr ""
 
 msgid "Not all required fields are complete. Please provide the following:"
 msgstr ""
 
+msgid "Not authorized"
+msgstr ""
+
 msgid "Not available"
 msgstr ""
 
 msgid "Not available while editing. Save or discard your changes to export."
+msgstr ""
+
+msgid "Not available with \"Inverse selection\" or \"Select first filter value by default\"."
+msgstr ""
+
+msgid "Not available yet"
 msgstr ""
 
 msgid "Not currently mapped to the partition column."
@@ -10171,6 +11525,10 @@ msgstr ""
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr ""
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr ""
 
@@ -10187,6 +11545,9 @@ msgid "Not up to date"
 msgstr ""
 
 msgid "Nothing here yet"
+msgstr ""
+
+msgid "Nothing to save yet"
 msgstr ""
 
 msgid "Nothing triggered"
@@ -10273,6 +11634,9 @@ msgstr ""
 msgid "Number of rows to skip at start of file."
 msgstr ""
 
+msgid "Number of runs"
+msgstr ""
+
 msgid "Number of split segments on the axis"
 msgstr ""
 
@@ -10290,6 +11654,9 @@ msgid "Numbers must be within %(min)s and %(max)s"
 msgstr ""
 
 msgid "Numeric column used to calculate the histogram."
+msgstr ""
+
+msgid "Numeric tile property whose value picks each feature's breakpoint."
 msgstr ""
 
 msgid "Numerical range"
@@ -10332,10 +11699,16 @@ msgstr ""
 msgid "Older history exists but is beyond what can be shown here."
 msgstr ""
 
+msgid "Omitted grain"
+msgstr ""
+
 msgid "On Grace"
 msgstr ""
 
 msgid "On dashboards"
+msgstr ""
+
+msgid "On semantic views you can sort only by metrics on the chart."
 msgstr ""
 
 msgid "One or many columns to group by. High cardinality groupings should include a series limit to limit the number of fetched and rendered series."
@@ -10411,6 +11784,9 @@ msgstr ""
 msgid "Only exact match is available for non-string columns."
 msgstr ""
 
+msgid "Only needed when the server uses a private CA or a self-signed certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 msgid "Only proceed if you trust the destination or its source."
 msgstr ""
 
@@ -10426,6 +11802,12 @@ msgstr ""
 #, python-format
 msgid "Only the ending of secrets with at least %s characters is shown."
 msgstr ""
+
+#, python-format
+msgid "Only the first %(count)s chart was checked."
+msgid_plural "Only the first %(count)s charts were checked."
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "Only the first %s values are listed."
@@ -10457,7 +11839,13 @@ msgstr ""
 msgid "Opacity of bubbles, 0 means completely transparent, 1 means opaque"
 msgstr ""
 
+msgid "Opacity of deselected series."
+msgstr ""
+
 msgid "Opacity, expects values between 0 and 100"
+msgstr ""
+
+msgid "Open AI assistant"
 msgstr ""
 
 msgid "Open Datasource tab"
@@ -10490,6 +11878,12 @@ msgstr ""
 msgid "Open in SQL lab"
 msgstr ""
 
+msgid "Open in Superset"
+msgstr ""
+
+msgid "Open page"
+msgstr ""
+
 msgid "Open price"
 msgstr ""
 
@@ -10497,6 +11891,9 @@ msgid "Open query in SQL Lab"
 msgstr ""
 
 msgid "Opening value for each period."
+msgstr ""
+
+msgid "Opens a page contributed by an extension."
 msgstr ""
 
 msgid "Operate the database in asynchronous mode, meaning that the queries are executed on remote workers as opposed to on the web server itself. This assumes that you have a Celery worker setup as well as a results backend. Refer to the installation docs for more information."
@@ -10507,6 +11904,10 @@ msgstr ""
 
 #, python-format
 msgid "Operator undefined for aggregator: %(name)s"
+msgstr ""
+
+#, python-format
+msgid "Opteryx rejected the client credentials: %(detail)s. Check the client ID and secret."
 msgstr ""
 
 msgid "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on certain database engines."
@@ -10527,7 +11928,22 @@ msgstr ""
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
+msgid "Optional maximum width in pixels for row header labels. Long labels will be truncated with an ellipsis and shown in a tooltip on hover."
+msgstr ""
+
+msgid "Optional metric drawn as a target tick on each row, using that row's own value, e.g. a per-region quota."
+msgstr ""
+
+msgid "Optional metric that scales each arc between the minimum and maximum width. Rows are grouped by start and end point, plus the dimension and tooltip columns."
+msgstr ""
+
 msgid "Optional metric used to scale the size of each dot. Dot areas are scaled linearly between the minimum and maximum dot size."
+msgstr ""
+
+msgid "Optional metric whose value sets the end of the gauge axis, e.g. a target or capacity. Overrides Max when it returns a number. With Group by, all gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid "Optional metric whose value sets the start of the gauge axis. Overrides Min when it returns a number. With Group by, the smallest value across groups is used."
 msgstr ""
 
 msgid "Optional name of the data column."
@@ -10536,14 +11952,26 @@ msgstr ""
 msgid "Optional warning about use of this metric"
 msgstr ""
 
-#, python-format
+msgid "Optional. Address of the tile server's TileJSON, e.g. http://localhost:3000/places. Used to list the properties the tiles contain; without it, the dataset's columns are listed."
+msgstr ""
+
+#, no-python-format
 msgid "Optional. When set together with Low color, Mid color, and High color below, colors diverge from Mid color at this value toward Low color below it and High color above it, instead of a single color fading in and out. For % of column with Column sum, the resolved center must still fall inside the color range; otherwise the rule uses its single color."
+msgstr ""
+
+msgid "Optional: CA certificate (PEM)"
 msgstr ""
 
 msgid "Options"
 msgstr ""
 
-msgid "Or choose from a list of other databases we support:"
+msgid "Options outside the time range limit are disabled."
+msgstr ""
+
+msgid "Or choose from all databases"
+msgstr ""
+
+msgid "Or choose from all semantic layer types"
 msgstr ""
 
 msgid "Order results by selected columns"
@@ -10677,7 +12105,13 @@ msgstr ""
 msgid "Page navigation"
 msgstr ""
 
+msgid "Page not found"
+msgstr ""
+
 msgid "Paired t-test Table"
+msgstr ""
+
+msgid "Paired t-test is not yet supported on semantic views. Use a Table chart to inspect the metric by time."
 msgstr ""
 
 msgid "Pandas resample method"
@@ -10743,6 +12177,9 @@ msgstr ""
 msgid "Partition pruning on %(mapped)s has not been confirmed. Preview its value transform to check it."
 msgstr ""
 
+msgid "Partition time-series options are not yet supported on semantic views. Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
+
 msgid "Partitions whose height to parent height proportions are below this value are pruned"
 msgstr ""
 
@@ -10768,13 +12205,13 @@ msgstr ""
 msgid "Paste Private Key here"
 msgstr ""
 
+msgid "Paste a new token into Secure extra and click Save."
+msgstr ""
+
 msgid "Paste content of service credentials JSON file here"
 msgstr ""
 
 msgid "Paste the shareable Google Sheet URL here"
-msgstr ""
-
-msgid "Paste your access token here"
 msgstr ""
 
 msgid "Path Color"
@@ -10834,6 +12271,23 @@ msgstr ""
 msgid "Percentages"
 msgstr ""
 
+msgid "Percentages over the row limit do not support rollups."
+msgstr ""
+
+#, python-format
+msgid "Percentages over the row limit need the totals of the first %(row_limit)s rows, and none were computed."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table are not supported on this database."
+msgstr ""
+
+#, python-format
+msgid "Percentages over the row limit of a paged table can be computed for at most %(max_rows)s rows on this datasource. Lower the row limit, or compute percentages over all records."
+msgstr ""
+
+msgid "Percentages over the row limit of a paged table cannot be combined with time comparison. Compute percentages over all records, or turn off server pagination."
+msgstr ""
+
 msgid "Performance"
 msgstr ""
 
@@ -10887,7 +12341,7 @@ msgstr ""
 msgid "Pick a name to help you identify this database."
 msgstr ""
 
-msgid "Pick a nickname for how the database will display in Superset."
+msgid "Pick a range"
 msgstr ""
 
 msgid "Pick a title for you annotation."
@@ -10935,6 +12389,15 @@ msgstr ""
 msgid "Pivot Table"
 msgstr ""
 
+msgid "Pivot Table has too many rollup levels for a semantic view. Remove row or column dimensions and try again."
+msgstr ""
+
+msgid "Pivot Table level reached the row limit on a semantic view; it may be complete or truncated. Add filters or remove row or column dimensions and try again."
+msgstr ""
+
+msgid "Pivot Table pagination is not supported on semantic views. Clear the row offset and try again."
+msgstr ""
+
 msgid "Pivot operation must include at least one aggregate"
 msgstr ""
 
@@ -10954,6 +12417,9 @@ msgid "Pixel height of each series"
 msgstr ""
 
 msgid "Pixels"
+msgstr ""
+
+msgid "Placements you edited were changed since your revision."
 msgstr ""
 
 msgid "Plain"
@@ -11027,9 +12493,6 @@ msgstr ""
 msgid "Please re-enter the password."
 msgstr ""
 
-msgid "Please re-export your file and try importing again"
-msgstr ""
-
 msgid "Please reach out to the Chart Editor for assistance."
 msgid_plural "Please reach out to the Chart Editors for assistance."
 msgstr[0] ""
@@ -11062,6 +12525,9 @@ msgid "Plots the individual metrics for each row in the data vertically and link
 msgstr ""
 
 msgid "Plugins"
+msgstr ""
+
+msgid "Plural name"
 msgstr ""
 
 msgid "Point Cluster Map"
@@ -11183,6 +12649,9 @@ msgstr ""
 msgid "Preview"
 msgstr ""
 
+msgid "Preview temporarily unavailable"
+msgstr ""
+
 msgid "Preview this version"
 msgstr ""
 
@@ -11288,9 +12757,6 @@ msgstr ""
 msgid "Put your code here"
 msgstr ""
 
-msgid "Python datetime string pattern"
-msgstr ""
-
 msgid "Quarter"
 msgstr ""
 
@@ -11333,6 +12799,9 @@ msgid "Query imported"
 msgstr ""
 
 msgid "Query in a new tab"
+msgstr ""
+
+msgid "Query inspector"
 msgstr ""
 
 msgid "Query is too complex and takes too long to run."
@@ -11401,6 +12870,10 @@ msgstr ""
 msgid "Range Type"
 msgstr ""
 
+#, python-format
+msgid "Range can't be longer than %(limit)s. This one is %(length)s."
+msgstr ""
+
 msgid "Range colors"
 msgstr ""
 
@@ -11413,10 +12886,17 @@ msgstr ""
 msgid "Range labels"
 msgstr ""
 
+msgid "Range not applied. Correct the highlighted dates."
+msgstr ""
+
 msgid "Range type"
 msgstr ""
 
 msgid "Ranges"
+msgstr ""
+
+#, no-python-format
+msgid "Ranges as % of target"
 msgstr ""
 
 msgid "Ranking"
@@ -11431,7 +12911,16 @@ msgstr ""
 msgid "Raw records"
 msgstr ""
 
+msgid "Re-enter the access token to test this connection"
+msgstr ""
+
 msgid "Re-enter the access token when changing the connection destination."
+msgstr ""
+
+msgid "Re-enter the password to test this connection"
+msgstr ""
+
+msgid "Re-export the assets from a compatible Superset version, then retry with the new file."
 msgstr ""
 
 msgid "Re-pick fields"
@@ -11440,10 +12929,29 @@ msgstr ""
 msgid "Re-pick fields for this chart"
 msgstr ""
 
+msgid "Re-select fields"
+msgstr ""
+
+#, python-format
+msgid "Re-select fields for %s"
+msgstr ""
+
 msgid "Read from the token's exp claim."
 msgstr ""
 
+msgid "Read interval bounds as percentages of the axis range, e.g. 50,80,100, so the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid "Read ranges as percentages of each row's target, e.g. 50,90,120, so the bands scale with each row. Requires Target from metric."
+msgstr ""
+
+msgid "Ready to create"
+msgstr ""
+
 msgid "Rearranged layout"
+msgstr ""
+
+msgid "Rearranged the layout"
 msgstr ""
 
 msgid "Rebase each series to its percent change from a baseline point, like the legacy Time-series Percent Change chart. Drag the vertical baseline on the chart to re-index."
@@ -11477,6 +12985,9 @@ msgid "Rectangle"
 msgstr ""
 
 msgid "Recurring (every)"
+msgstr ""
+
+msgid "Redo"
 msgstr ""
 
 msgid "Redo the action"
@@ -11601,10 +13112,19 @@ msgstr ""
 msgid "Remove color mapping"
 msgstr ""
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr ""
 
 msgid "Remove customization"
+msgstr ""
+
+msgid "Remove dashboard limits"
+msgstr ""
+
+msgid "Remove dataset limits"
 msgstr ""
 
 msgid "Remove dependency"
@@ -11625,6 +13145,13 @@ msgstr ""
 msgid "Remove item"
 msgstr ""
 
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
+
 msgid "Remove mapping"
 msgstr ""
 
@@ -11640,9 +13167,24 @@ msgstr ""
 msgid "Remove sheet"
 msgstr ""
 
+msgid "Remove the time_range_limits key. Set the limits in the Time range limits section."
+msgstr ""
+
+msgid "Remove widget"
+msgstr ""
+
+msgid "Removed"
+msgstr ""
+
 #, python-format
 msgid "Removed %s '%s'"
 msgstr ""
+
+#, python-format
+msgid "Removed %s widget"
+msgid_plural "Removed %s widgets"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "Removed '%s' dimension"
@@ -11675,10 +13217,21 @@ msgstr ""
 msgid "Removed filter on '%s'"
 msgstr ""
 
+#, python-format
+msgid "Removed: %s"
+msgstr ""
+
 msgid "Rename tab"
 msgstr ""
 
 msgid "Renamed chart"
+msgstr ""
+
+#, python-format
+msgid "Renamed to “%s”"
+msgstr ""
+
+msgid "Renaming the tab keeps its URL name. Links that use a previous URL name keep working."
 msgstr ""
 
 msgid "Render HTML"
@@ -11698,6 +13251,10 @@ msgid "Replace strftime date placeholders such as %Y-%m-%d in alert and report e
 msgstr ""
 
 msgid "Report"
+msgstr ""
+
+#, python-format
+msgid "Report \"%(alertName)s\" triggered successfully"
 msgstr ""
 
 #, python-format
@@ -11791,6 +13348,9 @@ msgstr ""
 msgid "Report name"
 msgstr ""
 
+msgid "Report name is required"
+msgstr ""
+
 msgid "Report not yet run"
 msgstr ""
 
@@ -11840,6 +13400,9 @@ msgid "Request a new link to reset your password."
 msgstr ""
 
 msgid "Request access"
+msgstr ""
+
+msgid "Request failed. Check the dataset list before retrying."
 msgstr ""
 
 #, python-format
@@ -11893,6 +13456,9 @@ msgstr ""
 msgid "Resample rule would project %(rows)s rows, exceeding the limit of %(max)s rows"
 msgstr ""
 
+msgid "Resample rule: a number and a unit, such as 1H, 1D, 7D, 1W (weeks end on Sunday), 1M, 1MS, 1Q or 1AS"
+msgstr ""
+
 msgid "Reselect saved filter values"
 msgstr ""
 
@@ -11920,6 +13486,9 @@ msgstr ""
 msgid "Reset state"
 msgstr ""
 
+msgid "Reset to default datetime column"
+msgstr ""
+
 msgid "Reset to default folders?"
 msgstr ""
 
@@ -11928,6 +13497,16 @@ msgid "Reset your %(app_name)s password"
 msgstr ""
 
 msgid "Resize"
+msgstr ""
+
+msgid "Resize column"
+msgstr ""
+
+#, python-format
+msgid "Resize widget from the %s corner"
+msgstr ""
+
+msgid "Resized"
 msgstr ""
 
 msgid "Resource already has an attached report."
@@ -11939,6 +13518,12 @@ msgstr ""
 msgid "Resource was removed before editorship could be verified"
 msgstr ""
 
+msgid "Response"
+msgstr ""
+
+msgid "Response size"
+msgstr ""
+
 msgid "Restore filter"
 msgstr ""
 
@@ -11946,6 +13531,19 @@ msgid "Restore this version"
 msgstr ""
 
 msgid "Restore this version?"
+msgstr ""
+
+#, python-format
+msgid "Restored %s"
+msgstr ""
+
+#, python-format
+msgid "Restored %s; %s widget no longer exists or is no longer yours to place, so it was left out."
+msgid_plural "Restored %s; %s widgets no longer exist or are no longer yours to place, so they were left out."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Restored an earlier version"
 msgstr ""
 
 #, python-format
@@ -11960,10 +13558,17 @@ msgid "Restored version"
 msgstr ""
 
 #, python-format
+msgid "Restored version %s"
+msgstr ""
+
+#, python-format
 msgid "Restored version · %s"
 msgstr ""
 
 msgid "Restoring creates a new version. Your existing version history will not be lost."
+msgstr ""
+
+msgid "Restoring saves a new version, so no history is lost. Unsaved changes made before the restore can no longer be saved."
 msgstr ""
 
 #, python-format
@@ -11971,6 +13576,9 @@ msgid "Restoring will remove %s chart added after this version from this dashboa
 msgid_plural "Restoring will remove %s charts added after this version from this dashboard. The charts themselves will not be deleted."
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "Result aggregation is not supported for Pivot Tables on semantic views. Set Aggregation function to \"Use metric definition\"."
+msgstr ""
 
 msgid "Results"
 msgstr ""
@@ -11994,6 +13602,9 @@ msgstr ""
 msgid "Retry fetching results"
 msgstr ""
 
+msgid "Retry filter"
+msgstr ""
+
 msgid "Retry generation failures before delivery starts. Alerts re-check their condition on each attempt. Delivery failures are not replayed."
 msgstr ""
 
@@ -12006,6 +13617,9 @@ msgstr ""
 msgid "Return to specific datetime."
 msgstr ""
 
+msgid "Returned rows"
+msgstr ""
+
 #, python-format
 msgid "Reused by 1 other submission"
 msgid_plural "Reused by %s other submissions"
@@ -12016,6 +13630,9 @@ msgid "Reverse Lat & Long"
 msgstr ""
 
 msgid "Reverse lat/long "
+msgstr ""
+
+msgid "Review the changes from the source before applying them"
 msgstr ""
 
 msgid "Revoke"
@@ -12132,6 +13749,9 @@ msgstr ""
 msgid "Row height"
 msgstr ""
 
+msgid "Row label max width (px)"
+msgstr ""
+
 msgid "Row limit"
 msgstr ""
 
@@ -12156,6 +13776,12 @@ msgid "Rows (vertical layout)"
 msgstr ""
 
 msgid "Rows per page, 0 means no pagination"
+msgstr ""
+
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
 msgstr ""
 
 msgid "Rows subtotal position"
@@ -12215,6 +13841,9 @@ msgstr ""
 msgid "Run selection"
 msgstr ""
 
+msgid "Run the chart to load series"
+msgstr ""
+
 msgid "Running"
 msgstr ""
 
@@ -12235,6 +13864,9 @@ msgid "SEP"
 msgstr ""
 
 msgid "SQL"
+msgstr ""
+
+msgid "SQL Editor"
 msgstr ""
 
 msgid "SQL Lab"
@@ -12410,6 +14042,9 @@ msgstr ""
 msgid "Save dataset"
 msgstr ""
 
+msgid "Save fields"
+msgstr ""
+
 msgid "Save for this session"
 msgstr ""
 
@@ -12423,6 +14058,9 @@ msgid "Save or discard your unsaved changes to restore a version."
 msgstr ""
 
 msgid "Save query"
+msgstr ""
+
+msgid "Save the dashboard to persist these changes."
 msgstr ""
 
 msgid "Save the dataset before validating against data."
@@ -12464,7 +14102,16 @@ msgstr ""
 msgid "Saved query parameters are invalid."
 msgstr ""
 
+msgid "Saved semantic selections use a different identity format. Reset the chart selections, explicitly reselect its metrics and dimensions, and save the chart. Display titles cannot be automatically mapped to member IDs."
+msgstr ""
+
 msgid "Saved semantic selections use an older identity format. Reset and explicitly reselect the metrics and dimensions, then save the chart. Display titles cannot be recovered automatically. For API requests, select current member IDs and supply semantic_selection_version from datasource metadata or MCP list_metrics."
+msgstr ""
+
+msgid "Saved when you apply, separately from the dashboard."
+msgstr ""
+
+msgid "Saving your changes…"
 msgstr ""
 
 msgid "Saving..."
@@ -12612,13 +14259,22 @@ msgstr ""
 msgid "Search editors"
 msgstr ""
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr ""
 
 msgid "Search metrics by key or label"
 msgstr ""
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
+msgstr ""
+
+msgid "Search users"
 msgstr ""
 
 msgid "Search viewers"
@@ -12630,7 +14286,25 @@ msgstr ""
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr ""
 
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
+
 msgid "Second"
+msgstr ""
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
 msgstr ""
 
 msgid "Secondary"
@@ -12659,6 +14333,10 @@ msgid "Seconds %s"
 msgstr ""
 
 msgid "Secure extra"
+msgstr ""
+
+#, python-format
+msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
 msgstr ""
 
 msgid "Security"
@@ -12730,7 +14408,13 @@ msgstr ""
 msgid "Select a dashboard"
 msgstr ""
 
+msgid "Select a data connection"
+msgstr ""
+
 msgid "Select a database"
+msgstr ""
+
+msgid "Select a database or semantic layer to connect"
 msgstr ""
 
 msgid "Select a database table and create dataset"
@@ -12775,6 +14459,9 @@ msgstr ""
 msgid "Select a semantic layer"
 msgstr ""
 
+msgid "Select a semantic layer to connect"
+msgstr ""
+
 msgid "Select a semantic layer type"
 msgstr ""
 
@@ -12790,6 +14477,12 @@ msgstr ""
 msgid "Select a time grain for the visualization. The grain is the time interval represented by a single point on the chart."
 msgstr ""
 
+msgid "Select a time range within this dashboard's limits."
+msgstr ""
+
+msgid "Select a unit."
+msgstr ""
+
 msgid "Select a visualization type"
 msgstr ""
 
@@ -12803,6 +14496,13 @@ msgid "Select all data"
 msgstr ""
 
 msgid "Select all items"
+msgstr ""
+
+#, python-format
+msgid "Select all tables in the loaded schemas that match your search, up to %s tables."
+msgstr ""
+
+msgid "Select an approved Teams channel"
 msgstr ""
 
 msgid "Select catalog or type to search catalogs"
@@ -12859,9 +14559,6 @@ msgstr ""
 msgid "Select database"
 msgstr ""
 
-msgid "Select databases require additional fields to be completed in the Advanced tab to successfully connect the database. Learn what requirements your databases has "
-msgstr ""
-
 msgid "Select dataset source"
 msgstr ""
 
@@ -12880,10 +14577,16 @@ msgstr ""
 msgid "Select dimension values"
 msgstr ""
 
+msgid "Select each table only once."
+msgstr ""
+
 msgid "Select editors"
 msgstr ""
 
 msgid "Select file"
+msgstr ""
+
+msgid "Select files"
 msgstr ""
 
 msgid "Select filter"
@@ -12905,6 +14608,9 @@ msgid "Select layers in the order you want them stacked. First selected appears 
 msgstr ""
 
 msgid "Select layers to hide"
+msgstr ""
+
+msgid "Select multiple tables"
 msgstr ""
 
 msgid "Select object name"
@@ -12964,6 +14670,9 @@ msgstr ""
 msgid "Select semantic views"
 msgstr ""
 
+msgid "Select series"
+msgstr ""
+
 msgid "Select shape for computing values. \"FIXED\" sets all zoom levels to the same size. \"LINEAR\" increases sizes linearly based on specified slope. \"EXP\" increases sizes exponentially based on specified exponent"
 msgstr ""
 
@@ -12971,6 +14680,10 @@ msgid "Select subject"
 msgstr ""
 
 msgid "Select tab"
+msgstr ""
+
+#, python-format
+msgid "Select table %s.%s"
 msgstr ""
 
 msgid "Select table or type to search tables"
@@ -13003,6 +14716,9 @@ msgstr ""
 msgid "Select the geojson column"
 msgstr ""
 
+msgid "Select the legend series to fade."
+msgstr ""
+
 msgid "Select the map tile provider. MapLibre is open-source and requires no API key. Mapbox requires MAPBOX_API_KEY to be configured in Superset."
 msgstr ""
 
@@ -13010,6 +14726,9 @@ msgid "Select the metric used to determine which color breakpoint range each pat
 msgstr ""
 
 msgid "Select the type of color scheme to use."
+msgstr ""
+
+msgid "Select up to 100 tables per request."
 msgstr ""
 
 msgid "Select user"
@@ -13030,6 +14749,12 @@ msgid "Select which time grains are available in the filter control. This is a U
 msgstr ""
 
 msgid "Selected"
+msgstr ""
+
+msgid "Selected automatically (only option)"
+msgstr ""
+
+msgid "Selected table or view"
 msgstr ""
 
 msgid "Selecting a database is required"
@@ -13056,11 +14781,10 @@ msgstr ""
 msgid "Semantic colors"
 msgstr ""
 
-#, python-format
-msgid "Semantic dimension '%(name)s' has ambiguous variants for grain '%(grain)s'. Use one dimension per name and grain."
+msgid "Semantic layer"
 msgstr ""
 
-msgid "Semantic layer"
+msgid "Semantic layer connected"
 msgstr ""
 
 msgid "Semantic layer could not be created."
@@ -13090,11 +14814,17 @@ msgstr ""
 msgid "Semantic layer updated"
 msgstr ""
 
+msgid "Semantic layers"
+msgstr ""
+
 #, python-format
 msgid "Semantic source is used by %(count)s dependent asset and cannot be deleted."
 msgid_plural "Semantic source is used by %(count)s dependent assets and cannot be deleted."
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "Semantic view"
+msgstr ""
 
 msgid "Semantic view could not be created."
 msgstr ""
@@ -13102,10 +14832,22 @@ msgstr ""
 msgid "Semantic view could not be deleted."
 msgstr ""
 
+msgid "Semantic view could not be restored."
+msgstr ""
+
 msgid "Semantic view could not be updated."
 msgstr ""
 
 msgid "Semantic view does not exist"
+msgstr ""
+
+msgid "Semantic view fields could not be updated"
+msgstr ""
+
+msgid "Semantic view fields could not be updated. Please try again."
+msgstr ""
+
+msgid "Semantic view fields updated"
 msgstr ""
 
 msgid "Semantic view parameters are invalid."
@@ -13121,6 +14863,9 @@ msgid "Semantic views"
 msgstr ""
 
 msgid "Semantic views cannot enforce guest row-level security rules."
+msgstr ""
+
+msgid "Semantic views in this layer"
 msgstr ""
 
 msgid "Send Failed Reports"
@@ -13233,10 +14978,16 @@ msgstr ""
 msgid "Set auto-refresh"
 msgstr ""
 
+msgid "Set default time ranges that fit this dashboard's limits. Viewers see \"Waiting for a valid time range\" until you do."
+msgstr ""
+
 msgid "Set filter mapping"
 msgstr ""
 
 msgid "Set from the default datetime column above, so re-pointing that column moves the mapping with it."
+msgstr ""
+
+msgid "Set in the deployment configuration. Changing it needs a restart."
 msgstr ""
 
 msgid "Set local theme for testing"
@@ -13329,9 +15080,6 @@ msgid_plural "Show %s more changes"
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "Show All/Invert buttons in legend"
-msgstr ""
-
 msgid "Show Bubbles"
 msgstr ""
 
@@ -13339,6 +15087,9 @@ msgid "Show CREATE VIEW statement"
 msgstr ""
 
 msgid "Show Dashboard"
+msgstr ""
+
+msgid "Show Highlight button in legend"
 msgstr ""
 
 msgid "Show Labels"
@@ -13407,6 +15158,9 @@ msgstr ""
 msgid "Show all columns"
 msgstr ""
 
+msgid "Show axis labels"
+msgstr ""
+
 msgid "Show axis line ticks"
 msgstr ""
 
@@ -13431,6 +15185,9 @@ msgstr ""
 msgid "Show columns subtotal"
 msgstr ""
 
+msgid "Show control buttons in legend"
+msgstr ""
+
 msgid "Show empty columns"
 msgstr ""
 
@@ -13447,6 +15204,9 @@ msgid "Show hierarchical relationships of data, with the value represented by ar
 msgstr ""
 
 msgid "Show info tooltip"
+msgstr ""
+
+msgid "Show inner box"
 msgstr ""
 
 msgid "Show label"
@@ -13518,10 +15278,16 @@ msgstr ""
 msgid "Show summary"
 msgstr ""
 
+msgid "Show the IP addresses to allow"
+msgstr ""
+
 msgid "Show the main ticks on axes."
 msgstr ""
 
 msgid "Show the numbers along the value axis."
+msgstr ""
+
+msgid "Show the saved canvas"
 msgstr ""
 
 msgid "Show total"
@@ -13624,6 +15390,12 @@ msgstr ""
 msgid "Skip spaces after delimiter"
 msgstr ""
 
+msgid "Skip to main content"
+msgstr ""
+
+msgid "Skipped"
+msgstr ""
+
 #, python-format
 msgid "Skipped %d system themes that cannot be deleted"
 msgstr ""
@@ -13672,6 +15444,10 @@ msgstr ""
 msgid "Some existing alerts/reports conflict with the new configuration. Please update them first."
 msgstr ""
 
+#, python-format
+msgid "Some extensions failed to load: %s"
+msgstr ""
+
 msgid "Some features require a larger screen. Try viewing dashboards for the best mobile experience."
 msgstr ""
 
@@ -13697,6 +15473,9 @@ msgid "Some tables are not shown. Refine your search."
 msgstr ""
 
 msgid "Someone else, or another one of your browser tabs, saved this dataset after you opened it. Saving now would undo those changes, so it was cancelled. Copy your edits, close this dialog, and reopen the dataset to reapply them."
+msgstr ""
+
+msgid "Something went wrong"
 msgstr ""
 
 msgid "Something went wrong loading the dashboard. Check the dev console for details."
@@ -13793,6 +15572,9 @@ msgstr ""
 msgid "Sort by metric"
 msgstr ""
 
+msgid "Sort by must be one of the chart's metrics on this semantic view. Choose one or clear it."
+msgstr ""
+
 msgid "Sort by original table order"
 msgstr ""
 
@@ -13815,6 +15597,10 @@ msgid "Sort filter values"
 msgstr ""
 
 msgid "Sort legend"
+msgstr ""
+
+#, python-format
+msgid "Sort members not in this semantic view: %(names)s. They may have been removed or renamed in the semantic layer. Choose another sort or remove it."
 msgstr ""
 
 msgid "Sort metric"
@@ -13847,6 +15633,9 @@ msgstr ""
 msgid "Source category"
 msgstr ""
 
+msgid "Source layer"
+msgstr ""
+
 msgid "Source location"
 msgstr ""
 
@@ -13858,6 +15647,9 @@ msgid "Sparkline"
 msgstr ""
 
 msgid "Spatial"
+msgstr ""
+
+msgid "Spatial Index"
 msgstr ""
 
 msgid "Specific Date/Time"
@@ -13932,6 +15724,10 @@ msgstr ""
 msgid "Start at (UTC)"
 msgstr ""
 
+#, python-format
+msgid "Start can't be earlier than %(date)s."
+msgstr ""
+
 msgid "Start date"
 msgstr ""
 
@@ -13953,6 +15749,9 @@ msgstr ""
 msgid "Start y-axis at zero. Uncheck to start y-axis at minimum value in the data."
 msgstr ""
 
+msgid "Start-to-end duration."
+msgstr ""
+
 msgid "Started"
 msgstr ""
 
@@ -13969,6 +15768,9 @@ msgid "State"
 msgstr ""
 
 msgid "Statistical"
+msgstr ""
+
+msgid "Stats"
 msgstr ""
 
 msgid "Status"
@@ -14161,6 +15963,9 @@ msgstr ""
 msgid "Superset chart"
 msgstr ""
 
+msgid "Superset could not reach the database. Check the host, port, network access, and database availability, then retry the import."
+msgstr ""
+
 msgid "Superset docs link"
 msgstr ""
 
@@ -14170,7 +15975,10 @@ msgstr ""
 msgid "Superset encountered an unexpected error."
 msgstr ""
 
-msgid "Supported databases"
+msgid "Superset needs at least one active administrator, and this is the last one."
+msgstr ""
+
+msgid "Supported grains"
 msgstr ""
 
 #, python-format
@@ -14244,6 +16052,9 @@ msgstr ""
 msgid "THU"
 msgstr ""
 
+msgid "TIME_RANGE_LIMITS_GLOBAL: max_look_back and max_look_forward can't both be 0"
+msgstr ""
+
 msgid "TTL must be a positive integer."
 msgstr ""
 
@@ -14259,6 +16070,9 @@ msgstr ""
 
 #, python-format
 msgid "Tab schema is invalid, caused by: %(error)s"
+msgstr ""
+
+msgid "Tab settings"
 msgstr ""
 
 msgid "Tab title"
@@ -14301,6 +16115,9 @@ msgstr ""
 
 #, python-format
 msgid "Table or View \"%(table)s\" does not exist."
+msgstr ""
+
+msgid "Table or view"
 msgstr ""
 
 msgid "Table side"
@@ -14370,6 +16187,9 @@ msgstr ""
 msgid "Target category"
 msgstr ""
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr ""
 
@@ -14402,6 +16222,33 @@ msgid "Tasks"
 msgstr ""
 
 msgid "Tasks will appear here as background operations are executed."
+msgstr ""
+
+msgid "Teams delivery is unavailable. Contact your administrator to check the integration configuration and optional Teams dependency."
+msgstr ""
+
+msgid "Teams delivery requires an alert with attachments disabled."
+msgstr ""
+
+msgid "Teams deployment is not configured"
+msgstr ""
+
+msgid "Teams destination"
+msgstr ""
+
+msgid "Teams destination is not approved"
+msgstr ""
+
+msgid "Teams destination keys must be unique within a schedule"
+msgstr ""
+
+msgid "Teams recipients require an alert schedule"
+msgstr ""
+
+msgid "Teams recipients require disabled attachments (NONE format)"
+msgstr ""
+
+msgid "Tell the AI assistant what you want to see."
 msgstr ""
 
 msgid "Template"
@@ -14451,6 +16298,12 @@ msgstr ""
 msgid "Text embedded in email"
 msgstr ""
 
+msgid "That change could not be saved."
+msgstr ""
+
+msgid "That change could not be undone."
+msgstr ""
+
 #, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr ""
@@ -14487,10 +16340,6 @@ msgstr ""
 msgid "The CTAS (create table as select) doesn't have a SELECT statement at the end. Please make sure your query has a SELECT as its last statement. Then, try running your query again."
 msgstr ""
 
-#, python-format
-msgid "The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be combined with a GROUP BY. Wrap it in an aggregate function, e.g. %(example)s."
-msgstr ""
-
 msgid "The ENABLE_EXTENSIONS feature flag must be on when the server starts. Enable it in the server configuration and restart."
 msgstr ""
 
@@ -14506,6 +16355,18 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr ""
 
+#, python-format
+msgid "The PDF shows %s of %s columns. Use CSV or Excel export to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 msgid "The SQL query mutator removed all executable statements from this query."
 msgstr ""
 
@@ -14519,7 +16380,19 @@ msgid ""
 "          value distribution and transformation."
 msgstr ""
 
+msgid "The Snowflake connection could not be established. Check the account identifier, connection address, network access, and authentication settings, then retry the import."
+msgstr ""
+
+msgid "The Trino catalog to connect to (e.g. hive, iceberg). To also set a default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid "The Trino server's SSL certificate could not be verified. If it was issued by a private CA or is self-signed, add the CA certificate under Root certificate."
+msgstr ""
+
 msgid "The URL is missing the dataset_id or slice_id parameters."
+msgstr ""
+
+msgid "The X-axis is a SQL expression, so time range filtering is not applied automatically. Without a time filter, queries may scan the entire table. Add a filter on your dataset's time column in the Filters section to limit the rows read."
 msgstr ""
 
 msgid "The X-axis is not on the filters list"
@@ -14552,10 +16425,46 @@ msgstr ""
 msgid "The annotation has been updated"
 msgstr ""
 
+msgid "The asset configuration is invalid. Review this file's fields and references. Re-export the assets from a compatible Superset version, then retry with the new file."
+msgstr ""
+
 msgid "The background color of the charts."
 msgstr ""
 
+msgid "The base title is shown when a referenced filter has no value or no longer affects this chart."
+msgstr ""
+
+#, python-format
+msgid "The bundle is missing a %(asset_type)s required by an imported asset. Re-export the dashboard with its dependencies from a compatible Superset version, then retry."
+msgstr ""
+
+msgid "The canvas changed since this draft started; start a new draft."
+msgstr ""
+
+msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+#, python-format
+msgid "The canvas will be restored to %s."
+msgstr ""
+
+#, python-format
+msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
 msgid "The category of source nodes used to assign colors. If a node is associated with more than one category, only the first will be used."
+msgstr ""
+
+msgid "The changes needed changed since you reviewed them. No changes are needed any more."
+msgstr ""
+
+msgid "The changes needed changed since you reviewed them. Review the new list."
+msgstr ""
+
+msgid "The chart could not be loaded."
 msgstr ""
 
 msgid "The chart data is too large to download. Please try reducing the date range, limiting rows, or using fewer columns."
@@ -14565,6 +16474,9 @@ msgid "The chart is still loading. Please wait a moment and try again."
 msgstr ""
 
 msgid "The chart this report targets was deleted. Restore the chart, or update the report to point at an active chart."
+msgstr ""
+
+msgid "The chart was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
 msgstr ""
 
 msgid "The chat failed to load."
@@ -14607,6 +16519,13 @@ msgid ""
 "    Check the JSON metadata in the Advanced settings."
 msgstr ""
 
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
+msgid "The column containing H3 hexagon indices"
+msgstr ""
+
 msgid "The column header label"
 msgstr ""
 
@@ -14628,6 +16547,9 @@ msgstr ""
 msgid "The configuration for the map layers"
 msgstr ""
 
+msgid "The copy's time ranges don't fit the time range limits. Saving the copy makes these changes:"
+msgstr ""
+
 msgid "The corner radius of the chart background"
 msgstr ""
 
@@ -14644,7 +16566,17 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr ""
 
+msgid "The dashboard layout (position_json) is not a JSON object"
+msgstr ""
+
 msgid "The dashboard this report targets was deleted. Restore the dashboard, or update the report to point at an active dashboard."
+msgstr ""
+
+#, python-format
+msgid "The dashboard time ranges don't fit the time range limits. To apply these changes, send the request again with adjust_time_ranges set to true: %(changes)s"
+msgstr ""
+
+msgid "The dashboard was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
 msgstr ""
 
 msgid "The dashboard you are looking for may have been deleted or moved."
@@ -14656,10 +16588,22 @@ msgstr ""
 msgid "The data this version was built on is no longer available, so it cannot be previewed"
 msgstr ""
 
+msgid "The database TLS connection failed. Ask an administrator to check the certificate and connection security settings, then retry."
+msgstr ""
+
+msgid "The database account does not have the required permissions. Ask a database administrator to grant access to the required database, schema, and tables, then retry."
+msgstr ""
+
 msgid "The database columns that contains lines information"
 msgstr ""
 
+msgid "The database connection timed out. Check database availability and network access, then retry the import."
+msgstr ""
+
 msgid "The database could not be found"
+msgstr ""
+
+msgid "The database driver could not be loaded. Ask an administrator to install the required driver, then retry the import."
 msgstr ""
 
 msgid "The database is currently running too many queries."
@@ -14669,6 +16613,12 @@ msgid "The database is under an unusual load."
 msgstr ""
 
 msgid "The database referenced in this query was not found. Please contact an administrator for further assistance or try again."
+msgstr ""
+
+msgid "The database rejected the connection credentials or required connection details are missing. Check the database authentication settings and test the connection, then retry the import."
+msgstr ""
+
+msgid "The database requires authorization. Open the database connection, sign in with its authentication provider, then retry the import."
 msgstr ""
 
 msgid "The database returned an unexpected error."
@@ -14681,6 +16631,10 @@ msgid "The database was deleted."
 msgstr ""
 
 msgid "The database was not found."
+msgstr ""
+
+#, python-format
+msgid "The dataset \"%(table)s\" does not exist or is not visible to this client. Datasets are named workspace.collection.dataset."
 msgstr ""
 
 msgid "The dataset associated with this chart no longer exists"
@@ -14709,6 +16663,12 @@ msgstr ""
 msgid "The dataset has been saved"
 msgstr ""
 
+msgid "The dataset uses a catalog that this connection does not allow. Use the connection's default catalog, or ask an administrator to enable access to the required catalog."
+msgstr ""
+
+msgid "The dataset was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
+msgstr ""
+
 msgid "The dataset was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then reapply your changes."
 msgstr ""
 
@@ -14718,10 +16678,12 @@ msgstr ""
 msgid "The datasource is too large to query."
 msgstr ""
 
-msgid "The default catalog that should be used for the connection."
+#, python-format
+msgid "The default datetime column \"%s\" is not a column of this dataset. Choose another default datetime column."
 msgstr ""
 
-msgid "The default schema that should be used for the connection."
+#, python-format
+msgid "The default datetime column \"%s\" will be removed. Choose another default datetime column."
 msgstr ""
 
 msgid "The deletion impact could not be determined. This dataset cannot be permanently deleted until the check succeeds."
@@ -14736,7 +16698,7 @@ msgstr ""
 msgid "The distance between cells, in pixels"
 msgstr ""
 
-msgid "The duration of time in seconds before the cache is invalidated. Set to -1 to bypass the cache."
+msgid "The draft changed since your revision; reload it."
 msgstr ""
 
 msgid "The embedded guest private key could not be read. Provide a PEM private key and its correct passphrase (leave the passphrase empty for an unencrypted key)."
@@ -14758,6 +16720,9 @@ msgstr ""
 msgid "The extension %(id)s could not be loaded."
 msgstr ""
 
+msgid "The extension may not be installed, may be switched off, or may have failed to load. Check the browser console and the Extensions screen."
+msgstr ""
+
 msgid "The extent of the map on application start. FIT DATA automatically sets the extent so that all data points are included in the viewport. CUSTOM allows users to define the extent manually."
 msgstr ""
 
@@ -14776,6 +16741,12 @@ msgstr ""
 msgid "The following charts were omitted because an error occurred while exporting them:"
 msgstr ""
 
+msgid "The following charts were omitted because of the time range limits an administrator set: their time range is too wide, or the limits could not be checked."
+msgstr ""
+
+msgid "The following charts were omitted because their chart type is not yet supported on semantic views. To include them, switch each chart to a supported type such as Table, Bar or Line."
+msgstr ""
+
 msgid "The following charts were omitted because their size cannot be determined before they run. Ask an administrator to enable background exports to include them."
 msgstr ""
 
@@ -14786,13 +16757,10 @@ msgstr ""
 msgid "The following entries in `series_columns` are missing in `columns`: %(columns)s. "
 msgstr ""
 
-msgid "The following fields contain sensitive information that was masked during export. Please provide the values to import this database."
-msgstr ""
-
 #, python-format
 msgid ""
 "The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is preventing the dashboard\n"
+"                    or 'Auto-select when only one value is available' option checked and could not be loaded, which is preventing the dashboard\n"
 "                    from rendering: %s"
 msgstr ""
 
@@ -14859,6 +16827,10 @@ msgstr ""
 msgid "The lower limit of the threshold range of the Isoband"
 msgstr ""
 
+#, python-format
+msgid "The mapping returns to the default datetime column (%(column)s)."
+msgstr ""
+
 msgid "The maximum number of subdivisions of each group; lower values are pruned first"
 msgstr ""
 
@@ -14870,6 +16842,9 @@ msgstr ""
 
 #, python-format
 msgid "The metadata_params in Extra field is not configured correctly. The key %(key)s is invalid."
+msgstr ""
+
+msgid "The metadata_params in Extra field must be a mapping from string keys to values."
 msgstr ""
 
 msgid "The metadata_params object gets unpacked into the sqlalchemy.MetaData call."
@@ -14888,6 +16863,24 @@ msgid "The name of the layer as described in GetCapabilities"
 msgstr ""
 
 msgid "The name of the rule must be unique"
+msgstr ""
+
+#, python-format
+msgid "The new %s expires on %s. Click Finish to save it."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expires in %s day (%s)."
+msgid_plural "The new, unsaved %s expires in %s days (%s)."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "The new, unsaved %s expires today at %s."
 msgstr ""
 
 msgid "The number color \"steps\""
@@ -14919,10 +16912,21 @@ msgstr ""
 msgid "The number of rows displayed is limited to %(rows)d by the query and limit dropdown."
 msgstr ""
 
+#, python-format
+msgid "The number of rows displayed is limited to %(rows)d due to memory constraints."
+msgstr ""
+
+#, python-format
+msgid "The number of rows displayed is limited to %(rows)d due to memory constraints. CSV downloads rerun eligible read-only queries up to the query limit. Scripts with writes, opaque control-flow blocks on any engine, and BigQuery statements that cannot be fully parsed export only stored rows, which may remain memory-capped. Without stored results, their downloads fail."
+msgstr ""
+
 msgid "The number of seconds before expiring the cache"
 msgstr ""
 
 msgid "The object does not exist in the given database."
+msgstr ""
+
+msgid "The original dashboard is not changed. Adjust and copy to save the copy with these changes, or cancel to copy nothing."
 msgstr ""
 
 #, python-format
@@ -14930,6 +16934,10 @@ msgid "The parameter %(parameters)s in your query is undefined."
 msgid_plural "The following parameters in your query are undefined: %(parameters)s."
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "The partition column cannot be a calculated column whose expression uses Jinja templating. %(name)s is templated, so the predicate mirrored onto it could not be rendered."
+msgstr ""
 
 #, python-format
 msgid "The partition column cannot be mapped onto itself. %(name)s is both the partition column and the mapped column."
@@ -14963,10 +16971,11 @@ msgstr ""
 msgid "The passwords for the databases below are needed in order to import them together with the saved queries. Please note that the \"Certificate\" section of the database configuration is not present in export files, and should be added manually after the import if it is needed."
 msgstr ""
 
-msgid "The passwords for the databases below are needed in order to import them."
-msgstr ""
-
-msgid "The pattern of timestamp format. For strings use "
+#. i18n: translate the whole sentence, including the link
+#. text; keep the [text](%(…)s) link syntax, the backticks
+#. and both placeholders unchanged
+#, python-format
+msgid "The pattern of timestamp format. For strings use [Python datetime string pattern](%(python_url)s) expression which needs to adhere to the [ISO 8601](%(iso_url)s) standard to ensure that the lexicographical ordering coincides with the chronological ordering. If the timestamp format does not adhere to the ISO 8601 standard you will need to define an expression and type for transforming the string into a date or timestamp. Note currently time zones are not supported. If time is stored in epoch format, put `epoch_s`, `epoch_ms` or `epoch_us`. If no pattern is specified we fall back to using the optional defaults on a per database/column name level via the extra parameter."
 msgstr ""
 
 msgid ""
@@ -14994,7 +17003,7 @@ msgstr ""
 msgid "The port number is invalid."
 msgstr ""
 
-msgid "The preview could not be loaded."
+msgid "The preview could not be loaded. Try again."
 msgstr ""
 
 msgid "The primary metric is used to define the arc segment sizes"
@@ -15010,6 +17019,12 @@ msgid "The query associated with the results was deleted."
 msgstr ""
 
 msgid "The query associated with these results could not be found. You need to re-run the original query."
+msgstr ""
+
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid "The query contains no executable statements. Please write a query and try again."
 msgstr ""
 
 msgid "The query contains one or more malformed template parameters."
@@ -15035,6 +17050,9 @@ msgstr ""
 msgid "The query returned no data"
 msgstr ""
 
+msgid "The query used a function (e.g. sequence()) that generated more entries than the engine allows. Reduce the range or step size."
+msgstr ""
+
 #, python-format
 msgid "The query was killed after %(sqllab_timeout)s seconds. It might be too complex, or the database might be under heavy load."
 msgstr ""
@@ -15048,10 +17066,6 @@ msgstr ""
 msgid "The radius of point features, in the units specified below. The final rendered size is this value multiplied by Point Radius Scale."
 msgstr ""
 
-#, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr ""
-
 msgid "The report has been created"
 msgstr ""
 
@@ -15060,6 +17074,9 @@ msgid "The report runs as %(username)s, who cannot access its %(kind)s: %(reason
 msgstr ""
 
 msgid "The report will be sent to your email at"
+msgstr ""
+
+msgid "The restored time range limits are invalid."
 msgstr ""
 
 msgid "The result of this query must be a value capable of numeric interpretation e.g. 1, 1.0, or \"1\" (compatible with Python's float() function)."
@@ -15084,6 +17101,10 @@ msgid "The role has been duplicated successfully."
 msgstr ""
 
 msgid "The role has been updated successfully."
+msgstr ""
+
+#, python-format
+msgid "The row limit of %s was reached, so more rows may match. Filter by ID to find a specific row, or raise the row limit."
 msgstr ""
 
 msgid "The row limit selected for this pane was reached. There may be more matching rows."
@@ -15135,6 +17156,9 @@ msgstr ""
 msgid "The selected %s are linked to %s and %s. Deleting them will break those objects."
 msgstr ""
 
+msgid "The selected metrics, dimensions and filters can't be combined in one query because the semantic view doesn't relate them. Remove a field or filter, or chart the metrics separately, then try again."
+msgstr ""
+
 msgid "The semantic layer could not verify that this query result is complete. Retry the query; if it continues, ask an administrator to check the semantic-layer connection."
 msgstr ""
 
@@ -15162,6 +17186,20 @@ msgstr ""
 msgid "The slope to compute all sizes from. \"LINEAR\" only"
 msgstr ""
 
+#, python-format
+msgid "The stored %s expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The stored %s expires in %s day (%s)."
+msgid_plural "The stored %s expires in %s days (%s)."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "The stored %s expires today at %s."
+msgstr ""
+
 msgid "The submitted payload failed validation."
 msgstr ""
 
@@ -15169,6 +17207,12 @@ msgid "The submitted payload has the incorrect format."
 msgstr ""
 
 msgid "The submitted payload has the incorrect schema."
+msgstr ""
+
+msgid "The tab in this link no longer exists, so the dashboard opened on its first tab."
+msgstr ""
+
+msgid "The tab in this link no longer exists, so the dashboard opened on the closest available tab."
 msgstr ""
 
 #, python-format
@@ -15198,7 +17242,38 @@ msgstr ""
 msgid "The time granularity for the visualization. This applies a date transformation to alter your time column and defines a new time granularity. The options here are defined on a per database engine basis in the Superset source code."
 msgstr ""
 
+msgid "The time range changes you agreed to are no longer needed. To continue without changes, send the request again with the new time_range_adjustments_fingerprint."
+msgstr ""
+
+#, python-format
+msgid "The time range ends later than this dashboard allows (%(limit)s)."
+msgstr ""
+
 msgid "The time range for the visualization. All relative times, e.g. \"Last month\", \"Last 7 days\", \"now\", etc. are evaluated on the server using the server's local time (sans timezone). All tooltips and placeholder times are expressed in UTC (sans timezone). The timestamps are then evaluated by the database using the engine's local timezone. Note one can explicitly set the timezone per the ISO 8601 format if specifying either the start and/or end time."
+msgstr ""
+
+msgid "The time range has no start or end date."
+msgstr ""
+
+#, python-format
+msgid "The time range is longer than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid "The time range is outside the allowed limits"
+msgstr ""
+
+msgid "The time range is outside the allowed limits, or the limits can't be verified."
+msgstr ""
+
+#, python-format
+msgid "The time range on '%(column)s' can't be combined with the selected metrics and dimensions. Remove the time range, use a different time column, or choose fields that share '%(column)s'."
+msgstr ""
+
+#, python-format
+msgid "The time range starts earlier than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid "The time ranges in this file don't fit the time range limits. Importing it makes these changes:"
 msgstr ""
 
 msgid "The time unit for each block. Should be a smaller unit than domain_granularity. Should be larger or equal to Time Grain"
@@ -15240,11 +17315,14 @@ msgid "The transform matched the sampled rows, not the entire dataset."
 msgstr ""
 
 #, python-format
-msgid "The transform returned %(returned)s for %(column)s, which is %(kind)s. Mirrored filters on this mapping would fail at the database."
+msgid "The transform returned %(returned)s for %(column)s, which is %(kind)s. Mirrored filters on this mapping would fail at the database. Return a value compatible with %(type)s; use an explicit CAST in the transform if appropriate."
 msgstr ""
 
 #, python-format
 msgid "The transform returned %(returned)s for %(column)s, which this database cannot write into a query as a %(type)s value without changing it. Filters on this mapping will not be mirrored."
+msgstr ""
+
+msgid "The transform returned NULL for one or more preview values, so no partition filter was generated."
 msgstr ""
 
 msgid "The two passwords that you entered do not match!"
@@ -15305,11 +17383,11 @@ msgstr ""
 msgid "The value transform calls %(functions)s, whose result depends on when and where it runs. The transform is evaluated in a separate session and the result is cached, so the emitted predicate would freeze a snapshot of that moment."
 msgstr ""
 
-msgid "The value transform could not be parsed. The mapping is saved but stays inactive until it does."
+msgid "The value transform could not be parsed. Fix the expression to preview it. Filters will not be mirrored while it is invalid."
 msgstr ""
 
 #, python-format
-msgid "The value transform could not be parsed: %(detail)s The mapping is saved but stays inactive until it does."
+msgid "The value transform could not be parsed: %(detail)s Fix the expression to preview it. Filters will not be mirrored while it is invalid."
 msgstr ""
 
 msgid "The value transform must contain the :value placeholder, which stands for the filter value being mirrored."
@@ -15332,10 +17410,20 @@ msgstr ""
 msgid "The view configuration must be a JSON object."
 msgstr ""
 
+msgid "The virtual dataset query could not be safely parsed, so the tables it references cannot be resolved. Qualify tables explicitly and avoid dynamic SQL or statements that change the default schema (e.g. USE, search_path)."
+msgstr ""
+
 msgid "The visible title of the layer"
 msgstr ""
 
 msgid "The way the ticks are laid out on the X-axis"
+msgstr ""
+
+#, python-format
+msgid "The widget was changed by someone else. Reload it and apply your change to revision %(revision)s."
+msgstr ""
+
+msgid "The widget's query failed"
 msgstr ""
 
 msgid "The width of the Isoline in pixels"
@@ -15363,6 +17451,9 @@ msgid "Theme could not be created."
 msgstr ""
 
 msgid "Theme could not be updated."
+msgstr ""
+
+msgid "Theme does not exist"
 msgstr ""
 
 msgid "Theme imported"
@@ -15408,11 +17499,17 @@ msgstr ""
 msgid "There is no chart definition associated with this component, could it have been deleted?"
 msgstr ""
 
+msgid "There is no chart to draw: the form data does not name a chart type."
+msgstr ""
+
 msgid "There is not enough space for this component. Try decreasing its width, or increasing the destination width."
 msgstr ""
 
 #, python-format
 msgid "There was a problem refreshing your dashboard. We'll try again in %s, as scheduled."
+msgstr ""
+
+msgid "There was an error connecting to the database"
 msgstr ""
 
 msgid "There was an error creating the group. Please, try again."
@@ -15517,6 +17614,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr ""
 
 #, python-format
+msgid "There was an issue creating the canvas: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue deleting %s"
 msgstr ""
 
@@ -15542,6 +17643,10 @@ msgstr ""
 
 #, python-format
 msgid "There was an issue deleting the selected annotations: %s"
+msgstr ""
+
+#, python-format
+msgid "There was an issue deleting the selected canvases: %s"
 msgstr ""
 
 #, python-format
@@ -15597,6 +17702,12 @@ msgstr ""
 msgid "There was an issue exporting the selected queries"
 msgstr ""
 
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
+
 msgid "There was an issue exporting the selected themes"
 msgstr ""
 
@@ -15648,6 +17759,33 @@ msgid "These %(type)s will be moved to Recently Archived. You can recover them t
 msgstr ""
 
 msgid "These are the datasets this filter will be applied to."
+msgstr ""
+
+msgid "These changes are no longer available"
+msgstr ""
+
+msgid "These changes are no longer available. They were saved, discarded or expired elsewhere."
+msgstr ""
+
+msgid "These charts on this dataset use their own time range, which these limits don't allow. Their queries stop until you change it."
+msgstr ""
+
+msgid "These charts use their own time range, which this dashboard's limits don't allow. Viewers see \"Waiting for a valid time range\" on them until you change it."
+msgstr ""
+
+msgid "These databases already exist. Overwriting them may lose some of your work."
+msgstr ""
+
+msgid "These limits apply to every temporal chart query on this dataset, in Explore and on dashboards."
+msgstr ""
+
+msgid "These limits apply to every time range filter and temporal chart query on this dashboard."
+msgstr ""
+
+msgid "These time ranges don't fit this dashboard's limits. Viewers see \"Waiting for a valid time range\" until you change them."
+msgstr ""
+
+msgid "They were saved, discarded or expired, or they belong to someone else."
 msgstr ""
 
 #, python-format
@@ -15725,6 +17863,15 @@ msgstr ""
 msgid "This cannot be undone."
 msgstr ""
 
+msgid "This canvas changed while you were editing, so your change was undone."
+msgstr ""
+
+msgid "This canvas changed while you were editing, so your changes couldn't be saved."
+msgstr ""
+
+msgid "This canvas does not exist, or you do not have access to it"
+msgstr ""
+
 #, python-format
 msgid "This change discards the value transform on %s. Once you save, filters on %s will no longer be applied to the partition column, so charts on this dataset can scan every partition and time out. Selecting %s again will not restore the transform."
 msgstr ""
@@ -15733,6 +17880,9 @@ msgid "This chart applies cross-filters to charts whose datasets contain columns
 msgstr ""
 
 msgid "This chart can't be shown here because its database connection isn't set up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+msgid "This chart couldn't be drawn."
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -15763,7 +17913,13 @@ msgstr ""
 msgid "This chart only"
 msgstr ""
 
+msgid "This chart requires a bounded time range. Ask a dashboard editor to add or scope a time range filter."
+msgstr ""
+
 msgid "This chart uses legacy color positions past the end of the selected color scheme, so its band colors cannot be previewed or edited here."
+msgstr ""
+
+msgid "This chart uses the Tree query mode, which is not enabled on this Superset instance."
 msgstr ""
 
 msgid "This chart version can't be restored because the dataset it used has been permanently deleted. Restore a version that uses an existing dataset, or recreate the chart."
@@ -15779,6 +17935,9 @@ msgid "This chart was updated to use the restored aggregation"
 msgstr ""
 
 msgid "This chart will be restored to the following version:"
+msgstr ""
+
+msgid "This chart's cross-filtering scope doesn't include any other charts."
 msgstr ""
 
 msgid "This column holds the mapping instead of the default datetime column."
@@ -15850,6 +18009,10 @@ msgstr ""
 msgid "This dashboard is ready to embed. In your application, pass the following id to the SDK:"
 msgstr ""
 
+#, python-format
+msgid "This dashboard limits time ranges to %(limit)s."
+msgstr ""
+
 msgid "This dashboard only"
 msgstr ""
 
@@ -15858,6 +18021,11 @@ msgstr ""
 
 msgid "This dashboard will be restored to the following version:"
 msgstr ""
+
+msgid "This dashboard's time range filter defaults to a range these limits don't allow. Viewers see \"Waiting for a valid time range\" until you change it."
+msgid_plural "This dashboard's time range filters default to ranges these limits don't allow. Viewers see \"Waiting for a valid time range\" until you change them."
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "This database does not allow creating tables from queries (CTAS). Please contact your administrator for more assistance."
 msgstr ""
@@ -15877,6 +18045,9 @@ msgstr ""
 msgid "This database uses OAuth2 for authentication. Please click the link above to grant Apache Superset permission to access the data. Your personal access token will be stored encrypted and used only for queries run by you."
 msgstr ""
 
+msgid "This dataset has no time column, so time range limits don't apply."
+msgstr ""
+
 msgid "This dataset is managed externally, and can't be edited in Superset"
 msgstr ""
 
@@ -15884,6 +18055,9 @@ msgid "This dataset is partitioned. Listing filter values without a time range r
 msgstr ""
 
 msgid "This defines the element to be plotted on the chart"
+msgstr ""
+
+msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
 msgstr ""
 
 msgid "This dimension is not compatible with the current selections. Select a compatible dimension."
@@ -15909,7 +18083,16 @@ msgstr ""
 msgid "This field is used as a unique identifier to attach the metric to charts. It is also used as the alias in the SQL query."
 msgstr ""
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
+msgid "This file is not a supported dashboard export. Re-export the dashboard from a compatible Superset version, then retry with the new ZIP file."
+msgstr ""
+
 msgid "This filter already exist on the report"
+msgstr ""
+
+msgid "This filter cannot be saved until you start field selection."
 msgstr ""
 
 msgid "This filter is also applied to a partition column for faster queries. See \"View query\" for the generated SQL."
@@ -15921,6 +18104,12 @@ msgstr ""
 #, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr ""
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "This folder is currently empty"
 msgstr ""
@@ -15958,6 +18147,9 @@ msgstr ""
 msgid "This is the only time you will see this key. Store it securely."
 msgstr ""
 
+msgid "This item was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
+msgstr ""
+
 msgid "This json object describes the positioning of the widgets in the dashboard. It is dynamically generated when adjusting the widgets size and positions by using drag & drop in the dashboard view"
 msgstr ""
 
@@ -15970,6 +18162,21 @@ msgstr ""
 
 #, python-format
 msgid "This link expires in %(duration)s (%(when)s UTC)."
+msgstr ""
+
+#, python-format
+msgid "This link opened a time range longer than this dashboard allows (%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid "This link opened a time range that ends later than this dashboard allows (%(limit)s)."
+msgstr ""
+
+#, python-format
+msgid "This link opened a time range that starts earlier than this dashboard allows (%(limit)s)."
+msgstr ""
+
+msgid "This link opened a time range with no start or end date."
 msgstr ""
 
 msgid "This link will take you to an external website. We cannot guarantee the safety of external destinations."
@@ -15987,6 +18194,9 @@ msgstr ""
 msgid "This may be triggered by:"
 msgstr ""
 
+msgid "This metric can only be filtered on whole time periods, such as whole days or months. Choose a time range that starts and ends on those period boundaries, for example a calendar range such as \"previous calendar month\" or \"previous calendar year\", or remove the time range. A filter with <= or > on a date or time must use >= and < on period starts instead, for example < 2024-02-01 rather than <= 2024-01-31."
+msgstr ""
+
 msgid "This metric is a count, but its D3 format is a percentage. Percent formats multiply the value by 100, which will make a raw count render as a misleadingly large number."
 msgstr ""
 
@@ -15995,6 +18205,12 @@ msgstr ""
 
 #, python-format
 msgid "This metric might be incompatible with current %s"
+msgstr ""
+
+msgid "This metric needs its date in the chart. Add the date to the chart, for example by month, then try again."
+msgstr ""
+
+msgid "This metric requires a time range. Choose a time range with a start and end date, then try again."
 msgstr ""
 
 msgid "This name is already taken. Please choose another one."
@@ -16018,8 +18234,17 @@ msgstr ""
 msgid "This pivot table used a legacy per-table aggregation setting that could be stale or incorrect, depending on which version you upgraded from. It now computes correctly, so totals and subtotals may look different than before. Please validate them, then accept this notice or save the chart."
 msgstr ""
 
+msgid "This placement has no data binding."
+msgstr ""
+
+msgid "This query asks for more rows than this semantic provider can return. Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
 #, python-format
 msgid "This report runs as %(username)s, who cannot access this %(kind)s. Choose a %(kind)s that user can access, or ask an administrator to update the execution account's access."
+msgstr ""
+
+msgid "This saved Teams destination is unavailable. Ask your administrator to restore it or choose another destination."
 msgstr ""
 
 msgid "This saved filter state predates the member-ID format. Reset it and explicitly choose its values again."
@@ -16042,7 +18267,40 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr ""
 
-msgid "This semantic layer has no dependent semantic views. This cannot be undone."
+#, python-format
+msgid "This semantic layer cannot be deleted because it still contains %s archived semantic view. Open Recently Archived and delete it permanently first."
+msgid_plural "This semantic layer cannot be deleted because it still contains %s archived semantic views. Open Recently Archived and delete them permanently first."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first."
+msgid_plural "This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
+msgstr ""
+
+#, python-format
+msgid "This semantic layer still contains %(count)s archived semantic view. Open Recently Archived and delete it permanently before deleting the semantic layer."
+msgid_plural "This semantic layer still contains %(count)s archived semantic views. Open Recently Archived and delete them permanently before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "This semantic layer still contains %(count)s archived semantic view. Turn soft delete back on to delete it permanently from Recently Archived before deleting the semantic layer."
+msgid_plural "This semantic layer still contains %(count)s archived semantic views. Turn soft delete back on to delete them permanently from Recently Archived before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "This semantic layer still contains %(count)s semantic view. Delete it before deleting the semantic layer."
+msgid_plural "This semantic layer still contains %(count)s semantic views. Delete them before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "This semantic layer still contains semantic views. Delete them before deleting the semantic layer."
 msgstr ""
 
 msgid "This semantic provider cannot apply the requested offset. Turn off pagination or use a supported limit and offset."
@@ -16051,10 +18309,19 @@ msgstr ""
 msgid "This semantic provider does not support this query. Remove unsupported filters or grouping and try again."
 msgstr ""
 
+msgid "This semantic view configuration version or its selected fields are no longer supported. Ask the semantic view's owner to open it, click Re-select fields and save."
+msgstr ""
+
 msgid "This semantic view does not support server pagination."
 msgstr ""
 
 msgid "This session has encountered an interruption, and some controls may not work as intended. If you are the developer of this app, please check that the guest token is being generated correctly."
+msgstr ""
+
+msgid "This Snowflake account is suspended due to a lack of payment method. Please contact your Snowflake account administrator."
+msgstr ""
+
+msgid "This storage entry cannot be changed through the REST API."
 msgstr ""
 
 msgid "This table already has a dataset"
@@ -16079,6 +18346,9 @@ msgid "This theme uses the light algorithm. It will be rendered with the dark al
 msgstr ""
 
 msgid "This time range is empty. Choose an end time later than the start time."
+msgstr ""
+
+msgid "This unit is no longer available."
 msgstr ""
 
 msgid "This update would change the connection's effective destination (host/port, engine parameters, SSH tunnel endpoint, or OAuth2 endpoint URIs) while reusing the stored credential. Provide the real password (or SSH tunnel credential / OAuth2 client secret) to confirm a connection move."
@@ -16110,15 +18380,15 @@ msgid_plural "This may be triggered by:"
 msgstr[0] ""
 msgstr[1] ""
 
-#, python-format
-msgid "This will abort (stop) the task for all %s subscriber(s)."
+msgid "This widget is unavailable"
+msgstr ""
+
+msgid "This widget's data couldn't be loaded."
 msgstr ""
 
 #, python-format
-msgid "This will also permanently delete its %s semantic view. This cannot be undone."
-msgid_plural "This will also permanently delete its %s semantic views. This cannot be undone."
-msgstr[0] ""
-msgstr[1] ""
+msgid "This will abort (stop) the task for all %s subscriber(s)."
+msgstr ""
 
 msgid "This will be applied to the whole table. Arrows (↑ and ↓) will be added to main columns for increase and decrease. Basic conditional formatting can be overwritten by conditional formatting below."
 msgstr ""
@@ -16150,7 +18420,28 @@ msgstr ""
 msgid "Thursday"
 msgstr ""
 
+msgid "Tidy up layout"
+msgstr ""
+
+msgid "Tile URL"
+msgstr ""
+
+msgid "Tile properties to list in the tooltip, in this order. To place them yourself, write {{ name }} in the template below."
+msgstr ""
+
+msgid "Tile property whose values decide each feature's color."
+msgstr ""
+
+msgid "Tile source"
+msgstr ""
+
+msgid "TileJSON URL"
+msgstr ""
+
 msgid "Time"
+msgstr ""
+
+msgid "Time (UTC)"
 msgstr ""
 
 msgid "Time Column"
@@ -16211,6 +18502,10 @@ msgstr ""
 msgid "Time comparison"
 msgstr ""
 
+#, python-format
+msgid "Time comparison \"%(offset)s\": %(message)s"
+msgstr ""
+
 msgid "Time comparison is not yet supported on semantic views. Remove the time shift and try again."
 msgstr ""
 
@@ -16229,7 +18524,14 @@ msgstr ""
 msgid "Time format"
 msgstr ""
 
+msgid "Time from chart update start until rendering completes; this is not query execution time."
+msgstr ""
+
 msgid "Time grain"
+msgstr ""
+
+#, python-format
+msgid "Time grain %(value)s is not available. Select a supported unit."
 msgstr ""
 
 msgid "Time grain applied to the temporal levels of the hierarchy."
@@ -16259,6 +18561,60 @@ msgstr ""
 msgid "Time range"
 msgstr ""
 
+msgid "Time range could not be checked."
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%(filter)s\" defaults to %(range)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%(filter)s\" has no default range."
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%s\": applied range \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range filter \"%s\": default \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range limit \"%s\": \"%s\" → \"%s\""
+msgstr ""
+
+#, python-format
+msgid "Time range limit: %(limits)s."
+msgstr ""
+
+msgid "Time range limits"
+msgstr ""
+
+msgid "Time range limits are on. Save the filter to load its values here, or set a pre-filter time range."
+msgstr ""
+
+msgid "Time range limits could not be checked for some charts. Only those charts are paused."
+msgstr ""
+
+msgid "Time range limits could not be checked for this chart."
+msgstr ""
+
+msgid "Time range limits could not be loaded. Queries are paused to protect the database."
+msgstr ""
+
+msgid "Time range limits could not be verified. Retry the request."
+msgstr ""
+
+msgid "Time range limits must be an object"
+msgstr ""
+
+msgid "Time range not allowed"
+msgstr ""
+
+msgid "Time range of the time filters Explore adds for this dataset, such as on new charts."
+msgstr ""
+
 msgid "Time ratio"
 msgstr ""
 
@@ -16281,7 +18637,13 @@ msgstr ""
 msgid "Time-series Period Pivot"
 msgstr ""
 
+msgid "Time-series Period Pivot is not yet supported on semantic views. Use a Line or Bar chart."
+msgstr ""
+
 msgid "Time-series Table"
+msgstr ""
+
+msgid "Time-series Table is not yet supported on semantic views. Use a Table chart with an explicit time dimension."
 msgstr ""
 
 msgid "Timed Out"
@@ -16295,6 +18657,10 @@ msgid "Timeout configured (%s seconds) but no abort handler defined. Task will c
 msgstr ""
 
 msgid "Timeout error"
+msgstr ""
+
+#, python-format
+msgid "Times in %(timezone)s."
 msgstr ""
 
 msgid "Timestamp format"
@@ -16324,7 +18690,7 @@ msgstr ""
 msgid "Title or Slug"
 msgstr ""
 
-msgid "To begin using your Google Sheets, you need to create a database first. Databases are used as a way to identify your data so that it can be queried and visualized. This database will hold all of your individual Google Sheets you choose to connect here."
+msgid "Title template"
 msgstr ""
 
 msgid "To enable multiple column sorting, hold down the ⇧ Shift key while clicking the column header."
@@ -16345,13 +18711,25 @@ msgid_plural "To request access, reach out to the chart owners: %s."
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
+msgid "Today"
+msgstr ""
+
+msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend."
 msgstr ""
 
 msgid "Token Request URI"
 msgstr ""
 
+msgid "Tokens expired or expiring soon"
+msgstr ""
+
+msgid "Too many custom time presets"
+msgstr ""
+
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
+msgstr ""
+
+msgid "Too many preview requests. Wait a moment and try again."
 msgstr ""
 
 msgid "Too many requests. Please wait and try again."
@@ -16359,6 +18737,10 @@ msgstr ""
 
 #, python-format
 msgid "Too many sub-slices requested. The maximum allowed is %(max)s, but %(count)s were requested."
+msgstr ""
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
 msgstr ""
 
 #, python-format
@@ -16387,6 +18769,9 @@ msgid "Tooltip Contents"
 msgstr ""
 
 msgid "Tooltip contents"
+msgstr ""
+
+msgid "Tooltip properties"
 msgstr ""
 
 msgid "Tooltip sort by metric"
@@ -16454,10 +18839,19 @@ msgstr ""
 msgid "Treat values as categorical."
 msgstr ""
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr ""
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
+msgstr ""
+
+msgid "Tree mode is turned off"
 msgstr ""
 
 msgid "Tree orientation"
@@ -16482,6 +18876,12 @@ msgid "Trigger Alert If..."
 msgstr ""
 
 msgid "Trigger now"
+msgstr ""
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid "Trino requires an encrypted connection when a password is used. Turn on SSL and check that the port serves HTTPS (usually 443)."
 msgstr ""
 
 msgid "True"
@@ -16608,7 +19008,14 @@ msgstr ""
 msgid "URL Slug"
 msgstr ""
 
+msgid "URL name"
+msgstr ""
+
 msgid "URL parameters"
+msgstr ""
+
+#, python-brace-format
+msgid "URL template of the vector tile server, e.g. http://localhost:3000/places/{z}/{x}/{y}"
 msgstr ""
 
 msgid "UUID to track the execution status"
@@ -16687,10 +19094,16 @@ msgstr ""
 msgid "Unable to interpret the time offset: %(offset)s. Use a relative time such as \"1 month ago\"."
 msgstr ""
 
+msgid "Unable to load Teams destinations. Try reopening this dialog."
+msgstr ""
+
 msgid "Unable to load columns for the selected table."
 msgstr ""
 
 msgid "Unable to load dashboard"
+msgstr ""
+
+msgid "Unable to load databases. Try again or ask your administrator for help."
 msgstr ""
 
 msgid "Unable to load semantic layer types. Try again or ask your administrator for help."
@@ -16806,6 +19219,10 @@ msgstr ""
 msgid "Unknown input format"
 msgstr ""
 
+#, python-format
+msgid "Unknown time range limits key(s): %(keys)s"
+msgstr ""
+
 msgid "Unknown tokens will be highlighted as warnings."
 msgstr ""
 
@@ -16887,6 +19304,9 @@ msgstr ""
 msgid "Untitled Query"
 msgstr ""
 
+msgid "Untitled canvas"
+msgstr ""
+
 msgid "Untitled chart"
 msgstr ""
 
@@ -16897,6 +19317,9 @@ msgid "Untitled dataset"
 msgstr ""
 
 msgid "Untitled query"
+msgstr ""
+
+msgid "Untitled tab"
 msgstr ""
 
 msgid "Unverified"
@@ -16913,6 +19336,10 @@ msgid "Update auto-refresh"
 msgstr ""
 
 msgid "Update chart"
+msgstr ""
+
+#, python-format
+msgid "Update or remove invalid tokens: %s"
 msgstr ""
 
 msgid "Updating chart was stopped"
@@ -16989,10 +19416,19 @@ msgstr ""
 msgid "Use Handlebars syntax to create custom tooltips. Available variables are based on your tooltip contents selection above."
 msgstr ""
 
+msgid "Use a dynamic title"
+msgstr ""
+
 msgid "Use a log scale"
 msgstr ""
 
 msgid "Use a log scale for the Y-axis"
+msgstr ""
+
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
+msgid "Use a unit shorter than a day."
 msgstr ""
 
 msgid "Use an encrypted connection to the database"
@@ -17028,6 +19464,17 @@ msgstr ""
 msgid "Use gradient"
 msgstr ""
 
+msgid "Use instance default"
+msgstr ""
+
+#, python-format
+msgid "Use last %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "Use lowercase letters, numbers and single hyphens, up to %s characters."
+msgstr ""
+
 msgid "Use metric definition"
 msgstr ""
 
@@ -17040,6 +19487,10 @@ msgstr ""
 msgid "Use scheme colors"
 msgstr ""
 
+#, python-format
+msgid "Use suggested slug: %s"
+msgstr ""
+
 msgid "Use the Advanced Analytics options below"
 msgstr ""
 
@@ -17050,6 +19501,15 @@ msgid "Use this section if you want to query atomic rows"
 msgstr ""
 
 msgid "Use this to define a static color for all circles"
+msgstr ""
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
+
+msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
+msgstr ""
+
+msgid "Used by:"
 msgstr ""
 
 msgid "Used internally to identify the plugin. Should be set to the package name from the pluginʼs package.json"
@@ -17119,6 +19579,9 @@ msgid "Uses circles to visualize the flow of data through different stages of a 
 msgstr ""
 
 msgid "Uses the first 25 values if the dimension has more."
+msgstr ""
+
+msgid "Using a firewall?"
 msgstr ""
 
 msgid "Valid SQL expression"
@@ -17202,11 +19665,11 @@ msgstr ""
 msgid "Value transform"
 msgstr ""
 
-#, python-format
+#, no-python-format
 msgid "Value: type the exact numbers used for coloring below. % of column is unavailable with Server pagination enabled, since each page would compute a different percentage. Existing percentage rules use the automatic data range while Server pagination is enabled."
 msgstr ""
 
-#, python-format
+#, no-python-format
 msgid "Value: type the exact numbers used for coloring below. % of column: type a percentage of the column maximum or sum selected below, so the rule keeps working as the data changes. Column sum adds the absolute values so positive and negative values do not cancel each other out."
 msgstr ""
 
@@ -17225,10 +19688,17 @@ msgstr ""
 msgid "Values less than this percentage will be grouped into the Other category."
 msgstr ""
 
+msgid "Values load after you save"
+msgstr ""
+
 msgid "Values selected in other filters will affect the filter options to only show relevant values"
 msgstr ""
 
 msgid "Version"
+msgstr ""
+
+#, python-format
+msgid "Version %s"
 msgstr ""
 
 msgid "Version history"
@@ -17265,6 +19735,9 @@ msgstr ""
 msgid "View as table"
 msgstr ""
 
+msgid "View datasets"
+msgstr ""
+
 msgid "View in Recently Archived →"
 msgstr ""
 
@@ -17299,10 +19772,20 @@ msgstr ""
 msgid "Viewers is a list of subjects who can view the dashboard. If no viewers are defined, the dashboard is accessible to all users with appropriate datasource permissions."
 msgstr ""
 
+#, python-format
+msgid "Viewing %s"
+msgstr ""
+
 msgid "Viewport"
 msgstr ""
 
 msgid "Views must be a list of objects"
+msgstr ""
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
 msgstr ""
 
 msgid "Virtual"
@@ -17324,6 +19807,9 @@ msgstr ""
 msgid "Virtual dataset template error: %(msg)s"
 msgstr ""
 
+msgid "Visual"
+msgstr ""
+
 msgid "Visual Tweaks"
 msgstr ""
 
@@ -17340,6 +19826,9 @@ msgid "Visualize a related metric across pairs of groups. Heatmaps excel at show
 msgstr ""
 
 msgid "Visualize geospatial data like 3D buildings, landscapes, or objects in grid view."
+msgstr ""
+
+msgid "Visualize geospatial data using H3 hexagonal indexing system with optional elevation"
 msgstr ""
 
 msgid "Visualize multiple levels of hierarchy using a familiar tree-like structure."
@@ -17380,6 +19869,9 @@ msgstr ""
 msgid "WMS"
 msgstr ""
 
+msgid "Waiting for a valid time range"
+msgstr ""
+
 msgid "Waiting for first refresh"
 msgstr ""
 
@@ -17392,9 +19884,6 @@ msgid "Waiting on %s prerequisite task(s) to finish"
 msgstr ""
 
 msgid "Waiting on database..."
-msgstr ""
-
-msgid "Want to add a new database?"
 msgstr ""
 
 msgid "Warehouse"
@@ -17416,9 +19905,6 @@ msgid "Was unable to check your query"
 msgstr ""
 
 msgid "Waterfall Chart"
-msgstr ""
-
-msgid "We are unable to connect to your database."
 msgstr ""
 
 msgid "We are working on your query"
@@ -17540,10 +20026,16 @@ msgstr ""
 msgid "When enabled, users are able to visualize SQL Lab results in Explore."
 msgstr ""
 
+msgid "When grouping by a column, sort the rows by the first time series column, descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
 
 msgid "When specifying SQL, the datasource acts as a view. Superset will use this statement as a subquery while grouping and filtering on the generated parent queries.If changes are made to your SQL query, columns in your dataset will be synced when saving the dataset."
+msgstr ""
+
+msgid "When the filter has no value and its options narrow to a single value, for example after a parent filter changes or because of data access rules, that value is selected automatically. Saved, shared and default values are never replaced."
 msgstr ""
 
 msgid "When the secondary temporal columns are filtered, apply the same filter to the main datetime column."
@@ -17571,6 +20063,9 @@ msgid "When using this option, default value can't be set. Using this option may
 msgstr ""
 
 msgid "Where to place the ellipsis when a tooltip label is too long. Choose Off to always show the full label, or Start when labels share a common prefix."
+msgstr ""
+
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
 msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
@@ -17669,6 +20164,9 @@ msgstr ""
 msgid "Whether to enable node dragging in force layout mode."
 msgstr ""
 
+msgid "Whether to extrude hexagons in 3D"
+msgstr ""
+
 msgid "Whether to fill the objects"
 msgstr ""
 
@@ -17691,6 +20189,9 @@ msgid "Whether to populate autocomplete filters options"
 msgstr ""
 
 msgid "Whether to show as Nightingale chart."
+msgstr ""
+
+msgid "Whether to show axis labels on the gauge"
 msgstr ""
 
 msgid "Whether to show extra controls or not. Extra controls include things like making multiBar charts stacked or side by side."
@@ -17732,10 +20233,37 @@ msgstr ""
 msgid "Whisker/outlier options"
 msgstr ""
 
-msgid "Why do I need to create a database?"
+msgid "Why are you downloading this data?"
+msgstr ""
+
+msgid "Widget could not be created."
+msgstr ""
+
+msgid "Widget could not be deleted."
+msgstr ""
+
+msgid "Widget could not be updated."
+msgstr ""
+
+msgid "Widget parameters are invalid."
+msgstr ""
+
+msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
+
+msgid "Widgets you changed say this about what they ask of viewers."
 msgstr ""
 
 msgid "Width"
+msgstr ""
+
+msgid "Width metric"
+msgstr ""
+
+msgid "Width of the arc with the highest width metric value, in pixels."
+msgstr ""
+
+msgid "Width of the arc with the lowest width metric value, in pixels. Arcs with no value use this width."
 msgstr ""
 
 msgid "Width of the confidence interval. Should be between 0 and 1"
@@ -17755,6 +20283,12 @@ msgid "Window must not exceed %(max)s"
 msgstr ""
 
 msgid "With a subheader"
+msgstr ""
+
+msgid "With server pagination, \"Row limit\" percentages can't be combined with time comparison, so this chart will show an error. Turn off time comparison or server pagination, or calculate percentages over all records."
+msgstr ""
+
+msgid "With server pagination, percentages are calculated over all rows within the row limit, not just the current page. Some data sources and databases can't compute this, and the chart will then show an error."
 msgstr ""
 
 msgid "Word Cloud"
@@ -17845,6 +20379,9 @@ msgstr ""
 msgid "Y Axis Label"
 msgstr ""
 
+msgid "Y Axis Log Scale"
+msgstr ""
+
 msgid "Y Axis Minimum Interval"
 msgstr ""
 
@@ -17912,8 +20449,17 @@ msgstr ""
 msgid "Yes, overwrite changes"
 msgstr ""
 
+msgid "You"
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
+msgstr ""
+
+msgid "You are already subscribed to this chart. Your existing report has been opened for editing."
+msgstr ""
+
+msgid "You are already subscribed to this dashboard. Your existing report has been opened for editing."
 msgstr ""
 
 msgid "You are editing a query from the virtual dataset "
@@ -17923,9 +20469,6 @@ msgid "You are importing one or more charts that already exist. Overwriting migh
 msgstr ""
 
 msgid "You are importing one or more dashboards that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?"
-msgstr ""
-
-msgid "You are importing one or more databases that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?"
 msgstr ""
 
 msgid "You are importing one or more datasets that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?"
@@ -17988,7 +20531,13 @@ msgstr ""
 msgid "You can't apply cross-filter on this data point."
 msgstr ""
 
+msgid "You can't undo this."
+msgstr ""
+
 msgid "You cannot delete the last temporal filter as it's used for time range filters in dashboards."
+msgstr ""
+
+msgid "You cannot delete your own account."
 msgstr ""
 
 #, python-format
@@ -18002,6 +20551,9 @@ msgstr ""
 msgid "You do not have permission to access this datasource"
 msgstr ""
 
+msgid "You do not have permission to change this layout."
+msgstr ""
+
 #, python-format
 msgid "You do not have permission to edit this %s"
 msgstr ""
@@ -18010,6 +20562,15 @@ msgid "You do not have permission to edit this chart"
 msgstr ""
 
 msgid "You do not have permission to edit this dashboard"
+msgstr ""
+
+msgid "You do not have permission to import this asset. Ask its owner or an administrator for the required access, then retry."
+msgstr ""
+
+msgid "You do not have permission to modify this semantic view."
+msgstr ""
+
+msgid "You do not have permission to open this page."
 msgstr ""
 
 msgid "You do not have permission to perform this operation"
@@ -18073,6 +20634,9 @@ msgid "You don't have permission to export data"
 msgstr ""
 
 msgid "You don't have permission to export images"
+msgstr ""
+
+msgid "You don't have permission to import CSS templates."
 msgstr ""
 
 msgid "You don't have permission to modify the value."
@@ -18175,10 +20739,45 @@ msgstr ""
 msgid "You'll be removed from this task. It will continue running for %s other subscriber(s)."
 msgstr ""
 
+msgid "You're editing. Only you can see changes until you save. You can also ask the AI assistant or use MCP to make changes."
+msgstr ""
+
+msgid "You're editing. Only you can see changes until you save. You can also use MCP to make changes."
+msgstr ""
+
 msgid "You've changed datasets. Any controls with data (columns, metrics) that match this new dataset have been retained."
 msgstr ""
 
-msgid "Your account is activated. You can log in with your credentials."
+msgid "Your account is activated. You can sign in with your credentials."
+msgstr ""
+
+#, python-format
+msgid "Your admin changed time range limits: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid "Your admin turned on time range limits: %(limits)s."
+msgstr ""
+
+#, python-format
+msgid "Your admin's limit (%(global)s) and this dashboard's limit (%(level)s) both apply."
+msgstr ""
+
+#, python-format
+msgid "Your admin's limit (%(global)s) and this dataset's limit (%(level)s) both apply."
+msgstr ""
+
+#, python-format
+msgid "Your admin's limit (%(global)s) is stricter than %(level)s, so %(global)s applies."
+msgstr ""
+
+msgid "Your canvas is empty"
+msgstr ""
+
+msgid "Your changes were accepted but are not live yet."
+msgstr ""
+
+msgid "Your changes were saved, discarded or expired elsewhere."
 msgstr ""
 
 msgid "Your changes will be lost if you leave without saving."
@@ -18281,6 +20880,9 @@ msgstr ""
 msgid "ZIP file contains multiple file types"
 msgstr ""
 
+msgid "ZIP file contains no data files"
+msgstr ""
+
 msgid "Zebra striping"
 msgstr ""
 
@@ -18294,6 +20896,9 @@ msgid "Zoom level"
 msgstr ""
 
 msgid "Zoom level of the map"
+msgstr ""
+
+msgid "[ untitled chart ]"
 msgstr ""
 
 msgid "[ untitled dashboard ]"
@@ -18370,6 +20975,9 @@ msgstr ""
 msgid "aggregate"
 msgstr ""
 
+msgid "ago"
+msgstr ""
+
 msgid "alert"
 msgstr ""
 
@@ -18387,6 +20995,12 @@ msgstr ""
 
 msgid "ancestor"
 msgstr ""
+
+#, python-format
+msgid "and %(count)s more"
+msgid_plural "and %(count)s more"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "and %s more"
@@ -18452,6 +21066,12 @@ msgstr ""
 msgid "bottom"
 msgstr ""
 
+msgid "bottom left"
+msgstr ""
+
+msgid "bottom right"
+msgstr ""
+
 msgid "button (cmd + z) until you save your changes."
 msgstr ""
 
@@ -18465,6 +21085,13 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "cannot be empty"
+msgstr ""
+
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
+
+msgid "canvases"
 msgstr ""
 
 msgid "cell bar"
@@ -18501,10 +21128,6 @@ msgid "color type"
 msgstr ""
 
 msgid "column"
-msgstr ""
-
-#, python-format
-msgid "connecting to %(dbModelName)s"
 msgstr ""
 
 msgid "containing"
@@ -18556,6 +21179,10 @@ msgstr ""
 msgid "database"
 msgstr ""
 
+#, python-format
+msgid "database \"%(name)s\" (%(file)s)"
+msgstr ""
+
 msgid "databases"
 msgstr ""
 
@@ -18586,6 +21213,9 @@ msgstr ""
 msgid "day of the week"
 msgstr ""
 
+msgid "days"
+msgstr ""
+
 msgid "deck.gl 3D Hexagon"
 msgstr ""
 
@@ -18600,6 +21230,9 @@ msgid "deck.gl Geojson"
 msgstr ""
 
 msgid "deck.gl Grid"
+msgstr ""
+
+msgid "deck.gl H3 Hexagon"
 msgstr ""
 
 msgid "deck.gl Heatmap"
@@ -18620,6 +21253,9 @@ msgstr ""
 msgid "deck.gl Screen Grid"
 msgstr ""
 
+msgid "deck.gl Vector Tiles"
+msgstr ""
+
 msgid "deck.gl layers (charts)"
 msgstr ""
 
@@ -18627,6 +21263,14 @@ msgid "deckGL"
 msgstr ""
 
 msgid "default"
+msgstr ""
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
 msgstr ""
 
 msgid "descendant"
@@ -18651,7 +21295,8 @@ msgstr ""
 msgid "dttm"
 msgstr ""
 
-msgid "e.g. ********"
+#, python-format
+msgid "e.g. %(example)s"
 msgstr ""
 
 msgid "e.g. 127.0.0.1"
@@ -18660,16 +21305,25 @@ msgstr ""
 msgid "e.g. 1433"
 msgstr ""
 
+msgid "e.g. 22"
+msgstr ""
+
 msgid "e.g. 5432"
+msgstr ""
+
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
+msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
 msgstr ""
 
-msgid "e.g. AccountAdmin"
+msgid "e.g. Analytics"
 msgstr ""
 
-msgid "e.g. Analytics"
+msgid "e.g. analyst"
 msgstr ""
 
 msgid "e.g. compute_wh"
@@ -18681,7 +21335,13 @@ msgstr ""
 msgid "e.g. embedded_viewer"
 msgstr ""
 
+msgid "e.g. hive or hive/sales"
+msgstr ""
+
 msgid "e.g. hive_metastore"
+msgstr ""
+
+msgid "e.g. myorg-myaccount"
 msgstr ""
 
 msgid "e.g. param1=value1&param2=value2"
@@ -18690,7 +21350,13 @@ msgstr ""
 msgid "e.g. primary"
 msgstr ""
 
+msgid "e.g. quickstart"
+msgstr ""
+
 msgid "e.g. s3://my-bucket/athena-results/"
+msgstr ""
+
+msgid "e.g. schema1,schema2"
 msgstr ""
 
 msgid "e.g. sql/protocolv1/o/12345"
@@ -18702,10 +21368,13 @@ msgstr ""
 msgid "e.g. world_population"
 msgstr ""
 
-msgid "e.g. xy12345.us-east-2.aws"
+msgid "e.g. your-project-1234-a1"
 msgstr ""
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
+msgstr ""
+
+msgid "e.g., Last 5 minutes"
 msgstr ""
 
 msgid "edit mode"
@@ -18757,10 +21426,7 @@ msgstr ""
 msgid "extra.dashboard must be an object"
 msgstr ""
 
-msgid "extra.dashboard.position_json is not valid JSON"
-msgstr ""
-
-msgid "extra.nativeFilters could not be validated: dashboard metadata is not valid JSON"
+msgid "extra.nativeFilters could not be validated: dashboard metadata is not a valid JSON object"
 msgstr ""
 
 msgid "failed"
@@ -18787,6 +21453,12 @@ msgstr ""
 msgid "formatted"
 msgstr ""
 
+msgid "from now"
+msgstr ""
+
+msgid "from today"
+msgstr ""
+
 msgid "function type icon"
 msgstr ""
 
@@ -18797,6 +21469,9 @@ msgid "green — increase / red — decrease"
 msgstr ""
 
 msgid "greeting"
+msgstr ""
+
+msgid "groupby must contain at least one column"
 msgstr ""
 
 msgid "header"
@@ -18815,6 +21490,9 @@ msgid "here"
 msgstr ""
 
 msgid "hour"
+msgstr ""
+
+msgid "hours"
 msgstr ""
 
 msgid "in"
@@ -18861,6 +21539,10 @@ msgstr ""
 msgid "is true"
 msgstr ""
 
+#, python-format
+msgid "it has no layer named \"%s\""
+msgstr ""
+
 msgid "key a-z"
 msgstr ""
 
@@ -18895,6 +21577,15 @@ msgstr ""
 msgid "max"
 msgstr ""
 
+msgid "maximum look-back"
+msgstr ""
+
+msgid "maximum look-forward"
+msgstr ""
+
+msgid "maximum span"
+msgstr ""
+
 msgid "mean"
 msgstr ""
 
@@ -18925,6 +21616,9 @@ msgstr ""
 msgid "month"
 msgstr ""
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr ""
@@ -18932,7 +21626,28 @@ msgstr ""
 msgid "multi-value type icon"
 msgstr ""
 
+msgid "must be 1"
+msgstr ""
+
+#, python-format
+msgid "must be a whole number from %(low)s to %(high)s"
+msgstr ""
+
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
+msgid "must be null or an object with exactly quantity and time_grain"
+msgstr ""
+
+#, python-brace-format
+msgid "must contain {z}, {x} and {y}"
+msgstr ""
+
 msgid "must have a value"
+msgstr ""
+
+msgid "n must be a positive integer"
 msgstr ""
 
 msgid "name"
@@ -18968,7 +21683,13 @@ msgstr ""
 msgid "no SQL validator is configured for %(engine_spec)s"
 msgstr ""
 
+msgid "no future dates"
+msgstr ""
+
 msgid "not containing"
+msgstr ""
+
+msgid "now"
 msgstr ""
 
 msgid "numeric"
@@ -19020,6 +21741,9 @@ msgstr ""
 msgid "p99"
 msgstr ""
 
+msgid "pages"
+msgstr ""
+
 msgid "pending"
 msgstr ""
 
@@ -19054,10 +21778,20 @@ msgstr ""
 msgid "quarter"
 msgstr ""
 
+msgid "quarter to date"
+msgstr ""
+
 msgid "queries"
 msgstr ""
 
 msgid "query"
+msgstr ""
+
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
 msgstr ""
 
 msgid "query_context must be a JSON object"
@@ -19103,6 +21837,9 @@ msgstr ""
 msgid "rowlevelsecurity"
 msgstr ""
 
+msgid "rows"
+msgstr ""
+
 msgid "run as"
 msgstr ""
 
@@ -19116,14 +21853,13 @@ msgstr ""
 msgid "schedule \"%s\" runs more often than the minimum interval"
 msgstr ""
 
-#. do-not-translate
-msgid "schema1,schema2"
-msgstr ""
-
 msgid "seconds"
 msgstr ""
 
 msgid "semantic layer"
+msgstr ""
+
+msgid "semantic view"
 msgstr ""
 
 msgid "send_failed_reports requires retry_on_failure to be enabled"
@@ -19214,6 +21950,22 @@ msgstr ""
 msgid "the Handlebars chart documentation"
 msgstr ""
 
+msgid "the URL must start with http:// or https://"
+msgstr ""
+
+msgid "the response has no vector_layers"
+msgstr ""
+
+msgid "the response is not valid JSON"
+msgstr ""
+
+msgid "the server could not be reached, or it does not allow requests from Superset (CORS)"
+msgstr ""
+
+#, python-format
+msgid "the server responded with status %s"
+msgstr ""
+
 msgid "theme"
 msgstr ""
 
@@ -19226,7 +21978,16 @@ msgstr ""
 msgid "to"
 msgstr ""
 
+msgid "today"
+msgstr ""
+
 msgid "top"
+msgstr ""
+
+msgid "top left"
+msgstr ""
+
+msgid "top right"
 msgstr ""
 
 msgid "undo"
@@ -19235,13 +21996,31 @@ msgstr ""
 msgid "unknown type icon"
 msgstr ""
 
+#, python-format
+msgid "unmatched parenthesis at position %(position)d."
+msgstr ""
+
 msgid "unset"
+msgstr ""
+
+#, python-format
+msgid "up to %(limit)s"
+msgstr ""
+
+#, python-format
+msgid "up to %(limit)s ahead"
+msgstr ""
+
+msgid "up to now"
 msgstr ""
 
 msgid "updated"
 msgstr ""
 
 msgid "upper percentile must be greater than 0 and less than 100. Must be higher than lower percentile."
+msgstr ""
+
+msgid "use a single SQL expression; this transform contains multiple expressions."
 msgstr ""
 
 msgid "use latest_partition template"
@@ -19280,6 +22059,13 @@ msgstr ""
 msgid "week starting Sunday"
 msgstr ""
 
+msgid "week to date"
+msgstr ""
+
+#, python-format
+msgid "within the last %(limit)s"
+msgstr ""
+
 msgid "working timeout"
 msgstr ""
 
@@ -19298,11 +22084,10 @@ msgstr ""
 msgid "year"
 msgstr ""
 
-msgid "you do not have permission to edit this dashboard."
+msgid "year to date"
 msgstr ""
 
-#. do-not-translate
-msgid "your-project-1234-a1"
+msgid "you do not have permission to edit this dashboard."
 msgstr ""
 
 msgid "zoom area"
@@ -19321,7 +22106,4 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
-msgstr ""
-
-msgid "Page not found"
 msgstr ""

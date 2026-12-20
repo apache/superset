@@ -71,17 +71,21 @@ import {
 } from 'src/types/bootstrapTypes';
 import { RootState } from 'src/dashboard/types';
 import DatabaseModal from 'src/features/databases/DatabaseModal';
+import { canConnectSemanticLayers } from 'src/features/semanticLayers/label';
 import UploadDataModal from 'src/features/databases/UploadDataModel';
 import { uploadUserPerms } from 'src/views/CRUD/utils';
 import { useThemeContext } from 'src/theme/ThemeProvider';
 import { useThemeMenuItems } from 'src/hooks/useThemeMenuItems';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import { useLanguageMenuItems } from './LanguagePicker';
 import {
   ExtensionConfigs,
   GlobalMenuDataOptions,
   RightMenuProps,
 } from './types';
-import { NAVBAR_MENU_POPUP_OFFSET } from './commonMenuData';
+import { asIcon, NAVBAR_MENU_POPUP_OFFSET } from './commonMenuData';
+import { clearSavedDashboardFilters } from 'src/dashboard/util/dashboardFilterPersistence';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -167,6 +171,13 @@ const RightMenu = ({
   const canDashboard = findPermission('can_write', 'Dashboard', roles);
   const canChart = findPermission('can_write', 'Chart', roles);
   const canDatabase = findPermission('can_write', 'Database', roles);
+  // With semantic layers on, the engine list needs can_read too, as on the
+  // database list page.
+  const canConnectDatabase =
+    canDatabase &&
+    (!isFeatureEnabled('SEMANTIC_LAYERS' as FeatureFlag) ||
+      findPermission('can_read', 'Database', roles));
+  const canWriteLayer = canConnectSemanticLayers(roles);
   const canDataset = findPermission('can_write', 'Dataset', roles);
 
   const { canUploadData, canUploadCSV, canUploadColumnar, canUploadExcel } =
@@ -197,11 +208,19 @@ const RightMenu = ({
       label: t('Data'),
       icon: <Icons.DatabaseOutlined data-test={`menu-item-${t('Data')}`} />,
       childs: [
-        {
-          label: t('Connect database'),
-          name: GlobalMenuDataOptions.DbConnection,
-          perm: canDatabase && !nonExamplesDBConnected,
-        },
+        // With semantic layers, one item opens a picker that lists databases
+        // and semantic layers, and stays available after the first database.
+        canWriteLayer
+          ? {
+              label: t('Connect data'),
+              name: GlobalMenuDataOptions.DbConnection,
+              perm: true,
+            }
+          : {
+              label: t('Connect database'),
+              name: GlobalMenuDataOptions.DbConnection,
+              perm: canConnectDatabase && !nonExamplesDBConnected,
+            },
         {
           label: t('Create dataset'),
           name: GlobalMenuDataOptions.DatasetCreation,
@@ -375,6 +394,10 @@ const RightMenu = ({
     try {
       window.localStorage.removeItem('redux');
       window.sessionStorage.removeItem('login_attempted');
+      // Saved dashboard filter selections can be business-sensitive, so they
+      // must not stay behind for the next person using this browser. Startup
+      // also clears them (see preamble.ts) for logouts that skip this handler.
+      clearSavedDashboardFilters();
       // Purge the namespaced Cache API store so cached GET responses are not
       // retained on the device after the session ends. Best-effort: the
       // returned promise is not awaited since logout navigates away.
@@ -488,23 +511,37 @@ const RightMenu = ({
             );
 
             sectionItems.push({
-              key: child.label,
-              label: isFrontendRoute(child.url) ? (
-                <Link to={stripAppRoot(child.url || '')}>
-                  {menuItemDisplay}
-                </Link>
-              ) : (
-                <Typography.Link
-                  href={child.url || ''}
-                  css={css`
-                    display: flex;
-                    align-items: center;
-                    line-height: ${theme.sizeUnit * 10}px;
-                  `}
-                >
-                  {menuItemDisplay}
-                </Typography.Link>
-              ),
+              // `name` where there is one, because an extension-contributed
+              // entry carries a unique one and its label is the author's to
+              // choose: a page labelled like a host entry would otherwise
+              // give two children the same key.
+              key: child.name ?? child.label,
+              icon: asIcon(child.icon),
+              // An item that runs a command has a handler and no address.
+              // Without this branch it rendered as `href=""`, which reloads
+              // the dropdown's own page and never runs the command. This
+              // menu is built here and not by `Menu.tsx`'s `buildMenuItem`,
+              // so the branch has to exist in both places.
+              ...(child.onClick && !child.url
+                ? { label: menuItemDisplay, onClick: child.onClick }
+                : {
+                    label: isFrontendRoute(child.url) ? (
+                      <Link to={stripAppRoot(child.url || '')}>
+                        {menuItemDisplay}
+                      </Link>
+                    ) : (
+                      <Typography.Link
+                        href={child.url || ''}
+                        css={css`
+                          display: flex;
+                          align-items: center;
+                          line-height: ${theme.sizeUnit * 10}px;
+                        `}
+                      >
+                        {menuItemDisplay}
+                      </Typography.Link>
+                    ),
+                  }),
             });
           }
         });
@@ -512,7 +549,10 @@ const RightMenu = ({
         items.push({
           type: 'group',
           label: section.label,
-          key: section.label,
+          // `name` where there is one, for the same reason as the children
+          // above: the trailing group that holds contributed items naming no
+          // section carries no label, so it needs a key of its own.
+          key: section.name ?? section.label,
           children: sectionItems,
         });
 
@@ -730,12 +770,17 @@ const RightMenu = ({
 
   return (
     <StyledDiv align={align}>
-      {canDatabase && (
+      <ViewListExtension viewId={ViewLocations.navbar.right} />
+      {(canDatabase || canWriteLayer) && (
         <DatabaseModal
+          kind="connection"
+          canConnectDatabase={canConnectDatabase}
+          canConnectSemanticLayer={canWriteLayer}
           onHide={handleOnHideModal}
           show={showDatabaseModal}
           dbEngine={engine}
           onDatabaseAdd={handleDatabaseAdd}
+          onSemanticLayerChange={handleDatabaseAdd}
         />
       )}
       {canUploadCSV && (
@@ -929,7 +974,7 @@ const RightMenu = ({
       )}
       {navbarRight.user_is_anonymous && (
         <StyledAnchor href={navbarRight.user_login_url}>
-          <Icons.LoginOutlined /> {t('Login')}
+          <Icons.LoginOutlined /> {t('Sign in')}
         </StyledAnchor>
       )}
       <TelemetryPixel

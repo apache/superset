@@ -16,19 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-export interface ChartLoadTimestamps {
-  chartUpdateStartTime?: number;
-  chartUpdateEndTime?: number | null;
-  // allow extra fields without narrowing
-  [key: string]: unknown;
-}
+import isChartLoading, {
+  type ChartLoadTimestamps,
+} from './charts/isChartLoading';
+
+export type { ChartLoadTimestamps };
 
 export default function isDashboardLoading(
-  charts: Record<string, ChartLoadTimestamps>,
+  charts: Record<string, ChartLoadTimestamps | undefined>,
 ): boolean {
-  return Object.values(charts).some(chart => {
-    const start = chart.chartUpdateStartTime ?? 0;
-    const end = chart.chartUpdateEndTime ?? 0;
-    return start > end;
-  });
+  return Object.values(charts).some(chart => isChartLoading(chart));
 }

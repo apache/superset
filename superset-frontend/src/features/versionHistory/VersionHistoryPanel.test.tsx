@@ -18,6 +18,7 @@
  */
 import { getExtensionsRegistry } from '@superset-ui/core';
 import {
+  fireEvent,
   render,
   screen,
   selectOption,
@@ -31,6 +32,7 @@ import type {
   VersionedEntityType,
 } from './types';
 import { buildTimeline } from './grouping';
+import { VERSION_HISTORY_TRIGGER_IDS } from './constants';
 import type { UseVersionActivityResult } from './useVersionActivity';
 import VersionHistoryPanel, {
   VersionHistoryPanelProps,
@@ -133,6 +135,42 @@ const dashboardPair = () => {
   return { newest, older };
 };
 
+test.each(['chart', 'dashboard'] as const)(
+  'Escape closes %s version history and returns focus to the actions button',
+  entityType => {
+    const props = defaultProps([], entityType);
+    render(
+      <>
+        <button type="button" id={VERSION_HISTORY_TRIGGER_IDS[entityType]}>
+          Page actions
+        </button>
+        <VersionHistoryPanel {...props} focusCloseOnOpen />
+      </>,
+    );
+
+    const close = screen.getByRole('button', { name: 'Close version history' });
+    expect(close).toHaveFocus();
+
+    fireEvent.keyDown(close, { key: 'Escape' });
+
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Page actions' })).toHaveFocus();
+  },
+);
+
+test('preserves existing focus when history opens automatically', () => {
+  render(<button type="button">Page actions</button>);
+  const actions = screen.getByRole('button', { name: 'Page actions' });
+  actions.focus();
+
+  render(<VersionHistoryPanel {...defaultProps([])} />);
+
+  expect(
+    screen.getByRole('button', { name: 'Close version history' }),
+  ).toBeVisible();
+  expect(actions).toHaveFocus();
+});
+
 test('chart groups expand to show granular action rows', async () => {
   const props = defaultProps([group()]);
   render(<VersionHistoryPanel {...props} />);
@@ -172,7 +210,7 @@ test('long groups cap visible rows behind a show-more expander', async () => {
   expect(screen.getAllByTestId('version-history-action-row')).toHaveLength(12);
 });
 
-// Dashboards share the chart container model (sc-107283 guide, 2026-06-12):
+// Dashboards share the chart container model:
 // the save's date/time heads the group and expands to descriptive per-change
 // rows — no compact "Filters"/"Edit mode" category headline.
 test('dashboard groups head with the save date and expand to descriptive rows', async () => {
@@ -478,8 +516,7 @@ test('header preview follows current-version probe transitions', () => {
 });
 
 // Search is server-side: the panel forwards the term to the container, which
-// debounces it and refetches; the panel renders whatever matches come back
-// (sc-107283 guide, 2026-06-12).
+// debounces it and refetches; the panel renders whatever matches come back.
 test('typing in the search box forwards the term to the container', async () => {
   const props = defaultProps([group()]);
   render(<VersionHistoryPanel {...props} />);
@@ -771,4 +808,24 @@ test('leaves the panel unchanged when no footer is registered', () => {
   render(<VersionHistoryPanel {...defaultProps([])} />);
   expect(screen.getByText('No history yet')).toBeInTheDocument();
   expect(screen.queryByRole('note')).not.toBeInTheDocument();
+});
+
+test('an archive-only dashboard shows activity without a fabricated content version', () => {
+  const timeline = buildTimeline([
+    record({
+      source: 'related',
+      kind: '__archive__',
+      operation: 'announce',
+      version_uuid: null,
+      entity_deletion_state: 'soft_deleted',
+      path: null,
+      to_value: null,
+    }),
+  ]);
+  render(<VersionHistoryPanel {...defaultProps(timeline, 'dashboard')} />);
+  expect(screen.getByText('Chart archived: My chart')).toBeInTheDocument();
+  expect(screen.queryByText('No history yet')).not.toBeInTheDocument();
+  expect(screen.queryByText('Original version')).not.toBeInTheDocument();
+  expect(screen.queryByText('Restore this version')).not.toBeInTheDocument();
+  expect(screen.queryByText('Preview')).not.toBeInTheDocument();
 });

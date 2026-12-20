@@ -17,7 +17,17 @@
  * under the License.
  */
 import '@testing-library/jest-dom';
+import type { ComponentType, ReactNode } from 'react';
+import { render as rtlRender, screen } from '@testing-library/react';
 import { render } from '@superset-ui/core/spec';
+import {
+  supersetTheme,
+  Theme,
+  ThemeAlgorithm,
+  ThemeProvider,
+} from '@apache-superset/core/theme';
+import { colord } from 'colord';
+import { ColorSchemeEnum } from '@superset-ui/chart-controls';
 import { NumericCellRenderer } from '../src/renderers/NumericCellRenderer';
 
 const renderCell = (horizontalAlign?: string) => {
@@ -56,4 +66,113 @@ test('does not compile a malicious horizontalAlign into the stylesheet', () => {
   expect(css).not.toContain('position:fixed');
   expect(css).not.toContain('attacker.example');
   expect(container.firstChild).toHaveStyle({ justifyContent: 'left' });
+});
+
+const darkThemeObject = Theme.fromConfig({ algorithm: ThemeAlgorithm.DARK });
+
+// The bars' tint: a theme color at 0x50 / 0xff alpha
+const barTint = (color: string) =>
+  colord(color)
+    .alpha(0x50 / 0xff)
+    .toRgbString();
+
+const renderComparisonCell = (
+  arrowColor: string,
+  wrapper?: ComponentType<{ children: ReactNode }>,
+) => {
+  const params = {
+    value: 42,
+    valueFormatted: '42',
+    node: { rowPinned: undefined, rowIndex: 0 },
+    hasBasicColorFormatters: true,
+    basicColorFormatters: [
+      {
+        sales: { arrowColor, mainArrow: '↑', backgroundColor: '' },
+      },
+    ],
+    col: { isNumeric: true, metricName: 'sales', config: {} },
+    valueRange: undefined,
+    alignPositiveNegative: false,
+    colorPositiveNegative: false,
+  } as unknown as Parameters<typeof NumericCellRenderer>[0];
+  return wrapper
+    ? rtlRender(<NumericCellRenderer {...params} />, { wrapper })
+    : render(<NumericCellRenderer {...params} />);
+};
+
+const renderBarCell = (
+  value: number,
+  wrapper?: ComponentType<{ children: ReactNode }>,
+) => {
+  const params = {
+    value,
+    valueFormatted: String(value),
+    node: { rowPinned: undefined, rowIndex: 0 },
+    hasBasicColorFormatters: false,
+    basicColorFormatters: [],
+    col: { isNumeric: true, config: {} },
+    valueRange: [-100, 100],
+    alignPositiveNegative: false,
+    colorPositiveNegative: true,
+  } as unknown as Parameters<typeof NumericCellRenderer>[0];
+  return wrapper
+    ? rtlRender(<NumericCellRenderer {...params} />, { wrapper })
+    : render(<NumericCellRenderer {...params} />);
+};
+
+test('time-comparison arrows use the theme success and error colors', () => {
+  renderComparisonCell(ColorSchemeEnum.Green);
+  expect(screen.getByText('↑')).toHaveStyle({
+    color: supersetTheme.colorSuccess,
+  });
+  screen.getByText('↑').remove();
+  renderComparisonCell(ColorSchemeEnum.Red);
+  expect(screen.getByText('↑')).toHaveStyle({
+    color: supersetTheme.colorError,
+  });
+});
+
+test('time-comparison arrows follow the dark theme', () => {
+  const darkTheme = darkThemeObject.theme;
+  expect(darkTheme.colorSuccess).not.toEqual(supersetTheme.colorSuccess);
+  renderComparisonCell(
+    ColorSchemeEnum.Green,
+    darkThemeObject.SupersetThemeProvider,
+  );
+  expect(screen.getByText('↑')).toHaveStyle({ color: darkTheme.colorSuccess });
+});
+
+test('positive/negative bars use theme colors, not hardcoded rgba', () => {
+  const { container: positive } = renderBarCell(10);
+  const { container: negative } = renderBarCell(-10);
+  const { container: darkNegative } = renderBarCell(
+    -10,
+    darkThemeObject.SupersetThemeProvider,
+  );
+  expect(positive.firstElementChild?.firstElementChild).toHaveStyle({
+    backgroundColor: barTint(supersetTheme.colorSuccess),
+  });
+  expect(negative.firstElementChild?.firstElementChild).toHaveStyle({
+    backgroundColor: barTint(supersetTheme.colorError),
+  });
+  expect(darkNegative.firstElementChild?.firstElementChild).toHaveStyle({
+    backgroundColor: barTint(darkThemeObject.theme.colorError),
+  });
+});
+
+test('positive/negative bars keep their tint for non-hex theme colors', () => {
+  const customTheme = {
+    ...supersetTheme,
+    colorSuccess: '#0a0',
+    colorError: 'rgb(200, 0, 0)',
+  };
+  const CustomThemeProvider = ({ children }: { children: ReactNode }) => (
+    <ThemeProvider theme={customTheme}>{children}</ThemeProvider>
+  );
+  const bar = (value: number) =>
+    renderBarCell(value, CustomThemeProvider).container.firstElementChild
+      ?.firstElementChild as HTMLElement;
+
+  expect(bar(10)).toHaveStyle({ backgroundColor: 'rgba(0, 170, 0, 0.314)' });
+  expect(bar(-10)).toHaveStyle({ backgroundColor: 'rgba(200, 0, 0, 0.314)' });
 });
