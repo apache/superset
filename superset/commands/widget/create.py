@@ -18,6 +18,7 @@ import logging
 from functools import partial
 from typing import Any
 
+from flask import current_app
 from marshmallow import ValidationError
 
 from superset.canvas.definition.ops import entity_props, WidgetContentError
@@ -41,7 +42,10 @@ class CreateWidgetCommand(CreateMixin, BaseCommand):
     @transaction(on_error=partial(on_error, reraise=WidgetCreateFailedError))
     def run(self) -> Widget:
         self.validate()
-        return WidgetDAO.create(attributes=self._properties)
+        widget = WidgetDAO.create(attributes=self._properties)
+        if after_create := current_app.config.get("AFTER_ASSET_CREATE"):
+            after_create(widget, "widget")
+        return widget
 
     def validate(self) -> None:
         exceptions: list[ValidationError] = []

@@ -3917,8 +3917,10 @@ EXTRA_RAISE_FOR_ACCESS_BYPASS: Callable[..., bool] | None = None
 # Resolve additional editor subjects for a resource. Also used for editorship
 # checks and lockout-prevention logic.
 EXTRA_EDITORS_RESOLVER: Callable[..., list[Any]] | None = None
-# Post-create hook for charts/dashboards/canvases. Receives
-# (model, asset_type), where asset_type is "chart", "dashboard" or "canvas".
+# Post-create hook for charts/dashboards/canvases/saved widgets. Receives
+# (model, asset_type), where asset_type is "chart", "dashboard", "canvas" or
+# "widget". A saved widget fires it whether it is created through the widget
+# API or saved with a canvas.
 AFTER_ASSET_CREATE: Callable[[Any, str], None] | None = None
 # Contribute extra fields to a chart or dashboard export. Receives
 # (model, asset_type) and returns a mapping serialised under the "extra" key of

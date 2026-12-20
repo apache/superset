@@ -295,6 +295,22 @@ def test_update_without_dataset_access_can_only_rename_a_bound_widget(
     assert updated.name == "Renamed"
 
 
+def test_create_fires_the_post_create_asset_hook(
+    tables: Session, make_user: MakeUser, mocker: MockerFixture
+) -> None:
+    alice_user, _ = make_user("alice", "Gamma")
+    tables.commit()
+    after_create = mocker.Mock()
+    mocker.patch.dict(current_app.config, {"AFTER_ASSET_CREATE": after_create})
+
+    with override_user(alice_user):
+        widget = CreateWidgetCommand(
+            {"widget_type": "markdown", "name": "Notes", "props": {"content": "Hi"}}
+        ).run()
+
+    after_create.assert_called_once_with(widget, "widget")
+
+
 def test_create_without_a_version_reads_props_at_the_current_one() -> None:
     from superset.widgets.schemas import WidgetPostSchema
 

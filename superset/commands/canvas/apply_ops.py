@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
+from flask import current_app
 from sqlalchemy.exc import IntegrityError, NoResultFound, SQLAlchemyError
 from sqlalchemy.orm.exc import StaleDataError
 from superset_core.canvas import StoredWidget, WidgetResolver
@@ -368,7 +369,8 @@ def save_widgets(
     """
     Create the new widgets in ``pending`` and write the changed ones, each only
     if nobody saved it since it was loaded. A new widget is edited by the
-    canvas's editors and read through the canvases that place it.
+    canvas's editors and read through the canvases that place it, and is
+    passed to ``AFTER_ASSET_CREATE`` as a ``"widget"`` once it is flushed.
 
     A widget saved since it was loaded is a ``DraftConflictError``, before any
     other check. Every widget is then checked by its type (``checked_widgets``):
@@ -399,20 +401,21 @@ def save_widgets(
             canvas.revision, widgets=changed, current_canvas_revision=canvas.revision
         )
     updated: list[str] = []
+    created: list[Widget] = []
     changes: list[AppliedOperation] = []
     for widget_id, widget in checked_widgets(pending).items():
         if widget.revision is None:
-            db.session.add(
-                Widget(
-                    uuid=UUID(widget_id),
-                    widget_type=widget.widget_type,
-                    schema_version=widget.schema_version,
-                    name=widget.name,
-                    props=widget.props,
-                    revision=1,
-                    editors=list(canvas.editors),
-                )
+            new_widget = Widget(
+                uuid=UUID(widget_id),
+                widget_type=widget.widget_type,
+                schema_version=widget.schema_version,
+                name=widget.name,
+                props=widget.props,
+                revision=1,
+                editors=list(canvas.editors),
             )
+            db.session.add(new_widget)
+            created.append(new_widget)
             continue
         row = rows[widget_id]
         try:
@@ -435,6 +438,9 @@ def save_widgets(
         raise DraftConflictError(
             revision, widgets=sorted(updated), current_canvas_revision=revision
         ) from ex
+    if after_create := current_app.config.get("AFTER_ASSET_CREATE"):
+        for new_widget in created:
+            after_create(new_widget, "widget")
     return changes
 
 
