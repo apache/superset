@@ -35,16 +35,6 @@ github:
       max_open_pull_requests: 5
       # count draft pull requests toward the cap as well
       include_drafts: true
-      # GitHub logins that may open PRs regardless of the cap
-      bypass_users:
-        - aminghadersohi
-        - dependabot[bot]
-        - eschutho
-        - mikebridge
-        - msyavuz
-        - rusackas
-        - sadpandajoe
-
   description: "Apache Superset is a Data Visualization and Data Exploration Platform"
   homepage: https://superset.apache.org/
   labels:
