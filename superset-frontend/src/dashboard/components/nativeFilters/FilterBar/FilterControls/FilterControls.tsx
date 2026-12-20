@@ -97,7 +97,7 @@ type FilterControlsProps = {
     dataMask: DataMask,
   ) => void;
   chartCustomizationValues: (ChartCustomization | ChartCustomizationDivider)[];
-  clearAllTriggers?: Record<string, boolean>;
+  clearAllTriggers?: Record<string, boolean | DataMask>;
   onClearAllComplete?: (filterId: string) => void;
   cascadeReinitTriggers?: Record<string, number>;
   onCascadeReinitComplete?: (filterId: string) => void;
