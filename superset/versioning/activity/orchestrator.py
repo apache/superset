@@ -410,6 +410,7 @@ def activity_endpoint(
     without a live Flask context.
     """
     # pylint: disable=import-outside-toplevel
+    from superset.versioning.etag import set_version_etag_by_uuid
     from superset.versioning.schemas import ActivityResponseSchema
 
     try:
@@ -428,7 +429,15 @@ def activity_endpoint(
     payload = ActivityResponseSchema().dump(
         {"result": records, "count": count, "truncated": truncated}
     )
-    return api.response(200, **payload)
+    # Same validator as the ``/versions/`` reads: the history panel replays
+    # it as ``If-Match`` on restore, so a restore chosen from a history the
+    # entity has since moved past is refused with 412.
+    return set_version_etag_by_uuid(
+        api.response(200, **payload),
+        model_cls,
+        entity.uuid,
+        entity_id=entity.id,
+    )
 
 
 # ---- Observability -------------------------------------------------------

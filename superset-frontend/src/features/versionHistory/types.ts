@@ -291,6 +291,12 @@ export interface VersionHistoryState {
    * the one their page shows.
    */
   lastRestoredEntityUuid: string | null;
+  /**
+   * The `ETag` of the entity's live version as of the history panel's last
+   * "Current version" read, with the entity it belongs to. A restore sends
+   * it as `If-Match`.
+   */
+  currentEtag?: { entityUuid: string; etag: string } | null;
   /** Advisory transitions for the active Explore chart hydration. */
   chartNormalization?: ChartNormalizationTrackingState | null;
 }

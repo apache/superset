@@ -18,7 +18,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getClientErrorObject } from '@superset-ui/core';
+import { useAppDispatch } from 'src/views/store';
 import { fetchActivity } from './api';
+import { versionEtagLoaded } from './reducer';
 import { buildTimeline, mergeActivityPages } from './grouping';
 import type {
   ActivityInclude,
@@ -77,6 +79,7 @@ export function useVersionActivity(
   // value omits the filter.
   q = '',
 ): UseVersionActivityResult {
+  const dispatch = useAppDispatch();
   const [records, setRecords] = useState<ActivityRecord[]>([]);
   const [newestGroup, setNewestGroup] = useState<SaveGroup | null>(null);
   const [currentVersionStatus, setCurrentVersionStatus] =
@@ -136,6 +139,9 @@ export function useVersionActivity(
         // other's result.
         setNewestGroup(null);
         setCurrentVersionStatus('loading');
+        // The probe's ETag is the live version the panel shows as current,
+        // which a restore sends as If-Match. Drop the old one until it lands.
+        dispatch(versionEtagLoaded(uuid, undefined));
         fetchActivity(entityType, uuid, {
           include: 'self',
           page: 0,
@@ -150,6 +156,7 @@ export function useVersionActivity(
             ) as SaveGroup | undefined;
             setNewestGroup(group ?? null);
             setCurrentVersionStatus(group ? 'known' : 'empty');
+            dispatch(versionEtagLoaded(uuid, probe.etag));
           })
           .catch(() => {
             if (probeId !== probeIdRef.current) {
@@ -192,7 +199,7 @@ export function useVersionActivity(
         }
       }
     },
-    [entityType, uuid, include, q],
+    [dispatch, entityType, uuid, include, q],
   );
 
   useEffect(() => {

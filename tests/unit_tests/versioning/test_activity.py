@@ -1686,3 +1686,37 @@ def test_batch_chart_impacts_stays_under_sqlite_bind_floor(app_context: None) ->
         )
         n_binds = len(compiled.params)
         assert n_binds < 999, f"statement binds {n_binds} params (SQLite floor 999)"
+
+
+def test_activity_response_carries_the_live_version_etag(
+    mocker: MockerFixture,
+) -> None:
+    """The history panel's newest-self read doubles as the restore validator.
+
+    The frontend replays this ``ETag`` as ``If-Match`` when restoring, so a
+    restore picked from a history the entity has since moved past gets a 412
+    instead of overwriting the save the user never saw.
+    """
+    api: MagicMock = MagicMock()
+    api.response.return_value = "activity-response"
+    model_cls: MagicMock = MagicMock()
+    entity: SimpleNamespace = SimpleNamespace(id=17, uuid=uuid4())
+    mocker.patch.object(
+        orchestrator,
+        "resolve_endpoint_path_entity",
+        return_value=(entity, entity.uuid),
+    )
+    mocker.patch.object(orchestrator, "get_activity", return_value=([], 0, False))
+    set_etag: MagicMock = mocker.patch(
+        "superset.versioning.etag.set_version_etag_by_uuid",
+        return_value="activity-response-with-etag",
+    )
+
+    response = orchestrator.activity_endpoint(
+        api, model_cls, str(entity.uuid), {"include": "self"}
+    )
+
+    assert response == "activity-response-with-etag"
+    set_etag.assert_called_once_with(
+        "activity-response", model_cls, entity.uuid, entity_id=entity.id
+    )

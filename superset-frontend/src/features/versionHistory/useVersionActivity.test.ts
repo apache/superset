@@ -20,8 +20,14 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ActivityRecord } from './types';
 import { useVersionActivity } from './useVersionActivity';
 import * as api from './api';
+import { versionEtagLoaded } from './reducer';
 
 jest.mock('./api');
+
+const mockDispatch = jest.fn();
+jest.mock('src/views/store', () => ({
+  useAppDispatch: () => mockDispatch,
+}));
 
 const mockedFetchActivity = api.fetchActivity as jest.MockedFunction<
   typeof api.fetchActivity
@@ -58,6 +64,33 @@ const pageOf = (transactionId: number, page: number): ActivityRecord[] =>
 
 afterEach(() => {
   jest.resetAllMocks();
+});
+
+test('stores the ETag the newest-self probe was read against', async () => {
+  // The probe is what the panel labels "Current version", so its ETag is the
+  // live version the user saw when choosing what to restore.
+  mockedFetchActivity.mockImplementation(async (_type, _uuid, options) =>
+    options?.pageSize === 1
+      ? { count: 1, result: [record(100, 0)], etag: '"live-100"' }
+      : { count: 1, result: [record(100, 0)], etag: '"page-etag"' },
+  );
+
+  renderHook(() => useVersionActivity('chart', 'uuid-1', 'all'));
+
+  await waitFor(() =>
+    expect(mockDispatch).toHaveBeenCalledWith(
+      versionEtagLoaded('uuid-1', '"live-100"'),
+    ),
+  );
+  // A reset drops the previous validator first, so a restore can't replay
+  // it while the probe is still in flight.
+  expect(mockDispatch).toHaveBeenNthCalledWith(
+    1,
+    versionEtagLoaded('uuid-1', undefined),
+  );
+  expect(mockDispatch).not.toHaveBeenCalledWith(
+    versionEtagLoaded('uuid-1', '"page-etag"'),
+  );
 });
 
 test('loadMore chases zero-yield pages until a new entry becomes visible', async () => {

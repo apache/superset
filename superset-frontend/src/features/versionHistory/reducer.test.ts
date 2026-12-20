@@ -28,9 +28,11 @@ import versionHistoryReducer, {
   invalidateChartNormalizationControls,
   selectIsChartVersionPreviewActive,
   selectIsDashboardVersionPreviewActive,
+  selectVersionEtag,
   selectVersionHistory,
   setVersionHistoryInclude,
   setVersionPreview,
+  versionEtagLoaded,
   versionRestored,
   VersionHistoryRootState,
 } from './reducer';
@@ -132,6 +134,22 @@ test('versionRestored increments the counter and records the entity', () => {
   // Consumers use this to ignore restores of entities other than the one
   // their page shows — the store outlives SPA navigation.
   expect(state.lastRestoredEntityUuid).toBe('uuid-b');
+});
+
+test('the stored ETag only answers for the entity it was read from', () => {
+  let slice = versionHistoryReducer(
+    initial,
+    versionEtagLoaded('uuid-a', '"live-a"'),
+  );
+  let state: VersionHistoryRootState = { versionHistory: slice };
+  expect(selectVersionEtag(state, 'uuid-a')).toBe('"live-a"');
+  // The store outlives SPA navigation: another entity's restore must not
+  // replay this one's validator.
+  expect(selectVersionEtag(state, 'uuid-b')).toBeUndefined();
+
+  slice = versionHistoryReducer(slice, versionEtagLoaded('uuid-a', undefined));
+  state = { versionHistory: slice };
+  expect(selectVersionEtag(state, 'uuid-a')).toBeUndefined();
 });
 
 test('session log collapses consecutive edits of the same control', () => {

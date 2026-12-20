@@ -22,6 +22,7 @@ import { useAppDispatch } from 'src/views/store';
 import { t } from '@apache-superset/core/translation';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { getClientErrorObject } from '@superset-ui/core';
+import { Modal } from '@superset-ui/core/components';
 import {
   closeOpenedTab,
   navigateOpenedTab,
@@ -37,6 +38,7 @@ import {
 } from './api';
 import {
   clearVersionPreview,
+  selectVersionEtag,
   selectVersionSessionLog,
   versionRestored,
   type VersionHistoryRootState,
@@ -97,6 +99,12 @@ export function useVersionActions(
     useState<VersionActionTarget | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [modal, contextHolder] = Modal.useModal();
+  // The live version the history was read against; the server refuses the
+  // restore with 412 if the entity has moved on since.
+  const etag = useSelector<VersionHistoryRootState, string | undefined>(state =>
+    selectVersionEtag(state, uuid),
+  );
 
   // A restore rehydrates the page from the server, which silently wipes
   // in-progress edits and their undo history — the same hazard the preview
@@ -194,6 +202,7 @@ export function useVersionActions(
         entityType,
         uuid,
         restoreTarget.versionUuid,
+        etag,
       );
       const afterTransactionId = await latestTransactionId();
       if (
@@ -217,6 +226,27 @@ export function useVersionActions(
       dispatch(versionRestored(uuid));
     } catch (error) {
       const { error: errMsg } = await getClientErrorObject(error);
+      if ((error as Response)?.status === 412) {
+        // Someone saved after the history was loaded. Same dialog as the
+        // dataset editor's stale save; the server's message says what to do.
+        setRestoreTarget(null);
+        modal.error({
+          title:
+            entityType === 'chart'
+              ? t('Chart changed since you opened it')
+              : t('Dashboard changed since you opened it'),
+          okButtonProps: { danger: true, className: 'btn-danger' },
+          content:
+            errMsg ||
+            t(
+              'Someone else, or another one of your browser tabs, saved ' +
+                'this after you opened its history, so the restore was ' +
+                'cancelled. Reopen the version history to see the latest ' +
+                'version, then choose the version to restore again.',
+            ),
+        });
+        return;
+      }
       addDangerToast(
         errMsg
           ? t('Failed to restore %s: %s', restoreTarget.headline, errMsg)
@@ -233,8 +263,10 @@ export function useVersionActions(
     addWarningToast,
     dispatch,
     entityType,
+    etag,
     hasUnsavedChanges,
     latestTransactionId,
+    modal,
     restoreTarget,
     uuid,
   ]);
@@ -311,15 +343,18 @@ export function useVersionActions(
   );
 
   const restoreModal = (
-    <RestoreConfirmModal
-      key={`${entityType}:${uuid}:${restoreTarget?.versionUuid ?? ''}`}
-      entityType={entityType}
-      entityUuid={uuid}
-      target={restoreTarget}
-      isRestoring={isRestoring}
-      onCancel={cancelRestore}
-      onConfirm={confirmRestore}
-    />
+    <>
+      <RestoreConfirmModal
+        key={`${entityType}:${uuid}:${restoreTarget?.versionUuid ?? ''}`}
+        entityType={entityType}
+        entityUuid={uuid}
+        target={restoreTarget}
+        isRestoring={isRestoring}
+        onCancel={cancelRestore}
+        onConfirm={confirmRestore}
+      />
+      {contextHolder}
+    </>
   );
 
   return { requestRestore, openAsNew, isCreating, restoreModal };
