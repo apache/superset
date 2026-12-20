@@ -43,7 +43,7 @@
  */
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import type { Page, Route, TestInfo } from '@playwright/test';
+import type { APIResponse, Page, Route, TestInfo } from '@playwright/test';
 import getEmptyLayout from '../../../src/dashboard/util/getEmptyLayout';
 import {
   BACKGROUND_TRANSPARENT,
@@ -437,30 +437,42 @@ async function forceChartLoadOrder(
       await route.continue();
       return;
     }
-    let response;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        response = await route.fetch();
-        break;
-      } catch (error) {
-        if (
-          attempt === 2 ||
-          !(error instanceof Error) ||
-          !error.message.includes('ECONNRESET')
-        ) {
-          throw error;
+    let released = false;
+    const scheduleRelease = (delayMs: number) => {
+      if (released) return;
+      released = true;
+      setTimeout(gates[index].release, delayMs);
+    };
+    try {
+      let response: APIResponse | undefined;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          response = await route.fetch();
+          break;
+        } catch (error) {
+          if (
+            attempt === 2 ||
+            page.isClosed() ||
+            !(error instanceof Error) ||
+            !error.message.includes('ECONNRESET')
+          ) {
+            throw error;
+          }
+          await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)));
         }
-        await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)));
       }
+      if (!response) {
+        throw new Error('chart data request did not return a response');
+      }
+      if (index > 0) {
+        await gates[index - 1].promise;
+      }
+      await route.fulfill({ response });
+      scheduleRelease(gapMs);
+    } catch (error) {
+      scheduleRelease(0);
+      throw error;
     }
-    if (!response) {
-      throw new Error('chart data request did not return a response');
-    }
-    if (index > 0) {
-      await gates[index - 1].promise;
-    }
-    await route.fulfill({ response });
-    setTimeout(gates[index].release, gapMs);
   });
 }
 
