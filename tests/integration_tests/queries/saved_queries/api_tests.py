@@ -1315,15 +1315,21 @@ class TestSavedQueryApi(SupersetTestCase):
         """
         username = "saved_query_owner_to_delete"
         self.create_user_with_roles(username, ["Gamma", "sql_lab"])
+        owner = self.get_user(username)
         # Insert directly: the fresh user has no database grant, and creating
         # through the API requires access to the referenced database.
+        # ``insert_saved_query`` only sets ``created_by``, so set ``user``
+        # too, as creating through the API would.
         saved_query = self.insert_saved_query(
             "left behind",
             "SELECT 1",
             db_id=get_example_database().id,
-            created_by=self.get_user(username),
+            created_by=owner,
             schema="schema1",
         )
+        saved_query.user = owner
+        db.session.commit()
+        assert saved_query.user_id == owner.id
         query_id = saved_query.id
         uri = f"api/v1/saved_query/{query_id}"
         self.logout()
@@ -1337,6 +1343,7 @@ class TestSavedQueryApi(SupersetTestCase):
             query = db.session.query(SavedQuery).get(query_id)
             assert query is not None
             assert query.created_by_fk is None
+            assert query.user_id is None
 
             assert self.client.get(uri).status_code == 200
             assert self.client.put(uri, json={"label": "renamed"}).status_code == 200
