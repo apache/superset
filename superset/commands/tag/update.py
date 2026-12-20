@@ -15,23 +15,29 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+from functools import partial
 from typing import Any, Optional
 
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
 
-from superset import db, security_manager
+from superset import db
 from superset.commands.base import BaseCommand, UpdateMixin
 from superset.commands.tag.exceptions import (
     TagInvalidError,
     TagNotFoundError,
+    TagUpdateFailedError,
     TagUpdateForbiddenValidationError,
 )
-from superset.commands.tag.utils import to_object_model, to_object_type
+from superset.commands.tag.utils import (
+    current_user_can_change_tag_details,
+    to_object_model,
+    to_object_type,
+)
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.tag import TagDAO
 from superset.tags.models import Tag, TagType
-from superset.utils.decorators import transaction
+from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
 
@@ -41,20 +47,39 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
         self._model_id = model_id
         self._properties = data.copy()
         self._model: Optional[Tag] = None
+        self._can_change_details = False
 
-    @transaction()
+    @transaction(on_error=partial(on_error, reraise=TagUpdateFailedError))
     def run(self) -> Model:
         self.validate()
         assert self._model
-        self._model.name = self._properties["name"]
+        if self._can_change_details:
+            self._model.name = self._properties["name"]
         TagDAO.create_tag_relationship(
             objects_to_tag=self._properties.get("objects_to_tag", []),
             tag=self._model,
         )
-        self._model.description = self._properties.get("description")
+        if self._can_change_details:
+            self._model.description = self._properties.get("description")
         db.session.add(self._model)
 
         return self._model
+
+    def _changes_details(self) -> bool:
+        """Whether the request changes the tag's name or description.
+
+        A description that is left out, and an empty one sent for a tag that
+        has none (the API returns null, the form sends an empty string), are
+        not changes.
+        """
+        assert self._model
+        if self._properties["name"] != self._model.name:
+            return True
+        if "description" not in self._properties:
+            return False
+        return (self._properties["description"] or "") != (
+            self._model.description or ""
+        )
 
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
@@ -66,7 +91,10 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
         # Same rules as DeleteTagsCommand.validate: renaming a tag changes it
         # for every object it is attached to, so system-generated tags
         # (type:*, editor:*, favorited_by:*) cannot be changed here, and a
-        # custom tag can only be changed by an admin or its creator.
+        # custom tag's name and description can only be changed by an admin
+        # or its creator. Anyone else may resubmit them unchanged and edit
+        # the tag's associations, which go through the per-object check below
+        # (additions) and in TagDAO.create_tag_relationship (removals).
         if self._model.type is not None and self._model.type != TagType.custom:
             raise TagInvalidError(
                 exceptions=[
@@ -75,13 +103,8 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
                     )
                 ]
             )
-        if not (
-            security_manager.is_admin()
-            or (
-                self._model.created_by
-                and self._model.created_by == security_manager.current_user
-            )
-        ):
+        self._can_change_details = current_user_can_change_tag_details(self._model)
+        if not self._can_change_details and self._changes_details():
             raise TagInvalidError(
                 exceptions=[
                     TagUpdateForbiddenValidationError(

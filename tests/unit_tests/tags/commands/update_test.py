@@ -703,3 +703,173 @@ def test_update_command_refuses_system_tag_even_for_admin(
     db.session.expire_all()
     assert TagDAO.find_by_name("type:some_type") is not None
     assert TagDAO.find_by_name("renamed") is None
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"name": "owned_tag", "description": "owned"},
+        {"name": "owned_tag"},
+    ],
+)
+def test_update_command_non_creator_can_edit_associations(
+    session_with_owned_tags: Session, mocker: MockerFixture, details: dict[str, str]
+):
+    """Only a tag's name and description are tied to its creator. A user who
+    resubmits them unchanged (as the Edit Tag modal does) can still add and
+    remove their own objects, which go through the per-object check."""
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+    from superset.tags.models import ObjectType, TaggedObject
+
+    dashboard = db.session.query(Dashboard).first()
+    chart = db.session.query(Slice).first()
+    tag = TagDAO.find_by_name("owned_tag")
+    db.session.add(
+        TaggedObject(object_id=dashboard.id, object_type=ObjectType.dashboard, tag=tag)
+    )
+    db.session.commit()
+
+    _as_user(mocker, "other")
+    mocker.patch("superset.daos.chart.ChartDAO.find_by_id", return_value=chart)
+    mocker.patch(
+        "superset.daos.dashboard.DashboardDAO.find_by_id", return_value=dashboard
+    )
+
+    def can_modify(model):
+        return isinstance(model, Slice)
+
+    mocker.patch(
+        "superset.commands.tag.update.current_user_can_modify_object",
+        side_effect=can_modify,
+    )
+    mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object",
+        side_effect=can_modify,
+    )
+
+    UpdateTagCommand(
+        tag.id, {**details, "objects_to_tag": [(ObjectType.chart.name, chart.id)]}
+    ).run()
+
+    db.session.expire_all()
+    unchanged = TagDAO.find_by_name("owned_tag")
+    assert unchanged.description == "owned"
+    # The user's own chart is added; the dashboard they cannot modify stays.
+    assert {
+        (obj.object_type, obj.object_id)
+        for obj in db.session.query(TaggedObject).filter_by(tag_id=tag.id).all()
+    } == {(ObjectType.chart, chart.id), (ObjectType.dashboard, dashboard.id)}
+
+
+@pytest.mark.parametrize("description", [None, ""])
+def test_update_command_non_creator_empty_description_is_unchanged(
+    session_with_owned_tags: Session,
+    mocker: MockerFixture,
+    description: str | None,
+):
+    """A tag with no description comes back from the API as null and from the
+    form as an empty string; neither counts as a change."""
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+
+    tag = TagDAO.find_by_name("owned_tag")
+    tag.description = None
+    db.session.commit()
+
+    _as_user(mocker, "other")
+
+    UpdateTagCommand(
+        tag.id, {"name": "owned_tag", "description": description, "objects_to_tag": []}
+    ).run()
+
+    db.session.expire_all()
+    assert TagDAO.find_by_name("owned_tag").description is None
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"name": "renamed", "description": "owned"},
+        {"name": "owned_tag", "description": "new"},
+        {"name": "owned_tag", "description": ""},
+        {"name": "owned_tag", "description": None},
+    ],
+)
+def test_update_command_non_creator_cannot_change_name_or_description(
+    session_with_owned_tags: Session,
+    mocker: MockerFixture,
+    details: dict[str, str | None],
+):
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+    from superset.models.slice import Slice
+    from superset.tags.models import ObjectType, TaggedObject
+
+    chart = db.session.query(Slice).first()
+    _as_user(mocker, "other")
+    mocker.patch("superset.daos.chart.ChartDAO.find_by_id", return_value=chart)
+    mocker.patch(
+        "superset.commands.tag.update.current_user_can_modify_object",
+        return_value=True,
+    )
+    tag = TagDAO.find_by_name("owned_tag")
+
+    with pytest.raises(TagInvalidError) as excinfo:
+        UpdateTagCommand(
+            tag.id, {**details, "objects_to_tag": [(ObjectType.chart.name, chart.id)]}
+        ).run()
+
+    assert excinfo.value.normalized_messages() == {
+        "tags": ["Access denied to tag owned_tag"]
+    }
+    db.session.expire_all()
+    unchanged = TagDAO.find_by_name("owned_tag")
+    assert unchanged is not None
+    assert unchanged.description == "owned"
+    # A refused update changes nothing, associations included.
+    assert db.session.query(TaggedObject).filter_by(tag_id=tag.id).count() == 0
+
+
+def test_update_command_refuses_system_tag_association_edit(
+    session_with_owned_tags: Session, mocker: MockerFixture
+):
+    """System tags stay closed to the update command, whatever is submitted."""
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+
+    _as_user(mocker, "other")
+    tag = TagDAO.find_by_name("type:some_type")
+
+    with pytest.raises(TagInvalidError) as excinfo:
+        UpdateTagCommand(tag.id, {"name": "type:some_type"}).run()
+
+    assert "system tag" in excinfo.value.normalized_messages()["tags"][0]
+
+
+def test_update_command_database_error_raises_update_failed(
+    session_with_owned_tags: Session, mocker: MockerFixture
+):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.commands.tag.exceptions import TagUpdateFailedError
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+
+    _as_user(mocker, "owner")
+    tag = TagDAO.find_by_name("owned_tag")
+    mocker.patch(
+        "superset.commands.tag.update.TagDAO.create_tag_relationship",
+        side_effect=SQLAlchemyError("boom"),
+    )
+
+    with pytest.raises(TagUpdateFailedError):
+        UpdateTagCommand(tag.id, {"name": "renamed", "description": "new"}).run()
+
+    db.session.expire_all()
+    assert TagDAO.find_by_name("owned_tag") is not None
+    assert TagDAO.find_by_name("renamed") is None

@@ -17,13 +17,14 @@
 
 from typing import Any, Optional, Union
 
+from superset import security_manager
 from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.query import SavedQueryDAO
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.models.sql_lab import SavedQuery
-from superset.tags.models import ObjectType
+from superset.tags.models import ObjectType, Tag
 
 
 def to_object_type(object_type: Union[ObjectType, int, str]) -> Optional[ObjectType]:
@@ -33,6 +34,17 @@ def to_object_type(object_type: Union[ObjectType, int, str]) -> Optional[ObjectT
         if object_type in [type_.value, type_.name]:
             return type_
     return None
+
+
+def current_user_can_change_tag_details(tag: Tag) -> bool:
+    """Whether the current user may change a tag's name or description.
+
+    Same rule as ``DeleteTagsCommand.validate``: an admin, or the user who
+    created the tag. A tag with no recorded creator is admin-only.
+    """
+    return security_manager.is_admin() or bool(
+        tag.created_by and tag.created_by == security_manager.current_user
+    )
 
 
 def to_object_model(

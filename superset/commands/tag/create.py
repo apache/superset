@@ -23,7 +23,11 @@ from jinja2.exceptions import TemplateError
 from superset import security_manager
 from superset.commands.base import BaseCommand, CreateMixin
 from superset.commands.tag.exceptions import TagCreateFailedError, TagInvalidError
-from superset.commands.tag.utils import to_object_model, to_object_type
+from superset.commands.tag.utils import (
+    current_user_can_change_tag_details,
+    to_object_model,
+    to_object_type,
+)
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.tag import TagDAO
 from superset.exceptions import SupersetParseError, SupersetSecurityException
@@ -139,15 +143,23 @@ class CreateCustomTagWithRelationshipsCommand(CreateMixin, BaseCommand):
     def run(self) -> tuple[set[tuple[str, int]], set[tuple[str, int]]]:
         self.validate()
 
-        tag_name = self._properties["name"]
-        tag = TagDAO.get_by_name(tag_name.strip(), TagType.custom)
+        tag_name = self._properties["name"].strip()
+        # ``get_by_name`` creates the tag when the name is free, so look first
+        # to tell a new tag from one that is being reused.
+        is_new_tag = TagDAO.find_by_name(tag_name) is None
+        tag = TagDAO.get_by_name(tag_name, TagType.custom)
         TagDAO.create_tag_relationship(
             objects_to_tag=self._properties.get("objects_to_tag", []),
             tag=tag,
             bulk_create=self._bulk_create,
         )
 
-        tag.description = self._properties.get("description", "")
+        # A name that already exists reuses that tag, and its description then
+        # follows the same rule as UpdateTagCommand: only an admin or the
+        # tag's creator changes it. Anyone else keeps the description as it
+        # is and only adds their objects.
+        if is_new_tag or current_user_can_change_tag_details(tag):
+            tag.description = self._properties.get("description", "")
         return set(self._properties["objects_to_tag"]), self._skipped_tagged_objects
 
     def validate(self) -> None:

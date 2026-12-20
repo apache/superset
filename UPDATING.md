@@ -25,15 +25,25 @@ assists people when migrating to a new version.
 ## Next
 
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
-  the same rules as tag deletion. A custom tag can be changed only by an admin
-  or by the user who created it: anyone else used to get a `200` and now gets
-  a `422` with an `Access denied to tag <name>` message. System tags
-  (`type:*`, `editor:*`, `favorited_by:*`) are refused with a `422` for
-  everyone, admins included. A custom tag with no recorded creator (an empty
-  `created_by_fk`) can be changed only by an admin. A missing tag id returns `404`
-  rather than `500`, and an unknown object type in `objects_to_tag` returns a
-  `422` that names the value. Integrations that edit tags with a non-admin
-  service account should use the account that created the tags, or an admin.
+  the same rules as tag deletion for a tag's name and description. Only an
+  admin or the user who created a custom tag can change them: anyone else
+  used to get a `200` and now gets a `422` with an `Access denied to tag
+  <name>` message. Other users can still send the name and description
+  unchanged to add or remove their own objects, which are checked per object
+  as before. System tags (`type:*`, `editor:*`, `favorited_by:*`) are refused
+  with a `422` for everyone, admins included. On a custom tag with no recorded
+  creator (an empty `created_by_fk`), only an admin can change the name or
+  description. A missing tag id returns `404` rather than `500`, an unknown
+  object type in `objects_to_tag` returns a `422` that names the value, and a
+  database error such as renaming to a name that is taken returns a `422`
+  rather than a `500`. Integrations that rename or re-describe tags with a
+  non-admin service account should use the account that created the tags, or
+  an admin.
+- `POST /api/v1/tag/` and `POST /api/v1/tag/bulk_create` with the name of a
+  tag that already exists still reuse that tag and attach the listed objects,
+  but they now change its description only for an admin or the tag's creator.
+  For anyone else the request succeeds as before and the existing description
+  is kept.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
