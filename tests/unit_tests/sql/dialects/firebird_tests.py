@@ -123,13 +123,20 @@ def test_engine_uses_firebird_dialect() -> None:
             "SELECT FIRST (1 + 2) SKIP 3 a FROM t",
         ),
         # only `?` and integers are written without parentheses
-        ("SELECT a FROM t OFFSET :n ROWS", "SELECT SKIP (:n) a FROM t"),
         ("SELECT SKIP (:n) a FROM t", "SELECT SKIP (:n) a FROM t"),
         (
             "SELECT FIRST (:m) SKIP (:n) a FROM t",
             "SELECT FIRST (:m) SKIP (:n) a FROM t",
         ),
-        ("SELECT a FROM t OFFSET ? ROWS", "SELECT SKIP ? a FROM t"),
+        # an `OFFSET` that isn't an integer stays where it was written, after
+        # the parameters of the `WHERE` clause
+        ("SELECT a FROM t OFFSET ? ROWS", "SELECT a FROM t OFFSET ? ROWS"),
+        ("SELECT a FROM t OFFSET :n ROWS", "SELECT a FROM t OFFSET :n ROWS"),
+        (
+            "SELECT a FROM t WHERE x = ? OFFSET ? ROWS",
+            "SELECT a FROM t WHERE x = ? OFFSET ? ROWS",
+        ),
+        ("SELECT a FROM t OFFSET 5 ROWS", "SELECT SKIP 5 a FROM t"),
         # bounds that aren't both integers are written back as they were
         ("SELECT a FROM t ROWS ? TO ?", "SELECT a FROM t ROWS ? TO ?"),
         ("SELECT a FROM t ROWS :m TO :n", "SELECT a FROM t ROWS :m TO :n"),

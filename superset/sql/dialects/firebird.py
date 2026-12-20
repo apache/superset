@@ -31,10 +31,12 @@ the number after it. This dialect parses both forms into regular ``Limit`` and
 ``Offset`` nodes, and writes them back as ``ROWS``, which every Firebird
 release since 2.0 accepts. Three cases are written as ``FIRST``/``SKIP``
 instead: a row limit on one operand of a ``UNION`` (a trailing ``ROWS`` would
-apply to the whole ``UNION``), an offset with no row count (``OFFSET`` needs
-Firebird 3), and a ``FIRST``/``SKIP`` whose values aren't all integers (``ROWS``
-would repeat the ``SKIP`` value, changing the number and order of bound
-parameters).
+apply to the whole ``UNION``), an integer offset with no row count (``OFFSET``
+needs Firebird 3), and a ``FIRST``/``SKIP`` whose values aren't all integers
+(``ROWS`` would repeat the ``SKIP`` value, changing the number and order of
+bound parameters). For the same reason, an ``OFFSET`` with no row count whose
+value isn't an integer is written back as ``OFFSET``, after the ``WHERE``
+clause.
 """
 
 from __future__ import annotations
@@ -254,8 +256,15 @@ class Firebird(Dialect):
                 and not _is_int(node.expression)
                 for node in (limit, offset)
             )
+            # so is an `OFFSET` that isn't an integer: moving it into a `SKIP`
+            # would put its parameter ahead of the ones in the `WHERE` clause
+            offset_only = (
+                limit is None
+                and offset is not None
+                and (offset.meta.get("top") or _is_int(offset.expression))
+            )
             if not (
-                (limit is None and offset is not None)
+                offset_only
                 or (in_set_op and isinstance(limit, exp.Limit))
                 or as_written
             ):
