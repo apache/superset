@@ -942,10 +942,9 @@ class TestImportDatabasesCommand(SupersetTestCase):
             "metadata.yaml": yaml.safe_dump(database_metadata_config),
         }
         command = ImportDatabasesCommand(contents)
-        with pytest.raises(Exception) as excinfo:  # noqa: PT011
+        with pytest.raises(ImportAssetError) as excinfo:
             command.run()
         # The unexpected failure names the dataset file and gives a log reference.
-        assert isinstance(excinfo.value, ImportAssetError)
         assert excinfo.value.status == 500
         message = str(excinfo.value)
         assert message.startswith(

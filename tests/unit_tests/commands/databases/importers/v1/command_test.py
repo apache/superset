@@ -19,6 +19,7 @@ import copy
 import json  # noqa: TID251
 from typing import Any
 
+import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
@@ -199,7 +200,6 @@ def test_import_database_security_failure_is_403(
     A security failure importing a database is a 403 naming the database,
     instead of a generic 500 DatabaseImportError.
     """
-    import pytest
 
     from superset import db
     from superset.commands.database.importers.v1 import ImportDatabasesCommand
@@ -236,7 +236,6 @@ def test_import_database_invalid_dataset_is_400(
     An invalid related dataset is a 400 naming the dataset file and its
     database, instead of a generic 500 DatabaseImportError.
     """
-    import pytest
     from marshmallow import ValidationError
 
     from superset import db, security_manager
