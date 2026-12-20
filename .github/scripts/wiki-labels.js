@@ -35,6 +35,20 @@
 const fs = require('fs');
 const path = require('path');
 
+// Labels the Label-Rosters page may apply. The org labels are named after
+// GitHub orgs, as supersetbot's `orglabel` command applied them, so existing
+// labels and searches carry over.
+const ROSTER_LABELS = [
+  'utsc2026',
+  'preset-io',
+  'airbnb',
+  'dropbox',
+  'lyft',
+  'Superset-Community-Partners',
+  'CybercentreCanada',
+  'TechAudit-BI',
+];
+
 // Wiki edits are not reviewed, so each page is limited in what it can
 // assign. `labels` are exact names, `prefixes` are name prefixes, and
 // `anyLabel` lets the page name its own labels, minus the reserved ones
@@ -43,8 +57,8 @@ const PAGES = {
   rosters: {
     page: 'Label-Rosters',
     entries: 'handles',
-    labels: ['utsc2026'],
-    allows: '`utsc2026`',
+    labels: ROSTER_LABELS,
+    allows: ROSTER_LABELS.map(label => `\`${label}\``).join(', '),
   },
   holds: {
     page: 'Audit-Hold-Paths',
