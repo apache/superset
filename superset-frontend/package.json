@@ -179,6 +179,7 @@
     "json-bigint": "^1.0.0",
     "json-stringify-pretty-compact": "^4.0.0",
     "jspdf": "^4.2.0",
+    "lodash": "^4.18.1",
     "lodash-es": "^4.18.1",
     "mapbox-gl": "^3.36.1",
     "markdown-to-jsx": "^9.11.0",
