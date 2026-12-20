@@ -1502,3 +1502,20 @@ def test_csv_reader_chunk_concatenation_error_warning(caplog):
             "inconsistent date parsing across chunks" in record.message
             for record in caplog.records
         )
+
+
+@pytest.mark.parametrize("stray", [0x81, 0x8D, 0x8F, 0x90, 0x9D])
+def test_csv_reader_encoding_detection_checks_cp1252_pick_against_whole_file(
+    stray: int,
+) -> None:
+    """A cp1252 pick from a partial sample is dropped if a later byte is undefined."""
+    content = (
+        "name,city\nJosé,München\n".encode("latin-1")
+        + b"Anna,Berlin\n" * 200
+        + b"Bob,Caf"
+        + bytes([stray])
+        + b"\n"
+    )
+    file = FileStorage(io.BytesIO(content))
+
+    assert CSVReader._detect_encoding(file) == "latin-1"

@@ -46,6 +46,15 @@ DEFAULT_ENCODING = "utf-8"
 ENCODING_FALLBACKS = ["utf-8", "cp1252", "latin-1"]
 
 
+def _check_whole_file(file: FileStorage, encoding: str, chunk_size: int) -> None:
+    """Raise UnicodeDecodeError if any chunk fails to decode."""
+    decoder = codecs.getincrementaldecoder(encoding)()
+    file.seek(0)
+    while chunk := file.read(chunk_size):
+        decoder.decode(chunk)
+    decoder.decode(b"", final=True)
+
+
 class CSVReaderOptions(ReaderOptions, total=False):
     delimiter: str
     column_data_types: dict[str, str]
@@ -88,6 +97,8 @@ class CSVReader(BaseDataReader):
             for encoding in ENCODING_FALLBACKS:
                 try:
                     sample.decode(encoding)
+                    if not whole_file and encoding != "utf-8":
+                        _check_whole_file(file, encoding, sample_sizes[-1])
                 except UnicodeDecodeError:
                     continue
                 # A plain ASCII start says nothing about the rest of the file, so it
@@ -100,12 +111,8 @@ class CSVReader(BaseDataReader):
         # Larger than every sample, and each one read as UTF-8: decide on the whole
         # file, decoded chunk by chunk so that no more than one chunk is in memory
         for encoding in ENCODING_FALLBACKS:
-            decoder = codecs.getincrementaldecoder(encoding)()
-            file.seek(0)
             try:
-                while chunk := file.read(sample_sizes[-1]):
-                    decoder.decode(chunk)
-                decoder.decode(b"", final=True)
+                _check_whole_file(file, encoding, sample_sizes[-1])
             except UnicodeDecodeError:
                 continue
             file.seek(0)
