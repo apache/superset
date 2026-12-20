@@ -14,17 +14,31 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import pytest
+from flask import current_app, g
+from jinja2.sandbox import SandboxedEnvironment
+from sqlalchemy.dialects.postgresql import dialect
 
 from superset.commands.chart.warm_up_cache import ChartWarmUpCacheCommand
+from superset.common.query_object import QueryObject
+from superset.jinja_context import ExtraCache, WhereInMacro
 from superset.models.slice import Slice
 from superset.utils import json
 
 DASHBOARD_FILTERS = (
     "superset.commands.chart.warm_up_cache.get_dashboard_extra_filters_and_overrides"
 )
+
+
+def _mock_query(**kwargs: Any) -> Mock:
+    """A query whose serialized form is readable by the Jinja form data."""
+    query = Mock(time_range=None, **kwargs)
+    query.to_dict.return_value = {}
+    return query
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +56,7 @@ def test_warmup_passes_dashboard_filters_to_query_context(
     predicate = {"col": "country", "op": "IN", "val": "France", "is_literal": True}
     ordinary = {"col": "city", "op": "IN", "val": ["Paris"]}
     saved = {"col": "region", "op": "IN", "val": ["EMEA"]}
-    query = Mock(filter=[saved])
+    query = _mock_query(filter=[saved])
     context = Mock(queries=[query])
     chart = Slice(id=123, slice_name="Countries")
     with (
@@ -84,7 +98,7 @@ def test_passes_dashboard_filters_to_non_legacy_chart(
     )
 
     mock_qc = Mock()
-    mock_qc.queries = [Mock(filter=[])]
+    mock_qc.queries = [_mock_query(filter=[])]
     mock_qc.force = False
 
     with patch.object(
@@ -128,7 +142,7 @@ def test_passes_dashboard_overrides_to_query_context(
     )
 
     mock_qc = Mock()
-    mock_qc.queries = [Mock(filter=[])]
+    mock_qc.queries = [_mock_query(filter=[])]
 
     with patch.object(
         chart, "get_query_context", return_value=mock_qc
@@ -160,7 +174,7 @@ def test_no_filters_applied_without_dashboard_id(mock_chart_data_command):
         datasource_type="table",
     )
 
-    mock_query = Mock()
+    mock_query = _mock_query()
     mock_query.filter = [{"col": "existing", "op": "==", "val": "filter"}]
     mock_qc = Mock()
     mock_qc.queries = [mock_query]
@@ -195,7 +209,7 @@ def test_extra_filters_parameter_takes_precedence(
     )
 
     mock_qc = Mock()
-    mock_qc.queries = [Mock(filter=[])]
+    mock_qc.queries = [_mock_query(filter=[])]
 
     with patch.object(
         chart, "get_query_context", return_value=mock_qc
@@ -232,7 +246,7 @@ def test_handles_empty_dashboard_filters(
         datasource_type="table",
     )
 
-    mock_query = Mock()
+    mock_query = _mock_query()
     mock_query.filter = []
     mock_qc = Mock()
     mock_qc.queries = [mock_query]
@@ -269,7 +283,7 @@ def test_invalid_json_in_extra_filters_raises_error(mock_chart_data_command):
     # Invalid JSON string - missing closing brace
     invalid_json = '{"col": "state", "op": "==", "val": ["CA"]'
 
-    mock_query = Mock()
+    mock_query = _mock_query()
     mock_query.filter = []
     mock_qc = Mock()
     mock_qc.queries = [mock_query]
@@ -349,7 +363,7 @@ def test_non_legacy_chart_returns_first_error(mock_chart_data_command):
         datasource_type="table",
     )
 
-    mock_query = Mock()
+    mock_query = _mock_query()
     mock_query.filter = []
     mock_qc = Mock()
     mock_qc.queries = [mock_query]
@@ -395,3 +409,102 @@ def test_validate_with_nonexistent_chart_id(mock_db):
 
     with pytest.raises(WarmUpCacheChartNotFoundError):
         command.validate()
+
+
+def _query_context(filters: list[dict[str, Any]]) -> SimpleNamespace:
+    """A QueryContext-shaped object built from a real QueryObject."""
+    return SimpleNamespace(
+        queries=[QueryObject(filters=cast(Any, filters))],
+        form_data={},
+        datasource=SimpleNamespace(id=7, type="table"),
+    )
+
+
+def _render_dataset_sql() -> str:
+    """Render virtual dataset SQL that filters inside its own query."""
+    env = SandboxedEnvironment()
+    env.filters["where_in"] = WhereInMacro(dialect())
+    return env.from_string(
+        "SELECT * FROM sales WHERE country IN {{ filter_values('country')|where_in }}"
+    ).render(filter_values=ExtraCache().filter_values)
+
+
+@pytest.mark.parametrize("explicit_filters", [False, True])
+def test_warm_up_filters_reach_filter_values(explicit_filters: bool) -> None:
+    """Dataset SQL using ``filter_values('col')`` sees the warm-up filter, as it
+    does when the dashboard requests the chart."""
+    country = {"col": "country", "op": "IN", "val": ["France"]}
+    chart = Slice(id=123, slice_name="Countries")
+    rendered: list[str] = []
+
+    def run() -> dict[str, Any]:
+        rendered.append(_render_dataset_sql())
+        return {"queries": []}
+
+    # The warm-up request body has no ``queries`` for the macros to read.
+    with (
+        current_app.test_request_context(
+            method="PUT", json={"chart_id": 123, "dashboard_id": 42}
+        ),
+        patch.object(
+            chart, "get_query_context", return_value=_query_context([country])
+        ),
+        patch(DASHBOARD_FILTERS, return_value=([country], {})),
+        patch("superset.commands.chart.warm_up_cache.ChartDataCommand") as command,
+    ):
+        command.return_value.run.side_effect = run
+        result = ChartWarmUpCacheCommand(
+            chart, 42, json.dumps([country]) if explicit_filters else None
+        ).run()
+        assert "form_data" not in g
+
+    assert result["viz_error"] is None
+    assert rendered == ["SELECT * FROM sales WHERE country IN ('France')"]
+
+
+def test_warm_up_form_data_is_scoped_to_each_chart() -> None:
+    """One chart's filters are not read by the next chart warmed in the same
+    context, and form data set before the warm-up is put back."""
+    earlier = {"queries": [{"filters": [{"col": "city", "op": "IN", "val": ["Oslo"]}]}]}
+    seen: list[list[Any]] = []
+
+    def run() -> dict[str, Any]:
+        seen.append(ExtraCache().filter_values("country"))
+        return {"queries": []}
+
+    with (
+        current_app.test_request_context(method="PUT", json={"chart_id": 1}),
+        patch("superset.commands.chart.warm_up_cache.ChartDataCommand") as command,
+    ):
+        command.return_value.run.side_effect = run
+        g.form_data = earlier
+        for filters in (
+            [{"col": "country", "op": "IN", "val": ["France"]}],
+            [],
+        ):
+            chart = Slice(id=1, slice_name="Chart")
+            with patch.object(
+                chart, "get_query_context", return_value=_query_context(filters)
+            ):
+                ChartWarmUpCacheCommand(chart, None, None).run()
+            assert g.form_data is earlier
+
+    assert seen == [["France"], []]
+
+
+def test_warm_up_form_data_is_cleared_when_the_query_fails() -> None:
+    """A failing warm-up does not leave its form data behind."""
+    chart = Slice(id=123, slice_name="Countries")
+    country = {"col": "country", "op": "IN", "val": ["France"]}
+    with (
+        current_app.test_request_context(method="PUT", json={"chart_id": 123}),
+        patch.object(
+            chart, "get_query_context", return_value=_query_context([country])
+        ),
+        patch("superset.commands.chart.warm_up_cache.ChartDataCommand") as command,
+    ):
+        command.return_value.run.side_effect = RuntimeError("boom")
+        result = ChartWarmUpCacheCommand(chart, None, None).run()
+        assert "form_data" not in g
+
+    assert result["viz_error"] == "boom"

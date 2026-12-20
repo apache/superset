@@ -18,6 +18,7 @@
 import dataclasses
 from typing import Any, cast, Optional, Union
 
+from superset.charts.data.form_data import scoped_query_context_form_data
 from superset.commands.base import BaseCommand
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.commands.chart.exceptions import (
@@ -120,8 +121,17 @@ class ChartWarmUpCacheCommand(BaseCommand):
         if self._dashboard_id:
             query_context.limit_dashboard_id = self._dashboard_id
         command = ChartDataCommand(query_context)
-        command.validate()
-        payload = command.run()
+        # The warm-up request carries no ``queries`` body, so Jinja macros such
+        # as ``filter_values()`` and ``get_filters()`` would not see the filters
+        # applied above. Expose the built queries the way the async query path
+        # does, only while this chart runs.
+        with scoped_query_context_form_data(
+            query_context,
+            query_context.datasource.id,
+            query_context.datasource.type,
+        ):
+            command.validate()
+            payload = command.run()
 
         # Report the first error.
         for query_result in cast(list[dict[str, Any]], payload["queries"]):
