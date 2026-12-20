@@ -208,7 +208,6 @@ export default typedMemo(function DataTable<D extends object>({
   });
   const previousColumnNames = usePrevious(columnNames);
   const resultsSize = serverPagination ? rowCount : data.length;
-  const sortByRef = useRef([]); // Keep the initial client-side sort stable across renders.
   const pageSizeRef = useRef([initialPageSize, resultsSize]);
   const hasPagination = initialPageSize > 0 && resultsSize > 0; // pageSize == 0 means no pagination
   const hasGlobalControl =
@@ -217,8 +216,7 @@ export default typedMemo(function DataTable<D extends object>({
     ...initialState_,
     // zero length means all pages, the `usePagination` plugin does not
     // understand pageSize = 0
-    // sortBy: sortByRef.current,
-    sortBy: serverPagination ? sortByFromParent : sortByRef.current,
+    sortBy: sortByFromParent,
     pageSize: initialPageSize > 0 ? initialPageSize : resultsSize || 10,
   };
   const defaultWrapperRef = useRef<HTMLDivElement>(null);
@@ -419,25 +417,24 @@ export default typedMemo(function DataTable<D extends object>({
 
   // updating the sort by to the own State of table viz
   useEffect(() => {
-    const serverSortBy = serverPaginationData?.sortBy || [];
-
-    if (serverPagination && !isEqual(sortBy, serverSortBy)) {
-      if (Array.isArray(sortBy) && sortBy.length > 0) {
-        const [sortByItem] = sortBy;
-        const matchingColumn = columns.find(col => col?.id === sortByItem?.id);
-
-        if (matchingColumn && 'columnKey' in matchingColumn) {
-          const sortByWithColumnKey: SortByItem = {
-            ...sortByItem,
-            key: (matchingColumn as { columnKey: string }).columnKey,
-          };
-
-          handleSortByChange([sortByWithColumnKey]);
-        }
-      } else {
-        handleSortByChange([]);
-      }
+    if (isEqual(sortBy, sortByFromParent)) {
+      return;
     }
+    // the server only sorts by one column
+    const changedSortBy = serverPagination ? sortBy.slice(0, 1) : sortBy;
+    handleSortByChange(
+      changedSortBy.flatMap(sortByItem => {
+        const matchingColumn = columns.find(col => col?.id === sortByItem.id);
+        return matchingColumn && 'columnKey' in matchingColumn
+          ? [
+              {
+                ...sortByItem,
+                key: (matchingColumn as { columnKey: string }).columnKey,
+              },
+            ]
+          : [];
+      }),
+    );
   }, [sortBy]);
 
   // make setPageSize accept 0
