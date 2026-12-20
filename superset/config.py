@@ -3866,8 +3866,11 @@ class ExtraAccessQueryFilters(TypedDict, total=False):
 
 
 # Extra access query exclusions inject an AND NOT condition into ChartFilter,
-# DashboardAccessFilter and CanvasAccessFilter, letting a deployment *withhold*
-# asset visibility.
+# DashboardAccessFilter, CanvasAccessFilter and WidgetFilter, letting a
+# deployment *withhold* asset visibility. Canvases and saved widgets withhold
+# from single fetches as well as lists, and a withheld saved widget can't be
+# placed on a canvas; the canvases that already place it still show it, since a
+# canvas grants read access to the widgets it places.
 # ``EXTRA_ACCESS_QUERY_FILTERS`` can only widen a result set, because its
 # conditions are OR'd with the role paths -- so a deployment that needs to keep
 # an asset out of the list, an export or a related-field lookup has no way to
@@ -3891,10 +3894,11 @@ class ExtraAccessQueryExclusions(TypedDict, total=False):
     charts: ExclusionEntry
     dashboards: ExclusionEntry
     canvases: ExclusionEntry
-    # Narrower than the two above: assets selectable as the target of a
-    # scheduled report, which renders as the configured executor rather than
-    # as the user who created it. A deployment may hold assets a user can read
-    # but cannot schedule a report on.
+    widgets: ExclusionEntry
+    # Narrower than ``charts`` and ``dashboards``: assets selectable as the
+    # target of a scheduled report, which renders as the configured executor
+    # rather than as the user who created it. A deployment may hold assets a
+    # user can read but cannot schedule a report on.
     report_target_charts: ExclusionEntry
     report_target_dashboards: ExclusionEntry
 
@@ -3902,8 +3906,8 @@ class ExtraAccessQueryExclusions(TypedDict, total=False):
 # Extension hooks for deployments to plug in custom access logic.
 # Additional query filters for chart/dashboard/canvas/saved widget access.
 EXTRA_ACCESS_QUERY_FILTERS: ExtraAccessQueryFilters = {}
-# Asset IDs to withhold from chart/dashboard list views, exports and
-# related-field lookups. See ``ExtraAccessQueryExclusions`` above.
+# Asset IDs to withhold from chart/dashboard/canvas/saved widget list views,
+# exports and related-field lookups. See ``ExtraAccessQueryExclusions`` above.
 EXTRA_ACCESS_QUERY_EXCLUSIONS: ExtraAccessQueryExclusions = {}
 # Bypass raise_for_access for specific assets. Return True to skip checks.
 # The hook receives the complete query context, so setting it turns off the

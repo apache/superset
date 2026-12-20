@@ -149,3 +149,50 @@ def test_the_deployment_hook_never_reaches_anonymous_users(
     with override_user(AnonymousUserMixin()):
         assert _visible_names() == set()
     hook.assert_not_called()
+
+
+def test_a_deployment_exclusion_withholds_widgets_from_everyone(
+    mocker: MockerFixture, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    from superset.canvas.widgets import DatabaseWidgetResolver
+
+    admin, _ = make_user("admin", "Admin")
+    alice_user, alice = make_user("alice", "Gamma")
+    withheld = make_widget("withheld by the deployment", editors=[alice])
+    make_widget("kept", editors=[alice])
+    asked: list[int | None] = []
+
+    def withheld_from(user_id: int | None) -> Any:
+        asked.append(user_id)
+        return select(literal(withheld.id))
+
+    mocker.patch.dict(
+        current_app.config,
+        {"EXTRA_ACCESS_QUERY_EXCLUSIONS": {"widgets": withheld_from}},
+    )
+
+    # Admins included, and editors of the widget too.
+    for user in (admin, alice_user):
+        with override_user(user):
+            assert _visible_names() == {"kept"}
+            # Single fetches and canvas placement run the same base filter.
+            assert WidgetDAO.find_by_id_or_uuid(str(withheld.uuid)) is None
+            assert DatabaseWidgetResolver().placeable({str(withheld.uuid)}) == set()
+    assert set(asked) == {admin.id, alice_user.id}
+
+
+def test_a_deployment_exclusion_never_reaches_guests(
+    mocker: MockerFixture, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    _, alice = make_user("alice", "Gamma")
+    bob_user, _ = make_user("bob", "Gamma")
+    make_widget("edited by alice", editors=[alice])
+    hook = mocker.Mock(return_value=select(literal(0)))
+    mocker.patch.dict(
+        current_app.config, {"EXTRA_ACCESS_QUERY_EXCLUSIONS": {"widgets": hook}}
+    )
+    mocker.patch.object(security_manager, "is_guest_user", return_value=True)
+
+    with override_user(bob_user):
+        assert _visible_names() == set()
+    hook.assert_not_called()

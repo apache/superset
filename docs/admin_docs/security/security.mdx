@@ -314,12 +314,13 @@ affects ordinary list requests, not just direct per-object checks.
 
 #### Widening and Narrowing List Visibility
 
-Two config hooks let a deployment adjust which charts and dashboards a principal sees in list
-queries. They are a pair: one can only widen a result set, the other only narrow it.
+Two config hooks let a deployment adjust which charts, dashboards, canvases and saved widgets a
+principal sees in list queries. They are a pair: one can only widen a result set, the other only
+narrow it.
 
 `EXTRA_ACCESS_QUERY_FILTERS` grants visibility to assets the role paths would not reach. Its
-conditions are OR'd into `ChartFilter` and `DashboardAccessFilter`, so it can add rows and never
-remove them:
+conditions are OR'd into `ChartFilter`, `DashboardAccessFilter`, `CanvasAccessFilter` and
+`WidgetFilter`, so it can add rows and never remove them:
 
 ```python
 EXTRA_ACCESS_QUERY_FILTERS = {
@@ -330,11 +331,10 @@ EXTRA_ACCESS_QUERY_FILTERS = {
 }
 ```
 
-The `canvases` and `widgets` entries are OR'd into `CanvasAccessFilter` and `WidgetFilter`.
-Those are the base filters of their DAOs, so an entry opens a canvas or a saved widget to
-single fetches as well as to lists. Neither entry is called for embedded guests or anonymous
-requests. An entry grants reading only: changing a canvas or a saved widget still takes an
-editor.
+`CanvasAccessFilter` and `WidgetFilter` are the base filters of their DAOs, so a `canvases` or
+`widgets` entry opens a canvas or a saved widget to single fetches as well as to lists. Neither
+entry is called for embedded guests or anonymous requests. An entry grants reading only: changing
+a canvas or a saved widget still takes an editor.
 
 `EXTRA_ACCESS_QUERY_EXCLUSIONS` is the opposite: the ids it names are withheld, as an
 `AND NOT`:
@@ -342,16 +342,17 @@ editor.
 ```python
 EXTRA_ACCESS_QUERY_EXCLUSIONS = {
     "charts": lambda user_id: ...,                 # ids to withhold
+    "widgets": lambda user_id: ...,                # saved widgets
     "report_target_dashboards": lambda user_id: ...,
 }
 ```
 
-Each callable receives the current user id — or `None` on an anonymous request — and returns the
-asset ids as an ORM `Query`, a Core `select()`, or a `.subquery()`; all three are accepted. The
-ids are the integer `id` primary keys, also for canvases and saved widgets, whose REST APIs
-address them by UUID.
+Each exclusion callable receives the current user id — or `None` on an anonymous request — and
+returns the asset ids as an ORM `Query`, a Core `select()`, or a `.subquery()`; all three are
+accepted. Both hooks name assets by their integer `id` primary keys, also canvases and saved
+widgets, whose REST APIs address them by UUID.
 
-Three details govern the behavior:
+These details govern the behavior:
 
 - Exclusions are applied **before** the `is_admin()` and `can_access_all_datasources()`
   short-circuits, because those are the principals the role paths stop narrowing. An exclusion
@@ -362,17 +363,21 @@ Three details govern the behavior:
 - Anonymous requests are **not** exempt. A deployment serving published dashboards through the
   Public role has callers with no user id, and skipping a withholding rule for them would reveal
   rather than hide — so the callable is invoked with `None` and decides for itself.
-- Both hooks feed `ChartFilter` and `DashboardAccessFilter`, which are also the DAO base
-  filters. One entry therefore covers list views, `find_by_ids` — and so exports — and
-  related-field lookups together, plus the REST detail endpoints: a withheld dashboard is
-  absent from `/api/v1/dashboard/<id>` and from `/api/v1/dashboard/<uuid>`, which reaches it
-  through a branch that skips the base filter.
+- Both hooks feed `ChartFilter`, `DashboardAccessFilter`, `CanvasAccessFilter` and
+  `WidgetFilter`, which are also the DAO base filters. One entry therefore covers list views,
+  `find_by_ids` — and so exports — and related-field lookups together, plus the REST detail
+  endpoints: a withheld dashboard is absent from `/api/v1/dashboard/<id>` and from
+  `/api/v1/dashboard/<uuid>`, which reaches it through a branch that skips the base filter. A
+  withheld canvas or saved widget is absent from its detail endpoint too, and a withheld saved
+  widget can't be placed on a canvas.
 
 An exclusion shapes what a principal is *offered*; it is not an access check. Superset
 decides whether a principal may read a given asset in `raise_for_access`, so a deployment
 that needs an asset to be unreadable rather than merely unlisted enforces that there,
 through a custom security manager. The two are complementary: the check makes the asset
-unreadable, the exclusion keeps it out of the places it would otherwise be offered.
+unreadable, the exclusion keeps it out of the places it would otherwise be offered. A canvas that
+already places a withheld saved widget still shows it, because a canvas grants read access to the
+widgets it places.
 
 The `report_target_charts` and `report_target_dashboards` keys are a narrower variant, consulted
 only where a scheduled report's target is chosen or validated. A report is rendered by whichever

@@ -27,6 +27,7 @@ from superset import db, security_manager
 from superset.subjects.filters import EditableFilter
 from superset.subjects.models import widget_editors, widget_viewers
 from superset.utils.core import get_user_id
+from superset.utils.filters import apply_extra_access_exclusions
 from superset.views.base import BaseFilter
 from superset.widgets.models import Widget
 
@@ -37,13 +38,18 @@ class WidgetFilter(BaseFilter):  # pylint: disable=too-few-public-methods
 
     Admins see every widget; other users see the widgets where one of their
     subjects (user, role or group) is an editor or a viewer, and those a
-    deployment adds through ``EXTRA_ACCESS_QUERY_FILTERS["widgets"]``. Embedded
-    guests see none, because no embedded surface exposes saved widgets.
+    deployment adds through ``EXTRA_ACCESS_QUERY_FILTERS["widgets"]``. The
+    widgets a deployment names in ``EXTRA_ACCESS_QUERY_EXCLUSIONS["widgets"]``
+    are withheld from everyone, admins included. Embedded guests see none,
+    because no embedded surface exposes saved widgets.
     """
 
     def apply(self, query: Query, value: Any) -> Query:
         if security_manager.is_guest_user():
             return query.filter(false())
+        # Before the admin short-circuit, as charts, dashboards and canvases
+        # apply it.
+        query = apply_extra_access_exclusions(query, "widgets", Widget.id)
 
         if security_manager.is_admin():
             return query
