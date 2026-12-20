@@ -207,7 +207,6 @@
     "react-resize-detector": "^12.3.0",
     "react-reverse-portal": "^2.3.0",
     "react-router-dom": "^5.3.4",
-    "react-search-input": "^0.11.3",
     "react-split": "^2.0.9",
     "react-table": "^7.8.0",
     "react-virtualized-auto-sizer": "^2.0.4",
@@ -224,6 +223,7 @@
     "use-immer": "^0.11.0",
     "use-query-params": "^2.2.2",
     "uuid": "^14.0.3",
+    "world-flags-sprite": "^0.0.2",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yargs": "^18.2.0"
   },
