@@ -930,7 +930,8 @@ The hook fires for any chart, dashboard, canvas or saved widget created through
 the REST API (including Explore's Save As) and for blank dashboards created from
 the UI's "+ New dashboard" button. A saved widget added on a canvas fires it
 when the canvas's changes are published, once per new widget and after the
-widgets are flushed; an exception raised there cancels the whole publish. MCP-generated charts go through the same path, but
+widgets are flushed; an exception raised there cancels the whole publish.
+MCP-generated charts go through the same path, but
 MCP-generated dashboards currently build the dashboard directly and skip the
 hook. The dashboard copy endpoint (`POST /api/v1/dashboard/<id>/copy/`) also
 bypasses it, since it clones the dashboard directly rather than going through
