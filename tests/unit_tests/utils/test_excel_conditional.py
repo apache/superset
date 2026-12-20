@@ -819,6 +819,35 @@ def test_write_explore_xlsx_dates_default_left_like_the_chart() -> None:
     assert sheet["A3"].alignment.horizontal == "left"
 
 
+def test_write_explore_xlsx_dates_with_nulls_keep_blank_cells() -> None:
+    """A null in a date column stays blank instead of failing the export."""
+    frame = pd.DataFrame({"order_date": pd.to_datetime(["2024-01-02", None])})
+    payload = write_explore_xlsx(
+        frame,
+        {"viz_type": "table", "show_cell_bars": False, "conditional_formatting": []},
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].alignment.horizontal == "left"
+    assert sheet["A3"].value is None
+
+
+def test_write_explore_xlsx_duplicate_headers() -> None:
+    """Two columns sharing a label still export."""
+    frame = pd.DataFrame([[1, 2]], columns=["total", "total"])
+    payload = write_explore_xlsx(
+        frame,
+        {"viz_type": "table", "show_cell_bars": False, "conditional_formatting": []},
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert [cell.value for cell in sheet[2]] == [1, 2]
+
+
 def test_write_explore_xlsx_dates_keep_explicit_right_align() -> None:
     """An explicit Text align on a date column overrides the left default."""
     frame = pd.DataFrame({"order_date": pd.to_datetime(["2024-01-02"])})

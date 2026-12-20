@@ -149,18 +149,9 @@ def detected_currency_from_frame(
     column = next((name for name in names if name in df.columns), None)
     if column is None:
         return None
-    from superset.utils.number_format import normalize_currency
+    from superset.utils.currency import detect_currency_from_df
 
-    codes: set[str] = set()
-    for value in df[column]:
-        code = normalize_currency(value)
-        if code:
-            codes.add(code)
-        if len(codes) > 1:
-            return None
-    if len(codes) == 1:
-        return next(iter(codes))
-    return None
+    return detect_currency_from_df(df, column)
 
 
 def _resolved_currency(

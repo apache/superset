@@ -199,7 +199,9 @@ def _sheet_layout(df: pd.DataFrame, kwargs: Mapping[str, Any]) -> tuple[int, int
 
 def _is_excel_date(value: Any) -> bool:
     """True for a date or datetime pandas wrote with its own cell format."""
-    return isinstance(value, date) and not isinstance(value, bool)
+    return (
+        isinstance(value, date) and not isinstance(value, bool) and value is not pd.NaT
+    )
 
 
 def _temporal_num_format(value: date, num_fmt: Optional[str]) -> str:

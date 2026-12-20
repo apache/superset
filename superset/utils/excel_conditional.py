@@ -1091,8 +1091,8 @@ def _with_chart_date_alignment(
     Excel's own date format is right-aligned. The column control shows left as
     the temporal default without writing it into ``column_config``.
     """
-    for column in df.columns:
-        if not _series_is_temporal(df[column]):
+    for offset, column in enumerate(df.columns):
+        if not _series_is_temporal(df.iloc[:, offset]):
             continue
         header = str(column)
         style = styles.get(header)
