@@ -21,6 +21,7 @@ import pandas as pd
 from flask_babel import gettext as _
 from pandas import DataFrame
 from pandas.tseries.frequencies import to_offset
+from pandas.tseries.offsets import MonthBegin, QuarterBegin, YearBegin
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.core import DTTM_ALIAS
@@ -47,18 +48,32 @@ def _future_dates(last: pd.Timestamp, periods: int, freq: str) -> pd.DatetimeInd
 
     Calendar frequencies are anchored to period boundaries, but history is not
     always dated exactly on one: buckets can be labelled in a timezone other than
-    the one they were truncated in, or resampled to the period end. The dates are
-    generated from the period boundary nearest to ``last`` and then shifted by
-    the history's offset from it, so the first forecast point lands in the next
-    period rather than inside the last period of history.
+    the one they were truncated in, or resampled to the period end. History dated
+    within a day before the next period boundary is treated as labelled just
+    ahead of that boundary, so the dates keep that offset from each following
+    boundary (the evening before, or the last day of, each period). Any other
+    history keeps its place within its own period: month, quarter and year
+    grains keep the day of the month (a day that a shorter month lacks lands on
+    its last day), and week grains keep the weekday and time. Either way the
+    first forecast point lands in the next period rather than inside the last
+    period of history.
     """
     offset = to_offset(freq)
     day = last.normalize()
     after = offset.rollforward(day)
-    before = after if after == day else after - offset
-    anchor = before if last - before <= after - last else after
-    dates = pd.date_range(anchor, periods=periods + 1, freq=offset)[1:]
-    return dates + (last - anchor)
+    if after - last <= pd.Timedelta(days=1):
+        dates = pd.date_range(after, periods=periods + 1, freq=offset)[1:]
+        return dates + (last - after)
+    before = after - offset
+    if isinstance(offset, (MonthBegin, QuarterBegin, YearBegin)):
+        # Step whole calendar months, which keeps the day of the month and
+        # moves a day a shorter month lacks (the 30th in February) to its end.
+        months = (after.year - before.year) * 12 + after.month - before.month
+        return pd.DatetimeIndex(
+            [last + pd.DateOffset(months=months * k) for k in range(1, periods + 1)]
+        )
+    dates = pd.date_range(before, periods=periods + 1, freq=offset)[1:]
+    return dates + (last - before)
 
 
 def _prophet_fit_and_predict(  # pylint: disable=too-many-arguments

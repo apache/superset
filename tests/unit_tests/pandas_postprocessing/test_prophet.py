@@ -517,6 +517,27 @@ def test_prophet_forecast_continues_at_period_start(
             [datetime(2022, 1, 15), datetime(2022, 2, 15), datetime(2022, 3, 15)],
             [datetime(2022, 4, 15), datetime(2022, 5, 15)],
         ),
+        # History later in the month, but more than a day before the next
+        # period start, keeps its day of the month too.
+        (
+            "P1M",
+            [datetime(2026, 1, 20), datetime(2026, 2, 20), datetime(2026, 3, 20)],
+            [datetime(2026, 4, 20), datetime(2026, 5, 20), datetime(2026, 6, 20)],
+        ),
+        # A day of the month that a shorter month lacks lands on that month's
+        # last day, and the later months go back to the history's day.
+        (
+            "P1M",
+            [datetime(2021, 11, 30), datetime(2021, 12, 30), datetime(2022, 1, 30)],
+            [datetime(2022, 2, 28), datetime(2022, 3, 30), datetime(2022, 4, 30)],
+        ),
+        # Quarters keep the day of the month as well, whatever the quarter's
+        # length in days.
+        (
+            "P3M",
+            [datetime(2025, 8, 15), datetime(2025, 11, 15), datetime(2026, 2, 15)],
+            [datetime(2026, 5, 15), datetime(2026, 8, 15)],
+        ),
         # Month buckets resampled to month end before the forecast.
         (
             "P1M",
