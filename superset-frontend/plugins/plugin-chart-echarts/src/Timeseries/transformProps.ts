@@ -379,6 +379,9 @@ function getMaxStackedValueByStack(
 
 const INTEGER_LIKE = /^-?\d+$/;
 
+// Diameter of the arrow drawn on a point clamped to a Y-axis bound.
+const CLAMP_ARROW_SIZE = 14;
+
 type NaturalSortMode = 'integer' | 'numeric' | 'lexicographic';
 
 // Use one comparison mode per column to keep the sort transitive.
@@ -2004,7 +2007,48 @@ export default function transformProps(
         }
         return point;
       });
-      s.data = clampedData as typeof s.data;
+      // Bars ignore per-datum symbols, so the arrow cap uses markPoint. A
+      // down arrow's body points at the label above it, so lift that label.
+      const liftsLabel =
+        s.type !== 'bar' && (s.label as { show?: boolean } | undefined)?.show;
+      const clampedMarks: { coord: AxisPoint; symbolRotate: number }[] = [];
+      s.data = (clampedData as Record<string, unknown>[]).map(point => {
+        const { value, originalValue } = point;
+        if (!Array.isArray(value) || typeof originalValue !== 'number') {
+          return point;
+        }
+        const pastMax = originalValue > (value[valueIndex] as number);
+        const towardMax = isHorizontal ? -90 : 0;
+        clampedMarks.push({
+          coord: value,
+          symbolRotate: pastMax ? towardMax : towardMax + 180,
+        });
+        return pastMax || !liftsLabel
+          ? point
+          : {
+              ...point,
+              label: {
+                ...(point.label as object),
+                distance: CLAMP_ARROW_SIZE + 2,
+              },
+            };
+      }) as typeof s.data;
+      if (clampedMarks.length > 0) {
+        Object.assign(s, {
+          markPoint: {
+            silent: true,
+            symbol: 'arrow',
+            symbolSize: CLAMP_ARROW_SIZE,
+            itemStyle: {
+              color: theme.colorBgContainer,
+              borderColor: theme.colorTextSecondary,
+              borderWidth: 1,
+            },
+            label: { show: false },
+            data: clampedMarks,
+          },
+        });
+      }
     });
   }
 

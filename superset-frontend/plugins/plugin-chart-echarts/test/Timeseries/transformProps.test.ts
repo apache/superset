@@ -2867,6 +2867,130 @@ test('clamps series values at the correct tuple index for horizontal bar charts 
   expect(clampedPoint.originalValue).toBe(20000);
 });
 
+const getClampedSeries = (
+  formDataOverrides: Partial<SqlaFormData>,
+  values: number[],
+) => {
+  const chartProps = createTestChartProps({
+    formData: { ...formData, groupby: [], ...formDataOverrides },
+    queriesData: [
+      createTestQueryData(
+        createTestData(
+          values.map(value => ({ 'Series A': value })),
+          { intervalMs: 300000000 },
+        ),
+      ),
+    ],
+  });
+  const { series } = transformProps(chartProps).echartOptions as {
+    series: SeriesOption[];
+  };
+  return series.find(s => s.name === 'Series A') as {
+    data: { label?: { distance?: number } }[];
+    markPoint?: {
+      data: { coord: [number, number]; symbolRotate: number }[];
+    };
+  };
+};
+
+const getClampedMarks = (
+  formDataOverrides: Partial<SqlaFormData>,
+  values: number[],
+) => getClampedSeries(formDataOverrides, values).markPoint?.data;
+
+test.each([
+  [EchartsTimeseriesSeriesType.Bar, 'bar'],
+  [EchartsTimeseriesSeriesType.Line, 'line'],
+  [EchartsTimeseriesSeriesType.Scatter, 'scatter'],
+])(
+  'marks only the clamped points with an arrow past the bound for %s series',
+  seriesType => {
+    const marks = getClampedMarks(
+      { seriesType, truncateYAxis: true, yAxisBounds: [0, 10] },
+      [-1000, 5, 1000],
+    );
+
+    expect(marks).toHaveLength(2);
+    // Below the min the arrow points down, above the max it points up.
+    expect(marks![0].coord[1]).toBe(0);
+    expect(marks![0].symbolRotate).toBe(180);
+    expect(marks![1].coord[1]).toBe(10);
+    expect(marks![1].symbolRotate).toBe(0);
+  },
+);
+
+test.each([
+  [EchartsTimeseriesSeriesType.Line],
+  [EchartsTimeseriesSeriesType.Scatter],
+])(
+  'lifts the value label above the arrow only on min-clamped points for %s series',
+  seriesType => {
+    const { data } = getClampedSeries(
+      {
+        seriesType,
+        truncateYAxis: true,
+        yAxisBounds: [0, 10],
+        showValue: true,
+      },
+      [-1000, 5, 1000],
+    );
+
+    expect(data[0].label?.distance).toBeGreaterThan(5);
+    expect(data[1].label).toBeUndefined();
+    expect(data[2].label).toBeUndefined();
+  },
+);
+
+test.each([
+  ['bar series', { seriesType: EchartsTimeseriesSeriesType.Bar }],
+  [
+    'hidden value labels',
+    { seriesType: EchartsTimeseriesSeriesType.Line, showValue: false },
+  ],
+])('leaves the value label distance alone for %s', (_, overrides) => {
+  const { data } = getClampedSeries(
+    {
+      truncateYAxis: true,
+      yAxisBounds: [0, 10],
+      showValue: true,
+      ...overrides,
+    },
+    [-1000, 5, 1000],
+  );
+
+  expect(data.map(point => point.label?.distance)).not.toContainEqual(
+    expect.any(Number),
+  );
+});
+
+test('adds no arrow marker when no point is clamped', () => {
+  const marks = getClampedMarks(
+    {
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      truncateYAxis: true,
+      yAxisBounds: [0, 10],
+    },
+    [1, 5, 10],
+  );
+
+  expect(marks).toBeUndefined();
+});
+
+test('points the arrow along the value axis for horizontal bar charts', () => {
+  const marks = getClampedMarks(
+    { ...baseFormDataHorizontalBar, yAxisBounds: [0, 10] },
+    [-1000, 5, 1000],
+  );
+
+  expect(marks).toHaveLength(2);
+  // The value sits at tuple index 0 in horizontal orientation; below the
+  // min the arrow points left, above the max it points right.
+  expect(marks![0].coord[0]).toBe(0);
+  expect(marks![0].symbolRotate).toBe(90);
+  expect(marks![1].coord[0]).toBe(10);
+  expect(marks![1].symbolRotate).toBe(-90);
+});
+
 test('legend is visible on tall charts when enabled by the user', () => {
   const chartProps = createTestChartProps({
     height: 400,
