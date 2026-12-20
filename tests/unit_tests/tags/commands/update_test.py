@@ -641,7 +641,7 @@ def test_update_command_non_creator_non_admin_denied(
 def test_update_command_refuses_system_tag_even_for_admin(
     session_with_owned_tags: Session, mocker: MockerFixture
 ):
-    """System tags (type:*, owner:*, favorited_by:*) are maintained by
+    """System tags (type:*, editor:*, favorited_by:*) are maintained by
     Superset, so they cannot be renamed through the update command, matching
     DeleteTagsCommand."""
     from superset.commands.tag.exceptions import TagInvalidError

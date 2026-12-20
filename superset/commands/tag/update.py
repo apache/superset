@@ -64,7 +64,7 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
 
         # Same rules as DeleteTagsCommand.validate: renaming a tag changes it
         # for every object it is attached to, so system-generated tags
-        # (type:*, owner:*, favorited_by:*) cannot be changed here, and a
+        # (type:*, editor:*, favorited_by:*) cannot be changed here, and a
         # custom tag can only be changed by an admin or its creator.
         if self._model.type is not None and self._model.type != TagType.custom:
             raise TagInvalidError(
