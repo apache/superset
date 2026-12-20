@@ -4935,7 +4935,7 @@
         ],
         "type": "object"
       },
-      "DashboardDatasetCapabilitiesSchema": {
+      "DashboardDatasetCapabilities": {
         "properties": {
           "operations": {
             "description": "Optional declared host operations, not access grants. Absent preserves legacy behavior; an empty list declares no operations. Clients must ignore unrecognized values.",
@@ -4956,7 +4956,7 @@
             "type": "integer"
           },
           "capabilities": {
-            "$ref": "#/components/schemas/DashboardDatasetCapabilitiesSchema"
+            "$ref": "#/components/schemas/DashboardDatasetCapabilities"
           },
           "chart_display_labels": {
             "additionalProperties": {
