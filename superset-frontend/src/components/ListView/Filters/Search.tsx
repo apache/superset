@@ -104,6 +104,7 @@ function SearchFilter(
 
   return (
     <FilterContainer
+      className="search-filter-container"
       data-test="search-filter-container"
       width={SELECT_WIDTH}
       vertical

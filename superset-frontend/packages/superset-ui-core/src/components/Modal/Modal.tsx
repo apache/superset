@@ -134,10 +134,8 @@ export const StyledModal = styled(BaseModal)<StyledModalProps>`
       .ant-modal-close-x {
         display: flex;
         align-items: center;
-        [data-test='close-modal-btn'] {
-          justify-content: center;
-        }
         .close {
+          justify-content: center;
           flex: 1 1 auto;
           margin-bottom: ${theme.sizeUnit}px;
           color: ${theme.colorPrimaryText};

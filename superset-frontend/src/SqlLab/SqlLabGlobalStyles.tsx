@@ -24,6 +24,8 @@ import { css } from '@apache-superset/core/theme';
 // items truncate long tab names. The dropdown is portaled to the body, outside
 // the tabs' emotion scope, so it is styled here via a global rule.
 export const SQLLAB_TAB_OVERFLOW_POPUP_CLASS = 'sqllab-tab-overflow-popup';
+export const SQLLAB_TAB_HEADER_CLASS = 'sqllab-tab-header';
+export const SQLLAB_TAB_TITLE_CLASS = 'sqllab-tab-title';
 
 export const SqlLabGlobalStyles = () => (
   <Global
@@ -48,11 +50,11 @@ export const SqlLabGlobalStyles = () => (
           min-width: 0;
           overflow: hidden;
         }
-        [data-test='sql-editor-tab-header'] {
+        .${SQLLAB_TAB_HEADER_CLASS} {
           min-width: 0;
           width: 100%;
         }
-        [data-test='sql-editor-tab-title'] {
+        .${SQLLAB_TAB_TITLE_CLASS} {
           flex: 1;
           min-width: 0;
           overflow: hidden;

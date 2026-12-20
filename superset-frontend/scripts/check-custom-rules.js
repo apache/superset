@@ -140,6 +140,87 @@ function checkNoLiteralColors(ast, filepath) {
 }
 
 /**
+ * `data-test` attributes are stripped from production builds by
+ * `babel-plugin-jsx-remove-data-test-id` (see babel.config.js), so a CSS
+ * selector or DOM query on `[data-test...]` matches nothing in production:
+ * the styles or behavior only work in dev and tests (#43555). Select on a
+ * class name instead and keep the `data-test` attribute for tests.
+ *
+ * Flags `[data-test` in template literals (css`...`, styled.x`...`) and in the
+ * selector passed to querySelector, querySelectorAll, closest or matches.
+ */
+const DATA_TEST_SELECTOR_PATTERN = /\[\s*data-test/;
+const DOM_QUERY_METHODS = new Set([
+  'querySelector',
+  'querySelectorAll',
+  'closest',
+  'matches',
+]);
+
+/**
+ * Files that already query `[data-test...]` and still need converting.
+ * Don't add to this list: fix the selector instead.
+ */
+const DATA_TEST_SELECTOR_EXEMPT = [
+  'src/components/SemanticMemberLabel.tsx',
+  'src/dashboard/components/DashboardBuilder/TimeRangeLimitsEditorNotice.tsx',
+  'src/explore/components/ControlPanelsContainer.tsx',
+  'src/explore/components/ExploreViewContainer/useExploreTimeRangeLimits.tsx',
+  'src/explore/components/controls/DateFilterControl/useDateFilterLimits.tsx',
+  'src/features/alerts/AlertReportModal.tsx',
+  'src/features/alerts/ReportConfigurationModal.tsx',
+  'src/features/canvas/CanvasGrid.tsx',
+  'src/features/canvas/CanvasGridSurface.tsx',
+  'src/filters/components/Time/TimeFilterPlugin.tsx',
+];
+
+function reportDataTestSelector(node, filepath) {
+  const line = node.loc ? `:${node.loc.start.line}` : '';
+  // eslint-disable-next-line no-console
+  console.error(
+    `${RED}✖${RESET} ${filepath}${line}: data-test attribute selector detected. ` +
+      `Production builds strip data-test attributes, so this matches nothing ` +
+      `there. Add a className to the element and select on that.`,
+  );
+  errorCount += 1;
+}
+
+function checkNoDataTestSelectors(ast, filepath) {
+  const normalized = filepath.split(path.sep).join('/');
+  if (
+    /\.testHelpers\.(ts|tsx)$/.test(normalized) ||
+    DATA_TEST_SELECTOR_EXEMPT.some(exempt => normalized.endsWith(exempt))
+  ) {
+    return;
+  }
+  traverse(ast, {
+    TemplateElement(nodePath) {
+      if (DATA_TEST_SELECTOR_PATTERN.test(nodePath.node.value.raw)) {
+        reportDataTestSelector(nodePath.node, filepath);
+      }
+    },
+    CallExpression(nodePath) {
+      const { callee, arguments: args } = nodePath.node;
+      if (
+        callee.type !== 'MemberExpression' ||
+        callee.property.type !== 'Identifier' ||
+        !DOM_QUERY_METHODS.has(callee.property.name)
+      ) {
+        return;
+      }
+      const [selector] = args;
+      if (
+        selector &&
+        selector.type === 'StringLiteral' &&
+        DATA_TEST_SELECTOR_PATTERN.test(selector.value)
+      ) {
+        reportDataTestSelector(selector, filepath);
+      }
+    },
+  });
+}
+
+/**
  * Check for FontAwesome icon usage
  */
 function checkNoFaIcons(ast, filepath) {
@@ -769,6 +850,7 @@ function processFile(filepath) {
   checkI18nTemplates(ast, filepath);
   checkEagerTranslationsInConfig(ast, filepath);
   checkUntranslatedStrings(ast, filepath);
+  checkNoDataTestSelectors(ast, filepath);
 }
 
 /**
@@ -968,4 +1050,5 @@ export default {
   checkUntranslatedStrings,
   checkTypeScriptOnlySource,
   checkAwaitedUserEvent,
+  checkNoDataTestSelectors,
 };
