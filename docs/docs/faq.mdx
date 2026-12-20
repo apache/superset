@@ -170,6 +170,13 @@ the result to users interacting with Superset.
 However, if you are using SQL Lab, there is no such limitation. You can write SQL queries to join
 multiple tables as long as your database account has access to the tables.
 
+## Why doesn't SQL Lab return the ID of a row I inserted?
+
+SQL Lab, and the `/api/v1/sqllab/execute/` endpoint, return only the rows a statement produces. An
+`INSERT` produces none, so no generated ID comes back. Where the database supports it, add a
+`RETURNING` clause (for example `INSERT ... RETURNING id` on PostgreSQL); otherwise, such as on
+Redshift, run a `SELECT` afterwards to look the row up.
+
 ## How do I create my own visualization?
 
 We recommend reading the instructions in
@@ -333,6 +340,10 @@ second etc). Example:
   }
 }
 ```
+
+Series can't be put in a manual order. To control the order, set **Sort Series By** to
+**Category name** in the chart's controls, and if the values don't sort the way you want, prefix
+them (for example `1 black`, `2 blue`) in the dataset or the query.
 
 ## How do I expand all chart descriptions on a dashboard by default?
 

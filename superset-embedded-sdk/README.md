@@ -77,6 +77,18 @@ embedDashboard({
 });
 ```
 
+`fetchGuestToken` must resolve to the guest token string. Superset's guest token endpoint responds with `{"token": "..."}`, so unwrap it before returning it. If the function resolves to a `Response` or an object instead, the dashboard stays on the loading spinner without an error:
+
+```js
+async function fetchGuestTokenFromBackend() {
+  const response = await fetch("/my-backend/superset-guest-token");
+  const { token } = await response.json();
+  return token;
+}
+```
+
+Entries in `urlParams` other than Superset's own parameters reach the dashboard's charts, where a virtual dataset can read them with the `url_param` Jinja macro (with the `ENABLE_TEMPLATE_PROCESSING` feature flag on).
+
 You can also load the Embedded SDK from a CDN. The SDK will be available as `supersetEmbeddedSdk` globally:
 
 ```html
@@ -121,6 +133,8 @@ Guest tokens can have Row Level Security rules which filter data for the user ca
 The agent making the `POST` request must be authenticated with the `can_grant_guest_token` permission.
 
 Within your app, using the Guest Token will then allow authentication to your Superset instance via creating an Anonymous user object. This guest anonymous user will default to the public role as per this setting `GUEST_ROLE_NAME = "Public"`.
+
+Every guest gets that one role, so create a dedicated role with only the permissions embedded dashboards need and set `GUEST_ROLE_NAME` to it, rather than sharing `Public` with anonymous users. Don't use `Alpha` or `Admin`, which add actions such as **Edit chart** to the embedded dashboard. Scope each user in your backend instead: list only the dashboards that user should see in `resources`, and add `rls` clauses for their rows.
 
 The user parameters in the example below are optional and are provided as a means of passing user attributes that may be accessed in jinja templates inside your charts.
 

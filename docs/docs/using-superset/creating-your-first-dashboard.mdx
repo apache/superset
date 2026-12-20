@@ -300,6 +300,15 @@ available values** in its settings and pick the grains to keep. This is a UI
 allow-list only: it narrows the choices in the control and adds no conditions to
 the underlying queries. The option appears only when the dataset has time grains.
 
+### Filters on charts from different datasets
+
+A native filter is defined on one dataset's column, but it applies to every chart in its scope
+whose dataset has a column with the same name, including charts built on other datasets. Charts
+whose dataset has no column of that name run without the filter, and their filter indicator lists
+it as incompatible. Cross-filters work the same way: clicking a chart filters other charts on the
+column name. To filter several datasets together, give the shared column the same name in each
+of them, renaming it in a virtual dataset if needed.
+
 ### Native filters on semantic views
 
 When the `SEMANTIC_LAYERS` feature flag is enabled, Superset can connect to external semantic layers

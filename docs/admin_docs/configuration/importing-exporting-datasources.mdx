@@ -199,6 +199,23 @@ send the form field `ignore_unknown_fields=true` to any `/api/v1/*/import/` endp
 
 Skipped fields are not imported. Check the list to make sure nothing you rely on was dropped.
 
+## Exporting and Importing Dashboards
+
+`superset export-dashboards` writes every dashboard the user can access to a ZIP file, in the
+same format as **Export** in the UI. Import it with the import button on the **Dashboards** list,
+or with:
+
+```bash
+superset import-dashboards -p <file.zip> -u <username>
+```
+
+The `legacy_*` commands below are only for the older JSON export format.
+
+To import through the API, `POST` the ZIP as the `formData` field of a multipart request to
+`/api/v1/dashboard/import/`. Form fields such as `passwords` must be valid JSON objects: send
+`{}` or leave the field out, not an empty string. Keep the `databases/` folder in the ZIP:
+datasets whose database isn't in the bundle are skipped.
+
 ## Dashboard Import Overwrite Behavior
 
 When importing a dashboard ZIP with the **overwrite** option enabled, any existing charts that are part of the dashboard are **replaced** rather than duplicated. This applies to:
