@@ -22,9 +22,12 @@ import {
   DataRecord,
   DataRecordValue,
   DateWithFormatter,
+  DTTM_ALIAS,
+  ensureIsArray,
   extractTextFromHTML,
   getTimeFormatterForGranularity,
   isEmptyDateInput,
+  isPhysicalColumn,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
@@ -112,6 +115,29 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     onContextMenu,
     formData,
   } = props;
+
+  const grainColumns = useMemo(() => {
+    const result = new Set<string>();
+    if (!isRawRecords && timeGrain) {
+      result.add(DTTM_ALIAS);
+      const physicalGroupByColumns = new Set(
+        ensureIsArray(formData.groupby).filter(isPhysicalColumn),
+      );
+      Object.entries(formData.temporal_columns_lookup ?? {}).forEach(
+        ([column, enabled]) => {
+          if (enabled && physicalGroupByColumns.has(column)) {
+            result.add(column);
+          }
+        },
+      );
+    }
+    return result;
+  }, [
+    formData.groupby,
+    formData.temporal_columns_lookup,
+    isRawRecords,
+    timeGrain,
+  ]);
 
   // The dashboard's layout engine reports a burst of close-but-not-identical
   // width/height values while it settles on initial load. Committing each
@@ -457,6 +483,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             key,
             values: [],
             timeGrain,
+            grainColumns,
             timestampFormatter,
           }).dataMask,
         );
@@ -466,7 +493,9 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       emitCrossFilters,
       isActiveFilterValue,
       setDataMask,
+      columns,
       timeGrain,
+      grainColumns,
       timestampFormatter,
     ],
   );
@@ -496,11 +525,18 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           key,
           values,
           timeGrain,
+          grainColumns,
           timestampFormatter,
         }).dataMask,
       );
     },
-    [emitCrossFilters, setDataMask, timeGrain, timestampFormatter],
+    [
+      emitCrossFilters,
+      setDataMask,
+      timeGrain,
+      timestampFormatter,
+      grainColumns,
+    ],
   );
 
   const drillColumns = isUsingTimeComparison
@@ -597,6 +633,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               value: cellValue,
               filters,
               timeGrain,
+              grainColumns,
               isActiveFilterValue,
               timestampFormatter,
             }),
@@ -610,6 +647,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                       col: key,
                       op: '==' as any,
                       val: extractTextFromHTML(cellValue),
+                      ...(grainColumns.has(key) ? { grain: timeGrain } : {}),
                     },
               ],
               groupbyFieldName: 'groupby',
@@ -621,6 +659,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       isRawRecords,
       drillColumns,
       timeGrain,
+      grainColumns,
       filters,
       isActiveFilterValue,
       timestampFormatter,

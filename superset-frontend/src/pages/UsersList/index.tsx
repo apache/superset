@@ -19,6 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
+import { getClientErrorObject } from '@superset-ui/core';
 import { useListViewResource } from 'src/views/CRUD/hooks';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import { ActionsBar, ActionProps } from 'src/components/ListView/ActionsBar';
@@ -92,6 +93,7 @@ function UsersList({ user }: UsersListProps) {
   const [currentUser, setCurrentUser] = useState<UserObject | null>(null);
   const [userCurrentlyDeleting, setUserCurrentlyDeleting] =
     useState<UserObject | null>(null);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [loadingState, setLoadingState] = useState({
     roles: true,
     groups: true,
@@ -156,32 +158,39 @@ function UsersList({ user }: UsersListProps) {
       setUserCurrentlyDeleting(null);
       addSuccessToast(t('Deleted user: %s', username));
     } catch (error) {
-      addDangerToast(t('There was an issue deleting %s', username));
+      const { error: errMsg } = await getClientErrorObject(error);
+      addDangerToast(t('There was an issue deleting %s: %s', username, errMsg));
     }
   };
 
-  const handleBulkUsersDelete = (usersToDelete: UserObject[]) => {
+  const handleBulkUsersDelete = async (usersToDelete: UserObject[]) => {
     const deletedUserNames: string[] = [];
 
-    Promise.all(
-      usersToDelete.map(user =>
-        deleteUser(user.id)
-          .then(() => {
-            deletedUserNames.push(user.username);
-          })
-          .catch(() => {
-            addDangerToast(t('Error deleting %s', user.username));
-          }),
-      ),
-    )
-      .then(() => {
-        if (deletedUserNames.length > 0) {
-          addSuccessToast(t('Deleted users: %s', deletedUserNames.join(', ')));
+    // One at a time: deletes of users who reference each other lock the same
+    // rows in opposite order when they run in parallel. The list stays in its
+    // loading state until the last one is done.
+    setBulkDeleting(true);
+    try {
+      for (const user of usersToDelete) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await deleteUser(user.id);
+          deletedUserNames.push(user.username);
+        } catch (error) {
+          // eslint-disable-next-line no-await-in-loop
+          const { error: errMsg } = await getClientErrorObject(error);
+          addDangerToast(
+            t('There was an issue deleting %s: %s', user.username, errMsg),
+          );
         }
-      })
-      .finally(() => {
-        refreshData();
-      });
+      }
+      if (deletedUserNames.length > 0) {
+        addSuccessToast(t('Deleted users: %s', deletedUserNames.join(', ')));
+      }
+    } finally {
+      setBulkDeleting(false);
+      refreshData();
+    }
   };
 
   const initialSort = [{ id: 'username', desc: true }];
@@ -579,7 +588,7 @@ function UsersList({ user }: UsersListProps) {
               fetchData={fetchData}
               filters={filters}
               initialSort={initialSort}
-              loading={loading}
+              loading={loading || bulkDeleting}
               pageSize={PAGE_SIZE}
               bulkActions={bulkActions}
               bulkSelectEnabled={bulkSelectEnabled}

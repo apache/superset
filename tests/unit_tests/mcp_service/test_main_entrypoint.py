@@ -97,11 +97,17 @@ def test_main_propagates_auth_config_error_for_network_transport(
     mock_run.assert_not_called()
 
 
-def test_add_default_middlewares_installs_response_caching() -> None:
+def test_add_default_middlewares_installs_response_caching(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """``_add_default_middlewares`` must install response caching when
     configured, matching ``run_server()``'s default (non-factory) path --
     otherwise MCP_CACHE_CONFIG has no effect for this entrypoint's transports.
     """
+    # Without a transport, importing the module redirects click.echo and
+    # click.secho to stderr for the rest of the test process.
+    monkeypatch.setenv("FASTMCP_TRANSPORT", "sse")
+
     from superset.mcp_service import __main__ as main_module
 
     caching_middleware = object()

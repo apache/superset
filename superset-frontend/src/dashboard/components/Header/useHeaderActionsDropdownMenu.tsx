@@ -84,7 +84,7 @@ export const useHeaderActionsMenu = ({
 ] => {
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const dispatch = useDispatch();
-  const { canExportImage } = usePermissions();
+  const { canExportImage, canExportAsExample } = usePermissions();
   const history = useHistory();
   const location = useLocation();
   const directPathToChild = useSelector(
@@ -188,7 +188,8 @@ export const useHeaderActionsMenu = ({
     url,
     dashboardId,
     dashboardComponentId,
-    copyMenuItemTitle: t('Copy permalink to clipboard'),
+    tabLinkMenuItemTitle: t('Copy link to this tab'),
+    copyMenuItemTitle: t('Copy link with current filters'),
     emailMenuItemTitle: t('Share permalink by email'),
     emailSubject,
     emailBody: t('Check out this dashboard: '),
@@ -206,6 +207,7 @@ export const useHeaderActionsMenu = ({
     logEvent,
     userCanExport,
     canExportImage,
+    canExportAsExample,
     editMode,
   });
 

@@ -18,15 +18,17 @@ from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy import text
 
 from superset.common.form_data_query_context import (
     adhoc_filters_to_query_filters,
     build_query_context_from_form_data,
+    build_query_objects_from_form_data,
     columns_from_form_data,
     FORM_DATA_QUERY_FIELD_ALIASES,
     query_fields_from_form_data,
 )
-from superset.utils.core import QueryObjectFilterClause
+from superset.utils.core import get_column_name, QueryObjectFilterClause
 
 DATASOURCE = {"id": 7, "type": "table"}
 
@@ -594,7 +596,8 @@ def test_raw_mode_ignores_stale_metrics_and_groupby() -> None:
         "queries"
     ][0]
     assert query["columns"] == ["name", "sales"]
-    assert query["metrics"] == []
+    # No metrics key at all: an empty list would still GROUP BY the columns.
+    assert "metrics" not in query
     # No order_by_cols and no metrics → no metric-based ordering.
     assert query["orderby"] == []
 
@@ -606,7 +609,7 @@ def test_raw_mode_inferred_from_all_columns_without_query_mode() -> None:
         "queries"
     ][0]
     assert query["columns"] == ["a", "b"]
-    assert query["metrics"] == []
+    assert "metrics" not in query
 
 
 def test_orderby_table_sort_metric_defaults_ascending() -> None:
@@ -1179,3 +1182,263 @@ def test_window_totals_only_for_paged_row_limit_percentages(
     for query in queries:
         for rule in query.get("post_processing") or []:
             assert "window_row_limit" not in (rule.get("options") or {})
+
+
+@pytest.mark.parametrize(
+    ("datasource", "expected_reference"),
+    [("7__semantic_view", {"isColumnReference": True}), ("7__table", {})],
+)
+def test_box_plot_marks_grained_time_column_only_on_semantic_views(
+    datasource: str, expected_reference: dict[str, Any]
+) -> None:
+    form_data: dict[str, Any] = {
+        "datasource": datasource,
+        "viz_type": "box_plot",
+        "columns": [],
+        "granularity_sqla": "ds",
+        "groupby": ["region"],
+        "metrics": ["count"],
+        "time_grain_sqla": "P1M",
+        "temporal_columns_lookup": {"ds": True},
+        "whiskerOptions": "Tukey / Outliers",
+    }
+
+    ctx: dict[str, Any] = build_query_context_from_form_data(
+        form_data, DATASOURCE, viz_type="box_plot"
+    )
+
+    assert ctx["queries"][0]["columns"] == [
+        {
+            "timeGrain": "P1M",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "ds",
+            "label": "ds",
+            "expressionType": "SQL",
+            **expected_reference,
+        },
+        "region",
+    ]
+
+
+WATERFALL_FORM_DATA = {
+    "viz_type": "waterfall",
+    "x_axis": "stage",
+    "groupby": ["region"],
+    "metric": "revenue",
+}
+
+
+def test_waterfall_orders_by_axis_columns_without_custom_sort() -> None:
+    query = build_query_objects_from_form_data(WATERFALL_FORM_DATA)[0]
+    assert query["orderby"] == [["stage", True], ["region", True]]
+
+
+def test_waterfall_sort_by_ungrouped_column_wraps_it_in_min() -> None:
+    """Mirror Waterfall buildQuery: the sort key must not widen the GROUP BY."""
+    query = build_query_objects_from_form_data(
+        {**WATERFALL_FORM_DATA, "x_axis_sort": "sort_order", "x_axis_sort_asc": False}
+    )[0]
+    # the sort key must not join the GROUP BY; the axis is a BASE_AXIS column
+    assert [get_column_name(column) for column in query["columns"]] == [
+        "stage",
+        "region",
+    ]
+    assert query["metrics"] == ["revenue"]
+    assert query["orderby"] == [
+        [
+            {
+                "expressionType": "SIMPLE",
+                "column": {"column_name": "sort_order"},
+                "aggregate": "MIN",
+                "label": "sort_order",
+                "hasCustomLabel": True,
+            },
+            False,
+        ],
+        ["stage", True],
+        ["region", True],
+    ]
+
+
+def test_waterfall_sort_by_metric_uses_its_label() -> None:
+    query = build_query_objects_from_form_data(
+        {**WATERFALL_FORM_DATA, "x_axis_sort": "revenue"}
+    )[0]
+    assert query["orderby"] == [["revenue", True], ["stage", True], ["region", True]]
+
+
+def test_waterfall_sort_by_axis_does_not_repeat_it_as_tiebreaker() -> None:
+    """``ORDER BY stage DESC, stage ASC`` is rejected by SQL Server."""
+    query = build_query_objects_from_form_data(
+        {**WATERFALL_FORM_DATA, "x_axis_sort": "stage", "x_axis_sort_asc": False}
+    )[0]
+    assert query["orderby"] == [["stage", False], ["region", True]]
+
+
+def test_waterfall_sort_by_adhoc_axis_matches_by_label() -> None:
+    query = build_query_objects_from_form_data(
+        {
+            **WATERFALL_FORM_DATA,
+            "x_axis": {
+                "label": "derived",
+                "sqlExpression": "UPPER(stage)",
+                "expressionType": "SQL",
+            },
+            "x_axis_sort": "derived",
+        }
+    )[0]
+    assert query["orderby"][0] == ["derived", True]
+    assert [entry[0] for entry in query["orderby"][1:]] == ["region"]
+
+
+RAW_TABLE_FORM_DATA = {
+    "query_mode": "raw",
+    "all_columns": ["name"],
+    "row_limit": 100,
+}
+
+
+@pytest.mark.parametrize(
+    "viz_type,form_data",
+    [
+        ("table", RAW_TABLE_FORM_DATA),
+        ("ag-grid-table", RAW_TABLE_FORM_DATA),
+        ("handlebars", RAW_TABLE_FORM_DATA),
+        ("histogram_v2", {"column": "name", "bins": 5, "row_limit": 100}),
+    ],
+)
+def test_unaggregated_queries_omit_metrics(
+    viz_type: str, form_data: dict[str, Any]
+) -> None:
+    # The frontend buildQuery leaves ``metrics`` undefined for raw-mode
+    # queries and histograms. An empty list is not equivalent: any non-None ``metrics``
+    # makes ``get_sqla_query`` add a GROUP BY over the selected columns.
+    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type)[
+        "queries"
+    ][0]
+    assert "metrics" not in query
+    assert query["columns"] == ["name"]
+
+
+@pytest.mark.parametrize(
+    "raw_trigger",
+    [{"query_mode": "raw"}, {"all_columns": ["name"]}],
+)
+def test_raw_mode_box_plot_without_metrics(raw_trigger: dict[str, Any]) -> None:
+    # Raw mode leaves ``metrics`` unset, so the box plot adapter must not
+    # assume the key exists when building its post-processing step.
+    form_data = {
+        "columns": ["name"],
+        "groupby": ["region"],
+        "metrics": ["count"],
+        "whiskerOptions": "Tukey / Outliers",
+        **raw_trigger,
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "box_plot")[
+        "queries"
+    ][0]
+    assert "metrics" not in query
+    assert query["post_processing"][0]["options"]["metrics"] == []
+
+
+def test_histogram_with_having_filter_keeps_count_metric() -> None:
+    # A HAVING filter needs an aggregate, so the frontend adds COUNT(*).
+    form_data = {
+        "column": "name",
+        "adhoc_filters": [
+            {
+                "expressionType": "SQL",
+                "clause": "HAVING",
+                "sqlExpression": "COUNT(*) > 1",
+            }
+        ],
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "histogram_v2")[
+        "queries"
+    ][0]
+    assert query["metrics"] == [
+        {"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "COUNT(*)"}
+    ]
+
+
+@pytest.fixture
+def duplicate_rows_database(mocker: MockerFixture, session: Any) -> Any:
+    from contextlib import contextmanager
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    connection = engine.raw_connection()
+    connection.execute("CREATE TABLE t (name TEXT)")
+    connection.executemany(
+        "INSERT INTO t VALUES (?)", [("Alice",), ("Alice",), ("Bob",)]
+    )
+    connection.commit()
+
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+
+    @contextmanager
+    def get_sqla_engine(*args: Any, **kwargs: Any) -> Any:
+        yield engine
+
+    mocker.patch.object(database, "get_sqla_engine", new=get_sqla_engine)
+    return database
+
+
+@pytest.mark.parametrize(
+    "viz_type,form_data",
+    [
+        ("table", RAW_TABLE_FORM_DATA),
+        ("ag-grid-table", RAW_TABLE_FORM_DATA),
+        ("handlebars", RAW_TABLE_FORM_DATA),
+        ("histogram_v2", {"column": "name", "bins": 5, "row_limit": 100}),
+    ],
+)
+def test_server_built_unaggregated_query_keeps_duplicate_rows(
+    duplicate_rows_database: Any, viz_type: str, form_data: dict[str, Any]
+) -> None:
+    # Raw tables must show every row and histograms must bin every value, so
+    # the SQL compiled from a server-built query context must not GROUP BY.
+    # Load the built query the way a stored query context is replayed (chart
+    # data schema, then the query object factory), so a ``metrics`` default
+    # added on that path would fail here too.
+    from unittest.mock import Mock
+
+    from superset.charts.schemas import ChartDataQueryObjectSchema
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object_factory import QueryObjectFactory
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=duplicate_rows_database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="name", type="TEXT")],
+    )
+    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type)[
+        "queries"
+    ][0]
+    loaded = ChartDataQueryObjectSchema().load(query)
+    assert loaded.get("metrics") is None
+    query_obj = QueryObjectFactory({"ROW_LIMIT": 100}, Mock()).create(
+        ChartDataResultType.FULL,
+        datasource_model_instance=table,
+        **loaded,
+    )
+    assert query_obj.metrics is None
+
+    sql = table.get_query_str_extended(query_obj.to_dict()).sql
+    assert "GROUP BY" not in sql.upper()
+    with duplicate_rows_database.get_sqla_engine() as engine:
+        with engine.connect() as connection:
+            rows = connection.execute(text(sql)).fetchall()
+    assert sorted(row[0] for row in rows) == ["Alice", "Alice", "Bob"]

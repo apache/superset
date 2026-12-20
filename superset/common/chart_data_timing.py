@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -31,6 +32,37 @@ def to_ms(value_ns: int | None) -> float | None:
     if value_ns is None:
         return None
     return round(value_ns / NANOSECONDS_PER_MILLISECOND, 2)
+
+
+def cache_age_seconds(cached_dttm: Any) -> float | None:
+    """
+    Seconds since a cached result was written, by the server clock.
+
+    ``cached_dttm`` is the cache entry's ``dttm``: a naive UTC ISO string as
+    written by ``set_and_log_cache``. Returns ``None`` when it is missing or
+    unparsable, so instrumentation never fails the request.
+    """
+    if not isinstance(cached_dttm, str):
+        return None
+    try:
+        written = datetime.fromisoformat(cached_dttm)
+    except ValueError:
+        return None
+    if written.tzinfo is None:
+        written = written.replace(tzinfo=timezone.utc)
+    return max(0.0, (datetime.now(tz=timezone.utc) - written).total_seconds())
+
+
+def datasource_engine(datasource: Any) -> str | None:
+    """
+    Engine name of the datasource's database (``db_engine_spec.engine``), or
+    ``None`` for datasources without one, such as semantic views.
+    """
+    try:
+        engine = datasource.database.db_engine_spec.engine
+    except Exception:  # pylint: disable=broad-except
+        return None
+    return engine if isinstance(engine, str) else None
 
 
 @dataclass(frozen=True)

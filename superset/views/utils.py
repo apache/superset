@@ -360,6 +360,7 @@ def get_form_data(
     slice_id: Optional[int] = None,
     use_slice_data: bool = False,
     initial_form_data: Optional[dict[str, Any]] = None,
+    checked: bool = False,
 ) -> tuple[dict[str, Any], Optional[Slice]]:
     form_data: dict[str, Any] = initial_form_data or {}
 
@@ -390,6 +391,13 @@ def get_form_data(
         # request params can overwrite the body
         if request_args_data:
             form_data.update(loads_request_json(request_args_data))
+        if checked and form_data and "form_data_checked" in g:
+            form_data = {
+                **g.form_data_checked,
+                "url_params": form_data.get(
+                    "url_params", g.form_data_checked.get("url_params")
+                ),
+            }
 
     # Fallback to using the Flask globals (used for cache warmup and async queries)
     if not form_data and hasattr(g, "form_data"):
@@ -427,17 +435,22 @@ def add_sqllab_custom_filters(form_data: dict[Any, Any]) -> Any:
     SQLLab can include a "filters" attribute in the templateParams.
     The filters attribute is a list of filters to include in the
     request. Useful for testing templates in SQLLab.
+
+    Running a query sends the params as a JSON string in ``templateParams``.
+    Formatting a query (``/api/v1/sqllab/format_sql/``) sends them as a JSON
+    string in ``template_params``, and estimating its cost
+    (``/api/v1/sqllab/estimate/``) as an object in ``template_params``.
     """
     try:
         data = json.loads(request.data)
         if isinstance(data, dict):
-            params_str = data.get("templateParams")
-            if isinstance(params_str, str):
-                params = json.loads(params_str)
-                if isinstance(params, dict):
-                    filters = params.get("_filters")
-                    if filters:
-                        form_data.update({"filters": filters})
+            params = data.get("templateParams") or data.get("template_params")
+            if isinstance(params, str):
+                params = json.loads(params)
+            if isinstance(params, dict):
+                filters = params.get("_filters")
+                if filters:
+                    form_data.update({"filters": filters})
     except (TypeError, json.JSONDecodeError):
         data = {}
 

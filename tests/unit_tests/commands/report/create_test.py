@@ -15,17 +15,19 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
 from marshmallow import ValidationError
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import IntegrityError
 
 from superset.commands.report.create import CreateReportScheduleCommand
 from superset.commands.report.exceptions import (
     DatabaseNotFoundValidationError,
     ReportScheduleAlertRequiredDatabaseValidationError,
+    ReportScheduleCreateFailedError,
     ReportScheduleInvalidError,
 )
 from superset.reports.models import ReportScheduleType
@@ -206,6 +208,119 @@ def test_validate_report_extra_malformed_position_json() -> None:
     assert exceptions[0].field_name == "extra"
 
 
+@pytest.mark.parametrize("position_json", ["[]", '"TAB-1"', "1", '["TAB-1"]'])
+def test_validate_report_extra_non_object_position_json(position_json: str) -> None:
+    # Valid JSON of the wrong shape must surface a ValidationError rather than
+    # an AttributeError from looking up tab ids on a non-dict.
+    command = CreateReportScheduleCommand({})
+    dashboard = MagicMock()
+    dashboard.position_json = position_json
+    command._properties = {
+        "extra": {"dashboard": {"activeTabs": ["TAB-1"], "anchor": "TAB-1"}},
+        "dashboard": dashboard,
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_report_extra(exceptions)
+
+    assert len(exceptions) == 1
+    assert exceptions[0].field_name == "extra"
+    assert "position_json" in str(exceptions[0].messages)
+
+
+def test_validate_report_extra_null_position_json_is_an_empty_layout() -> None:
+    command = CreateReportScheduleCommand({})
+    dashboard = MagicMock()
+    dashboard.position_json = "null"
+    command._properties = {
+        "extra": {"dashboard": {"activeTabs": ["TAB-1"]}},
+        "dashboard": dashboard,
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_report_extra(exceptions)
+
+    assert len(exceptions) == 1
+    assert "Invalid tab ids" in str(exceptions[0].messages)
+
+
+@pytest.mark.parametrize(
+    "json_metadata",
+    ["[]", "1", '{"native_filter_configuration": {"id": "x"}}'],
+)
+def test_validate_report_extra_non_object_json_metadata(json_metadata: str) -> None:
+    command = CreateReportScheduleCommand({})
+    dashboard = MagicMock()
+    dashboard.position_json = json.dumps({"TAB-1": {}})
+    dashboard.json_metadata = json_metadata
+    command._properties = {
+        "extra": {
+            "dashboard": {
+                "nativeFilters": [
+                    {
+                        "nativeFilterId": "NATIVE_FILTER-1",
+                        "filterType": "filter_select",
+                        "columnName": "col",
+                        "filterValues": [],
+                    }
+                ]
+            }
+        },
+        "dashboard": dashboard,
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_report_extra(exceptions)
+
+    assert len(exceptions) == 1
+    assert "dashboard metadata" in str(exceptions[0].messages)
+
+
+def test_validate_report_extra_skips_non_string_filter_ids() -> None:
+    # A native_filter_configuration entry with an unhashable id (list/dict)
+    # must be skipped rather than raising TypeError while building the set.
+    command = CreateReportScheduleCommand({})
+    dashboard = MagicMock()
+    dashboard.position_json = json.dumps({"TAB-1": {}})
+    dashboard.json_metadata = json.dumps(
+        {
+            "native_filter_configuration": [
+                {"id": ["NATIVE_FILTER-1"]},
+                {"id": {"nested": "x"}},
+                {"id": "NATIVE_FILTER-2"},
+            ]
+        }
+    )
+    command._properties = {
+        "extra": {
+            "dashboard": {
+                "nativeFilters": [
+                    {
+                        "nativeFilterId": "NATIVE_FILTER-1",
+                        "filterType": "filter_select",
+                        "columnName": "col",
+                        "filterValues": [],
+                    },
+                    {
+                        "nativeFilterId": "NATIVE_FILTER-2",
+                        "filterType": "filter_select",
+                        "columnName": "col",
+                        "filterValues": [],
+                    },
+                ]
+            }
+        },
+        "dashboard": dashboard,
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_report_extra(exceptions)
+
+    assert len(exceptions) == 1
+    assert "NATIVE_FILTER-1" in str(exceptions[0].messages)
+    assert "does not exist" in str(exceptions[0].messages)
+
+
 def test_validate_report_extra_malformed_json_metadata() -> None:
     # A dashboard whose json_metadata is not valid JSON must surface a
     # ValidationError while validating native filters rather than letting a
@@ -246,10 +361,6 @@ def _stub_validate_deps(mocker: MockerFixture) -> None:
     """Stub out all DAO and base-class calls inside validate() so the test
     can exercise a single validation branch in isolation."""
     mocker.patch.object(CreateReportScheduleCommand, "_populate_recipients")
-    mocker.patch(
-        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
-    )
     mocker.patch.object(CreateReportScheduleCommand, "validate_report_frequency")
     mocker.patch.object(CreateReportScheduleCommand, "validate_chart_dashboard")
     mocker.patch.object(CreateReportScheduleCommand, "_validate_report_extra")
@@ -306,3 +417,74 @@ def test_validate_alert_nonexistent_database(mocker: MockerFixture) -> None:
     assert any(
         isinstance(e, DatabaseNotFoundValidationError) for e in exc.value._exceptions
     )
+
+
+def test_run_translates_concurrent_duplicate_name_to_validation_error(
+    mocker: MockerFixture,
+) -> None:
+    """A duplicate name/type that hits the database unique constraint at flush
+    time becomes the same name validation error as the old pre-check."""
+    command = CreateReportScheduleCommand({})
+    command._properties = {
+        "type": ReportScheduleType.ALERT,
+        "name": "dup",
+        "crontab": "0 9 * * *",
+    }
+    mocker.patch.object(command, "validate")
+    mocker.patch(
+        "superset.commands.report.create.ReportScheduleDAO.create",
+    )
+    mocker.patch(
+        "superset.commands.report.create.db.session.flush",
+        side_effect=IntegrityError("stmt", {}, Exception("duplicate name")),
+    )
+    recheck = mocker.patch(
+        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
+        return_value=False,
+    )
+    rollback = mocker.patch("superset.db.session.rollback")
+    calls = mocker.Mock()
+    calls.attach_mock(rollback, "rollback")
+    calls.attach_mock(recheck, "recheck")
+
+    # Run through the @transaction wrapper: the API only maps
+    # ReportScheduleInvalidError to a 422, so the error must leave run() as one.
+    with pytest.raises(ReportScheduleInvalidError) as exc:
+        command.run()
+
+    errors = cast(dict[str, list[Any]], exc.value.normalized_messages())
+    assert [str(message) for message in errors["name"]] == [
+        'An alert named "dup" already exists'
+    ]
+    # The failed session is rolled back before it is queried again.
+    assert calls.mock_calls[:2] == [
+        mocker.call.rollback(),
+        mocker.call.recheck("dup", ReportScheduleType.ALERT),
+    ]
+
+
+def test_run_reraises_integrity_error_that_is_not_a_duplicate_name(
+    mocker: MockerFixture,
+) -> None:
+    """A constraint failure unrelated to name/type must not be reported as a
+    duplicate name."""
+    command = CreateReportScheduleCommand({})
+    command._properties = {
+        "type": ReportScheduleType.ALERT,
+        "name": "unique",
+        "crontab": "0 9 * * *",
+    }
+    mocker.patch.object(command, "validate")
+    mocker.patch("superset.commands.report.create.ReportScheduleDAO.create")
+    mocker.patch(
+        "superset.commands.report.create.db.session.flush",
+        side_effect=IntegrityError("stmt", {}, Exception("other constraint")),
+    )
+    mocker.patch(
+        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
+        return_value=True,
+    )
+    mocker.patch("superset.db.session.rollback")
+
+    with pytest.raises(ReportScheduleCreateFailedError):
+        command.run()

@@ -55,8 +55,8 @@ const FilterControl = ({
   overflow = false,
   clearAllTrigger,
   onClearAllComplete,
-  cascadeClearTrigger,
-  onCascadeClearComplete,
+  cascadeReinitTrigger,
+  onCascadeReinitComplete,
 }: FilterControlProps) => {
   const portalNode = useMemo(() => createHtmlPortalNode(), []);
   const [isFilterActive, setIsFilterActive] = useState(false);
@@ -67,7 +67,10 @@ const FilterControl = ({
   const isMissingRequiredValue =
     isFilterInScope(filter) &&
     checkIsMissingRequiredValue(filter, filter.dataMask?.filterState);
-  const validateStatus = isMissingRequiredValue ? 'error' : undefined;
+  const validateStatus =
+    isMissingRequiredValue || filter.dataMask?.filterState?.limitInvalid
+      ? 'error'
+      : undefined;
   const isRequired = !!filter.controlValues?.enableEmptyFilter;
   const inverseSelection = !!filter.controlValues?.inverseSelection;
   const isOutOfScope = isFilterWithoutScope(filter);
@@ -160,8 +163,8 @@ const FilterControl = ({
           validateStatus={validateStatus}
           clearAllTrigger={clearAllTrigger}
           onClearAllComplete={onClearAllComplete}
-          cascadeClearTrigger={cascadeClearTrigger}
-          onCascadeClearComplete={onCascadeClearComplete}
+          cascadeReinitTrigger={cascadeReinitTrigger}
+          onCascadeReinitComplete={onCascadeReinitComplete}
         />
       </InPortal>
       <FilterControlContainer

@@ -499,7 +499,7 @@ test('single semantic view delete names its blockers, including archived ones', 
 });
 
 test('mixed bulk delete names refused semantic views and their conflict reason', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
   const semanticView = {
     ...mockDatasets[1],
     id: 99,
@@ -800,7 +800,7 @@ test.each([false, true])(
       [FeatureFlag.SoftDelete]: softDelete,
     };
     localStorage.removeItem(LocalStorageKeys.LastArchivedType);
-    const dataset = mockDatasets[0];
+    const [dataset] = mockDatasets;
     const views = [
       {
         ...mockDatasets[1],
@@ -957,7 +957,6 @@ test('typing in search updates the input value correctly', async () => {
   // Type search query
   await userEvent.type(searchInput, 'sales');
 
-  // Verify input value is updated
   await waitFor(() => {
     expect(searchInput).toHaveValue('sales');
   });
@@ -1083,9 +1082,8 @@ test('network timeout triggers danger toast', async () => {
 });
 
 test('clicking delete opens modal with related objects count', async () => {
-  const datasetToDelete = mockDatasets[0];
+  const [datasetToDelete] = mockDatasets;
 
-  // Set up delete mocks
   setupDeleteMocks(datasetToDelete.id);
 
   mockDatasetListEndpoints({
@@ -1119,14 +1117,13 @@ test('clicking delete opens modal with related objects count', async () => {
   expect(modal).toHaveTextContent(
     new RegExp(mockRelatedCharts.count.toString()),
   );
-  // Check for related dashboards count
   expect(modal).toHaveTextContent(
     new RegExp(mockRelatedDashboards.count.toString()),
   );
 });
 
 test('clicking export calls handleResourceExport with dataset ID', async () => {
-  const datasetToExport = mockDatasets[0];
+  const [datasetToExport] = mockDatasets;
 
   mockDatasetListEndpoints({
     result: [datasetToExport],
@@ -1139,13 +1136,11 @@ test('clicking export calls handleResourceExport with dataset ID', async () => {
     expect(screen.getByText(datasetToExport.table_name)).toBeInTheDocument();
   });
 
-  // Find and click export button
   const table = screen.getByTestId('listview-table');
-  const exportButton = await within(table).findByTestId('upload');
+  const exportButton = await within(table).findByTestId('download');
 
   await userEvent.click(exportButton);
 
-  // Verify export was called with correct ID
   await waitFor(() => {
     expect(mockHandleResourceExport).toHaveBeenCalledWith(
       'dataset',
@@ -1345,7 +1340,6 @@ test('clicking duplicate opens modal and submits duplicate request', async () =>
   });
   await userEvent.click(confirmButton);
 
-  // Verify duplicate API was called with correct payload
   await waitFor(() => {
     const calls = fetchMock.callHistory.calls(API_ENDPOINTS.DATASET_DUPLICATE);
     expect(calls.length).toBeGreaterThan(0);
@@ -1457,7 +1451,7 @@ test('dataset with warning shows icon and tooltip with markdown content', async 
 });
 
 test('dataset name links to Explore with correct URL and accessible label', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -1475,14 +1469,12 @@ test('dataset name links to Explore with correct URL and accessible label', asyn
   const exploreLink = within(row!).getByTestId('internal-link');
   expect(exploreLink).toBeInTheDocument();
 
-  // Verify link has correct href to Explore page
   expect(exploreLink).toHaveAttribute('href', dataset.explore_url);
   expect(exploreLink).toHaveAttribute(
     'href',
     expect.stringContaining('/explore/'),
   );
 
-  // Verify link contains dataset ID
   expect(exploreLink).toHaveAttribute(
     'href',
     expect.stringContaining(`${dataset.id}__table`),
