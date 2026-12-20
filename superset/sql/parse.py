@@ -4877,29 +4877,92 @@ def remove_quotes(val: T) -> T:
     return val
 
 
-def partition_macro_table(name: str) -> Table:
+def partition_macro_table(name: str, engine: str | None = None) -> Table:
     """
     The table a partition macro (e.g. ``latest_partition``) names.
 
-    The name is ``[[catalog.]schema.]table``; whitespace and quotes around each
-    part are removed. Unqualified parts are left unset for the caller to
-    resolve.
+    The name is ``[[catalog.]schema.]table``, parsed in the engine's dialect
+    so quoting follows that engine: a dot inside a quoted part
+    (double-quoted on Presto, backtick-quoted on Hive) stays in that part
+    instead of separating schema from table. Unqualified parts are left unset
+    for the caller to resolve.
 
     :param name: The table name passed to the macro
+    :param engine: The engine whose dialect parses ``name``
     :returns: The table, as named
-    :raises SupersetParseError: If the name has more than three parts or an
-        empty part
+    :raises SupersetParseError: If the name has more than three parts, an
+        empty part, or a comment that parsing would drop from the name
     """
-    parts = [remove_quotes(part.strip()) for part in str(name).split(".")]
-    if len(parts) > 3 or not all(parts):
-        raise SupersetParseError(
+
+    def invalid_name() -> SupersetParseError:
+        return SupersetParseError(
             str(name),
+            engine,
             message=(
                 f"Invalid table name {name!r} in a partition macro; expected "
                 "`[[catalog.]schema.]table`"
             ),
         )
-    return Table(*parts[::-1])
+
+    dialect = SQLGLOT_DIALECTS.get(engine) if engine else None
+    text = str(name).strip()
+    # sqlglot drops a leading dot rather than reporting an empty first part.
+    if not text or text.startswith("."):
+        raise invalid_name()
+    try:
+        sqlglot.parse_one(text, into=exp.Table, dialect=dialect)
+    except SqlglotError:
+        # ``exp.to_table`` falls back to splitting on dots for a name the
+        # dialect cannot parse as a table. That keeps names macros have
+        # accepted, such as a backtick-quoted part on Presto, working; the
+        # parts it returns still carry their quotes and whitespace.
+        fallback = True
+    else:
+        fallback = False
+    try:
+        parsed = exp.to_table(text, dialect=dialect)
+    except (SqlglotError, ValueError) as ex:
+        raise invalid_name() from ex
+    catalog = parsed.args.get("catalog")
+    schema = parsed.args.get("db")
+    if (
+        # More than three parts leave a ``Dot`` where the table belongs,
+        # and an empty part (``a..b``) leaves an empty string.
+        not isinstance(parsed.this, exp.Identifier)
+        or (catalog is not None and not isinstance(catalog, exp.Identifier))
+        or (schema is not None and not isinstance(schema, exp.Identifier))
+        # A comment (``orders--archive``) is dropped from the name, which
+        # would read a different table than named.
+        or parsed.comments
+        # The fallback split drops an empty part (``a..t-x``) instead of
+        # keeping it.
+        or (fallback and any(not part.strip() for part in text.split(".")))
+    ):
+        raise invalid_name()
+    parts: list[str | None] = [
+        catalog.name if catalog else None,
+        schema.name if schema else None,
+        parsed.name,
+    ]
+    if fallback:
+        parts = [
+            remove_quotes(part.strip()) if part and part.strip() else part
+            for part in parts
+        ]
+        # A part still opening or closing with a quote is a fragment of a
+        # quoted name the fallback split at its quoted dot, such as a
+        # backtick-quoted name on Presto, where a backtick does not quote
+        # identifiers. Reading it would read a different table than named.
+        if any(part and (part[0] in "\"'`[" or part[-1] in "\"'`]") for part in parts):
+            raise invalid_name()
+    table = parts[2]
+    if (
+        not table
+        or not table.strip()
+        or any(part is not None and not part.strip() for part in parts[:2])
+    ):
+        raise invalid_name()
+    return Table(table=table, schema=parts[1], catalog=parts[0])
 
 
 # Jinja macros that execute statements against the analytical database when
@@ -4943,6 +5006,7 @@ def _extract_partition_macro_tables(
     *,
     neutralize: bool,
     on_unresolvable: Callable[[], Any],
+    engine: str | None = None,
 ) -> set[Table]:
     """
     Collect tables statically named in partition macro calls from a parsed
@@ -4959,10 +5023,12 @@ def _extract_partition_macro_tables(
         ):
             # Extract the table referenced in the macro. The reference must
             # be statically evaluable; otherwise raise rather than render.
+            # A constant that is not a table name raises SupersetParseError
+            # from partition_macro_table, which callers already handle.
             try:
                 if len(node.args) != 1:
                     raise nodes.Impossible()
-                tables.add(partition_macro_table(node.args[0].as_const()))
+                tables.add(partition_macro_table(node.args[0].as_const(), engine))
             except nodes.Impossible:
                 on_unresolvable()
 
@@ -5042,6 +5108,7 @@ def process_jinja_sql(
         ast,
         neutralize=rendered_sql is None and not partition_macros_only,
         on_unresolvable=raise_for_unresolvable_macro,
+        engine=processor.engine,
     )
 
     if partition_macros_only:
