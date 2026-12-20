@@ -2816,7 +2816,7 @@ def test_has_mutation_tsql_raiserror_without_log(sql: str) -> None:
 
 
 def test_has_mutation_tsql_call_after_unbalanced_paren() -> None:
-    """A `)` with no opening parenthesis is no `TOP` operand, so `CALL` runs."""
+    """An unmatched `)` is no `TOP` operand and doesn't hide the `CALL` after it."""
     assert SQLScript("SET NOCOUNT ON SELECT a) CALL p", "mssql").has_mutation()
 
 
