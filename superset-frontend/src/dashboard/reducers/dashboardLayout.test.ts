@@ -1069,3 +1069,39 @@ test('an unsaved tab moved ahead of a stored name still follows its title', () =
   expect(getTabUrlNames(renamed)['TAB-moved']).toBe('forecast');
   expect(getTabUrlNames(renamed)['TAB-existing']).toBe('sales');
 });
+
+test('an unsaved tab moved after a same-named unsaved tab still follows its title', () => {
+  const node = (
+    id: string,
+    type: string,
+    children: string[] = [],
+    meta = {},
+  ): DashboardLayout[string] => ({ id, type, children, meta });
+  const layout = {
+    ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['GRID_ID']),
+    GRID_ID: node('GRID_ID', DASHBOARD_GRID_TYPE, ['TABS-root']),
+    'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-existing', 'TAB-parent']),
+    'TAB-existing': node('TAB-existing', TAB_TYPE, [], { text: 'Sales' }),
+    'TAB-parent': node('TAB-parent', TAB_TYPE, ['TABS-moved'], {
+      text: 'Regions',
+    }),
+    'TABS-moved': node('TABS-moved', TABS_TYPE, ['TAB-moved', 'TAB-other']),
+    'TAB-moved': node('TAB-moved', TAB_TYPE, [], { text: 'Sales' }),
+    'TAB-other': node('TAB-other', TAB_TYPE, [], { text: 'Other' }),
+  };
+  // The moved group lands after the resident tab in layout order.
+  const moved = testReducer(layout, {
+    type: MOVE_COMPONENT,
+    payload: {
+      dropResult: {
+        source: { id: 'TAB-parent', type: TAB_TYPE, index: 0 },
+        destination: { id: 'GRID_ID', type: DASHBOARD_GRID_TYPE, index: 1 },
+        dragging: { id: 'TABS-moved', type: TABS_TYPE },
+      },
+    },
+  });
+  expect(getTabUrlNames(moved)['TAB-existing']).toBe('sales');
+  expect(getTabUrlNames(moved)['TAB-moved']).toBe('sales-2');
+  // The resident claims its derived name first, so nothing needs storing.
+  expect(moved['TAB-moved'].meta.urlName).toBeUndefined();
+});

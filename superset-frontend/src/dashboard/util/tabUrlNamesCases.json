@@ -591,6 +591,55 @@
           "entries": ["TAB-americas", "regions/emea"],
           "tabIds": ["TAB-regions", "TAB-americas", "TAB-emea"],
           "unresolved": []
+        },
+        {
+          "entries": [" Regions / EMEA "],
+          "tabIds": ["TAB-regions", "TAB-emea"],
+          "unresolved": []
+        }
+      ]
+    },
+    {
+      "name": "a suffix replaces trailing hyphens of a truncated name",
+      "layout": {
+        "ROOT_ID": { "type": "ROOT", "children": ["TABS-root"] },
+        "TABS-root": { "type": "TABS", "children": ["TAB-1", "TAB-2"] },
+        "TAB-1": {
+          "type": "TAB",
+          "meta": {
+            "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bc"
+          },
+          "children": []
+        },
+        "TAB-2": {
+          "type": "TAB",
+          "meta": {
+            "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bc"
+          },
+          "children": []
+        }
+      },
+      "urlNames": {
+        "TAB-1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bc",
+        "TAB-2": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+      },
+      "urlPaths": {
+        "TAB-1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bc",
+        "TAB-2": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+      },
+      "activeTabsCases": [
+        {
+          "activeTabs": ["TAB-2"],
+          "param": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+        }
+      ],
+      "resolveCases": [
+        {
+          "entries": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+          ],
+          "tabIds": ["TAB-2"],
+          "unresolved": []
         }
       ]
     }
