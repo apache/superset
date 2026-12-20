@@ -17,11 +17,10 @@
 
 """What a widget preview reads besides its query, kept to a known shape.
 
-A preview can say what a drawn widget shows: ``outline``, the widget as text
-in the YAML shape of Playwright's aria snapshots, and ``checks``, the problems
-the inspect kit (``canvas.inspectWidget``) finds. Whatever a widget renderer
-sends, these helpers accept only those shapes and keep them small enough for
-an agent to read.
+A widget renderer can say what a drawn widget shows: ``outline``, the widget as
+text in the YAML shape of Playwright's aria snapshots, and ``checks``, the
+problems it shows. Whatever a renderer sends, these helpers accept only those
+shapes and keep them small enough for an agent to read.
 """
 
 from __future__ import annotations

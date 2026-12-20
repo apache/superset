@@ -405,128 +405,6 @@ export interface DownloadImageOptions {
   filename?: string;
 }
 
-export interface ElementImageOptions {
-  format?: ImageFormat;
-  /** The picture's background; left transparent when unset. */
-  bgcolor?: string;
-  theme?: SupersetTheme;
-  /** Keeps a node, and what it holds, in the picture. */
-  filter?: (node: Element) => boolean;
-  /**
-   * Lets clipped content grow downwards but not sideways, so a dashboard's
-   * wide table doesn't paint over the charts beside it.
-   */
-  clipHorizontalOverflow?: boolean;
-}
-
-/**
- * Draws an element as an image data URL: canvases kept, content that is
- * clipped or scrolled on screen laid out in full. Safari draws with
- * html2canvas, as WebKit doesn't reliably paint the SVG `foreignObject` that
- * dom-to-image-more draws through.
- */
-export async function elementToDataUrl(
-  element: Element,
-  {
-    format = 'jpeg',
-    bgcolor,
-    theme,
-    filter = () => true,
-    clipHorizontalOverflow = false,
-  }: ElementImageOptions = {},
-): Promise<string> {
-  const isPng = format === 'png';
-  const scale = isPng ? PNG_SCALE : 1;
-
-  // Only the PNG path upscales the layout (transform: scale(PNG_SCALE)), so only there does a
-  // higher-resolution canvas help; JPEG keeps the throw-free 1:1 copy. Re-render ECharts
-  // (canvas renderer) charts, e.g. sunburst, at a higher pixel ratio so the upscale samples a
-  // matching source instead of stretching the on-screen bitmap. echarts is pulled in lazily —
-  // only when a chart is actually present — so it stays out of the core bundle; if the import
-  // fails the canvases fall back to a 1:1 copy.
-  let getInstanceByDom: EChartsGetInstanceByDom | undefined;
-  if (isPng && element.querySelector(`.${ECHARTS_HOST_CLASS}`)) {
-    try {
-      ({ getInstanceByDom } = await import('echarts/core'));
-    } catch {
-      // echarts not available in this context; canvases keep their on-screen resolution.
-    }
-  }
-
-  if (isSafari()) {
-    const { default: html2canvas } = await import('html2canvas');
-    const captureOptions: Partial<Html2CanvasOptions> = {
-      backgroundColor: bgcolor === TRANSPARENT_RGBA ? null : (bgcolor ?? null),
-      height: (element as HTMLElement).scrollHeight,
-      width: (element as HTMLElement).scrollWidth,
-      scale,
-      // A cross-origin image on a server that sends no CORS headers cannot be drawn
-      // into an exportable canvas at all: html2canvas skips it when tainting is
-      // disallowed, and `allowTaint: true` would let it through but taint the canvas,
-      // making `toDataURL()` throw so the entire download fails instead of one image
-      // being left out. Keeping tainting off trades a missing image for an otherwise
-      // complete export, which is also what the dom-to-image path did.
-      useCORS: true,
-      logging: false,
-      ignoreElements: node => !filter(node),
-      onclone: (_document, clone) => {
-        processCloneForVisibility(clone, clipHorizontalOverflow);
-        preserveCanvasContent(element, clone, getInstanceByDom);
-        // `processCloneForVisibility` sets height/overflow to `auto` on the clone, so
-        // content clipped on screen (long tables, virtualized lists) extends past the
-        // source element's measurements. html2canvas reads width/height only after this
-        // callback returns, so widening them here captures the expanded content instead
-        // of cropping it to what was visible. `Math.max` keeps the on-screen size as a
-        // floor, so a clone that cannot be measured is never captured smaller than before.
-        captureOptions.width = Math.max(
-          captureOptions.width ?? 0,
-          clone.scrollWidth,
-        );
-        captureOptions.height = Math.max(
-          captureOptions.height ?? 0,
-          clone.scrollHeight,
-        );
-      },
-    };
-    const canvas = await html2canvas(element as HTMLElement, captureOptions);
-    return canvas.toDataURL(
-      isPng ? 'image/png' : 'image/jpeg',
-      IMAGE_DOWNLOAD_QUALITY,
-    );
-  }
-
-  const { clone, cleanup } = createEnhancedClone(
-    element,
-    theme,
-    getInstanceByDom,
-    clipHorizontalOverflow,
-  );
-  try {
-    const imageOptions = {
-      bgcolor,
-      filter,
-      filterStyles: filterCssVariables,
-      quality: IMAGE_DOWNLOAD_QUALITY,
-      height: clone.scrollHeight * scale,
-      width: clone.scrollWidth * scale,
-      cacheBust: true,
-      ...(isPng && {
-        style: {
-          transform: `scale(${PNG_SCALE})`,
-          transformOrigin: 'top left',
-          width: `${clone.scrollWidth}px`,
-          height: `${clone.scrollHeight}px`,
-        },
-      }),
-    };
-    return isPng
-      ? await domToImage.toPng(clone, imageOptions)
-      : await domToImage.toJpeg(clone, imageOptions);
-  } finally {
-    cleanup();
-  }
-}
-
 // Polls until scrollHeight is stable for minStablePolls consecutive intervals or maxMs elapses.
 // ag-grid has no "layout settled" event, so polling is the recommended workaround.
 export const waitForStableScrollHeight = (
@@ -781,19 +659,118 @@ export default function downloadAsImageOptimized(
     }
 
     // All other chart types: preserve canvas contents and expand clipped content.
+    let cleanup: (() => void) | null = null;
+
+    // Only the PNG path upscales the layout (transform: scale(PNG_SCALE)), so only there does a
+    // higher-resolution canvas help; JPEG keeps the throw-free 1:1 copy. Re-render ECharts
+    // (canvas renderer) charts, e.g. sunburst, at a higher pixel ratio so the upscale samples a
+    // matching source instead of stretching the on-screen bitmap. echarts is pulled in lazily —
+    // only when a chart is actually present — so it stays out of the core bundle; if the import
+    // fails the canvases fall back to a 1:1 copy.
+    let getInstanceByDom: EChartsGetInstanceByDom | undefined;
+    if (isPng && elementToPrint.querySelector(`.${ECHARTS_HOST_CLASS}`)) {
+      try {
+        ({ getInstanceByDom } = await import('echarts/core'));
+      } catch {
+        // echarts not available in this context; canvases keep their on-screen resolution.
+      }
+    }
+
     try {
-      const dataUrl = await elementToDataUrl(elementToPrint, {
-        format,
-        bgcolor,
+      if (isSafari()) {
+        // `dom-to-image-more` serializes through SVG <foreignObject>, which
+        // WebKit does not reliably paint. html2canvas clones the document itself;
+        // restore the clone-path canvas and visibility work in its clone callback.
+        const { default: html2canvas } = await import('html2canvas');
+        const captureOptions: Partial<Html2CanvasOptions> = {
+          backgroundColor:
+            bgcolor === TRANSPARENT_RGBA ? null : (bgcolor ?? null),
+          height: (elementToPrint as HTMLElement).scrollHeight,
+          width: (elementToPrint as HTMLElement).scrollWidth,
+          scale,
+          // A cross-origin image on a server that sends no CORS headers cannot be drawn
+          // into an exportable canvas at all: html2canvas skips it when tainting is
+          // disallowed, and `allowTaint: true` would let it through but taint the canvas,
+          // making `toDataURL()` throw so the entire download fails instead of one image
+          // being left out. Keeping tainting off trades a missing image for an otherwise
+          // complete export, which is also what the dom-to-image path did.
+          useCORS: true,
+          logging: false,
+          ignoreElements: element => !filter(element),
+          onclone: (_document, clone) => {
+            processCloneForVisibility(clone, isDashboardCapture);
+            preserveCanvasContent(elementToPrint, clone, getInstanceByDom);
+            // `processCloneForVisibility` sets height/overflow to `auto` on the clone, so
+            // content clipped on screen (long tables, virtualized lists) extends past the
+            // source element's measurements. html2canvas reads width/height only after this
+            // callback returns, so widening them here captures the expanded content instead
+            // of cropping it to what was visible. `Math.max` keeps the on-screen size as a
+            // floor, so a clone that cannot be measured is never captured smaller than before.
+            captureOptions.width = Math.max(
+              captureOptions.width ?? 0,
+              clone.scrollWidth,
+            );
+            captureOptions.height = Math.max(
+              captureOptions.height ?? 0,
+              clone.scrollHeight,
+            );
+          },
+        };
+        const canvas = await html2canvas(
+          elementToPrint as HTMLElement,
+          captureOptions,
+        );
+        triggerDownload(
+          canvas.toDataURL(
+            isPng ? 'image/png' : 'image/jpeg',
+            IMAGE_DOWNLOAD_QUALITY,
+          ),
+          description,
+          isPng,
+          filename,
+        );
+        return;
+      }
+
+      const { clone, cleanup: cleanupFn } = createEnhancedClone(
+        elementToPrint,
         theme,
+        getInstanceByDom,
+        isDashboardCapture,
+      );
+      cleanup = cleanupFn;
+
+      const imageOptions = {
+        bgcolor,
         filter,
-        clipHorizontalOverflow: isDashboardCapture,
-      });
+        filterStyles: filterCssVariables,
+        quality: IMAGE_DOWNLOAD_QUALITY,
+        height: clone.scrollHeight * scale,
+        width: clone.scrollWidth * scale,
+        cacheBust: true,
+        ...(isPng && {
+          style: {
+            transform: `scale(${PNG_SCALE})`,
+            transformOrigin: 'top left',
+            width: `${clone.scrollWidth}px`,
+            height: `${clone.scrollHeight}px`,
+          },
+        }),
+      };
+
+      const dataUrl = isPng
+        ? await domToImage.toPng(clone, imageOptions)
+        : await domToImage.toJpeg(clone, imageOptions);
+
+      cleanup();
+      cleanup = null;
+
       triggerDownload(dataUrl, description, isPng, filename);
     } catch (error) {
       console.error('Creating image failed', error);
       addWarningToast?.(IMAGE_DOWNLOAD_FAILED_MESSAGE);
     } finally {
+      if (cleanup) cleanup();
       if (didForceLoad) {
         restoreVirtualization();
       }

@@ -1437,8 +1437,8 @@ THEME_DEFAULT_MODE: Literal["default", "dark", "system"] = "system"
 # and the layers asked for (``outline``, ``checks``, ``image``) to
 # ``<url>/render/<widget type>`` and expects ``{"png": <base64>, "outline":
 # "...", "checks": [...]}`` back; ECharts renderers also return ``option`` and
-# ``warnings``. A 404 or 501 means the renderer doesn't draw that type. See the
-# developer docs on canvas extension points for the full contract.
+# ``warnings``. A 404 or 501 means the renderer doesn't draw that type. The
+# developer docs page "Canvas widget renderer" has the full contract.
 CANVAS_WIDGET_RENDERER_URL: str | None = None
 
 # Canvas drafts expire after this long without a write. They are kept in the

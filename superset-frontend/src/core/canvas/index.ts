@@ -19,8 +19,7 @@
 
 /**
  * @fileoverview Host implementation of the `canvas` extension namespace:
- * widget renderers by type, the canvas the user has open, and reading and
- * operating its widgets through the inspect kit.
+ * widget renderers by type, and the canvas the user has open.
  */
 
 import { ComponentType, useSyncExternalStore } from 'react';
@@ -107,34 +106,8 @@ export const setActiveCanvas = (value: canvasApi.ActiveCanvas | undefined) => {
   activeCanvas.fire(value);
 };
 
-// The inspect kit loads on first use: most pages never inspect a widget.
-export const inspectWidget: typeof canvasApi.inspectWidget = async (
-  nodeId,
-  options,
-) => {
-  const { inspect, placementElement } = await import('./inspect');
-  const element = placementElement(nodeId);
-  if (!element) {
-    throw new Error(
-      `The open canvas has no placement ${JSON.stringify(nodeId)}.`,
-    );
-  }
-  return inspect(element, options);
-};
-
-export const actOnWidget: typeof canvasApi.actOnWidget = async (
-  ref,
-  action,
-  options,
-) => {
-  const { act } = await import('./inspect');
-  return act(ref, action, options);
-};
-
 export const canvas: typeof canvasApi = {
   registerWidgetRenderer,
   getActiveCanvas: activeCanvas.getCurrent,
   onDidChangeActiveCanvas: activeCanvas.subscribe,
-  inspectWidget,
-  actOnWidget,
 };
