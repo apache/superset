@@ -194,11 +194,13 @@ ENV UV_SYSTEM_CERTS=true
 # uv handles every Python install in the image. The pip that the python base
 # image bundles installs the pinned uv release, then is removed, so pip
 # doesn't ship in the image. Derived images install packages with
-# `uv pip install`.
+# `uv pip install`. The closing `! python -m pip --version` fails the build if
+# a base image change ever leaves pip behind.
 ARG UV_VERSION
 RUN PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
     pip install --no-cache-dir "uv==${UV_VERSION}" \
-    && uv pip uninstall --system pip
+    && uv pip uninstall --system pip \
+    && ! python -m pip --version
 
 # Using uv as it's faster/simpler than pip
 RUN uv venv /app/.venv
