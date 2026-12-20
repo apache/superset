@@ -444,27 +444,7 @@ async function forceChartLoadOrder(
       setTimeout(gates[index].release, delayMs);
     };
     try {
-      let response;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        try {
-          response = await route.fetch({ maxRetries: 2 });
-          break;
-        } catch (error) {
-          if (
-            attempt === 2 ||
-            !(error instanceof Error) ||
-            !error.message.includes('ECONNRESET')
-          ) {
-            throw error;
-          }
-          await new Promise(resolve =>
-            setTimeout(resolve, 100 * (attempt + 1)),
-          );
-        }
-      }
-      if (!response) {
-        throw new Error('chart data request did not return a response');
-      }
+      const response = await route.fetch({ maxRetries: 2 });
       if (index > 0) {
         await gates[index - 1].promise;
       }
