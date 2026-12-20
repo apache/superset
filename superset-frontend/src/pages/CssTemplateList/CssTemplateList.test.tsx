@@ -61,9 +61,12 @@ const mockUser = {
   userId: 1,
 };
 
-fetchMock.get(templatesInfoEndpoint, {
-  permissions: ['can_write'],
-});
+const templatesInfoRouteName = 'css-template-info';
+fetchMock.get(
+  templatesInfoEndpoint,
+  { permissions: ['can_write'] },
+  { name: templatesInfoRouteName },
+);
 fetchMock.get(templatesEndpoint, {
   result: mocktemplates,
   templates_count: 3,
@@ -136,12 +139,10 @@ test('searches', async () => {
   // Wait for list to load
   await screen.findByTestId('css-templates-list-view');
 
-  // Find and fill search input
   const searchInput = screen.getByPlaceholderText(/type a value/i);
   fireEvent.change(searchInput, { target: { value: 'fooo' } });
   fireEvent.keyDown(searchInput, { key: 'Enter', keyCode: 13 });
 
-  // Wait for search API call
   await waitFor(() => {
     const calls = fetchMock.callHistory.calls(/css_template\/\?q/);
     const searchCall = calls.find(call =>
@@ -157,11 +158,9 @@ test('deletes', async () => {
   // Wait for list to load
   await screen.findByTestId('css-templates-list-view');
 
-  // Find and click delete button
   const deleteButtons = await screen.findAllByTestId('delete-action');
   fireEvent.click(deleteButtons[0]);
 
-  // Check delete modal content
   const deleteModal = await screen.findByRole('dialog');
   expect(deleteModal).toHaveTextContent(/permanently delete the template/i);
 
@@ -169,7 +168,6 @@ test('deletes', async () => {
   const deleteInput = await screen.findByTestId('delete-modal-input');
   fireEvent.change(deleteInput, { target: { value: 'DELETE' } });
 
-  // Click confirm button
   const confirmButton = await screen.findByTestId('modal-confirm-button');
   fireEvent.click(confirmButton);
 
@@ -196,3 +194,41 @@ test('shows bulk actions when bulk select is clicked', async () => {
   // Wait for bulk select mode to be enabled
   expect(await screen.findByText('0 Selected')).toBeInTheDocument();
 }, 30000);
+
+test('opens the import modal from the import button', async () => {
+  renderCssTemplatesList();
+
+  fireEvent.click(await screen.findByTestId('import-button'));
+
+  expect(await screen.findByText('Import CSS templates')).toBeInTheDocument();
+  expect(screen.getByTestId('css-template-file-input')).toBeInTheDocument();
+});
+
+test('the import button shows the Import icon named for CSS templates', async () => {
+  renderCssTemplatesList();
+  const importIcon = await screen.findByTestId('import-button');
+  expect(importIcon).toHaveAttribute('aria-label', 'Import CSS templates');
+  expect(importIcon).toHaveAttribute('role', 'img');
+});
+
+test('hides the import button without write permission', async () => {
+  fetchMock.clearHistory();
+  fetchMock.modifyRoute(templatesInfoRouteName, {
+    response: { permissions: ['can_read'] },
+  });
+  try {
+    renderCssTemplatesList();
+
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(templatesInfoRouteName)).toHaveLength(
+        1,
+      ),
+    );
+    await screen.findByTestId('css-templates-list-view');
+    expect(screen.queryByTestId('import-button')).not.toBeInTheDocument();
+  } finally {
+    fetchMock.modifyRoute(templatesInfoRouteName, {
+      response: { permissions: ['can_write'] },
+    });
+  }
+});

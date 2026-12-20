@@ -20,6 +20,7 @@ import { FC, memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useHistory } from 'react-router-dom';
 import type { Location } from 'history';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   Tooltip,
   Button,
@@ -92,6 +93,7 @@ export interface ExploreChartHeaderProps {
   chart: ChartState;
   user: User;
   saveDisabled?: boolean;
+  saveDescribedBy?: string;
   metadata?: ExplorePageInitialData['metadata'];
   isSaveModalVisible?: boolean;
 }
@@ -126,6 +128,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
   isStarred,
   sliceName,
   saveDisabled,
+  saveDescribedBy,
   metadata,
   isSaveModalVisible,
 }) => {
@@ -144,7 +147,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
     { explore?: { can_add?: boolean } },
     boolean
   >(state => state.explore?.can_add ?? false);
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const isVersionPreviewActive = useSelector(selectIsChartVersionPreviewActive);
   const { latestQueryFormData, sliceFormData } = chart;
   const [isPropertiesModalOpen, setIsPropertiesModalOpen] = useState(false);
@@ -397,6 +400,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
             buttonStyle="secondary"
             onClick={showModal}
             disabled={saveDisabled || isVersionPreviewActive}
+            aria-describedby={saveDescribedBy}
             data-test="query-save-button"
             css={saveButtonStyles}
             icon={<Icons.SaveOutlined aria-hidden />}
@@ -406,7 +410,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
         </div>
       </Tooltip>
     ),
-    [isVersionPreviewActive, saveDisabled, showModal],
+    [isVersionPreviewActive, saveDescribedBy, saveDisabled, showModal],
   );
 
   const menuDropdownProps = useMemo(

@@ -23,7 +23,6 @@ import {
   TimeGranularity,
 } from '@superset-ui/core';
 import {
-  getSelectedWaterfallKeys,
   getWaterfallCrossFilterDataMask,
   getWaterfallCrossFilterKey,
   getWaterfallDrillFilters,
@@ -205,12 +204,6 @@ test('formats a temporal X value with the axis time format', () => {
   expect(mask.filterState.label).toBe(
     getTimeFormatter('%Y-%m-%d')(new Date(epoch)),
   );
-});
-
-test('reads selected keys from an array or an object', () => {
-  expect(getSelectedWaterfallKeys(['a'])).toEqual(['a']);
-  expect(getSelectedWaterfallKeys({ 0: 'a' })).toEqual(['a']);
-  expect(getSelectedWaterfallKeys(undefined)).toEqual([]);
 });
 
 test('an X-only selection keeps every bar of that period bright', () => {

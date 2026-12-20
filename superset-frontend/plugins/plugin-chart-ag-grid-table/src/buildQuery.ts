@@ -35,6 +35,7 @@ import {
   PostProcessingContribution,
   PostProcessingRule,
   BuildQuery,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import {
   getTotalsMetrics,
@@ -97,7 +98,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     extra_form_data,
   } = formData;
   const queryMode = getQueryMode(formData);
-  const sortByMetric = ensureIsArray(formData.timeseries_limit_metric)[0];
+  const [sortByMetric] = ensureIsArray(formData.timeseries_limit_metric);
   const time_grain_sqla =
     extra_form_data?.time_grain_sqla || formData.time_grain_sqla;
   let formDataCopy = formData;
@@ -359,7 +360,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
 
       // Add secondary sort for stable ordering (matches AG Grid's stable sort behavior)
       if (sortByFromOwnState.length === 1 && isDownloadQuery && orderby) {
-        const primarySort = sortByFromOwnState[0][0];
+        const [[primarySort]] = sortByFromOwnState;
         orderby.forEach(orderItem => {
           if (orderItem[0] !== primarySort) {
             sortByFromOwnState!.push(orderItem);
@@ -449,8 +450,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       !isDownloadQuery &&
       formData.server_pagination &&
       options?.extras?.cachedChanges?.[formData.slice_id] &&
-      JSON.stringify(options?.extras?.cachedChanges?.[formData.slice_id]) !==
-        JSON.stringify(queryObject.filters)
+      stringifyWithBigInt(
+        options?.extras?.cachedChanges?.[formData.slice_id],
+      ) !== stringifyWithBigInt(queryObject.filters)
     ) {
       // Reset to the first page: restore the full first-page row_limit rather
       // than carrying over the last page's capped value. Skipped for download
@@ -856,8 +858,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
           ? [
               {
                 ...queryObject,
-                // Only the percent metrics are summed; the grouping, filters
-                // and ordering stay the page's.
+                // The percent metrics are summed; the grouping, filters and
+                // ordering stay the page's. On a semantic view the server also
+                // selects the page's metrics, which decide its groups.
                 metrics: ensureIsArray(percentMetrics),
                 // An interactive sort names a metric by its label. The window
                 // does not select the display metrics, so an ad hoc metric is
@@ -909,19 +912,21 @@ export const cachedBuildQuery = (): BuildQuery<TableChartFormData> => {
     cachedChanges = { ...cachedChanges, ...newChanges };
   };
 
-  return (formData, options) =>
-    buildQueryUncached(
+  return (formData, options) => {
+    const callerCachedChanges = options?.extras?.cachedChanges;
+    return buildQueryUncached(
       { ...formData },
       {
-        extras: { cachedChanges },
+        extras: { cachedChanges: callerCachedChanges ?? cachedChanges },
         ownState: options?.ownState ?? {},
         hooks: {
           ...options?.hooks,
           setDataMask: () => {},
-          setCachedChanges,
+          setCachedChanges: callerCachedChanges ? () => {} : setCachedChanges,
         },
       },
     );
+  };
 };
 
 export default cachedBuildQuery();

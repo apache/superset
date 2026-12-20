@@ -93,14 +93,54 @@ def test_streaming_csv_body_uses_csv_export_encoding() -> None:
     assert body == codecs.BOM_UTF8 + "".join(chunks).encode("utf-8")
 
 
+def test_format_sql_template_params_filters(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    ``_filters`` in the format request's ``template_params`` reach
+    ``filter_values``, as they do when the query is run.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.engine = "postgresql"
+    database.get_dialect.return_value = postgresql.dialect()
+    mocker.patch(
+        "superset.sqllab.api.DatabaseDAO.find_by_id",
+        return_value=database,
+    )
+    mocker.patch("superset.sqllab.api.security_manager.raise_for_access")
+
+    response = client.post(
+        "/api/v1/sqllab/format_sql/",
+        json={
+            "sql": (
+                "SELECT * FROM sales "
+                "WHERE region IN {{ filter_values('region') | where_in }}"
+            ),
+            "database_id": 1,
+            "template_params": (
+                '{"_filters": [{"col": "region", "op": "IN", "val": ["North"]}]}'
+            ),
+        },
+    )
+
+    assert response.status_code == 200
+    assert "region IN ('North')" in response.json["result"]
+
+
 def test_format_sql_checks_access_before_rendering(
     mocker: MockerFixture,
     client: Any,
     full_api_access: None,
 ) -> None:
     """
-    Access must be checked before Jinja rendering, as some Jinja macros
-    execute statements against the database upon rendering.
+    Partition-macro tables must be checked before Jinja rendering, as those
+    macros run statements against the database upon rendering (everything
+    else is checked on the rendered text).
     """
     database = mocker.MagicMock()
     database.db_engine_spec.engine = "presto"
@@ -108,7 +148,13 @@ def test_format_sql_checks_access_before_rendering(
         "superset.sqllab.api.DatabaseDAO.find_by_id",
         return_value=database,
     )
-    get_template_processor = mocker.patch("superset.sqllab.api.get_template_processor")
+    from superset.jinja_context import PrestoTemplateProcessor
+
+    mocker.patch(
+        "superset.jinja_context.get_template_processor",
+        side_effect=lambda database: PrestoTemplateProcessor(database=database),
+    )
+    process_template = mocker.patch.object(PrestoTemplateProcessor, "process_template")
     raise_for_access = mocker.patch(
         "superset.sqllab.api.security_manager.raise_for_access",
         side_effect=SupersetSecurityException(
@@ -131,7 +177,83 @@ def test_format_sql_checks_access_before_rendering(
 
     assert response.status_code == 403
     raise_for_access.assert_called_once()
-    get_template_processor.assert_not_called()
+    process_template.assert_not_called()
+
+
+def _post_execute_with_access_failure(
+    mocker: MockerFixture, client: Any, failure: Exception
+) -> tuple[Any, MagicMock]:
+    """Post a query whose access check raises ``failure``; nothing is run."""
+    from superset.commands.sql_lab.execute import ExecuteSqlCommand
+    from superset.sqllab.api import SqlLabRestApi
+
+    mocker.patch("superset.commands.sql_lab.execute.db")
+    execution_context = MagicMock()
+    execution_context.template_params = {}
+    execution_context.database.db_engine_spec.engine = "sqlite"
+    query_dao = MagicMock()
+    query_dao.find_one_or_none.return_value = None
+    access_validator = MagicMock()
+    access_validator.validate.side_effect = failure
+    sql_query_render = MagicMock()
+    sql_query_render.render.return_value = "SELECT * FROM secret_payroll"
+    sql_json_executor = MagicMock()
+    command = ExecuteSqlCommand(
+        execution_context=execution_context,
+        query_dao=query_dao,
+        database_dao=MagicMock(),
+        access_validator=access_validator,
+        sql_query_render=sql_query_render,
+        sql_json_executor=sql_json_executor,
+        execution_context_convertor=MagicMock(),
+        sqllab_ctas_no_limit_flag=False,
+    )
+    mocker.patch.object(SqlLabRestApi, "_create_sql_json_command", return_value=command)
+
+    response = client.post(
+        "/api/v1/sqllab/execute/",
+        json={"database_id": 1, "sql": "SELECT * FROM secret_payroll"},
+    )
+    return response, sql_json_executor
+
+
+def test_execute_answers_a_table_access_denial_with_403(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A query of a table the user may not read is answered with 403 and the
+    access check's own error, unchanged, not a 500, and nothing runs.
+    """
+    from superset import security_manager
+    from superset.sql.parse import Table
+
+    denial = SupersetSecurityException(
+        security_manager.get_table_access_error_object({Table("secret_payroll")})
+    )
+
+    response, sql_json_executor = _post_execute_with_access_failure(
+        mocker, client, denial
+    )
+
+    assert response.status_code == 403
+    assert response.json == {"errors": [denial.error.to_dict()]}
+    sql_json_executor.execute.assert_not_called()
+
+
+def test_execute_keeps_other_access_check_failures_as_500(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """A failure of the access check that is not a denial is not a 403."""
+    response, sql_json_executor = _post_execute_with_access_failure(
+        mocker, client, RuntimeError("unexpected")
+    )
+
+    assert response.status_code == 500
+    sql_json_executor.execute.assert_not_called()
 
 
 REASON_REQUIRED = "A reason is required to download data."
@@ -273,7 +395,7 @@ def test_format_sql_reports_a_render_time_template_error(
     )
     mocker.patch("superset.sqllab.api.security_manager.raise_for_access")
     mocker.patch(
-        "superset.sqllab.api.get_template_processor",
+        "superset.jinja_context.get_template_processor",
         return_value=JinjaTemplateProcessor(database=database),
     )
 
@@ -288,3 +410,92 @@ def test_format_sql_reports_a_render_time_template_error(
 
     assert response.status_code == 422
     assert "Jinja2 template error (TypeError)" in response.json["errors"][0]["message"]
+
+
+def test_format_sql_checks_and_formats_one_render(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    The template is rendered once, the access check receives that rendered
+    text, and the same text is what gets formatted, even when the template
+    renders differently from one call to the next.
+    """
+    from superset.sql.parse import SQLScript
+
+    database = mocker.MagicMock()
+    database.db_engine_spec.engine = "sqlite"
+    mocker.patch(
+        "superset.sqllab.api.DatabaseDAO.find_by_id",
+        return_value=database,
+    )
+    get_template_processor = mocker.patch(
+        "superset.jinja_context.get_template_processor"
+    )
+    processor = get_template_processor.return_value
+    processor.env.parse.return_value.find_all.return_value = []
+    processor.process_template.side_effect = ["SELECT 1", "SELECT 2"]
+    raise_for_access = mocker.patch(
+        "superset.sqllab.api.security_manager.raise_for_access"
+    )
+
+    response = client.post(
+        "/api/v1/sqllab/format_sql/",
+        json={
+            "sql": "SELECT {{ n }}",
+            "database_id": 1,
+            "template_params": '{"n": 1}',
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json["result"] == SQLScript("SELECT 1", "sqlite").format()
+    processor.process_template.assert_called_once_with("SELECT {{ n }}", n=1)
+    raise_for_access.assert_called_once_with(
+        database=database,
+        sql="SELECT {{ n }}",
+        catalog=None,
+        schema=None,
+        template_params={"n": 1},
+        force_dataset_match=True,
+        rendered_sql="SELECT 1",
+    )
+
+
+def test_export_csv_non_ascii_query_name(
+    app: SupersetApp,
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """Non-ASCII SQL Lab query names emit an ASCII fallback and RFC 5987 filename*."""
+    mocker.patch.dict(app.config, {"REQUIRE_DOWNLOAD_REASON": False})
+    export_result = _export_result()
+    export_result["query"].name = "Résumé"
+    command_cls = mocker.patch("superset.sqllab.api.SqlResultExportCommand")
+    command_cls.return_value.run.return_value = export_result
+
+    response = client.get("/api/v1/sqllab/export/abc/")
+    assert response.status_code == 200
+    assert response.headers["Content-Disposition"] == (
+        "attachment; filename=\"Resume.csv\"; filename*=UTF-8''R%C3%A9sum%C3%A9.csv"
+    )
+
+
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_format_sql_doris_sample_variance(
+    client: Any, full_api_access: None, engine: str
+) -> None:
+    """View query formatting must preserve the guarded sample aggregate."""
+    sql = (
+        "SELECT CASE WHEN COUNT(`sales amount`) < 2 THEN NULL "
+        "ELSE VAR_SAMP(`sales amount`) END AS `sample variance` FROM sales"
+    )
+
+    response = client.post(
+        "/api/v1/sqllab/format_sql/", json={"sql": sql, "engine": engine}
+    )
+
+    assert response.status_code == 200
+    assert " ".join(response.json["result"].split()) == sql

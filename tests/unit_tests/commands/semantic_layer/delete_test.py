@@ -36,13 +36,21 @@ from superset.commands.semantic_layer.exceptions import (
 from superset.exceptions import SupersetSecurityException
 
 
+@pytest.fixture
+def permanent_delete_guard(mocker: MockerFixture) -> None:
+    """Check every dependent kind, as a permanent (not archiving) delete does."""
+    mocker.patch(
+        "superset.commands.semantic_layer.delete._blocking_kinds", return_value=None
+    )
+
+
 def test_delete_semantic_layer_success(mocker: MockerFixture) -> None:
     """Test successful deletion of a semantic layer."""
     mock_model = MagicMock()
     mock_model.uuid = "00000000-0000-0000-0000-000000000001"
     mocker.patch(
-        "superset.commands.semantic_layer.delete._layer_view_count",
-        return_value=0,
+        "superset.commands.semantic_layer.delete._layer_view_states",
+        return_value=(0, 0),
     )
 
     dao = mocker.patch(
@@ -112,8 +120,8 @@ def test_delete_semantic_layer_creator_allowed(mocker: MockerFixture) -> None:
     mock_model = MagicMock()
     mock_model.uuid = "00000000-0000-0000-0000-000000000001"
     mocker.patch(
-        "superset.commands.semantic_layer.delete._layer_view_count",
-        return_value=0,
+        "superset.commands.semantic_layer.delete._layer_view_states",
+        return_value=(0, 0),
     )
 
     dao = mocker.patch(
@@ -184,6 +192,7 @@ def test_delete_semantic_view_success(mocker: MockerFixture) -> None:
     dao.delete.assert_called_once_with([mock_model])
 
 
+@pytest.mark.usefixtures("permanent_delete_guard")
 def test_delete_semantic_view_refuses_dependents(mocker: MockerFixture) -> None:
     """A view still used by a chart must not be hard-deleted."""
     from superset.commands.semantic_layer.delete import DeleteSemanticViewCommand
@@ -238,6 +247,8 @@ def test_bulk_delete_semantic_views_refuses_all_on_one_dependency(
     dao.delete.assert_not_called()
 
 
+@pytest.mark.usefixtures("permanent_delete_guard")
+@pytest.mark.usefixtures("permanent_delete_guard")
 @pytest.mark.parametrize("orm_execution", [False, True])
 def test_semantic_delete_counts_and_names_archived_dependents(
     session: Session, mocker: MockerFixture, orm_execution: bool
@@ -581,6 +592,7 @@ def test_semantic_delete_finds_native_filter_dashboards(
         connection.close()
 
 
+@pytest.mark.usefixtures("permanent_delete_guard")
 @pytest.mark.parametrize(
     "config_key", ["native_filter_configuration", "chart_customization_config"]
 )
@@ -675,6 +687,7 @@ def test_semantic_target_rejects_non_ids(raw_id: object) -> None:
     assert not _semantic_target_matches(target, {1, 42})
 
 
+@pytest.mark.usefixtures("permanent_delete_guard")
 def test_semantic_delete_hides_unreadable_dependent(
     session: Session, mocker: MockerFixture
 ) -> None:
@@ -992,6 +1005,7 @@ def test_bulk_delete_semantic_view_not_found(mocker: MockerFixture) -> None:
         BulkDeleteSemanticViewCommand([1, 2]).run()
 
 
+@pytest.mark.usefixtures("permanent_delete_guard")
 @pytest.mark.parametrize("kind", ["view", "bulk"])
 def test_archived_chart_blocks_semantic_delete(
     session: Session, mocker: MockerFixture, kind: str
@@ -1058,6 +1072,8 @@ def test_archived_chart_blocks_semantic_delete(
     view_dao.delete.assert_not_called()
 
 
+@pytest.mark.usefixtures("permanent_delete_guard")
+@pytest.mark.usefixtures("permanent_delete_guard")
 @pytest.mark.parametrize(
     "path", ["membership", "native_filter_configuration", "chart_customization_config"]
 )
@@ -1119,6 +1135,7 @@ def test_archived_dashboard_blocks_delete_with_orm_listener(
     assert exc_info.value.dependents == []
 
 
+@pytest.mark.usefixtures("permanent_delete_guard")
 def test_bulk_delete_names_only_the_blocked_views(
     session: Session, mocker: MockerFixture
 ) -> None:
@@ -1179,6 +1196,7 @@ def test_bulk_delete_names_only_the_blocked_views(
     view_dao.delete.assert_not_called()
 
 
+@pytest.mark.usefixtures("permanent_delete_guard")
 @pytest.mark.parametrize(
     ("viewer", "named"),
     [
@@ -1422,7 +1440,7 @@ def test_delete_semantic_layer_view_added_after_check_is_kept(
     import uuid
 
     from superset.commands.semantic_layer.exceptions import (
-        SemanticLayerDeleteFailedError,
+        SemanticLayerDeleteViewsExistFailedError,
     )
     from superset.semantic_layers.models import SemanticLayer, SemanticView
 
@@ -1443,7 +1461,8 @@ def test_delete_semantic_layer_view_added_after_check_is_kept(
     mocker.patch("superset.db.session", orm_session)
     # Stand in for a view created between the count and the delete.
     mocker.patch(
-        "superset.commands.semantic_layer.delete._layer_view_count", return_value=0
+        "superset.commands.semantic_layer.delete._layer_view_states",
+        return_value=(0, 0),
     )
     mocker.patch(
         "superset.commands.semantic_layer.delete.current_user_can_modify_object",
@@ -1458,7 +1477,7 @@ def test_delete_semantic_layer_view_added_after_check_is_kept(
     dao.find_by_uuid.return_value = layer
     dao.delete.side_effect = lambda items: [orm_session.delete(i) for i in items]
 
-    with pytest.raises(SemanticLayerDeleteFailedError):
+    with pytest.raises(SemanticLayerDeleteViewsExistFailedError):
         DeleteSemanticLayerCommand(str(layer_uuid)).run()
 
     orm_session.close()

@@ -28,6 +28,7 @@ export default function transformProps(chartProps: ChartProps) {
     queriesData,
     width,
     behaviors,
+    appSection,
     filterState,
     inputRef,
     displaySettings,
@@ -40,7 +41,7 @@ export default function transformProps(chartProps: ChartProps) {
     unsetFocusedFilter = noOp,
     setFilterActive = noOp,
   } = hooks;
-  const { data } = queriesData[0];
+  const [{ data }] = queriesData;
 
   return {
     data,
@@ -51,6 +52,7 @@ export default function transformProps(chartProps: ChartProps) {
     },
     height,
     behaviors,
+    appSection,
     setDataMask,
     setHoveredFilter,
     unsetHoveredFilter,
