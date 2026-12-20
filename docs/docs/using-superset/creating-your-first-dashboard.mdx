@@ -928,8 +928,8 @@ does not change its stored URL name. A new tab derives its URL name from its tit
 when the dashboard is saved, unless you set the name explicitly in Tab settings.
 When moving tabs into another tab's scope, existing tabs keep their URL names and
 incoming tabs receive a numeric suffix if needed. When a new, unsaved incoming
-tab needs that suffix to leave an existing tab's name alone, it keeps the suffixed
-name even if you rename it before saving. A colliding name stays reserved
+tab lands ahead of another unsaved tab whose name it would otherwise take, it
+keeps its suffixed name even if you rename it before saving. A colliding name stays reserved
 for its existing owner rather than becoming an alias of the incoming tab. Incoming
 historical names that conflict with destination names or history are discarded.
 Save the dashboard to persist these changes.
