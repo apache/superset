@@ -34,6 +34,14 @@ assists people when migrating to a new version.
   `ADHOC_METRICS` (falling back to the source kind when the list is absent).
   Extensions that declare operations must include `ADHOC_METRICS` to keep
   offering ad-hoc metrics; a malformed declaration offers none.
+- Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
+  the Superset meta database) now considers only physical datasets. A role
+  whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
+  dataset with the same name no longer gets that access to the table. To
+  restore it, rename the virtual dataset (dataset names are unique per
+  database, catalog and schema, so a physical dataset cannot be registered
+  while the same-named virtual one exists), register a physical dataset for the
+  table, and grant the role `datasource_access` on it.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named
