@@ -1320,6 +1320,9 @@ def test_update_id_refs_skips_single_malformed_position_node(
     fixed = update_id_refs(config, {"u": 99}, {})
 
     assert fixed["metadata"]["timed_refresh_immune_slices"] == []
+    if node["meta"]["uuid"] == "u":
+        # the node itself still resolves by UUID
+        assert fixed["position"]["CHART-BAD"]["meta"]["chartId"] == 99
 
 
 @pytest.mark.parametrize(
@@ -1402,12 +1405,44 @@ def test_update_id_refs_native_filter_scope_excluded_resolves_uuid() -> None:
     assert native_filter["scope"]["excluded"] == [99]
 
 
-def test_iter_chart_metas_logs_skipped_chart_nodes(
+def test_update_id_refs_logs_malformed_chart_nodes_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """
-    A ``CHART`` node skipped for a malformed ``meta`` or ``uuid`` is logged with
-    its position key, so the import leaves a trace of it.
+    A ``CHART`` node skipped for a malformed ``meta`` or ``uuid`` is logged once
+    per import with its position key. A node with no ``uuid`` or a ``None``
+    one is a shape Superset writes itself, so it is skipped without a log line.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART-OK": {"type": "CHART", "meta": {"uuid": "u", "chartId": 1}},
+            "CHART-NULL-META": {"type": "CHART", "meta": None},
+            "CHART-DICT-UUID": {"type": "CHART", "meta": {"uuid": {"a": 1}}},
+            "CHART-NO-UUID": {"type": "CHART", "meta": {"chartId": 2}},
+            "CHART-NULL-UUID": {"type": "CHART", "meta": {"uuid": None}},
+            "ROW-1": {"type": "ROW", "meta": {}},
+        },
+        "metadata": {},
+    }
+    with caplog.at_level("WARNING"):
+        update_id_refs(config, {"u": 99}, {})
+
+    assert caplog.text.count("CHART-NULL-META") == 1
+    assert caplog.text.count("CHART-DICT-UUID") == 1
+    assert "CHART-OK" not in caplog.text
+    assert "CHART-NO-UUID" not in caplog.text
+    assert "CHART-NULL-UUID" not in caplog.text
+    assert "ROW-1" not in caplog.text
+
+
+def test_find_chart_uuids_does_not_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    ``find_chart_uuids`` also backs the dashboard export, where nothing is
+    skipped, so it stays quiet about the nodes it passes over.
     """
     from superset.commands.dashboard.importers.v1.utils import find_chart_uuids
 
@@ -1415,15 +1450,12 @@ def test_iter_chart_metas_logs_skipped_chart_nodes(
         "CHART-OK": {"type": "CHART", "meta": {"uuid": "u", "chartId": 1}},
         "CHART-NULL-META": {"type": "CHART", "meta": None},
         "CHART-DICT-UUID": {"type": "CHART", "meta": {"uuid": {"a": 1}}},
-        "ROW-1": {"type": "ROW", "meta": {}},
+        "CHART-NULL-UUID": {"type": "CHART", "meta": {"uuid": None}},
     }
     with caplog.at_level("WARNING"):
         assert find_chart_uuids(position) == {"u"}
 
-    assert "CHART-NULL-META" in caplog.text
-    assert "CHART-DICT-UUID" in caplog.text
-    assert "CHART-OK" not in caplog.text
-    assert "ROW-1" not in caplog.text
+    assert caplog.text == ""
 
 
 @pytest.mark.parametrize(

@@ -16,7 +16,7 @@
 # under the License.
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from typing import Any
 
@@ -61,22 +61,37 @@ def _iter_chart_metas(position: dict[str, Any]) -> Iterator[dict[str, Any]]:
 
     Nodes with a missing ``type``, a missing or non-dict ``meta``, or a ``uuid``
     that is not a string are skipped, so a malformed ``position`` entry does not
-    abort the whole import. Skipped ``CHART`` nodes are logged with their position
-    key. The exporter skips the same shapes; see
+    abort the whole import. The exporter is similarly defensive; see
     ``superset.commands.dashboard.export._stabilize_chart_ids``.
     """
-    for key, child in position.items():
+    for child in position.values():
         if not isinstance(child, dict) or child.get("type") != "CHART":
             continue
         meta = child.get("meta")
         if isinstance(meta, dict) and isinstance(meta.get("uuid"), str):
             yield meta
-        else:
-            logger.warning(
-                "Skipping position entry %s: CHART node without a dict meta "
-                "holding a string uuid",
-                key,
-            )
+
+
+def _log_malformed_chart_nodes(position: dict[str, Any]) -> None:
+    """Log each ``CHART`` node that ``_iter_chart_metas`` skips as malformed.
+
+    A node with no ``uuid``, or a ``None`` one, is not reported: Superset
+    writes those shapes itself, for a chart added in the editor or one that no
+    longer resolves.
+    """
+    for key, child in position.items():
+        if not isinstance(child, dict) or child.get("type") != "CHART":
+            continue
+        meta = child.get("meta")
+        if isinstance(meta, dict) and (
+            meta.get("uuid") is None or isinstance(meta["uuid"], str)
+        ):
+            continue
+        logger.warning(
+            "Skipping position entry %s: CHART node without a dict meta "
+            "holding a string uuid",
+            key,
+        )
 
 
 def find_chart_uuids(position: dict[str, Any]) -> set[str]:
@@ -112,12 +127,16 @@ def _is_usable_chart_id(chart_id: Any) -> bool:
     return isinstance(chart_id, (int, str))
 
 
-def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
+def _uuid_to_id_map(chart_metas: Iterable[dict[str, Any]]) -> dict[str, int]:
     return {
         meta["uuid"]: meta["chartId"]
-        for meta in _iter_chart_metas(position)
+        for meta in chart_metas
         if _is_usable_chart_id(meta.get("chartId"))
     }
+
+
+def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
+    return _uuid_to_id_map(_iter_chart_metas(position))
 
 
 def _resolve_target_dataset_id(
@@ -151,8 +170,13 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     """Update dashboard metadata to use new IDs"""
     fixed = config.copy()
 
+    # The chart metas are collected once and shared by every pass below, and
+    # malformed nodes are reported once per import.
+    _log_malformed_chart_nodes(fixed["position"])
+    chart_metas = list(_iter_chart_metas(fixed["position"]))
+
     # build map old_id => new_id and uuid => new_id
-    old_ids = build_uuid_to_id_map(fixed["position"])
+    old_ids = _uuid_to_id_map(chart_metas)
     id_map = {
         old_id: chart_ids[uuid] for uuid, old_id in old_ids.items() if uuid in chart_ids
     }
@@ -160,7 +184,7 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     # ``chartId`` can't key ``id_map`` still resolves by UUID.
     uuid_to_new_id = {
         meta["uuid"]: chart_ids[meta["uuid"]]
-        for meta in _iter_chart_metas(fixed["position"])
+        for meta in chart_metas
         if meta["uuid"] in chart_ids
     }
 
@@ -209,8 +233,7 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
         )
 
     # fix position
-    position = fixed.get("position", {})
-    for meta in _iter_chart_metas(position):
+    for meta in chart_metas:
         if meta["uuid"] in chart_ids:
             meta["chartId"] = chart_ids[meta["uuid"]]
 
