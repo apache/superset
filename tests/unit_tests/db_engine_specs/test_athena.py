@@ -714,6 +714,35 @@ def test_execute_with_cursor_honours_a_stop_requested_before_the_id(
     cancel_query.assert_called_once_with(cursor, query, ATHENA_QUERY_ID)
 
 
+def test_execute_with_cursor_stop_between_statements_cancels_the_new_execution(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A Stop that lands after statement 1 finished leaves its (stale) execution
+    ID under ``cancel_query``. Statement 2 must replace it with its own ID and
+    be cancelled with that ID, never the finished execution's.
+    """
+    from superset.common.db_query_status import QueryStatus
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+    from superset.models.sql_lab import Query
+
+    first_id = "11111111-1111-1111-1111-111111111111"
+    mocker.patch("superset.db_engine_specs.athena.db")
+    mocker.patch.object(AthenaEngineSpec, "handle_cursor")
+    cancel_query = mocker.patch.object(AthenaEngineSpec, "cancel_query")
+    query = Query(
+        extra_json=json.dumps({"cancel_query": first_id}),
+        status=QueryStatus.STOPPED,
+    )
+    query.database = MagicMock()
+    cursor = _FakePyAthenaCursor()
+
+    AthenaEngineSpec.execute_with_cursor(cursor, "SELECT 2", query)
+
+    assert query.extra["cancel_query"] == ATHENA_QUERY_ID
+    cancel_query.assert_called_once_with(cursor, query, ATHENA_QUERY_ID)
+
+
 @pytest.mark.parametrize(
     "extra,status,stops",
     [
