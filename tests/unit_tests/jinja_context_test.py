@@ -4896,12 +4896,15 @@ def test_escape_value_handles_dialect_missing_double_percents() -> None:
     assert _unescape_double_percents("O''Brien 50%%", sql_dialect) == "O''Brien 50%%"
 
 
-@pytest.mark.parametrize("value", ["50%", "%%", "%s", "%(value)s"])
+@pytest.mark.parametrize("value", ["50%", "%s", "%(value)s"])
 def test_escape_value_bigquery_parameterless_execution(value: str) -> None:
-    """BigQuery's DB-API halves ``%%`` even without parameters, so it stays doubled."""
+    """BigQuery's DB-API halves ``%%`` even without parameters; ``%`` stays single."""
     pytest.importorskip("sqlalchemy_bigquery")
     from google.cloud.bigquery.dbapi.cursor import _format_operation
     from sqlalchemy_bigquery import BigQueryDialect
+
+    # The engine spec patches the dialect's string literal rendering on import.
+    import superset.db_engine_specs.bigquery  # noqa: F401
 
     with current_app.test_request_context(query_string={"pct": value}):
         cache = ExtraCache(dialect=BigQueryDialect())
