@@ -38,6 +38,7 @@ from superset.commands.dataset.update import (
     UpdateDatasetCommand,
     validate_folders,
 )
+from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY
 from superset.datasets.schemas import FolderSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -3186,3 +3187,111 @@ def test_update_dataset_validates_a_new_default_time_filter(
     command._validate_default_time_filter(exceptions)
 
     assert [exc.field_name for exc in exceptions] == field_names
+
+
+def _dttm_marker_command(
+    mocker: MockerFixture,
+    properties: dict[str, Any],
+    *,
+    stored_main_dttm_col: str | None = "event_time",
+    stored_extra: dict[str, Any] | None = None,
+) -> UpdateDatasetCommand:
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
+    mock_dataset.main_dttm_col = stored_main_dttm_col
+    mock_dataset.extra_dict = stored_extra or {}
+    command = UpdateDatasetCommand(1, properties)
+    command._model = mock_dataset
+    return command
+
+
+def test_clearing_the_default_datetime_column_marks_the_stored_extra(
+    mocker: MockerFixture,
+) -> None:
+    """A clear with no `extra` in the request merges into the stored one."""
+    stored_extra = {"warning_markdown": "careful"}
+    command = _dttm_marker_command(
+        mocker, {"main_dttm_col": None}, stored_extra=stored_extra
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "warning_markdown": "careful",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+    assert stored_extra == {"warning_markdown": "careful"}
+
+
+def test_clearing_the_default_datetime_column_keeps_the_requested_extra(
+    mocker: MockerFixture,
+) -> None:
+    """The `extra` the request sends wins over the stored one, keys and all."""
+    command = _dttm_marker_command(
+        mocker,
+        {"main_dttm_col": None, "extra": json.dumps({"certified_by": "Ana"})},
+        stored_extra={"warning_markdown": "stale"},
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+@pytest.mark.parametrize("echo_extra", [False, True])
+def test_setting_the_default_datetime_column_again_removes_the_marker(
+    mocker: MockerFixture,
+    echo_extra: bool,
+) -> None:
+    """Whether the request echoes the stored `extra` back or leaves it out."""
+    stored_extra = {"certified_by": "Ana", MAIN_DTTM_COL_CLEARED_KEY: True}
+    properties: dict[str, Any] = {"main_dttm_col": "event_time"}
+    if echo_extra:
+        properties["extra"] = json.dumps(stored_extra)
+    command = _dttm_marker_command(
+        mocker,
+        properties,
+        stored_main_dttm_col=None,
+        stored_extra=stored_extra,
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert json.loads(command._properties["extra"]) == {"certified_by": "Ana"}
+
+
+@pytest.mark.parametrize(
+    ("properties", "stored_main_dttm_col"),
+    [
+        # The editor echoes a default that was never set: nothing was cleared.
+        ({"main_dttm_col": None}, None),
+        # A column set while no marker exists: nothing to remove.
+        ({"main_dttm_col": "event_time"}, None),
+        # The request doesn't touch the default at all.
+        ({"description": "new"}, "event_time"),
+    ],
+)
+def test_the_marker_is_left_alone_without_an_explicit_clear(
+    mocker: MockerFixture,
+    properties: dict[str, Any],
+    stored_main_dttm_col: str | None,
+) -> None:
+    command = _dttm_marker_command(
+        mocker, properties, stored_main_dttm_col=stored_main_dttm_col
+    )
+
+    command._mark_cleared_main_dttm_col()
+
+    assert "extra" not in command._properties
+
+
+def test_an_unparseable_requested_extra_is_not_overwritten(
+    mocker: MockerFixture,
+) -> None:
+    command = _dttm_marker_command(mocker, {"main_dttm_col": None, "extra": "not json"})
+
+    command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == "not json"

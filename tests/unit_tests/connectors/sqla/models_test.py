@@ -34,6 +34,7 @@ from sqlalchemy.orm.session import Session
 
 from superset.connectors.sqla.models import (
     BaseDatasource,
+    MAIN_DTTM_COL_CLEARED_KEY,
     SqlaTable,
     SqlMetric,
     TableColumn,
@@ -808,6 +809,44 @@ def test_fetch_metadata_still_defaults_without_a_partition_column(
 ) -> None:
     """The entire installed base: unchanged."""
     table = _fetch_metadata_table(mocker)
+
+    table.fetch_metadata()
+
+    assert table.main_dttm_col == "event_time"
+
+
+def test_fetch_metadata_keeps_a_cleared_default_datetime_column(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A dataset that was synced before (it has columns) and whose default
+    datetime column was then cleared keeps it cleared across a later sync.
+    """
+    table = _fetch_metadata_table(
+        mocker, extra=json.dumps({MAIN_DTTM_COL_CLEARED_KEY: True})
+    )
+    table.columns = [
+        TableColumn(column_name="event_time", type="TIMESTAMP", is_dttm=True),
+        TableColumn(column_name="dt_epoch", type="TIMESTAMP", is_dttm=True),
+    ]
+    table.main_dttm_col = None
+
+    table.fetch_metadata()
+
+    assert table.main_dttm_col is None
+
+
+def test_fetch_metadata_defaults_a_synced_dataset_that_never_had_one(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Without the marker, NULL means "never set": a later sync that finds a date
+    column still picks it, e.g. for a dataset whose first sync found none.
+    """
+    table = _fetch_metadata_table(mocker, extra=json.dumps({"warning_markdown": "x"}))
+    table.columns = [
+        TableColumn(column_name="event_time", type="TIMESTAMP", is_dttm=True),
+    ]
 
     table.fetch_metadata()
 

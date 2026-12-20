@@ -237,6 +237,49 @@ def test_import_dataset_changed_database_ambiguous_null_identity(
     assert original.catalog == "primary"
 
 
+def test_export_import_round_trip_keeps_a_cleared_default_datetime_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The marker for a cleared default datetime column lives in ``extra``, so it
+    travels with the bundle like any other key, and the imported dataset keeps
+    no default.
+    """
+    from superset.commands.dataset.export import ExportDatasetsCommand
+    from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    extra = {MAIN_DTTM_COL_CLEARED_KEY: True, "warning_markdown": "careful"}
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=database,
+        columns=[TableColumn(column_name="ds", type="TIMESTAMP", is_dttm=True)],
+        main_dttm_col=None,
+        extra=json.dumps(extra),
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    config = yaml.safe_load(ExportDatasetsCommand._file_content(sqla_table))  # pylint: disable=protected-access
+    assert config["extra"] == extra
+
+    config = ImportV1DatasetSchema().load(config)
+    db.session.delete(sqla_table)
+    db.session.flush()
+    config["database_id"] = database.id
+
+    imported = import_dataset(config)
+
+    assert imported.main_dttm_col is None
+    assert imported.extra_dict == extra
+
+
 def test_import_dataset(mocker: MockerFixture, session: Session) -> None:
     """
     Test importing a dataset.

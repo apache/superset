@@ -1970,6 +1970,12 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
         return {s: getattr(self, s) for s in attrs}
 
 
+# Key in `SqlaTable.extra` set when an owner explicitly clears the default
+# datetime column, so metadata syncs don't pick a new one. Setting a column
+# again removes it.
+MAIN_DTTM_COL_CLEARED_KEY = "main_dttm_col_cleared"
+
+
 class SqlaTable(
     CoreDataset,
     SoftDeleteMixin,
@@ -3125,7 +3131,12 @@ class SqlaTable(
         columns.extend(col for col in leftover_columns if _is_calculated_column(col))
         self.columns = columns
 
-        if not self.main_dttm_col:
+        # A default the owner cleared stays cleared: NULL alone can't tell
+        # "cleared" from "never set", so the dataset update marks the clear
+        # in `extra`.
+        if not self.main_dttm_col and not self.extra_dict.get(
+            MAIN_DTTM_COL_CLEARED_KEY
+        ):
             self.main_dttm_col = any_date_col
         self.add_missing_metrics(metrics)
 

@@ -1668,3 +1668,39 @@ def test_get_dataset_is_not_stored_by_browsers(
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_put_dataset_marks_and_unmarks_a_cleared_default_datetime_column(
+    client: Any,
+    full_api_access: None,
+    dataset_for_put: Any,
+) -> None:
+    """
+    Clearing the default datetime column records the clear in `extra`, next to
+    the keys already there, so a metadata sync leaves it cleared. Setting a
+    column again removes the marker.
+    """
+    from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY, TableColumn
+
+    dataset = dataset_for_put
+    dataset.columns = [
+        TableColumn(column_name="event_time", is_dttm=True, type="TIMESTAMP")
+    ]
+    dataset.main_dttm_col = "event_time"
+    dataset.extra = json.dumps({"warning_markdown": "careful"})
+    db.session.flush()
+
+    response = client.put(f"/api/v1/dataset/{dataset.id}", json={"main_dttm_col": None})
+    assert response.status_code == 200
+    assert dataset.main_dttm_col is None
+    assert dataset.extra_dict == {
+        "warning_markdown": "careful",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}", json={"main_dttm_col": "event_time"}
+    )
+    assert response.status_code == 200
+    assert dataset.main_dttm_col == "event_time"
+    assert dataset.extra_dict == {"warning_markdown": "careful"}

@@ -49,7 +49,11 @@ from superset.commands.dataset.exceptions import (
     TemplateParamsInvalidValidationError,
 )
 from superset.commands.utils import compute_subjects, raise_if_managed_externally
-from superset.connectors.sqla.models import SqlaTable, validate_stored_expression
+from superset.connectors.sqla.models import (
+    MAIN_DTTM_COL_CLEARED_KEY,
+    SqlaTable,
+    validate_stored_expression,
+)
 from superset.connectors.sqla.partition_mapping import (
     follow_partition_column_renames,
     is_unfinished,
@@ -81,6 +85,7 @@ from superset.time_range_limits.policy import (
     TIME_RANGE_LIMITS_KEY,
     validate_extra_time_range_limits,
 )
+from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
@@ -194,6 +199,42 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         if exceptions:
             raise DatasetInvalidError(exceptions=exceptions)
+
+        self._mark_cleared_main_dttm_col()
+
+    def _mark_cleared_main_dttm_col(self) -> None:
+        """
+        Record an explicit clear of the default datetime column in ``extra``.
+
+        A cleared default and one that was never set are both stored as NULL, so
+        without a marker the next metadata sync would pick a date column again.
+        The marker is merged into the ``extra`` this request sends (or the
+        stored one), never replacing its other keys. Setting a column again
+        removes it. Saving NULL over NULL is not a clear: the editor echoes the
+        field back on every save.
+        """
+        assert self._model
+        if "main_dttm_col" not in self._properties:
+            return
+        cleared = not self._properties["main_dttm_col"]
+        if cleared and not self._model.main_dttm_col:
+            return
+
+        if "extra" in self._properties:
+            try:
+                extra = json.loads(self._properties["extra"] or "{}")
+            except (TypeError, json.JSONDecodeError):
+                return
+        else:
+            extra = dict(self._model.extra_dict)
+        if not isinstance(extra, dict):
+            return
+
+        if cleared:
+            extra[MAIN_DTTM_COL_CLEARED_KEY] = True
+        elif extra.pop(MAIN_DTTM_COL_CLEARED_KEY, None) is None:
+            return
+        self._properties["extra"] = json.dumps(extra)
 
     def _validate_time_range_limits(self, exceptions: list[ValidationError]) -> None:
         if "extra" not in self._properties:
