@@ -52,7 +52,7 @@ DAO_GET: str = "superset.daos.dashboard.DashboardDAO.get_by_id_or_slug"
 )
 @pytest.mark.asyncio
 async def test_governance_tool_ctx_info_reaches_client(
-    mcp_server: object,
+    logging_client: tuple[Client, list[str]],
     tool_name: str,
     request_body: dict[str, Any],
     expected_log: str,
@@ -62,13 +62,9 @@ async def test_governance_tool_ctx_info_reaches_client(
     The dashboard lookup returns nothing, so each call ends right after that
     first log with a not-found response.
     """
-    messages: list[str] = []
-
-    async def log_handler(message: Any) -> None:
-        messages.append(str(getattr(message, "data", message)))
-
+    client, messages = logging_client
     with patch(DAO_GET, return_value=None):
-        async with Client(mcp_server, log_handler=log_handler) as client:
+        async with client:
             await client.call_tool(tool_name, {"request": request_body})
 
-    assert any(expected_log in message for message in messages), messages
+    assert any(message.startswith(expected_log) for message in messages), messages
