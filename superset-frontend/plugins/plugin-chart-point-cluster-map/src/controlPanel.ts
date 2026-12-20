@@ -61,7 +61,9 @@ const config: ControlPanelConfig = {
             config: {
               ...columnsConfig,
               label: t('Longitude'),
-              description: t('Column containing longitude data'),
+              description: t(
+                'Column containing longitude data, in decimal degrees',
+              ),
             },
           },
         ],
@@ -71,7 +73,9 @@ const config: ControlPanelConfig = {
             config: {
               ...columnsConfig,
               label: t('Latitude'),
-              description: t('Column containing latitude data'),
+              description: t(
+                'Column containing latitude data, in decimal degrees',
+              ),
             },
           },
         ],
