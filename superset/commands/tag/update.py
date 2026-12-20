@@ -93,16 +93,15 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
         # Validate object_id
         if objects_to_tag := self._properties.get("objects_to_tag"):
             accessible_objects = []
+            # Collected into one ValidationError after the loop: the
+            # per-field messages are merged with dict.update, so one error per
+            # bad value would report only the last.
+            invalid_types: list[str] = []
             for obj_type, obj_id in objects_to_tag:
                 object_type = to_object_type(obj_type)
                 # Validate object type
                 if not object_type:
-                    exceptions.append(
-                        ValidationError(
-                            f"invalid object type {obj_type}",
-                            field_name="objects_to_tag",
-                        )
-                    )
+                    invalid_types.append(f"invalid object type {obj_type}")
                     continue
                 # Only tag objects the user can access; skip the rest, matching
                 # the single-object and bulk-create tag paths. Look up bypassing
@@ -118,6 +117,10 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
                     continue
                 accessible_objects.append([obj_type, obj_id])
             self._properties["objects_to_tag"] = accessible_objects
+            if invalid_types:
+                exceptions.append(
+                    ValidationError(invalid_types, field_name="objects_to_tag")
+                )
 
         if exceptions:
             raise TagInvalidError(exceptions=exceptions)
