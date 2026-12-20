@@ -37,7 +37,7 @@ class CustomPrestoTemplateProcessor(PrestoTemplateProcessor):
 
     engine = "db_for_macros_testing"
 
-    def process_template(self, sql: str, **kwargs) -> str:
+    def process_template(self, sql: str, /, **kwargs) -> str:
         """Processes a sql template with $ style macro using regex."""
         # Add custom macros functions.
         macros = {"DATE": partial(DATE, datetime.utcnow())}  # type: Dict[str, Any]
