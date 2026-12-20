@@ -548,3 +548,100 @@ def test_bootstrap_retry_uses_form_data_slice_id(
     assert result is not None
     assert result["slice"]["slice_id"] == fx.member_chart.id
     assert result["form_data"]["datasource"] == f"{fx.table.id}__table"
+
+
+def _add_used_and_unused_fields(fx: SimpleNamespace) -> None:
+    """Give the member chart's dataset fields it uses and fields it does not."""
+    from superset.connectors.sqla.models import SqlMetric, TableColumn
+    from superset.utils import json
+
+    fx.session.add_all(
+        [
+            TableColumn(column_name="used_col", table_id=fx.table.id),
+            TableColumn(column_name="unused_col", table_id=fx.table.id),
+            SqlMetric(
+                metric_name="used_metric",
+                expression="COUNT(*)",
+                table_id=fx.table.id,
+            ),
+            SqlMetric(
+                metric_name="unused_metric",
+                expression="SUM(1)",
+                table_id=fx.table.id,
+            ),
+        ]
+    )
+    fx.member_chart.params = json.dumps(
+        {
+            "datasource": f"{fx.table.id}__table",
+            "viz_type": "table",
+            "groupby": ["used_col"],
+            "metrics": ["used_metric"],
+        }
+    )
+    fx.session.flush()
+    fx.session.expire_all()
+
+
+def test_bound_bootstrap_trims_dataset_and_lists_only_openable_dashboards(
+    bootstrap_fixtures: SimpleNamespace, promiscuous: None
+) -> None:
+    """A bound load returns the trimmed dataset shape the dashboard's own
+    /datasets endpoint serves — only the columns and metrics this chart
+    uses — and lists only the dashboards the viewer can open. The chart
+    also sits on the unpublished ``draft`` (viewer listed, but not
+    openable) and on a published dashboard the viewer is not listed on;
+    neither may appear in the bound bootstrap's metadata."""
+    from superset.models.dashboard import Dashboard
+    from superset.subjects.models import Subject
+
+    fx = bootstrap_fixtures
+    _add_used_and_unused_fields(fx)
+    other_subject = fx.session.query(Subject).filter_by(user_id=fx.editor_user.id).one()
+    private = Dashboard(
+        dashboard_title="private",
+        slug="private",
+        published=True,
+        slices=[fx.member_chart],
+        viewers=[other_subject],
+    )
+    fx.session.add(private)
+    fx.session.flush()
+    fx.session.expire_all()
+
+    with acting_as(fx.viewer_user):
+        result = _run_bootstrap(fx, dashboard_id=fx.published.id)
+    assert result is not None
+    assert [c["column_name"] for c in result["dataset"]["columns"]] == ["used_col"]
+    assert [m["metric_name"] for m in result["dataset"]["metrics"]] == ["used_metric"]
+    assert result["metadata"]["dashboards"] == [
+        {"id": fx.published.id, "dashboard_title": "published"}
+    ]
+
+
+def test_unbound_bootstrap_dataset_and_dashboards_unchanged(
+    bootstrap_fixtures: SimpleNamespace, promiscuous: None
+) -> None:
+    """Trimming and dashboard filtering are bound-load only: a user with
+    standalone access loading the same chart unbound still gets the full
+    dataset definition and every dashboard containing the chart."""
+    from flask_appbuilder.security.sqla.models import Role
+
+    fx = bootstrap_fixtures
+    _add_used_and_unused_fields(fx)
+    fx.viewer_user.roles = [Role(name="Admin")]
+    with acting_as(fx.viewer_user):
+        result = _run_bootstrap(fx)
+    assert result is not None
+    assert {c["column_name"] for c in result["dataset"]["columns"]} == {
+        "used_col",
+        "unused_col",
+    }
+    assert {m["metric_name"] for m in result["dataset"]["metrics"]} == {
+        "used_metric",
+        "unused_metric",
+    }
+    assert {d["id"] for d in result["metadata"]["dashboards"]} == {
+        fx.published.id,
+        fx.draft.id,
+    }

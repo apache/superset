@@ -19,7 +19,7 @@ import dataclasses
 import logging
 from abc import ABC
 from datetime import datetime
-from typing import Any, cast, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional
 
 from flask import request
 from flask_babel import lazy_gettext as _
@@ -253,9 +253,28 @@ class GetExploreCommand(BaseCommand, ABC):
             "metrics": [],
             "database": {"id": 0, "backend": ""},
         }
+        # A load covered by the dashboard's viewer grant gets the same
+        # trimmed dataset shape the dashboard's own /datasets endpoint
+        # serves: only the columns and metrics this chart uses, rather
+        # than the full datasource definition a standalone Explore load
+        # returns. The grant covers this chart on its own datasource, so
+        # trimming applies only to that pairing.
+        bound_dashboard = (
+            dashboard_bound_dashboard(slc, self._dashboard_id) if slc else None
+        )
         try:
             if datasource:
-                datasource_data = datasource.data
+                data_for_slices = getattr(datasource, "data_for_slices", None)
+                if (
+                    bound_dashboard is not None
+                    and slc is not None
+                    and (slc.datasource_id, slc.datasource_type)
+                    == (datasource.id, datasource.type)
+                    and callable(data_for_slices)
+                ):
+                    datasource_data = data_for_slices([slc])
+                else:
+                    datasource_data = datasource.data
         except SupersetException as ex:
             message = ex.message
         except SQLAlchemyError:
@@ -288,9 +307,14 @@ class GetExploreCommand(BaseCommand, ABC):
                 "created_on_humanized": slc.created_on_humanized,
                 "changed_on_humanized": slc.changed_on_humanized,
                 "editors": [editor.label for editor in slc.editors],
+                # On a bound load, list only the dashboards the viewer
+                # can open; the grant does not entitle them to learn
+                # about every other dashboard containing this chart.
                 "dashboards": [
                     {"id": dashboard.id, "dashboard_title": dashboard.dashboard_title}
                     for dashboard in slc.dashboards
+                    if bound_dashboard is None
+                    or security_manager.can_access_dashboard(dashboard)
                 ],
             }
             if slc.created_by:
