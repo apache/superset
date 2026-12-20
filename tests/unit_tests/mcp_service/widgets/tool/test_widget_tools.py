@@ -61,6 +61,13 @@ def test_list_widget_types_names_required_props_and_grid_columns() -> None:
     assert types["group"]["canvas"]["gridColumns"] == 12
 
 
+def test_list_widget_types_without_canvas_leaves_out_canvas_facts() -> None:
+    types = {b["id"]: b for b in _list_widget_types_impl(canvas=False)}
+
+    assert types["markdown"]["requiredProps"] == ["content"]
+    assert all(item["canvas"] is None for item in types.values())
+
+
 def test_get_widget_control_schema_is_minimal() -> None:
     result = _get_widget_control_schema_impl(WIDGET_TYPE)
     assert result["x-disclosure"] == "minimal"
@@ -258,7 +265,8 @@ async def test_widget_discovery_requires_widget_read(app, name, resource) -> Non
 
 
 @pytest.mark.asyncio
-async def test_discovery_versions_follow_the_canonical_contract() -> None:
+@pytest.mark.parametrize("app", [{"FEATURE_FLAGS": {"CANVAS": True}}], indirect=True)
+async def test_discovery_versions_follow_the_canonical_contract(app) -> None:
     # A registered extension may have a different props version from the Canvas
     # definition format. Neither response may substitute a hard-coded version.
     with patch.object(SeriesWidget, "schema_version", 7):
@@ -284,6 +292,27 @@ async def test_discovery_versions_follow_the_canonical_contract() -> None:
             assert unknown["widget_type"] == "does-not-exist"
             assert unknown["schema_version"] is None
             assert unknown["error"]["error_type"] == "invalid_widget_type"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"WIDGETS": True, "CANVAS": False}}], indirect=True
+)
+async def test_discovery_without_canvas_says_nothing_about_it(app) -> None:
+    async with Client(mcp) as client:
+        result = await client.call_tool("list_widget_types", {})
+        catalog = json.loads(result.content[0].text)
+        assert catalog.get("definition_version") is None
+        assert catalog["widget_types"]
+        assert all(item.get("canvas") is None for item in catalog["widget_types"])
+
+        result = await client.call_tool(
+            "get_widget_control_schema", {"widget_type": WIDGET_TYPE}
+        )
+        detail = json.loads(result.content[0].text)
+        assert detail.get("definition_version") is None
+        assert detail["schema_version"] == SeriesWidget.schema_version
+        assert detail["control_schema"]
 
 
 @pytest.fixture(autouse=True)

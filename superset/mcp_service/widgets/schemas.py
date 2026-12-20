@@ -42,22 +42,26 @@ class WidgetTypeInfo(BaseModel):
             "How the type takes part in a canvas: whether it is a container, "
             "which children and parents it allows, its filter roles and its "
             "default size in grid columns and rows. Only non-default facts "
-            "are listed."
+            "are listed, and none without Canvas."
         ),
     )
 
 
 class ListWidgetTypesResponse(BaseModel):
-    definition_version: int = Field(
-        ge=1, description="Current Canvas definition format version."
+    definition_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="Current Canvas definition format version; unset without Canvas.",
     )
     widget_types: list[WidgetTypeInfo]
 
 
 class WidgetControlSchemaResponse(BaseModel):
     widget_type: str
-    definition_version: int = Field(
-        ge=1, description="Current Canvas definition format version."
+    definition_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="Current Canvas definition format version; unset without Canvas.",
     )
     schema_version: int | None = Field(
         default=None,
