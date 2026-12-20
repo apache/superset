@@ -96,15 +96,7 @@ LEGACY_ALIASES_WITHOUT_PLUGIN = frozenset({"bubble", "gantt", "ag-grid-pivot-tab
 # Cases where the Python builder is known to differ from the frontend.
 # ``<viz_type>/<case name>`` -> reason. These run as strict xfails, so fixing
 # the divergence fails the test until the entry is removed.
-_RAW_METRICS = (
-    "Python sends `metrics: []` where the frontend sends none, and "
-    "`get_sqla_query` sets `need_groupby` for any non-None metrics, so the "
-    "unaggregated query gets a GROUP BY over its columns"
-)
 KNOWN_DIVERGENCES: dict[str, str] = {
-    "table/raw": _RAW_METRICS,
-    "ag-grid-table/raw": _RAW_METRICS,
-    "histogram_v2/basic": _RAW_METRICS,
     "echarts_timeseries_line/tooltip_metrics": (
         "tooltip-only metrics are not queried (#47097, fix in #47106)"
     ),
