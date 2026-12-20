@@ -20,7 +20,9 @@ import ssl
 
 import pytest
 from marshmallow import ValidationError
+from pytest_mock import MockerFixture
 from sqlalchemy.exc import NoSuchModuleError, OperationalError
+from sqlalchemy.orm.session import Session
 
 from superset.commands.dataset.exceptions import MultiCatalogDisabledValidationError
 from superset.commands.exceptions import CommandInvalidError, ForbiddenError
@@ -259,3 +261,57 @@ def test_trino_auth_failure_without_transport_cause() -> None:
     assert caught.value.status == 400
     assert "credentials" in caught.value.message
     assert "secret-token" not in caught.value.message
+
+
+@pytest.mark.parametrize(
+    "can_access,expected_name,expected_recovery",
+    [
+        # The caller can access the matched connection, so its name and engine
+        # describe the failure.
+        (True, "stored-name", "A database operation failed"),
+        # Otherwise the imported file's own name and engine describe it.
+        (False, "imported-name", "rejected the connection credentials"),
+    ],
+)
+def test_existing_connection_context_follows_database_access(
+    mocker: MockerFixture,
+    session: Session,
+    can_access: bool,
+    expected_name: str,
+    expected_recovery: str,
+) -> None:
+    """A connection matched by UUID supplies its name and URI under one check."""
+    from superset import db, security_manager
+    from superset.models.core import Database
+
+    Database.metadata.create_all(db.session.get_bind())
+    uuid = "b8a1ccd3-779d-4ab7-8ad8-9ab119d7fe89"
+    db.session.add(
+        Database(
+            database_name="stored-name",
+            sqlalchemy_uri="postgresql://user@stored-host/db",
+            uuid=uuid,
+        )
+    )
+    db.session.flush()
+    mocker.patch.object(
+        security_manager, "can_access_database", return_value=can_access
+    )
+    config = {
+        "uuid": uuid,
+        "database_name": "imported-name",
+        "sqlalchemy_uri": "mysql://user@host/db",
+    }
+    # Only the MySQL engine spec recognizes this driver message, so the
+    # recovery text shows which URI classified the failure.
+    cause = OperationalError(
+        None, None, Exception("Access denied for user 'hidden-user'@'hidden-host'")
+    )
+    with pytest.raises(ImportAssetError) as caught:
+        with import_error_context("datasets/example.yaml", config):
+            raise cause
+    assert caught.value.status == 400
+    assert f'(database "{expected_name}")' in caught.value.message
+    assert expected_recovery in caught.value.message
+    assert "hidden-" not in caught.value.message
+    assert "stored-host" not in caught.value.message

@@ -288,9 +288,14 @@ def import_error_context(
             if config.get("uuid") and use_existing
             else None
         )
+        # The matched connection describes the failure only when the caller
+        # can access it; otherwise the imported file's own name and URI do.
+        accessible = existing is not None and security_manager.can_access_database(
+            existing
+        )
         name = (
             existing.database_name
-            if existing and security_manager.can_access_database(existing)
+            if existing and accessible
             else config.get("database_name")
         )
         if name:
@@ -299,7 +304,7 @@ def import_error_context(
                 if asset.startswith("databases/")
                 else _('%(file)s (database "%(name)s")', name=name, file=asset)
             )
-        if existing:
+        if existing and accessible:
             config["sqlalchemy_uri"] = existing.sqlalchemy_uri
     try:
         yield
