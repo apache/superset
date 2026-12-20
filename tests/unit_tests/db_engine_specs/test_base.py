@@ -976,6 +976,81 @@ def test_extract_errors(mocker: MockerFixture) -> None:
     assert result == [expected]
 
 
+@pytest.mark.parametrize(
+    "context,expected_message",
+    [
+        pytest.param(
+            None,
+            "Connection refused on the wire",
+            id="no_context",
+        ),
+        pytest.param(
+            {"hostname": "db.example.com"},
+            "Connection refused on the wire",
+            id="partial_context",
+        ),
+        pytest.param(
+            {"hostname": "db.example.com", "port": 5432},
+            'Port 5432 on hostname "db.example.com" refused the connection.',
+            id="full_context",
+        ),
+    ],
+)
+def test_extract_errors_missing_placeholder_falls_back_to_raw_message(
+    mocker: MockerFixture,
+    context: dict[str, Any] | None,
+    expected_message: str,
+) -> None:
+    """
+    A matched template whose placeholders the context and regex groups don't
+    cover keeps its typed error but shows the driver's own message, rather
+    than raising ``KeyError``.
+    """
+    mocker.patch("flask.current_app.config", {})
+
+    class TestEngineSpec(BaseEngineSpec):
+        engine_name = "ExampleEngine"
+        custom_errors = {
+            re.compile("Connection refused"): (
+                'Port %(port)s on hostname "%(hostname)s" refused the connection.',
+                SupersetErrorType.CONNECTION_PORT_CLOSED_ERROR,
+                {},
+            )
+        }
+
+    result = TestEngineSpec.extract_errors(
+        Exception("Connection refused on the wire"), context
+    )
+
+    assert len(result) == 1
+    assert result[0].error_type == SupersetErrorType.CONNECTION_PORT_CLOSED_ERROR
+    assert result[0].message == expected_message
+    assert (result[0].extra or {}).get("engine_name") == "ExampleEngine"
+
+
+def test_extract_errors_regex_groups_fill_placeholders(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Named regex groups still satisfy placeholders when the context is empty.
+    """
+    mocker.patch("flask.current_app.config", {})
+
+    class TestEngineSpec(BaseEngineSpec):
+        engine_name = "ExampleEngine"
+        custom_errors = {
+            re.compile(r"role (?P<role>\w+) is missing"): (
+                'Role "%(role)s" does not exist.',
+                SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+                {},
+            )
+        }
+
+    result = TestEngineSpec.extract_errors(Exception("role admin is missing"))
+
+    assert result[0].message == 'Role "admin" does not exist.'
+
+
 @with_config(
     {
         "CUSTOM_DATABASE_ERRORS": {
