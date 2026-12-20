@@ -549,12 +549,14 @@ class TestLoadConfigs:
         assert "actual_secret" not in str(exceptions[0].messages)
 
     @patch("superset.commands.importers.v1.utils.db")
-    def test_non_mapping_ssh_tunnel_with_stored_tunnel_is_collected(
+    def test_non_mapping_ssh_tunnel_checked_before_stored_endpoint_comparison(
         self, mock_db: MagicMock
     ) -> None:
-        """When the database already has a stored tunnel, a non-mapping
-        ``ssh_tunnel`` is a ValidationError rather than a raw AttributeError
-        from comparing its endpoint with the stored one."""
+        """The shape check runs before the incoming tunnel's endpoint is
+        compared with a stored one. The stored row is what makes this matter:
+        with the check moved after the comparison, a non-mapping
+        ``ssh_tunnel`` raises a raw AttributeError here, while the same file
+        without a stored tunnel still comes back as a ValidationError."""
         from superset.commands.importers.v1.utils import load_configs
         from superset.databases.ssh_tunnel.models import SSHTunnel
 
