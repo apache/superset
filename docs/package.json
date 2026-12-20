@@ -60,8 +60,8 @@
     "@superset-ui/core": "^0.20.4",
     "@swc/core": "^1.16.30",
     "antd": "^6.7.3",
-    "docusaurus-plugin-openapi-docs": "^5.2.0",
-    "docusaurus-theme-openapi-docs": "^5.2.0",
+    "docusaurus-plugin-openapi-docs": "^5.3.0",
+    "docusaurus-theme-openapi-docs": "^5.3.0",
     "js-yaml": "^5.5.1",
     "json-bigint": "^1.0.0",
     "prism-react-renderer": "^2.4.1",
@@ -116,10 +116,10 @@
     "qs": "^6.16.1",
     "tinypool": "^2.2.0",
     "swagger-ui-react/**/minimatch": "^11.0.1",
-    "docusaurus-plugin-openapi-docs/**/js-yaml": "^4.3.0",
     "**/file-loader/schema-utils": "^4.3.0",
     "**/null-loader/schema-utils": "^4.3.0",
-    "**/url-loader/schema-utils": "^4.3.0"
+    "**/url-loader/schema-utils": "^4.3.0",
+    "**/postman-collection/semver": "^7.8.6"
   },
   "packageManager": "yarn@1.22.22+sha1.ac34549e6aa8e7ead463a7407e1c7390f61a6610"
 }

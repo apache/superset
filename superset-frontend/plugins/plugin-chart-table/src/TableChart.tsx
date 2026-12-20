@@ -36,6 +36,8 @@ import {
 } from 'react-table';
 import { extent as d3Extent, max as d3Max } from 'd3-array';
 import cx from 'classnames';
+import { colord, extend } from 'colord';
+import namesPlugin from 'colord/plugins/names';
 import {
   DataRecord,
   DataRecordValue,
@@ -228,6 +230,12 @@ function cellOffset({
   return Math.round((Math.min(negExtent + value, negExtent) / tot) * 100);
 }
 
+// Theme tokens may be named CSS colors
+extend([namesPlugin]);
+
+// 0x50 / 0xff, the tint the `${color}50` hex suffix gave
+const CELL_BAR_ALPHA = 0x50 / 0xff;
+
 /**
  * Cell background color calculation for horizontal bar chart
  */
@@ -244,11 +252,11 @@ function cellBackground({
     return `${theme.colorFill}`;
   }
 
-  if (value < 0) {
-    return `${theme.colorError}50`;
-  }
-
-  return `${theme.colorSuccess}50`;
+  // colord accepts any CSS color token, where a hex alpha suffix needs a
+  // 6-digit hex.
+  return colord(value < 0 ? theme.colorError : theme.colorSuccess)
+    .alpha(CELL_BAR_ALPHA)
+    .toRgbString();
 }
 
 function SortIcon<D extends object>({ column }: { column: ColumnInstance<D> }) {

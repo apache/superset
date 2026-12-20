@@ -324,8 +324,12 @@ worth knowing:
   you moved away from. Returning to one of those states depends on its history
   still being available; retention and permanent deletion can remove it.
 - **A dashboard restore may be partial.** If the version referenced charts that
-  have since been permanently deleted, they are not reattached and Superset
-  tells you how many. Their layout slots come back as the version had them.
+  are no longer available, because they were deleted or because you do not
+  have access to them, they are not reattached and Superset tells you how many.
+  A chart that was permanently purged from the archive is the exception: the
+  purge also removes the chart from the dashboard's version history, so the
+  version no longer references it and the restore does not count it. Layout
+  slots come back as the version had them.
   Archived charts are not skipped: they are linked to the dashboard as in the
   version, so restoring one from the archive later puts it back on that
   dashboard. An archived chart that was not in the version is unlinked, so
