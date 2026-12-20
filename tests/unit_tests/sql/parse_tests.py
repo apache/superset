@@ -7577,6 +7577,41 @@ def test_extract_tables_from_jinja_sql_fails_closed(
 
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
 @pytest.mark.parametrize(
+    "engine",
+    [
+        "hive",
+        "presto",
+        "trino",
+    ],
+)
+@pytest.mark.parametrize(
+    "macro",
+    [
+        "latest_partition('a.b.c.d')",
+        "latest_partition('a..b')",
+        "latest_partition('')",
+    ],
+)
+def test_extract_tables_from_jinja_sql_malformed_partition_macro_name(
+    mocker: MockerFixture,
+    engine: str,
+    macro: str,
+) -> None:
+    """
+    A constant partition macro argument that is not a table name raises
+    ``SupersetParseError`` during discovery, the error callers of
+    ``process_jinja_sql`` already handle, rather than escaping as a raw
+    ``ValueError``.
+    """
+    with pytest.raises(SupersetParseError, match="Invalid table name"):
+        process_jinja_sql(
+            sql=f"'{{{{ {engine}.{macro} }}}}'",
+            database=mocker.MagicMock(backend=engine),
+        )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize(
     "backend, namespace",
     [
         ("presto", "presto"),
@@ -7891,6 +7926,77 @@ def test_process_jinja_sql_partition_macros_only(
                 rendered_sql=conflicting_rendered_sql,
                 partition_macros_only=True,
             )
+
+
+@pytest.mark.parametrize(
+    "name, engine, expected",
+    [
+        ("table", "presto", Table("table")),
+        ("schema.table", "presto", Table(table="table", schema="schema")),
+        (
+            "catalog.schema.table",
+            "presto",
+            Table(table="table", schema="schema", catalog="catalog"),
+        ),
+        (" foo . bar ", "presto", Table(table="bar", schema="foo")),
+        # A dot inside a quoted part belongs to that identifier: splitting on
+        # it read a different table than the one the macro named. Which
+        # character quotes an identifier depends on the engine.
+        ('"my.table"', "presto", Table("my.table")),
+        (
+            '"my.schema"."my.table"',
+            "trino",
+            Table(table="my.table", schema="my.schema"),
+        ),
+        ('"a""b".t', "presto", Table(table="t", schema='a"b')),
+        ("`my.table`", "hive", Table("my.table")),
+        (
+            "`my.schema`.`my.table`",
+            "spark",
+            Table(table="my.table", schema="my.schema"),
+        ),
+        ("`a``b`.t", "hive", Table(table="t", schema="a`b")),
+        # A backtick-quoted part without a dot in it has been accepted on
+        # Presto, where a backtick does not quote identifiers.
+        (" other .`t`", "presto", Table(table="t", schema="other")),
+        # Comment markers inside a quoted part belong to that identifier;
+        # only a comment sqlglot would drop from the name is rejected.
+        ('"orders--archive"', "presto", Table("orders--archive")),
+        ("`s.t/*x*/`", "hive", Table("s.t/*x*/")),
+    ],
+)
+def test_partition_macro_table_quoted_dots(
+    name: str, engine: str, expected: Table
+) -> None:
+    assert partition_macro_table(name, engine) == expected
+
+
+@pytest.mark.parametrize(
+    "name, engine",
+    [
+        ("a.b.c.d", "presto"),
+        ("a..b", "presto"),
+        ("", "presto"),
+        (" ", "presto"),
+        (".table", "presto"),
+        ("table.", "presto"),
+        ('""', "presto"),
+        # A backtick does not quote identifiers on Presto, so this is not a
+        # table named ``my.table`` there.
+        ("`my.table`", "presto"),
+        # sqlglot reads these as comments and drops them, which would read
+        # a different table than the one named.
+        ("orders--archive", "presto"),
+        ("s.t/*x*/", "presto"),
+        # The fallback split drops an empty part instead of keeping it, so
+        # this must be refused like ``a..b`` rather than read as ``a.t-x``.
+        ("a..t-x", "presto"),
+    ],
+)
+def test_partition_macro_table_rejects_invalid_names(name: str, engine: str) -> None:
+    """A name that is not ``[[catalog.]schema.]table`` is a parse error."""
+    with pytest.raises(SupersetParseError, match="Invalid table name"):
+        partition_macro_table(name, engine)
 
 
 @pytest.mark.parametrize(
