@@ -764,7 +764,7 @@ def test_update_virtual_dataset_keeps_schema_differing_from_derived_only_by_case
 
     UpdateDatasetCommand(1, payload).run()
 
-    assert _updated_attributes(mock_dataset_dao).get("schema", "sales") == "sales"
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
     assert raise_for_access.call_args.kwargs["schema"] == "sales"
 
 
@@ -779,9 +779,52 @@ def test_update_virtual_dataset_keeps_catalog_differing_from_derived_only_by_cas
     UpdateDatasetCommand(1, {"sql": "SELECT * FROM CATALOG.PUBLIC.ORDERS"}).run()
 
     attributes = _updated_attributes(mock_dataset_dao)
-    assert attributes.get("catalog", "catalog") == "catalog"
-    assert attributes.get("schema", "public") == "public"
+    assert attributes["catalog"] == "catalog"
+    assert attributes["schema"] == "public"
     assert raise_for_access.call_args.kwargs["schema"] == "public"
+
+
+@pytest.mark.parametrize("submitted", ["other", None, ""])
+def test_update_virtual_dataset_case_guard_falls_back_to_stored_schema(
+    mocker: MockerFixture, submitted: str | None
+) -> None:
+    """
+    A submitted schema the SQL overrides doesn't stop the case guard from
+    keeping the stored spelling, so an API client sending another value (or
+    none) doesn't rebind the dataset to an upper-case copy of its schema.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "sales"
+
+    UpdateDatasetCommand(
+        1, {"sql": "SELECT * FROM SALES.ORDERS", "schema": submitted}
+    ).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_case_guard_prefers_default_catalog(
+    mocker: MockerFixture,
+) -> None:
+    """
+    On a single-catalog connection, a derived catalog that is the default one
+    in another case is matched to the default before the stored spelling, so
+    the SQL's schema is still derived rather than kept as a non-default
+    catalog's.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.catalog = "CATALOG"
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM catalog.sales.orders"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
 
 
 def test_update_virtual_dataset_metadata_edit_does_not_derive_schema(
@@ -857,8 +900,12 @@ def test_update_virtual_dataset_params_only_change_rederives_schema(
 
 
 @pytest.mark.parametrize("allow_multi_catalog", [True, False])
+@pytest.mark.parametrize(
+    "sql",
+    ["SELECT * FROM catalog.public.orders", "SELECT * FROM CATALOG.PUBLIC.ORDERS"],
+)
 def test_update_virtual_dataset_default_catalog_is_not_a_move_for_legacy_row(
-    mocker: MockerFixture, allow_multi_catalog: bool
+    mocker: MockerFixture, allow_multi_catalog: bool, sql: str
 ) -> None:
     """
     SQL naming the default catalog on a row stored without one stays where it
@@ -869,7 +916,7 @@ def test_update_virtual_dataset_default_catalog_is_not_a_move_for_legacy_row(
     )
     dataset.catalog = None
 
-    command = UpdateDatasetCommand(1, {"sql": "SELECT * FROM catalog.public.orders"})
+    command = UpdateDatasetCommand(1, {"sql": sql})
     command.run()
 
     assert command._location_changed is False

@@ -89,10 +89,14 @@ DEFAULT_FOLDER_UUIDS = frozenset(
 )
 
 
-def _keep_case_only_match(derived: str | None, current: str | None) -> str | None:
-    """``current`` when ``derived`` names it in a different case, else ``derived``."""
-    if derived and current and derived.casefold() == current.casefold():
-        return current
+def _keep_case_only_match(derived: str | None, *candidates: str | None) -> str | None:
+    """
+    The first of ``candidates`` that ``derived`` names in a different case,
+    else ``derived``.
+    """
+    for current in candidates:
+        if derived and current and derived.casefold() == current.casefold():
+            return current
     return derived
 
 
@@ -349,13 +353,17 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             return
         derived_catalog, derived_schema = location
         # Until identifiers are folded per dialect, a derived value that only
-        # differs in case from the submitted (or stored) one keeps that
-        # spelling, so an edit doesn't rebind the dataset and its permissions.
+        # differs in case from the submitted one, the connection's default
+        # catalog or the stored one (tried in that order) keeps that spelling,
+        # so an edit doesn't rebind the dataset and its permissions.
         derived_catalog = _keep_case_only_match(
-            derived_catalog, self._properties.get("catalog", model.catalog)
+            derived_catalog,
+            self._properties.get("catalog"),
+            db.get_default_catalog(),
+            model.catalog,
         )
         derived_schema = _keep_case_only_match(
-            derived_schema, self._properties.get("schema", model.schema)
+            derived_schema, self._properties.get("schema"), model.schema
         )
         if (
             derived_catalog is not None
