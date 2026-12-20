@@ -1419,7 +1419,10 @@ def test_handle_cursor_cancels_when_query_row_was_deleted(
         {"stats": {"state": "RUNNING", "completedSplits": 5, "totalSplits": 10}},
     ]
 
-    PrestoEngineSpec.handle_cursor(cursor, query)
+    # Raising (not just leaving the loop) sends every case through
+    # ``_execute_query``'s handler, which turns the missing row into a stop.
+    with pytest.raises(NoResultFound):
+        PrestoEngineSpec.handle_cursor(cursor, query)
 
     cursor.cancel.assert_called_once_with()
     assert cursor.poll.call_count == 1

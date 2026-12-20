@@ -311,13 +311,18 @@ def test_execute_query_treats_a_deleted_query_row_as_stopped(
 
     cursor = mocker.MagicMock()
     mock_db = mocker.patch("superset.sql_lab.db")
-    mock_db.session.refresh.side_effect = InvalidRequestError(
-        "Could not refresh instance"
-    )
+    # The first refresh (before the statement runs) succeeds; the one in the
+    # error handler hits the deleted row.
+    mock_db.session.refresh.side_effect = [
+        None,
+        InvalidRequestError("Could not refresh instance"),
+    ]
     mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value = None  # noqa: E501
 
     with pytest.raises(SqlLabQueryStoppedException):
         execute_query(query, cursor=cursor, log_params={})
+
+    db_engine_spec.execute_with_cursor.assert_called_once()
 
 
 def test_execute_query_reraises_refresh_errors_when_the_row_exists(
@@ -336,11 +341,16 @@ def test_execute_query_reraises_refresh_errors_when_the_row_exists(
 
     cursor = mocker.MagicMock()
     mock_db = mocker.patch("superset.sql_lab.db")
-    mock_db.session.refresh.side_effect = InvalidRequestError("session is broken")
+    mock_db.session.refresh.side_effect = [
+        None,
+        InvalidRequestError("session is broken"),
+    ]
     mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value = 1  # noqa: E501
 
     with pytest.raises(InvalidRequestError):
         execute_query(query, cursor=cursor, log_params={})
+
+    database.db_engine_spec.execute_with_cursor.assert_called_once()
 
 
 def test_get_query_rolls_back_session_before_retrying(

@@ -1590,9 +1590,11 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
             except NoResultFound:
                 # Removing a running query from SQL Lab stops it, then deletes
                 # the row. If the delete lands first, the missing row is the
-                # only stop signal left.
+                # only stop signal left. Raise rather than leave the loop, so
+                # the run always ends through ``_execute_query``'s handler,
+                # which treats the missing row as a stop.
                 cursor.cancel()
-                break
+                raise
             if query.status in [QueryStatus.STOPPED, QueryStatus.TIMED_OUT]:
                 cursor.cancel()
                 break

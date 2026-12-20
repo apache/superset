@@ -650,7 +650,8 @@ def test_handle_cursor_cancels_when_query_row_was_deleted() -> None:
         db.session.query.return_value.filter_by.return_value.one.side_effect = (
             NoResultFound()
         )
-        HiveEngineSpec.handle_cursor(cursor, query)
+        with pytest.raises(NoResultFound):
+            HiveEngineSpec.handle_cursor(cursor, query)
 
     cursor.cancel.assert_called_once_with()
     cursor.fetch_logs.assert_not_called()
