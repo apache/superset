@@ -297,6 +297,10 @@ def _run_default_schema_cache_operation(
         try:
             with application.app_context():
                 flight.result = operation()
+        except Exception:  # pylint: disable=broad-except
+            # Waiters see ``result is None`` and fall back to the uncached path;
+            # log so a failing cache backend is visible instead of silent.
+            logger.warning("The default schema cache operation failed", exc_info=True)
         finally:
             finish()
 

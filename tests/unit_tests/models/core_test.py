@@ -18,6 +18,7 @@
 # pylint: disable=import-outside-toplevel
 import base64
 import gc
+import logging
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -6332,6 +6333,27 @@ def test_default_schema_busy_publication_does_not_wait_or_start_io(
         finally:
             release.set()
         assert pending.result(timeout=1) is None
+
+
+def test_default_schema_worker_failure_is_logged_and_falls_back(
+    shared_default_schema_cache: Cache, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A dying cache worker is logged, and the caller still falls back to None."""
+    from superset.models.core import (
+        _DEFAULT_SCHEMA_CACHE_FLIGHTS,
+        _run_default_schema_cache_operation,
+    )
+
+    def broken() -> str | None:
+        """Fail like a cache backend that raises."""
+        raise RuntimeError("cache backend exploded")
+
+    with caplog.at_level(logging.WARNING, logger="superset.models.core"):
+        assert _run_default_schema_cache_operation(broken, cache_key="boom") is None
+
+    assert "cache backend exploded" in caplog.text
+    assert "default schema cache" in caplog.text.lower()
+    assert "boom" not in _DEFAULT_SCHEMA_CACHE_FLIGHTS
 
 
 def test_default_schema_joiner_uses_original_flight_deadline(
