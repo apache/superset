@@ -58,15 +58,11 @@ class ImportSavedQueriesCommand(ImportModelsCommand):
 
         # import related databases
         database_ids: dict[str, int] = {}
-        database_configs: dict[str, dict[str, Any]] = {}
         for file_name, config in configs.items():
             if file_name.startswith("databases/") and config["uuid"] in database_uuids:
-                # Keep engine metadata after import_database consumes the config.
-                database_config = config.copy()
-                with import_error_context(file_name, database_config):
+                with import_error_context(file_name, config):
                     database = import_database(config, overwrite=False)
                 database_ids[str(database.uuid)] = database.id
-                database_configs[str(database.uuid)] = database_config
 
         # import saved queries with the correct parent ref
         for file_name, config in configs.items():
@@ -75,7 +71,8 @@ class ImportSavedQueriesCommand(ImportModelsCommand):
                 and config["database_uuid"] in database_ids
             ):
                 config["db_id"] = database_ids[config["database_uuid"]]
-                with import_error_context(
-                    file_name, database_configs[config["database_uuid"]]
-                ):
+                # Writing a saved query only touches the metadata database, so
+                # no connection config is passed: a database error here is not
+                # a problem with the destination connection.
+                with import_error_context(file_name):
                     import_saved_query(config, overwrite=overwrite)

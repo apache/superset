@@ -76,7 +76,7 @@ def test_saved_query_import_names_failing_database(
 def test_saved_query_import_forbidden_names_query(
     mocker: MockerFixture, session: Session
 ) -> None:
-    """A refused saved-query overwrite stays a 403 and now names the file."""
+    """A refused saved-query overwrite stays a 403 and names the file."""
     Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     mocker.patch(
         "superset.commands.query.importers.v1.import_database",
@@ -128,3 +128,29 @@ def test_annotation_layer_import_unexpected_failure_has_reference(
     assert "annotation_layers/layer.yaml" in caught.value.message
     assert "Reference:" in caught.value.message
     assert "internal-secret" not in caught.value.message
+
+
+def test_saved_query_import_metadata_failure_is_not_a_connection_error(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """Writing a saved query only touches the metadata database, so a failure
+    there is a 500 with a reference, not a prompt to test the destination
+    connection."""
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch(
+        "superset.commands.query.importers.v1.import_database",
+        return_value=mocker.MagicMock(uuid=DATABASE_UUID, id=1),
+    )
+    mocker.patch(
+        "superset.commands.query.importers.v1.import_saved_query",
+        side_effect=OperationalError(None, None, Exception("internal-detail")),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportSavedQueriesCommand._import(_saved_query_configs())
+
+    assert caught.value.status == 500
+    assert caught.value.message.startswith(f"Could not import {QUERY_FILE}.")
+    assert "Reference:" in caught.value.message
+    assert "destination database" not in caught.value.message
+    assert "internal-detail" not in caught.value.message

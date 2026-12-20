@@ -712,7 +712,7 @@ class TestImportAnnotationLayersCommand(SupersetTestCase):
         }
         with pytest.raises(ImportAssetError) as exc_info:
             ImportAnnotationLayersCommand(contents).run()
-        # The refusal keeps its 403 and reason, and now names the file.
+        # The refusal keeps its 403 and reason, and names the file.
         assert exc_info.value.status == 403
         assert isinstance(exc_info.value.__cause__, ForbiddenError)
         message = exc_info.value.message
