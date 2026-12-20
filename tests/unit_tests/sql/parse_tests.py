@@ -2750,6 +2750,8 @@ def test_has_mutation_tsql_reads(sql: str) -> None:
             "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300 + "DELETE FROM scratch_t",
             id="tsql_batch_long_batch_then_write",
         ),
+        # A top-level expression that is not a bare name or alias.
+        pytest.param("mssql", "GETDATE()", id="tsql_batch_top_level_expression"),
     ],
 )
 def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
