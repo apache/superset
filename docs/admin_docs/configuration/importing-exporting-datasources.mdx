@@ -90,9 +90,9 @@ To save your datasources to a ZIP file run:
 superset export_datasources -f <filename>
 ```
 
-The optional username flag **-u** (`--username`) sets the user the export runs as, so only the
-datasources that user can access get exported. It must name an existing user, and the default is
-'admin'. `superset export_dashboards` takes the same flag. Example:
+The optional username flag **-u** (`--username`) sets the user the export runs as. It must name an
+existing user who can access every datasource, otherwise the export fails. The default is 'admin'.
+`superset export_dashboards` takes the same flag, with the same rule for dashboards. Example:
 
 ```bash
 superset export_datasources -f <filename> -u 'alice'

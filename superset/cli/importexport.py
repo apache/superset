@@ -120,7 +120,10 @@ def import_directory(
     "-u",
     required=False,
     default="admin",
-    help="Specify the user name to export dashboards as",
+    help=(
+        "Specify the user name to export dashboards as. The user must be able "
+        "to access every dashboard, otherwise the export fails"
+    ),
 )
 def export_dashboards(
     dashboard_file: Optional[str] = None, username: str = "admin"
@@ -169,7 +172,10 @@ def export_dashboards(
     "-u",
     required=False,
     default="admin",
-    help="Specify the user name to export datasources as",
+    help=(
+        "Specify the user name to export datasources as. The user must be able "
+        "to access every datasource, otherwise the export fails"
+    ),
 )
 def export_datasources(
     datasource_file: Optional[str] = None, username: str = "admin"
