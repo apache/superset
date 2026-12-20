@@ -543,7 +543,9 @@ export const DashboardPage: FC<PageProps> = ({
           // routed past a native filter are rewritten too, since they apply
           // under its column name and removing a URL Filters chip rebuilds the
           // rest from the URL, unless writing them back would collapse two
-          // clauses on one column into one. Going through react-router's
+          // clauses on one column into one. That guard only applies when
+          // nothing was injected: an injected clause always has to leave the
+          // URL, so the rewrite runs regardless. Going through react-router's
           // history keeps `history.location.search` in sync so
           // `publishDataMask` doesn't re-emit the original `f=`.
           const injectedCount =

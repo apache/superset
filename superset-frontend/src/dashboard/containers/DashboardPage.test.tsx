@@ -1786,6 +1786,26 @@ test('URL filters are not rewritten when routed clauses would collapse', async (
   );
 });
 
+// With a clause injected into a native filter the URL is always rewritten, so
+// the injected clause leaves the URL. The round-trip guard above doesn't apply
+// here, and two routed clauses on one column collapse into one entry.
+test('URL filters are rewritten when a clause was injected, even if routed clauses collapse', async () => {
+  window.history.replaceState(
+    {},
+    '',
+    '/?f=(Country:FR,NOT:(Country:USA,country:Canada))',
+  );
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(hydratedDataMask()[countryFilterConfig.id].filterState.value).toEqual([
+    'FR',
+  ]);
+  const f = new URLSearchParams(window.location.search).get('f');
+  expect(f).not.toContain('FR');
+  expect(f).toContain('NOT:(');
+});
+
 test('does not save the loaded selections until the viewer changes a filter', async () => {
   renderPersistingDashboard();
   await waitForHydration();

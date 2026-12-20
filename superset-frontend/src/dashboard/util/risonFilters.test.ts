@@ -45,9 +45,8 @@ jest.mock('src/utils/getBootstrapData', () => {
   >('src/utils/getBootstrapData');
   return {
     __esModule: true,
-    default: actual.default,
+    ...actual,
     applicationRoot: () => mockApplicationRoot(),
-    staticAssetsPrefix: actual.staticAssetsPrefix,
   };
 });
 
