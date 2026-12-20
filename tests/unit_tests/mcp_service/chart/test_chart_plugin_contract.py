@@ -247,9 +247,11 @@ def test_query_construction_contract(
     for query in queries:
         assert isinstance(query, dict)
         assert isinstance(query["columns"], list)
-        assert isinstance(query["metrics"], list)
+        # Unaggregated queries (raw tables, histograms) leave metrics unset:
+        # an empty list would make ``get_sqla_query`` GROUP BY the columns.
+        assert isinstance(query.get("metrics", []), list)
         assert isinstance(query["filters"], list)
-        assert query["columns"] or query["metrics"], "query selects nothing"
+        assert query["columns"] or query.get("metrics"), "query selects nothing"
 
     # A plugin-built query set is exactly what the shared builder returns.
     prepared = deepcopy(form_data)
