@@ -876,6 +876,123 @@ def test_import_tag_savepoint_keeps_session_usable(
     assert session_with_schema.query(TaggedObject).count() == 1
 
 
+def _chart_bundle_configs() -> dict[str, Any]:
+    from tests.unit_tests.fixtures.assets_configs import (
+        charts_config_1,
+        databases_config,
+        datasets_config,
+    )
+
+    return {
+        **copy.deepcopy(databases_config),
+        **copy.deepcopy(datasets_config),
+        **copy.deepcopy(charts_config_1),
+    }
+
+
+def test_import_charts_command_names_failing_database(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A recognized database failure is a 400 that names the file, not a 500."""
+    from sqlalchemy.exc import OperationalError
+
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    configs = _chart_bundle_configs()
+    configs["databases/examples.yaml"]["sqlalchemy_uri"] = "postgresql://user@host/db"
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_database",
+        side_effect=OperationalError(
+            None,
+            None,
+            Exception('password authentication failed for user "hidden-user"'),
+        ),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportChartsCommand._import(configs)
+
+    assert caught.value.status == 400
+    assert "databases/examples.yaml" in caught.value.message
+    assert "credentials" in caught.value.message
+    assert "Reference:" in caught.value.message
+    assert "hidden-user" not in caught.value.message
+
+
+def test_import_charts_command_security_failure_is_403(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A security failure importing a dataset is a 403 that names the file."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    configs = _chart_bundle_configs()
+    database = mocker.MagicMock(uuid=configs["databases/examples.yaml"]["uuid"], id=1)
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_database",
+        return_value=database,
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_dataset",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                message="internal-detail",
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportChartsCommand._import(configs)
+
+    assert caught.value.status == 403
+    assert "datasets/examples/video_game_sales.yaml" in caught.value.message
+    assert "internal-detail" not in caught.value.message
+
+
+def test_import_charts_command_unexpected_chart_failure_has_reference(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An unexpected chart failure stays a 500 but carries a log reference."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.importers.v1.errors import ImportAssetError
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    configs = _chart_bundle_configs()
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_database",
+        return_value=mocker.MagicMock(
+            uuid=configs["databases/examples.yaml"]["uuid"], id=1
+        ),
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_dataset",
+        return_value=mocker.MagicMock(id=1, table_name="video_game_sales"),
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.get_default_viewers_for_current_user",
+        return_value=[],
+    )
+    mocker.patch(
+        "superset.commands.chart.importers.v1.import_charts",
+        side_effect=RuntimeError("internal-secret"),
+    )
+
+    with pytest.raises(ImportAssetError) as caught:
+        ImportChartsCommand._import(configs)
+
+    assert caught.value.status == 500
+    assert "chart bundle" in caught.value.message
+    assert "Reference:" in caught.value.message
+    assert "internal-secret" not in caught.value.message
+
+
 DATASET_FILE = "datasets/imported_dataset.yaml"
 
 
