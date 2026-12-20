@@ -31,14 +31,22 @@ from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
-from superset.commands.chart.exceptions import ChartDataQueryFailedError
+from superset.commands.chart.exceptions import (
+    ChartDataQueryFailedError,
+    TimeRangeAmbiguousError,
+    TimeRangeParseFailError,
+)
 from superset.commands.exceptions import CommandException
 from superset.common.tabular_query import (
     build_query_dict,
     execute_tabular_query,
     validate_query_names,
 )
-from superset.exceptions import OAuth2Error, OAuth2RedirectError, SupersetException
+from superset.exceptions import (
+    OAuth2Error,
+    OAuth2RedirectError,
+    SupersetException,
+)
 from superset.extensions import event_logger
 from superset.mcp_service.chart.query_result import (
     MAX_QUERY_RESULT_ROWS_PER_QUERY,
@@ -83,8 +91,15 @@ from superset.mcp_service.utils.tool_errors import (
     raised_by_host_validation,
     tool_error_message,
 )
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+    UnparsableFilterRangeError,
+)
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils.core import apply_max_row_limit
 from superset.utils.date_parser import is_no_time_range
+from superset.utils.error_sanitization import sanitize_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -757,6 +772,23 @@ async def _query_dataset(  # noqa: C901
             ctx, "OAuth2 authentication error", exc, "OAuth2Error", request.dataset_id
         )
 
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as exc:
+        await ctx.error("Time range limits rejected the query")
+        return DatasetError.create(
+            error=exc.error.message,
+            error_type=exc.error.error_type.value,
+        )
+
+    except UnparsableFilterRangeError as exc:
+        # A reversed or unreadable time filter is the caller's input, raised
+        # by the time range limits before the query runs.
+        error_text = tool_error_message("Invalid request", exc)
+        await ctx.warning(error_text)
+        return DatasetError.create(
+            error=error_text,
+            error_type="ValidationError",
+        )
+
     except (CommandException, SupersetException) as exc:
         return await _query_failure(
             ctx,
@@ -776,6 +808,14 @@ async def _query_dataset(  # noqa: C901
             request.dataset_id,
         )
 
+    except (TimeRangeAmbiguousError, TimeRangeParseFailError) as exc:
+        # The date parser's errors are marshmallow ValidationErrors, which
+        # the handlers above and below do not recognise.
+        logger.warning("Time range rejected: %s", exc)
+        time_range_error = _time_range_error(exc)
+        await ctx.warning(time_range_error.error)
+        return time_range_error
+
     except ValueError as exc:
         if raised_by_host_validation(exc):
             # Expected caller-input guidance follows the principal's redaction rule.
@@ -794,6 +834,19 @@ async def _query_dataset(  # noqa: C901
             "ValidationError",
             request.dataset_id,
         )
+
+
+def _time_range_error(
+    exc: TimeRangeAmbiguousError | TimeRangeParseFailError,
+) -> DatasetError:
+    """Report a time range the date parser cannot read as the caller's error.
+
+    Embedded guests get the generic message.
+    """
+    detail: str = sanitize_error_message(str(exc.normalized_messages()))
+    return DatasetError.create(
+        error=f"Invalid request: {detail}", error_type="ValidationError"
+    )
 
 
 async def _query_failure(
@@ -842,7 +895,8 @@ async def _finalized_query_dataset(
 ) -> QueryDatasetResponse | DatasetError:
     """Contain and preflight one dataset producer invocation."""
     try:
-        response = await _query_dataset(request, ctx)
+        with limit_path("mcp"):
+            response = await _query_dataset(request, ctx)
     except Exception:
         _log_dataset_failure("Unhandled exception while querying a dataset")
         response = _dataset_internal_error()

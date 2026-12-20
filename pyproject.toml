@@ -105,7 +105,6 @@ dependencies = [
     "redis>=5.0.0, <9.0",
     "rich>=15.0.0",
     "rison>=2.0.1, <3.0",
-
     "shillelagh[gsheetsapi]>=1.4.5, <2.0",
     "sshtunnel>=0.5.1, <0.6",
     "simplejson>=4.3.0",
@@ -157,7 +156,7 @@ clickhouse = ["clickhouse-connect>=1.13.0, <2.0"]
 # require picking one), so pull in the same psycopg2-binary pin as the
 # `postgres` extra -- CockroachDB speaks the Postgres wire protocol.
 cockroachdb = ["sqlalchemy-cockroachdb>=2.0.0, <3", "psycopg2-binary==2.9.13"]
-crate = ["sqlalchemy-cratedb>=0.43.1, <1"]
+crate = ["sqlalchemy-cratedb>=0.46.0, <1", "crate>=2.5.0"]
 # sqlalchemy-d1 0.2.0 is its first SQLAlchemy 2.0 release (2.0-only, no
 # dual-compat release). superset-engine-d1 and dbapi-d1 are retired: the
 # engine spec lives in superset/db_engine_specs/d1.py, and sqlalchemy-d1
@@ -209,7 +208,7 @@ excel-export = ["boto3"]
 # superset.utils.gcs, so this extra is an alternative to excel-export, not an
 # addition to it -- pick whichever matches your bucket's provider.
 # >=1.37 for ``Blob.open``, which superset.utils.gcs streams downloads through.
-excel-export-gcs = ["google-cloud-storage>=3.17.3"]
+excel-export-gcs = ["google-cloud-storage>=3.18.1"]
 fastmcp = [
     "fastmcp>=4.2.6,<5.0",
     # JWT verification imports authlib.jose directly; fastmcp 4.2.6 dropped
@@ -286,11 +285,11 @@ opteryx = ["opteryx-sqlalchemy>=0.0.17, <0.1"]
 oracle = ["oracledb>=26.2.0, <27"]
 parseable = ["sqlalchemy-parseable>=0.1.6,<0.2.0"]
 pinot = ["pinotdb[sqlalchemy]>=9.2.2, <10.0.0"]
-playwright = ["playwright>=1.65.2, <2"]
+playwright = ["playwright>=1.66.0, <2"]
 postgres = ["psycopg2-binary==2.9.13"]
 presto = ["pyhive[presto]>=0.7.0"]
 teams = ["microsoft-teams-apps==2.1.1"]
-trino = ["trino>=0.340.0"]
+trino = ["trino>=0.341.0"]
 prophet = [
     "prophet>=1.5.0, <2",
     # Security: fonttools (pulled in transitively via matplotlib) < 4.62.0
@@ -629,7 +628,7 @@ authorized_licenses = [
     "mit and psf-2.0",
     "mit-cmu",
     "mozilla public license 2.0 (mpl 2.0)",
-    "osi approved",
+    "mpl-2.0",
     "osi approved",
     "psf-2.0",
     "python software foundation",
@@ -648,7 +647,8 @@ numpy = "2"
 
 # TODO REMOVE THESE DEPS FROM CODEBASE
 paramiko = "5"  # GPL
-pyxlsb = "1"  # GPL
+pyxlsb = "1"    # GPL
+verlib2 = "26"  # BSD-2-Simplified but project's pyproject.toml not yet declared
 
 [tool.uv.sources]
 apache-superset-core = { path = "./superset-core", editable = true }
