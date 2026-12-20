@@ -872,14 +872,10 @@ const Select = forwardRef(
       selectValue,
     ]);
 
-    const omittedCount = useMemo(() => {
-      const num_selected = ensureIsArray(selectValue).length;
-      const num_shown = stableMaxTagCount as number;
-      return num_selected - num_shown;
-    }, [stableMaxTagCount, selectValue]);
-
-    const customMaxTagPlaceholder = () =>
-      `+ ${omittedCount > 0 ? omittedCount : 1} ...`;
+    // antd hands over the values it hid, which also covers
+    // maxTagCount="responsive", where there is no number to subtract.
+    const customMaxTagPlaceholder = (omittedValues: unknown[]) =>
+      `+ ${omittedValues.length} ...`;
 
     // The legacy "Select all" sentinel no longer occupies a slot in
     // selectValue, so the collapsed-tag count needs no adjustment.
