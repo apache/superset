@@ -53,9 +53,9 @@ class WidgetControlsRestApi(BaseSupersetApi):
 
     resource_name = "widgets"
     allow_browser_login = True
-    # Read-only schema serving; reuse the existing Chart permission so no new
-    # permission is introduced.
-    class_permission_name = "Chart"
+    # The Widget resource governs the widget-type API as well as the widget
+    # API (SIP-231 section 5).
+    class_permission_name = "Widget"
     method_permission_name = {
         "types": "read",
         "control_schema": "read",
