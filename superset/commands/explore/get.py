@@ -253,14 +253,17 @@ class GetExploreCommand(BaseCommand, ABC):
             "metrics": [],
             "database": {"id": 0, "backend": ""},
         }
-        # A load covered by the dashboard's viewer grant gets the same
+        # A load that needed the dashboard's viewer grant gets the same
         # trimmed dataset shape the dashboard's own /datasets endpoint
         # serves: only the columns and metrics this chart uses, rather
         # than the full datasource definition a standalone Explore load
         # returns. The grant covers this chart on its own datasource, so
-        # trimming applies only to that pairing.
+        # trimming applies only to that pairing — and only when the
+        # caller could not already open the chart on their own.
         bound_dashboard = (
-            dashboard_bound_dashboard(slc, self._dashboard_id) if slc else None
+            dashboard_bound_dashboard(slc, self._dashboard_id)
+            if slc and not security_manager.can_access_chart(slc)
+            else None
         )
         try:
             if datasource:

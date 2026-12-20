@@ -645,3 +645,32 @@ def test_unbound_bootstrap_dataset_and_dashboards_unchanged(
         fx.published.id,
         fx.draft.id,
     }
+
+
+def test_bound_bootstrap_keeps_full_dataset_for_user_with_own_access(
+    bootstrap_fixtures: SimpleNamespace, promiscuous: None
+) -> None:
+    """Trimming is only for loads that needed the dashboard grant. A
+    listed viewer who can already open the chart on their own gets the
+    full dataset definition and every dashboard containing the chart,
+    even on a bound load."""
+    from flask_appbuilder.security.sqla.models import Role
+
+    fx = bootstrap_fixtures
+    _add_used_and_unused_fields(fx)
+    fx.viewer_user.roles = [Role(name="Admin")]
+    with acting_as(fx.viewer_user):
+        result = _run_bootstrap(fx, dashboard_id=fx.published.id)
+    assert result is not None
+    assert {c["column_name"] for c in result["dataset"]["columns"]} == {
+        "used_col",
+        "unused_col",
+    }
+    assert {m["metric_name"] for m in result["dataset"]["metrics"]} == {
+        "used_metric",
+        "unused_metric",
+    }
+    assert {d["id"] for d in result["metadata"]["dashboards"]} == {
+        fx.published.id,
+        fx.draft.id,
+    }
