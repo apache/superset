@@ -16,9 +16,30 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { FC } from 'react';
+import { Modal as CoreModal } from '@apache-superset/core/components';
+import type { ModalProps } from './types';
+
+export { StyledModal } from '@apache-superset/core/components';
 
 /**
- * Re-exported from `@apache-superset/core/components`, where the
- * implementation moved so that extensions can use the real Modal.
+ * Core's Modal, whose implementation lives in `@apache-superset/core` so that
+ * extensions get the real one, plus the deprecated `bodyStyle`, which core
+ * does not publish.
  */
-export { Modal, StyledModal } from '@apache-superset/core/components';
+const HostModal = ({ bodyStyle, styles, ...props }: ModalProps) => (
+  <CoreModal
+    {...props}
+    styles={bodyStyle ? { ...styles, body: bodyStyle } : styles}
+  />
+);
+HostModal.displayName = 'Modal';
+
+export const Modal: FC<ModalProps> &
+  Pick<typeof CoreModal, 'error' | 'warning' | 'confirm' | 'useModal'> =
+  Object.assign(HostModal, {
+    error: CoreModal.error,
+    warning: CoreModal.warning,
+    confirm: CoreModal.confirm,
+    useModal: CoreModal.useModal,
+  });

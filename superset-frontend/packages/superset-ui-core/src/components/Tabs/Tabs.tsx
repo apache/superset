@@ -17,14 +17,22 @@
  * under the License.
  */
 import type { FC } from 'react';
+import { Tabs as AntdTabs } from 'antd';
 import { styled } from '@apache-superset/core/theme';
-import { Tabs } from '@apache-superset/core/components';
+import { Tabs as CoreTabs } from '@apache-superset/core/components';
 import type { TabsProps } from '@apache-superset/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 
 export type { TabsProps };
 
-const StyledTabPane = Tabs.TabPane;
+const StyledTabPane = styled(AntdTabs.TabPane)``;
+
+// Core's Tabs takes `items` only. Some host tabs are still built from
+// `Tabs.TabPane` children, so these Tabs wrap core's and carry the static;
+// core's own component stays without it.
+const Tabs = Object.assign((props: TabsProps) => <CoreTabs {...props} />, {
+  TabPane: StyledTabPane,
+});
 
 const StyledEditableTabs = styled(Tabs)`
   ${({ theme, contentStyle }) => `

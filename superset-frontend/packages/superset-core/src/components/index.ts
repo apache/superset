@@ -26,31 +26,16 @@ export type * from './Button/types';
 export * from './Tooltip';
 // The dropdown and menu Superset's own menus are made of, the three-dot
 // trigger among them, so an extension's menu looks and behaves like theirs.
-export {
-  Dropdown,
-  IconOrientation,
-  MenuDotsDropdown,
-  NoAnimationDropdown,
-} from './Dropdown';
-export type {
-  DropdownProps,
-  MenuDotsDropdownProps,
-  NoAnimationDropdownProps,
-} from './Dropdown';
+export { Dropdown, IconOrientation, MenuDotsDropdown } from './Dropdown';
+export type { DropdownProps, MenuDotsDropdownProps } from './Dropdown';
 export { Menu } from './Menu';
-export type {
-  ItemType,
-  MenuItem,
-  MenuItemType,
-  MenuMode,
-  MenuProps,
-} from './Menu';
-// The Superset modal, and the styled antd modal under it, which a page
-// restyles through `styled(StyledModal)`.
+export type { ItemType, MenuItemType, MenuMode, MenuProps } from './Menu';
+// StyledModal: the antd modal under Modal, which the host restyles directly.
 export { Modal, StyledModal } from './Modal';
 export type { ModalFuncProps, ModalProps } from './Modal';
 export { Tabs } from './Tabs';
 export type { TabsProps } from './Tabs';
+// preloadLanguages: only this module can register a language ahead of use.
 export {
   CodeSyntaxHighlighter,
   preloadLanguages,
@@ -59,13 +44,7 @@ export type {
   CodeSyntaxHighlighterProps,
   SupportedLanguage,
 } from './CodeSyntaxHighlighter';
-export {
-  ETableAction,
-  SelectionType,
-  SUPERSET_TABLE_COLUMN,
-  Table,
-  TableSize,
-} from './Table';
+export { SelectionType, Table, TableSize } from './Table';
 export type {
   ColumnsType,
   OnChangeFunction,
@@ -73,5 +52,4 @@ export type {
   SortOrder,
   TablePaginationConfig,
   TableProps,
-  VirtualTableProps,
 } from './Table';

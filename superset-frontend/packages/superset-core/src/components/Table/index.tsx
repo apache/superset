@@ -16,26 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import {
-  useState,
-  useEffect,
-  useRef,
-  Key,
-  type ElementType,
-  type FC,
-  type ReactElement,
-} from 'react';
+import { useState, useEffect, Key, type ElementType, type FC } from 'react';
 
 import { Table as AntTable } from 'antd';
 import { ColumnsType, TableProps as AntTableProps } from 'antd/es/table';
 import { PaginationProps } from 'antd/es/pagination';
 import { t } from '../../translation';
-import { logging } from '../../utils';
 import { useTheme, styled } from '../../theme';
 import { RowSelectionType } from 'antd/es/table/interface';
-import InteractiveTableUtils from './utils/InteractiveTableUtils';
-
-export const SUPERSET_TABLE_COLUMN = 'superset/table-column';
 
 export enum SelectionType {
   Disabled = 'disabled',
@@ -44,12 +32,6 @@ export enum SelectionType {
 }
 
 export type SortOrder = 'descend' | 'ascend' | null;
-
-export enum ETableAction {
-  Paginate = 'paginate',
-  Sort = 'sort',
-  Filter = 'filter',
-}
 
 export type { ColumnsType };
 export type { TablePaginationConfig } from 'antd/es/table';
@@ -94,20 +76,13 @@ export interface TableProps<RecordType> extends AntTableProps<RecordType> {
   selectionType?: SelectionType;
   /*
    * Places table in visual loading state.  Use while waiting to retrieve data or perform an async operation that will update the table.
+   * Takes antd's spin settings too, such as the `indicator` to show.
    */
-  loading?: boolean;
+  loading?: AntTableProps<RecordType>['loading'];
   /**
    * Uses a sticky header which always displays when vertically scrolling the table.  Default: true
    */
   sticky?: boolean;
-  /**
-   * Controls if columns are resizable by user.
-   */
-  resizable?: boolean;
-  /**
-   * EXPERIMENTAL: Controls if columns are re-orderable by user drag drop.
-   */
-  reorderable?: boolean;
   /**
    * Controls if pagination is active or disabled.
    */
@@ -135,11 +110,6 @@ export interface TableProps<RecordType> extends AntTableProps<RecordType> {
    */
   height?: number;
   /**
-   * Sets the table to use react-window for scroll virtualization in cases where
-   * there are unknown amount of columns, or many, many rows
-   */
-  virtualize?: boolean;
-  /**
    * Used to override page controls total record count when using server-side paging.
    */
   recordCount?: number;
@@ -152,35 +122,17 @@ export interface TableProps<RecordType> extends AntTableProps<RecordType> {
    */
   onRow?: AntTableProps<RecordType>['onRow'];
   /**
-   * Will render html safely if set to true, anchor tags and such. Currently
-   * only supported for virtualize == true
-   */
-  allowHTML?: boolean;
-
-  /**
    * The column that contains children to display.
    * Check https://ant.design/components/table#table for more details.
    */
   childrenColumnName?: string;
   /**
-   * The spinner shown while `loading`; antd's own when unset. Superset's
-   * tables pass Superset's spinner.
-   */
-  loadingIndicator?: ReactElement;
-  /**
-   * The body `virtualize` renders the rows with, given
-   * {@link VirtualTableProps}. Superset's tables pass their react-window body;
-   * without one the table renders every row.
+   * Renders the rows in place of antd's table, given the props the table
+   * would pass antd and its `height`. Superset's own tables pass a
+   * react-window body for long results; without one the table renders every
+   * row.
    */
   virtualTable?: ElementType;
-}
-
-/** What a `virtualTable` body receives, beside the antd table's props. */
-export interface VirtualTableProps<
-  RecordType,
-> extends AntTableProps<RecordType> {
-  height?: number;
-  allowHTML?: boolean;
 }
 
 const defaultRowSelection: Key[] = [];
@@ -288,34 +240,26 @@ export function Table<RecordType extends object>(
     selectionType = SelectionType.Disabled,
     sticky = true,
     loading = false,
-    resizable = false,
-    reorderable = false,
     usePagination = true,
     defaultPageSize = 15,
     pageSizeOptions = ['5', '15', '25', '50', '100'],
     hideData = false,
     locale,
     height,
-    virtualize = false,
     onChange = noop,
     recordCount,
     onRow,
-    allowHTML = false,
     childrenColumnName,
     expandable: expandableProp,
-    loadingIndicator,
     virtualTable: VirtualBody,
     ...rest
   } = props;
 
-  const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const [derivedColumns, setDerivedColumns] = useState(columns);
   const [pageSize, setPageSize] = useState(defaultPageSize);
   const [mergedLocale, setMergedLocale] = useState<
     Required<AntTableProps<RecordType>>['locale']
   >({ ...defaultLocale });
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>(selectedRows);
-  const interactiveTableUtils = useRef<InteractiveTableUtils | null>(null);
 
   const onSelectChange = (newSelectedRowKeys: Key[]) => {
     setSelectedRowKeys(newSelectedRowKeys);
@@ -329,20 +273,6 @@ export function Table<RecordType extends object>(
     onChange: onSelectChange,
   };
 
-  // Log use of experimental features
-  useEffect(() => {
-    if (reorderable === true) {
-      logging.warn(
-        'EXPERIMENTAL FEATURE ENABLED: The "reorderable" prop of Table is experimental and NOT recommended for use in production deployments.',
-      );
-    }
-    if (resizable === true) {
-      logging.warn(
-        'EXPERIMENTAL FEATURE ENABLED: The "resizable" prop of Table is experimental and NOT recommended for use in production deployments.',
-      );
-    }
-  }, [reorderable, resizable]);
-
   useEffect(() => {
     let updatedLocale;
     if (locale) {
@@ -353,42 +283,6 @@ export function Table<RecordType extends object>(
     }
     setMergedLocale(updatedLocale);
   }, [locale]);
-
-  useEffect(() => setDerivedColumns(columns), [columns]);
-
-  useEffect(() => {
-    if (interactiveTableUtils.current) {
-      interactiveTableUtils.current?.clearListeners();
-    }
-    const table = wrapperRef.current?.getElementsByTagName('table')[0];
-    if (table) {
-      interactiveTableUtils.current = new InteractiveTableUtils(
-        table,
-        derivedColumns,
-        setDerivedColumns,
-      );
-      if (reorderable) {
-        interactiveTableUtils?.current?.initializeDragDropColumns(
-          reorderable,
-          table,
-        );
-      }
-      if (resizable) {
-        interactiveTableUtils?.current?.initializeResizableColumns(
-          resizable,
-          table,
-        );
-      }
-    }
-    return () => {
-      interactiveTableUtils?.current?.clearListeners?.();
-    };
-    /**
-     * We DO NOT want this effect to trigger when derivedColumns changes as it will break functionality
-     * The exclusion from the effect dependencies is intentional and should not be modified
-     */
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wrapperRef, reorderable, resizable, virtualize, interactiveTableUtils]);
 
   const theme = useTheme();
 
@@ -422,9 +316,9 @@ export function Table<RecordType extends object>(
   }
 
   const sharedProps = {
-    loading: { spinning: loading ?? false, indicator: loadingIndicator },
+    loading,
     hasData: hideData ? false : data,
-    columns: derivedColumns,
+    columns,
     dataSource: hideData ? undefined : data,
     size,
     pagination: paginationSettings,
@@ -441,32 +335,26 @@ export function Table<RecordType extends object>(
     },
   };
 
-  return (
-    <div ref={wrapperRef}>
-      {!(virtualize && VirtualBody) && (
-        <StyledTable
-          {...sharedProps}
-          rowSelection={selectionTypeValue !== null ? rowSelection : undefined}
-          sticky={sticky}
-          {...rest}
-        />
-      )}
-      {virtualize && VirtualBody && (
-        <VirtualBody
-          {...sharedProps}
-          scroll={{
-            y: 300,
-            x: '100vw',
-            // To avoid jest failure by scrollTo
-            ...(process.env.WEBPACK_MODE === 'test' && {
-              scrollToFirstRowOnChange: false,
-            }),
-          }}
-          allowHTML={allowHTML}
-          {...rest}
-        />
-      )}
-    </div>
+  return VirtualBody ? (
+    <VirtualBody
+      {...sharedProps}
+      scroll={{
+        y: 300,
+        x: '100vw',
+        // To avoid jest failure by scrollTo
+        ...(process.env.WEBPACK_MODE === 'test' && {
+          scrollToFirstRowOnChange: false,
+        }),
+      }}
+      {...rest}
+    />
+  ) : (
+    <StyledTable
+      {...sharedProps}
+      rowSelection={selectionTypeValue !== null ? rowSelection : undefined}
+      sticky={sticky}
+      {...rest}
+    />
   );
 }
 

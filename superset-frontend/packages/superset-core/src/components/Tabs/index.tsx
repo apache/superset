@@ -18,7 +18,7 @@
  */
 import { Tabs as AntdTabs, TabsProps as AntdTabsProps } from 'antd';
 import type { SerializedStyles } from '@emotion/react';
-import { css, styled } from '../../theme';
+import { css } from '../../theme';
 
 export interface TabsProps extends AntdTabsProps {
   allowOverflow?: boolean;
@@ -102,11 +102,11 @@ const StyledTabs = ({
   />
 );
 
-const StyledTabPane = styled(AntdTabs.TabPane)``;
-
-const Tabs = Object.assign(StyledTabs, {
-  TabPane: StyledTabPane,
-});
+/**
+ * Superset's tabs, given their panes as `items`. Antd's `Tabs.TabPane`
+ * children are deprecated in favor of `items`, so it is not part of them.
+ */
+const Tabs = StyledTabs;
 
 export { Tabs };
 export default Tabs;

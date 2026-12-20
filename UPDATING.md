@@ -32,18 +32,21 @@ assists people when migrating to a new version.
   keyword should pass the template text positionally instead, and overrides
   should add the `/` to match (type checkers flag an override without it).
 - `Modal`, `Tabs`, `Table`, `CodeSyntaxHighlighter`, `Dropdown` (with
-  `MenuDotsDropdown` and `NoAnimationDropdown`) and `Menu` are now published
-  from `@apache-superset/core/components`, beside `Alert`, `Button` and
-  `Tooltip`, so an extension can build a dialog or an actions menu the way
-  Superset builds its own. `@superset-ui/core/components` re-exports them,
-  and keeps `MainNav` and the antd menu helper types. `copyTextToClipboard`
-  moved to `@apache-superset/core/utils`, which `@superset-ui/core` re-exports.
+  `MenuDotsDropdown` and `IconOrientation`) and `Menu` are now published from
+  `@apache-superset/core/components`, beside `Alert`, `Button` and `Tooltip`,
+  so an extension can build a dialog or an actions menu the way Superset
+  builds its own. In `@apache-superset/core`, `Menu` and `Tabs` take their
+  entries as `items` only, and `Table`'s `loading` also takes antd's spin
+  settings (`{ spinning, indicator }`); an extension's table shows antd's
+  spinner and renders every row. `@superset-ui/core/components` re-exports
+  them and keeps what only Superset uses: `NoAnimationDropdown`, `MainNav`,
+  the `Menu.Item`/`Menu.SubMenu` and `Tabs.TabPane` children, `Modal`'s
+  deprecated `bodyStyle`, and `Table`'s `virtualize`, `allowHTML`, `resizable`
+  and `reorderable` with `ETableAction` and `SUPERSET_TABLE_COLUMN`, so
+  imports from it are unchanged. `copyTextToClipboard` moved to
+  `@apache-superset/core/utils`, which `@superset-ui/core` re-exports.
   `@apache-superset/core` now depends on `@ant-design/icons`, `re-resizable`,
-  `react-draggable` and `react-syntax-highlighter`. `Table` takes two things
-  from its host: the spinner it shows while loading (`loadingIndicator`) and
-  the body `virtualize` renders with (`virtualTable`). Superset's own tables
-  pass both, as before; an extension's table shows antd's spinner and renders
-  every row.
+  `react-draggable` and `react-syntax-highlighter`.
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and

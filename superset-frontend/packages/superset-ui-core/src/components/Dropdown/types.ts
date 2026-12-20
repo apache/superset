@@ -16,9 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { FocusEvent, KeyboardEvent, ReactNode } from 'react';
+import type { DropdownProps } from '@apache-superset/core/components';
+
 export { IconOrientation } from '@apache-superset/core/components';
 export type {
   DropdownProps,
   MenuDotsDropdownProps,
-  NoAnimationDropdownProps,
 } from '@apache-superset/core/components';
+
+export interface NoAnimationDropdownProps extends DropdownProps {
+  children: ReactNode;
+  onBlur?: (e: FocusEvent<HTMLDivElement>) => void;
+  onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
+}

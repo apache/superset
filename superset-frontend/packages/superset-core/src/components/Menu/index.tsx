@@ -16,89 +16,22 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { css, styled } from '../../theme';
+import { styled } from '../../theme';
 import { Menu as AntdMenu } from 'antd';
 import { MenuProps as AntdMenuProps } from 'antd/es/menu';
 
 export type MenuProps = AntdMenuProps;
+export type MenuMode = AntdMenuProps['mode'];
 export type { ItemType, MenuItemType } from 'antd/es/menu/interface';
 
-const StyledMenuItem = styled(AntdMenu.Item)`
-  ${({ theme }) => css`
-    a {
-      text-decoration: none;
-    }
-    &.ant-menu-item {
-      div {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-      }
-      a {
-        transition: background-color ${theme.motionDurationMid};
-        &:after {
-          content: '';
-          position: absolute;
-          bottom: -2px;
-          left: 50%;
-          width: 0;
-          height: 3px;
-          opacity: 0;
-          transform: translateX(-50%);
-          transition: translate ${theme.motionDurationMid};
-        }
-        &:focus {
-          @media (max-width: 767px) {
-            background-color: ${theme.colorPrimaryBgHover};
-          }
-        }
-      }
-    }
-  `}
-`;
-
-const StyledMenu = styled(AntdMenu)`
+/**
+ * Superset's menu, given its entries as `items`. Antd's compound children
+ * (`Menu.Item`, `Menu.SubMenu`) are deprecated in favor of `items`, so they
+ * are not part of it.
+ */
+export const Menu = styled(AntdMenu)`
   &.ant-menu-horizontal {
     background-color: inherit;
     border-bottom: 1px solid transparent;
   }
 `;
-
-const StyledSubMenu = styled(AntdMenu.SubMenu)`
-  ${({ theme }) => css`
-    .ant-menu-submenu-open,
-    .ant-menu-submenu-active {
-      .ant-menu-submenu-title {
-        &:after {
-          opacity: 1;
-          width: calc(100% - 1);
-        }
-      }
-    }
-    .ant-menu-submenu-title {
-      display: flex;
-      flex-direction: row-reverse;
-      &:after {
-        content: '';
-        position: absolute;
-        bottom: -3px;
-        left: 50%;
-        width: 0;
-        height: 3px;
-        opacity: 0;
-        transform: translateX(-50%);
-        transition: all ${theme.motionDurationMid};
-      }
-    }
-  `}
-`;
-
-export type MenuMode = AntdMenuProps['mode'];
-export type MenuItem = Required<AntdMenuProps>['items'][number];
-
-export const Menu = Object.assign(StyledMenu, {
-  Item: StyledMenuItem,
-  SubMenu: StyledSubMenu,
-  Divider: AntdMenu.Divider,
-  ItemGroup: AntdMenu.ItemGroup,
-});

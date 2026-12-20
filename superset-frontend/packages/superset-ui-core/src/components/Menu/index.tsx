@@ -19,16 +19,19 @@
 import { css, styled } from '@apache-superset/core/theme';
 import { ReactElement } from 'react';
 import { Menu as AntdMenu } from 'antd';
-import { Menu } from '@apache-superset/core/components';
+import {
+  Menu as CoreMenu,
+  type MenuProps,
+} from '@apache-superset/core/components';
 
-export { Menu } from '@apache-superset/core/components';
 export type {
   ItemType,
-  MenuItem,
   MenuItemType,
   MenuMode,
   MenuProps,
 } from '@apache-superset/core/components';
+
+export type MenuItem = Required<MenuProps>['items'][number];
 
 export enum MenuItemKeyEnum {
   MenuItem = 'menu-item',
@@ -92,10 +95,82 @@ const StyledNav = styled(AntdMenu)`
   `}
 `;
 
-// The navbar's menu, on the same items as the menu extensions get.
+const StyledMenuItem = styled(AntdMenu.Item)`
+  ${({ theme }) => css`
+    a {
+      text-decoration: none;
+    }
+    &.ant-menu-item {
+      div {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      a {
+        transition: background-color ${theme.motionDurationMid};
+        &:after {
+          content: '';
+          position: absolute;
+          bottom: -2px;
+          left: 50%;
+          width: 0;
+          height: 3px;
+          opacity: 0;
+          transform: translateX(-50%);
+          transition: translate ${theme.motionDurationMid};
+        }
+        &:focus {
+          @media (max-width: 767px) {
+            background-color: ${theme.colorPrimaryBgHover};
+          }
+        }
+      }
+    }
+  `}
+`;
+
+const StyledSubMenu = styled(AntdMenu.SubMenu)`
+  ${({ theme }) => css`
+    .ant-menu-submenu-open,
+    .ant-menu-submenu-active {
+      .ant-menu-submenu-title {
+        &:after {
+          opacity: 1;
+          width: calc(100% - 1);
+        }
+      }
+    }
+    .ant-menu-submenu-title {
+      display: flex;
+      flex-direction: row-reverse;
+      &:after {
+        content: '';
+        position: absolute;
+        bottom: -3px;
+        left: 50%;
+        width: 0;
+        height: 3px;
+        opacity: 0;
+        transform: translateX(-50%);
+        transition: all ${theme.motionDurationMid};
+      }
+    }
+  `}
+`;
+
+// Core's Menu takes `items` only. Some host menus are still built from
+// children, so this Menu is a copy of core's that carries the compound
+// statics; core's own object stays without them.
+export const Menu = Object.assign(styled(CoreMenu)``, {
+  Item: StyledMenuItem,
+  SubMenu: StyledSubMenu,
+  Divider: AntdMenu.Divider,
+  ItemGroup: AntdMenu.ItemGroup,
+});
+
 export const MainNav = Object.assign(StyledNav, {
-  Item: Menu.Item,
-  SubMenu: Menu.SubMenu,
+  Item: StyledMenuItem,
+  SubMenu: StyledSubMenu,
   Divider: AntdMenu.Divider,
   ItemGroup: AntdMenu.ItemGroup,
 });

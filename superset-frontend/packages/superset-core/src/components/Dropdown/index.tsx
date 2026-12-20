@@ -16,16 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactElement, cloneElement, forwardRef } from 'react';
+import { forwardRef } from 'react';
 import { EllipsisOutlined } from '@ant-design/icons';
 import { Dropdown as AntdDropdown, DropdownProps } from 'antd';
 import { getFontSize, styled, useTheme } from '../../theme';
 import { t } from '../../translation';
-import {
-  IconOrientation,
-  type NoAnimationDropdownProps,
-  type MenuDotsDropdownProps,
-} from './types';
+import { IconOrientation, type MenuDotsDropdownProps } from './types';
 
 const MenuDots = styled.div`
   width: ${({ theme }) => theme.sizeUnit * 0.75}px;
@@ -112,23 +108,9 @@ export const MenuDotsDropdown = forwardRef<
 
 MenuDotsDropdown.displayName = 'MenuDotsDropdown';
 
-export const NoAnimationDropdown = (props: NoAnimationDropdownProps) => {
-  const { children, onBlur, onKeyDown, ...rest } = props;
-  const childrenWithProps = cloneElement(children as ReactElement, {
-    onBlur,
-    onKeyDown,
-  });
-
-  return (
-    <AntdDropdown autoFocus overlayStyle={props.overlayStyle} {...rest}>
-      {childrenWithProps}
-    </AntdDropdown>
-  );
-};
-
 export const Dropdown = (props: DropdownProps) => (
   <AntdDropdown autoFocus {...props} />
 );
 
 export { IconOrientation };
-export type { DropdownProps, NoAnimationDropdownProps, MenuDotsDropdownProps };
+export type { DropdownProps, MenuDotsDropdownProps };

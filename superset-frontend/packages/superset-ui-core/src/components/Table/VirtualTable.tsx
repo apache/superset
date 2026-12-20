@@ -33,10 +33,14 @@ import {
 import { safeHtmlSpan } from '@superset-ui/core';
 import { useTheme, styled, SupersetTheme } from '@apache-superset/core/theme';
 
-import type { VirtualTableProps } from '@apache-superset/core/components';
 import { TableSize, ETableAction } from './index';
 
-export type { VirtualTableProps };
+export interface VirtualTableProps<
+  RecordType,
+> extends AntTableProps<RecordType> {
+  height?: number;
+  allowHTML?: boolean;
+}
 
 const StyledCell = styled('div')<{ height?: number }>(
   ({ theme, height }) => `

@@ -16,36 +16,60 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { FC } from 'react';
+import { useEffect, useRef, useState, type FC } from 'react';
 import { styled } from '@apache-superset/core/theme';
+import { logging } from '@apache-superset/core/utils';
 import {
   Table as CoreTable,
-  type TableProps,
-  type VirtualTableProps,
+  type TableProps as CoreTableProps,
 } from '@apache-superset/core/components';
 import { Loading } from '@superset-ui/core/components';
-import VirtualTable from './VirtualTable';
+import InteractiveTableUtils from './utils/InteractiveTableUtils';
+import VirtualTable, { type VirtualTableProps } from './VirtualTable';
 
-/**
- * Superset's Table, published from `@apache-superset/core/components`. The
- * host's own tables lend it Superset's spinner and the react-window body that
- * `virtualize` renders with, which extensions' tables go without.
- */
-export {
-  ETableAction,
-  SelectionType,
-  SUPERSET_TABLE_COLUMN,
-  TableSize,
-} from '@apache-superset/core/components';
+export { SelectionType, TableSize } from '@apache-superset/core/components';
 export type {
   ColumnsType,
   OnChangeFunction,
   SorterResult,
   SortOrder,
   TablePaginationConfig,
-  TableProps,
-  VirtualTableProps,
 } from '@apache-superset/core/components';
+export type { VirtualTableProps };
+
+export const SUPERSET_TABLE_COLUMN = 'superset/table-column';
+
+export enum ETableAction {
+  Paginate = 'paginate',
+  Sort = 'sort',
+  Filter = 'filter',
+}
+
+/**
+ * Core's Table props, with the host's own: Superset's spinner while
+ * loading, react-window virtualization and column resizing and reordering,
+ * none of which core publishes.
+ */
+export interface TableProps<RecordType> extends CoreTableProps<RecordType> {
+  /**
+   * Controls if columns are resizable by user.
+   */
+  resizable?: boolean;
+  /**
+   * EXPERIMENTAL: Controls if columns are re-orderable by user drag drop.
+   */
+  reorderable?: boolean;
+  /**
+   * Sets the table to use react-window for scroll virtualization in cases where
+   * there are unknown amount of columns, or many, many rows
+   */
+  virtualize?: boolean;
+  /**
+   * Will render html safely if set to true, anchor tags and such. Currently
+   * only supported for virtualize == true
+   */
+  allowHTML?: boolean;
+}
 
 const StyledVirtualTable = styled(
   VirtualTable as FC<VirtualTableProps<object>>,
@@ -65,15 +89,93 @@ const StyledVirtualTable = styled(
 `,
 );
 
-export function Table<RecordType extends object>(
-  props: TableProps<RecordType>,
-) {
+const HtmlVirtualTable = (props: VirtualTableProps<object>) => (
+  <StyledVirtualTable {...props} allowHTML />
+);
+
+export function Table<RecordType extends object>({
+  columns,
+  loading = false,
+  resizable = false,
+  reorderable = false,
+  virtualize = false,
+  allowHTML = false,
+  virtualTable,
+  ...props
+}: TableProps<RecordType>) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const [derivedColumns, setDerivedColumns] = useState(columns);
+  const interactiveTableUtils = useRef<InteractiveTableUtils | null>(null);
+
+  // Log use of experimental features
+  useEffect(() => {
+    if (reorderable === true) {
+      logging.warn(
+        'EXPERIMENTAL FEATURE ENABLED: The "reorderable" prop of Table is experimental and NOT recommended for use in production deployments.',
+      );
+    }
+    if (resizable === true) {
+      logging.warn(
+        'EXPERIMENTAL FEATURE ENABLED: The "resizable" prop of Table is experimental and NOT recommended for use in production deployments.',
+      );
+    }
+  }, [reorderable, resizable]);
+
+  useEffect(() => setDerivedColumns(columns), [columns]);
+
+  useEffect(() => {
+    if (interactiveTableUtils.current) {
+      interactiveTableUtils.current?.clearListeners();
+    }
+    const table = wrapperRef.current?.getElementsByTagName('table')[0];
+    if (table) {
+      interactiveTableUtils.current = new InteractiveTableUtils(
+        table,
+        derivedColumns,
+        setDerivedColumns,
+      );
+      if (reorderable) {
+        interactiveTableUtils?.current?.initializeDragDropColumns(
+          reorderable,
+          table,
+        );
+      }
+      if (resizable) {
+        interactiveTableUtils?.current?.initializeResizableColumns(
+          resizable,
+          table,
+        );
+      }
+    }
+    return () => {
+      interactiveTableUtils?.current?.clearListeners?.();
+    };
+    /**
+     * We DO NOT want this effect to trigger when derivedColumns changes as it will break functionality
+     * The exclusion from the effect dependencies is intentional and should not be modified
+     */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wrapperRef, reorderable, resizable, virtualize, interactiveTableUtils]);
+
   return (
-    <CoreTable<RecordType>
-      loadingIndicator={<Loading />}
-      virtualTable={StyledVirtualTable}
-      {...props}
-    />
+    <div ref={wrapperRef}>
+      <CoreTable<RecordType>
+        {...props}
+        columns={derivedColumns}
+        loading={
+          typeof loading === 'object'
+            ? { indicator: <Loading />, ...loading }
+            : { spinning: loading, indicator: <Loading /> }
+        }
+        virtualTable={
+          virtualize
+            ? allowHTML
+              ? HtmlVirtualTable
+              : StyledVirtualTable
+            : virtualTable
+        }
+      />
+    </div>
   );
 }
 

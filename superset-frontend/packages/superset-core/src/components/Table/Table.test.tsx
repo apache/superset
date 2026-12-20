@@ -36,33 +36,25 @@ test('renders its rows under its columns', () => {
   expect(screen.getByRole('cell', { name: '7.9.0' })).toBeVisible();
 });
 
-test('shows the spinner its host lends while loading', () => {
+test("shows the spinner given through antd's loading settings", () => {
   render(
     <Table
       data={data}
       columns={columns}
-      loading
-      loadingIndicator={<span data-test="host-spinner" />}
+      loading={{ spinning: true, indicator: <span data-test="host-spinner" /> }}
     />,
   );
 
   expect(document.querySelector('[data-test="host-spinner"]')).not.toBeNull();
 });
 
-test('renders every row when asked to virtualize with no body to do it', () => {
-  render(<Table data={data} columns={columns} virtualize />);
-
-  expect(screen.getByRole('cell', { name: 'echarts' })).toBeVisible();
-  expect(screen.getByRole('cell', { name: 'd3' })).toBeVisible();
-});
-
-test('virtualizes through the body its host lends', () => {
-  const Body = ({ dataSource }: { dataSource?: { name: string }[] }) => (
-    <div data-test="virtual-body">{dataSource?.length} rows</div>
-  );
-  render(
-    <Table data={data} columns={columns} virtualize virtualTable={Body} />,
-  );
+test('renders its rows through the body it is given', () => {
+  const Body = ({
+    dataSource,
+  }: {
+    dataSource?: readonly { name: string }[];
+  }) => <div data-test="virtual-body">{dataSource?.length} rows</div>;
+  render(<Table data={data} columns={columns} virtualTable={Body} />);
 
   expect(screen.getByText('2 rows')).toBeVisible();
   expect(screen.queryByRole('table')).toBeNull();

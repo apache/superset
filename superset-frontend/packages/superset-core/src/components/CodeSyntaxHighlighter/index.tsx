@@ -33,7 +33,8 @@ export interface CodeSyntaxHighlighterProps {
   customStyle?: React.CSSProperties;
   showLineNumbers?: boolean;
   wrapLines?: boolean;
-  style?: any; // Override theme style if needed
+  /** A react-syntax-highlighter style, in place of the theme's. */
+  style?: { [key: string]: React.CSSProperties };
   showCopyButton?: boolean;
 }
 

@@ -16,14 +16,31 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { cloneElement, type ReactElement } from 'react';
+import { Dropdown } from '@apache-superset/core/components';
+import type { NoAnimationDropdownProps } from './types';
+
 export {
   Dropdown,
   IconOrientation,
   MenuDotsDropdown,
-  NoAnimationDropdown,
 } from '@apache-superset/core/components';
 export type {
   DropdownProps,
   MenuDotsDropdownProps,
-  NoAnimationDropdownProps,
 } from '@apache-superset/core/components';
+export type { NoAnimationDropdownProps } from './types';
+
+export const NoAnimationDropdown = (props: NoAnimationDropdownProps) => {
+  const { children, onBlur, onKeyDown, ...rest } = props;
+  const childrenWithProps = cloneElement(children as ReactElement, {
+    onBlur,
+    onKeyDown,
+  });
+
+  return (
+    <Dropdown overlayStyle={props.overlayStyle} {...rest}>
+      {childrenWithProps}
+    </Dropdown>
+  );
+};

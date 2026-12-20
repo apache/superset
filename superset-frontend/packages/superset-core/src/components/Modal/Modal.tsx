@@ -283,15 +283,9 @@ const CustomModal = ({
   draggableConfig,
   destroyOnHidden,
   openerRef,
-  bodyStyle,
-  styles: stylesProp,
+  styles,
   ...rest
 }: ModalProps) => {
-  // Convert deprecated bodyStyle to styles.body
-  const styles = useMemo(
-    () => (bodyStyle ? { ...stylesProp, body: bodyStyle } : stylesProp),
-    [bodyStyle, stylesProp],
-  );
   const draggableRef = useRef<HTMLDivElement>(null);
   // Modal position at the start of a resize gesture; see onResize below.
   const resizeBasePositionRef = useRef<{ x: number; y: number } | null>(null);

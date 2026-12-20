@@ -16,14 +16,16 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { FormInstance } from 'antd';
-import type { ModalProps } from '@apache-superset/core/components';
+import type { ModalProps as CoreModalProps } from '@apache-superset/core/components';
 
-export type {
-  ModalFuncProps,
-  ModalProps,
-} from '@apache-superset/core/components';
+export type { ModalFuncProps } from '@apache-superset/core/components';
+
+export interface ModalProps extends CoreModalProps {
+  /** @deprecated Use styles.body instead */
+  bodyStyle?: CSSProperties;
+}
 
 export interface FormModalProps extends Omit<ModalProps, 'children'> {
   children: ReactNode | ((form: FormInstance) => ReactNode);
