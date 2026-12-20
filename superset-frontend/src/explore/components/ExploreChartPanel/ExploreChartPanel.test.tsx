@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { isValidElement } from 'react';
+import React, { isValidElement, useCallback, useState } from 'react';
 import fetchMock from 'fetch-mock';
 import {
   render,
@@ -320,5 +320,31 @@ test('dashboard-bound session queries with dashboardId in the form data', async 
   expect(postChartFormData).toHaveBeenCalledTimes(1);
   expect(postChartFormData.mock.calls[0][0]).toEqual(
     expect.objectContaining({ slice_id: 318, dashboardId: 7 }),
+  );
+});
+
+test('the time range reason Retry shows loading while it retries', async () => {
+  const props = createProps({
+    timeRangeReason: 'Range is longer than 90 days.',
+  });
+  const RetryingPanel = () => {
+    const [retrying, setRetrying] = useState(false);
+    const onRetry = useCallback(() => setRetrying(true), []);
+    return (
+      <ChartContainer
+        {...props}
+        onTimeRangeReasonRetry={onRetry}
+        timeRangeRetrying={retrying}
+      />
+    );
+  };
+  render(<RetryingPanel />, { useRedux: true });
+  const retry = screen.getByRole('button', { name: 'Retry' });
+  expect(retry).not.toHaveClass('ant-btn-loading');
+
+  await userEvent.click(retry);
+
+  expect(screen.getByRole('button', { name: /Retry/ })).toHaveClass(
+    'ant-btn-loading',
   );
 });
