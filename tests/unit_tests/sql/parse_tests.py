@@ -47,6 +47,7 @@ from superset.sql.parse import (
     BaseSQLStatement,
     count_referenced_tables,
     CTASMethod,
+    end_trailing_comment,
     extract_tables_from_statement,
     find_unmatched_parenthesis,
     folds_unquoted_object_names,
@@ -11830,3 +11831,15 @@ def test_has_aliases_not_a_select() -> None:
     """A statement without an outermost SELECT can't be checked for aliases."""
     statement = SQLStatement("SHOW TABLES", "trino")
     assert statement._has_aliases("SHOW TABLES", {0: "_col0"}) is False
+
+
+def test_end_trailing_comment_already_ends_in_newline() -> None:
+    """Text that already ends in a newline is returned unchanged."""
+    sql = "SELECT 1 -- note\n"
+    assert end_trailing_comment(sql, "trino") == sql
+
+
+def test_end_trailing_comment_untokenizable() -> None:
+    """Text the engine's lexer rejects gets the newline anyway."""
+    sql = "SELECT 'abc"
+    assert end_trailing_comment(sql, "trino") == sql + "\n"
