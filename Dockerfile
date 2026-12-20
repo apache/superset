@@ -215,6 +215,18 @@ RUN if [ "${BUILD_TRANSLATIONS}" = "true" ]; then \
     rm -f /app/translations_mo/*/*/*.[po,json]
 
 ######################################################################
+# Playwright pins for the INCLUDE_CHROMIUM step in python-common
+######################################################################
+# Only the Playwright lines are pulled out of the dev lock, so the
+# python-common step that uses them (and every layer after it, `lean`'s
+# base.txt install included) stays cached when unrelated dev pins move.
+# greenlet is Playwright's one dependency; a new Playwright dependency
+# needs adding to this pattern. grep fails the build if a pin goes missing.
+FROM python-base AS playwright-constraints
+RUN --mount=type=bind,source=requirements/development.txt,target=/run/locked/development.txt \
+    grep -E "^(playwright|greenlet)==" /run/locked/development.txt > /playwright-constraints.txt
+
+######################################################################
 # Python APP common layer
 ######################################################################
 FROM python-base AS python-common
@@ -246,18 +258,16 @@ RUN mkdir -p \
 ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/share/playwright-browsers
 
 # The playwright package is installed at the version locked in
-# requirements/development.txt, used as a constraints file with its `-e`
-# lines (local editable installs, which a constraints file can't carry)
-# stripped. It's bind-mounted rather than copied because this stage runs
-# before the requirements are copied in.
+# requirements/development.txt. The pins come from the playwright-constraints
+# stage rather than the whole lock, so dev-only bumps don't invalidate this
+# step's cache (BuildKit keys a bind mount on its content even when the
+# branch that reads it doesn't run).
 ARG INCLUDE_CHROMIUM="false"
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
-    --mount=type=bind,source=requirements/development.txt,target=/run/locked/development.txt \
+    --mount=type=bind,from=playwright-constraints,source=/playwright-constraints.txt,target=/run/locked/playwright-constraints.txt \
     if [ "${INCLUDE_CHROMIUM}" = "true" ]; then \
         /app/docker/apt-install.sh libatomic1 && \
-        grep -v -- "^-e " /run/locked/development.txt > /tmp/locked-constraints.txt && \
-        uv pip install -c /tmp/locked-constraints.txt playwright && \
-        rm /tmp/locked-constraints.txt && \
+        uv pip install -c /run/locked/playwright-constraints.txt playwright && \
         playwright install-deps && \
         NODE_OPTIONS=--use-openssl-ca SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
             playwright install chromium; \
