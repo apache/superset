@@ -28,8 +28,10 @@ is every embedded guest token, since a guest token carries no scopes.
 
 import contextlib
 import logging
+import re
 import time
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -42,6 +44,7 @@ from starlette.applications import Starlette
 from superset.app import SupersetApp
 from superset.mcp_service.composite_token_verifier import CompositeTokenVerifier
 from superset.mcp_service.mcp_config import create_default_mcp_auth_factory
+from superset.utils import json
 
 JWT_SECRET = "a-strong-mcp-jwt-secret-for-scope-tests"  # noqa: S105
 JWT_AUDIENCE = "superset-mcp-scope-test"
@@ -305,3 +308,24 @@ def test_required_scopes_without_jwt_auth_warns_they_are_not_enforced(
     scope_warnings = [w for w in warnings if "MCP_REQUIRED_SCOPES" in w]
     assert scope_warnings
     assert all("not enforced" in w for w in scope_warnings)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("document", ["SECURITY.md", "ARCHITECTURE.md"])
+async def test_documented_jwt_scopes(app: SupersetApp, document: str) -> None:
+    """Verify the scope claims in the documented JWT payloads with fresh tokens."""
+    _configure(app, REQUIRED)
+    app.config.update(MCP_API_KEY_ENABLED=False, MCP_EMBEDDED_GUEST_AUTH_ENABLED=False)
+    verifier = create_default_mcp_auth_factory(app)
+    assert verifier is not None
+    path = Path(__file__).parents[3] / "superset" / "mcp_service" / document
+    blocks = re.findall(r"```json\s+(.*?)```", path.read_text(encoding="utf-8"), re.S)
+    examples = [json.loads(block) for block in blocks if '"sub"' in block]
+    assert examples
+    for claims in examples:
+        claims.update(aud=JWT_AUDIENCE, exp=int(time.time()) + 300)
+        token = jwt.encode(claims, JWT_SECRET, algorithm="HS256")
+        verified = await verifier.verify_token(token)
+        assert verified is not None
+        assert "superset:read" in verified.scopes
+        assert set(verified.scopes) <= {"superset:read", "superset:chart:write"}

@@ -91,7 +91,7 @@ start in this configuration until such a resolver is provided.
   "exp": 1735689600,
   "iat": 1735686000,
   "email": "user@company.com",
-  "scopes": ["superset:read", "superset:chart:create"]
+  "scope": "superset:read superset:chart:write"
 }
 ```
 
@@ -105,7 +105,7 @@ start in this configuration until such a resolver is provided.
 **Optional Claims**:
 - `email`: User's email address
 - `username`: Alternative to `sub` for user identification
-- `scopes`: Array of permission scopes
+- `scope` (or `scp`): Space-separated string or array of permission scopes. The verifier checks `scope` first and ignores the plural `scopes` claim.
 - `tenant_id`: Multi-tenant identifier (future use)
 
 **Token Validation Process**:
@@ -188,7 +188,7 @@ For automation and batch jobs, use service accounts instead of user credentials:
   "aud": "superset-mcp",
   "exp": 1735689600,
   "client_id": "superset-automation",
-  "scopes": ["superset:read", "superset:chart:create"]
+  "scope": "superset:read superset:chart:write"
 }
 ```
 
