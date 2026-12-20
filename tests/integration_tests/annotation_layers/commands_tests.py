@@ -32,6 +32,7 @@ from superset.commands.annotation_layer.importers.dispatcher import (
 )
 from superset.commands.exceptions import CommandInvalidError, ForbiddenError
 from superset.commands.importers.exceptions import IncorrectVersionError
+from superset.commands.importers.v1.errors import ImportAssetError
 from superset.models.annotations import Annotation, AnnotationLayer
 from superset.utils import json
 from tests.integration_tests.base_tests import SupersetTestCase
@@ -709,12 +710,18 @@ class TestImportAnnotationLayersCommand(SupersetTestCase):
                 }
             ),
         }
-        with pytest.raises(
-            ForbiddenError,
-            match="Annotation layer import requires can_write permission on Annotation",
-        ) as exc_info:
+        with pytest.raises(ImportAssetError) as exc_info:
             ImportAnnotationLayersCommand(contents).run()
+        # The refusal keeps its 403 and reason, and names the file.
         assert exc_info.value.status == 403
+        assert isinstance(exc_info.value.__cause__, ForbiddenError)
+        message = exc_info.value.message
+        assert message.startswith("Could not import annotation_layers/layer.yaml.")
+        assert (
+            "Annotation layer import requires can_write permission on Annotation"
+            in message
+        )
+        assert "Reference: " in message
         assert (
             db.session.query(AnnotationLayer).filter_by(uuid=layer_uuid).first() is None
         )
