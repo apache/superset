@@ -24,6 +24,7 @@ import {
 } from '@superset-ui/core';
 import rison from 'rison';
 import { navigateWithState } from 'src/utils/navigationUtils';
+import { stripAppRoot } from 'src/utils/pathUtils';
 import { getRangeExtraFormData } from 'src/filters/utils';
 import { SingleValueType } from 'src/filters/components/Range/SingleValueType';
 import { SelectFilterOperatorType } from 'src/filters/components/Select/types';
@@ -441,7 +442,18 @@ export function risonFiltersToString(filters: RisonFilter[]): string {
 }
 
 interface ReplaceHistory {
-  replace(location: { pathname: string; search: string }): void;
+  replace(location: { pathname: string; search: string; hash: string }): void;
+}
+
+/**
+ * Whether the filters read back the same number of clauses after a round trip
+ * through the URL. The encoding holds one entry per column (and one per column
+ * under `NOT`), so two clauses on the same column collapse into one.
+ */
+export function risonFiltersEncodeLosslessly(filters: RisonFilter[]): boolean {
+  return (
+    parseRisonFilters(risonFiltersToString(filters)).length === filters.length
+  );
 }
 
 /**
@@ -480,9 +492,13 @@ export function updateUrlWithUnmatchedFilters(
       replace: true,
     });
     if (history) {
+      // The router has `basename={applicationRoot()}` and adds the root back,
+      // so it gets the path without it. The hash carries tab and chart deep
+      // links, which hydration reads after this rewrite.
       history.replace({
-        pathname: currentUrl.pathname,
+        pathname: stripAppRoot(currentUrl.pathname),
         search: currentUrl.search,
+        hash: currentUrl.hash,
       });
     }
   } catch (error) {
