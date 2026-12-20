@@ -684,4 +684,67 @@ def test_execute_keeps_an_internal_template_error_at_500(
     )
 
     assert response.status_code == 500
+    # The engine's own message reaches the response, so a render that swallowed
+    # the failure and went on to some other 500 would not pass.
+    assert response.json["errors"][0]["message"].startswith(
+        "Internal Jinja2 template error (RuntimeError)"
+    )
     sql_json_executor.execute.assert_not_called()
+
+
+def test_execute_answers_an_unsupported_macro_return_value_with_400(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A macro whose return value can't be serialized is refused by
+    ``safe_proxy`` as a template error, so execute answers it with a 400.
+    """
+    from superset.jinja_context import ExtraCache
+
+    def url_param(self: ExtraCache, *args: Any, **kwargs: Any) -> list[object]:
+        return [object()]
+
+    mocker.patch.object(ExtraCache, "url_param", url_param)
+
+    response, sql_json_executor = _post_execute_with_template(
+        mocker, client, "SELECT '{{ url_param('foo') }}'"
+    )
+
+    assert response.status_code == 400
+    error = response.json["errors"][0]
+    assert error["error_type"] == SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR
+    assert "Unsupported return value for method url_param" in error["message"]
+    sql_json_executor.execute.assert_not_called()
+
+
+def test_render_falls_back_to_the_raw_sql_for_an_undefined_template_function(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    A call to a function the template context doesn't have (a dbt-style
+    ``ref(...)``, say) is not a render failure: ``render`` hands back the
+    query's own SQL, trimmed, rather than raising.
+    """
+    from superset.jinja_context import get_template_processor
+    from superset.models.core import Database
+    from superset.sqllab.query_render import SqlQueryRenderImpl
+
+    mocker.patch(
+        "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    execution_context = MagicMock()
+    execution_context.template_params = {}
+    execution_context.allowed_partition_tables = None
+    query = execution_context.query
+    query.sql = "SELECT * FROM {{ ref('orders') }};"
+    query.database = Database(id=1, database_name="db", sqlalchemy_uri="sqlite://")
+    query.catalog = None
+    query.schema = None
+
+    rendered = SqlQueryRenderImpl(get_template_processor).render(execution_context)
+
+    assert rendered == "SELECT * FROM {{ ref('orders') }}"

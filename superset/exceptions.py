@@ -219,7 +219,8 @@ class SupersetTemplateException(SupersetException):
 
 class SupersetTemplateEngineException(SupersetTemplateException):
     """A failure inside the template engine itself rather than in the
-    template's own expressions, so callers can answer it as a server error."""
+    template's own expressions. The subclass lets callers tell an engine
+    failure apart from a template error; it keeps the parent's status."""
 
 
 class SpatialException(SupersetException):
