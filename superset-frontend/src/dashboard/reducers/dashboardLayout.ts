@@ -22,6 +22,10 @@ import {
   NEW_COMPONENTS_SOURCE_ID,
   DASHBOARD_HEADER_ID,
 } from '../util/constants';
+import {
+  fillTabUrlNames,
+  preserveTabUrlNamesOnMove,
+} from '../util/tabUrlNames';
 import componentIsResizable from '../util/componentIsResizable';
 import findParentId from '../util/findParentId';
 import getComponentWidthFromDrop from '../util/getComponentWidthFromDrop';
@@ -264,13 +268,13 @@ const actionHandlers: Record<
 
     // move children of current root to be children of the dragging tab
     const rootComponent = state[DASHBOARD_ROOT_ID];
-    const topLevelId = rootComponent.children[0];
+    const [topLevelId] = rootComponent.children;
     const topLevelComponent = state[topLevelId];
 
     if (source.id !== NEW_COMPONENTS_SOURCE_ID) {
       // component already exists
       const draggingTabs = state[dragging.id];
-      const draggingTabId = draggingTabs.children[0];
+      const [draggingTabId] = draggingTabs.children;
       const draggingTab = state[draggingTabId];
 
       // move all children except the one that is dragging
@@ -327,7 +331,7 @@ const actionHandlers: Record<
 
   [DELETE_TOP_LEVEL_TABS](state: DashboardLayout): DashboardLayout {
     const rootComponent = state[DASHBOARD_ROOT_ID];
-    const topLevelId = rootComponent.children[0];
+    const [topLevelId] = rootComponent.children;
     const topLevelTabs = state[topLevelId];
 
     if (topLevelTabs.type !== TABS_TYPE) return state;
@@ -361,6 +365,7 @@ const actionHandlers: Record<
       ...state,
     };
 
+    fillTabUrlNames(nextState);
     updateComponentParentsList({
       currentComponent: nextState[DASHBOARD_ROOT_ID],
       layout: nextState,
@@ -395,6 +400,10 @@ export default function layoutReducer(
   if (action.type in actionHandlers) {
     const handler = actionHandlers[action.type];
     const nextState = handler(state, action);
+
+    if (nextState !== state && action.type !== HYDRATE_DASHBOARD) {
+      preserveTabUrlNamesOnMove(nextState, state);
+    }
 
     // Update parents list after any layout change
     if (nextState !== state && nextState[DASHBOARD_ROOT_ID]) {

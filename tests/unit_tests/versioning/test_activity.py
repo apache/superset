@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Unit tests for ``superset.versioning.activity`` pure helpers (sc-107283).
+"""Unit tests for ``superset.versioning.activity`` pure helpers.
 
 No app context, no DB, no Flask. Covers the helpers that can be exercised
 in isolation: window intersection, scope resolution branching, entity-
@@ -926,8 +926,7 @@ def test_summary_without_entity_name_drops_colon() -> None:
 
 
 def test_changed_by_returns_none_when_no_user_attached() -> None:
-    """Saves from CLI/Celery/import have no Flask user (sc-103156 §Session
-    2026-05-18 clarification)."""
+    """Saves from CLI/Celery/import have no Flask user."""
     assert _changed_by_dict({"changed_by_id": None}) is None
 
 
@@ -952,7 +951,7 @@ def test_changed_by_projects_only_display_fields() -> None:
 def test_impact_for_record_dashboard_path_dataset_related_uses_charts() -> None:
     """The only path/related shape that carries impact: ``Dashboard`` →
     ``SqlaTable``. Count and names both come from the pre-batched lookup
-    (sc-119775: the tooltip needs the names, not just the count)."""
+    (the tooltip needs the names, not just the count)."""
     record = {"entity_kind": "dataset", "entity_id": 5, "transaction_id": 100}
     charts: list[ChartRef] = [
         {"id": 11, "name": "Alpha"},
@@ -1038,7 +1037,7 @@ def test_impact_for_record_caps_affected_charts_but_not_the_count() -> None:
 def test_related_record_impact_payload_carries_affected_charts() -> None:
     """End-to-end through record decoration: a dashboard-path dataset
     record's wire ``impact`` carries the affected chart names alongside
-    the count (sc-119775 — the rollup tooltip's data source)."""
+    the count (the rollup tooltip's data source)."""
     record = {
         "entity_kind": "dataset",
         "entity_id": 5,
@@ -1198,7 +1197,7 @@ def test_parser_error_is_a_value_error() -> None:
 
 def test_metric_prefix_matches_versioning_namespace_convention() -> None:
     """T050: cross-coupling sanity. The activity-view's instrumentation
-    prefix (``superset.activity_view.*``) must be a sibling of sc-103156's
+    prefix (``superset.activity_view.*``) must be a sibling of the versioning feature's
     eventual ``superset.versioning.*`` namespace, not nested under
     a different root. Both endpoint families belong to the versioning
     feature; their metrics should be discoverable from one Grafana
@@ -1213,7 +1212,7 @@ def test_metric_prefix_matches_versioning_namespace_convention() -> None:
     assert _METRIC_PREFIX == "superset.activity_view", (
         f"Activity-view metrics prefix changed from "
         f"'superset.activity_view' to {_METRIC_PREFIX!r}. If this was "
-        "intentional, update sc-103156's FR-027 instrumentation to "
+        "intentional, update the versioning instrumentation to "
         "match the new convention OR document the new naming in plan §D-17."
     )
     # Sibling-namespace check: starts with the versioning-feature root.
@@ -1368,7 +1367,7 @@ def test_record_matches_falsy_values_and_json_form() -> None:
 
 def test_record_matches_searches_author_name() -> None:
     """The q filter also matches the change author's display name from the
-    projected ``changed_by`` DTO (sc-119374: author-scoped search returned
+    projected ``changed_by`` DTO (author-scoped search returned
     "No actions found" because the author was absent from the haystack)."""
     from superset.versioning.activity.orchestrator import _record_matches
 
@@ -1394,8 +1393,8 @@ def test_record_matches_searches_author_name() -> None:
 def test_record_matches_author_partial_and_missing_name() -> None:
     """A user with only one name part still matches on it, and a record
     whose author is redacted/absent (``changed_by`` is None — the
-    tombstoned-related-entity security contract) contributes no author
-    text and is not matchable by author."""
+    tombstoned-related-entity security contract) is not matchable by the
+    hidden name, only by the label it is shown with."""
     from superset.versioning.activity.orchestrator import _record_matches
 
     first_only = {
@@ -1413,13 +1412,60 @@ def test_record_matches_author_partial_and_missing_name() -> None:
     assert not _record_matches(redacted, "ada")
 
     # A present DTO with both name parts null (a user row with no names) is
-    # distinct from redaction: it yields an empty author name and is likewise
-    # unsearchable by author, without matching on the literal 'None'.
+    # distinct from redaction: it is shown as "Unknown user" and never
+    # matches on the literal 'None'.
     nameless = {
         **first_only,
         "changed_by": {"id": 3, "first_name": None, "last_name": None},
     }
     assert not _record_matches(nameless, "none")
+
+
+def test_record_matches_the_author_labels_the_panel_shows() -> None:
+    """A change with no author is shown as "System", and one by a user with
+    no name as "Unknown user"; searching either label finds it. A redacted
+    author still matches only the label, never the hidden name."""
+    from superset.versioning.activity.orchestrator import _record_matches
+
+    named: dict[str, Any] = {
+        "summary": "",
+        "entity_name": "",
+        "kind": "field",
+        "path": [],
+        "from_value": None,
+        "to_value": None,
+        "changed_by": {"id": 2, "first_name": "Ada", "last_name": "Lovelace"},
+    }
+    no_author: dict[str, Any] = {**named, "changed_by": None}
+    nameless: dict[str, Any] = {
+        **named,
+        "changed_by": {"id": 3, "first_name": None, "last_name": ""},
+    }
+
+    assert _record_matches(no_author, "system")
+    assert _record_matches(nameless, "Unknown user")
+    assert _record_matches(nameless, "unknown")
+    assert not _record_matches(no_author, "unknown user")
+    assert not _record_matches(nameless, "system")
+    assert not _record_matches(no_author, "ada")
+    assert _record_matches(named, "lovelace")
+    assert not _record_matches(named, "system")
+    assert not _record_matches(named, "unknown user")
+
+
+def test_record_matches_the_translated_author_label() -> None:
+    """The labels are matched as translated for the user, as the panel
+    shows them, not as their English source text."""
+    from superset.versioning.activity.orchestrator import _record_matches
+
+    translated: dict[str, str] = {"System": "Système"}
+    record: dict[str, Any] = {"kind": "field", "changed_by": None}
+    with patch(
+        "superset.versioning.activity.orchestrator._",
+        side_effect=lambda text: translated.get(text, text),
+    ):
+        assert _record_matches(record, "système")
+        assert not _record_matches(record, "system")
 
 
 def test_build_summary_meta_headline_branches() -> None:
@@ -1453,7 +1499,7 @@ def test_build_summary_meta_headline_branches() -> None:
 
 
 def test_attachment_windows_closes_at_detach() -> None:
-    """sc-119770: a chart removed from a dashboard is bounded at the detach
+    """A chart removed from a dashboard is bounded at the detach
     transaction, not left open-ended. Continuum never closes an association
     shadow row's end_transaction_id, so the detach boundary is the DELETE
     row's transaction id — an INSERT at t1 paired with a DELETE at t3 yields
@@ -1541,7 +1587,7 @@ def _slice_row(
 
 
 def test_collect_attached_charts_excludes_chart_removed_before_target() -> None:
-    """sc-119907: a chart attached@1 and removed@5 must NOT be collected for a
+    """A chart attached@1 and removed@5 must NOT be collected for a
     dataset rollup at target_tx=10. Its attachment window [1, 5) does not
     contain 10, even though its (never-closed) association shadow row would
     pass a naive end_transaction_id validity filter."""
@@ -1589,11 +1635,11 @@ def test_collect_attached_charts_ignores_slice_never_on_dashboard() -> None:
     assert _collect_attached_charts_at(attach_windows, slice_rows, {100: [3]}) == {}
 
 
-# ---- batch_chart_impacts bind-variable floor (sc-119907) -----------------
+# ---- batch_chart_impacts bind-variable floor -----------------
 
 
 def test_batch_chart_impacts_stays_under_sqlite_bind_floor(app_context: None) -> None:
-    """sc-119907: a wide dashboard (many member charts AND many requested
+    """A wide dashboard (many member charts AND many requested
     datasets) must not build a slice-scan statement that exceeds SQLite's 999
     bind-variable floor. The member-id IN is chunked; the requested-dataset IN
     is dropped to Python-side filtering when it would not co-bind under the

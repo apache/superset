@@ -55,7 +55,7 @@ from superset.db_engine_specs.exceptions import (
 )
 from superset.errors import SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException
-from superset.sql.parse import SQLScript, Table
+from superset.sql.parse import LimitMethod, SQLScript, Table
 from superset.superset_typing import FetchedRows, ResultSetColumnType
 from superset.utils import core as utils, json
 from superset.utils.fetch_memory_cap import is_fetch_memory_cap_disabled
@@ -69,6 +69,7 @@ logger = logging.getLogger(__name__)
 try:
     import google.auth
     from google.cloud import bigquery
+    from google.cloud.bigquery import dbapi as bigquery_dbapi
     from google.oauth2 import service_account
 
     dependencies_installed = True
@@ -464,10 +465,73 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         cls, cursor: Any, limit: int | None = None
     ) -> list[tuple[Any, ...]]:
         """Fetch without the memory budget, up to ``limit`` rows."""
-        data = super().fetch_data(cursor, limit)
-        if data and type(data[0]).__name__ == "Row":
-            data = [r.values() for r in data]  # type: ignore
+        data = cls._fetch_storage_arrow_rows(cursor, limit)
+        if data is None:
+            data = super().fetch_data(cursor, limit)
+            if data and type(data[0]).__name__ == "Row":
+                data = [r.values() for r in data]  # type: ignore
         cls._record_fetch_memory_limit(len(data), False)
+        return data
+
+    @classmethod
+    def _fetch_storage_arrow_rows(
+        cls, cursor: Any, limit: int | None = None
+    ) -> list[tuple[Any, ...]] | None:
+        """
+        Read every row through the BigQuery Storage API, a column at a time.
+
+        The DB-API cursor reads the same Arrow record batches from a single
+        Storage API stream, but converts each cell on its own (``as_py``) and
+        builds a ``Row`` per row; on a large download that is most of the
+        fetch time. Converting whole columns with ``to_pylist`` gives the same
+        values, in the same order, several times faster.
+
+        Returns ``None``, leaving the fetch to the DB-API, unless ``cursor`` is
+        a BigQuery DB-API cursor that has not started fetching and would read
+        through the Storage API: the REST fallback converts values through a
+        different path, so it stays with the DB-API.
+        """
+        if not dependencies_installed or cls.column_type_mutators:
+            return None
+        if not isinstance(cursor, bigquery_dbapi.Cursor) or not cursor.description:
+            return None
+        # Private DB-API state, read defensively (see ``_get_cursor_schema``).
+        rows = getattr(cursor, "_query_rows", None)
+        bqstorage_client = getattr(cursor.connection, "_bqstorage_client", None)
+        should_use_bqstorage = getattr(rows, "_should_use_bqstorage", None)
+        table_project = getattr(getattr(rows, "_table", None), "project", None)
+        if (
+            rows is None
+            or bqstorage_client is None
+            or should_use_bqstorage is None
+            or getattr(cursor, "_query_data", None) is not None
+            # The DB-API opens the read session in the result table's project
+            # and ``to_arrow_iterable`` in the client's; read only where they
+            # are the same, so permissions and billing do not move.
+            or table_project is None
+            or table_project != getattr(rows, "_billing_project", None)
+            or not should_use_bqstorage(bqstorage_client, create_bqstorage_client=False)
+        ):
+            return None
+
+        # Same limit handling as ``BaseEngineSpec.fetch_data``.
+        max_rows = limit if cls.limit_method == LimitMethod.FETCH_MANY else None
+        data: list[tuple[Any, ...]] = []
+        try:
+            # One stream keeps the DB-API's row order.
+            for batch in rows.to_arrow_iterable(
+                bqstorage_client=bqstorage_client, max_stream_count=1
+            ):
+                columns = [column.to_pylist() for column in batch.columns]
+                data.extend(zip(*columns, strict=True))
+                if max_rows and len(data) >= max_rows:
+                    del data[max_rows:]
+                    break
+        except Exception as ex:
+            raise cls.get_dbapi_mapped_exception(ex) from ex
+        # The rows are consumed: a later fetch returns nothing, as after
+        # ``fetchall``.
+        cursor._query_data = iter(())
         return data
 
     @classmethod
@@ -915,7 +979,9 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             try:
                 projects = list(client.list_projects())
             except (Forbidden, TooManyRequests) as ex:
-                if isinstance(ex, Forbidden) and "quota" not in str(ex).lower():
+                if isinstance(ex, Forbidden) and not {
+                    error.get("reason") for error in ex.errors
+                } & {"quotaExceeded", "rateLimitExceeded"}:
                     raise
                 raise SupersetDBAPIOperationalError(
                     __(

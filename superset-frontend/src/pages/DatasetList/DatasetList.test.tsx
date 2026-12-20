@@ -275,7 +275,7 @@ test('API call includes correct page size', async () => {
   await waitFor(() => {
     const calls = fetchMock.callHistory.calls(API_ENDPOINTS.DATASETS);
     expect(calls.length).toBeGreaterThan(0);
-    const { url } = calls[0];
+    const [{ url }] = calls;
     expect(url).toContain('page_size');
   });
 });
@@ -294,7 +294,6 @@ test('typing in name filter updates input value and triggers API with decoded se
   // Type in search box and press Enter to trigger search
   await userEvent.type(searchInput, 'sales{enter}');
 
-  // Verify input value updated
   await waitFor(() => {
     expect(searchInput).toHaveValue('sales');
   });
@@ -308,7 +307,6 @@ test('typing in name filter updates input value and triggers API with decoded se
       // Get latest API call
       const { url } = calls[calls.length - 1];
 
-      // Verify URL contains search filter
       expect(url).toContain('filters');
 
       // Extract and decode rison query param using URL parser
@@ -493,7 +491,6 @@ test('displays datasets with warning_markdown', async () => {
     expect(screen.getByText(datasetWithWarning.table_name)).toBeInTheDocument();
   });
 
-  // Verify the dataset row exists
   const datasetRow = screen
     .getByText(datasetWithWarning.table_name)
     .closest('tr');
@@ -501,7 +498,7 @@ test('displays datasets with warning_markdown', async () => {
 });
 
 test('displays dataset with multiple editors', async () => {
-  const datasetWithEditors = mockDatasets[1];
+  const [, datasetWithEditors] = mockDatasets;
 
   mockDatasetListEndpoints({
     result: [datasetWithEditors],
@@ -514,7 +511,6 @@ test('displays dataset with multiple editors', async () => {
     expect(screen.getByText(datasetWithEditors.table_name)).toBeInTheDocument();
   });
 
-  // Verify row exists with the dataset
   const datasetRow = screen
     .getByText(datasetWithEditors.table_name)
     .closest('tr');
@@ -522,7 +518,7 @@ test('displays dataset with multiple editors', async () => {
 });
 
 test('displays ModifiedInfo with humanized date', async () => {
-  const datasetWithModified = mockDatasets[0]; // changed_by_name: 'John Doe', changed_on: '1 day ago'
+  const [datasetWithModified] = mockDatasets; // changed_by_name: 'John Doe', changed_on: '1 day ago'
 
   mockDatasetListEndpoints({
     result: [datasetWithModified],
@@ -544,7 +540,7 @@ test('displays ModifiedInfo with humanized date', async () => {
 });
 
 test('dataset name links to Explore with correct explore_url', async () => {
-  const dataset = mockDatasets[0]; // explore_url: '/explore/?datasource=1__table'
+  const [dataset] = mockDatasets; // explore_url: '/explore/?datasource=1__table'
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -562,7 +558,7 @@ test('dataset name links to Explore with correct explore_url', async () => {
 
 test('shows RLS badge when dataset has rls_filters', async () => {
   // mockDatasets[5] is 'Restricted Sales' with one rls_filter
-  const dataset = mockDatasets[5];
+  const [, , , , , dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
   renderDatasetList(mockAdminUser);
@@ -579,7 +575,7 @@ test('shows RLS badge when dataset has rls_filters', async () => {
 
 test('does not show RLS badge when dataset has no rls_filters', async () => {
   // mockDatasets[0] has no rls_filters field
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
   renderDatasetList(mockAdminUser);
@@ -855,6 +851,46 @@ test('semantic-view creation link opens the semantic-view modal', async () => {
         ).has('create'),
       ).toBe(false),
     );
+  } finally {
+    window.featureFlags = previousFlags;
+  }
+});
+
+test('semantic-view creation link selects the layer it names', async () => {
+  const previousFlags = window.featureFlags;
+  window.featureFlags = {
+    ...previousFlags,
+    [FeatureFlag.SemanticLayers]: true,
+  };
+  try {
+    // The semantic view dialog lists layers without a query string.
+    fetchMock.get('glob:*/api/v1/semantic_layer/', {
+      result: [{ uuid: 'layer-1', name: 'New layer' }],
+    });
+    fetchMock.post('glob:*/api/v1/semantic_layer/layer-1/schema/runtime', {
+      result: { properties: {} },
+    });
+    fetchMock.post('glob:*/api/v1/semantic_layer/layer-1/views', {
+      result: [],
+    });
+    renderDatasetList(
+      mockAdminUser,
+      {},
+      {},
+      '/tablemodelview/list/?create=semantic_view&semantic_layer=layer-1',
+      <LocationSearch />,
+    );
+    const select = await screen.findByRole('combobox', {
+      name: 'Semantic layer',
+    });
+    await waitFor(() =>
+      expect(select.closest('.ant-select')).toHaveTextContent('New layer'),
+    );
+    const search = new URLSearchParams(
+      screen.getByTestId('location-search').textContent ?? '',
+    );
+    expect(search.has('create')).toBe(false);
+    expect(search.has('semantic_layer')).toBe(false);
   } finally {
     window.featureFlags = previousFlags;
   }

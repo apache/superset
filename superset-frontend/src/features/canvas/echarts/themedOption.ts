@@ -63,6 +63,40 @@ const COMPONENTS: Record<string, (theme: SupersetTheme) => Option> = {
   visualMap: theme => ({ textStyle: { color: theme.colorTextSecondary } }),
 };
 
+const items = (value: unknown): Option[] =>
+  (Array.isArray(value) ? value : [value]).filter(isPlainObject) as Option[];
+
+/**
+ * A cartesian grid as tight as Superset's own ECharts charts, with axis
+ * labels kept inside it and flush with the card's title on the left. Room is
+ * left for a legend or a slider zoom where the option has one.
+ */
+const grid = (option: Option, theme: SupersetTheme): Option => {
+  const edge = theme.sizeUnit * 5;
+  // The defaults always add a legend, so one is drawn even when the option
+  // names none.
+  const legends = (
+    option.legend === undefined ? [{}] : items(option.legend)
+  ).filter(legend => legend.show !== false);
+  // ECharts 6 puts an unplaced legend at the bottom, and the chrome's
+  // "bottom" position sets `top: 'bottom'` rather than `bottom`.
+  const atBottom = (legend: Option) =>
+    legend.bottom !== undefined ||
+    legend.top === undefined ||
+    legend.top === 'bottom';
+  const legendAt = (side: 'top' | 'bottom') =>
+    legends.some(legend => (side === 'top') !== atBottom(legend));
+  const slider = items(option.dataZoom).some(zoom => zoom.type === 'slider');
+  return {
+    top: legendAt('top') ? edge * 2 : edge,
+    right: edge,
+    bottom: slider || legendAt('bottom') ? edge * 3 : edge,
+    left: 0,
+    outerBoundsMode: 'same',
+    outerBoundsContain: 'axisLabel',
+  };
+};
+
 // Arrays in a later source replace earlier ones; an object merged onto an
 // array applies to each item, as for Superset's own ECharts charts.
 const merge = (...sources: unknown[]): Option => {
@@ -108,6 +142,44 @@ function themedSeries(item: unknown, theme: SupersetTheme): unknown {
     },
   };
   return merge(defaults, series);
+}
+
+type LegendSide = 'top' | 'bottom' | 'left' | 'right';
+
+/** The side of the chart the (first) legend sits on, if one is shown. */
+function legendSide(legend: unknown): LegendSide | undefined {
+  const first = Array.isArray(legend) ? legend[0] : legend;
+  if (!isPlainObject(first)) return undefined;
+  const { show, orient, top, left, right } = first as Option;
+  if (show === false) return undefined;
+  if (orient === 'vertical' || top === 'middle') {
+    return left === 'right' || (left === undefined && right !== undefined)
+      ? 'right'
+      : 'left';
+  }
+  // ECharts places a horizontal legend at the bottom unless `top` is set.
+  return top === undefined || top === 'bottom' ? 'bottom' : 'top';
+}
+
+// ECharts centers a pie in the whole chart, so its outside labels can run
+// under a legend. Moved away from the legend instead.
+const PIE_CENTER: Record<LegendSide, string[]> = {
+  top: ['50%', '56%'],
+  bottom: ['50%', '44%'],
+  left: ['58%', '50%'],
+  right: ['42%', '50%'],
+};
+
+function pieLayout(item: unknown, side: LegendSide | undefined): unknown {
+  if (
+    !isPlainObject(item) ||
+    (item as Option).type !== 'pie' ||
+    (item as Option).center !== undefined ||
+    (item as Option).radius !== undefined
+  ) {
+    return item;
+  }
+  return side ? { ...(item as Option), center: PIE_CENTER[side] } : item;
 }
 
 const withColor = (item: Option, color: string | undefined): Option => {
@@ -179,6 +251,7 @@ export function themedOption(
       subtextStyle: { color: theme.colorTextSecondary },
     },
     legend: {
+      type: 'scroll',
       textStyle: { color: theme.colorTextSecondary },
       pageTextStyle: { color: theme.colorTextSecondary },
       pageIconColor: theme.colorTextSecondary,
@@ -198,12 +271,19 @@ export function themedOption(
   Object.entries(COMPONENTS).forEach(([key, style]) => {
     if (option[key] !== undefined) defaults[key] = style(theme);
   });
-  const themed = merge(defaults, option, theme.echartsOptionsOverrides ?? {});
+  const overrides = theme.echartsOptionsOverrides ?? {};
+  if (option.xAxis !== undefined || option.yAxis !== undefined) {
+    // Laid out around the legend as drawn, which the theme can place.
+    defaults.grid = grid(merge(option, overrides), theme);
+  }
+  const themed = merge(defaults, option, overrides);
   const { series } = themed;
+  const side = legendSide(themed.legend);
+  const style = (item: unknown) => pieLayout(themedSeries(item, theme), side);
   if (Array.isArray(series)) {
-    themed.series = series.map(item => themedSeries(item, theme));
+    themed.series = series.map(style);
   } else if (isPlainObject(series)) {
-    themed.series = themedSeries(series, theme);
+    themed.series = style(series);
   }
   return themed;
 }
