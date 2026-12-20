@@ -36,6 +36,7 @@ from superset.commands.importers.v1.utils import (
 )
 from superset.commands.query.delete import DeleteSavedQueryCommand
 from superset.commands.query.exceptions import (
+    SavedQueryDatabaseNotAccessibleError,
     SavedQueryDeleteFailedError,
     SavedQueryLabelDuplicateError,
     SavedQueryNotFoundError,
@@ -43,6 +44,7 @@ from superset.commands.query.exceptions import (
 from superset.commands.query.export import ExportSavedQueriesCommand
 from superset.commands.query.importers.dispatcher import ImportSavedQueriesCommand
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
+from superset.daos.database import DatabaseDAO
 from superset.daos.query import SavedQueryDAO
 from superset.databases.filters import DatabaseFilter
 from superset.extensions import db, event_logger
@@ -210,7 +212,39 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
         item.user = g.user
         if item.label:
             item.label = item.label.strip()
+        self._validate_database_access(item)
         self._validate_label_uniqueness(item)
+
+    def _validate_database_access(self, item: SavedQuery) -> None:
+        """
+        Reject attaching a saved query to a database the caller cannot access.
+
+        ``db_id`` is client-writable on create and update, while the related
+        field endpoint only ever offers databases inside the caller's
+        ``DatabaseFilter`` scope. Without this check a direct API call could
+        attach a saved query to any database and then read its name back from
+        list/show responses, or its full configuration from the saved query
+        export, which bundles the database. Resolving through
+        ``DatabaseDAO.find_by_id`` applies that same scope, so database,
+        catalog, schema and datasource grants all count, and a missing id is
+        indistinguishable from an inaccessible one.
+
+        An update that leaves ``db_id`` untouched is not checked, so a saved
+        query whose owner has since lost the grant remains editable; only
+        choosing a database is gated.
+        """
+        if item.db_id is None:
+            return
+        if item.id is not None and not inspect(item).attrs.db_id.history.has_changes():
+            return
+        with db.session.no_autoflush:
+            database = DatabaseDAO.find_by_id(item.db_id)
+        if database is None:
+            # The loaded item already carries the rejected value; discard it so
+            # a later commit on this session (e.g. event logging) cannot persist
+            # the repoint.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            raise SavedQueryDatabaseNotAccessibleError()
 
     def _validate_label_uniqueness(self, item: SavedQuery) -> None:
         """

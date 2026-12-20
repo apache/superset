@@ -901,6 +901,84 @@ class TestSavedQueryApi(SupersetTestCase):
         finally:
             self._delete_saved_queries_by_label("legacy label")
 
+    def test_create_saved_query_on_inaccessible_database(self) -> None:
+        """
+        Saved Query API: Test create rejects a database the caller has no
+        grant for, so its configuration cannot be read back through the
+        saved query or its export
+        """
+        inaccessible_db = Database(
+            database_name="inaccessible_db", sqlalchemy_uri="sqlite://"
+        )
+        db.session.add(inaccessible_db)
+        db.session.commit()
+        self.login(GAMMA_SQLLAB_USERNAME)
+        try:
+            rv = self._post_saved_query("inaccessible label", inaccessible_db.id)
+            assert rv.status_code == 422
+            assert "not accessible" in rv.data.decode("utf-8")
+            assert (
+                db.session.query(SavedQuery)
+                .filter(SavedQuery.label == "inaccessible label")
+                .count()
+                == 0
+            )
+        finally:
+            self._delete_saved_queries_by_label("inaccessible label")
+            db.session.delete(inaccessible_db)
+            db.session.commit()
+
+    def test_create_saved_query_on_missing_database(self) -> None:
+        """
+        Saved Query API: Test create rejects a nonexistent database with the
+        same response as an inaccessible one
+        """
+        max_id = db.session.query(func.max(Database.id)).scalar() or 0
+        self.login(GAMMA_SQLLAB_USERNAME)
+        try:
+            rv = self._post_saved_query("missing label", max_id + 1000)
+            assert rv.status_code == 422
+            assert "not accessible" in rv.data.decode("utf-8")
+        finally:
+            self._delete_saved_queries_by_label("missing label")
+
+    def test_update_saved_query_repoint_to_inaccessible_database(self) -> None:
+        """
+        Saved Query API: Test update rejects repointing a saved query at a
+        database the caller has no grant for, while an edit that leaves the
+        database untouched stays allowed
+        """
+        inaccessible_db = Database(
+            database_name="inaccessible_db", sqlalchemy_uri="sqlite://"
+        )
+        db.session.add(inaccessible_db)
+        db.session.commit()
+        saved_query = self.insert_default_saved_query(
+            label="repoint label", username=GAMMA_SQLLAB_USERNAME
+        )
+        original_db_id = saved_query.db_id
+        self.login(GAMMA_SQLLAB_USERNAME)
+        try:
+            rv = self.client.put(
+                f"api/v1/saved_query/{saved_query.id}",
+                json={"db_id": inaccessible_db.id},
+            )
+            assert rv.status_code == 422
+            assert "not accessible" in rv.data.decode("utf-8")
+            db.session.expire_all()
+            model = db.session.query(SavedQuery).get(saved_query.id)
+            assert model.db_id == original_db_id
+
+            rv = self.client.put(
+                f"api/v1/saved_query/{saved_query.id}",
+                json={"description": "edited"},
+            )
+            assert rv.status_code == 200
+        finally:
+            self._delete_saved_queries_by_label("repoint label")
+            db.session.delete(inaccessible_db)
+            db.session.commit()
+
     @pytest.mark.usefixtures("create_saved_queries")
     def test_update_saved_query_blank_label(self) -> None:
         """

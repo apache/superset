@@ -43,3 +43,9 @@ class SavedQueryInvalidError(CommandInvalidError):
 class SavedQueryLabelDuplicateError(CommandException):
     status = 422
     message = _("A saved query with this name already exists")
+
+
+class SavedQueryDatabaseNotAccessibleError(CommandInvalidError):
+    # One message for a missing database and for one the caller has no grant
+    # for, so the response cannot be used to enumerate database ids.
+    message = _("The database does not exist or is not accessible.")
