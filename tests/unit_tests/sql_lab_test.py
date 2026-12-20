@@ -3334,6 +3334,111 @@ def test_execute_query_recovers_from_dropped_connection(
     engine.dispose()
 
 
+@pytest.mark.parametrize(
+    ("sql", "engine", "preserved", "cap_in_sql"),
+    [
+        # SQL Server derived tables reject unnamed/duplicate output
+        # columns, so these cannot be wrapped: the cap is a no-op in SQL
+        # (rows are still capped when fetching) and that must be logged.
+        ("SELECT TOP 10 PERCENT * FROM t ORDER BY x", "mssql", "TOP 10 PERCENT", False),
+        ("SELECT TOP 10 WITH TIES * FROM t ORDER BY x", "mssql", "WITH TIES", False),
+        # Elsewhere the statement is wrapped, so the cap does apply in SQL
+        # around the preserved non-fixed limit.
+        (
+            "SELECT * FROM t ORDER BY x FETCH FIRST 10 ROWS WITH TIES",
+            "postgres",
+            "WITH TIES",
+            True,
+        ),
+        ("SELECT * FROM t LIMIT 5 + 5", "postgres", "5 + 5", True),
+        ("SELECT * FROM t LIMIT ALL", "postgres", "LIMIT ALL", True),
+    ],
+)
+def test_apply_limit_preserves_non_fixed_sql_limit(
+    app: SupersetApp,
+    caplog: pytest.LogCaptureFixture,
+    sql: str,
+    engine: str,
+    preserved: str,
+    cap_in_sql: bool,
+) -> None:
+    """The dropdown cap must never enlarge a non-fixed limit written in SQL.
+
+    ``TOP ... PERCENT``, ``WITH TIES``, expression limits and ``LIMIT ALL``
+    are not fixed row counts, so ``get_limit_value()`` returns ``None`` and
+    ``query.limit`` holds only the dropdown value. Replacing the clause with
+    ``LIMIT <dropdown> + 1`` silently returns a different result set than
+    the query asks for. Where the cap cannot be expressed in SQL at all it
+    is a no-op on the statement, and that is logged as a warning instead of
+    passing silently.
+    """
+    from superset.sql.parse import LimitMethod
+    from superset.sql_lab import apply_limit
+
+    query = MagicMock()
+    query.id = 42
+    query.limit = 1000
+    query.select_as_cta_used = False
+    query.database.db_engine_spec.get_limit_method.return_value = (
+        LimitMethod.FORCE_LIMIT
+    )
+    statement = SQLStatement(sql, engine)
+
+    with caplog.at_level("WARNING", logger="superset.sql_lab"):
+        apply_limit(query, statement)
+
+    assert preserved in statement.format()
+    if cap_in_sql:
+        assert statement.get_limit_value() == 1001
+        assert "non-fixed limit" not in caplog.text
+    else:
+        # No-op in SQL: no fixed cap was added, and the warning says so.
+        assert statement.get_limit_value() is None
+        assert "1001" not in statement.format()
+        assert "Query 42: statement has a non-fixed limit" in caplog.text
+        assert "could not be applied in SQL" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("sql", "query_limit", "expected"),
+    [
+        # The query's own fixed limit is the binding one: keep the +1 probe
+        # row so the limiting factor can be reported.
+        ("SELECT * FROM t LIMIT 5", 5, 6),
+        # A fixed limit below the cap (e.g. an earlier statement in a
+        # multi-statement script) must not be enlarged to the cap.
+        ("SELECT * FROM t LIMIT 5", 1000, 5),
+        # A fixed limit above the cap is tightened to cap + probe row.
+        ("SELECT * FROM t LIMIT 2000", 1000, 1001),
+        # No limit in SQL: the cap + probe row is added.
+        ("SELECT * FROM t", 1000, 1001),
+    ],
+)
+def test_apply_limit_fixed_sql_limit(
+    app: SupersetApp,
+    caplog: pytest.LogCaptureFixture,
+    sql: str,
+    query_limit: int,
+    expected: int,
+) -> None:
+    from superset.sql.parse import LimitMethod
+    from superset.sql_lab import apply_limit
+
+    query = MagicMock()
+    query.limit = query_limit
+    query.select_as_cta_used = False
+    query.database.db_engine_spec.get_limit_method.return_value = (
+        LimitMethod.FORCE_LIMIT
+    )
+    statement = SQLStatement(sql, "postgres")
+
+    with caplog.at_level("WARNING", logger="superset.sql_lab"):
+        apply_limit(query, statement)
+
+    assert statement.get_limit_value() == expected
+    assert "non-fixed limit" not in caplog.text
+
+
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
 def test_execute_sql_statements_rejects_search_path_set_by_template_param(
     mocker: MockerFixture, app: SupersetApp
