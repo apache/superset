@@ -23,8 +23,7 @@ import {
   DataMaskStateWithId,
 } from '@superset-ui/core';
 import rison from 'rison';
-import { navigateWithState } from 'src/utils/navigationUtils';
-import { stripAppRoot } from 'src/utils/pathUtils';
+import { navigateWithState, stripAppRoot } from 'src/utils/navigationUtils';
 import { getRangeExtraFormData } from 'src/filters/utils';
 import { SingleValueType } from 'src/filters/components/Range/SingleValueType';
 import { SelectFilterOperatorType } from 'src/filters/components/Select/types';
