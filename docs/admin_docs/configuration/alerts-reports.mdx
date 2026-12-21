@@ -216,7 +216,7 @@ Superset sends an HTTP POST with `Content-Type: application/json`:
 }
 ```
 
-For **Text**-format reports, `embedded_data` holds the table that email and Slack embed in the message, as `columns`, `index` and `data` (one list of cell values per row). Multi-level row and column labels (e.g. from a Pivot Table) are joined with spaces, empty cells are `null`, and dates are ISO 8601 strings. For every other format it is `null`:
+For **Text**-format reports, `embedded_data` holds the table that email and Slack embed in the message, as `columns`, `index` and `data` (one list of cell values per row). Multi-level row and column labels (e.g. from a Pivot Table) are joined with spaces, empty cells are `null`, and dates are ISO 8601 strings. The whole table is sent, up to the report's row limit, with no truncation, so a large table can make the request body several megabytes; make sure the receiving endpoint accepts bodies that size, or lower the chart's row limit. For every other format it is `null`:
 
 ```json
 "embedded_data": {
