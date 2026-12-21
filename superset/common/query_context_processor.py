@@ -192,18 +192,23 @@ def _wire_window_totals(
     several facts), only the page's metrics give the page's groups. One window
     serves every page of a request, so pages that select different metrics are
     refused: any one page's metrics would give another page the wrong groups.
+    Pages are compared by metric definition, since different metrics can share
+    a label. The window takes the last page's metric order, so the same pages
+    in another order can read it under another cache key.
     """
     window = queries[window_idx]
     limit = window.row_limit
     raw_queries = cache_values.get("queries", [])
     raw_window = raw_queries[window_idx] if window_idx < len(raw_queries) else None
     if select_page_metrics:
-        page_label_sets = {
-            frozenset(query.metric_names)
+        page_metric_sets = {
+            frozenset(
+                json.dumps(metric, sort_keys=True) for metric in query.metrics or []
+            )
             for index, query in enumerate(queries)
             if index != window_idx and declares_window(query)
         }
-        if len(page_label_sets) > 1:
+        if len(page_metric_sets) > 1:
             raise QueryObjectValidationError(
                 _(
                     "Percentages over the row limit on this datasource need "
