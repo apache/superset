@@ -798,6 +798,26 @@ LIMIT 100
     )
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT DATEDIFF(a, b, 'mm') FROM t",
+        "SELECT REGEXP_REPLACE(a, 'x', 'y', 1) FROM t",
+        "SELECT NAMED_STRUCT('f1', a, 'f2', b) FROM t",
+        "SELECT `my col` FROM `p`.`s`.`t`",
+    ],
+)
+def test_format_odps_keeps_maxcompute_functions(sql: str) -> None:
+    """
+    Test that formatting ODPS (MaxCompute) SQL doesn't rewrite valid functions.
+
+    SQL Lab runs the regenerated SQL, so a dialect that drops the DATEDIFF unit,
+    the REGEXP_REPLACE occurrence or the NAMED_STRUCT field names silently
+    changes what the query does.
+    """
+    assert " ".join(SQLScript(sql, "odps").format().split()) == sql
+
+
 def test_format_oracle_group_by_keeps_explicit_expressions() -> None:
     """
     Test that formatting Oracle SQL doesn't rewrite ``GROUP BY`` to ordinals.

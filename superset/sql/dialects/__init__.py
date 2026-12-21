@@ -20,6 +20,7 @@ from .db2 import DB2
 from .dremio import Dremio
 from .firebolt import Firebolt, FireboltOld
 from .hana import Hana
+from .odps import Odps
 from .opensearch import OpenSearch
 from .pinot import Pinot
 from .starrocks import StarRocks
@@ -32,6 +33,7 @@ __all__ = [
     "Firebolt",
     "FireboltOld",
     "Hana",
+    "Odps",
     "OpenSearch",
     "Pinot",
     "StarRocks",

@@ -60,6 +60,7 @@ from superset.sql.dialects import (
     Dremio,
     Firebolt,
     Hana,
+    Odps,
     OpenSearch,
     Pinot,
     StarRocks,
@@ -222,8 +223,7 @@ SQLGLOT_DIALECTS = {
     "oceanbase": Dialects.MYSQL,
     # "ocient": ???
     "odelasticsearch": OpenSearch,
-    # MaxCompute SQL is Hive-compatible: backtick-quoted identifiers, STRING type
-    "odps": Dialects.HIVE,
+    "odps": Odps,
     "openobserve": Dialects.POSTGRES,
     "oracle": Dialects.ORACLE,
     "parseable": Dialects.POSTGRES,
