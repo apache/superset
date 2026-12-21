@@ -142,9 +142,15 @@ def supports_chart_query_cancel(database: "Database | None") -> bool:
     """Whether a running chart-data query on ``database`` can be cancelled.
 
     Chart-data runs are cancelled through the engine spec's ``cancel_query``
-    on a fresh connection (see ``cancel_chart_query``), so only engines that
-    implement it qualify. ``has_implicit_cancel`` alone does not: it describes
-    SQL Lab's polling loop, which chart-data runs do not have.
+    on a fresh connection (see ``cancel_chart_query``), given an id captured by
+    ``get_cancel_query_id``, so an engine has to implement both, and to work
+    without a SQL Lab ``Query`` row (``cancel_requires_query_row``).
+    ``has_implicit_cancel`` alone does not qualify: it describes SQL Lab's
+    polling loop, which chart-data runs do not have.
+
+    This looks at the engine spec only. Databricks counts as cancellable although
+    just its SEA backend is: whether a run uses SEA depends on the connection, and
+    ``get_cancel_query_id`` returns None for the others.
 
     Callers drop the run's ``client_id`` when this is False, so engines that
     could never honour a Stop pay nothing for the cancel bookkeeping.
@@ -160,6 +166,8 @@ def supports_chart_query_cancel(database: "Database | None") -> bool:
         isinstance(spec, type)
         and issubclass(spec, BaseEngineSpec)
         and has_custom_method(spec, "cancel_query")
+        and has_custom_method(spec, "get_cancel_query_id")
+        and not spec.cancel_requires_query_row
     )
 
 

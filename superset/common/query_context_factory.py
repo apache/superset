@@ -58,6 +58,7 @@ def create_query_object_factory() -> QueryObjectFactory:
 class QueryContextFactory:  # pylint: disable=too-few-public-methods
     _query_object_factory: QueryObjectFactory
     _authorize_semantic_before_metadata: bool
+    _dashboard_render: bool
 
     def __init__(
         self,

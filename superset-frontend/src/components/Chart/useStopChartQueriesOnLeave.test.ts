@@ -17,6 +17,7 @@
  * under the License.
  */
 import { act, renderHook } from '@testing-library/react';
+import { logging } from '@apache-superset/core/utils';
 import { stopChartQuery } from 'src/explore/exploreUtils';
 import type { ChartState } from 'src/explore/types';
 import useStopChartQueriesOnLeave, {
@@ -113,6 +114,42 @@ test('unmounting stops every in-flight chart query and nothing else', () => {
     ['second', { keepalive: true }],
   ]);
 });
+
+test.each([
+  [
+    'throws',
+    () => {
+      throw new Error('client not configured');
+    },
+  ],
+  ['rejects', () => Promise.reject(new Error('network error'))],
+])(
+  'a stop call that %s does not keep the other queries from being stopped',
+  async (_, failingStop) => {
+    const loggedError = jest
+      .spyOn(logging, 'error')
+      .mockImplementation(() => {});
+    mockedStopChartQuery.mockImplementationOnce(failingStop);
+    const first = loadingChart('first');
+    const second = loadingChart('second');
+    renderHook(() =>
+      useStopChartQueriesOnLeave(() => runningQueries([first, second])),
+    );
+
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+
+    expect(first.queryController?.signal.aborted).toBe(true);
+    expect(second.queryController?.signal.aborted).toBe(true);
+    expect(mockedStopChartQuery.mock.calls.map(([id]) => id)).toEqual([
+      'first',
+      'second',
+    ]);
+    expect(loggedError).toHaveBeenCalledTimes(1);
+    loggedError.mockRestore();
+  },
+);
 
 test('pagehide stops in-flight chart queries once, even if unmount follows', () => {
   const running = loadingChart('running');

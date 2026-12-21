@@ -224,11 +224,9 @@ const stopCalls = () => fetchMock.callHistory.calls(STOP_URL);
 
 afterEach(() => {
   fetchMock.removeRoute(STOP_URL);
-  SupersetClient.reset();
 });
 
 async function renderDashboardWithChartQueries() {
-  SupersetClient.configure({ csrfToken: 'test-csrf-token' });
   fetchMock.clearHistory();
   fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
   const charts = {

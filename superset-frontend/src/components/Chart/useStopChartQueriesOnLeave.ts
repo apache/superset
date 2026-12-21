@@ -76,6 +76,10 @@ export function getRunningChartQuery(
   };
 }
 
+const logStopError = (error: unknown) => {
+  logging.error('Failed to stop chart query', error);
+};
+
 /**
  * Stop the given chart queries when the page is left (`pagehide`), the
  * calling component unmounts, or `leaveKey` changes: abort each request and
@@ -83,9 +87,10 @@ export function getRunningChartQuery(
  * nobody waiting for the result.
  *
  * `getRunningQueries` is read at leave time, so it should return the queries
- * in flight right then (see `getRunningChartQuery`). The backend only does the
- * cancel bookkeeping where the engine can cancel; elsewhere the stop call
- * simply reports nothing stopped.
+ * in flight right then (see `getRunningChartQuery`). For dashboard renders the
+ * backend only does the cancel bookkeeping on engines that can cancel a running
+ * query (Explore's keep it on every engine); elsewhere the stop call simply
+ * reports nothing stopped.
  */
 export default function useStopChartQueriesOnLeave(
   getRunningQueries: () => RunningChartQuery[],
@@ -112,12 +117,13 @@ export default function useStopChartQueriesOnLeave(
           return;
         }
         stoppedClientIds.add(clientId);
-        // keepalive lets the request finish after the page is gone
-        stopChartQuery(clientId, { keepalive: true }).catch(
-          (error: unknown) => {
-            logging.error('Failed to stop chart query', error);
-          },
-        );
+        try {
+          // keepalive lets the request finish after the page is gone
+          stopChartQuery(clientId, { keepalive: true }).catch(logStopError);
+        } catch (error) {
+          // Throwing here would leave the remaining queries running.
+          logStopError(error);
+        }
       });
       return running;
     };

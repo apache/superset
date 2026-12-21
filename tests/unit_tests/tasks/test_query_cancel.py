@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import ANY, call, MagicMock, patch
 from uuid import UUID
 
@@ -34,10 +34,15 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+from superset.db_engine_specs.base import BaseEngineSpec
+from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+from superset.db_engine_specs.databricks import DatabricksPythonConnectorEngineSpec
 from superset.db_engine_specs.impala import ImpalaEngineSpec
+from superset.db_engine_specs.ocient import OcientEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.db_engine_specs.sqlite import SqliteEngineSpec
 from superset.models.core import Database
+from superset.models.sql_lab import Query
 from superset.superset_typing import AdhocColumn
 from superset.tasks.context import TaskContext
 from superset.tasks.query_cancel import (
@@ -1725,8 +1730,10 @@ def test_engine_with_an_id_only_after_execute_is_unchanged(
     [
         ("postgresql://user@host/db", True, True),
         ("sqlite://", True, False),
+        ("clickhousedb://user@host/db", True, False),
         # Explore keeps its Stop checkpoints on every engine.
         ("sqlite://", False, True),
+        ("clickhousedb://user@host/db", False, True),
     ],
 )
 def test_chart_query_cancel_bookkeeping_only_for_engines_that_cancel(
@@ -1785,15 +1792,48 @@ def test_chart_query_cancel_bookkeeping_only_for_engines_that_cancel(
 
 
 def test_supports_chart_query_cancel() -> None:
-    """Engines count as cancellable by implementing ``cancel_query``."""
+    """Engines count as cancellable when both halves of the cancel contract work.
+
+    That takes a ``cancel_query`` and a ``get_cancel_query_id`` that identifies a
+    run without a SQL Lab ``Query`` row.
+    """
     from superset.tasks.query_cancel import supports_chart_query_cancel
+
+    class CancelWithoutIdSpec(BaseEngineSpec):
+        @classmethod
+        def cancel_query(cls, cursor: Any, query: Any, cancel_query_id: str) -> bool:
+            return True
 
     assert supports_chart_query_cancel(None) is False
     for spec, expected in (
         (PostgresEngineSpec, True),
         (ImpalaEngineSpec, True),
+        # Depends on the connection (SEA or Thrift), which the spec can't tell.
+        (DatabricksPythonConnectorEngineSpec, True),
         (SqliteEngineSpec, False),
+        (ClickHouseConnectEngineSpec, False),
+        (OcientEngineSpec, False),
+        (CancelWithoutIdSpec, False),
     ):
         database = MagicMock()
         database.db_engine_spec = spec
-        assert supports_chart_query_cancel(database) is expected
+        assert supports_chart_query_cancel(database) is expected, spec.__name__
+
+
+@pytest.mark.parametrize("spec", [ClickHouseConnectEngineSpec, OcientEngineSpec])
+def test_engines_needing_a_query_row_cannot_cancel_a_chart_query(
+    spec: type[BaseEngineSpec],
+) -> None:
+    """Pins why these specs set ``cancel_requires_query_row``.
+
+    A chart-data run has no ``Query`` row, so ClickHouse yields no cancel id and
+    Ocient, whose id is a placeholder, finds no query to cancel.
+    """
+    database = MagicMock()
+    database.db_engine_spec = spec
+
+    assert spec.cancel_requires_query_row is True
+    if (cancel_query_id := capture_cancel_query_id(database, MagicMock())) is not None:
+        # The stand-in cancel_chart_query hands to every engine.
+        query = cast(Query, _CancellationQuery(database))
+        assert spec.cancel_query(MagicMock(), query, cancel_query_id) is False

@@ -487,6 +487,9 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
 
     supports_dynamic_schema = True
 
+    # A chart-data run never gets a cancel id; see ``get_cancel_query_id``.
+    cancel_requires_query_row = True
+
     metadata = {
         "description": (
             "ClickHouse is an open-source column-oriented database for real-time "
