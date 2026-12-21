@@ -36,7 +36,7 @@ from superset.commands.chart.query_context_builder import (
 )
 
 
-@pytest.mark.parametrize("viz_type", ["sankey_v2", "graph_chart", "sankey", "nope"])
+@pytest.mark.parametrize("viz_type", ["graph_chart", "sankey", "nope"])
 def test_non_mapped_viz_type_is_non_derivable(viz_type: str) -> None:
     """
     A viz type the canonical builder has no explicit adapter for is left NULL.

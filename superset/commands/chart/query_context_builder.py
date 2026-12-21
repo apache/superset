@@ -42,9 +42,9 @@ two things are guarded here so synthesis never persists a context that returns
 *more* rows than the chart shows (#33615 review):
 
 * **Allowlist (honest-fail).** Only viz types the builder maps explicitly are
-  synthesized; any other viz type (e.g. ``sankey_v2``, ``graph_chart``) falls
-  through the builder's generic top-N branch, which has no alias for its
-  controls and would emit a single aggregate query that *looks* valid. Those are
+  synthesized; any other viz type (e.g. ``graph_chart``) falls through the
+  builder's generic top-N branch, which has no alias for its controls and would
+  emit a single aggregate query that *looks* valid. Those are
   classified non-derivable and left ``NULL`` so the chart keeps prompting a
   re-save rather than silently returning wrong data.
 * **Adhoc time range.** The canonical builder injects ``time_range="No filter"``
@@ -107,6 +107,7 @@ _BUILDER_MAPPED_VIZ: frozenset[str] = frozenset(
         "pie",
         "gauge_chart",
         "treemap_v2",
+        "sankey_v2",
         "sunburst_v2",
         "bubble",
         "bubble_v2",
@@ -215,8 +216,8 @@ def build_query_context_config(
 
     # Honest-fail for viz types the canonical builder has no explicit adapter
     # for: its generic top-N branch would emit a plausible-looking but wrong
-    # context (e.g. ``sankey_v2``/``graph_chart`` -> one aggregate row instead of
-    # edges). Leave those NULL so the chart keeps prompting a re-save (#33615).
+    # context (e.g. ``graph_chart`` -> one aggregate row instead of edges).
+    # Leave those NULL so the chart keeps prompting a re-save (#33615).
     if not _is_builder_mapped(viz_type):
         return None
 

@@ -696,6 +696,69 @@ def test_import_non_derivable_chart_leaves_query_context_null(
     assert chart.query_context is None
 
 
+def test_import_sankey_v2_chart_synthesizes_query_context(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    An imported ``sankey_v2`` chart without a query_context gets one that
+    groups by its source/target columns and carries its metric, matching
+    ``plugin-chart-echarts/src/Sankey/buildQuery.ts`` (follow-up to #48282).
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = "sankey_v2"
+    config["params"] = {
+        "viz_type": "sankey_v2",
+        "source": "source",
+        "target": "target",
+        "metric": "count",
+        "sort_by_metric": True,
+        "row_limit": 100,
+    }
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    assert chart.query_context is not None
+    query = json.loads(chart.query_context)["queries"][0]
+    assert query["columns"] == ["source", "target"]
+    assert query["metrics"] == ["count"]
+    assert query["orderby"] == [["count", False], ["source", True], ["target", True]]
+
+
+def test_import_legacy_sankey_chart_synthesizes_query_context(
+    mocker: MockerFixture, session_with_schema: Session
+) -> None:
+    """
+    A legacy ``sankey`` chart is migrated to ``sankey_v2`` on import, and the
+    synthesized context comes from the migrated source/target controls.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = "sankey"
+    config["params"] = {
+        "viz_type": "sankey",
+        "groupby": ["source", "target"],
+        "metric": "count",
+        "row_limit": 100,
+    }
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    assert chart.viz_type == "sankey_v2"
+    assert chart.query_context is not None
+    query = json.loads(chart.query_context)["queries"][0]
+    assert query["columns"] == ["source", "target"]
+    assert query["metrics"] == ["count"]
+
+
 def test_import_existing_chart_reuse_requires_read_access(
     mocker: MockerFixture,
     session_with_data: Session,
