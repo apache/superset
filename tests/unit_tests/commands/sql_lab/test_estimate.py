@@ -184,6 +184,8 @@ def test_validate_authorizes_the_sql_to_be_estimated(
         schema="main",
         template_params={},
         force_dataset_match=True,
+        allow_editorship=False,
+        reject_unscoped_sql=True,
         rendered_sql="SELECT * FROM secret_table",
     )
 
