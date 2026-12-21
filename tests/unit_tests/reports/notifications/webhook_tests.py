@@ -321,6 +321,42 @@ def test_send_multipart_encodes_embedded_data_as_json(
     }
 
 
+def test_send_multipart_sends_null_embedded_data_without_table(
+    mocker: MockerFixture, mock_header_data: HeaderDataType
+) -> None:
+    """With attachments but no table, embedded_data is still sent, as "null"."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+
+    notification = WebhookNotification(
+        ReportRecipients(
+            type=ReportRecipientType.WEBHOOK,
+            recipient_config_json='{"target": "https://example.com/webhook"}',
+        ),
+        NotificationContent(
+            name="report",
+            header_data=mock_header_data,
+            csv=b"value\n42",
+        ),
+    )
+    mocker.patch.object(notification, "_validate_webhook_url")
+    mocker.patch(
+        "superset.reports.notifications.webhook.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    requester = mocker.patch(
+        "superset.reports.notifications.webhook.get_ssrf_safe_requester"
+    ).return_value
+    requester.post.return_value.status_code = 200
+
+    notification.send()
+
+    data = requester.post.call_args.kwargs["data"]
+    # requests drops form fields whose value is None, so a bare None would
+    # leave embedded_data out of the multipart body entirely.
+    assert data["embedded_data"] == "null"
+
+
 def test_get_files_includes_all_content_types(mock_header_data) -> None:
     """
     Test that _get_files correctly includes csv, pdf, and multiple screenshot attachments

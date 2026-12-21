@@ -261,7 +261,9 @@ class WebhookNotification(BaseNotification):
             if files:
                 data = {}
                 for key, value in payload.items():
-                    if isinstance(value, (dict, list)):
+                    # requests drops None form fields, so embedded_data is
+                    # always JSON-encoded ("null" when there is no table).
+                    if key == "embedded_data" or isinstance(value, (dict, list)):
                         data[key] = json.dumps(value)
                     else:
                         data[key] = value
