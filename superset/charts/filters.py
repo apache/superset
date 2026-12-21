@@ -63,10 +63,22 @@ class ChartAllTextFilter(BaseFilter):  # pylint: disable=too-few-public-methods
                 Slice.slice_name.ilike(ilike_value),
                 Slice.description.ilike(ilike_value),
                 Slice.viz_type.ilike(ilike_value),
-                SqlaTable.table_name.ilike(ilike_value),
+                Slice.table.has(
+                    and_(
+                        SqlaTable.table_name.ilike(ilike_value),
+                        SqlaTable.where_not_deleted(),
+                    )
+                ),
                 # Type-guarded through the relationship, so a semantic view's
-                # name never matches a same-id dataset's chart.
-                Slice.semantic_view.has(SemanticView.name.ilike(ilike_value)),
+                # name never matches a same-id dataset's chart. ``has()``
+                # renders an EXISTS the soft-delete listener does not reach,
+                # so filter archived views here.
+                Slice.semantic_view.has(
+                    and_(
+                        SemanticView.name.ilike(ilike_value),
+                        SemanticView.where_not_deleted(),
+                    )
+                ),
             )
         )
 

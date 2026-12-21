@@ -32,6 +32,7 @@ from superset.utils.report_execution import (
     ReportExecutionDeadline,
 )
 from superset.utils.screenshot_utils import (
+    BrowserCrashedError,
     CHART_HOLDERS_MOUNTED_JS,
     REPORT_CAPTURE_READINESS_STABILITY_MS,
     REPORT_LAYOUT_READY_JS,
@@ -92,6 +93,33 @@ def mock_app():
         "SCREENSHOT_LOAD_WAIT": 10,
     }
     return app
+
+
+def test_non_timeout_navigation_error_propagates_without_logging_url(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Navigation errors bypass the post-navigation screenshot error logger."""
+    manager = MagicMock()
+    context = manager.get_browser.return_value.new_context.return_value
+    page = context.new_page.return_value
+    url = "https://fixture:synthetic@host.invalid/?token=example#fragment"
+    error = PlaywrightError(f"Page.goto failed navigating to {url}")
+    page.goto.side_effect = error
+    driver = WebDriverPlaywright("", (80, 60), browser_manager=manager)
+
+    with (
+        patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True),
+        patch("superset.utils.webdriver.logger") as logger,
+        pytest.raises(PlaywrightError) as caught,
+    ):
+        driver.get_screenshot(url, "chart-container")
+
+    assert caught.value is error
+    page.goto.assert_called_once()
+    page.locator.assert_not_called()
+    context.close.assert_called_once()
+    logger.exception.assert_not_called()
+    assert url not in caplog.text
 
 
 class TestPlaywrightAvailabilityCheck:
@@ -362,6 +390,52 @@ class TestStandardScreenshotValidation:
             )
 
         page.screenshot.assert_called_once()
+
+    @pytest.mark.parametrize("report_context", [None, _report_context()])
+    def test_browser_crash_during_content_check_is_reported_as_crash(
+        self, report_context
+    ):
+        page = MagicMock()
+        element = MagicMock()
+        page.screenshot.return_value = _png("white")
+        crash = PlaywrightError("Page.evaluate: Target crashed \nCall log:\n  - x")
+        page.evaluate.side_effect = crash
+
+        with pytest.raises(
+            BrowserCrashedError, match="while checking the rendered content"
+        ) as ei:
+            WebDriverPlaywright._get_validated_screenshot(
+                page,
+                element,
+                "standalone",
+                "execution_id=test",
+                report_context,
+                validate_rendered_content=True,
+            )
+
+        assert "Call log" not in str(ei.value)
+        assert ei.value.__cause__ is crash
+
+    def test_non_crash_content_check_error_still_reports_blank_capture(self):
+        page = MagicMock()
+        element = MagicMock()
+        page.screenshot.return_value = _png("white")
+        page.evaluate.side_effect = PlaywrightError("content probe failed")
+
+        report_context = _report_context()
+        with pytest.raises(
+            ScreenshotBlankCaptureError,
+            match="Unable to establish capture content state",
+        ):
+            WebDriverPlaywright._get_validated_screenshot(
+                page,
+                element,
+                "standalone",
+                "execution_id=test",
+                report_context,
+            )
+
+        assert report_context.capture_rejection_reasons == ("content_state_unknown",)
 
     def test_api_capture_discards_chart_that_returns_to_loading(self):
         page = MagicMock()
@@ -703,8 +777,8 @@ class TestWebDriverPlaywrightFallback:
     @patch("superset.utils.webdriver._browser_manager")
     @patch("superset.utils.webdriver.logger")
     def test_get_screenshot_handles_playwright_timeout(
-        self, mock_logger, mock_browser_manager
-    ):
+        self, mock_logger: MagicMock, mock_browser_manager: MagicMock
+    ) -> None:
         """Test WebDriverPlaywright handles PlaywrightTimeout gracefully."""
         from superset.utils.webdriver import PlaywrightTimeout
 
@@ -747,9 +821,13 @@ class TestWebDriverPlaywrightFallback:
         # continues to the element waits, which succeed here, so a screenshot
         # is taken and returned (not None).
         assert result is not None
-        mock_logger.exception.assert_called()
-        exception_call = mock_logger.exception.call_args[0][0]
-        assert "Web event %s not detected" in exception_call
+        mock_logger.exception.assert_not_called()
+        mock_logger.warning.assert_any_call(
+            "Web event %s not detected. Page %s might not have been fully loaded%s",
+            "networkidle",
+            "http://example.com",
+            "",
+        )
 
 
 class TestWebDriverConstantsWithImportError:
@@ -1588,6 +1666,162 @@ class TestWebDriverPlaywrightErrorHandling:
             "no safe fallback exists" in call.args[0]
             for call in mock_logger.warning.call_args_list
         )
+
+    @staticmethod
+    def _crash_config(**overrides):
+        return {
+            "WEBDRIVER_OPTION_ARGS": [],
+            "WEBDRIVER_WINDOW": {"pixel_density": 1},
+            "SCREENSHOT_PLAYWRIGHT_DEFAULT_TIMEOUT": 30000,
+            "SCREENSHOT_PLAYWRIGHT_WAIT_EVENT": "networkidle",
+            "SCREENSHOT_SELENIUM_HEADSTART": 0,
+            "SCREENSHOT_SELENIUM_ANIMATION_WAIT": 0,
+            "SCREENSHOT_LOCATE_WAIT": 10,
+            "SCREENSHOT_LOAD_WAIT": 10,
+            "SCREENSHOT_REPLACE_UNEXPECTED_ERRORS": False,
+            "SCREENSHOT_TILED_ENABLED": False,
+            **overrides,
+        }
+
+    def _run_crash_capture(self, mock_browser_manager, element_name="test-element"):
+        """Run get_screenshot with mocked Playwright; return (page, element,
+        context, call) where call() invokes the capture."""
+        mock_user = MagicMock()
+        mock_user.username = "test_user"
+        mock_context = MagicMock()
+        mock_page = MagicMock()
+        mock_element = MagicMock()
+        mock_browser_manager.get_browser.return_value.new_context.return_value = (
+            mock_context
+        )
+        mock_context.new_page.return_value = mock_page
+        mock_page.locator.return_value = mock_element
+        mock_element.wait_for.return_value = None
+
+        def call(config=None):
+            with patch("superset.utils.webdriver.app") as mock_app:
+                mock_app.config = config or self._crash_config()
+                with patch.object(WebDriverPlaywright, "auth") as mock_auth:
+                    mock_auth.return_value = mock_context
+                    return WebDriverPlaywright("chrome").get_screenshot(
+                        "http://example.com", element_name, mock_user
+                    )
+
+        return mock_page, mock_element, mock_context, call
+
+    @patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True)
+    @patch("superset.utils.webdriver._browser_manager")
+    def test_get_screenshot_raises_browser_crash_on_standard_path(
+        self, mock_browser_manager
+    ) -> None:
+        """A crash during the standard capture surfaces as BrowserCrashedError."""
+        _, mock_element, mock_context, call = self._run_crash_capture(
+            mock_browser_manager
+        )
+        crash = PlaywrightError("Locator.wait_for: Target crashed ")
+        mock_element.wait_for.side_effect = crash
+
+        with pytest.raises(
+            BrowserCrashedError, match="while taking a screenshot"
+        ) as ei:
+            call()
+
+        assert ei.value.__cause__ is crash
+        mock_context.close.assert_called_once()
+
+    @patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True)
+    @patch("superset.utils.webdriver._browser_manager")
+    @patch("superset.utils.webdriver.take_tiled_screenshot")
+    def test_get_screenshot_passes_tiled_browser_crash_through(
+        self, mock_take_tiled, mock_browser_manager
+    ) -> None:
+        """A BrowserCrashedError from the tiled path is re-raised as is, not
+        swallowed into a None screenshot."""
+        mock_page, _, mock_context, call = self._run_crash_capture(
+            mock_browser_manager, "standalone"
+        )
+
+        def evaluate_side_effect(script, *_args):
+            if "querySelectorAll" in script:
+                return 25
+            if "const target" in script:
+                return 6000
+            return None
+
+        mock_page.evaluate.side_effect = evaluate_side_effect
+        # Text lacks "Target crashed": only the wrapper type marks the crash.
+        crash_error = BrowserCrashedError("Target page, context or browser closed")
+        mock_take_tiled.side_effect = crash_error
+        config = self._crash_config(
+            SCREENSHOT_TILED_ENABLED=True,
+            SCREENSHOT_TILED_CHART_THRESHOLD=20,
+            SCREENSHOT_TILED_HEIGHT_THRESHOLD=5000,
+            SCREENSHOT_TILED_VIEWPORT_HEIGHT=600,
+        )
+
+        with pytest.raises(BrowserCrashedError) as ei:
+            call(config)
+
+        assert ei.value is crash_error
+        mock_context.close.assert_called_once()
+
+    @patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True)
+    @patch("superset.utils.webdriver._browser_manager")
+    def test_get_screenshot_raises_browser_crash_during_page_load(
+        self, mock_browser_manager
+    ) -> None:
+        """A crash in page.goto is reported as a crash, without the call log."""
+        mock_page, _, mock_context, call = self._run_crash_capture(mock_browser_manager)
+        closed = PlaywrightError(
+            "Page.goto: Target page, context or browser has been closed\n"
+            "Call log:\n  - navigating ..."
+        )
+        # Matches is_browser_crash by class name, as Playwright's real error does.
+        closed.__class__ = type("TargetClosedError", (PlaywrightError,), {})
+        mock_page.goto.side_effect = closed
+
+        with pytest.raises(BrowserCrashedError, match="while loading the page") as ei:
+            call()
+
+        assert "Call log" not in str(ei.value)
+        assert ei.value.__cause__ is closed
+        mock_context.close.assert_called_once()
+
+    @patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True)
+    @patch("superset.utils.webdriver._browser_manager")
+    def test_get_screenshot_load_timeout_is_not_a_crash(
+        self, mock_browser_manager
+    ) -> None:
+        """A page.goto timeout is still tolerated, never turned into a crash."""
+        from superset.utils.webdriver import PlaywrightTimeout
+
+        mock_page, mock_element, _, call = self._run_crash_capture(mock_browser_manager)
+        mock_page.goto.side_effect = PlaywrightTimeout("Page.goto: Timeout 1ms")
+        later = PlaywrightTimeout("element never appeared")
+        mock_element.wait_for.side_effect = later
+
+        with pytest.raises(PlaywrightTimeout) as ei:
+            call()
+
+        assert ei.value is later
+        assert not isinstance(ei.value, BrowserCrashedError)
+        mock_element.wait_for.assert_called_once()
+
+    @patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True)
+    @patch("superset.utils.webdriver._browser_manager")
+    def test_get_screenshot_load_error_that_is_not_a_crash_passes_through(
+        self, mock_browser_manager
+    ) -> None:
+        """A non-crash page.goto error is re-raised unchanged."""
+        mock_page, _, mock_context, call = self._run_crash_capture(mock_browser_manager)
+        err = PlaywrightError("Page.goto: net::ERR_NAME_NOT_RESOLVED")
+        mock_page.goto.side_effect = err
+
+        with pytest.raises(PlaywrightError) as ei:
+            call()
+
+        assert ei.value is err
+        mock_context.close.assert_called_once()
 
 
 class TestWebDriverPlaywrightChartReadiness:
@@ -3229,3 +3463,18 @@ class TestEmptyTabReportCapture:
 
         predicates = [call.args[0] for call in page.wait_for_function.call_args_list]
         assert CHART_HOLDERS_MOUNTED_JS not in predicates
+
+
+def test_browser_manager_starts_and_reuses_driver() -> None:
+    """The default lifecycle hook preserves shared-browser startup and cleanup."""
+    manager = _PlaywrightBrowserManager()
+    with patch("superset.utils.webdriver.sync_playwright") as factory:
+        playwright = factory.return_value.start.return_value
+        browser = playwright.chromium.launch.return_value
+        assert manager.get_browser(["--example"]) is browser
+        assert manager.get_browser(["--example"]) is browser
+        factory.return_value.start.assert_called_once_with()
+        playwright.chromium.launch.assert_called_once_with(args=["--example"])
+        manager._cleanup()
+        browser.close.assert_called_once_with()
+        playwright.stop.assert_called_once_with()
