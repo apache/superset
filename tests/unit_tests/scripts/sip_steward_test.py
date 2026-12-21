@@ -442,6 +442,37 @@ def test_non_sip_thread_is_ignored() -> None:
     assert steward._collect_evidence(sips, [other]) == {}
 
 
+def legacy_issue(number: int, title: str, state: str = "open") -> Any:
+    return sip_steward.LegacyIssue(number=number, title=title, closed=state != "open")
+
+
+def test_thread_linking_a_legacy_sip_issue_too_is_not_acted_on() -> None:
+    # Mid-migration: the VOTE email links both the unconverted SIP issue and a
+    # related discussion, so the single discussion link isn't trustworthy.
+    sips = {1: make_issue(1, SIP_TITLE, category=STAGE_03)}
+    steward = make_steward(FakeModel("passed"))
+    steward.legacy_issues = [legacy_issue(77, "[SIP-240] Max values for gauges")]
+    vote = Email(
+        "w" * 32,
+        "[VOTE] SIP-240 Dynamically selecting max values for gauges",
+        0,
+        "Proposal: https://github.com/apache/superset/issues/77\n"
+        "Related: https://github.com/apache/superset/discussions/1",
+    )
+    assert steward._collect_evidence(sips, [vote]) == {}
+    assert any(
+        "#77" in line and "not matched" in line for line in steward.report.attention
+    )
+
+
+def test_duplicate_numbers_count_legacy_sip_issues() -> None:
+    gh = FakeGitHub()
+    steward = make_steward(gh=gh)
+    steward.legacy_issues = [legacy_issue(77, "[SIP-240] Old copy", state="closed")]
+    steward.number_and_label({1: make_issue(1, SIP_TITLE, category=STAGE_03)})
+    assert "SIP-240 is used by more than one SIP: #1, #77" in steward.report.attention
+
+
 def test_accepted_draft_is_numbered_in_place_and_welcomed() -> None:
     gh = FakeGitHub()
     steward = make_steward(gh=gh)

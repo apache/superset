@@ -166,6 +166,19 @@ class Discussion:
 
 
 @dataclass
+class LegacyIssue:
+    """A SIP still filed as an issue (not yet converted to a discussion)."""
+
+    number: int
+    title: str
+    closed: bool
+
+    @property
+    def is_open(self) -> bool:
+        return not self.closed
+
+
+@dataclass
 class Email:
     id: str
     subject: str
@@ -253,9 +266,11 @@ def max_sip_number(titles: Iterable[str]) -> int:
     return numbers[-1] if numbers else 0
 
 
-def duplicate_numbers(issues: Iterable[Discussion]) -> dict[str, list[int]]:
+def duplicate_numbers(
+    issues: Iterable[Discussion | LegacyIssue],
+) -> dict[str, list[int]]:
     """Number keys used by more than one SIP, where at least one is open."""
-    by_key: dict[str, list[Discussion]] = {}
+    by_key: dict[str, list[Discussion | LegacyIssue]] = {}
     for issue in issues:
         _, key = parse_title(issue.title)
         if key:
@@ -362,6 +377,26 @@ def render_comment(template: str, values: dict[str, Optional[str]]) -> str:
     text = re.sub(r"\[([^\]]+)\]\(\{(\w+)\}\)", link, template)
     return re.sub(
         r"\{(\w+)\}", lambda m: str(values.get(m.group(1)) or m.group(0)), text
+    )
+
+
+def legacy_link_match(
+    email: Email, issues: dict[int, Discussion], legacy: Iterable[int]
+) -> Optional[Match]:
+    """An unmatched result if the email links a SIP that is still an issue.
+
+    Mid-migration, a thread that links both an unconverted SIP issue and a
+    discussion may be about the issue, so no link in it can be trusted.
+    """
+    links = {int(n) for n in ISSUE_URL_RE.findall(email.body)}
+    legacy_linked = sorted((links & set(legacy)) - set(issues))
+    if not legacy_linked:
+        return None
+    refs = ", ".join(f"#{n}" for n in legacy_linked)
+    return Match(
+        None,
+        f"links SIP issue {refs}, not yet a discussion",
+        sorted(links & (set(issues) | set(legacy_linked))),
     )
 
 
@@ -641,7 +676,7 @@ query($q: String!, $type: SearchType!, $after: String) {{
     {PAGE_INFO}
     nodes {{
       ... on Discussion {{ {DISCUSSION_FIELDS} }}
-      ... on Issue {{ number title url }}
+      ... on Issue {{ number title url closed }}
     }}
   }}
 }}
@@ -701,6 +736,8 @@ class Steward:
         # Filled in by setup(): category slug -> node id, and the sip label id.
         self.category_ids: dict[str, str] = {}
         self.sip_label_id: Optional[str] = None
+        # SIPs still filed as issues; filled in by issue_titles().
+        self.legacy_issues: list[LegacyIssue] = []
 
     # -- GitHub access ------------------------------------------------------
 
@@ -802,15 +839,18 @@ class Steward:
         None if the search fails, in which case nothing gets numbered.
         """
         try:
-            return [
-                raw.get("title", "")
-                for raw in self.search("is:issue in:title SIP", "ISSUE")
-            ]
+            raws = self.search("is:issue in:title SIP", "ISSUE")
         except (RuntimeError, urllib.error.URLError) as ex:
             self.report.attention.append(
                 f"couldn't list SIP issues ({ex}), so no SIP was numbered"
             )
             return None
+        self.legacy_issues = [
+            LegacyIssue(int(raw["number"]), raw["title"], bool(raw.get("closed")))
+            for raw in raws
+            if parse_title(raw.get("title", ""))[0]
+        ]
+        return [raw.get("title", "") for raw in raws]
 
     def number_and_label(
         self,
@@ -875,7 +915,11 @@ class Steward:
             sip.title = title
             next_number += 1
 
-        for key, numbers in sorted(duplicate_numbers(sips.values()).items()):
+        everything: list[Discussion | LegacyIssue] = [
+            *sips.values(),
+            *self.legacy_issues,
+        ]
+        for key, numbers in sorted(duplicate_numbers(everything).items()):
             refs = ", ".join(f"#{n}" for n in numbers)
             self.report.attention.append(
                 f"SIP-{key} is used by more than one SIP: {refs}"
@@ -989,9 +1033,7 @@ class Steward:
         current = self.gh.graphql(
             REFRESH_QUERY, {**self._repo_vars(), "number": sip.number}
         )["repository"]["discussion"]
-        return bool(current["closed"]), (current.get("category") or {}).get(
-            "slug", ""
-        )
+        return bool(current["closed"]), (current.get("category") or {}).get("slug", "")
 
     def still_movable(self, sip: Discussion, target: int) -> bool:
         """Re-read a SIP right before moving it: a human may have moved it since
@@ -1045,12 +1087,15 @@ class Steward:
         # discussion number -> stage index -> (email, vote email for results)
         evidence: dict[int, dict[int, tuple[Email, Optional[Email]]]] = {}
         vote_by_thread: dict[str, tuple[Email, int]] = {}
+        legacy = {i.number for i in self.legacy_issues}
 
         for email in emails:
             kind = classify_subject(email.subject)[0]
             label = f"`{email.subject}` ({email.url})"
             vote = self._find_vote(email, vote_by_thread) if kind == "RESULT" else None
-            match = match_email(email, issues, ask)
+            match = legacy_link_match(email, issues, legacy) or match_email(
+                email, issues, ask
+            )
             if vote and match.issue not in (None, vote[1]):
                 self.report.attention.append(
                     f"{label}: result matched #{match.issue} but its vote matched "
