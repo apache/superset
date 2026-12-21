@@ -532,3 +532,42 @@ def test_sql_window_keeps_its_own_metrics(app_context: None) -> None:
 
     assert context.queries[1].metric_names == ["revenue"]
     assert context.cache_values["queries"][1]["metrics"] == ["revenue"]
+
+
+def test_semantic_window_selects_no_metric_of_another_page(
+    app_context: None,
+) -> None:
+    """Widening the window for a page starts from the window's own metrics,
+    not from a list already widened for an earlier page: a metric that only
+    another page shows would change which groups a semantic view returns."""
+    datasource = MagicMock()
+    datasource.verbose_map = {}
+    shared: dict[str, Any] = {"datasource": datasource, "columns": ["region"]}
+    first = QueryObject(
+        metrics=["units", "revenue"],
+        row_limit=2,
+        post_processing=[_contribution(3)],
+        **shared,
+    )
+    second = QueryObject(
+        metrics=["cost", "revenue"],
+        row_limit=2,
+        post_processing=[_contribution(3)],
+        **shared,
+    )
+    window = QueryObject(
+        metrics=["revenue"], row_limit=3, is_window_totals=True, **shared
+    )
+    cache_values: dict[str, Any] = {
+        "queries": [first.to_dict(), second.to_dict(), window.to_dict()]
+    }
+
+    assert normalize_contribution_totals(
+        [first, second, window], cache_values, select_page_metrics=True
+    ) == ([0, 1], 2)
+
+    assert window.metric_names == ["cost", "revenue"]
+    assert cache_values["queries"][2]["metrics"] == ["cost", "revenue"]
+    # The pages themselves are untouched.
+    assert first.metric_names == ["units", "revenue"]
+    assert second.metric_names == ["cost", "revenue"]

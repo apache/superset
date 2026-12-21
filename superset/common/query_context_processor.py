@@ -195,6 +195,13 @@ def _wire_window_totals(
     limit = window.row_limit
     raw_queries = cache_values.get("queries", [])
     raw_window = raw_queries[window_idx] if window_idx < len(raw_queries) else None
+    # The window's own metrics, captured before any page widens them, so one
+    # page's metrics never carry over into another's.
+    base_metrics = (
+        list(zip(window.metrics or [], window.metric_names, strict=True))
+        if select_page_metrics
+        else []
+    )
     pages: list[int] = []
     for index, query in enumerate(queries):
         if index == window_idx or not declares_window(query):
@@ -214,13 +221,7 @@ def _wire_window_totals(
             page_labels = set(query.metric_names)
             window.metrics = [
                 *(query.metrics or []),
-                *(
-                    metric
-                    for metric, label in zip(
-                        window.metrics or [], window.metric_names, strict=True
-                    )
-                    if label not in page_labels
-                ),
+                *(metric for metric, label in base_metrics if label not in page_labels),
             ]
             if isinstance(raw_window, dict):
                 raw_window["metrics"] = list(window.metrics)
