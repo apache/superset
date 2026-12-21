@@ -24,6 +24,10 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
+  SQL Superset executes is no longer collapsed to `%` by the driver. Saved
+  queries, datasets or charts that wrote `%%` to get a single `%` (for example
+  `FORMAT_DATE('%%Y', d)`) should change it to `%`.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
@@ -136,6 +140,15 @@ assists people when migrating to a new version.
   `Admin` role by default, so Alpha, Gamma and other roles that could export a
   dashboard as YAML can no longer export it as an example. Run `superset init`
   to create the permission, and grant it to additional roles if needed.
+
+- Setting a dashboard's embedded configuration (`POST`/`PUT
+  /api/v1/dashboard/<id>/embedded`) now also requires editorship of that
+  dashboard, matching the existing check on deleting it. `can_set_embedded`
+  is granted only to the `Admin` role by default, so stock roles see no
+  change; operators who granted `can_set_embedded` to a custom role will now
+  get a 403 for dashboards the user does not edit. To keep that workflow,
+  make those users editors of the dashboards they embed (admins are deemed
+  editors of every dashboard).
 
 - Semantic-layer providers may now refuse a grained query they cannot answer
   exactly instead of approximating it: for example an equality or membership

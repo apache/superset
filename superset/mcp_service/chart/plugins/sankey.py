@@ -138,7 +138,10 @@ class SankeyChartPlugin(BaseChartPlugin):
             ),
             suggestions=[
                 "Ensure 'source' and 'target' each have a 'name'",
-                "Ensure 'metric' field has 'name' and 'aggregate'",
+                "Ensure 'metric' is one of: {'name': <column>, 'aggregate': "
+                "'SUM'} (aggregate defaults to SUM), {'name': <saved metric>, "
+                "'saved_metric': True}, or {'sql_expression': <SQL>, "
+                "'label': <name>}",
                 "Example: {'chart_type': 'sankey_v2', "
                 "'source': {'name': 'from_stage'}, "
                 "'target': {'name': 'to_stage'}, "
