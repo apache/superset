@@ -54,7 +54,7 @@
     "@emotion/react": "^11.13.3",
     "@emotion/styled": "^11.14.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@fontsource/inter": "^5.3.1",
+    "@fontsource/inter": "^5.3.2",
     "@storybook/addon-docs": "^10.6.9",
     "@superset-ui/core": "^0.20.4",
     "@swc/core": "^1.16.30",
