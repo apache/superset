@@ -50,6 +50,7 @@ from superset.common.db_query_status import QueryStatus
 from superset.common.utils.time_range_utils import get_since_until_from_time_range
 from superset.exceptions import QueryObjectValidationError
 from superset.models.helpers import ExploreMixin
+from superset.utils.core import DatasourceType
 from superset.utils.date_parser import is_no_time_range
 
 if TYPE_CHECKING:
@@ -269,6 +270,20 @@ def resolve_tree_export_parents(query_context: QueryContext) -> None:
     query_context.cache_values["queries"] = query_context.cache_values["queries"][:1]
 
 
+def _datasource_streams_csv(form: dict[str, Any]) -> bool:
+    """Whether the request's datasource can take the streaming CSV export.
+
+    Semantic views always export through ``ChartDataCommand``, never the
+    streaming path (``ChartDataRestApi._supports_streaming_csv``), so their
+    export query keeps the fold.
+    """
+    datasource = form.get("datasource")
+    return not (
+        isinstance(datasource, dict)
+        and datasource.get("type") == DatasourceType.SEMANTIC_VIEW
+    )
+
+
 def apply_tree_export(
     form: dict[str, Any],
     read_expected_rows: Callable[[], int | None] | None = None,
@@ -333,11 +348,15 @@ def apply_tree_export(
         query["filters"] = [flt for flt in filters if flt.get("op") == "TEMPORAL_RANGE"]
         query["extras"] = {**(query.get("extras") or {}), "where": "", "having": ""}
 
-    if form["result_format"] == ChartDataResultFormat.CSV.value and (
-        tree_export_uses_streaming(form_data)
-        or (
-            read_expected_rows
-            and tree_export_uses_streaming(form_data, read_expected_rows())
+    if (
+        form["result_format"] == ChartDataResultFormat.CSV.value
+        and _datasource_streams_csv(form)
+        and (
+            tree_export_uses_streaming(form_data)
+            or (
+                read_expected_rows
+                and tree_export_uses_streaming(form_data, read_expected_rows())
+            )
         )
     ):
         _move_child_filters_into_sql(query, child_filters)

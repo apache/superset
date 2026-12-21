@@ -26,6 +26,7 @@ from superset import db, security_manager
 from superset.commands.dashboard.exceptions import DashboardNotFoundError
 from superset.dashboards.schemas import DashboardGetResponseSchema
 from superset.utils import json
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, policy, set_limits_flag
 
 
 @pytest.fixture
@@ -126,6 +127,49 @@ def test_schema_strips_sensitive_fields_for_guest_user(
     assert "changed_by" not in result
     assert "id" in result
     assert "dashboard_title" in result
+
+
+LIMITS = {"schema_version": 1, "max_span": {"quantity": 120, "time_grain": "P1D"}}
+
+
+@pytest.mark.parametrize(
+    "stored,guest_sees",
+    [
+        pytest.param(
+            json.dumps({"time_range_limits": LIMITS, "color_scheme": "x"}),
+            {"color_scheme": "x"},
+            id="limits",
+        ),
+        pytest.param(json.dumps({"time_range_limits": None}), {}, id="null_limits"),
+        pytest.param(
+            json.dumps({"color_scheme": "x"}), {"color_scheme": "x"}, id="no_limits"
+        ),
+        pytest.param("{}", {}, id="empty_object"),
+        pytest.param("", "", id="empty_string"),
+        pytest.param(None, None, id="null"),
+        pytest.param("{not json", "{not json", id="broken"),
+        pytest.param("[1, 2]", "[1, 2]", id="not_an_object"),
+        pytest.param("[" * 1100 + "]" * 1100, "[" * 1100 + "]" * 1100, id="deep"),
+    ],
+)
+def test_schema_hides_time_range_limits_from_guests(
+    mock_dashboard: MagicMock, stored: Any, guest_sees: Any
+) -> None:
+    """A guest reads the limits it needs from the limits endpoint only."""
+    mock_dashboard.json_metadata = stored
+    schema = DashboardGetResponseSchema()
+
+    with patch("superset.dashboards.schemas.security_manager") as mock_sm:
+        mock_sm.is_guest_user = MagicMock(return_value=True)
+        guest = schema.dump(mock_dashboard)
+        mock_sm.is_guest_user = MagicMock(return_value=False)
+        regular = schema.dump(mock_dashboard)
+
+    if isinstance(guest_sees, dict):
+        assert json.loads(guest["json_metadata"]) == guest_sees
+    else:
+        assert guest["json_metadata"] == guest_sees
+    assert regular["json_metadata"] == stored
 
 
 def test_schema_includes_all_fields_for_regular_user(
@@ -411,6 +455,1007 @@ def test_export_status_is_never_cached(
 
     assert response.status_code == 200
     assert "no-store" in response.headers["Cache-Control"]
+
+
+LIMITS = {
+    "schema_version": 1,
+    "max_span": {"quantity": 90, "time_grain": "P1D"},
+    "max_look_back": {"quantity": 13, "time_grain": "P1M"},
+    "max_look_forward": {"quantity": 0, "time_grain": "P1D"},
+}
+GRAIN_UNAVAILABLE = (
+    "max_span.time_grain: Time grain P1W is not available. Select a supported unit."
+)
+
+
+@pytest.fixture(params=[False, True], ids=["flag-off", "flag-on"])
+def limits_flag(request: Any, mocker: MockerFixture) -> bool:
+    set_limits_flag(mocker, request.param)
+    return request.param
+
+
+@pytest.fixture
+def dashboard_for_put(session: Session, mocker: MockerFixture) -> Any:
+    from superset.models.dashboard import Dashboard
+
+    mocker.patch(
+        "superset.commands.dashboard.update.security_manager.raise_for_editorship"
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+    Dashboard.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    dashboard = Dashboard(dashboard_title="my dashboard", slug="my-dashboard")
+    db.session.add(dashboard)
+    db.session.flush()
+    return dashboard
+
+
+def test_put_dashboard_keeps_time_range_limits(
+    dashboard_for_put: Any,
+    client: Any,
+    full_api_access: None,
+    limits_flag: bool,
+) -> None:
+    json_metadata = json.dumps(
+        {"time_range_limits": LIMITS, "color_scheme": "supersetColors"}
+    )
+
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard_for_put.id}",
+        json={"json_metadata": json_metadata},
+    )
+
+    assert response.status_code == 200
+    db.session.refresh(dashboard_for_put)
+    assert json.loads(dashboard_for_put.json_metadata)["time_range_limits"] == LIMITS
+
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard_for_put.id}",
+        json={"json_metadata": dashboard_for_put.json_metadata},
+    )
+
+    assert response.status_code == 200
+    db.session.refresh(dashboard_for_put)
+    assert json.loads(dashboard_for_put.json_metadata)["time_range_limits"] == LIMITS
+
+
+BAD_LIMITS_FIELDS = [
+    (
+        {**LIMITS, "max_span": {"quantity": 0, "time_grain": "P1D"}},
+        "max_span.quantity",
+    ),
+    ({**LIMITS, "max_range_day": 90}, "max_range_day"),
+    ({**LIMITS, "max_look_back": {"quantity": 13}}, "max_look_back.time_grain"),
+    (
+        {**LIMITS, "max_look_forward": {"quantity": 1, "time_grain": "tomorrow"}},
+        "max_look_forward.time_grain",
+    ),
+    ({**LIMITS, "schema_version": 2}, "schema_version"),
+    ({"max_range": "90 days"}, "max_look_back"),
+    ({}, "max_look_back"),
+    ([], None),
+]
+
+
+@pytest.mark.parametrize(
+    ("limits", "field", "enabled"),
+    [
+        (limits, field, enabled)
+        for enabled in (True, False)
+        # The flag off stores an unknown unit.
+        for limits, field in BAD_LIMITS_FIELDS
+        if enabled or field != "max_look_forward.time_grain"
+    ],
+)
+def test_put_dashboard_rejects_bad_time_range_limits(
+    dashboard_for_put: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    enabled: bool,
+    limits: Any,
+    field: str | None,
+) -> None:
+    """A bad shape is refused with the flag on or off; an unknown unit only on."""
+    from superset.daos.dashboard import DashboardDAO
+
+    set_limits_flag(mocker, enabled)
+    set_global(mocker, DEMO_GLOBAL if enabled else None)
+    update = mocker.patch.object(DashboardDAO, "update")
+
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard_for_put.id}",
+        json={"json_metadata": json.dumps({"time_range_limits": limits})},
+    )
+
+    assert response.status_code == 400
+    key = "json_metadata.time_range_limits"
+    assert list(response.json["message"]) == [f"{key}.{field}" if field else key]
+    update.assert_not_called()
+
+
+def test_put_dashboard_rejects_the_old_key(
+    dashboard_for_put: Any,
+    client: Any,
+    full_api_access: None,
+    limits_flag: bool,
+) -> None:
+    old_key = "_".join(("date", "range", "limits"))
+
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard_for_put.id}",
+        json={"json_metadata": json.dumps({old_key: LIMITS})},
+    )
+
+    assert response.status_code == 400
+    assert response.json["message"] == {
+        "json_metadata": [{old_key: ["Unknown field."]}]
+    }
+
+
+def test_put_dashboard_with_a_unit_denylisted_after_the_save(
+    dashboard_for_put: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    limits_flag: bool,
+) -> None:
+    from flask import current_app
+
+    limits = {**LIMITS, "max_span": {"quantity": 9, "time_grain": "P1W"}}
+    stored = json.dumps({"time_range_limits": limits})
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard_for_put.id}", json={"json_metadata": stored}
+    )
+    assert response.status_code == 200
+    mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
+
+    for body in (
+        {"json_metadata": stored},
+        {"dashboard_title": "renamed", "json_metadata": stored},
+    ):
+        response = client.put(f"/api/v1/dashboard/{dashboard_for_put.id}", json=body)
+        # An unchanged stored unit is kept, so unrelated edits go through.
+        assert response.status_code == 200
+        db.session.refresh(dashboard_for_put)
+        assert (
+            json.loads(dashboard_for_put.json_metadata)["time_range_limits"] == limits
+        )
+
+    for replaced in (
+        {**limits, "max_span": None},
+        {**limits, "max_span": {"quantity": 63, "time_grain": "P1D"}},
+    ):
+        response = client.put(
+            f"/api/v1/dashboard/{dashboard_for_put.id}",
+            json={"json_metadata": json.dumps({"time_range_limits": replaced})},
+        )
+        assert response.status_code == 200
+        db.session.refresh(dashboard_for_put)
+        assert (
+            json.loads(dashboard_for_put.json_metadata)["time_range_limits"] == replaced
+        )
+
+    if limits_flag:
+        stored_limits = policy((9, "P1W"))
+        store(dashboard_for_put, stored_limits)
+        db.session.commit()
+        mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
+        unit_error = {f"{SPAN}.time_grain": [GRAIN_UNAVAILABLE]}
+
+        response = put(
+            client, dashboard_for_put, stored_limits, dashboard_title="renamed"
+        )
+        assert response.status_code == 200
+        assert stored_policy(dashboard_for_put) == stored_limits
+
+        changed = policy((8, "P1W"))
+        for response in (
+            put(client, dashboard_for_put, changed),
+            put(client, dashboard_for_put, changed, editors=[999999]),
+            post(client, changed),
+            client.post(
+                f"/api/v1/dashboard/{dashboard_for_put.id}/copy/",
+                json={
+                    "dashboard_title": "copy",
+                    "json_metadata": metadata_with(changed),
+                },
+            ),
+        ):
+            assert response.status_code == 400
+            assert response.json == {"message": unit_error}
+
+        response = put(client, dashboard_for_put, policy((0, "P1D")))
+        assert response.status_code == 400
+        assert list(response.json["message"]) == [f"{SPAN}.quantity"]
+
+        response = client.put(
+            "/api/v1/dashboard/999999", json={"json_metadata": metadata_with(changed)}
+        )
+        assert response.status_code == 404
+        assert stored_policy(dashboard_for_put) == stored_limits
+
+        response = client.post(
+            f"/api/v1/dashboard/{dashboard_for_put.id}/copy/",
+            json={
+                "dashboard_title": "copy",
+                "json_metadata": metadata_with(stored_limits),
+            },
+        )
+        assert response.status_code == 400
+        assert response.json == {"message": unit_error}
+
+
+Rule = tuple[int, str]
+SPAN = "json_metadata.time_range_limits.max_span"
+LOOK_FORWARD = "json_metadata.time_range_limits.max_look_forward"
+ZERO_WINDOW = "Look-back and look-forward can't both be 0: no time range would fit."
+
+
+def set_global(mocker: MockerFixture, limits: Any) -> None:
+    from flask import current_app
+
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": limits})
+
+
+@pytest.fixture
+def limits_on(mocker: MockerFixture) -> None:
+    set_limits_flag(mocker, True)
+    set_global(mocker, DEMO_GLOBAL)
+
+
+@pytest.fixture
+def saved_dashboard(dashboard_for_put: Any, mocker: MockerFixture) -> Any:
+    # A rejected write rolls the session back, so the dashboard must be committed.
+    db.session.commit()
+    mocker.patch("superset.commands.dashboard.create.populate_subjects")
+    return dashboard_for_put
+
+
+def post(client: Any, limits: Any) -> Any:
+    return client.post(
+        "/api/v1/dashboard/",
+        json={"dashboard_title": "new", "json_metadata": metadata_with(limits)},
+    )
+
+
+def metadata_with(limits: Any, **metadata: Any) -> str:
+    return json.dumps({"time_range_limits": limits, **metadata})
+
+
+def put(client: Any, dashboard: Any, limits: Any, **body: Any) -> Any:
+    return client.put(
+        f"/api/v1/dashboard/{dashboard.id}",
+        json={"json_metadata": metadata_with(limits), **body},
+    )
+
+
+def stored_policy(dashboard: Any) -> Any:
+    db.session.refresh(dashboard)
+    return json.loads(dashboard.json_metadata or "{}").get("time_range_limits")
+
+
+def store(dashboard: Any, limits: Any) -> None:
+    dashboard.json_metadata = metadata_with(limits)
+    db.session.flush()
+
+
+def test_put_dashboard_must_be_stricter_than_the_global(
+    saved_dashboard: Any, client: Any, full_api_access: None, limits_on: None
+) -> None:
+    allowed = policy((9, "P1W"))
+    assert put(client, saved_dashboard, allowed).status_code == 200
+    assert stored_policy(saved_dashboard) == allowed
+
+    for looser in ((13, "P1W"), (3, "P1M"), (2017, "PT1H")):
+        response = put(client, saved_dashboard, policy(looser))
+        assert response.status_code == 422
+        assert response.json == {
+            "message": {
+                f"{SPAN}.quantity": ["Dashboard maximum span must be 12 weeks or less."]
+            }
+        }
+        assert stored_policy(saved_dashboard) == allowed
+
+    hours = policy((72, "PT1H"))
+    assert put(client, saved_dashboard, hours).status_code == 200
+    assert stored_policy(saved_dashboard) == hours
+
+    other_unit = policy((2, "P1M"))
+    assert put(client, saved_dashboard, other_unit).status_code == 200
+    assert stored_policy(saved_dashboard) == other_unit
+
+
+def test_put_dashboard_after_the_global_got_stricter(
+    saved_dashboard: Any,
+    client: Any,
+    full_api_access: None,
+    limits_on: None,
+    mocker: MockerFixture,
+) -> None:
+    saved = policy((9, "P1W"))
+    assert put(client, saved_dashboard, saved).status_code == 200
+    set_global(mocker, policy((2, "P1M")))
+
+    shuffled = {key: saved[key] for key in reversed(list(saved))}
+    shuffled["max_span"] = {"time_grain": "P1W", "quantity": 9}
+    response = put(client, saved_dashboard, shuffled, dashboard_title="renamed")
+    assert response.status_code == 200
+    assert stored_policy(saved_dashboard) == saved
+    assert saved_dashboard.dashboard_title == "renamed"
+
+    response = put(client, saved_dashboard, policy((10, "P1W")))
+    assert response.status_code == 422
+    assert response.json == {
+        "message": {
+            f"{SPAN}.quantity": ["Dashboard maximum span must be 2 months or less."]
+        }
+    }
+    assert stored_policy(saved_dashboard) == saved
+
+    for limits in (
+        policy(),
+        None,
+        policy((1, "P1M")),
+        policy((8, "P1W")),
+    ):
+        assert put(client, saved_dashboard, limits).status_code == 200
+        assert stored_policy(saved_dashboard) == limits
+
+    # The update merges json_metadata: an empty or keyless one keeps the stored
+    # (stale) policy unchecked, and null removes it.
+    store(saved_dashboard, saved)
+    db.session.commit()
+    for body in ({"json_metadata": ""}, {"json_metadata": '{"color_scheme": "x"}'}):
+        response = client.put(f"/api/v1/dashboard/{saved_dashboard.id}", json=body)
+        assert response.status_code == 200
+        assert stored_policy(saved_dashboard) == saved
+    assert put(client, saved_dashboard, None).status_code == 200
+    assert stored_policy(saved_dashboard) is None
+
+
+def test_post_dashboard_must_be_stricter_than_the_global(
+    saved_dashboard: Any, client: Any, full_api_access: None, limits_on: None
+) -> None:
+    from superset.models.dashboard import Dashboard
+
+    response = post(client, policy((13, "P1W")))
+    assert response.status_code == 422
+    assert response.json == {
+        "message": {
+            f"{SPAN}.quantity": ["Dashboard maximum span must be 12 weeks or less."]
+        }
+    }
+    assert db.session.query(Dashboard).count() == 1
+
+    allowed = policy((12, "P1W"), (1, "P1M"))
+    response = post(client, allowed)
+    assert response.status_code == 201
+    created = db.session.get(Dashboard, response.json["id"])
+    assert stored_policy(created) == allowed
+
+
+def time_range_filter(filter_id: str, value: str | None) -> dict[str, Any]:
+    return {
+        "id": filter_id,
+        "name": filter_id,
+        "filterType": "filter_time",
+        "targets": [{}],
+        "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+        "defaultDataMask": {
+            "filterState": {"value": value},
+            "extraFormData": {"time_range": value} if value else {},
+        },
+    }
+
+
+def stored_filter_values(dashboard: Any) -> dict[str, Any]:
+    db.session.refresh(dashboard)
+    return {
+        native_filter["id"]: native_filter["defaultDataMask"]["filterState"]["value"]
+        for native_filter in json.loads(dashboard.json_metadata or "{}").get(
+            "native_filter_configuration", []
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("No filter", "Choose a start and an end date. Time range limits are on."),
+        (None, "Choose a start and an end date. Time range limits are on."),
+        (
+            "Last year",
+            "Range can't be longer than 12 weeks. This one is 53 weeks.",
+        ),
+    ],
+    ids=["no_filter", "no_default", "too_long"],
+)
+def test_put_filters_refuses_a_time_range_default_outside_the_limits(
+    saved_dashboard: Any,
+    client: Any,
+    full_api_access: None,
+    limits_on: None,
+    value: str | None,
+    message: str,
+) -> None:
+    stale = time_range_filter("NATIVE_FILTER-stale", "Last year")
+    saved_dashboard.json_metadata = json.dumps(
+        {
+            "native_filter_configuration": [
+                stale,
+                time_range_filter("NATIVE_FILTER-time", "Last week"),
+            ]
+        }
+    )
+    db.session.commit()
+
+    response = client.put(
+        f"/api/v1/dashboard/{saved_dashboard.id}/filters",
+        json={"modified": [time_range_filter("NATIVE_FILTER-time", value)]},
+    )
+
+    assert response.status_code == 422
+    assert response.json == {
+        "message": {"modified.NATIVE_FILTER-time.defaultDataMask": [message]}
+    }
+    assert stored_filter_values(saved_dashboard) == {
+        "NATIVE_FILTER-stale": "Last year",
+        "NATIVE_FILTER-time": "Last week",
+    }
+
+    response = client.put(
+        f"/api/v1/dashboard/{saved_dashboard.id}/filters",
+        json={"modified": [time_range_filter("NATIVE_FILTER-time", "Last month")]},
+    )
+
+    assert response.status_code == 200
+    assert stored_filter_values(saved_dashboard) == {
+        "NATIVE_FILTER-stale": "Last year",
+        "NATIVE_FILTER-time": "Last month",
+    }
+
+
+@pytest.mark.parametrize("edited", [False, True], ids=["only-unlinked", "renamed"])
+def test_put_filters_removing_the_parent_of_a_stale_time_range_filter(
+    saved_dashboard: Any,
+    client: Any,
+    full_api_access: None,
+    limits_on: None,
+    edited: bool,
+) -> None:
+    """Unlinking a stale child from a removed parent saves; editing it is checked."""
+    parent = time_range_filter("NATIVE_FILTER-parent", "Last week")
+    child = {
+        **time_range_filter("NATIVE_FILTER-child", "Last year"),
+        "cascadeParentIds": ["NATIVE_FILTER-parent"],
+    }
+    saved_dashboard.json_metadata = json.dumps(
+        {"native_filter_configuration": [parent, child]}
+    )
+    db.session.commit()
+    modified = {**child, "cascadeParentIds": []}
+    if edited:
+        modified["name"] = "Renamed"
+
+    response = client.put(
+        f"/api/v1/dashboard/{saved_dashboard.id}/filters",
+        json={"deleted": ["NATIVE_FILTER-parent"], "modified": [modified]},
+    )
+
+    if not edited:
+        assert response.status_code == 200
+        db.session.refresh(saved_dashboard)
+        metadata = json.loads(saved_dashboard.json_metadata)
+        assert metadata["native_filter_configuration"] == [modified]
+        return
+    assert response.status_code == 422
+    assert list(response.json["message"]) == [
+        "modified.NATIVE_FILTER-child.defaultDataMask"
+    ]
+    assert stored_filter_values(saved_dashboard) == {
+        "NATIVE_FILTER-parent": "Last week",
+        "NATIVE_FILTER-child": "Last year",
+    }
+
+
+@pytest.mark.parametrize("limits", [None, "flag_off"], ids=["no_limits", "flag_off"])
+def test_put_filters_stores_any_default_without_limits(
+    saved_dashboard: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    limits: str | None,
+) -> None:
+    set_limits_flag(mocker, limits is None)
+    set_global(mocker, None if limits is None else DEMO_GLOBAL)
+
+    response = client.put(
+        f"/api/v1/dashboard/{saved_dashboard.id}/filters",
+        json={"modified": [time_range_filter("NATIVE_FILTER-time", "No filter")]},
+    )
+
+    assert response.status_code == 200
+    assert stored_filter_values(saved_dashboard) == {"NATIVE_FILTER-time": "No filter"}
+
+
+def test_put_filters_answers_503_when_the_global_is_invalid(
+    saved_dashboard: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    set_limits_flag(mocker, True)
+    set_global(mocker, {"max_span": "junk"})
+
+    response = client.put(
+        f"/api/v1/dashboard/{saved_dashboard.id}/filters",
+        json={"modified": [time_range_filter("NATIVE_FILTER-time", "Last week")]},
+    )
+
+    assert response.status_code == 503
+    (error,) = response.json["errors"]
+    assert error["extra"]["reason_code"] == "POLICY_UNAVAILABLE"
+    assert "value" not in error["extra"]
+    assert stored_filter_values(saved_dashboard) == {}
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("filters", {"modified": [], "deleted": [], "reordered": []}),
+        ("chart_customizations", {"modified": [], "deleted": [], "reordered": []}),
+        ("colors", {"color_scheme": "supersetColors"}),
+    ],
+)
+def test_partial_writers_keep_the_override(
+    saved_dashboard: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    path: str,
+    body: dict[str, Any],
+) -> None:
+    mocker.patch(
+        "superset.commands.dashboard.update.security_manager.raise_for_editorship"
+    )
+    set_limits_flag(mocker, True)
+    set_global(mocker, policy((2, "P1M")))
+    stale = policy((9, "P1W"))
+    store(saved_dashboard, stale)
+    before = json.dumps(stored_policy(saved_dashboard))
+
+    response = client.put(f"/api/v1/dashboard/{saved_dashboard.id}/{path}", json=body)
+
+    assert response.status_code == 200
+    assert json.dumps(stored_policy(saved_dashboard)) == before
+
+
+def test_flag_off_accepts_looser_values(
+    saved_dashboard: Any, client: Any, full_api_access: None, mocker: MockerFixture
+) -> None:
+    set_limits_flag(mocker, False)
+    set_global(mocker, DEMO_GLOBAL)
+
+    for limits in (
+        policy((13, "P1W")),
+        policy((2, "P1M")),
+        policy(None, (0, "P1D"), (0, "PT1H")),
+    ):
+        assert put(client, saved_dashboard, limits).status_code == 200
+        assert stored_policy(saved_dashboard) == limits
+    response = post(client, policy((13, "P1W")))
+    assert response.status_code == 201
+
+    unknown_unit = policy((9, "tomorrow"))
+    assert put(client, saved_dashboard, unknown_unit).status_code == 200
+    assert stored_policy(saved_dashboard) == unknown_unit
+    bad_policies: list[Any] = [policy((0, "P1W")), []]
+    for bad in bad_policies:
+        assert put(client, saved_dashboard, bad).status_code == 400
+        assert stored_policy(saved_dashboard) == unknown_unit
+    assert post(client, policy((0, "P1W"))).status_code == 400
+
+
+# With P1W denylisted, each of these globals is unusable, for the reason given.
+BAD_GLOBALS = [
+    ({}, {"source": "global", "field": "max_look_back"}),
+    (policy(None, (0, "P1D"), (0, "P1D")), {"source": "global"}),
+    (policy((12, "P1W")), {"source": "global", "field": "max_span.time_grain"}),
+]
+BAD_GLOBAL_IDS = ["empty", "zero-zero", "denylisted"]
+
+
+@pytest.mark.parametrize("global_policy, details", BAD_GLOBALS, ids=BAD_GLOBAL_IDS)
+def test_bad_global_is_a_503(
+    saved_dashboard: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    global_policy: Any,
+    details: dict[str, str],
+) -> None:
+    from flask import current_app
+
+    from superset.models.dashboard import Dashboard
+
+    set_limits_flag(mocker, True)
+    set_global(mocker, global_policy)
+    mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
+    limits = policy((1, "P1D"))
+
+    for response in (
+        put(client, saved_dashboard, limits),
+        post(client, limits),
+    ):
+        assert response.status_code == 503
+        assert response.json == {
+            "errors": [
+                {
+                    "message": "Time range limits could not be verified. "
+                    "Retry the request.",
+                    "error_type": "TIME_RANGE_LIMIT_ERROR",
+                    "level": "error",
+                    "extra": {
+                        "reason_code": "POLICY_UNAVAILABLE",
+                        **details,
+                        "issue_codes": [
+                            {
+                                "code": 1042,
+                                "message": "Issue 1042 - The time range is outside "
+                                "the allowed limits, or the limits can't "
+                                "be verified.",
+                            }
+                        ],
+                    },
+                }
+            ]
+        }
+    assert stored_policy(saved_dashboard) is None
+    assert db.session.query(Dashboard).count() == 1
+
+    response = client.put(
+        f"/api/v1/dashboard/{saved_dashboard.id}",
+        json={"dashboard_title": "renamed", "json_metadata": json.dumps({})},
+    )
+    assert response.status_code == 200
+
+    set_limits_flag(mocker, False)
+    assert put(client, saved_dashboard, limits).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "global_policy", [policy for policy, _details in BAD_GLOBALS], ids=BAD_GLOBAL_IDS
+)
+def test_bad_global_only_blocks_a_changed_policy(
+    saved_dashboard: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    global_policy: Any,
+) -> None:
+    from flask import current_app
+
+    stored = policy((9, "P1D"), (2, "P1M"))
+    store(saved_dashboard, stored)
+    db.session.commit()
+    set_limits_flag(mocker, True)
+    set_global(mocker, global_policy)
+    mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
+
+    response = put(client, saved_dashboard, stored, dashboard_title="renamed")
+    assert response.status_code == 200
+    db.session.refresh(saved_dashboard)
+    assert saved_dashboard.dashboard_title == "renamed"
+
+    for changed in (policy((8, "P1D"), (2, "P1M")), policy((9, "P1D"))):
+        response = put(client, saved_dashboard, changed, dashboard_title="other")
+        assert response.status_code == 503
+        assert response.json["errors"][0]["extra"]["reason_code"] == (
+            "POLICY_UNAVAILABLE"
+        )
+    assert stored_policy(saved_dashboard) == stored
+    assert saved_dashboard.dashboard_title == "renamed"
+
+
+def test_dashboard_writes_with_a_denylisted_unit_and_the_flag_off(
+    saved_dashboard: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    from flask import current_app
+
+    set_limits_flag(mocker, False)
+    stored = policy((9, "P1W"))
+    store(saved_dashboard, stored)
+    db.session.commit()
+    mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
+
+    changed = policy((8, "P1W"))
+    assert put(client, saved_dashboard, changed).status_code == 200
+    assert stored_policy(saved_dashboard) == changed
+    assert post(client, changed).status_code == 201
+    response = client.put(
+        "/api/v1/dashboard/999999", json={"json_metadata": metadata_with(changed)}
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("limits", "key"),
+    [
+        (policy((0, "P1D")), f"{SPAN}.quantity"),
+        ({"max_span": None}, "json_metadata.time_range_limits.max_look_back"),
+        ([], "json_metadata.time_range_limits"),
+    ],
+)
+def test_post_dashboard_rejects_bad_time_range_limits(
+    saved_dashboard: Any,
+    client: Any,
+    full_api_access: None,
+    limits_on: None,
+    limits: Any,
+    key: str,
+) -> None:
+    response = post(client, limits)
+    assert response.status_code == 400
+    assert list(response.json["message"]) == [key]
+
+
+# GET /api/v1/dashboard/<id_or_slug>/time_range_limits/charts/
+
+
+def _dashboard_check(client: Any, objects: dict[str, Any], query: str = "") -> Any:
+    from tests.fixtures.time_range_save_check import DASHBOARD_URL
+
+    return client.get(DASHBOARD_URL.format(objects["dashboard"].id) + query)
+
+
+def _store_dashboard_policy(objects: dict[str, Any], limits: Any) -> None:
+    objects["dashboard"].json_metadata = json.dumps(
+        {
+            **json.loads(objects["dashboard"].json_metadata),
+            "time_range_limits": limits,
+        }
+    )
+    db.session.commit()
+
+
+@pytest.mark.parametrize("case", ["absent", "null", "malformed", "looser", "bad_rison"])
+def test_policy_param_dashboard(
+    save_check_objects: dict[str, Any],  # noqa: F811
+    client: Any,
+    mocker: MockerFixture,
+    case: str,
+) -> None:
+    from flask import current_app
+    from freezegun import freeze_time
+
+    from superset.extensions import feature_flag_manager
+    from tests.fixtures.time_range_save_check import FLAG_ON, NOW, P, rison, snapshot
+
+    mocker.patch.object(feature_flag_manager, "get_feature_flags", return_value=FLAG_ON)
+    _store_dashboard_policy(save_check_objects, P(span=30))
+    query = {
+        "absent": "",
+        "null": rison(None),
+        "malformed": rison(
+            {**P(span=90), "max_span": {"quantity": -1, "time_grain": "P1D"}}
+        ),
+        "looser": rison(P(span=60)),
+        "bad_rison": "?q=(a:b",
+    }[case]
+    if case == "looser":
+        current_app.config["TIME_RANGE_LIMITS_GLOBAL"] = P(span=45)
+    before = snapshot(save_check_objects)
+
+    with freeze_time(NOW):
+        response = _dashboard_check(client, save_check_objects, query)
+
+    assert snapshot(save_check_objects) == before
+    if case == "absent":
+        assert response.status_code == 200
+        assert {item["source"] for item in response.json["result"]["charts"]} == {
+            "dashboard"
+        }
+    elif case == "null":
+        assert response.status_code == 200
+        assert [
+            (item["slice_name"], item["source"])
+            for item in response.json["result"]["charts"]
+        ] == [("Calls by queue", "dataset"), ("Form data line", "dataset")]
+    elif case == "malformed":
+        assert response.status_code == 400
+        assert response.json == {
+            "message": {
+                "policy.max_span.quantity": [
+                    "max_span.quantity: must be a whole number from 1 to 9999"
+                ]
+            }
+        }
+    elif case == "looser":
+        assert response.status_code == 200
+        result = response.json["result"]
+        assert result["field_errors"] == {
+            "max_span.quantity": "Can't be longer than the admin limit (45 days)"
+        }
+        assert result["charts"] == []
+        assert result["effective"]["max_span"]["label"] == "45 days"
+    else:
+        assert response.status_code == 400
+        assert response.json == {"message": "Not a valid rison/json argument"}
+
+
+def test_unchanged_needs_review_policy_has_no_field_errors_dashboard(
+    save_check_objects: dict[str, Any],  # noqa: F811
+    client: Any,
+    mocker: MockerFixture,
+) -> None:
+    from flask import current_app
+
+    from superset.extensions import feature_flag_manager
+    from tests.fixtures.time_range_save_check import FLAG_ON, P, rison
+
+    mocker.patch.object(feature_flag_manager, "get_feature_flags", return_value=FLAG_ON)
+    _store_dashboard_policy(save_check_objects, P(span=60))
+    current_app.config["TIME_RANGE_LIMITS_GLOBAL"] = P(span=30)
+
+    unchanged = _dashboard_check(client, save_check_objects, rison(P(span=60)))
+    changed = _dashboard_check(client, save_check_objects, rison(P(span=50)))
+
+    assert unchanged.status_code == 200
+    assert unchanged.json["result"]["field_errors"] == {}
+    assert changed.status_code == 200
+    assert changed.json["result"]["field_errors"] == {
+        "max_span.quantity": "Can't be longer than the admin limit (30 days)"
+    }
+
+
+def test_save_check_dashboard_editor_fields(
+    save_check_objects: dict[str, Any],  # noqa: F811
+    client: Any,
+    mocker: MockerFixture,
+) -> None:
+    from flask import current_app
+
+    from superset.extensions import feature_flag_manager
+    from tests.fixtures.time_range_save_check import FLAG_ON, P, rison
+
+    mocker.patch.object(feature_flag_manager, "get_feature_flags", return_value=FLAG_ON)
+    current_app.config["TIME_RANGE_LIMITS_GLOBAL"] = P(back=2, back_grain="P1Y")
+
+    response = _dashboard_check(client, save_check_objects, rison(P(span=365)))
+
+    assert response.status_code == 200
+    result = response.json["result"]
+    assert result["field_errors"] == {}
+    assert result["stricter_datasets"] == ["t: Longest range 180 days"]
+    assert result["effective"] == {
+        "max_span": {
+            "label": "365 days",
+            "constraints": [
+                {"source": "dashboard", "quantity": 365, "time_grain": "P1D"}
+            ],
+        },
+        "max_look_back": {
+            "label": "2 years ago",
+            "constraints": [{"source": "global", "quantity": 2, "time_grain": "P1Y"}],
+        },
+        "max_look_forward": {"label": "No limit", "constraints": []},
+    }
+    assert result["charts"]
+
+
+def test_save_check_dashboard_prefetches_chart_access(
+    save_check_objects: dict[str, Any],  # noqa: F811
+    client: Any,
+    mocker: MockerFixture,
+) -> None:
+    from sqlalchemy import inspect
+
+    from superset.extensions import feature_flag_manager
+    from superset.models.dashboard import Dashboard
+    from tests.fixtures.time_range_save_check import FLAG_ON
+
+    mocker.patch.object(feature_flag_manager, "get_feature_flags", return_value=FLAG_ON)
+    mocker.patch.object(security_manager, "is_admin", return_value=False)
+    dashboard_id = save_check_objects["dashboard"].id
+    db.session.expunge_all()
+    mocker.patch(
+        "superset.dashboards.api.DashboardDAO.get_by_id_or_slug",
+        side_effect=lambda _: db.session.get(Dashboard, dashboard_id),
+    )
+    unloaded: list[set[str]] = []
+
+    def can_access_chart(chart: Any) -> bool:
+        unloaded.append(inspect(chart).unloaded)
+        return True
+
+    mocker.patch.object(
+        security_manager, "can_access_chart", side_effect=can_access_chart
+    )
+
+    response = _dashboard_check(client, save_check_objects)
+
+    assert response.status_code == 200
+    assert len(unloaded) == 3
+    assert all({"editors", "viewers"}.isdisjoint(names) for names in unloaded)
+
+
+@pytest.mark.parametrize("who", ["editor", "admin", "not_editor", "cannot_see"])
+def test_save_check_editor_only_dashboard(
+    save_check_objects: dict[str, Any],  # noqa: F811
+    client: Any,
+    mocker: MockerFixture,
+    who: str,
+) -> None:
+    from superset.commands.dashboard.exceptions import DashboardNotFoundError
+    from superset.exceptions import SupersetSecurityException
+    from superset.extensions import feature_flag_manager, security_manager
+    from tests.fixtures.time_range_save_check import FLAG_ON
+
+    mocker.patch.object(feature_flag_manager, "get_feature_flags", return_value=FLAG_ON)
+    if who == "editor":
+        mocker.patch.object(security_manager, "is_admin", return_value=False)
+        mocker.patch(
+            "superset.dashboards.api.DashboardDAO.get_by_id_or_slug",
+            return_value=save_check_objects["dashboard"],
+        )
+    elif who == "not_editor":
+        mocker.patch.object(
+            security_manager,
+            "raise_for_editorship",
+            side_effect=SupersetSecurityException(MagicMock()),
+        )
+    elif who == "cannot_see":
+        mocker.patch(
+            "superset.dashboards.api.DashboardDAO.get_by_id_or_slug",
+            side_effect=DashboardNotFoundError(),
+        )
+
+    response = _dashboard_check(client, save_check_objects)
+
+    assert (
+        response.status_code
+        == {
+            "editor": 200,
+            "admin": 200,
+            "not_editor": 403,
+            "cannot_see": 404,
+        }[who]
+    )
+
+
+@pytest.mark.parametrize("app", [{"FAB_API_SHOW_STACKTRACE": True}], indirect=True)
+def test_get_dashboard_returns_typed_500_on_statement_timeout(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A `QueryCanceled` statement-timeout surfaces as `OperationalError`.
+
+    Without `OperationalError` handling in `handle_metadata_db_error` this escaped
+    as an unhandled 500 instead of a generic JSON 500. With
+    FAB_API_SHOW_STACKTRACE on, `@safe`'s fallback would return the traceback
+    (driver SQL included), so the generic body proves
+    `handle_metadata_db_error` answered instead.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    mocker.patch(
+        "superset.dashboards.api.DashboardDAO.get_by_id_or_slug",
+        side_effect=OperationalError(
+            "SELECT 1", {}, Exception("canceling statement due to statement timeout")
+        ),
+    )
+
+    response = client.get("/api/v1/dashboard/1")
+
+    assert response.status_code == 500
+    body = json.loads(response.data)
+    assert body == {"message": "Fatal error"}  # no driver SQL/params leaked
 
 
 def test_get_etag_tracks_the_callers_chart_access(

@@ -21,6 +21,7 @@ import {
   screen,
   userEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
 import * as hooks from 'src/views/CRUD/hooks';
@@ -38,7 +39,6 @@ jest.mock('src/dashboard/util/permissionUtils', () => ({
   isUserEditorOrAdmin: jest.fn(() => false),
 }));
 
-// Mock the getBootstrapData function
 jest.mock('src/utils/getBootstrapData', () => ({
   __esModule: true,
   default: () => ({
@@ -58,7 +58,6 @@ jest.mock('src/utils/getBootstrapData', () => ({
   }),
 }));
 
-// Mock theme API functions
 jest.mock('src/features/themes/api', () => ({
   setSystemDefaultTheme: jest.fn(() => Promise.resolve()),
   setSystemDarkTheme: jest.fn(() => Promise.resolve()),
@@ -92,7 +91,6 @@ jest.mock('src/features/themes/ThemeModal', () => ({
   },
 }));
 
-// Mock the CRUD hooks
 jest.mock('src/views/CRUD/hooks', () => ({
   ...jest.requireActual('src/views/CRUD/hooks'),
   useListViewResource: jest.fn(),
@@ -166,7 +164,6 @@ const themeEndpoint = 'glob:*/api/v1/theme/*';
 const mockRefreshData = jest.fn();
 
 beforeEach(() => {
-  // Mock the useListViewResource hook
   (hooks.useListViewResource as jest.Mock).mockReturnValue({
     state: {
       loading: false,
@@ -181,7 +178,6 @@ beforeEach(() => {
     toggleBulkSelect: jest.fn(),
   });
 
-  // Mock useThemeContext
   mockGetAppliedThemeId.mockReturnValue(null);
   mockCanSetMode.mockReturnValue(true);
   (useThemeContext as jest.Mock).mockReturnValue({
@@ -601,6 +597,9 @@ test('shows export action for all themes when user has permission', async () => 
 
   const exportButtons = await screen.findAllByTestId('export-action');
   expect(exportButtons.length).toBe(3);
+  exportButtons.forEach(button =>
+    expect(within(button).getByTestId('download')).toBeInTheDocument(),
+  );
 });
 
 test('shows edit action for all themes when user has permission', async () => {
@@ -850,7 +849,6 @@ test('component loads successfully with applied theme ID set', async () => {
   // Wait for list to load and verify it renders successfully
   await screen.findByText('Custom Theme');
 
-  // Verify the component called getAppliedThemeId
   expect(mockGetAppliedThemeId).toHaveBeenCalled();
 });
 

@@ -2123,3 +2123,102 @@ test('viz switches refetch grain support even when selections do not change', as
     registry.remove('grain-switch');
   }
 });
+
+const STOP_URL = 'glob:*/api/v1/chart/data/stop';
+
+const loadingChartState = (controller: AbortController) => ({
+  ...reduxState,
+  charts: {
+    1: {
+      ...reduxState.charts[1],
+      chartStatus: 'loading',
+      chartUpdateEndTime: null,
+      latestQueryId: 'running-query-id',
+      queryController: controller,
+    },
+  },
+});
+
+const stopCalls = () => fetchMock.callHistory.calls(STOP_URL);
+
+test('leaving Explore while the chart is loading stops its database query', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const controller = new AbortController();
+  const { unmount } = renderWithRouter({
+    initialState: loadingChartState(controller),
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+
+  unmount();
+
+  expect(controller.signal.aborted).toBe(true);
+  await waitFor(() => expect(stopCalls()).toHaveLength(1));
+  const [call] = stopCalls();
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    client_id: 'running-query-id',
+  });
+  expect((call.options as RequestInit).keepalive).toBe(true);
+  fetchMock.removeRoute(STOP_URL);
+});
+
+test('closing or reloading the tab while the chart is loading stops its database query', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const controller = new AbortController();
+  const { unmount } = renderWithRouter({
+    initialState: loadingChartState(controller),
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+
+  expect(controller.signal.aborted).toBe(true);
+  await waitFor(() => expect(stopCalls()).toHaveLength(1));
+  expect((stopCalls()[0].options as RequestInit).keepalive).toBe(true);
+
+  // The stop has already been sent; unmounting must not send it twice.
+  unmount();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(stopCalls()).toHaveLength(1);
+  fetchMock.removeRoute(STOP_URL);
+});
+
+test('leaving Explore after the chart has loaded sends no stop request', async () => {
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const { unmount } = renderWithRouter({
+    initialState: {
+      ...reduxState,
+      charts: {
+        1: {
+          ...reduxState.charts[1],
+          chartStatus: 'success',
+          chartUpdateEndTime: 1700000000000,
+          latestQueryId: 'finished-query-id',
+        },
+      },
+    },
+  });
+  expect(await screen.findByTestId('explore-chart-panel')).toBeInTheDocument();
+
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  unmount();
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(stopCalls()).toHaveLength(0);
+  fetchMock.removeRoute(STOP_URL);
+});
+
+test('compatibility cleanup fences pending replies on unmount', async () => {
+  const fetch = jest
+    .spyOn(exploreActions, 'fetchCompatibility')
+    .mockImplementation(() => async () => undefined);
+  const reset = jest.spyOn(exploreActions, 'resetCompatibility');
+  const { unmount } = renderWithRouter({ initialState: reduxState });
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  reset.mockClear();
+  unmount();
+  expect(reset).toHaveBeenCalledTimes(1);
+});
