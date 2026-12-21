@@ -515,6 +515,119 @@ test('does not fetch data when inView is false if filter is filter_time even wit
   expect(mockRequestChartData).not.toHaveBeenCalled();
 });
 
+const hideWhenEmptyFilter = createMockFilter({
+  controlValues: { hideWhenEmpty: true },
+});
+
+test('a filter that hides when empty reports empty options', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  const onOptionsEmptyChange = jest.fn();
+
+  renderFilterValue({ filter: hideWhenEmptyFilter, onOptionsEmptyChange });
+
+  await waitFor(() => {
+    expect(onOptionsEmptyChange).toHaveBeenCalledWith('NATIVE_FILTER-1', true);
+  });
+  expect(onOptionsEmptyChange).not.toHaveBeenCalledWith(
+    'NATIVE_FILTER-1',
+    false,
+  );
+});
+
+test('a filter that hides when empty reports options that have values', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  const onOptionsEmptyChange = jest.fn();
+
+  renderFilterValue({ filter: hideWhenEmptyFilter, onOptionsEmptyChange });
+
+  await waitFor(() => {
+    expect(onOptionsEmptyChange).toHaveBeenCalledWith('NATIVE_FILTER-1', false);
+  });
+  expect(onOptionsEmptyChange).not.toHaveBeenCalledWith(
+    'NATIVE_FILTER-1',
+    true,
+  );
+});
+
+test('a filter that hides when empty ignores a search that matches nothing', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  const onOptionsEmptyChange = jest.fn();
+
+  renderFilterValue({
+    filter: {
+      ...hideWhenEmptyFilter,
+      dataMask: { ownState: { search: 'no match' } },
+    },
+    onOptionsEmptyChange,
+  });
+
+  await screen.findByTestId('mock-super-chart');
+  expect(onOptionsEmptyChange).not.toHaveBeenCalled();
+});
+
+test('a filter that hides when empty reports nothing while its options load', () => {
+  mockRequestChartData.mockReturnValue(new Promise(() => {}));
+  const onOptionsEmptyChange = jest.fn();
+
+  renderFilterValue({ filter: hideWhenEmptyFilter, onOptionsEmptyChange });
+
+  expect(mockRequestChartData).toHaveBeenCalled();
+  expect(onOptionsEmptyChange).not.toHaveBeenCalled();
+});
+
+test('a filter that hides when empty stays visible when its options fail to load', async () => {
+  mockRequestChartData.mockRejectedValue(
+    new Response(JSON.stringify({ message: 'Server Error' }), { status: 500 }),
+  );
+  const onOptionsEmptyChange = jest.fn();
+
+  renderFilterValue({ filter: hideWhenEmptyFilter, onOptionsEmptyChange });
+
+  await screen.findByText('Cannot load filter');
+  expect(onOptionsEmptyChange).toHaveBeenCalledWith('NATIVE_FILTER-1', false);
+  expect(onOptionsEmptyChange).not.toHaveBeenCalledWith(
+    'NATIVE_FILTER-1',
+    true,
+  );
+});
+
+test('a filter that hides when empty loads its options while out of view', () => {
+  mockRequestChartData.mockReturnValue(new Promise(() => {}));
+
+  renderFilterValue({ filter: hideWhenEmptyFilter, inView: false });
+
+  expect(mockRequestChartData).toHaveBeenCalled();
+});
+
+test('a filter that hides when empty drops its result when it unmounts', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  const onOptionsEmptyChange = jest.fn();
+
+  const { unmount } = renderFilterValue({
+    filter: hideWhenEmptyFilter,
+    onOptionsEmptyChange,
+  });
+  await waitFor(() => {
+    expect(onOptionsEmptyChange).toHaveBeenCalledWith('NATIVE_FILTER-1', true);
+  });
+
+  unmount();
+  expect(onOptionsEmptyChange).toHaveBeenLastCalledWith(
+    'NATIVE_FILTER-1',
+    false,
+  );
+});
+
+test('a filter without the option does not report its options', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  const onOptionsEmptyChange = jest.fn();
+
+  renderFilterValue({ onOptionsEmptyChange });
+
+  await screen.findByTestId('mock-super-chart');
+  expect(onOptionsEmptyChange).not.toHaveBeenCalled();
+});
+
 // A filter with a value that is not applied yet (empty extraFormData).
 const withPendingValue = (value: unknown, filterType = 'filter_select') => ({
   ...createMockFilter({ filterType }),

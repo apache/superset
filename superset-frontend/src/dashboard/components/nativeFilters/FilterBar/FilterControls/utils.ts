@@ -27,6 +27,56 @@ import {
   unsetHoveredChartCustomization,
 } from 'src/dashboard/actions/nativeFilters';
 import { Constants } from '@superset-ui/core/components';
+import {
+  DataMask,
+  Divider,
+  Filter,
+  ensureIsArray,
+  isNativeFilter,
+} from '@superset-ui/core';
+
+/**
+ * Whether a filter opted into the select filter's "Hide filter when it has no
+ * values" option.
+ */
+export const isHideWhenEmptyEnabled = (
+  filterType: string | undefined,
+  controlValues: Filter['controlValues'] | undefined,
+): boolean => filterType === 'filter_select' && !!controlValues?.hideWhenEmpty;
+
+/**
+ * Whether a filter may be left out of the filter bar because its options
+ * query returned no values. A filter that could still filter the data
+ * (a required value, a default value or a current selection) is never hidden,
+ * even when the configuration modal was bypassed.
+ */
+export const canHideWhenEmpty = (
+  filter: Filter & { dataMask?: DataMask },
+): boolean =>
+  isHideWhenEmptyEnabled(filter.filterType, filter.controlValues) &&
+  !filter.controlValues?.enableEmptyFilter &&
+  !filter.controlValues?.defaultToFirstItem &&
+  ensureIsArray(filter.defaultDataMask?.filterState?.value).length === 0 &&
+  ensureIsArray(filter.dataMask?.filterState?.value).length === 0;
+
+/**
+ * Removes the filters that opted into "Hide filter when it has no values" and
+ * whose options query returned no values for the current user.
+ */
+export const excludeEmptyHiddenFilters = <T extends Filter | Divider>(
+  filters: T[],
+  emptyFilterIds: ReadonlySet<string>,
+): T[] =>
+  emptyFilterIds.size === 0
+    ? filters
+    : filters.filter(
+        filter =>
+          !(
+            isNativeFilter(filter) &&
+            emptyFilterIds.has(filter.id) &&
+            canHideWhenEmpty(filter)
+          ),
+      );
 
 export const dispatchHoverAction = debounce(
   (dispatch: Dispatch<any>, id?: string) => {
