@@ -391,6 +391,51 @@ class TestStandardScreenshotValidation:
 
         page.screenshot.assert_called_once()
 
+    @pytest.mark.parametrize("report_context", [None, _report_context()])
+    def test_browser_crash_during_content_check_is_reported_as_crash(
+        self, report_context
+    ):
+        page = MagicMock()
+        element = MagicMock()
+        page.screenshot.return_value = _png("white")
+        crash = PlaywrightError("Page.evaluate: Target crashed \nCall log:\n  - x")
+        page.evaluate.side_effect = crash
+
+        with pytest.raises(
+            BrowserCrashedError, match="while checking the rendered content"
+        ) as ei:
+            WebDriverPlaywright._get_validated_screenshot(
+                page,
+                element,
+                "standalone",
+                "execution_id=test",
+                report_context,
+                validate_rendered_content=True,
+            )
+
+        assert "Call log" not in str(ei.value)
+        assert ei.value.__cause__ is crash
+
+    def test_non_crash_content_check_error_still_reports_blank_capture(self):
+        page = MagicMock()
+        element = MagicMock()
+        page.screenshot.return_value = _png("white")
+        page.evaluate.side_effect = PlaywrightError("content probe failed")
+
+        with pytest.raises(
+            ScreenshotBlankCaptureError,
+            match="Unable to establish capture content state",
+        ) as ei:
+            WebDriverPlaywright._get_validated_screenshot(
+                page,
+                element,
+                "standalone",
+                "execution_id=test",
+                _report_context(),
+            )
+
+        assert not isinstance(ei.value, BrowserCrashedError)
+
     def test_api_capture_discards_chart_that_returns_to_loading(self):
         page = MagicMock()
         element = MagicMock()
