@@ -23,9 +23,6 @@ import { BulkSelect, BulkSelectActionKey } from '../components/ListView';
 import { gotoWithRetry } from '../helpers/navigation';
 import { URL } from '../utils/urls';
 
-/**
- * Dataset List Page object.
- */
 export class DatasetListPage {
   private readonly page: Page;
   private readonly table: Table;
@@ -52,9 +49,6 @@ export class DatasetListPage {
     this.bulkSelect = new BulkSelect(page, this.table);
   }
 
-  /**
-   * Navigate to the dataset list page
-   */
   async goto(): Promise<void> {
     await gotoWithRetry(this.page, URL.DATASET_LIST);
   }
@@ -128,9 +122,6 @@ export class DatasetListPage {
     await row.getByTestId(DatasetListPage.ACTION_TEST_IDS.DUPLICATE).click();
   }
 
-  /**
-   * Clicks the "Bulk select" button to enable bulk selection mode
-   */
   async clickBulkSelectButton(): Promise<void> {
     await this.bulkSelect.enable();
   }
@@ -169,9 +160,6 @@ export class DatasetListPage {
     await this.getAddDatasetButton().click();
   }
 
-  /**
-   * Clicks the import button to open the import modal
-   */
   async clickImportButton(): Promise<void> {
     await this.page.getByTestId('import-button').click();
   }

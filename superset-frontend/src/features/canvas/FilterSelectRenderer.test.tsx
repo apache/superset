@@ -43,18 +43,23 @@ jest.mock('@superset-ui/core/components', () => ({
     onChange,
     placeholder,
     disabled,
+    oneLine,
   }: {
     options: { value: string; label: string }[];
     value: string[];
     onChange: (value: string[]) => void;
     placeholder: string;
     disabled?: boolean;
+    oneLine?: boolean;
   }) => (
     <>
       <select
         aria-label="values"
         multiple
         disabled={disabled}
+        // Layout is beyond jsdom; what it can hold is that the filter asks
+        // for the collapsed control. See the reason beside the prop.
+        data-one-line={String(Boolean(oneLine))}
         value={value}
         onChange={event =>
           onChange(
@@ -225,6 +230,21 @@ test('applies no selection and says why when the semantic view selection is outd
   expect(screen.getByRole('listbox')).toBeDisabled();
   expect(screen.getByTestId('selection')).toHaveTextContent('[]');
   expect(widget.setFilterValue).toHaveBeenLastCalledWith(null);
+});
+
+test('collapses the selected values onto one line, whatever is selected', () => {
+  render(
+    <FilterSelectRenderer
+      {...widget}
+      props={{
+        ...widget.props,
+        options: ['north', 'west'],
+        defaultSelection: ['north', 'west'],
+      }}
+    />,
+  );
+
+  expect(screen.getByRole('listbox')).toHaveAttribute('data-one-line', 'true');
 });
 
 test('preserves selection on prop edits and applies defaults on a new source', () => {

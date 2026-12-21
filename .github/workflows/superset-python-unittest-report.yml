@@ -24,9 +24,15 @@ jobs:
   report:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    if: >
-      github.event.workflow_run.conclusion == 'success' ||
-      github.event.workflow_run.conclusion == 'failure'
+    # Failed runs get the annotated check run. A passing first attempt has
+    # no failures to annotate, and the check ("Python Unit Test Results")
+    # isn't a required status check, so skipping it saves a runner and a
+    # queue entry per Python-Unit run. A passing re-run still publishes, so
+    # it replaces the failed check an earlier attempt left on the same commit.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.run_attempt > 1)
     steps:
       # Fails soft (continue-on-error) because the source unit-tests job is
       # itself gated on change detection: a docs-only PR skips it entirely,
