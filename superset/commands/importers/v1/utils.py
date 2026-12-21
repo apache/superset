@@ -34,12 +34,12 @@ from sqlalchemy.orm import Session
 from werkzeug.datastructures import FileStorage
 
 from superset import db
+from superset.commands.database.utils import connection_identity_changed
 from superset.commands.importers.exceptions import (
     IncorrectFormatError,
     IncorrectVersionError,
 )
 from superset.databases.ssh_tunnel.models import SSHTunnel
-from superset.databases.utils import make_url_safe
 from superset.exceptions import SupersetException
 from superset.extensions import feature_flag_manager
 from superset.models.core import Database
@@ -292,34 +292,6 @@ def validate_metadata_type(
             exceptions.append(exc)
 
 
-def database_connection_identity_unchanged(
-    stored_uri: Optional[str], incoming_uri: Optional[str]
-) -> bool:
-    """
-    Whether an incoming database config still points at the same connection
-    (driver, host, port -- everything except the credential) as the stored one.
-
-    Stored secrets may only be re-attached to an import when this holds:
-    database UUIDs are not secrets (they appear in every exported bundle and
-    in API responses), so re-attaching secrets on a UUID match alone would
-    let a hostile bundle repoint an existing connection at an
-    attacker-controlled server that then receives the victim's real
-    credentials.
-    """
-    if not stored_uri or not incoming_uri:
-        return False
-    try:
-        stored = make_url_safe(stored_uri)._replace(password=None)
-        incoming = make_url_safe(incoming_uri)._replace(password=None)
-    except Exception:  # pylint: disable=broad-except
-        # An unparseable URI cannot be compared; never attach secrets to it.
-        return False
-    # Compare the full URL minus the credential, not just host/port: query
-    # arguments become driver connect args and can themselves redirect the
-    # connection (e.g. ``?host=`` for postgres drivers).
-    return stored == incoming
-
-
 # pylint: disable=too-many-locals,too-many-arguments
 # ruff: noqa: C901
 def load_configs(
@@ -372,11 +344,11 @@ def load_configs(
     }
     # load connection endpoints so stored secrets are only re-attached to a
     # config that still points at the same endpoint (see
-    # database_connection_identity_unchanged)
-    db_sqlalchemy_uris: dict[str, str] = {
-        str(uuid): sqlalchemy_uri
-        for uuid, sqlalchemy_uri in db.session.query(
-            Database.uuid, Database.sqlalchemy_uri
+    # connection_identity_changed)
+    db_connections: dict[str, tuple[str | None, str | None]] = {
+        str(uuid): (sqlalchemy_uri, extra)
+        for uuid, sqlalchemy_uri, extra in db.session.query(
+            Database.uuid, Database.sqlalchemy_uri, Database.extra
         ).all()
     }
     db_ssh_tunnel_servers: dict[str, tuple[Any, Any]] = {
@@ -412,12 +384,17 @@ def load_configs(
                 # Stored secrets are only reusable when the incoming config
                 # still points at the same endpoint as the stored one; a UUID
                 # match alone must never rebind stored credentials to a new
-                # host (see database_connection_identity_unchanged).
+                # host. This is the comparison ``import_database`` makes, so
+                # the two cannot disagree about a file that keeps the URI and
+                # changes ``extra.engine_params``.
+                stored_connection = db_connections.get(str(config.get("uuid")))
                 db_secrets_reusable = (
                     prefix == "databases"
-                    and database_connection_identity_unchanged(
-                        db_sqlalchemy_uris.get(str(config.get("uuid"))),
+                    and stored_connection is not None
+                    and not connection_identity_changed(
+                        *stored_connection,
                         config.get("sqlalchemy_uri"),
+                        config.get("extra"),
                     )
                 )
                 incoming_tunnel = config.get("ssh_tunnel") or {}
