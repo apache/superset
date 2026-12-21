@@ -6,7 +6,9 @@ on:
       - "master"
       - "[0-9].[0-9]*"
   pull_request:
-    types: [synchronize, opened, reopened, ready_for_review]
+    # Not on ready_for_review: no job here skips drafts, and results stay
+    # on the commit, so marking a draft ready has nothing to re-check.
+    types: [synchronize, opened, reopened]
   # Nightly full-tree sweep. Per-PR runs only lint changed files, so a change
   # that invalidates an untouched file (e.g. a type change that breaks an
   # importing test) can pass every PR yet leave master red. This catches that.
@@ -201,7 +203,7 @@ jobs:
 
       - name: Setup Node.js
         if: steps.changed_files.outputs.needs_node == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: "superset-frontend/.nvmrc"
 

@@ -59,6 +59,22 @@ def is_mysql() -> bool:
     return isinstance(op.get_bind().dialect, MySQLDialect)
 
 
+def mysql_supports_functional_index() -> bool:
+    """
+    Return whether the migration connection can build a functional index.
+
+    Functional key parts such as ``((lower(username)))`` need MySQL 8.0.13 or
+    newer. MySQL 8.0.0-8.0.12 and MariaDB reject that syntax, so migrations
+    that add a functional index should skip it on those servers.
+
+    :returns: True iff the connection is MySQL (not MariaDB) at 8.0.13+
+    """
+    dialect = op.get_bind().dialect
+    if not isinstance(dialect, MySQLDialect) or getattr(dialect, "is_mariadb", False):
+        return False
+    return (dialect.server_version_info or ()) >= (8, 0, 13)
+
+
 def get_table_column(
     table_name: str,
     column_name: str,
