@@ -131,6 +131,7 @@ From the backend, http `POST` to `/security/guest_token` with some parameters to
 Guest tokens can have Row Level Security rules which filter data for the user carrying the token.
 
 The agent making the `POST` request must be authenticated with the `can_grant_guest_token` permission.
+If Superset is set up with OAuth or another SSO login, the agent can't log in to the API with a password by default. See [Logging in to the REST API with OAuth or SSO](https://superset.apache.org/admin-docs/security/#logging-in-to-the-rest-api-with-oauth-or-sso).
 
 Within your app, using the Guest Token will then allow authentication to your Superset instance via creating an Anonymous user object. This guest anonymous user will default to the public role as per this setting `GUEST_ROLE_NAME = "Public"`.
 

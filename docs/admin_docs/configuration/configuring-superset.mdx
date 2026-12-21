@@ -322,7 +322,9 @@ CSV_EXPORT = {"encoding": "utf-8-sig", "date_format": "%m/%d/%Y"}
 
 Exports large enough to stream (`CSV_STREAMING_ROW_THRESHOLD`, 100,000 rows by default) only
 apply `sep`, `decimal` and `encoding`, so `date_format` has no effect on them. Excel exports
-have no equivalent setting.
+have the same arrangement: `EXCEL_EXPORT` (`{}` by default) is passed to
+[`DataFrame.to_excel`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_excel.html),
+so options such as `float_format` work there. Don't set `index` in it.
 
 `PDF_COMPRESSION_LEVEL` sets how much the images in a dashboard's **Download as PDF** are
 compressed: `"NONE"`, `"FAST"`, `"MEDIUM"` (default) or `"SLOW"`. `WEBDRIVER_WINDOW` sets the
@@ -1121,7 +1123,8 @@ A few things that commonly trip people up:
 ## Changing connection parameters per user
 
 `DB_CONNECTION_MUTATOR` is called with the SQLAlchemy URL and engine parameters for each
-connection Superset opens, plus the username it runs as, so it can change them per user. The
+connection Superset opens to query a database or read its metadata, plus the username it runs
+as, so it can change them per user. The
 `URL` object is immutable: build a new one with `uri.set(...)` or `uri.update_query_dict(...)` and
 return it with the parameters. For example, to tag PostgreSQL sessions with the user:
 

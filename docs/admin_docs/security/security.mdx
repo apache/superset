@@ -131,14 +131,16 @@ objects (dashboards and slices) associated with the tables you just extended the
 
 The schema list in the role editor shows the `schema_access` permissions Superset has stored, not
 a live list from the database. Superset adds permissions for new schemas when a database
-connection is saved, or when you click **Sync permissions** on the database in the **Databases**
-list. Syncing only adds new schemas and follows renames: permissions for schemas that were dropped
-in the database stay in the list until you delete them.
+connection is saved, or when you click **Sync Permissions** on the database in the **Databases**
+list. Syncing only adds. Renaming the database connection carries its catalog and schema
+permissions, with their grants, to the new name. Renaming a schema in the database does not: the
+new name gets a new permission that no role has yet, and the old one stays behind. Permissions
+for schemas that were dropped or renamed in the database stay in the list until you delete them.
 
 ### A view-only dashboard role
 
-To let users view dashboards without editing charts, start from a copy of **Gamma** (**Copy Role**
-in **List Roles**) and remove the write and Explore permissions from the copy:
+To let users view dashboards without editing charts, start from a copy of **Gamma** (**Duplicate
+role** in **List Roles**) and remove the write and Explore permissions from the copy:
 
 - `can write on Chart` and `can write on Dashboard`
 - `can explore on Superset` and `can read on Explore`. A role that keeps them still lets users
@@ -561,6 +563,12 @@ tokens, have two options:
     -d '{"username": "svc_embed", "password": "...", "provider": "db"}'
   ```
 
+  This setting applies to the whole instance, not only to the service account: every active
+  user with a local password can then log in through `/api/v1/security/login` without going
+  through your identity provider, and so without its MFA or access policies. Check which
+  accounts have local passwords before turning it on, and use an API key instead if logins have
+  to stay SSO-only.
+
   To request guest tokens, the account's role needs `can grant guest token on SecurityRestApi`, plus access to each dashboard it requests tokens for. Unless the account is an Admin, one of the dashboard's editors, or one of its viewers (for a published dashboard), it also needs access to every dataset the dashboard's charts use. When the token request includes a `datasets` list, only the datasets on that list are checked.
 
 ### API Key Authentication
@@ -874,8 +882,11 @@ A common setup for serving several customers or organizations from one Superset 
 - **Dashboards:** with `ENABLE_VIEWERS`, put the customer's users in a group and add that group
   as a viewer on the dashboards it should see (see
   [Dashboard and Chart-Level Access](#dashboard-and-chart-level-access)). The viewers picker
-  offers users and groups by default; to pick the customer's role there instead, add
-  `SubjectType.ROLE` to `SUBJECTS_RELATED_TYPES_DASHBOARDS` (see [Subjects](#subjects)).
+  offers users and groups by default; to pick the customer's role there instead, set
+  `SUBJECTS_RELATED_TYPES_DASHBOARDS` to the full list you want, such as
+  `[SubjectType.USER, SubjectType.GROUP, SubjectType.ROLE]` (see [Subjects](#subjects)). The
+  setting replaces the default list, so `[SubjectType.ROLE]` alone would drop users and groups
+  from the picker.
   Before 7.0 this was the `DASHBOARD_RBAC` feature flag with dashboard roles.
 
 Things to plan around:

@@ -177,6 +177,9 @@ SQL Lab, and the `/api/v1/sqllab/execute/` endpoint, return only the rows a stat
 `RETURNING` clause (for example `INSERT ... RETURNING id` on PostgreSQL); otherwise, such as on
 Redshift, run a `SELECT` afterwards to look the row up.
 
+Running an `INSERT` from SQL Lab at all needs **Allow DDL and DML** turned on for the database
+connection. It is off by default.
+
 ## How do I create my own visualization?
 
 We recommend reading the instructions in
@@ -341,9 +344,11 @@ second etc). Example:
 }
 ```
 
+## Can I set the order of the series in a chart?
+
 Series can't be put in a manual order. To control the order, set **Sort Series By** to
-**Category name** in the chart's controls, and if the values don't sort the way you want, prefix
-them (for example `1 black`, `2 blue`) in the dataset or the query.
+**Category name** in a time-series chart's controls, and if the values don't sort the way you
+want, prefix them (for example `1 black`, `2 blue`) in the dataset or the query.
 
 ## How do I expand all chart descriptions on a dashboard by default?
 
