@@ -538,6 +538,11 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
             "or it is managed outside Superset. Do not retry.",
             permission_denied=True,
         )
+    conflict_exc = getattr(obj.command_cls, "conflict_exc", None)
+    if isinstance(conflict_exc, type) and isinstance(ex, conflict_exc):
+        # The reverted identity was claimed by another active row since
+        # the snapshot; the domain message is user-facing.
+        return Refusal("RestoreConflict", str(ex))
     if isinstance(ex, TimeRangeLimitsRestoreError):
         return Refusal(
             "TimeRangeLimitsInvalid",
