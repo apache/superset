@@ -32,6 +32,7 @@ from superset import is_feature_enabled, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
 from superset.commands.dataset.exceptions import (
     DatabaseNotFoundValidationError,
+    DatasetColumnDateFormatValidationError,
     DatasetColumnNotFoundValidationError,
     DatasetColumnsDuplicateValidationError,
     DatasetColumnsExistsValidationError,
@@ -59,7 +60,7 @@ from superset.connectors.sqla.partition_mapping import (
     validate_partition_mapping,
     validate_transform,
 )
-from superset.daos.dataset import DatasetDAO
+from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
 from superset.datasets.schemas import (
     FolderSchema,
     get_default_time_filter,
@@ -212,6 +213,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         self._validate_dataset_source(update, exceptions)
         self._validate_semantics(update, exceptions)
+        self._validate_date_formats(update, exceptions)
         self._validate_default_time_filter(update, exceptions)
         if (
             self._delete_metric_ids is not None
@@ -533,6 +535,33 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                 update.properties["folders"] = schema.dump(loaded_folders)
             except ValidationError as ex:
                 exceptions.append(ex)
+
+    def _validate_date_formats(
+        self, update: _DatasetUpdate, exceptions: list[ValidationError]
+    ) -> None:
+        """
+        Check column date formats against the dataset's database.
+
+        The request schema has no database, so it accepts any well-formed
+        ``python_date_format``; a non-ISO one is only valid on a string column
+        whose engine parses it. The database is the one this update moves the
+        dataset to, if any. A request without ``columns`` keeps the stored
+        ones, which then move with it and are checked too; a ``columns`` list
+        replaces them.
+        """
+        model = update.model
+        new_database = update.properties.get("database")
+        has_columns = "columns" in update.properties
+        if not has_columns and new_database is None:
+            return
+        if name := find_invalid_date_format_column(
+            model,
+            update.properties.get("columns") or [],
+            new_database or model.database,
+            include_stored=not has_columns,
+            match_by_id=not self.override_columns,
+        ):
+            exceptions.append(DatasetColumnDateFormatValidationError(name))
 
     def _validate_columns(
         self, columns: list[dict[str, Any]], exceptions: list[ValidationError]

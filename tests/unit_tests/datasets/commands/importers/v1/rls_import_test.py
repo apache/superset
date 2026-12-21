@@ -427,30 +427,39 @@ def test_without_rls_write_links_of_an_inaccessible_match_are_not_revealed(
     overwrite: bool,
     deleted: bool,
 ) -> None:
+    def refusal(
+        dataset: SqlaTable, names: list[str]
+    ) -> tuple[type[Exception], int, str]:
+        return refusal_without_rls_write(
+            database, mocker, dataset, names, match, overwrite
+        )
+
+    both = ["TENANT_RLS", "REGION_RLS"]
+    # Before the dataset exists, so nothing is matched. Never added to the
+    # session, it only gives the bundle its table name and UUID.
+    absent = SqlaTable(table_name="orders", uuid=uuid.uuid4())
+    no_match = {
+        "both": refusal(absent, both),
+        "tenant": refusal(absent, ["TENANT_RLS"]),
+        "region": refusal(absent, ["REGION_RLS"]),
+    }
+
     existing = add_dataset(database, "orders")
     tenant = add_rule("TENANT_RLS", existing)
     deleted_at = existing.deleted_at = datetime.now() if deleted else None
     db.session.flush()
     deny_datasource(mocker, "orders")
-    names = ["TENANT_RLS", "REGION_RLS"]
 
-    def refusal(names: list[str]) -> tuple[type[Exception], int, str]:
-        return refusal_without_rls_write(
-            database, mocker, existing, names, match, overwrite
-        )
-
-    missing = refusal(names)
+    missing = refusal(existing, both)
     add_rule("REGION_RLS")
-    to_link = refusal(names)
-    linked_only = refusal(["TENANT_RLS"])
-    other = refusal(["REGION_RLS"])
 
-    # Without access, the rule already linked to the match reads like any other.
-    assert missing == to_link
+    # Without access, the match reads like no match at all: a missing rule, a
+    # rule to link and the rule already linked to it all give the same refusal.
+    assert missing == refusal(existing, both) == no_match["both"]
+    assert refusal(existing, ["TENANT_RLS"]) == no_match["tenant"]
+    assert refusal(existing, ["REGION_RLS"]) == no_match["region"]
     assert missing[:2] == (ForbiddenError, 403)
     assert "rules REGION_RLS, TENANT_RLS requires" in missing[2]
-    assert linked_only[:2] == other[:2] == (ForbiddenError, 403)
-    assert linked_only[2] == other[2].replace("REGION_RLS", "TENANT_RLS")
     assert linked_names(tenant) == ["orders"]
     # Refused before the import, so a soft-deleted match is not restored.
     assert existing.deleted_at == deleted_at
@@ -491,6 +500,23 @@ def test_rls_writer_without_access_is_refused_before_rule_properties(
 
     assert "REGION_A" not in excinfo.value.message
     assert region_b.tables == []
+
+
+def test_rls_writer_without_access_to_the_rule_tables_is_refused_before_subjects(
+    database: Database, mocker: MockerFixture
+) -> None:
+    other = add_dataset(database, "customers")
+    rule = add_rule("REGION_B", other, subjects=[])
+    deny_datasource(mocker, "customers")
+    import_ = mocker.patch(f"{UTILS}._import_dataset")
+
+    # A new dataset, so only the rule's other tables are checked. With access to
+    # them, this would be a 400 for the missing subjects.
+    with pytest.raises(RLSDatasourceForbiddenError):
+        import_dataset(dataset_config(database, rls_filters=["REGION_B"]))
+
+    import_.assert_not_called()
+    assert linked_names(rule) == ["customers"]
 
 
 def test_already_linked_to_an_accessible_match_by_identity_needs_no_rls_write(
