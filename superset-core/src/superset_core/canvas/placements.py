@@ -74,7 +74,7 @@ def load_placed_widget(
     :param placement_id: The placement's node id in the canvas definition.
     :param draft_token: A draft of the canvas to read the placement from. It
         must be the caller's own draft of this canvas, and the caller must
-        still be allowed to edit the canvas.
+        still be allowed to edit the canvas and hold ``can_write`` on Canvas.
     :param version: The UUID of a saved version of the canvas to read the
         placement from, as the canvas page names the version it previews
         (``X-Canvas-Version``). Like the rest of a canvas's history, only its
@@ -96,7 +96,8 @@ def editable_widgets(
     may change, as canvases decide it: an admin, or an editor of the widget,
     through their roles and groups too. Ids that name no widget are left out.
     A role without ``can_write`` on Canvas, the permission the canvas's edit
-    routes require, may change none; reads need only ``can_read``.
+    routes require, may change none; reading a placement outside a draft needs only
+    ``can_read``.
 
     Without ``draft_token`` this is the widget's own editorship, not whether
     the caller may edit a canvas that places it. With ``draft_token``, answered

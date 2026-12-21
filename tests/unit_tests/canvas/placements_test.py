@@ -353,3 +353,28 @@ def test_a_role_without_canvas_write_may_change_no_widget(
 
     assert placements.editable_widgets({"chart-1"}) == set()
     assert placements.editable_widgets({"chart-1"}, "token") == set()
+
+
+def test_a_role_without_canvas_write_reads_no_draft(
+    full_api_access: None,
+    canvas: Any,
+    widget_types: FakeResolver,
+    placements: Any,
+    mocker: MockerFixture,
+) -> None:
+    """The canvas's own draft routes need ``can_write``; so does reading a
+    draft's placement here, while the published canvas still reads."""
+    from superset.extensions import security_manager
+
+    mocker.patch.object(
+        security_manager,
+        "can_access",
+        side_effect=lambda permission, view: (permission, view)
+        == ("can_read", "Canvas"),
+    )
+    load_draft = mocker.patch("superset.commands.canvas.placement_data.load_draft")
+
+    with pytest.raises(placements.PlacementNotFoundError):
+        placements.load_placed_widget("100", "chart", "token")
+    load_draft.assert_not_called()
+    assert placements.load_placed_widget("100", "chart")[0] == "chart-1"

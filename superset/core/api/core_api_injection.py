@@ -486,8 +486,12 @@ def inject_canvas_implementations() -> None:  # noqa: C901
     ) -> tuple[str, StoredWidget]:
         from superset.commands.canvas.placement_data import load_placement
         from superset.commands.exceptions import ForbiddenError, ObjectNotFoundError
+        from superset.extensions import security_manager
 
         if not canvases_readable():
+            raise PlacementNotFoundError(placement_id)
+        # Reading a draft needs what the canvas's draft routes need.
+        if draft_token and not security_manager.can_access("can_write", "Canvas"):
             raise PlacementNotFoundError(placement_id)
         # A draft wins over a version, so only the one that is read is parsed.
         try:
