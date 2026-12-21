@@ -642,11 +642,14 @@ class _Applier:
             self.span_limits(node_id),
         )
 
-    def span_limits(self, node_id: str) -> SpanLimits:
-        resolved = placement_types(
+    def placed_widget(self, node_id: str) -> type[Widget] | None:
+        """The registered widget type ``node_id`` places, if any."""
+        return placement_types(
             {node_id: self.nodes[node_id]}, self.widget_types, self.resolver
-        )
-        widget = resolved.get(node_id)
+        ).get(node_id)
+
+    def span_limits(self, node_id: str) -> SpanLimits:
+        widget = self.placed_widget(node_id)
         if widget is None:
             return SpanLimits()
         return SpanLimits(widget.ui.min_row_span, widget.ui.max_row_span)
@@ -824,8 +827,13 @@ class _Applier:
         self.insert(new_children, op.id, op.index)
         if op.parent != old_parent:
             self.shrink.add(old_parent)
+        # Spans left out are the widget's default size, as on ``add``: a widget
+        # re-flowed at one row may be under its minimum.
+        widget = self.placed_widget(op.id)
         if op.layout is not None:
-            layout = self.grid_layout(op.id, op.parent, op.layout)
+            layout = self.default_layout(
+                widget, op.parent, self.grid_layout(op.id, op.parent, op.layout)
+            )
             node["layout"] = self.into_row(
                 op.id,
                 op.parent,
@@ -835,7 +843,7 @@ class _Applier:
             logged["layout"] = layout
         elif op.parent != old_parent:
             # Placement is relative to the parent; re-flow in the new one.
-            node["layout"] = {}
+            node["layout"] = self.default_layout(widget, op.parent, {})
         return AppliedOperation(
             logged, [Touch(op.id, FieldGroup.TREE), Touch(op.id, FieldGroup.LAYOUT)]
         )

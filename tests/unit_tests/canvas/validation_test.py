@@ -27,7 +27,7 @@ from superset.canvas.definition.validation import (
     DefinitionValidationError,
     normalize_definition,
 )
-from superset.widgets.builtin import Group
+from superset.widgets.builtin import FilterSelect, FilterTimeRange, Group
 from tests.unit_tests.canvas.fixtures import (
     canvas,
     canvas_widget_types,
@@ -328,6 +328,36 @@ def test_size_limits_apply_on_grids() -> None:
         "colSpan 2 is below the minimum of 4",
         "rowSpan 8 is above the maximum of 6",
     ]
+
+
+def test_a_filter_is_refused_one_row_tall() -> None:
+    # Its title takes the first row: in one row, its control is clipped away.
+    rules = {
+        **canvas_widget_types(),
+        "filter.select": FilterSelect,
+        "filter.time_range": FilterTimeRange,
+    }
+
+    def filters(rows: int) -> dict[str, Any]:
+        return canvas(
+            {
+                "select": node("filter.select-1", layout={"rowSpan": rows}),
+                "range": node("filter.time_range-1", layout={"rowSpan": rows}),
+            }
+        )
+
+    with pytest.raises(DefinitionValidationError) as excinfo:
+        normalize_definition(filters(1), rules, FakeResolver())
+    placed = normalize_definition(filters(2), rules, FakeResolver())
+
+    assert [(issue.path, issue.message) for issue in excinfo.value.issues] == [
+        ("/nodes/select/layout", "rowSpan 1 is below the minimum of 2"),
+        ("/nodes/range/layout", "rowSpan 1 is below the minimum of 2"),
+    ]
+    # The editor gets the same minimum, so a resize can't go under it.
+    constraints = render_context(placed, rules, FakeResolver())["layoutConstraints"]
+    assert constraints["select"]["minRowSpan"] == 2
+    assert constraints["range"]["minRowSpan"] == 2
 
 
 def test_nesting_rules() -> None:

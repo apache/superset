@@ -116,6 +116,13 @@ def test_filter_select_is_titled_like_every_other_widget() -> None:
     assert FilterSelect.ui.show_title is True
 
 
+def test_a_filter_never_gets_fewer_rows_than_its_title_and_control() -> None:
+    for widget in (FilterSelect, FilterTimeRange):
+        assert widget.ui.min_row_span == 2, widget.__name__
+        assert widget.ui.default_size is not None
+        assert widget.ui.default_size[1] >= widget.ui.min_row_span, widget.__name__
+
+
 def test_filter_bar_registered() -> None:
     assert registry.get("filter.bar") is not None
 

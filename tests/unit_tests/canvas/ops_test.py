@@ -535,6 +535,29 @@ def test_move_reparents_and_resets_layout() -> None:
     assert result["nodes"]["n0"]["layout"] == {}
 
 
+def test_a_move_gives_the_spans_it_leaves_out_the_widgets_default_size() -> None:
+    # As ``add`` does. Re-flowed at one row, a widget that needs two is refused.
+    rules = changed_rules("filter", default_size=(6, 2), min_row_span=2)
+    doc, _ = apply_operations(
+        empty_definition(),
+        ops(add("filterbar", id="bar"), add("filter-1", id="f")),
+        widget_types=rules,
+        resolver=FakeResolver(),
+    )
+
+    def spans(op: dict[str, Any]) -> tuple[int, int]:
+        moved, _ = apply_operations(
+            doc, ops(op), widget_types=rules, resolver=FakeResolver()
+        )
+        layout = moved["nodes"]["f"]["layout"]
+        return layout["colSpan"], layout["rowSpan"]
+
+    assert spans({"op": "move", "id": "f", "parent": "bar"}) == (6, 2)
+    assert spans(
+        {"op": "move", "id": "f", "parent": "bar", "layout": {"col": 7, "row": 1}}
+    ) == (6, 2)
+
+
 def test_move_puts_a_node_at_the_index_it_was_given_and_leaves_it_there() -> None:
     """
     The half of a drag between grids the client cannot see.
