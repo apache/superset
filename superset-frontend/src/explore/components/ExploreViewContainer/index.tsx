@@ -85,6 +85,9 @@ import { mergeExtraFormData } from 'src/dashboard/components/nativeFilters/utils
 import { postFormData, putFormData } from 'src/explore/exploreUtils/formData';
 import { datasourcesActions } from 'src/explore/actions/datasourcesActions';
 import { mountExploreUrl, stopChartQuery } from 'src/explore/exploreUtils';
+import useStopChartQueriesOnLeave, {
+  getRunningChartQuery,
+} from 'src/components/Chart/useStopChartQueriesOnLeave';
 import {
   getChartStateFromHistoryState,
   isSameChartState,
@@ -739,46 +742,11 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   // Leaving Explore (closing the tab, reloading, or navigating elsewhere in
   // the app) while the chart is still loading would otherwise leave its query
   // running in the database with nobody waiting for the result, so stop it the
-  // same way the Stop button does. A run is in flight from CHART_UPDATE_STARTED
-  // (which clears `chartUpdateEndTime`) until it succeeds, fails or stops;
-  // 'loading' alone also covers a queued trigger that still carries the
-  // previous, finished run's id. The ref keeps the listeners below reading the
-  // current run without re-registering them on every render.
-  const runningQueryRef = useRef<{
-    clientId?: string;
-    controller?: AbortController | null;
-  } | null>(null);
-  runningQueryRef.current =
-    isChartLoading && props.chart.chartUpdateEndTime === null
-      ? {
-          clientId: props.chart.latestQueryId,
-          controller: props.chart.queryController,
-        }
-      : null;
-
-  useEffect(() => {
-    const stopRunningQuery = () => {
-      const running = runningQueryRef.current;
-      if (!running) {
-        return;
-      }
-      runningQueryRef.current = null;
-      running.controller?.abort();
-      if (running.clientId) {
-        // keepalive lets the request finish after the page is gone
-        stopChartQuery(running.clientId, { keepalive: true }).catch(
-          (error: unknown) => {
-            logging.error('Failed to stop chart query', error);
-          },
-        );
-      }
-    };
-    window.addEventListener('pagehide', stopRunningQuery);
-    return () => {
-      window.removeEventListener('pagehide', stopRunningQuery);
-      stopRunningQuery();
-    };
-  }, []);
+  // same way the Stop button does.
+  useStopChartQueriesOnLeave(() => {
+    const running = getRunningChartQuery(props.chart);
+    return running ? [running] : [];
+  });
 
   function toggleCollapse() {
     setIsCollapsed(!isCollapsed);

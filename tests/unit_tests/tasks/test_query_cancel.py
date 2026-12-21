@@ -1718,3 +1718,80 @@ def test_engine_with_an_id_only_after_execute_is_unchanged(
     assert get_cancel_query_id.spy_return is None
     assert ctx._abort_handlers == []
     assert writes == []
+
+
+@pytest.mark.parametrize(
+    ("sqlalchemy_uri", "cancellable"),
+    [
+        ("postgresql://user@host/db", True),
+        ("sqlite://", False),
+    ],
+)
+def test_chart_query_cancel_bookkeeping_only_for_engines_that_cancel(
+    sqlalchemy_uri: str, cancellable: bool
+) -> None:
+    """A chart run registers a cancel entry only when its engine can cancel.
+
+    Dashboard chart renders send a ``client_id`` on every engine; one that
+    can't cancel a running query must not pay a registry read or write for it.
+    """
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.tasks.query_cancel import (
+        cancellable_chart_query,
+        chart_query_cancel_requested,
+        chart_query_run,
+    )
+
+    database = Database(id=5, database_name="test", sqlalchemy_uri=sqlalchemy_uri)
+    dataset = SqlaTable(
+        id=1,
+        table_name="events",
+        database=database,
+        columns=[TableColumn(column_name="country", type="VARCHAR")],
+    )
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource",
+        return_value=dataset,
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[{"columns": ["country"]}],
+            client_id="client-1",
+        )
+
+    cache = MagicMock(wraps=_FakeCache())
+    published: list[object] = []
+    with _registry_env(1, cache):
+        with patch(
+            "superset.tasks.query_cancel.capture_cancel_query_id",
+            return_value="engine-1",
+        ):
+            with chart_query_run(context.client_id):
+                chart_query_cancel_requested(context.client_id)
+                with cancellable_chart_query(context.client_id, database):
+                    notify_cursor(MagicMock(), database)
+                    published.append(cache.get("chart-query-cancel:1:client-1"))
+
+    if cancellable:
+        assert context.client_id == "client-1"
+        assert published == [{"database_id": 5, "cancel_query_id": "engine-1"}]
+    else:
+        assert context.client_id is None
+        assert published == [None]
+        # Only the assertion's own lookup above reached the registry.
+        assert cache.method_calls == [call.get("chart-query-cancel:1:client-1")]
+
+
+def test_supports_chart_query_cancel() -> None:
+    """Engines count as cancellable by implementing ``cancel_query``."""
+    from superset.tasks.query_cancel import supports_chart_query_cancel
+
+    assert supports_chart_query_cancel(None) is False
+    for spec, expected in (
+        (PostgresEngineSpec, True),
+        (ImpalaEngineSpec, True),
+        (SqliteEngineSpec, False),
+    ):
+        database = MagicMock()
+        database.db_engine_spec = spec
+        assert supports_chart_query_cancel(database) is expected

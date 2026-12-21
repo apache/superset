@@ -31,6 +31,7 @@ from superset.extensions import security_manager
 from superset.models.slice import Slice
 from superset.security.manager import STOCK_RAISE_FOR_ACCESS
 from superset.superset_typing import Column
+from superset.tasks.query_cancel import supports_chart_query_cancel
 from superset.utils.core import DatasourceDict, DatasourceType, is_adhoc_column
 from superset.utils.date_parser import is_no_time_range
 
@@ -161,7 +162,16 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             result_format=result_format,
             force=force,
             force_nonce=force_nonce,
-            client_id=client_id,
+            # Only engines that can cancel a running query get the per-run
+            # cancel bookkeeping (registry reads and writes on every chart
+            # render); for the rest a Stop could never reach the database.
+            client_id=(
+                client_id
+                if supports_chart_query_cancel(
+                    getattr(datasource_model_instance, "database", None)
+                )
+                else None
+            ),
             custom_cache_timeout=custom_cache_timeout,
             cache_values=cache_values,
         )

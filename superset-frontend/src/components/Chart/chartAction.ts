@@ -891,12 +891,12 @@ export function exploreJSON(
       }
       dispatch(updateDataMask(formData.slice_id, dataMask));
     };
-    // Identifies this run to the backend so Stop can cancel the database query
-    // itself, not just abort the in-flight HTTP request. Matches SQL Lab's
-    // client id shape (see `postStopQuery`) and the `query.client_id` column.
-    // Only Explore offers Stop; dashboard charts carry a dashboard id, so they
-    // skip the id and the backend's per-query cancel bookkeeping.
-    const clientId = dashboardId ? undefined : nanoid(11);
+    // Identifies this run to the backend so Stop, or leaving Explore or the
+    // dashboard, can cancel the database query itself, not just abort the
+    // in-flight HTTP request. Matches SQL Lab's client id shape (see
+    // `postStopQuery`) and the `query.client_id` column. The backend only does
+    // the cancel bookkeeping for engines that can cancel a running query.
+    const clientId = nanoid(11);
     dispatch(
       chartUpdateStarted(
         controller,

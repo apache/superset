@@ -138,6 +138,31 @@ class ChartQueryStoppedError(QueryObjectValidationError):
     """Raised before a statement executes when its run was already stopped."""
 
 
+def supports_chart_query_cancel(database: "Database | None") -> bool:
+    """Whether a running chart-data query on ``database`` can be cancelled.
+
+    Chart-data runs are cancelled through the engine spec's ``cancel_query``
+    on a fresh connection (see ``cancel_chart_query``), so only engines that
+    implement it qualify. ``has_implicit_cancel`` alone does not: it describes
+    SQL Lab's polling loop, which chart-data runs do not have.
+
+    Callers drop the run's ``client_id`` when this is False, so engines that
+    could never honour a Stop pay nothing for the cancel bookkeeping.
+    """
+    if database is None:
+        return False
+    # Inline: keeps the engine spec registry out of this module's import time.
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.db_engine_specs.lib import has_custom_method
+
+    spec = getattr(database, "db_engine_spec", None)
+    return (
+        isinstance(spec, type)
+        and issubclass(spec, BaseEngineSpec)
+        and has_custom_method(spec, "cancel_query")
+    )
+
+
 def capture_cancel_query_id(database: "Database", cursor: Any) -> "str | None":
     """Return an engine cancel id for a live cursor, or None if unsupported.
 

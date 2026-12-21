@@ -18,6 +18,7 @@
  */
 import type { ReactNode } from 'react';
 import { Suspense } from 'react';
+import fetchMock from 'fetch-mock';
 import {
   act,
   createStore,
@@ -216,6 +217,97 @@ beforeEach(() => {
     error: null,
     status: 'complete',
   });
+});
+
+const STOP_URL = 'glob:*/api/v1/chart/data/stop';
+const stopCalls = () => fetchMock.callHistory.calls(STOP_URL);
+
+afterEach(() => {
+  fetchMock.removeRoute(STOP_URL);
+  SupersetClient.reset();
+});
+
+async function renderDashboardWithChartQueries() {
+  SupersetClient.configure({ csrfToken: 'test-csrf-token' });
+  fetchMock.clearHistory();
+  fetchMock.post(STOP_URL, { result: { stopped: true } }, { name: STOP_URL });
+  const charts = {
+    1: {
+      chartStatus: 'loading',
+      chartUpdateEndTime: null,
+      latestQueryId: 'running-1',
+      queryController: new AbortController(),
+    },
+    2: {
+      chartStatus: 'loading',
+      chartUpdateEndTime: null,
+      latestQueryId: 'running-2',
+      queryController: new AbortController(),
+    },
+    3: {
+      chartStatus: 'success',
+      chartUpdateEndTime: 1700000000000,
+      latestQueryId: 'finished-3',
+      queryController: new AbortController(),
+    },
+  };
+  const { unmount } = render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>,
+    {
+      useRedux: true,
+      useRouter: true,
+      initialState: {
+        charts,
+        dashboardInfo: { id: 1, metadata: {} },
+        dashboardState: { sliceIds: [1, 2, 3] },
+        nativeFilters: { filters: {} },
+        dataMask: {},
+      },
+    },
+  );
+  await screen.findByText('DashboardBuilder');
+  expect(stopCalls()).toHaveLength(0);
+  return { charts, unmount };
+}
+
+async function expectOnlyRunningQueriesStopped(
+  charts: Record<number, { queryController: AbortController }>,
+) {
+  expect(charts[1].queryController.signal.aborted).toBe(true);
+  expect(charts[2].queryController.signal.aborted).toBe(true);
+  expect(charts[3].queryController.signal.aborted).toBe(false);
+  await waitFor(() => expect(stopCalls()).toHaveLength(2));
+  expect(
+    stopCalls().map(call => JSON.parse(call.options.body as string)),
+  ).toEqual(
+    expect.arrayContaining([
+      { client_id: 'running-1' },
+      { client_id: 'running-2' },
+    ]),
+  );
+  for (const call of stopCalls()) {
+    expect((call.options as RequestInit).keepalive).toBe(true);
+  }
+}
+
+test('unmounting the dashboard aborts and stops only its in-flight chart queries', async () => {
+  const { charts, unmount } = await renderDashboardWithChartQueries();
+  unmount();
+  await expectOnlyRunningQueriesStopped(charts);
+});
+
+test('pagehide stops in-flight dashboard queries once across a subsequent unmount', async () => {
+  const { charts, unmount } = await renderDashboardWithChartQueries();
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await expectOnlyRunningQueriesStopped(charts);
+
+  unmount();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(stopCalls()).toHaveLength(2);
 });
 
 test('page load treats an omitted semantic source as unproven despite retained Redux metadata', async () => {
