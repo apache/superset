@@ -232,6 +232,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%(count)s row"
+msgid_plural "%(count)s rows"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%(dataset)s: %(rules)s"
 msgstr ""
 
@@ -1321,6 +1327,24 @@ msgstr ""
 msgid "A full URL pointing to the location of the built plugin (could be hosted on a CDN for example)"
 msgstr ""
 
+msgid "A full export is not available for a query with multiple statements. Run the statement whose results you want to export on its own, then export it."
+msgstr ""
+
+msgid "A full export is not available for this chart: it has more parent rows than the server cap, so the export cannot tell which subtrees it would leave out. Narrow the chart's filters, or export it without the full option."
+msgstr ""
+
+msgid "A full export is not available for this query: its SQL is templated, so the row limit it ends up with cannot be read. Write the query without Jinja, or export it without the full option."
+msgstr ""
+
+msgid "A full export is not available for this query: its own row limit cannot be read. Re-run it with a higher limit, or export it without the full option."
+msgstr ""
+
+msgid "A full export is not available for this query: its row limit cannot be removed. Re-run it with a higher limit, or export it without the full option."
+msgstr ""
+
+msgid "A full export of this data is already in progress."
+msgstr ""
+
 msgid "A handlebars template that is applied to the data"
 msgstr ""
 
@@ -2162,6 +2186,12 @@ msgstr ""
 msgid "All records"
 msgstr ""
 
+msgid "All rows as .CSV"
+msgstr ""
+
+msgid "All rows as Excel"
+msgstr ""
+
 msgid "All selected tables already have datasets."
 msgstr ""
 
@@ -2569,6 +2599,12 @@ msgid "An error occurred while upserting the value."
 msgstr ""
 
 msgid "An export for this dashboard is already in progress."
+msgstr ""
+
+msgid "An uncapped export is not available for a semantic view."
+msgstr ""
+
+msgid "An uncapped export returns the query's own rows, so it is not available for a post-processed result. Export the chart's raw data instead."
 msgstr ""
 
 msgid "An unexpected error occurred"
@@ -3413,6 +3449,9 @@ msgid "CSS templates could not be imported."
 msgstr ""
 
 msgid "CSS templates imported"
+msgstr ""
+
+msgid "CSV"
 msgstr ""
 
 msgid "CSV Export"
@@ -6739,6 +6778,10 @@ msgstr ""
 msgid "Download"
 msgstr ""
 
+#, python-format
+msgid "Download %(format)s file"
+msgstr ""
+
 msgid "Download Excel file"
 msgstr ""
 
@@ -7673,6 +7716,9 @@ msgstr ""
 msgid "Examples"
 msgstr ""
 
+msgid "Excel"
+msgstr ""
+
 msgid "Excel Export"
 msgstr ""
 
@@ -7823,6 +7869,15 @@ msgstr ""
 msgid "Export YAML"
 msgstr ""
 
+msgid "Export all rows (emailed link)"
+msgstr ""
+
+msgid "Export all rows to .CSV (emailed link)"
+msgstr ""
+
+msgid "Export all rows to Excel (emailed link)"
+msgstr ""
+
 msgid "Export as Example"
 msgstr ""
 
@@ -7836,6 +7891,9 @@ msgid "Export cannot re-execute scripts that modify data or schema, opaque contr
 msgstr ""
 
 msgid "Export dashboards?"
+msgstr ""
+
+msgid "Export every row this query returns. It runs in the background and you get an email with a download link."
 msgstr ""
 
 msgid "Export failed"
@@ -12722,6 +12780,9 @@ msgstr ""
 msgid "Preparing export…"
 msgstr ""
 
+msgid "Preparing your full export. You will receive an email with a download link when it is ready."
+msgstr ""
+
 msgid "Preserves the generated dashboard-time predicate subject through Explore saves."
 msgstr ""
 
@@ -13964,6 +14025,9 @@ msgid "SQL Lab cannot authorise a statement that could not be fully parsed. Qual
 msgstr ""
 
 msgid "SQL Lab queries"
+msgstr ""
+
+msgid "SQL Lab query"
 msgstr ""
 
 #, python-format
@@ -16579,6 +16643,10 @@ msgstr ""
 msgid "The chart is still loading. Please wait a moment and try again."
 msgstr ""
 
+#, python-format
+msgid "The chart limits its query to %(limit)s rows, so that is what this file holds. Raise or clear the chart's row limit to export everything."
+msgstr ""
+
 msgid "The chart this report targets was deleted. Restore the chart, or update the report to point at an active chart."
 msgstr ""
 
@@ -16822,9 +16890,7 @@ msgstr ""
 msgid "The exponent to compute all sizes from. \"EXP\" only"
 msgstr ""
 
-msgid ""
-"The export took too long to finish and was stopped. Try narrowing the "
-"query, or ask an administrator to raise the export time limit."
+msgid "The export took too long to finish and was stopped. Try narrowing the query, or ask an administrator to raise the export time limit."
 msgstr ""
 
 #, python-format
@@ -17904,6 +17970,9 @@ msgstr ""
 msgid "These time ranges don't fit this dashboard's limits. Viewers see \"Waiting for a valid time range\" until you change them."
 msgstr ""
 
+msgid "They are laid out one row per group."
+msgstr ""
+
 msgid "They were saved, discarded or expired, or they belong to someone else."
 msgstr ""
 
@@ -18206,6 +18275,13 @@ msgid "This field is used as a unique identifier to attach the metric to charts.
 msgstr ""
 
 msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
+msgid "This file holds the rows the chart's query returns, one row per group, rather than the layout shown on screen."
+msgstr ""
+
+#, python-format
+msgid "This file holds the rows the chart's query returns, without %(omitted)s."
 msgstr ""
 
 msgid "This file is not a supported dashboard export. Re-export the dashboard from a compatible Superset version, then retry with the new ZIP file."
@@ -19277,6 +19353,15 @@ msgid "Unable to retrieve dashboard colors"
 msgstr ""
 
 msgid "Unable to sync permissions for this database connection."
+msgstr ""
+
+msgid "Uncapped data exports are not enabled on this server."
+msgstr ""
+
+msgid "Uncapped data exports need background exports to be configured. Ask an administrator to set up export storage and a Celery worker."
+msgstr ""
+
+msgid "Uncapped data exports require a signed-in user."
 msgstr ""
 
 msgid "Undefined"
@@ -20953,6 +21038,14 @@ msgid "Your dashboard is too large to save: the serialized layout length is %s b
 msgstr ""
 
 #, python-format
+msgid "Your data export could not be completed: %(label)s"
+msgstr ""
+
+#, python-format
+msgid "Your data export is ready: %(label)s"
+msgstr ""
+
+#, python-format
 msgid "Your display control changes were not saved: %s"
 msgstr ""
 
@@ -20962,10 +21055,28 @@ msgstr ""
 msgid "Your export is being generated. Please, do not leave the page."
 msgstr ""
 
+#, python-format
+msgid "Your export is ready and downloading (%(rows)s rows)."
+msgstr ""
+
 msgid "Your export is ready and downloading."
 msgstr ""
 
+msgid "Your export is ready but could not be downloaded here. Use the link in the email instead."
+msgstr ""
+
+msgid "Your export is still running. You will receive an email with a download link when it is ready."
+msgstr ""
+
 msgid "Your export is taking longer than expected. Try again later."
+msgstr ""
+
+#, python-format
+msgid "Your export of \"%(label)s\" could not be completed."
+msgstr ""
+
+#, python-format
+msgid "Your export of \"%(label)s\" is ready, with %(rows)s."
 msgstr ""
 
 #, python-format
@@ -21293,10 +21404,16 @@ msgstr ""
 msgid "column"
 msgstr ""
 
+msgid "comparison series"
+msgstr ""
+
 msgid "containing"
 msgstr ""
 
 msgid "content type"
+msgstr ""
+
+msgid "contribution percentages"
 msgstr ""
 
 msgid "count"
@@ -21325,6 +21442,9 @@ msgid "css_template"
 msgstr ""
 
 msgid "cumsum"
+msgstr ""
+
+msgid "cumulative totals"
 msgstr ""
 
 msgid "dashboard"
@@ -21604,6 +21724,9 @@ msgstr ""
 msgid "ffill"
 msgstr ""
 
+msgid "filled-in time points"
+msgstr ""
+
 msgid "flat"
 msgstr ""
 
@@ -21611,6 +21734,9 @@ msgid "for a list of available helpers."
 msgstr ""
 
 msgid "for more information on how to structure your URI."
+msgstr ""
+
+msgid "forecast values"
 msgstr ""
 
 msgid "formatted"
@@ -21704,6 +21830,9 @@ msgstr ""
 
 #, python-format
 msgid "it has no layer named \"%s\""
+msgstr ""
+
+msgid "its secondary queries"
 msgstr ""
 
 msgid "key a-z"
@@ -21882,6 +22011,9 @@ msgstr ""
 msgid "original"
 msgstr ""
 
+msgid "other values the chart computes after its query"
+msgstr ""
+
 msgid "overall"
 msgstr ""
 
@@ -21911,6 +22043,9 @@ msgid "pending"
 msgstr ""
 
 msgid "percentiles must be a list or tuple with two numeric values, of which the first is lower than the second value"
+msgstr ""
+
+msgid "period-over-period differences"
 msgstr ""
 
 msgid "permalink state not found"
@@ -21966,6 +22101,9 @@ msgstr ""
 msgid "random"
 msgstr ""
 
+msgid "rank columns"
+msgstr ""
+
 msgid "reboot"
 msgstr ""
 
@@ -21992,6 +22130,9 @@ msgid "restore zoom"
 msgstr ""
 
 msgid "right"
+msgstr ""
+
+msgid "rolling-window values"
 msgstr ""
 
 msgid "row"
@@ -22133,6 +22274,9 @@ msgid "theme"
 msgstr ""
 
 msgid "this dashboard is unavailable or you no longer have access."
+msgstr ""
+
+msgid "time-comparison series"
 msgstr ""
 
 msgid "timestamp"
