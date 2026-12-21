@@ -313,11 +313,7 @@ def _names_without_full_access(
         patch.object(
             security_manager, "user_view_menu_names", side_effect=view_menu_names
         ),
-        patch(
-            "superset.daos.datasource.get_user_id",
-            return_value=user_id,
-            create=True,
-        ),
+        patch("superset.daos.datasource.get_user_id", return_value=user_id),
     ):
         query = DatasourceDAO.build_dataset_query(name_filter=None, sql_filter=None)
         return {row.table_name for row in session.execute(query)}
