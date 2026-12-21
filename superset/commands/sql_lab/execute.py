@@ -32,6 +32,7 @@ from superset.exceptions import (
     SupersetErrorsException,
     SupersetGenericErrorException,
     SupersetParseError,
+    SupersetSecurityException,
 )
 from superset.models.core import Database
 from superset.models.sql_lab import Query
@@ -43,7 +44,7 @@ from superset.sqllab.exceptions import (
 )
 from superset.sqllab.execution_context_convertor import ExecutionContextConvertor
 from superset.sqllab.limiting_factor import LimitingFactor
-from superset.sqllab.utils import get_allowed_partition_tables, has_partition_macros
+from superset.sqllab.utils import scan_partition_macros
 from superset.utils.decorators import transaction
 
 if TYPE_CHECKING:
@@ -124,6 +125,12 @@ class ExecuteSqlCommand(BaseCommand):
             # to make sure we raising the original
             # SupersetErrorsException || SupersetErrorsException
             raise
+        except QueryIsForbiddenToAccessException as ex:
+            # A security denial is raised as it is, so the API answers it with
+            # 403; any other failure of the access check stays a 500.
+            if isinstance(ex.exception, SupersetSecurityException):
+                raise
+            raise SqlLabException(self._execution_context, exception=ex) from ex
         except Exception as ex:
             raise SqlLabException(self._execution_context, exception=ex) from ex
 
@@ -236,10 +243,11 @@ class ExecuteSqlCommand(BaseCommand):
         then refuses a partition macro call on any table not checked here.
         """
         database = cast(Database, self._execution_context.database)
-        self._execution_context.allowed_partition_tables = get_allowed_partition_tables(
+        allowed_partition_tables, unresolvable = scan_partition_macros(
             query.sql, database
         )
-        if not has_partition_macros(query.sql, database):
+        self._execution_context.allowed_partition_tables = allowed_partition_tables
+        if not (allowed_partition_tables or unresolvable):
             return
         try:
             self._access_validator.validate(

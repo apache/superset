@@ -247,3 +247,47 @@ def test_registering_an_extension_api_records_its_resource(app: Any) -> None:
     finally:
         permissions.clear_extension_resources()
         permissions._extension_resources.update(before)  # noqa: SLF001
+
+
+@pytest.mark.parametrize("app", [BOOT_ON], indirect=True)
+def test_every_storage_route_goes_through_the_scope_check(app: Any) -> None:
+    """Each route that reaches extension storage is wrapped by
+    `storage_route`, which resolves the extension and scope and hands each
+    shared entry's access check to the DAOs.
+
+    Walks the app's URL map rather than a list kept by hand, so a route added
+    to `ExtensionStorageRestApi` without the wrapper, or another API exposing
+    `/storage/` under the extensions prefix, turns this red.
+    """
+    from superset.extensions.storage.api import STORAGE_ROUTE_ACCESS_ATTR
+
+    routes: dict[str, set[str]] = {}
+    for rule in app.url_map.iter_rules():
+        api_name = rule.endpoint.split(".")[0]
+        if api_name != "ExtensionStorageRestApi" and not (
+            rule.rule.startswith("/api/v1/extensions/") and "/storage" in rule.rule
+        ):
+            continue
+        assert api_name == "ExtensionStorageRestApi", (
+            f"{rule.endpoint} ({rule.rule}) exposes extension storage outside "
+            "ExtensionStorageRestApi"
+        )
+        view = app.view_functions[rule.endpoint]
+        access = getattr(view, STORAGE_ROUTE_ACCESS_ATTR, None)
+        methods = (rule.methods or set()) - {"HEAD", "OPTIONS"}
+        expected = "read" if methods == {"GET"} else "write"
+        assert access == expected, (
+            f"{rule.endpoint} ({sorted(methods)} {rule.rule}) is not wrapped by "
+            f"storage_route(write={expected == 'write'})"
+        )
+        routes.setdefault(rule.endpoint.split(".", 1)[1], set()).update(methods)
+
+    assert routes == {
+        "get_ephemeral": {"GET"},
+        "set_ephemeral": {"PUT"},
+        "delete_ephemeral": {"DELETE"},
+        "list_persistent": {"GET"},
+        "get_persistent": {"GET"},
+        "set_persistent": {"PUT"},
+        "delete_persistent": {"DELETE"},
+    }
