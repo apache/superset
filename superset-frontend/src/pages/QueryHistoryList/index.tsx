@@ -368,10 +368,17 @@ function QueryList({ addDangerToast }: QueryListProps) {
     [],
   );
 
+  const renderStatusCell = useCallback(
+    (props: Parameters<typeof QueryStatusCell>[0]) => (
+      <QueryStatusCell {...props} />
+    ),
+    [],
+  );
+
   const columns = useMemo<ListViewColumn[]>(
     () => [
       {
-        Cell: QueryStatusCell,
+        Cell: renderStatusCell,
         accessor: QueryObjectColumns.Status,
         layout: 'statusIcon',
         disableSortBy: true,
@@ -459,7 +466,7 @@ function QueryList({ addDangerToast }: QueryListProps) {
         Cell: QueryActionsCell,
       },
     ],
-    [canSqlLab, renderSqlCell],
+    [canSqlLab, renderSqlCell, renderStatusCell],
   );
 
   const filters: ListViewFilters = useMemo(
