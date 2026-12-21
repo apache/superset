@@ -186,17 +186,33 @@ def _wire_window_totals(
     shares were computed over -- also when a caller overrode the limits or the
     server capped them.
 
-    With ``select_page_metrics``, the window also selects every metric of its
-    pages, on the ``QueryObject`` and in its ``cache_values`` entry: where the
-    groups a read returns depend on the metrics it selects (a semantic view
-    over several facts), only the page's metrics give the page's groups.
+    With ``select_page_metrics``, the window also selects its pages' metrics,
+    on the ``QueryObject`` and in its ``cache_values`` entry: where the groups
+    a read returns depend on the metrics it selects (a semantic view over
+    several facts), only the page's metrics give the page's groups. One window
+    serves every page of a request, so pages that select different metrics are
+    refused: any one page's metrics would give another page the wrong groups.
     """
     window = queries[window_idx]
     limit = window.row_limit
     raw_queries = cache_values.get("queries", [])
     raw_window = raw_queries[window_idx] if window_idx < len(raw_queries) else None
-    # The window's own metrics, captured before any page widens them, so one
-    # page's metrics never carry over into another's.
+    if select_page_metrics:
+        page_label_sets = {
+            frozenset(query.metric_names)
+            for index, query in enumerate(queries)
+            if index != window_idx and declares_window(query)
+        }
+        if len(page_label_sets) > 1:
+            raise QueryObjectValidationError(
+                _(
+                    "Percentages over the row limit on this datasource need "
+                    "every page of the request to select the same metrics."
+                )
+            )
+    # The window's metrics before this call widens them. Normalization runs
+    # more than once per request, so on a later run they already hold the
+    # page's metrics; widening again gives the same window.
     base_metrics = (
         list(zip(window.metrics or [], window.metric_names, strict=True))
         if select_page_metrics

@@ -534,40 +534,73 @@ def test_sql_window_keeps_its_own_metrics(app_context: None) -> None:
     assert context.cache_values["queries"][1]["metrics"] == ["revenue"]
 
 
-def test_semantic_window_selects_no_metric_of_another_page(
-    app_context: None,
-) -> None:
-    """Widening the window for a page starts from the window's own metrics,
-    not from a list already widened for an earlier page: a metric that only
-    another page shows would change which groups a semantic view returns."""
+def _two_pages(
+    first_metrics: list[Any], second_metrics: list[Any]
+) -> tuple[list[QueryObject], dict[str, Any]]:
+    """Two pages over one window on ``revenue``, and their cache values."""
     datasource = MagicMock()
     datasource.verbose_map = {}
     shared: dict[str, Any] = {"datasource": datasource, "columns": ["region"]}
-    first = QueryObject(
-        metrics=["units", "revenue"],
-        row_limit=2,
-        post_processing=[_contribution(3)],
-        **shared,
+    queries = [
+        QueryObject(
+            metrics=metrics,
+            row_limit=2,
+            post_processing=[_contribution(3)],
+            **shared,
+        )
+        for metrics in (first_metrics, second_metrics)
+    ]
+    queries.append(
+        QueryObject(metrics=["revenue"], row_limit=3, is_window_totals=True, **shared)
     )
-    second = QueryObject(
-        metrics=["cost", "revenue"],
-        row_limit=2,
-        post_processing=[_contribution(3)],
-        **shared,
-    )
-    window = QueryObject(
-        metrics=["revenue"], row_limit=3, is_window_totals=True, **shared
-    )
-    cache_values: dict[str, Any] = {
-        "queries": [first.to_dict(), second.to_dict(), window.to_dict()]
-    }
+    return queries, {"queries": [query.to_dict() for query in queries]}
 
-    assert normalize_contribution_totals(
-        [first, second, window], cache_values, select_page_metrics=True
-    ) == ([0, 1], 2)
 
-    assert window.metric_names == ["cost", "revenue"]
-    assert cache_values["queries"][2]["metrics"] == ["cost", "revenue"]
+@pytest.mark.parametrize(
+    "first_metrics, second_metrics",
+    [
+        (["units", "revenue"], ["cost", "revenue"]),
+        (["cost", "revenue"], ["units", "revenue"]),
+    ],
+)
+def test_semantic_window_refuses_pages_with_different_metrics(
+    app_context: None, first_metrics: list[str], second_metrics: list[str]
+) -> None:
+    """One window serves every page of a request. On a semantic view its
+    groups depend on the metrics it selects, so pages that select different
+    metrics cannot share it: whichever page's metrics it took, another page's
+    shares would come from the wrong groups. Refused in either page order."""
+    queries, cache_values = _two_pages(first_metrics, second_metrics)
+
+    with pytest.raises(QueryObjectValidationError, match="same metrics"):
+        normalize_contribution_totals(queries, cache_values, select_page_metrics=True)
+
+
+def test_semantic_window_serves_pages_with_the_same_metrics(
+    app_context: None,
+) -> None:
+    """Pages that select the same metrics share one window, which selects
+    them. Normalization runs more than once per request and gives the same
+    window each time."""
+    queries, cache_values = _two_pages(["units", "revenue"], ["revenue", "units"])
+    first, second, window = queries
+
+    for _ in range(2):
+        assert normalize_contribution_totals(
+            queries, cache_values, select_page_metrics=True
+        ) == ([0, 1], 2)
+        assert window.metric_names == ["revenue", "units"]
+        assert cache_values["queries"][2]["metrics"] == ["revenue", "units"]
+
     # The pages themselves are untouched.
     assert first.metric_names == ["units", "revenue"]
-    assert second.metric_names == ["cost", "revenue"]
+    assert second.metric_names == ["revenue", "units"]
+
+
+def test_sql_window_serves_pages_with_different_metrics(app_context: None) -> None:
+    """A SQL window's groups do not depend on the metrics it selects, so pages
+    with different metrics still share it, and it keeps its own metrics."""
+    queries, cache_values = _two_pages(["units", "revenue"], ["cost", "revenue"])
+
+    assert normalize_contribution_totals(queries, cache_values) == ([0, 1], 2)
+    assert queries[2].metric_names == ["revenue"]
