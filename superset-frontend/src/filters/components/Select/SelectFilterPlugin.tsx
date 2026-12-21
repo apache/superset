@@ -321,6 +321,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       {
         autoSelected = false,
         autoSelectEvaluated = filterState.autoSelectEvaluated,
+        exclude = excludeFilterValues,
       } = {},
     ) => {
       emptyDefaultRef.current = false;
@@ -334,7 +335,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           col,
           values,
           emptyFilter,
-          excludeFilterValues && inverseSelection,
+          exclude && inverseSelection,
           operatorType,
         ),
         filterState: {
@@ -348,7 +349,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
             appSection === AppSection.FilterConfigModal && defaultToFirstItem
               ? undefined
               : values,
-          excludeFilterValues,
+          excludeFilterValues: exclude,
           // Undefined rather than false so a filter that never used the
           // option keeps the same state shape as before.
           autoSelected: autoSelected && values?.length ? true : undefined,
@@ -850,7 +851,18 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       setExcludeFilterValues(exclude);
       setLikeInputValue(String(restoredState?.value?.[0] ?? ''));
       userClearedRef.current = false;
-      dispatchDataMask({ type: 'restore', dataMask: restoredDataMask });
+      if (restoredState?.value === undefined && defaultToFirstItem) {
+        // The saved default has no value: the first option is the default, and
+        // the defaults effect has selected it. Only its exclude mode, which
+        // that effect read before the reset above, is left to restore.
+        if (data[0]?.[col] !== undefined) {
+          updateDataMask(groupby.map(col => data[0][col]) as string[], {
+            exclude,
+          });
+        }
+      } else {
+        dispatchDataMask({ type: 'restore', dataMask: restoredDataMask });
+      }
     } else {
       clearFilterState();
       updateDataMask(null);

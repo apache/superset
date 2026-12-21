@@ -5668,3 +5668,34 @@ test.each([true, false])(
     }
   },
 );
+
+test('Restore default values puts a requiredFirst filter back on its first value', async () => {
+  // The saved default of a "Select first filter value by default" filter has
+  // no value, so the first option is what there is to restore.
+  const { appliedValue } = await renderRequiredFirstFilter();
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+  // Queried each time: the button is remounted when its tooltip changes.
+  const apply = () => screen.getByTestId(getTestId('apply-button'));
+
+  await userEvent.click(screen.getByRole('combobox'));
+  await userEvent.click(
+    await screen.findByRole('option', { name: '2026-12-07' }),
+  );
+  await waitFor(() => expect(apply()).toBeEnabled());
+  await userEvent.click(apply());
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-07']));
+
+  await userEvent.click(screen.getByTestId('filterbar-orientation-icon'));
+  await userEvent.click(
+    screen.getByRole('menuitem', { name: 'Restore default values' }),
+  );
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await waitFor(() => expect(apply()).toBeEnabled());
+  expect(appliedValue()).toEqual(['2026-12-07']);
+
+  await userEvent.click(apply());
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+  fetchMock.removeRoute('required-first-reset-chart-data');
+});
