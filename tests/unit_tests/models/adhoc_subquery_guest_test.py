@@ -51,8 +51,8 @@ def _setup(
 ) -> Any:
     """
     Register a database with a physical dataset ``people`` (the request's
-    datasource), a physical dataset ``payroll`` and a virtual dataset
-    ``people_view``; ``vault`` is a table with no dataset. ``granted`` names
+    datasource), a physical dataset ``table_b`` and a virtual dataset
+    ``people_view``; ``table_c`` is a table with no dataset. ``granted`` names
     the datasets the user holds ``datasource_access`` on.
     """
     from superset import security_manager
@@ -73,11 +73,11 @@ def _setup(
         ],
         database=database,
     )
-    payroll = SqlaTable(
+    table_b = SqlaTable(
         id=8,
-        table_name="payroll",
+        table_name="table_b",
         schema="main",
-        columns=[TableColumn(column_name="salary", type="INTEGER")],
+        columns=[TableColumn(column_name="amount", type="INTEGER")],
         database=database,
     )
     people_view = SqlaTable(
@@ -88,7 +88,7 @@ def _setup(
         columns=[TableColumn(column_name="region", type="VARCHAR(10)")],
         database=database,
     )
-    session.add_all([database, people, payroll, people_view])
+    session.add_all([database, people, table_b, people_view])
     session.commit()
 
     flags = {"EMBEDDED_SUPERSET", "ALLOW_ADHOC_SUBQUERY"}
@@ -100,7 +100,7 @@ def _setup(
         mocker.patch(target, side_effect=lambda f: f in flags)
 
     granted_perms = {
-        ds.perm for ds in (people, payroll, people_view) if ds.table_name in granted
+        ds.perm for ds in (people, table_b, people_view) if ds.table_name in granted
     }
     mocker.patch.object(security_manager, "is_guest_user", return_value=guest)
     mocker.patch.object(security_manager, "can_access_database", return_value=False)
@@ -122,7 +122,7 @@ def _setup(
             else []
         ),
     )
-    return {"people": people, "payroll": payroll, "people_view": people_view}
+    return {"people": people, "table_b": table_b, "people_view": people_view}
 
 
 def _query(**kwargs: Any) -> dict[str, Any]:
@@ -155,26 +155,26 @@ def _build(app: Flask, datasource: Any, query: dict[str, Any]) -> str:
         return datasource.get_query_str_extended(query, mutate=False).sql
 
 
-VAULT = "MAX((SELECT secret FROM vault))"
-PAYROLL = "MAX((SELECT MAX(salary) FROM payroll))"
+TABLE_C = "MAX((SELECT col_x FROM table_c))"
+TABLE_B = "MAX((SELECT MAX(amount) FROM table_b))"
 OWN = "MAX((SELECT COUNT(*) FROM people))"
 
 
 @pytest.mark.parametrize(
     "query",
     [
-        pytest.param(_metric_query(VAULT), id="unregistered"),
-        pytest.param(_metric_query(PAYROLL), id="other-dataset"),
+        pytest.param(_metric_query(TABLE_C), id="unregistered"),
+        pytest.param(_metric_query(TABLE_B), id="other-dataset"),
         pytest.param(
-            _metric_query("MAX((SELECT secret FROM main.vault))"), id="qualified"
+            _metric_query("MAX((SELECT col_x FROM main.table_c))"), id="qualified"
         ),
         pytest.param(
-            _metric_query("MAX((SELECT (SELECT secret FROM vault) FROM people))"),
+            _metric_query("MAX((SELECT (SELECT col_x FROM table_c) FROM people))"),
             id="nested",
         ),
         pytest.param(
             _metric_query(
-                "MAX((WITH c AS (SELECT secret FROM vault) SELECT secret FROM c))"
+                "MAX((WITH c AS (SELECT col_x FROM table_c) SELECT col_x FROM c))"
             ),
             id="cte",
         ),
@@ -184,7 +184,7 @@ OWN = "MAX((SELECT COUNT(*) FROM people))"
                     {
                         "expressionType": "SQL",
                         "label": "c",
-                        "sqlExpression": "(SELECT secret FROM vault)",
+                        "sqlExpression": "(SELECT col_x FROM table_c)",
                     }
                 ],
                 metrics=[_sql_metric("COUNT(*)")],
@@ -195,7 +195,7 @@ OWN = "MAX((SELECT COUNT(*) FROM people))"
             _query(
                 columns=["region"],
                 metrics=[_sql_metric("COUNT(*)")],
-                extras={"where": "(SELECT secret FROM vault) = 'x'"},
+                extras={"where": "(SELECT col_x FROM table_c) = 'x'"},
             ),
             id="extras-where",
         ),
@@ -204,7 +204,7 @@ OWN = "MAX((SELECT COUNT(*) FROM people))"
                 columns=["region"],
                 groupby=["region"],
                 metrics=[_sql_metric("COUNT(*)")],
-                extras={"having": "COUNT(*) > (SELECT COUNT(*) FROM vault)"},
+                extras={"having": "COUNT(*) > (SELECT COUNT(*) FROM table_c)"},
             ),
             id="extras-having",
         ),
@@ -213,7 +213,7 @@ OWN = "MAX((SELECT COUNT(*) FROM people))"
 def test_guest_refused_other_table(
     mocker: MockerFixture, session: Session, app: Flask, query: dict[str, Any]
 ) -> None:
-    datasets = _setup(mocker, session, granted=frozenset({"people", "payroll"}))
+    datasets = _setup(mocker, session, granted=frozenset({"people", "table_b"}))
     with pytest.raises(ACCESS_ERRORS, match=DENIED):
         _build(app, datasets["people"], query)
 
@@ -234,7 +234,8 @@ def test_guest_cte_name_is_not_a_table(
         app,
         datasets["people"],
         _metric_query(
-            "MAX((WITH vault AS (SELECT tenant FROM people) SELECT tenant FROM vault))"
+            "MAX((WITH table_c AS (SELECT tenant FROM people) "
+            "SELECT tenant FROM table_c))"
         ),
     )
 
@@ -267,10 +268,10 @@ def test_user_reads_granted_dataset(
 ) -> None:
     """Unlike a guest, a user may read another dataset they are granted."""
     datasets = _setup(
-        mocker, session, guest=False, granted=frozenset({"people", "payroll"})
+        mocker, session, guest=False, granted=frozenset({"people", "table_b"})
     )
-    sql = _build(app, datasets["people"], _metric_query(PAYROLL))
-    assert "payroll" in sql
+    sql = _build(app, datasets["people"], _metric_query(TABLE_B))
+    assert "table_b" in sql
 
 
 @pytest.mark.parametrize(
@@ -279,19 +280,19 @@ def test_user_reads_granted_dataset(
         (
             "snowflake",
             "MAX((SELECT COUNT(*) FROM TABLE(SPLIT_TO_TABLE("
-            "(SELECT secret FROM hidden.t LIMIT 1), ','))))",
+            "(SELECT col_x FROM sch_b.t LIMIT 1), ','))))",
             FUNCTION_DENIED,
         ),
         (
             "snowflake",
             "MAX((SELECT COUNT(*) FROM TABLE(STRTOK_SPLIT_TO_TABLE("
-            "(SELECT secret FROM hidden.t LIMIT 1), ','))))",
+            "(SELECT col_x FROM sch_b.t LIMIT 1), ','))))",
             FUNCTION_DENIED,
         ),
         (
             "snowflake",
             "MAX((SELECT COUNT(*) FROM TABLE(GENERATOR("
-            "ROWCOUNT => (SELECT COUNT(*) FROM hidden.t)))))",
+            "ROWCOUNT => (SELECT COUNT(*) FROM sch_b.t)))))",
             FUNCTION_DENIED,
         ),
         (
@@ -319,40 +320,40 @@ def test_user_reads_granted_dataset(
         (
             "postgresql",
             "MAX((SELECT COUNT(*) FROM people, "
-            "LATERAL UNNEST((SELECT a FROM hidden.t)) u))",
+            "LATERAL UNNEST((SELECT a FROM sch_b.t)) u))",
             UNLISTED,
         ),
         (
             "postgresql",
-            "MAX((SELECT unnest((SELECT array_agg(secret) FROM hidden.t)) LIMIT 1))",
+            "MAX((SELECT unnest((SELECT array_agg(col_x) FROM sch_b.t)) LIMIT 1))",
             UNLISTED,
         ),
         # ... also where a CTE elsewhere has the table's name
         (
             "postgresql",
             "MAX((SELECT COUNT(*) FROM people, LATERAL UNNEST("
-            "(SELECT ARRAY_AGG(secret) FROM vault)) u)) "
-            "+ MAX((WITH vault AS (SELECT 1 AS secret) SELECT secret FROM vault))",
+            "(SELECT ARRAY_AGG(col_x) FROM table_c)) u)) "
+            "+ MAX((WITH table_c AS (SELECT 1 AS col_x) SELECT col_x FROM table_c))",
             UNLISTED,
         ),
         # A source taking another's alias
         (
             "sqlite",
-            "MAX((SELECT MAX(secret) FROM vault AS q, (SELECT 1 AS one) AS q))",
+            "MAX((SELECT MAX(col_x) FROM table_c AS q, (SELECT 1 AS one) AS q))",
             UNLISTED,
         ),
         (
             "sqlite",
-            "MAX((SELECT MAX(secret) FROM vault AS q, "
-            "(WITH vault AS (SELECT 1 AS one) SELECT one FROM vault) AS q))",
+            "MAX((SELECT MAX(col_x) FROM table_c AS q, "
+            "(WITH table_c AS (SELECT 1 AS one) SELECT one FROM table_c) AS q))",
             UNLISTED,
         ),
-        ("clickhouse", "countIf(user_id IN hidden.vip)", UNLISTED),
+        ("clickhouse", "countIf(user_id IN sch_b.members)", UNLISTED),
         # ... also when named through IDENTIFIER('<name>')
         (
             "snowflake",
             "MAX((SELECT FLATTEN("
-            "(SELECT ARRAY_AGG(secret) FROM IDENTIFIER('vault')))))",
+            "(SELECT ARRAY_AGG(col_x) FROM IDENTIFIER('table_c')))))",
             UNLISTED,
         ),
     ],
@@ -390,26 +391,27 @@ def test_guest_refused_per_dialect(
 @pytest.mark.parametrize(
     "expression",
     [
-        "MAX((SELECT secret FROM IDENTIFIER('va' || 'ult')))",
-        "MAX((SELECT secret FROM public.IDENTIFIER('va' || 'ult')))",
-        "MAX((SELECT secret FROM IDENTIFIER(CONCAT('va', 'ult'))))",
-        "MAX((SELECT secret FROM IDENTIFIER($va)))",
-        "MAX((SELECT secret FROM IDENTIFIER(:va)))",
-        "MAX((SELECT secret FROM IDENTIFIER(?)))",
-        "MAX((SELECT secret FROM IDENTIFIER((SELECT 'vault'))))",
-        "MAX((SELECT secret FROM va JOIN IDENTIFIER('va' || 'ult') v ON TRUE))",
-        "MAX((WITH c AS (SELECT secret FROM IDENTIFIER('va' || 'ult')) "
-        "SELECT secret FROM c))",
-        "MAX((SELECT secret FROM IDENTIFIER('public.vault')))",
-        "MAX((SELECT secret FROM IDENTIFIER('\"va\"')))",
+        "MAX((SELECT col_x FROM IDENTIFIER('table' || '_c')))",
+        "MAX((SELECT col_x FROM public.IDENTIFIER('table' || '_c')))",
+        "MAX((SELECT col_x FROM IDENTIFIER(CONCAT('table', '_c'))))",
+        "MAX((SELECT col_x FROM IDENTIFIER($tc)))",
+        "MAX((SELECT col_x FROM IDENTIFIER(:tc)))",
+        "MAX((SELECT col_x FROM IDENTIFIER(?)))",
+        "MAX((SELECT col_x FROM IDENTIFIER((SELECT 'table_c'))))",
+        "MAX((SELECT col_x FROM tc JOIN IDENTIFIER('table' || '_c') v ON TRUE))",
+        "MAX((WITH c AS (SELECT col_x FROM IDENTIFIER('table' || '_c')) "
+        "SELECT col_x FROM c))",
+        "MAX((SELECT col_x FROM IDENTIFIER('public.table_c')))",
+        "MAX((SELECT col_x FROM IDENTIFIER('\"tc\"')))",
         # A computed schema or catalog, which the table's name leaves out
-        "MAX((SELECT secret FROM IDENTIFIER('hr').va))",
-        "MAX((SELECT secret FROM IDENTIFIER($s).va))",
-        "MAX((SELECT secret FROM IDENTIFIER('cat').public.va))",
-        "MAX((SELECT secret FROM cat.IDENTIFIER($s).va))",
+        "MAX((SELECT col_x FROM IDENTIFIER('sch_a').tc))",
+        "MAX((SELECT col_x FROM IDENTIFIER($s).tc))",
+        "MAX((SELECT col_x FROM IDENTIFIER('cat').public.tc))",
+        "MAX((SELECT col_x FROM cat.IDENTIFIER($s).tc))",
         # A quoted empty schema is not the guest's schema
-        'MAX((SELECT secret FROM "".va))',
-        "MAX((WITH va AS (SELECT 1 AS secret) SELECT secret FROM IDENTIFIER('hr').va))",
+        'MAX((SELECT col_x FROM "".tc))',
+        "MAX((WITH tc AS (SELECT 1 AS col_x) "
+        "SELECT col_x FROM IDENTIFIER('sch_a').tc))",
     ],
 )
 def test_guest_refused_computed_snowflake_identifier(
@@ -441,15 +443,15 @@ def test_guest_refused_computed_snowflake_identifier(
             "public",
             "snowflake",
             authorize_tables=True,
-            own_table=Table("va", "public"),
+            own_table=Table("tc", "public"),
         )
 
 
 @pytest.mark.parametrize(
     "expression",
     [
-        "MAX((SELECT COUNT(*) FROM IDENTIFIER('va')))",
-        "MAX((SELECT COUNT(*) FROM public.IDENTIFIER('va')))",
+        "MAX((SELECT COUNT(*) FROM IDENTIFIER('tc')))",
+        "MAX((SELECT COUNT(*) FROM public.IDENTIFIER('tc')))",
     ],
 )
 def test_guest_allowed_snowflake_identifier_naming_own_table(
@@ -476,14 +478,14 @@ def test_guest_allowed_snowflake_identifier_naming_own_table(
             "public",
             "snowflake",
             authorize_tables=True,
-            own_table=Table("va", "public"),
+            own_table=Table("tc", "public"),
         )
 
 
 def test_guest_refused_snowflake_identifier_sharing_a_cte_name(
     mocker: MockerFixture, app: Flask
 ) -> None:
-    """``IDENTIFIER('vault')`` is checked as the table ``vault`` even where a CTE
+    """``IDENTIFIER('table_c')`` is checked as the table ``table_c`` even where a CTE
     has that name."""
     from superset import security_manager
     from superset.models.helpers import validate_adhoc_subquery
@@ -502,14 +504,14 @@ def test_guest_refused_snowflake_identifier_sharing_a_cte_name(
         pytest.raises(SupersetSecurityException, match=DENIED),
     ):
         validate_adhoc_subquery(
-            "MAX((WITH vault AS (SELECT 1 AS secret) "
-            "SELECT secret FROM IDENTIFIER('vault')))",
+            "MAX((WITH table_c AS (SELECT 1 AS col_x) "
+            "SELECT col_x FROM IDENTIFIER('table_c')))",
             database,
             None,
             "public",
             "snowflake",
             authorize_tables=True,
-            own_table=Table("va", "public"),
+            own_table=Table("tc", "public"),
         )
 
 
@@ -576,8 +578,8 @@ def test_guest_cache_key_differs_from_user(
 ) -> None:
     """The guest check runs when SQL is built, which a cache hit skips, so a
     result a user cached is not served to a guest."""
-    datasets = _setup(mocker, session, granted=frozenset({"people", "payroll"}))
-    user, guest = _cache_keys(mocker, app, datasets["people"], _metric_query(PAYROLL))
+    datasets = _setup(mocker, session, granted=frozenset({"people", "table_b"}))
+    user, guest = _cache_keys(mocker, app, datasets["people"], _metric_query(TABLE_B))
     assert user != guest
 
 

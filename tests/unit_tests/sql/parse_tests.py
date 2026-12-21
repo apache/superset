@@ -11264,7 +11264,7 @@ def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> Non
             ["LATERAL MY_UDTF(t.x)"],
         ),
         # A qualified function is never taken for a built-in
-        ("snowflake", "SELECT * FROM TABLE(evil.split_to_table('a', ','))", None),
+        ("snowflake", "SELECT * FROM TABLE(sch_b.split_to_table('a', ','))", None),
         # Snowflake built-ins that read only their arguments: system function
         # names cannot be reused by user functions there
         ("snowflake", "SELECT * FROM TABLE(FLATTEN(input => PARSE_JSON('[1]')))", []),
@@ -11290,18 +11290,18 @@ def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> Non
         # ... and only while no argument reads a table
         (
             "snowflake",
-            "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT s FROM hidden.t), ','))",
+            "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT s FROM sch_b.t), ','))",
             None,
         ),
         (
             "snowflake",
-            "SELECT * FROM TABLE(STRTOK_SPLIT_TO_TABLE((SELECT s FROM hidden.t), ','))",
+            "SELECT * FROM TABLE(STRTOK_SPLIT_TO_TABLE((SELECT s FROM sch_b.t), ','))",
             None,
         ),
         (
             "snowflake",
             "SELECT * FROM TABLE(GENERATOR("
-            "ROWCOUNT => (SELECT COUNT(*) FROM hidden.t)))",
+            "ROWCOUNT => (SELECT COUNT(*) FROM sch_b.t)))",
             None,
         ),
         # Every argument counts, not only the first: Snowflake accepts a
@@ -11309,34 +11309,34 @@ def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> Non
         (
             "snowflake",
             "SELECT * FROM TABLE(GENERATOR("
-            "TIMELIMIT => (SELECT COUNT(*) FROM hidden.t)))",
+            "TIMELIMIT => (SELECT COUNT(*) FROM sch_b.t)))",
             None,
         ),
         (
             "snowflake",
             "SELECT * FROM TABLE(GENERATOR("
-            "ROWCOUNT => 3, TIMELIMIT => (SELECT COUNT(*) FROM hidden.t)))",
+            "ROWCOUNT => 3, TIMELIMIT => (SELECT COUNT(*) FROM sch_b.t)))",
             None,
         ),
         (
             "snowflake",
-            "SELECT * FROM TABLE(FLATTEN(input => (SELECT s FROM hidden.t)))",
+            "SELECT * FROM TABLE(FLATTEN(input => (SELECT s FROM sch_b.t)))",
             None,
         ),
         (
             "snowflake",
-            "SELECT * FROM t, LATERAL FLATTEN(input => (SELECT s FROM hidden.t))",
+            "SELECT * FROM t, LATERAL FLATTEN(input => (SELECT s FROM sch_b.t))",
             None,
         ),
         (
             "snowflake",
             "SELECT (SELECT COUNT(*) FROM TABLE(SPLIT_TO_TABLE("
-            "(SELECT s FROM hidden.t), ',')))",
+            "(SELECT s FROM sch_b.t), ',')))",
             None,
         ),
         (
             "hive",
-            "SELECT * FROM t LATERAL VIEW EXPLODE((SELECT a FROM hidden.t)) e AS x",
+            "SELECT * FROM t LATERAL VIEW EXPLODE((SELECT a FROM sch_b.t)) e AS x",
             None,
         ),
         # Elsewhere a user function or overload can answer to a built-in's name,
@@ -11350,15 +11350,15 @@ def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> Non
         ("postgresql", "SELECT * FROM t, LATERAL (SELECT 1) AS s", []),
         ("mssql", "SELECT * FROM t CROSS APPLY (SELECT 1 AS a) AS s", []),
         ("hive", "SELECT * FROM t LATERAL VIEW EXPLODE(t.tags) e AS tag", []),
-        ("snowflake", "SELECT * FROM payroll", []),
-        ("snowflake", "SELECT * FROM IDENTIFIER('payroll')", []),
-        ("snowflake", "SELECT * FROM hr.IDENTIFIER('payroll')", []),
+        ("snowflake", "SELECT * FROM table_b", []),
+        ("snowflake", "SELECT * FROM IDENTIFIER('table_b')", []),
+        ("snowflake", "SELECT * FROM sch_a.IDENTIFIER('table_b')", []),
         ("snowflake", "SELECT * FROM IDENTIFIER('Pay$roll_2')", []),
         # A catalog-only reference leaves the schema out; it is still a name
-        ("snowflake", "SELECT * FROM db..payroll", []),
+        ("snowflake", "SELECT * FROM db..table_b", []),
         # ... but a quoted empty name is not one
-        ("snowflake", 'SELECT * FROM "".payroll', None),
-        ("postgresql", 'SELECT * FROM "".payroll', None),
+        ("snowflake", 'SELECT * FROM "".table_b', None),
+        ("postgresql", 'SELECT * FROM "".table_b', None),
         ("snowflake", "SELECT * FROM t, LATERAL FLATTEN(input => t.tags)", []),
         ("postgresql", "SELECT * FROM UNNEST(ARRAY[1, 2])", []),
         ("bigquery", "SELECT * FROM UNNEST([1, 2])", []),
@@ -11386,52 +11386,52 @@ def test_get_function_table_sources(
     [
         (
             "snowflake",
-            "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT s FROM hidden.t), ','))",
+            "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT s FROM sch_b.t), ','))",
         ),
         (
             "snowflake",
-            "SELECT * FROM TABLE(STRTOK_SPLIT_TO_TABLE((SELECT s FROM hidden.t), ','))",
-        ),
-        (
-            "snowflake",
-            "SELECT * FROM TABLE(GENERATOR("
-            "ROWCOUNT => (SELECT COUNT(*) FROM hidden.t)))",
+            "SELECT * FROM TABLE(STRTOK_SPLIT_TO_TABLE((SELECT s FROM sch_b.t), ','))",
         ),
         (
             "snowflake",
             "SELECT * FROM TABLE(GENERATOR("
-            "TIMELIMIT => (SELECT COUNT(*) FROM hidden.t)))",
+            "ROWCOUNT => (SELECT COUNT(*) FROM sch_b.t)))",
         ),
         (
             "snowflake",
             "SELECT * FROM TABLE(GENERATOR("
-            "ROWCOUNT => 3, TIMELIMIT => (SELECT COUNT(*) FROM hidden.t)))",
+            "TIMELIMIT => (SELECT COUNT(*) FROM sch_b.t)))",
         ),
         (
             "snowflake",
-            "SELECT * FROM TABLE(FLATTEN(input => (SELECT s FROM hidden.t)))",
+            "SELECT * FROM TABLE(GENERATOR("
+            "ROWCOUNT => 3, TIMELIMIT => (SELECT COUNT(*) FROM sch_b.t)))",
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(FLATTEN(input => (SELECT s FROM sch_b.t)))",
         ),
         (
             "snowflake",
             "SELECT (SELECT COUNT(*) FROM TABLE(SPLIT_TO_TABLE("
-            "(SELECT s FROM hidden.t), ',')))",
+            "(SELECT s FROM sch_b.t), ',')))",
         ),
         (
             "snowflake",
             "SELECT * FROM TABLE(SPLIT_TO_TABLE("
-            "(SELECT (SELECT s FROM hidden.t)), ','))",
+            "(SELECT (SELECT s FROM sch_b.t)), ','))",
         ),
         (
             "hive",
-            "SELECT * FROM x LATERAL VIEW EXPLODE((SELECT a FROM hidden.t)) e AS y",
+            "SELECT * FROM x LATERAL VIEW EXPLODE((SELECT a FROM sch_b.t)) e AS y",
         ),
-        ("postgresql", "SELECT * FROM t, LATERAL UNNEST((SELECT a FROM hidden.t)) u"),
+        ("postgresql", "SELECT * FROM t, LATERAL UNNEST((SELECT a FROM sch_b.t)) u"),
     ],
 )
 def test_tables_in_table_function_arguments(engine: str, sql: str) -> None:
     """A table read in a table function's arguments is listed, including where
     sqlglot builds no scope for the sub-query passed to the function."""
-    assert Table("t", "hidden") in SQLStatement(sql, engine).tables
+    assert Table("t", "sch_b") in SQLStatement(sql, engine).tables
 
 
 def test_cte_in_table_function_argument_is_not_a_table() -> None:
@@ -11449,36 +11449,40 @@ def test_cte_in_table_function_argument_is_not_a_table() -> None:
         # Scopes miss these
         (
             "sqlite",
-            "SELECT MAX(secret) FROM vault AS q, (SELECT 1 AS one) AS q",
-            {Table("vault")},
+            "SELECT MAX(col_x) FROM table_c AS q, (SELECT 1 AS one) AS q",
+            {Table("table_c")},
         ),
         (
             "sqlite",
-            "WITH c AS (SELECT 1 AS one) SELECT secret FROM vault AS c, c",
-            {Table("vault")},
+            "WITH c AS (SELECT 1 AS one) SELECT col_x FROM table_c AS c, c",
+            {Table("table_c")},
         ),
         (
             "postgresql",
-            "SELECT unnest((SELECT array_agg(s) FROM hidden.t))",
-            {Table("t", "hidden")},
+            "SELECT unnest((SELECT array_agg(s) FROM sch_b.t))",
+            {Table("t", "sch_b")},
         ),
         (
             "postgresql",
-            "SELECT * FROM people, LATERAL UNNEST((SELECT a FROM vault)) u "
-            "UNION ALL (WITH vault AS (SELECT 1) SELECT * FROM vault)",
-            {Table("vault")},
-        ),
-        ("clickhouse", "SELECT countIf(x IN hidden.vip)", {Table("vip", "hidden")}),
-        ("clickhouse", "SELECT countIf(x IN vip)", {Table("vip")}),
-        (
-            "snowflake",
-            "SELECT FLATTEN((SELECT ARRAY_AGG(s) FROM IDENTIFIER('vault')))",
-            {Table("vault")},
+            "SELECT * FROM people, LATERAL UNNEST((SELECT a FROM table_c)) u "
+            "UNION ALL (WITH table_c AS (SELECT 1) SELECT * FROM table_c)",
+            {Table("table_c")},
         ),
         (
             "clickhouse",
-            "SELECT 1 FROM t ARRAY JOIN (SELECT groupArray(s) FROM hidden.t) AS x",
-            {Table("t", "hidden")},
+            "SELECT countIf(x IN sch_b.members)",
+            {Table("members", "sch_b")},
+        ),
+        ("clickhouse", "SELECT countIf(x IN members)", {Table("members")}),
+        (
+            "snowflake",
+            "SELECT FLATTEN((SELECT ARRAY_AGG(s) FROM IDENTIFIER('table_c')))",
+            {Table("table_c")},
+        ),
+        (
+            "clickhouse",
+            "SELECT 1 FROM t ARRAY JOIN (SELECT groupArray(s) FROM sch_b.t) AS x",
+            {Table("t", "sch_b")},
         ),
         # Listed reads, CTEs and value lists
         ("postgresql", "SELECT * FROM t WHERE x IN (SELECT y FROM u)", set()),
@@ -11502,42 +11506,42 @@ def test_get_unlisted_tables(engine: str, sql: str, expected: set[Table]) -> Non
     [
         # Snowflake: sqlglot names the table after the argument's first literal,
         # or leaves it unnamed, while the engine reads whatever it evaluates to
-        ("snowflake", "SELECT * FROM IDENTIFIER('pay' || 'roll')"),
-        ("snowflake", "SELECT * FROM hr.IDENTIFIER('pay' || 'roll')"),
-        ("snowflake", "SELECT * FROM IDENTIFIER(CONCAT('pay', 'roll'))"),
+        ("snowflake", "SELECT * FROM IDENTIFIER('table' || '_b')"),
+        ("snowflake", "SELECT * FROM sch_a.IDENTIFIER('table' || '_b')"),
+        ("snowflake", "SELECT * FROM IDENTIFIER(CONCAT('table', '_b'))"),
         ("snowflake", "SELECT * FROM IDENTIFIER($tbl)"),
         ("snowflake", "SELECT * FROM IDENTIFIER(:tbl)"),
         ("snowflake", "SELECT * FROM IDENTIFIER(?)"),
-        ("snowflake", "SELECT * FROM IDENTIFIER((SELECT 'payroll'))"),
-        ("snowflake", "SELECT * FROM t JOIN IDENTIFIER('pay' || 'roll') p ON TRUE"),
+        ("snowflake", "SELECT * FROM IDENTIFIER((SELECT 'table_b'))"),
+        ("snowflake", "SELECT * FROM t JOIN IDENTIFIER('table' || '_b') p ON TRUE"),
         (
             "snowflake",
-            "WITH c AS (SELECT * FROM IDENTIFIER('pay' || 'roll')) SELECT * FROM c",
+            "WITH c AS (SELECT * FROM IDENTIFIER('table' || '_b')) SELECT * FROM c",
         ),
-        ("snowflake", "SELECT (SELECT COUNT(*) FROM IDENTIFIER('pay' || 'roll'))"),
+        ("snowflake", "SELECT (SELECT COUNT(*) FROM IDENTIFIER('table' || '_b'))"),
         # A single literal that is not one plain name: the engine reads it as a
         # qualified or quoted name, which ``tables`` does not
-        ("snowflake", "SELECT * FROM IDENTIFIER('hr.payroll')"),
-        ("snowflake", "SELECT * FROM IDENTIFIER('\"Payroll\"')"),
+        ("snowflake", "SELECT * FROM IDENTIFIER('sch_a.table_b')"),
+        ("snowflake", "SELECT * FROM IDENTIFIER('\"Table_B\"')"),
         ("snowflake", "SELECT * FROM IDENTIFIER('')"),
         # A schema or catalog written as IDENTIFIER(), which ``tables`` drops
-        ("snowflake", "SELECT * FROM IDENTIFIER('hr').payroll"),
-        ("snowflake", "SELECT * FROM IDENTIFIER($s).payroll"),
-        ("snowflake", "SELECT * FROM cat.IDENTIFIER('hr').payroll"),
-        ("snowflake", "SELECT * FROM IDENTIFIER('cat').hr.payroll"),
+        ("snowflake", "SELECT * FROM IDENTIFIER('sch_a').table_b"),
+        ("snowflake", "SELECT * FROM IDENTIFIER($s).table_b"),
+        ("snowflake", "SELECT * FROM cat.IDENTIFIER('sch_a').table_b"),
+        ("snowflake", "SELECT * FROM IDENTIFIER('cat').sch_a.table_b"),
         (
             "snowflake",
-            "WITH payroll AS (SELECT 1 AS s) SELECT s FROM IDENTIFIER('hr').payroll",
+            "WITH table_b AS (SELECT 1 AS s) SELECT s FROM IDENTIFIER('sch_a').table_b",
         ),
-        ("databricks", "SELECT * FROM IDENTIFIER('hr').payroll"),
-        ("databricks", "SELECT * FROM IDENTIFIER('cat').hr.payroll"),
+        ("databricks", "SELECT * FROM IDENTIFIER('sch_a').table_b"),
+        ("databricks", "SELECT * FROM IDENTIFIER('cat').sch_a.table_b"),
         # Elsewhere sqlglot parses IDENTIFIER() as a function call
-        ("databricks", "SELECT * FROM IDENTIFIER('pay' || 'roll')"),
+        ("databricks", "SELECT * FROM IDENTIFIER('table' || '_b')"),
         ("databricks", "SELECT * FROM IDENTIFIER(:tbl)"),
-        ("databricks", "SELECT * FROM IDENTIFIER('payroll')"),
-        ("spark", "SELECT * FROM IDENTIFIER('pay' || 'roll')"),
-        ("bigquery", "SELECT * FROM IDENTIFIER('pay' || 'roll')"),
-        ("duckdb", "SELECT * FROM query_table('payroll')"),
+        ("databricks", "SELECT * FROM IDENTIFIER('table_b')"),
+        ("spark", "SELECT * FROM IDENTIFIER('table' || '_b')"),
+        ("bigquery", "SELECT * FROM IDENTIFIER('table' || '_b')"),
+        ("duckdb", "SELECT * FROM query_table('table_b')"),
     ],
 )
 def test_computed_table_name_is_a_function_source(engine: str, sql: str) -> None:
@@ -11549,8 +11553,8 @@ def test_computed_table_name_is_a_function_source(engine: str, sql: str) -> None
 def test_snowflake_identifier_is_not_read_as_a_cte() -> None:
     """``IDENTIFIER('<name>')`` is reported as the table it names, even where a
     CTE has that name."""
-    sql = "WITH payroll AS (SELECT 1 AS s) SELECT s FROM IDENTIFIER('payroll')"
-    assert SQLStatement(sql, "snowflake").tables == {Table("payroll")}
+    sql = "WITH table_b AS (SELECT 1 AS s) SELECT s FROM IDENTIFIER('table_b')"
+    assert SQLStatement(sql, "snowflake").tables == {Table("table_b")}
 
 
 @pytest.mark.parametrize(

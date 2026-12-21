@@ -39,27 +39,27 @@ UNGRANTED_VALUE = "subquery-ungranted-value"
 
 
 @pytest.fixture
-def secret_table() -> Iterator[str]:
+def other_table() -> Iterator[str]:
     """A table in the dataset's database that no dataset exposes."""
     with get_example_database().get_sqla_engine() as engine:
         with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE subquery_secret (secret VARCHAR(255))"))
+            conn.execute(text("CREATE TABLE subquery_other (col_x VARCHAR(255))"))
             conn.execute(
-                text("INSERT INTO subquery_secret VALUES (:value)"),
+                text("INSERT INTO subquery_other VALUES (:value)"),
                 {"value": UNGRANTED_VALUE},
             )
-    yield "subquery_secret"
+    yield "subquery_other"
     with get_example_database().get_sqla_engine() as engine:
         with engine.begin() as conn:
-            conn.execute(text("DROP TABLE subquery_secret"))
+            conn.execute(text("DROP TABLE subquery_other"))
 
 
 @pytest.fixture
-def secret_dataset(secret_table: str) -> Iterator[SqlaTable]:
-    """A dataset over ``secret_table`` that the reader is not granted."""
+def other_dataset(other_table: str) -> Iterator[SqlaTable]:
+    """A dataset over ``other_table`` that the reader is not granted."""
     database = get_example_database()
     dataset = SqlaTable(
-        table_name=secret_table,
+        table_name=other_table,
         schema=database.get_default_schema(None),
         database=database,
     )
@@ -122,8 +122,8 @@ def _payload(physical_dataset: SqlaTable, where: str) -> dict[str, Any]:
     "where,status_code",
     [
         ("col1 IN (SELECT col1 FROM physical_dataset)", 200),
-        ("col2 <> (SELECT secret FROM subquery_secret)", 403),
-        ("col2 <> (SELECT secret FROM public.subquery_secret)", 403),
+        ("col2 <> (SELECT col_x FROM subquery_other)", 403),
+        ("col2 <> (SELECT col_x FROM public.subquery_other)", 403),
     ],
     ids=["own-table", "unregistered", "unregistered-qualified"],
 )
@@ -131,7 +131,7 @@ def test_subquery_tables_checked_for_user(
     test_client: Any,
     login_as: Callable[..., None],
     physical_dataset: SqlaTable,
-    secret_table: str,
+    other_table: str,
     reader: str,
     where: str,
     status_code: int,
@@ -147,13 +147,13 @@ def test_subquery_table_without_dataset_refused_for_admin(
     test_client: Any,
     login_as_admin: None,
     physical_dataset: SqlaTable,
-    secret_table: str,
+    other_table: str,
 ) -> None:
     """Only a dataset carries row level security, so a table without one is
     refused even with access to every database."""
     rv = test_client.post(
         CHART_DATA_URI,
-        json=_payload(physical_dataset, "col2 <> (SELECT secret FROM subquery_secret)"),
+        json=_payload(physical_dataset, "col2 <> (SELECT col_x FROM subquery_other)"),
     )
     assert rv.status_code == 403, rv.data
     assert UNGRANTED_VALUE not in rv.get_data(as_text=True)
@@ -164,11 +164,11 @@ def test_subquery_dataset_table_allowed_for_admin(
     test_client: Any,
     login_as_admin: None,
     physical_dataset: SqlaTable,
-    secret_dataset: SqlaTable,
+    other_dataset: SqlaTable,
 ) -> None:
     rv = test_client.post(
         CHART_DATA_URI,
-        json=_payload(physical_dataset, "col2 <> (SELECT secret FROM subquery_secret)"),
+        json=_payload(physical_dataset, "col2 <> (SELECT col_x FROM subquery_other)"),
     )
     assert rv.status_code == 200, rv.data
 
@@ -178,7 +178,7 @@ def test_subquery_result_cached_for_admin_not_served_to_user(
     test_client: Any,
     login_as: Callable[..., None],
     physical_dataset: SqlaTable,
-    secret_dataset: SqlaTable,
+    other_dataset: SqlaTable,
     reader: str,
 ) -> None:
     """A cache hit skips building the SQL, where table access is checked."""
@@ -187,7 +187,7 @@ def test_subquery_result_cached_for_admin_not_served_to_user(
     payload["queries"][0]["metrics"] = [
         {
             "expressionType": "SQL",
-            "sqlExpression": "MAX((SELECT secret FROM subquery_secret))",
+            "sqlExpression": "MAX((SELECT col_x FROM subquery_other))",
             "label": "m",
         }
     ]

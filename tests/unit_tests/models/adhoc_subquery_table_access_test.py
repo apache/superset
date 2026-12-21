@@ -55,8 +55,8 @@ def _setup(
 ) -> Any:
     """
     Register a database with a physical dataset ``people`` (the request's
-    datasource), a physical dataset ``payroll`` and a virtual dataset
-    ``people_view``; ``vault`` is a table with no dataset. ``granted`` names
+    datasource), a physical dataset ``table_b`` and a virtual dataset
+    ``people_view``; ``table_c`` is a table with no dataset. ``granted`` names
     the datasets the user holds ``datasource_access`` on.
     """
     from superset import security_manager
@@ -77,17 +77,17 @@ def _setup(
         ],
         metrics=[
             SqlMetric(
-                metric_name="stored_payroll_max",
-                expression="MAX((SELECT MAX(salary) FROM payroll))",
+                metric_name="stored_table_b_max",
+                expression="MAX((SELECT MAX(amount) FROM table_b))",
             )
         ],
         database=database,
     )
-    payroll = SqlaTable(
+    table_b = SqlaTable(
         id=8,
-        table_name="payroll",
+        table_name="table_b",
         schema="main",
-        columns=[TableColumn(column_name="salary", type="INTEGER")],
+        columns=[TableColumn(column_name="amount", type="INTEGER")],
         database=database,
     )
     people_view = SqlaTable(
@@ -98,7 +98,7 @@ def _setup(
         columns=[TableColumn(column_name="region", type="VARCHAR(10)")],
         database=database,
     )
-    session.add_all([database, people, payroll, people_view])
+    session.add_all([database, people, table_b, people_view])
     session.commit()
 
     flags = {"EMBEDDED_SUPERSET"} | ({"ALLOW_ADHOC_SUBQUERY"} if flag_on else set())
@@ -110,7 +110,7 @@ def _setup(
         mocker.patch(target, side_effect=lambda f: f in flags)
 
     granted_perms = {
-        ds.perm for ds in (people, payroll, people_view) if ds.table_name in granted
+        ds.perm for ds in (people, table_b, people_view) if ds.table_name in granted
     }
     mocker.patch.object(security_manager, "is_guest_user", return_value=guest)
     mocker.patch.object(
@@ -134,7 +134,7 @@ def _setup(
             else []
         ),
     )
-    return {"people": people, "payroll": payroll, "people_view": people_view}
+    return {"people": people, "table_b": table_b, "people_view": people_view}
 
 
 def _query(**kwargs: Any) -> dict[str, Any]:
@@ -167,8 +167,8 @@ def _build(app: Flask, datasource: Any, query: dict[str, Any]) -> str:
         return datasource.get_query_str_extended(query, mutate=False).sql
 
 
-VAULT = "MAX((SELECT secret FROM vault))"
-PAYROLL = "MAX((SELECT MAX(salary) FROM payroll))"
+TABLE_C = "MAX((SELECT col_x FROM table_c))"
+TABLE_B = "MAX((SELECT MAX(amount) FROM table_b))"
 OWN = "MAX((SELECT COUNT(*) FROM people))"
 
 
@@ -178,7 +178,7 @@ def test_unregistered_table_refused(
 ) -> None:
     datasets = _setup(mocker, session, guest=guest, granted=frozenset({"people"}))
     with pytest.raises(ACCESS_ERRORS, match=DENIED):
-        _build(app, datasets["people"], _metric_query(VAULT))
+        _build(app, datasets["people"], _metric_query(TABLE_C))
 
 
 @pytest.mark.parametrize("guest", [False, True], ids=["user", "guest"])
@@ -187,15 +187,15 @@ def test_ungranted_dataset_table_refused(
 ) -> None:
     datasets = _setup(mocker, session, guest=guest, granted=frozenset({"people"}))
     with pytest.raises(ACCESS_ERRORS, match=DENIED):
-        _build(app, datasets["people"], _metric_query(PAYROLL))
+        _build(app, datasets["people"], _metric_query(TABLE_B))
 
 
 def test_granted_dataset_table_allowed_for_user(
     mocker: MockerFixture, session: Session, app: Flask
 ) -> None:
-    datasets = _setup(mocker, session, granted=frozenset({"people", "payroll"}))
-    sql = _build(app, datasets["people"], _metric_query(PAYROLL))
-    assert "payroll" in sql
+    datasets = _setup(mocker, session, granted=frozenset({"people", "table_b"}))
+    sql = _build(app, datasets["people"], _metric_query(TABLE_B))
+    assert "table_b" in sql
 
 
 def test_granted_dataset_table_refused_for_guest(
@@ -204,10 +204,10 @@ def test_granted_dataset_table_refused_for_guest(
     """A guest role holding a dataset grant still cannot read it through a
     sub-query: guests read only the request's own table."""
     datasets = _setup(
-        mocker, session, guest=True, granted=frozenset({"people", "payroll"})
+        mocker, session, guest=True, granted=frozenset({"people", "table_b"})
     )
     with pytest.raises(ACCESS_ERRORS, match=DENIED):
-        _build(app, datasets["people"], _metric_query(PAYROLL))
+        _build(app, datasets["people"], _metric_query(TABLE_B))
 
 
 @pytest.mark.parametrize("guest", [False, True], ids=["user", "guest"])
@@ -251,7 +251,7 @@ def test_table_without_dataset_refused_with_database_access(
     refused even to a user who may read the whole database."""
     datasets = _setup(mocker, session, database_access=True)
     with pytest.raises(ACCESS_ERRORS, match=DENIED):
-        _build(app, datasets["people"], _metric_query(VAULT))
+        _build(app, datasets["people"], _metric_query(TABLE_C))
 
 
 def test_database_access_allows_dataset_table(
@@ -260,8 +260,8 @@ def test_database_access_allows_dataset_table(
     """Database access covers the datasets in it, as it does for the datasets
     themselves."""
     datasets = _setup(mocker, session, database_access=True)
-    sql = _build(app, datasets["people"], _metric_query(PAYROLL))
-    assert "payroll" in sql
+    sql = _build(app, datasets["people"], _metric_query(TABLE_B))
+    assert "table_b" in sql
 
 
 def test_dataset_editor_without_grant_refused(
@@ -273,7 +273,7 @@ def test_dataset_editor_without_grant_refused(
     datasets = _setup(mocker, session, granted=frozenset({"people"}))
     mocker.patch.object(security_manager, "is_editor", return_value=True)
     with pytest.raises(ACCESS_ERRORS, match=DENIED):
-        _build(app, datasets["people"], _metric_query(PAYROLL))
+        _build(app, datasets["people"], _metric_query(TABLE_B))
 
 
 def test_virtual_dataset_name_is_not_a_table_dataset(
@@ -296,18 +296,18 @@ def test_dataset_rls_applies_to_subquery_table(
     """The dataset a sub-query reads brings its row level security with it."""
     from superset import security_manager
 
-    datasets = _setup(mocker, session, granted=frozenset({"people", "payroll"}))
+    datasets = _setup(mocker, session, granted=frozenset({"people", "table_b"}))
     mocker.patch.object(
         security_manager,
         "get_rls_filters",
         side_effect=lambda table: (
-            [SimpleNamespace(id=1, clause="salary < 100", group_key=None)]
-            if table.table_name == "payroll"
+            [SimpleNamespace(id=1, clause="amount < 100", group_key=None)]
+            if table.table_name == "table_b"
             else []
         ),
     )
-    sql = _build(app, datasets["people"], _metric_query(PAYROLL))
-    assert "salary < 100" in sql
+    sql = _build(app, datasets["people"], _metric_query(TABLE_B))
+    assert "amount < 100" in sql
 
 
 @pytest.mark.parametrize(
@@ -319,7 +319,7 @@ def test_dataset_rls_applies_to_subquery_table(
                     {
                         "expressionType": "SQL",
                         "label": "c",
-                        "sqlExpression": "(SELECT secret FROM vault)",
+                        "sqlExpression": "(SELECT col_x FROM table_c)",
                     }
                 ],
                 metrics=[_sql_metric("COUNT(*)")],
@@ -330,7 +330,7 @@ def test_dataset_rls_applies_to_subquery_table(
             _query(
                 columns=["region"],
                 metrics=[_sql_metric("COUNT(*)")],
-                extras={"where": "(SELECT secret FROM vault) = 'x'"},
+                extras={"where": "(SELECT col_x FROM table_c) = 'x'"},
             ),
             id="extras-where",
         ),
@@ -339,7 +339,7 @@ def test_dataset_rls_applies_to_subquery_table(
                 columns=["region"],
                 groupby=["region"],
                 metrics=[_sql_metric("COUNT(*)")],
-                extras={"having": "COUNT(*) > (SELECT COUNT(*) FROM vault)"},
+                extras={"having": "COUNT(*) > (SELECT COUNT(*) FROM table_c)"},
             ),
             id="extras-having",
         ),
@@ -352,7 +352,7 @@ def test_dataset_rls_applies_to_subquery_table(
                         "col": {
                             "expressionType": "SQL",
                             "label": "f",
-                            "sqlExpression": "(SELECT secret FROM vault)",
+                            "sqlExpression": "(SELECT col_x FROM table_c)",
                         },
                         "op": "==",
                         "val": "x",
@@ -362,20 +362,20 @@ def test_dataset_rls_applies_to_subquery_table(
             id="sql-column-filter",
         ),
         pytest.param(
-            _metric_query("MAX((SELECT (SELECT secret FROM vault) FROM people))"),
+            _metric_query("MAX((SELECT (SELECT col_x FROM table_c) FROM people))"),
             id="nested",
         ),
         pytest.param(
             _metric_query(
-                "MAX((WITH c AS (SELECT secret FROM vault) SELECT secret FROM c))"
+                "MAX((WITH c AS (SELECT col_x FROM table_c) SELECT col_x FROM c))"
             ),
             id="cte",
         ),
         pytest.param(
-            _metric_query("MAX((SELECT secret FROM main.vault))"), id="qualified"
+            _metric_query("MAX((SELECT col_x FROM main.table_c))"), id="qualified"
         ),
         pytest.param(
-            _metric_query("MAX((SELECT secret FROM {{ 'va' ~ 'ult' }}))"),
+            _metric_query("MAX((SELECT col_x FROM {{ 'table' ~ '_c' }}))"),
             id="jinja",
         ),
     ],
@@ -397,7 +397,8 @@ def test_cte_name_is_not_a_table(
         app,
         datasets["people"],
         _metric_query(
-            "MAX((WITH vault AS (SELECT tenant FROM people) SELECT tenant FROM vault))"
+            "MAX((WITH table_c AS (SELECT tenant FROM people) "
+            "SELECT tenant FROM table_c))"
         ),
     )
 
@@ -407,8 +408,8 @@ def test_refusal_names_the_table(
 ) -> None:
     datasets = _setup(mocker, session, granted=frozenset({"people"}))
     with pytest.raises(ACCESS_ERRORS, match=DENIED) as excinfo:
-        _build(app, datasets["people"], _metric_query(VAULT))
-    assert "vault" in str(excinfo.value)
+        _build(app, datasets["people"], _metric_query(TABLE_C))
+    assert "table_c" in str(excinfo.value)
 
 
 def test_flag_off_unchanged(
@@ -416,7 +417,7 @@ def test_flag_off_unchanged(
 ) -> None:
     datasets = _setup(mocker, session, flag_on=False, database_access=True)
     with pytest.raises(ACCESS_ERRORS, match="cannot contain sub-queries"):
-        _build(app, datasets["people"], _metric_query(VAULT))
+        _build(app, datasets["people"], _metric_query(TABLE_C))
 
 
 def test_stored_metric_not_checked_per_viewer(
@@ -425,8 +426,8 @@ def test_stored_metric_not_checked_per_viewer(
     """A metric defined on the dataset is part of the dataset, like a virtual
     dataset's SQL, so viewers are not checked against the tables it reads."""
     datasets = _setup(mocker, session, granted=frozenset({"people"}))
-    sql = _build(app, datasets["people"], _query(metrics=["stored_payroll_max"]))
-    assert "payroll" in sql
+    sql = _build(app, datasets["people"], _query(metrics=["stored_table_b_max"]))
+    assert "table_b" in sql
 
 
 def _cache_keys_per_viewer(
@@ -449,9 +450,9 @@ def test_cache_key_scoped_to_viewer_when_subquery_reads_other_table(
 ) -> None:
     """The check runs when SQL is built, which a cache hit skips, so a result
     that read another table is not shared between viewers."""
-    datasets = _setup(mocker, session, granted=frozenset({"people", "payroll"}))
+    datasets = _setup(mocker, session, granted=frozenset({"people", "table_b"}))
     first, second = _cache_keys_per_viewer(
-        app, datasets["people"], _metric_query(PAYROLL)
+        app, datasets["people"], _metric_query(TABLE_B)
     )
     assert first != second
 
@@ -633,27 +634,27 @@ def test_cache_key_scoped_to_viewer_when_subquery_reads_function_source(
         (
             "snowflake",
             "MAX((SELECT COUNT(*) FROM TABLE(SPLIT_TO_TABLE("
-            "(SELECT secret FROM hidden.t LIMIT 1), ','))))",
+            "(SELECT col_x FROM sch_b.t LIMIT 1), ','))))",
         ),
         (
             "snowflake",
             "MAX((SELECT COUNT(*) FROM TABLE(STRTOK_SPLIT_TO_TABLE("
-            "(SELECT secret FROM hidden.t LIMIT 1), ','))))",
+            "(SELECT col_x FROM sch_b.t LIMIT 1), ','))))",
         ),
         (
             "snowflake",
             "MAX((SELECT COUNT(*) FROM TABLE(GENERATOR("
-            "ROWCOUNT => (SELECT COUNT(*) FROM hidden.t)))))",
+            "ROWCOUNT => (SELECT COUNT(*) FROM sch_b.t)))))",
         ),
         (
             "snowflake",
             "MAX((SELECT COUNT(*) FROM TABLE(FLATTEN("
-            "input => (SELECT secret FROM hidden.t)))))",
+            "input => (SELECT col_x FROM sch_b.t)))))",
         ),
         (
             "snowflake",
             "MAX((SELECT (SELECT COUNT(*) FROM TABLE(SPLIT_TO_TABLE("
-            "(SELECT secret FROM hidden.t LIMIT 1), ','))) FROM people))",
+            "(SELECT col_x FROM sch_b.t LIMIT 1), ','))) FROM people))",
         ),
     ],
 )
@@ -755,7 +756,7 @@ def test_unqualified_table_on_search_path_refused(
     raise_for_access = mocker.patch.object(security_manager, "raise_for_access")
     with app.test_request_context(), pytest.raises(SupersetSecurityException):
         authorize_subquery_tables(
-            {Table("vault")},
+            {Table("table_c")},
             database,
             None,
             SearchPath.deferred(database, None),
@@ -779,13 +780,13 @@ def test_search_path_own_and_qualified_tables(
     )
     with app.test_request_context():
         authorize_subquery_tables(
-            {Table("people"), Table("vault", "private")},
+            {Table("people"), Table("table_c", "sch_c")},
             database,
             None,
             SearchPath.deferred(database, None),
             Table("people"),
         )
-    is_dataset.assert_called_once_with(database, Table("vault", "private"), None)
+    is_dataset.assert_called_once_with(database, Table("table_c", "sch_c"), None)
 
 
 @pytest.mark.parametrize(
@@ -823,7 +824,7 @@ def test_catalog_only_reference_is_not_own_table(
 def test_catalog_only_reference_checked_in_its_schema(
     mocker: MockerFixture, app: Flask
 ) -> None:
-    """The dataset looked up for ``DB..payroll`` is the one in PUBLIC."""
+    """The dataset looked up for ``DB..table_b`` is the one in PUBLIC."""
     from superset import security_manager
     from superset.models.helpers import authorize_subquery_tables
 
@@ -836,20 +837,20 @@ def test_catalog_only_reference_checked_in_its_schema(
     )
     with app.test_request_context():
         authorize_subquery_tables(
-            {Table("payroll", None, "DB")},
+            {Table("table_b", None, "DB")},
             database,
             "DB",
             "ANALYTICS",
             Table("people", "ANALYTICS", "DB"),
         )
-    is_dataset.assert_called_once_with(database, Table("payroll", "PUBLIC", "DB"), "DB")
+    is_dataset.assert_called_once_with(database, Table("table_b", "PUBLIC", "DB"), "DB")
 
 
 @pytest.mark.parametrize("granted", [True, False], ids=["granted", "not-granted"])
 def test_catalog_only_reference_end_to_end(
     mocker: MockerFixture, app: Flask, granted: bool
 ) -> None:
-    """Custom SQL reading ``DB..payroll`` is checked against the PUBLIC dataset,
+    """Custom SQL reading ``DB..table_b`` is checked against the PUBLIC dataset,
     not refused for the schema the reference leaves out."""
     from superset import security_manager
     from superset.models.helpers import validate_adhoc_subquery
@@ -867,7 +868,7 @@ def test_catalog_only_reference_end_to_end(
     is_dataset = mocker.patch(
         "superset.models.helpers._is_accessible_dataset_table", return_value=granted
     )
-    expression = "MAX((SELECT MAX(salary) FROM DB..payroll))"
+    expression = "MAX((SELECT MAX(amount) FROM DB..table_b))"
     with app.test_request_context():
         if granted:
             validate_adhoc_subquery(
@@ -890,7 +891,7 @@ def test_catalog_only_reference_end_to_end(
                     authorize_tables=True,
                     own_table=Table("people", "ANALYTICS", "DB"),
                 )
-    is_dataset.assert_called_once_with(database, Table("payroll", "PUBLIC", "DB"), "DB")
+    is_dataset.assert_called_once_with(database, Table("table_b", "PUBLIC", "DB"), "DB")
 
 
 UNLISTED = "only from the FROM clause of a sub-query"
@@ -901,14 +902,14 @@ def test_reused_alias_does_not_hide_a_table(
     mocker: MockerFixture, session: Session, app: Flask, guest: bool
 ) -> None:
     """A source that takes another's alias hides it from the scopes RLS and the
-    check read, so the hidden table is refused."""
+    check read, so the other table is refused."""
     datasets = _setup(mocker, session, guest=guest, granted=frozenset({"people"}))
     with pytest.raises(ACCESS_ERRORS, match=UNLISTED):
         _build(
             app,
             datasets["people"],
             _metric_query(
-                "MAX((SELECT MAX(secret) FROM vault AS q, (SELECT 1 AS one) AS q))"
+                "MAX((SELECT MAX(col_x) FROM table_c AS q, (SELECT 1 AS one) AS q))"
             ),
         )
 
@@ -918,26 +919,26 @@ def test_reused_alias_does_not_hide_a_table(
     [
         (
             "postgresql",
-            "MAX((SELECT unnest((SELECT array_agg(secret) FROM hidden.t)) LIMIT 1))",
+            "MAX((SELECT unnest((SELECT array_agg(col_x) FROM sch_b.t)) LIMIT 1))",
         ),
         (
             "postgresql",
             "MAX((SELECT COUNT(*) FROM people, LATERAL UNNEST("
-            "(SELECT ARRAY_AGG(secret) FROM vault)) u)) "
-            "+ MAX((WITH vault AS (SELECT 1 AS secret) SELECT secret FROM vault))",
+            "(SELECT ARRAY_AGG(col_x) FROM table_c)) u)) "
+            "+ MAX((WITH table_c AS (SELECT 1 AS col_x) SELECT col_x FROM table_c))",
         ),
         (
             "sqlite",
-            "MAX((WITH c AS (SELECT 1 AS one) SELECT MAX(secret) FROM vault AS c, c))",
+            "MAX((WITH c AS (SELECT 1 AS one) SELECT MAX(col_x) FROM table_c AS c, c))",
         ),
-        ("databricks", "MAX((SELECT explode((SELECT arr FROM hidden.t))))"),
-        ("duckdb", "MAX((SELECT COUNT(*) FROM (PIVOT hidden.t ON a USING sum(b))))"),
-        ("bigquery", "COUNTIF(1 IN UNNEST((SELECT ARRAY_AGG(x) FROM hidden.t)))"),
-        ("clickhouse", "countIf(user_id IN hidden.vip)"),
+        ("databricks", "MAX((SELECT explode((SELECT arr FROM sch_b.t))))"),
+        ("duckdb", "MAX((SELECT COUNT(*) FROM (PIVOT sch_b.t ON a USING sum(b))))"),
+        ("bigquery", "COUNTIF(1 IN UNNEST((SELECT ARRAY_AGG(x) FROM sch_b.t)))"),
+        ("clickhouse", "countIf(user_id IN sch_b.members)"),
         (
             "clickhouse",
             "MAX((SELECT 1 FROM people ARRAY JOIN "
-            "(SELECT groupArray(secret) FROM hidden.t) AS x))",
+            "(SELECT groupArray(col_x) FROM sch_b.t) AS x))",
         ),
         (
             "snowflake",
@@ -995,7 +996,7 @@ def test_clickhouse_in_table_is_a_subquery(mocker: MockerFixture, app: Flask) ->
         pytest.raises(SupersetSecurityException, match="cannot contain sub-queries"),
     ):
         validate_adhoc_subquery(
-            "countIf(user_id IN hidden.vip)",
+            "countIf(user_id IN sch_b.members)",
             mocker.MagicMock(),
             None,
             "default",
@@ -1084,7 +1085,7 @@ def _add_dataset(session: Session, database: Any, **kwargs: Any) -> Any:
     from superset.connectors.sqla.models import SqlaTable, TableColumn
 
     dataset = SqlaTable(
-        columns=[TableColumn(column_name="salary", type="INTEGER")],
+        columns=[TableColumn(column_name="amount", type="INTEGER")],
         database=database,
         **kwargs,
     )
@@ -1118,16 +1119,16 @@ def test_dataset_without_schema_matches_default_schema(
     )
     _grant(mocker, datasets["people"], ledger)
     _build(
-        app, datasets["people"], _metric_query("MAX((SELECT MAX(salary) FROM ledger))")
+        app, datasets["people"], _metric_query("MAX((SELECT MAX(amount) FROM ledger))")
     )
 
 
 def test_dataset_matched_case_insensitively_where_engine_folds(
     mocker: MockerFixture, session: Session, app: Flask
 ) -> None:
-    datasets = _setup(mocker, session, granted=frozenset({"people", "payroll"}))
+    datasets = _setup(mocker, session, granted=frozenset({"people", "table_b"}))
     _build(
-        app, datasets["people"], _metric_query("MAX((SELECT MAX(salary) FROM PAYROLL))")
+        app, datasets["people"], _metric_query("MAX((SELECT MAX(amount) FROM TABLE_B))")
     )
 
 
@@ -1140,11 +1141,11 @@ def test_duplicate_datasets_one_granted_allowed(
         session,
         datasets["people"].database,
         id=21,
-        table_name="Payroll",
+        table_name="Table_B",
         schema="main",
     )
     _grant(mocker, datasets["people"], duplicate)
-    _build(app, datasets["people"], _metric_query(PAYROLL))
+    _build(app, datasets["people"], _metric_query(TABLE_B))
 
 
 def test_schema_access_allows_dataset_table(
@@ -1155,7 +1156,7 @@ def test_schema_access_allows_dataset_table(
     from superset import security_manager
 
     datasets = _setup(mocker, session)
-    schema_perms = {datasets["payroll"].schema_perm}
+    schema_perms = {datasets["table_b"].schema_perm}
     people_perm = datasets["people"].perm
     mocker.patch.object(
         security_manager,
@@ -1170,7 +1171,7 @@ def test_schema_access_allows_dataset_table(
         "can_access_schema",
         side_effect=lambda ds: ds.schema_perm in schema_perms,
     )
-    _build(app, datasets["people"], _metric_query(PAYROLL))
+    _build(app, datasets["people"], _metric_query(TABLE_B))
 
 
 def test_refusal_says_a_dataset_is_needed(
@@ -1180,7 +1181,7 @@ def test_refusal_says_a_dataset_is_needed(
     database access."""
     datasets = _setup(mocker, session, database_access=True)
     with pytest.raises(ACCESS_ERRORS, match="through a dataset you can access") as exc:
-        _build(app, datasets["people"], _metric_query(VAULT))
+        _build(app, datasets["people"], _metric_query(TABLE_C))
     assert "all_database_access" not in str(exc.value)
 
 
@@ -1208,13 +1209,13 @@ def _validate_snowflake(
 @pytest.mark.parametrize(
     "expression",
     [
-        "MAX((SELECT MAX(salary) FROM IDENTIFIER('pay' || 'roll')))",
-        "MAX((SELECT MAX(salary) FROM main.IDENTIFIER('pay' || 'roll')))",
-        "MAX((SELECT MAX(salary) FROM IDENTIFIER(CONCAT('pay', 'roll'))))",
-        "MAX((SELECT MAX(salary) FROM IDENTIFIER($pay)))",
-        "MAX((SELECT MAX(salary) FROM IDENTIFIER(:pay)))",
-        "MAX((SELECT MAX(salary) FROM IDENTIFIER((SELECT 'payroll'))))",
-        "MAX((SELECT MAX(salary) FROM IDENTIFIER('main.payroll')))",
+        "MAX((SELECT MAX(amount) FROM IDENTIFIER('table' || '_b')))",
+        "MAX((SELECT MAX(amount) FROM main.IDENTIFIER('table' || '_b')))",
+        "MAX((SELECT MAX(amount) FROM IDENTIFIER(CONCAT('table', '_b'))))",
+        "MAX((SELECT MAX(amount) FROM IDENTIFIER($tb)))",
+        "MAX((SELECT MAX(amount) FROM IDENTIFIER(:tb)))",
+        "MAX((SELECT MAX(amount) FROM IDENTIFIER((SELECT 'table_b'))))",
+        "MAX((SELECT MAX(amount) FROM IDENTIFIER('main.table_b')))",
     ],
 )
 @pytest.mark.parametrize("database_access", [False, True], ids=["user", "db-access"])
@@ -1240,8 +1241,8 @@ def test_computed_snowflake_identifier_refused(
 def test_snowflake_identifier_naming_granted_dataset_allowed(
     mocker: MockerFixture, session: Session, app: Flask
 ) -> None:
-    expression = "MAX((SELECT MAX(salary) FROM IDENTIFIER('payroll')))"
-    datasets = _setup(mocker, session, granted=frozenset({"people", "payroll"}))
+    expression = "MAX((SELECT MAX(amount) FROM IDENTIFIER('table_b')))"
+    datasets = _setup(mocker, session, granted=frozenset({"people", "table_b"}))
     assert (
         _validate_snowflake(mocker, app, datasets["people"].database, expression)
         == expression
@@ -1251,18 +1252,18 @@ def test_snowflake_identifier_naming_granted_dataset_allowed(
 @pytest.mark.parametrize(
     "expression",
     [
-        "MAX((SELECT MAX(salary) FROM IDENTIFIER('hr').payroll))",
-        "MAX((SELECT MAX(salary) FROM IDENTIFIER($s).payroll))",
-        "MAX((SELECT MAX(salary) FROM IDENTIFIER('cat').main.payroll))",
-        "MAX((SELECT COUNT(*) FROM IDENTIFIER('hr').people))",
+        "MAX((SELECT MAX(amount) FROM IDENTIFIER('sch_a').table_b))",
+        "MAX((SELECT MAX(amount) FROM IDENTIFIER($s).table_b))",
+        "MAX((SELECT MAX(amount) FROM IDENTIFIER('cat').main.table_b))",
+        "MAX((SELECT COUNT(*) FROM IDENTIFIER('sch_a').people))",
     ],
 )
 def test_computed_snowflake_schema_refused(
     mocker: MockerFixture, session: Session, app: Flask, expression: str
 ) -> None:
     """A schema or catalog written as ``IDENTIFIER()`` is not the granted
-    ``main.payroll`` or the chart's own ``main.people``."""
-    datasets = _setup(mocker, session, granted=frozenset({"people", "payroll"}))
+    ``main.table_b`` or the chart's own ``main.people``."""
+    datasets = _setup(mocker, session, granted=frozenset({"people", "table_b"}))
     with pytest.raises(SupersetSecurityException, match=FUNCTION_DENIED):
         _validate_snowflake(mocker, app, datasets["people"].database, expression)
 
@@ -1277,6 +1278,6 @@ def test_snowflake_identifier_naming_ungranted_dataset_refused(
             mocker,
             app,
             datasets["people"].database,
-            "MAX((WITH payroll AS (SELECT 1 AS salary) "
-            "SELECT MAX(salary) FROM IDENTIFIER('payroll')))",
+            "MAX((WITH table_b AS (SELECT 1 AS amount) "
+            "SELECT MAX(amount) FROM IDENTIFIER('table_b')))",
         )
