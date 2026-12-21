@@ -24,6 +24,16 @@
 # for why there are two). It never checks out or runs PR code, and it takes
 # nothing from the trigger run except what GitHub sets itself: the run's
 # head commit, head branch and head repository.
+#
+# The trigger is matched by workflow name and runs from the PR's own copy of
+# that file, so a PR can start this workflow by giving any workflow of its
+# own that name. That gets it nothing: the script below only acts for a PR
+# closed without merging whose head is the run's repository, branch and
+# commit, and never cancels a run that an open PR with the same head still
+# needs. wiki-labeler-trigger.yml documents the same exposure.
+#
+# To switch this off, disable "Cancel Runs on PR Close Trigger" in the
+# Actions tab: without its runs this workflow never starts.
 name: Cancel Runs on PR Close
 
 on: # zizmor: ignore[dangerous-triggers] - needs workflow_run for a token that
@@ -90,7 +100,16 @@ jobs:
               core.info(`No PR closed without merging has ${sha} from ${trigger.head_repository?.full_name ?? 'an unknown repository'} as its head, nothing to cancel.`);
               return;
             }
-            const closedTime = Math.max(...closed.map(pr => Date.parse(pr.closed_at)));
+            // An unreadable close time would make every comparison below
+            // false, and the job would cancel nothing while looking healthy.
+            const closeTimes = closed
+              .map(pr => Date.parse(pr.closed_at))
+              .filter(Number.isFinite);
+            if (closeTimes.length === 0) {
+              core.setFailed(`Could not read closed_at for ${closed.map(pr => `#${pr.number}`).join(', ')}; nothing was cancelled.`);
+              return;
+            }
+            const closedTime = Math.max(...closeTimes);
             const numbers = closed.map(pr => `#${pr.number}`).join(', ');
 
             const runs = await github.paginate(
@@ -98,14 +117,30 @@ jobs:
               { owner, repo, head_sha: sha, per_page: 100 },
             );
 
+            // Workflows that run on a PR close. Their runs are never
+            // cancelled: showtime.yml only tears an environment down when
+            // its trigger run succeeds. The time check below spares the runs
+            // this close started, but not the ones an earlier close of
+            // another PR with the same head started, hence the list. A test
+            // fails when a workflow that runs on `closed` is missing here.
+            const keep = [
+              '.github/workflows/showtime-trigger.yml',
+              '.github/workflows/cancel-runs-on-pr-close-trigger.yml',
+            ];
+
             // Only PR-event runs, so a push, schedule or workflow_run run on
             // the same commit is never touched. Runs created at or after the
             // close are left alone too: those are the ones the close event
-            // itself started (the Showtime trigger's cleanup run), or that
-            // a reopen started.
+            // itself started, or that a reopen started.
+            //
+            // The closed PR's queued Wiki Labeler Trigger run is cancelled
+            // with the rest. That is safe: wiki-labeler.yml runs after any
+            // trigger conclusion but `skipped`, and still writes the
+            // check-hold-label status.
             const active = runs.filter(run =>
               ['in_progress', 'queued', 'waiting', 'requested', 'pending'].includes(run.status)
               && ['pull_request', 'pull_request_target'].includes(run.event)
+              && !keep.includes(run.path)
               && run.id !== trigger.id
               && run.id !== context.runId
               && Date.parse(run.created_at) < closedTime
@@ -129,17 +164,25 @@ jobs:
             };
 
             let cancelled = 0;
+            let failed = 0;
             for (const run of active) {
+              if (!run.head_repository || !run.head_branch) {
+                core.info(`Left run ${run.id} (${run.name}): its head branch or repository is unknown.`);
+                continue;
+              }
+              let open;
               try {
-                if (!run.head_repository || !run.head_branch) {
-                  core.info(`Left run ${run.id} (${run.name}): its head branch or repository is unknown.`);
-                  continue;
-                }
-                const open = await openFor(run);
-                if (open.length > 0) {
-                  core.info(`Left run ${run.id} (${run.name}): open PR(s) ${open.join(', ')} have the same head.`);
-                  continue;
-                }
+                open = await openFor(run);
+              } catch (err) {
+                failed += 1;
+                core.warning(`Left run ${run.id} (${run.name}): could not check for open PRs with the same head: ${err}`);
+                continue;
+              }
+              if (open.length > 0) {
+                core.info(`Left run ${run.id} (${run.name}): open PR(s) ${open.join(', ')} have the same head.`);
+                continue;
+              }
+              try {
                 await github.rest.actions.cancelWorkflowRun({
                   owner,
                   repo,
@@ -152,8 +195,21 @@ jobs:
                   // The run finished between the listing and the cancel.
                   core.info(`Run ${run.id} (${run.name}) had already completed.`);
                 } else {
-                  core.warning(`Could not cancel run ${run.id} (${run.name}): ${err.message}`);
+                  failed += 1;
+                  core.warning(`Could not cancel run ${run.id} (${run.name}): ${err}`);
                 }
               }
             }
-            core.info(`Cancelled ${cancelled} of ${active.length} active run(s).`);
+
+            // A run cancelled here stays cancelled until the PR is reopened,
+            // which starts fresh runs. On a PR that also carried a hold
+            // label, hold-label-ci-gate.yml re-runs every cancelled run on
+            // the commit when the last hold comes off, these included.
+            const outcome = `Cancelled ${cancelled} of ${active.length} active run(s) for ${numbers} at ${sha}.`;
+            core.info(outcome);
+            await core.summary.addRaw(`${outcome}\n`).write();
+            if (failed > 0) {
+              // Without this the job stays green while cancelling nothing,
+              // for example when the token loses `actions: write`.
+              core.setFailed(`${failed} of ${active.length} active run(s) could not be checked or cancelled; see the warnings above.`);
+            }
