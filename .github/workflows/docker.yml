@@ -15,10 +15,14 @@ permissions:
   pull-requests: read
 
 # A newer push to a PR replaces that PR's queued or running build. Pushes to
-# master and release branches get their own group (run_id), so every commit
-# there still gets its images; the job-level groups below handle those.
+# master and release branches share one group per branch without cancelling:
+# the running run always finishes, and GitHub keeps only the newest pending
+# run, so commits that merged while the queue was backed up collapse into one
+# run. A replaced commit shows a cancelled run and gets no per-commit image;
+# the setup job's freshness check skipped those builds anyway once a newer
+# commit had landed, after each run had waited its turn in the queue.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
