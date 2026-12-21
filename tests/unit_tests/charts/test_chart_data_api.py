@@ -1863,6 +1863,95 @@ def test_engine_operational_error_during_execution_is_not_a_metadata_503(
     mock_db.session.rollback.assert_not_called()
 
 
+def _submit_task_with_failing_lookup(error: Exception) -> Any:
+    """
+    Build a stand-in for ``submit_chart_data_query_tasks`` that runs the real
+    ``SubmitTaskCommand._create_or_join`` with its first metadata-DB statement
+    (the lookup of an existing task) raising ``error``. The exception the route
+    sees is therefore whatever the command's own ``@transaction`` raises.
+    """
+    from superset.commands.tasks.submit import SubmitTaskCommand
+
+    def submit(*args: Any, **kwargs: Any) -> None:
+        with patch(
+            "superset.daos.tasks.TaskDAO.find_by_task_key",
+            side_effect=error,
+        ):
+            SubmitTaskCommand({})._create_or_join(
+                "chart_query", "key", "shared", 1, None, None
+            )
+
+    return submit
+
+
+@pytest.mark.parametrize("endpoint", ["data", "get_data"])
+def test_returns_503_on_metadata_db_timeout_inside_task_creation(
+    app: SupersetApp, endpoint: str
+) -> None:
+    """
+    The Task lookup and insert run inside ``SubmitTaskCommand._create_or_join``,
+    whose ``@transaction`` re-raises any SQLAlchemy error as
+    ``TaskCreateFailedError``. A statement timeout there must still surface as
+    the 503, not as that error's 500.
+    """
+    from superset.commands.tasks.exceptions import TaskCreateFailedError
+
+    submit = _submit_task_with_failing_lookup(_metadata_db_timeout())
+    with pytest.raises(TaskCreateFailedError):
+        submit()
+
+    with (
+        _chart_data_request(app, endpoint, run_async=True) as (route, command),
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks",
+            side_effect=submit,
+        ) as mock_submit,
+        patch("superset.charts.data.api.get_user_id", return_value=1),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+        response = route()
+
+    assert response.status_code == 503
+    assert "database error" in response.json["message"].lower()
+    mock_db.session.rollback.assert_called_once()
+    mock_submit.assert_called_once()
+
+
+def test_task_creation_failure_without_a_metadata_db_error_is_not_a_503(
+    app: SupersetApp,
+) -> None:
+    """
+    ``TaskCreateFailedError`` covers every failed task creation. Only one
+    caused by a metadata-DB ``OperationalError`` is an availability problem;
+    any other cause, and an error the analytics database's engine raised,
+    propagates unchanged.
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    from superset.commands.tasks.exceptions import TaskCreateFailedError
+    from superset.databases.error_provenance import _DATABASE_ENGINE_ERROR_MARKER
+
+    engine_error = _metadata_db_timeout()
+    setattr(engine_error, _DATABASE_ENGINE_ERROR_MARKER, True)
+
+    for error in (IntegrityError("duplicate key", None, None), engine_error):
+        with (
+            _chart_data_request(app, "data", run_async=True) as (route, command),
+            patch(
+                "superset.charts.data.api.submit_chart_data_query_tasks",
+                side_effect=_submit_task_with_failing_lookup(error),
+            ),
+            patch("superset.charts.data.api.get_user_id", return_value=1),
+            patch("superset.charts.data.api.db") as mock_db,
+        ):
+            command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+            with pytest.raises(TaskCreateFailedError):
+                route()
+
+        mock_db.session.rollback.assert_not_called()
+
+
 # ``security_manager`` is a proxy, so a plain ``patch`` turns ``can_access`` into
 # an async mock whose (truthy) coroutine would grant every permission; the tests
 # below patch it with ``new_callable=MagicMock`` so a denied permission is honored.
