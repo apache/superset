@@ -205,7 +205,7 @@ def test_progress_callback_reports_the_row_count_it_wrote(rows: int) -> None:
 def test_the_streamed_file_holds_every_row_with_no_limit() -> None:
     """A null row limit is what an uncapped export relies on: nothing after
     the SQL may bound the rows either."""
-    command = _Command(chunk_size=10)
+    command = _Command(chunk_size=10, cancellable=True)
 
     chunks = _stream_rows(command, 25)
 
@@ -216,7 +216,7 @@ def test_the_streamed_file_holds_every_row_with_no_limit() -> None:
 
 def test_progress_callback_is_optional() -> None:
     """Every existing caller streams to a response and passes none."""
-    command = _Command(chunk_size=10)
+    command = _Command(chunk_size=10, cancellable=True)
 
     assert command._progress_callback is None  # noqa: SLF001
     assert command._raise_on_error is False  # noqa: SLF001
@@ -361,7 +361,7 @@ def test_the_row_stream_leaves_values_as_the_cursor_gave_them() -> None:
     neither and each consumer applies its own."""
     from decimal import Decimal
 
-    command = _Command(chunk_size=10)
+    command = _Command(chunk_size=10, cancellable=True)
     proxy = _FakeResultProxy([(Decimal("-12.50"), 1.5)], ["amount", "ratio"])
     database = MagicMock()
     connection = database.get_sqla_engine.return_value.__enter__.return_value
@@ -413,7 +413,7 @@ def test_the_cancel_handle_never_runs_on_the_streaming_cursor() -> None:
         patch(f"{module}.cancel_chart_query"),
     ):
         rows = list(
-            _Command(chunk_size=10)._execute_query_and_stream_rows(  # noqa: SLF001
+            _Command(chunk_size=10, cancellable=True)._execute_query_and_stream_rows(  # noqa: SLF001
                 "SELECT n FROM t", database, None
             )
         )
@@ -445,7 +445,9 @@ def test_an_engine_that_knows_its_id_only_after_execute_is_not_cancellable() -> 
         patch(f"{module}.capture_cancel_query_id") as capture,
         patch(f"{module}.cancel_chart_query") as cancel,
     ):
-        stream = _Command(chunk_size=10)._execute_query_and_stream_rows(  # noqa: SLF001
+        stream = _Command(
+            chunk_size=10, cancellable=True
+        )._execute_query_and_stream_rows(  # noqa: SLF001
             "SELECT n FROM t", database, None
         )
         next(stream)
@@ -469,7 +471,7 @@ def test_a_timed_out_export_cancels_the_warehouse_query() -> None:
     connection.execution_options.return_value.exec_driver_sql.return_value = proxy
 
     module = "superset.commands.streaming_export.base"
-    command = _Command(chunk_size=10)
+    command = _Command(chunk_size=10, cancellable=True)
     with (
         patch(f"{module}.db"),
         patch(f"{module}.capture_cancel_query_id", return_value="handle-1"),
@@ -497,7 +499,7 @@ def test_there_is_nothing_to_cancel_once_the_export_is_done() -> None:
     connection.execution_options.return_value.exec_driver_sql.return_value = proxy
 
     module = "superset.commands.streaming_export.base"
-    command = _Command(chunk_size=10)
+    command = _Command(chunk_size=10, cancellable=True)
     with (
         patch(f"{module}.db"),
         patch(f"{module}.capture_cancel_query_id", return_value="handle-1"),
@@ -529,7 +531,7 @@ def test_an_engine_without_a_cancel_handle_still_times_out_cleanly() -> None:
         patch(f"{module}.capture_cancel_query_id", side_effect=RuntimeError("nope")),
         patch(f"{module}.cancel_chart_query") as cancel,
     ):
-        command = _Command(chunk_size=10)
+        command = _Command(chunk_size=10, cancellable=True)
         stream = command._execute_query_and_stream_rows(  # noqa: SLF001
             "SELECT n FROM t", database, None
         )
@@ -537,3 +539,58 @@ def test_an_engine_without_a_cancel_handle_still_times_out_cleanly() -> None:
         assert command.cancel_running_query() is False
 
     cancel.assert_not_called()
+
+
+def test_the_handle_survives_a_stream_that_unwound() -> None:
+    """A soft limit raised while executing or fetching unwinds the stream and
+    closes its generators before the task's handler cancels, so the handle has
+    to outlive that -- only a clean finish drops it."""
+    proxy = _FakeResultProxy([(index,) for index in range(5)], ["n"])
+    database = MagicMock()
+    database.db_engine_spec.has_query_id_before_execute = True
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    module = "superset.commands.streaming_export.base"
+    command = _Command(chunk_size=10, cancellable=True)
+    with (
+        patch(f"{module}.db"),
+        patch(f"{module}.capture_cancel_query_id", return_value="handle-1"),
+        patch(f"{module}.cancel_chart_query") as cancel,
+    ):
+        stream = command._execute_query_and_stream_rows(  # noqa: SLF001
+            "SELECT n FROM t", database, None
+        )
+        next(stream)
+        # What the soft limit does to the stream before the task's handler runs.
+        stream.close()
+
+        assert command.cancel_running_query() is cancel.return_value
+
+    assert cancel.call_args.args[1] == "handle-1"
+
+
+def test_a_browser_export_does_not_pay_for_a_cancel_handle() -> None:
+    """Reading one costs a session-id round trip before every statement, and
+    only a caller that can act on it -- the export task, on its time limit --
+    has any use for it."""
+    proxy = _FakeResultProxy([(1,)], ["n"])
+    database = MagicMock()
+    database.db_engine_spec.has_query_id_before_execute = True
+    connection = database.get_sqla_engine.return_value.__enter__.return_value
+    connection = connection.connect.return_value.__enter__.return_value
+    connection.execution_options.return_value.exec_driver_sql.return_value = proxy
+
+    module = "superset.commands.streaming_export.base"
+    with (
+        patch(f"{module}.db"),
+        patch(f"{module}.capture_cancel_query_id") as capture,
+    ):
+        list(
+            _Command(chunk_size=10)._execute_query_and_stream_rows(  # noqa: SLF001
+                "SELECT n FROM t", database, None
+            )
+        )
+
+    capture.assert_not_called()

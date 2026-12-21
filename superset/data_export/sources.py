@@ -122,6 +122,7 @@ def _chart_source(
             chunk_size,
             progress_callback=progress_callback,
             raise_on_error=True,
+            cancellable=True,
         ),
         audit={
             "slice_id": payload.get("slice_id"),
@@ -145,6 +146,7 @@ def _query_source(
             chunk_size,
             progress_callback=progress_callback,
             raise_on_error=True,
+            cancellable=True,
         ),
         audit={"client_id": payload["client_id"]},
     )

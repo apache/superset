@@ -367,7 +367,7 @@ def test_rls_resolves_the_schema_the_way_sql_lab_does(mocker: MockerFixture) -> 
     query = command._query  # noqa: SLF001
     assert query is not None
     query.schema = "editor_selected"
-    query.database.get_default_schema_for_query.return_value = "from_the_uri"
+    query.database.resolve_query_default_schema.return_value = "from_the_uri"
 
     command._get_sql_and_database()  # noqa: SLF001
 
@@ -441,3 +441,28 @@ def test_a_templated_query_says_the_template_is_the_problem() -> None:
     message = str(excinfo.value.error.message)
     assert "templated" in message
     assert "higher limit" not in message
+
+
+def test_the_rls_schema_is_resolved_from_the_sql_that_runs(
+    mocker: MockerFixture,
+) -> None:
+    """The original template params are not persisted, so re-rendering the
+    query's Jinja source would fail to parse a templated query and fail the
+    export. The stored SQL is already rendered."""
+    mocker.patch(f"{MODULE}.is_feature_enabled", return_value=True)
+    mocker.patch(f"{MODULE}.get_unqualified_table_schemas", return_value={})
+    mocker.patch(f"{MODULE}.apply_rls", return_value=False)
+    command = _command(
+        sql="SELECT * FROM {{ tbl }} LIMIT 10",
+        executed_sql="SELECT * FROM orders LIMIT 11",
+        limiting_factor=LimitingFactor.QUERY,
+    )
+    query = command._query  # noqa: SLF001
+    assert query is not None
+
+    command._get_sql_and_database()  # noqa: SLF001
+
+    resolve = query.database.resolve_query_default_schema
+    resolve.assert_called_once()
+    assert "{{" not in resolve.call_args.args[0]
+    assert resolve.call_args.kwargs["rendered"] is True

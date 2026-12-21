@@ -234,6 +234,7 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         *,
         progress_callback: Callable[[int, int], None] | None = None,
         raise_on_error: bool = False,
+        cancellable: bool = False,
     ):
         """
         Initialize the streaming export command.
@@ -250,10 +251,15 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                 path relies on. A consumer that writes the chunks to a file
                 must not store a truncated export as a complete one, so it
                 asks for the exception.
+            cancellable: Capture an engine cancel handle so the caller can
+                stop the query from outside. Costs a session-id round trip
+                before the statement, so it is asked for only by a caller
+                that can act on it -- the export task, on its time limit.
         """
         self._chunk_size = chunk_size
         self._progress_callback = progress_callback
         self._raise_on_error = raise_on_error
+        self._cancellable = cancellable
         # Set while a statement is in flight, for cancel_running_query().
         self._running_query: _RunningQuery | None = None
 
@@ -553,13 +559,16 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                         if cancel_query_id is not None
                         else None
                     )
-                    try:
-                        result_proxy = connection.execution_options(
-                            stream_results=True, no_parameters=True
-                        ).exec_driver_sql(mutated_sql)
-                        yield list(result_proxy.keys()), result_proxy
-                    finally:
-                        self._running_query = None
+                    result_proxy = connection.execution_options(
+                        stream_results=True, no_parameters=True
+                    ).exec_driver_sql(mutated_sql)
+                    yield list(result_proxy.keys()), result_proxy
+                    # Cleared only on a clean finish. A soft limit raised while
+                    # executing or fetching unwinds this frame, closing the
+                    # generators, before the task's handler calls
+                    # ``cancel_running_query`` -- a ``finally`` here would have
+                    # dropped the handle it needs.
+                    self._running_query = None
 
     def cancel_running_query(self) -> bool:
         """Stop the export's query on the warehouse, if one is still running.
@@ -580,8 +589,7 @@ class BaseStreamingCSVExportCommand(BaseCommand):
             schema=running.schema,
         )
 
-    @staticmethod
-    def _cancel_handle(database: Any, connection: Any) -> str | None:
+    def _cancel_handle(self, database: Any, connection: Any) -> str | None:
         """An engine cancel handle for the session the export will run in.
 
         Taken on a scratch cursor of the connection, before the export's own
@@ -595,6 +603,10 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         Best effort otherwise: an engine that raises trying leaves the export
         non-cancellable rather than failing it.
         """
+        if not self._cancellable:
+            # Nobody is in a position to use it, and reading one costs a
+            # round trip on every export, the uncapped flag off included.
+            return None
         if not database.db_engine_spec.has_query_id_before_execute:
             return None
         try:

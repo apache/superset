@@ -43,6 +43,7 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
         *,
         progress_callback: Callable[[int, int], None] | None = None,
         raise_on_error: bool = False,
+        cancellable: bool = False,
     ):
         """
         Initialize the chart streaming export command.
@@ -52,11 +53,13 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
             chunk_size: Number of rows to fetch per database query (default: 1000)
             progress_callback: See ``BaseStreamingCSVExportCommand``
             raise_on_error: See ``BaseStreamingCSVExportCommand``
+            cancellable: See ``BaseStreamingCSVExportCommand``
         """
         super().__init__(
             chunk_size,
             progress_callback=progress_callback,
             raise_on_error=raise_on_error,
+            cancellable=cancellable,
         )
         self._query_context = query_context
 
