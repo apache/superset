@@ -1690,7 +1690,15 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         :return: TimestampExpression object
         """
         if time_grain:
-            type_ = str(getattr(col, "type", ""))
+            # An epoch column's raw type is numeric, but the epoch conversion
+            # applied below yields a timestamp, and it is that converted
+            # value the grain expression truncates. Resolve ``{func}`` and
+            # ``{type}`` from the converted type, or engines keying those
+            # placeholders by temporal type (e.g. BigQuery) leave them
+            # unsubstituted in the generated SQL.
+            type_ = (
+                "TIMESTAMP" if pdf in EPOCH_FORMATS else str(getattr(col, "type", ""))
+            )
             time_expr = cls.get_time_grain_expressions().get(time_grain)
             if not time_expr:
                 raise NotImplementedError(

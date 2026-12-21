@@ -36,6 +36,10 @@ assists people when migrating to a new version.
   `superset-ext:<extension id>:rest-shared-index` from the ephemeral cache, or
   set the limit to `None` (the next REST write to a new or REST-created
   shared key drops it). Hitting the limit logs a warning naming the extension.
+- [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
+  SQL Superset executes is no longer collapsed to `%` by the driver. Saved
+  queries, datasets or charts that wrote `%%` to get a single `%` (for example
+  `FORMAT_DATE('%%Y', d)`) should change it to `%`.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since

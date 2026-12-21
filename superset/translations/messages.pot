@@ -5478,10 +5478,16 @@ msgstr ""
 msgid "Dark Cyan"
 msgstr ""
 
+msgid "Dark (inactive)"
+msgstr ""
+
 msgid "Dark mode"
 msgstr ""
 
-msgid "Dark mode is turned off by the THEME_DARK configuration setting, so a system dark theme would have no effect"
+msgid "Dark mode is turned off for this deployment, so a dark theme cannot be applied"
+msgstr ""
+
+msgid "Dark mode is turned off for this deployment, so a system dark theme would have no effect"
 msgstr ""
 
 msgid "Dashboard"
@@ -7590,6 +7596,9 @@ msgstr ""
 msgid "Estimate the cost before running a query"
 msgstr ""
 
+msgid "Estimated output rows"
+msgstr ""
+
 msgid "Event"
 msgstr ""
 
@@ -8431,7 +8440,7 @@ msgstr ""
 msgid "Font size for the smallest value in the list"
 msgstr ""
 
-msgid "For BigQuery, Presto, Trino, Postgres, Oracle and Snowflake, shows a button to compute cost before running a query."
+msgid "For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid "For Trino, describe full schemas of nested ROW types, expanding them with dotted paths"
@@ -11982,6 +11991,9 @@ msgstr ""
 msgid "Options outside the time range limit are disabled."
 msgstr ""
 
+msgid "Options unavailable: the semantic view has changed"
+msgstr ""
+
 msgid "Or choose from all databases"
 msgstr ""
 
@@ -12437,6 +12449,9 @@ msgid "Placements you edited were changed since your revision."
 msgstr ""
 
 msgid "Plain"
+msgstr ""
+
+msgid "Please check your connection details and database settings, and ensure that your database is accepting connections, then try connecting again."
 msgstr ""
 
 msgid "Please check your query and confirm that all template parameters are surround by double braces, for example, \"{{ ds }}\". Then, try running your query again."
@@ -15766,6 +15781,9 @@ msgstr ""
 msgid "Start-to-end duration."
 msgstr ""
 
+msgid "Start-up cost"
+msgstr ""
+
 msgid "Started"
 msgstr ""
 
@@ -18155,6 +18173,9 @@ msgstr ""
 msgid "This is the default dark theme"
 msgstr ""
 
+msgid "This is the default dark theme, which has no effect while dark mode is turned off for this deployment"
+msgstr ""
+
 msgid "This is the default folder"
 msgstr ""
 
@@ -18820,6 +18841,9 @@ msgid "Total angle covered by the chart, in degrees. 360° draws a full circle a
 msgstr ""
 
 msgid "Total color"
+msgstr ""
+
+msgid "Total cost"
 msgstr ""
 
 msgid "Total label"
