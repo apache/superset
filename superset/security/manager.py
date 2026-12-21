@@ -153,6 +153,7 @@ from superset.utils.urls import get_url_host
 
 if TYPE_CHECKING:
     from superset.common.query_context import QueryContext
+    from superset.common.query_object import QueryObject
     from superset.connectors.sqla.models import (
         BaseDatasource,
         RowLevelSecurityFilter,
@@ -1516,9 +1517,9 @@ def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     not constrained here: cross-filters legitimately reference other columns
     and they do not return column values. The chart path does constrain a
     structured filter's free-form column expression (``_sql_filters_modified``
-    checks it against the stored chart); no chartless path does yet, which is
-    a known gap rather than a decision taken here. ``extras`` SQL is checked
-    against the requesting dashboard (see ``_chartless_sql_extras_modified``).
+    checks it against the stored chart); on chartless paths it is checked
+    against the requesting dashboard, as ``extras`` SQL is (see
+    ``_chartless_sql_extras_modified``).
     """
     form_data = query_context.form_data or {}
     if not (
@@ -2311,8 +2312,9 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
     column expression. The legitimate chartless flows send only SQL an editor
     saved: Drill to Detail forwards the source chart's own ``extras``
     (``getDrillPayload``), a native filter sends its configured Custom SQL
-    pre-filter, Drill By re-runs the source chart's query, and a deck.gl
-    container renders each layer chart's own query.
+    pre-filter, Drill By re-runs the source chart's query plus the filter it
+    builds on the clicked value (see ``_is_drill_by_predicate``), and a
+    deck.gl container renders each layer chart's own query.
 
     Datasource-metadata requests (column and time-grain options) are answered
     from the datasource and select no rows, so a row-restricting clause on one
@@ -2358,7 +2360,7 @@ def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
 
 
 def _chartless_sql_not_saved(
-    query_context: "QueryContext", carrying: list[Any]
+    query_context: "QueryContext", carrying: list["QueryObject"]
 ) -> bool:
     """
     Whether a chartless request's SQL goes beyond what its dashboard saved.
@@ -2392,29 +2394,29 @@ def _chartless_sql_not_saved(
     # A saved filter expression is also a valid subject: comparing it reads no
     # more than leaving that filter out, which a chartless request may do.
     subjects = columns
-    backend = getattr(
-        getattr(query_context.datasource, "database", None), "backend", None
-    )
-    dialect = SQLGLOT_DIALECTS.get(backend) if isinstance(backend, str) else None
+    # The engine's dialect, which ``QueryObject._sanitize_filters`` also uses.
+    database = getattr(query_context.datasource, "database", None)
+    engine = getattr(getattr(database, "db_engine_spec", None), "engine", None)
+    dialect = SQLGLOT_DIALECTS.get(engine) if isinstance(engine, str) else None
     column_names = set(getattr(query_context.datasource, "column_names", None) or [])
 
     def predicate_allowed(expr: str) -> bool:
         return expr in allowed or _is_drill_by_predicate(expr, subjects, dialect)
 
-    def where_allowed(clause: Any) -> bool:
+    def clause_allowed(clause: Optional[str], allows: Callable[[str], bool]) -> bool:
+        """Saved SQL only for HAVING; WHERE may also hold a Drill By filter."""
         return (
             not clause
-            or clause in allowed
-            or all(predicate_allowed(e) for e in _split_extras_clauses(clause))
-            or _is_conjunction_of(clause, predicate_allowed)
+            or allows(clause)
+            or all(allows(part) for part in _split_extras_clauses(clause))
+            or _is_conjunction_of(clause, allows)
         )
 
     refused = (
         any(
-            not where_allowed((query.extras or {}).get("where"))
-            or _query_has_novel_extras(
-                SimpleNamespace(extras={"having": (query.extras or {}).get("having")}),
-                allowed,
+            not clause_allowed((query.extras or {}).get("where"), predicate_allowed)
+            or not clause_allowed(
+                (query.extras or {}).get("having"), allowed.__contains__
             )
             for query in carrying
         )
@@ -2857,7 +2859,8 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # SQL extras (extras.where/having) have no stored chart to be compared
     # against on these paths, so they are compared against the dashboard the
     # request was made from instead: only SQL a chart or filter editor saved
-    # on that dashboard may be sent (see _chartless_sql_extras_modified). The
+    # on that dashboard, and the filter Drill By builds on a saved column
+    # expression, may be sent (see _chartless_sql_extras_modified). The
     # _sql_filters_modified check below covers chart payloads.
     if stored_chart is None:
         return (

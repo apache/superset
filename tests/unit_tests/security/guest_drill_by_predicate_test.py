@@ -83,7 +83,7 @@ def _drill_by_ctx(
         dashboard=_dashboard_stub(mocker, charts=[source_chart]),
         source_chart=source_chart,
     )
-    qc.datasource.database.backend = backend
+    qc.datasource.database.db_engine_spec.engine = backend
     return qc
 
 
@@ -181,6 +181,18 @@ def test_drill_by_on_dimension_also_saved_as_filter_allowed(
     assert not query_context_modified(qc)
 
 
+@pytest.mark.parametrize("backend", ["mysql", "bigquery", "databricks"])
+@pytest.mark.parametrize(
+    "predicate",
+    [f'{_SUBJECT} = "name"', f"{_SUBJECT} = - /*! 1 OR 1=1 OR */ 1"],
+)
+def test_drill_by_value_that_engine_may_not_read_as_literal_blocked(
+    mocker: MockerFixture, backend: str, predicate: str
+) -> None:
+    """Double-quoted values and comments after a sign are refused."""
+    assert query_context_modified(_drill_by_ctx(mocker, predicate, backend=backend))
+
+
 def test_drill_by_backslash_inside_value_allowed(mocker: MockerFixture) -> None:
     """A backslash that cannot end the literal on any database stays allowed."""
     qc = _drill_by_ctx(mocker, f"{_SUBJECT} = 'C:\\\\temp'", backend="mysql")
@@ -255,6 +267,28 @@ def test_structured_filter_column_name_allowed(mocker: MockerFixture) -> None:
         dashboard=_dashboard_stub(mocker, charts=[_saved_chart(7)]),
     )
     assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    ("col", "modified"),
+    [
+        ({"sqlExpression": "ds", "isColumnReference": True}, False),
+        ({"sqlExpression": "ds"}, True),
+        ({"sqlExpression": "ssn", "isColumnReference": True}, True),
+    ],
+)
+def test_structured_filter_column_reference(
+    mocker: MockerFixture, col: dict[str, Any], modified: bool
+) -> None:
+    """A column reference may name one of the dataset's own columns, nothing else."""
+    qc = _chartless_extras_ctx(
+        mocker,
+        [SimpleNamespace(columns=[], metrics=[], extras={}, filter=[{"col": col}])],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(mocker, charts=[_saved_chart(7)]),
+    )
+    qc.datasource.column_names = ["ds", "gender"]
+    assert query_context_modified(qc) is modified
 
 
 def test_form_data_sql_adhoc_filter_follows_same_rule(mocker: MockerFixture) -> None:
