@@ -676,13 +676,15 @@ supervisorctl status superset-mcp
 ```dockerfile
 FROM apache/superset:latest
 
-# The default image includes the fastmcp extra from Superset 7.0.0. Until
-# 7.0.0 is released, the plain `latest` tag lacks it too, as do the lean
-# images (e.g. apache/superset:latest-lean). For those, install the extra
-# from the Superset source shipped in /app, so its pinned dependencies
-# (fastmcp, authlib, httpx, tiktoken, ...) match the image's version:
+# The default image includes the fastmcp extra from Superset 7.0.0. Images
+# from earlier releases lack it, as do the lean images (e.g.
+# apache/superset:latest-lean). For those, install the extra from the
+# Superset source shipped in /app, so its dependencies use the version
+# bounds declared by the image's own Superset (fastmcp, authlib, httpx,
+# tiktoken, ...). `-e` keeps the image's editable install, as the default
+# image does:
 # USER root
-# RUN uv pip install "/app[fastmcp]"
+# RUN uv pip install -e "/app[fastmcp]"
 # USER superset
 
 # Copy production config
