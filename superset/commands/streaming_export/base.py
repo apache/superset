@@ -122,7 +122,7 @@ def _classify_stream_error(e: Exception, database: Any) -> str:
     to the client.
 
     A classified, customer-caused error (e.g. a suspended Snowflake account
-    for lack of payment) is expected and noisy in error monitoring; it's logged at
+    for lack of payment) is expected noise for error monitoring; it's logged at
     warning level with its specific message. Only a truly unclassified
     failure is logged at error level with a traceback.
     """

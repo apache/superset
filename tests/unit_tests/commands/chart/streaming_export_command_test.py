@@ -156,8 +156,8 @@ def test_streaming_export_surfaces_classified_db_error(
     """
     A classified, customer-caused DB error (e.g. a suspended Snowflake
     account) surfaces its specific message in the stream marker and is
-    logged at warning level, not error, so it doesn't page as an error
-    issue.
+    logged at warning level, not error, so it doesn't page as an unhandled
+    application error.
     """
     _mock_db, query_context, datasource = _setup_chart_mocks(mocker)
 
