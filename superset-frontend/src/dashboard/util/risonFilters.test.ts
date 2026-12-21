@@ -28,11 +28,31 @@ import {
   injectRisonFiltersIntelligently,
   RisonFilter,
   parseRisonFilters,
+  risonFiltersEncodeLosslessly,
   risonFiltersToExtraFormDataFilters,
   risonFiltersToString,
   risonToAdhocFilters,
   updateUrlWithUnmatchedFilters,
 } from './risonFilters';
+
+// The deployment root is read through `getBootstrapData`; intercepting it
+// here is how a subdirectory deployment is simulated.
+const mockApplicationRoot = jest.fn<string, []>(() => '');
+
+jest.mock('src/utils/getBootstrapData', () => {
+  const actual = jest.requireActual<
+    typeof import('src/utils/getBootstrapData')
+  >('src/utils/getBootstrapData');
+  return {
+    __esModule: true,
+    ...actual,
+    applicationRoot: () => mockApplicationRoot(),
+  };
+});
+
+afterEach(() => {
+  mockApplicationRoot.mockReturnValue('');
+});
 
 const mockNativeFilters: PartialFilters = {
   filter_1: {
@@ -523,6 +543,95 @@ test('updateUrlWithUnmatchedFilters cleanup is observable by history readers', (
   expect(fakeHistory.location.search).toContain('sales');
 
   window.history.replaceState({}, '', originalLocation);
+});
+
+test('updateUrlWithUnmatchedFilters keeps the URL anchor', () => {
+  const replace = jest.fn();
+  const originalLocation = window.location.href;
+  window.history.replaceState(
+    {},
+    '',
+    '/superset/dashboard/1/?f=(NOT:(Country:USA))#TAB-x',
+  );
+
+  updateUrlWithUnmatchedFilters(
+    [{ subject: 'country', operator: '!=', comparator: 'USA' }],
+    { replace },
+  );
+
+  expect(replace).toHaveBeenCalledTimes(1);
+  expect(replace.mock.calls[0][0].hash).toBe('#TAB-x');
+  expect(window.location.hash).toBe('#TAB-x');
+
+  window.history.replaceState({}, '', originalLocation);
+});
+
+test('updateUrlWithUnmatchedFilters hands the router a path without the app root', () => {
+  // The router has `basename={applicationRoot()}` and adds the root again.
+  mockApplicationRoot.mockReturnValue('/superset');
+  const replace = jest.fn();
+  const originalLocation = window.location.href;
+  window.history.replaceState(
+    {},
+    '',
+    '/superset/dashboard/1/?f=(NOT:(Country:USA))',
+  );
+
+  updateUrlWithUnmatchedFilters(
+    [{ subject: 'country', operator: '!=', comparator: 'USA' }],
+    { replace },
+  );
+
+  expect(replace.mock.calls[0][0].pathname).toBe('/dashboard/1/');
+  expect(window.location.pathname).toBe('/superset/dashboard/1/');
+
+  window.history.replaceState({}, '', originalLocation);
+});
+
+test('matchedNativeFilter is set for injected and routed clauses only', () => {
+  expect(
+    injectRisonFiltersIntelligently(
+      parseRisonFilters('(country:USA)'),
+      mockNativeFilters,
+      mockDataMask,
+    ).matchedNativeFilter,
+  ).toBe(true);
+  expect(
+    injectRisonFiltersIntelligently(
+      parseRisonFilters('(NOT:(Country:USA))'),
+      mockNativeFilters,
+      mockDataMask,
+    ).matchedNativeFilter,
+  ).toBe(true);
+  expect(
+    injectRisonFiltersIntelligently(
+      parseRisonFilters('(region:EMEA)'),
+      mockNativeFilters,
+      mockDataMask,
+    ).matchedNativeFilter,
+  ).toBe(false);
+});
+
+test('risonFiltersEncodeLosslessly spots clauses that collapse in the URL', () => {
+  expect(
+    risonFiltersEncodeLosslessly([
+      { subject: 'country', operator: '!=', comparator: 'USA' },
+      { subject: 'region', operator: '==', comparator: 'EMEA' },
+    ]),
+  ).toBe(true);
+  // One URL entry per column, so the second clause overwrites the first.
+  expect(
+    risonFiltersEncodeLosslessly([
+      { subject: 'country', operator: '!=', comparator: 'USA' },
+      { subject: 'country', operator: '!=', comparator: 'Canada' },
+    ]),
+  ).toBe(false);
+  expect(
+    risonFiltersEncodeLosslessly([
+      { subject: 'country', operator: '>=', comparator: 2000 },
+      { subject: 'country', operator: '<', comparator: 2010 },
+    ]),
+  ).toBe(false);
 });
 
 const injectOne = (filter: RisonFilter, nativeFilters = mockNativeFilters) =>

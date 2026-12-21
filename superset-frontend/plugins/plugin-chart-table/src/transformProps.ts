@@ -532,6 +532,7 @@ const transformProps = (
     hooks: {
       onAddFilter: onChangeFilter,
       setDataMask = () => {},
+      onChartStateChange,
       onContextMenu,
     },
     emitCrossFilters,
@@ -834,6 +835,8 @@ const transformProps = (
       ? serverPaginationData
       : defaultServerPaginationData,
     setDataMask,
+    chartState: serverPaginationData?.chartState,
+    onChartStateChange,
     alignPositiveNegative,
     colorPositiveNegative,
     showCellBars,
