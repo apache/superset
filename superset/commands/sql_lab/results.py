@@ -44,8 +44,6 @@ logger = logging.getLogger(__name__)
 class SqlExecutionResultsCommand(BaseCommand):
     _key: str
     _rows: int | None
-    _blob: Any
-    _query: Query
 
     def __init__(
         self,
@@ -56,6 +54,17 @@ class SqlExecutionResultsCommand(BaseCommand):
         self._rows = rows
 
     def validate(self) -> None:
+        self._load_results()
+
+    def _load_results(self) -> tuple[Query, Any]:
+        """
+        Return the query for ``self._key`` and its stored results blob.
+
+        The query is looked up and access-checked first (a fast DB hit that
+        avoids an unnecessary results-backend fetch), then the blob is read
+        from the results backend. Nothing is stashed on the command, so
+        ``run()`` does not depend on ``validate()`` having run first.
+        """
         if not results_backend:
             raise SupersetErrorException(
                 SupersetError(
@@ -68,10 +77,8 @@ class SqlExecutionResultsCommand(BaseCommand):
         stats_logger = app.config["STATS_LOGGER"]
 
         # Check if query exists in database first (fast, avoids unnecessary S3 call)
-        self._query = (
-            db.session.query(Query).filter_by(results_key=self._key).one_or_none()
-        )
-        if self._query is None:
+        query = db.session.query(Query).filter_by(results_key=self._key).one_or_none()
+        if query is None:
             logger.warning(
                 "404 Error - Query not found in database for key: %s",
                 self._key,
@@ -90,7 +97,7 @@ class SqlExecutionResultsCommand(BaseCommand):
             )
 
         try:
-            self._query.raise_for_results_access()
+            query.raise_for_results_access()
         except SupersetSecurityException as ex:
             raise SupersetErrorException(
                 SupersetError(
@@ -117,31 +124,31 @@ class SqlExecutionResultsCommand(BaseCommand):
         # exhausts the small per-worker SQLAlchemy pool when several large-result
         # downloads land concurrently on the same gunicorn worker. `database` is
         # warmed first since `_deserialize_results_payload` needs
-        # `self._query.database.db_engine_spec` later in `run()`, after the
+        # `query.database.db_engine_spec` later in `run()`, after the
         # connection has been released.
-        warm_and_release_connection(self._query, "database")
+        warm_and_release_connection(query, "database")
 
         # Now fetch results from backend (query exists, so this is a valid request)
         read_from_results_backend_start = now_as_float()
-        self._blob = results_backend.get(self._key)
+        blob = results_backend.get(self._key)
         stats_logger.timing(
             "sqllab.query.results_backend_read",
             now_as_float() - read_from_results_backend_start,
         )
 
-        if not self._blob:
+        if not blob:
             # Query exists in DB but results not in S3 - enhanced diagnostics
             query_age_seconds = now_as_float() - (
-                float(self._query.end_time) if self._query.end_time else now_as_float()
+                float(query.end_time) if query.end_time else now_as_float()
             )
             logger.warning(
                 "410 Error - Query exists in DB but results not in results backend"
                 " Query ID: %s, Status: %s, Age: %.2f seconds, "
                 "End time: %s, Results key: %s",
-                self._query.id,
-                self._query.status,
+                query.id,
+                query.status,
                 query_age_seconds,
-                self._query.end_time,
+                query.end_time,
                 self._key,
             )
             stats_logger.incr("sqllab.results_backend.410_results_missing")
@@ -158,17 +165,17 @@ class SqlExecutionResultsCommand(BaseCommand):
                 status=410,
             )
 
+        return query, blob
+
     def run(
         self,
     ) -> dict[str, Any]:
         """Runs arbitrary sql and returns data as json"""
-        self.validate()
-        payload = utils.zlib_decompress(
-            self._blob, decode=not results_backend_use_msgpack
-        )
+        query, blob = self._load_results()
+        payload = utils.zlib_decompress(blob, decode=not results_backend_use_msgpack)
         try:
             obj = _deserialize_results_payload(
-                payload, self._query, cast(bool, results_backend_use_msgpack)
+                payload, query, cast(bool, results_backend_use_msgpack)
             )
         except SerializationError as ex:
             raise SupersetErrorException(

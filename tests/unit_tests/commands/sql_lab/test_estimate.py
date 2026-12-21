@@ -387,14 +387,21 @@ def test_run_blocks_inherited_function_before_cost_estimation(
     command = _make_command_with_db("SELECT 1")
     database = MagicMock()
     database.db_engine_spec = spec
-    command._database = database
 
-    with patch.object(command, "validate"):
+    # run() resolves the database and rendered SQL through this helper; stub it
+    # so only estimation IO is mocked and the security controls still run.
+    with patch.object(
+        command, "_validated_database_and_sql", return_value=(database, "SELECT 1")
+    ):
         assert command.run() == [{"value": 100}]
         spec.estimate_query_cost.assert_called_once()
         spec.estimate_query_cost.reset_mock()
 
-        command._rendered_sql = "SELECT * FROM url('http://example.com/data', 'CSV')"
+    with patch.object(
+        command,
+        "_validated_database_and_sql",
+        return_value=(database, "SELECT * FROM url('http://example.com/data', 'CSV')"),
+    ):
         with pytest.raises(SupersetDisallowedSQLFunctionException):
             command.run()
 

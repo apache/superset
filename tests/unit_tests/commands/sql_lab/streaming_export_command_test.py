@@ -164,7 +164,8 @@ def test_validate_success(mock_db, mock_query):
     command = StreamingSqlResultExportCommand("test_client_123")
     command.validate()
 
-    assert command._query == mock_query
+    # validate() checks access but is stateless: it does not stash the query.
+    assert command._query is None
     mock_query.raise_for_results_access.assert_called_once()
 
 
@@ -375,7 +376,9 @@ def test_row_limit_drops_probe_row_for_memory_truncated_results(
     mock_query.limiting_factor = limiting_factor
     _setup_sqllab_mocks(mocker, mock_query)
     command = StreamingSqlResultExportCommand("test_client_123")
-    command.validate()
+    # run() loads and stashes the query; set it directly to unit-test the
+    # row-limit accessor in isolation (validate() no longer stashes it).
+    command._query = mock_query
 
     assert command._get_row_limit() == expected_limit
 
@@ -1078,6 +1081,12 @@ def test_streaming_export_rejects_mutating_scripts(
     mock_db = mocker.patch("superset.commands.sql_lab.export.db")
     query_result = mock_db.session.query.return_value.filter_by.return_value
     query_result.one_or_none.return_value = mock_query
+    # run() loads the query itself (it no longer relies on validate()), so the
+    # streaming command's own db session must resolve it too.
+    stream_db = mocker.patch("superset.commands.sql_lab.streaming_export_command.db")
+    stream_db.session.query.return_value.filter_by.return_value.one_or_none.return_value = (  # noqa: E501
+        mock_query
+    )
     mock_query.database.db_engine_spec.engine = engine
     mock_query.select_sql = sql if use_select_sql else None
     mock_query.executed_sql = "SELECT 1" if use_select_sql else sql
@@ -1217,7 +1226,9 @@ def test_streaming_export_reruns_non_bigquery_metadata_and_kql_reads(
     engine_mock.connect.return_value.__enter__.return_value = connection
     buffered = mocker.spy(SqlResultExportCommand, "run")
     command = StreamingSqlResultExportCommand("client_id")
-    command.validate()
+    # Set the query directly to exercise the SQL/database accessor before run()
+    # (which is what loads and stashes it); validate() no longer stashes it.
+    command._query = mock_query
 
     assert command._get_sql_and_database() == (
         sql,
@@ -1258,6 +1269,8 @@ def test_streaming_export_preserves_rows_with_zero_query_limit(
     mock_query.limiting_factor = limiting_factor
     _setup_sqllab_mocks(mocker, mock_query)
     command = StreamingSqlResultExportCommand("client_id")
-    command.validate()
+    # Set the query directly to unit-test the row-limit accessor in isolation
+    # (run() loads and stashes it; validate() no longer does).
+    command._query = mock_query
 
     assert command._get_row_limit() == 4

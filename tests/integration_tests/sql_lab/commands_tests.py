@@ -515,14 +515,14 @@ class TestSqlExecutionResultsCommand(SupersetTestCase):
     def test_validation_warms_database_relationship_before_releasing_connection(
         self,
     ) -> None:
-        # ``run`` needs ``self._query.database.db_engine_spec`` after the
-        # connection has been released by ``validate``. The relationship
-        # must therefore already be loaded by then, and the query must stay
-        # attached to the session (unlike a full ``db.session.close()``,
-        # which would detach every object in the session -- including
-        # ``g.user`` -- not just the query), or accessing it later would
-        # either raise (detached instance with an unloaded attribute) or
-        # silently open a fresh, unwanted connection.
+        # ``run`` needs ``query.database.db_engine_spec`` after the connection
+        # has been released by ``_load_results`` (which ``validate`` delegates
+        # to). The relationship must therefore already be loaded by then, and
+        # the query must stay attached to the session (unlike a full
+        # ``db.session.close()``, which would detach every object in the
+        # session -- including ``g.user`` -- not just the query), or accessing
+        # it later would either raise (detached instance with an unloaded
+        # attribute) or silently open a fresh, unwanted connection.
         data = [{"col_0": i} for i in range(104)]
         payload = {
             "status": QueryStatus.SUCCESS,
@@ -540,11 +540,11 @@ class TestSqlExecutionResultsCommand(SupersetTestCase):
         admin = self.get_user("admin")
         with current_app.test_request_context():
             with override_user(admin):
-                command.validate()
+                query, _ = command._load_results()
 
-        assert object_session(command._query) is not None
-        assert "database" not in sa_inspect(command._query).unloaded
-        assert command._query.database is not None
+        assert object_session(query) is not None
+        assert "database" not in sa_inspect(query).unloaded
+        assert query.database is not None
 
     @pytest.mark.usefixtures("create_database_and_query")
     @patch("superset.commands.sql_lab.results.results_backend_use_msgpack", False)

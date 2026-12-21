@@ -63,11 +63,12 @@ class EstimateQueryCostType(TypedDict):
 class QueryEstimationCommand(BaseCommand):
     _database_id: int
     _sql: str
-    _rendered_sql: str
     _template_params: dict[str, Any]
     _schema: str
-    _database: Database
     _catalog: str | None
+    # Resolved by ``run()`` (never by ``validate()``) and read by
+    # ``_apply_sql_security()``.
+    _database: Database
 
     def __init__(self, params: EstimateQueryCostType) -> None:
         self._database_id = params["database_id"]
@@ -77,6 +78,16 @@ class QueryEstimationCommand(BaseCommand):
         self._catalog = params.get("catalog")
 
     def validate(self) -> None:
+        self._validated_database_and_sql()
+
+    def _validated_database_and_sql(self) -> tuple[Database, str]:
+        """
+        Load the database and render+authorize the SQL to be estimated.
+
+        Returns the database handle and the rendered SQL. Nothing is stashed
+        on the command, so ``run()`` does not depend on ``validate()`` having
+        run first.
+        """
         # Load the database through the DAO so ``DatabaseFilter`` scopes
         # visibility the same way it does on the SQL Lab execution path.
         database = DatabaseDAO.find_by_id(self._database_id)
@@ -89,13 +100,12 @@ class QueryEstimationCommand(BaseCommand):
                 ),
                 status=404,
             )
-        self._database = database
         # Pass the SQL so table-level authorization runs, mirroring the SQL
         # Lab execution path. The template is rendered once here; the
         # rendered text is what gets checked and, in ``run()``, estimated.
         try:
-            self._rendered_sql = render_and_authorize_sql(
-                self._database,
+            rendered_sql = render_and_authorize_sql(
+                database,
                 self._sql,
                 self._template_params,
                 catalog=self._catalog,
@@ -110,11 +120,14 @@ class QueryEstimationCommand(BaseCommand):
                 ),
                 status=400,
             ) from ex
+        return database, rendered_sql
 
     def _apply_sql_security(self, sql: str) -> str:
         """Run the disallowed-function/table, file-transfer, DML and RLS controls
         against the SQL to be estimated, mirroring
         ``sql_lab.execute_sql_statements``.
+
+        Reads ``self._database``, which ``run()`` resolves before calling this.
 
         Returns the SQL with RLS predicates injected (when ``RLS_IN_SQLLAB`` is
         enabled), so the cost estimate reflects the same constrained query the
@@ -203,9 +216,10 @@ class QueryEstimationCommand(BaseCommand):
     def run(
         self,
     ) -> list[dict[str, Any]]:
-        self.validate()
-
-        sql = self._rendered_sql
+        # Resolve the database and rendered SQL here rather than relying on a
+        # prior ``validate()`` call. The resolved database is kept on ``self``
+        # because the ``_apply_sql_security()`` step below reads it.
+        self._database, sql = self._validated_database_and_sql()
 
         # Apply the same SQL security controls used by the execution path
         # (sql_lab.execute_sql_statements) so cost estimation cannot be used to

@@ -64,10 +64,20 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
 
     def validate(self) -> None:
         """Validate permissions and query existence."""
-        self._query = (
+        self._load_query()
+
+    def _load_query(self) -> Query:
+        """
+        Return the query for ``self._client_id`` after an access check.
+
+        ``validate()`` calls this for its raising side effect only and stashes
+        nothing; ``run()`` calls it directly so it does not depend on
+        ``validate()`` having run first.
+        """
+        query = (
             db.session.query(Query).filter_by(client_id=self._client_id).one_or_none()
         )
-        if self._query is None:
+        if query is None:
             raise SupersetErrorException(
                 SupersetError(
                     message=__(
@@ -81,7 +91,7 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
             )
 
         try:
-            self._query.raise_for_results_access()
+            query.raise_for_results_access()
         except SupersetSecurityException as ex:
             raise SupersetErrorException(
                 SupersetError(
@@ -101,11 +111,18 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
                 status=400,
             ) from ex
 
+        return query
+
     def run(self) -> Callable[[], Iterator[str]]:
         """Stream reads, but buffer stored rows for scripts unsafe to rerun."""
-        assert self._query is not None
-        sql = self._query.select_sql or self._query.executed_sql
-        if not is_export_sql_read_only(sql, self._query.database.db_engine_spec.engine):
+        # Load the query here rather than relying on a prior ``validate()``.
+        # The base class reads it back through ``_get_sql_and_database()`` and
+        # ``_get_row_limit()`` while the request's DB session is still open, so
+        # it is kept on ``self`` for the duration of this call only.
+        query = self._load_query()
+        self._query = query
+        sql = query.select_sql or query.executed_sql
+        if not is_export_sql_read_only(sql, query.database.db_engine_spec.engine):
             result = SqlResultExportCommand(self._client_id).run()
             encoding = app.config["CSV_EXPORT"].get("encoding", "utf-8")
             data = cast(bytes, result["data"]).decode(encoding)
