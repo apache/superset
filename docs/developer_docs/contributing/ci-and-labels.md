@@ -43,6 +43,7 @@ PRs are squash-merged; merge commits and rebase merges are turned off. The branc
 `check-hold-label` is a required commit status, not a regular job. The wiki labeler workflow ([`wiki-labeler.yml`](https://github.com/apache/superset/blob/master/.github/workflows/wiki-labeler.yml), started by [`wiki-labeler-trigger.yml`](https://github.com/apache/superset/blob/master/.github/workflows/wiki-labeler-trigger.yml)) sets it on the PR's head commit:
 
 - It fails while the PR carries **any label whose name contains `hold`**, in any case. A new hold label is covered without editing any workflow.
+- It also fails while a `hold:audit-*` label the PR needs is off the PR and wasn't cleared by a reviewer listed for it (see [`hold:audit-*`](#holdaudit-) below). CI puts that label back and leaves one comment saying why.
 - It also fails, with a "Not evaluated" description, when the wiki hold labels could not be applied (for example, the wiki page could not be read). Re-running the Wiki Labeler fixes that once the cause is gone.
 - It is set to pending once the labeler run starts, so a commit doesn't keep an old green status while labels are being applied.
 
@@ -56,14 +57,14 @@ A hold label added by hand only blocks the merge once that run starts and writes
 
 These are applied automatically to PRs that change sensitive paths: GitHub Actions workflows, CI scripts, `.asf.yaml`, and other areas listed on the [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) wiki page. That page lists, for each label, the paths that trigger it, what a reviewer should check, and who gets asked to review.
 
-A reviewer removes the label once they have checked the specific risk described on that page. Removing it means that risk was checked and is either absent or addressed, not that the rest of the review looks fine.
+A reviewer listed for the label on that page removes it once they have checked the specific risk described on that page. Removing it means that risk was checked and is either absent or addressed, not that the rest of the review looks fine.
 
 The label stays off after a later push, a merge of `master` or a re-run, as long as:
 
-- it was removed by someone other than the PR's author, and
+- it was removed by someone listed under that label's `Reviewers:` on the wiki page, other than the PR's author, and
 - the PR's own changes to files under that label's paths are the same as at the commit the reviewer saw.
 
-If the author removes it, or the PR's changes to those paths change after the review, the next full pass puts it back. A PR that stops touching those paths loses the label on its next push.
+If anyone else removes it (the PR's author, a committer who isn't listed for that label, a bot) while the PR still changes a path under the label, the removal doesn't count: CI puts the label back with a comment listing who can clear it, and `check-hold-label` keeps failing. If the PR's changes to those paths change after the review, the next full pass puts it back too. A PR that stops touching those paths loses the label on its next push.
 
 ### Other `hold` labels
 
