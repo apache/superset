@@ -2507,6 +2507,67 @@ def test_query_context_modified_pivot_novel_column_still_tampered(
     assert query_context_modified(query_context)
 
 
+def test_query_context_modified_pivot_adhoc_dimension_structured_filter(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A saved adhoc pivot dimension's ``sqlExpression`` is an allowed structured
+    filter column. ``groupbyRows`` and ``groupbyColumns`` feed
+    ``_add_column_sql_expressions``, so replaying that expression as
+    ``filter[].col`` is not tampering. A different expression is still
+    rejected.
+    """
+    metric = "SUM(n)"
+    region: AdhocColumn = {
+        "label": "region",
+        "sqlExpression": "UPPER(region)",
+    }
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [region],
+        "groupbyColumns": [],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.result_type = None
+    query_context.queries = [
+        QueryObject(
+            columns=[region],
+            metrics=[metric],
+            filters=[
+                {
+                    "col": region,
+                    "op": "==",
+                    "val": "WEST",
+                }
+            ],
+        )
+    ]
+    assert not query_context_modified(query_context)
+
+    query_context.queries = [
+        QueryObject(
+            columns=[region],
+            metrics=[metric],
+            filters=[
+                {
+                    "col": {
+                        "label": "region",
+                        "sqlExpression": "secret_col",
+                    },
+                    "op": "==",
+                    "val": "WEST",
+                }
+            ],
+        )
+    ]
+    assert query_context_modified(query_context)
+
+
 def test_query_context_modified_pivot_base_axis_column_reference(
     mocker: MockerFixture,
 ) -> None:
