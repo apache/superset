@@ -16,14 +16,16 @@
 # under the License.
 """Tests for the ERD generator and its PlantUML template."""
 
+import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import jinja2
+import pytest
 from sqlalchemy import Column, ForeignKey, Integer, String, Table
 from sqlalchemy.orm import DeclarativeBase, relationship
 
-from scripts.erd.erd import introspect_sqla_model
+from scripts.erd.erd import introspect_models, introspect_sqla_model
 
 
 def test_keys_and_relationship_columns_in_plantuml() -> None:
@@ -115,3 +117,21 @@ def test_many_to_many_labels_include_the_association_table() -> None:
     assert "person.id = membership.person_id" in label
     assert "team.id = membership.group_id" in label
     assert all(field["primary_key"] for field in person["fields"])
+
+
+def test_introspect_models_uses_fab_model_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Base(DeclarativeBase):
+        pass
+
+    class Example(Base):
+        __tablename__ = "example"
+        id = Column(Integer, primary_key=True)
+
+    Base.registry.configure()
+    fab = ModuleType("flask_appbuilder")
+    fab.Model = Base  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "flask_appbuilder", fab)
+
+    data = introspect_models()
+    assert data["Uncategorized Models"][0]["table_name"] == "example"
+    assert data["Uncategorized Models"][0]["fields"][0]["primary_key"]

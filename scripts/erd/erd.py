@@ -170,11 +170,11 @@ def introspect_models() -> dict[str, list[dict[str, Any]]]:
     --------
     Dict[str, List[Dict[str, Any]]]: data structure for jinja2 template
     """
-    from superset import db
+    from flask_appbuilder import Model
 
     data: dict[str, list[dict[str, Any]]] = defaultdict(list)
     seen_models: set[str] = set()
-    for model in db.Model.registry.mappers:
+    for model in Model.registry.mappers:
         group_name = (
             TABLE_TO_GROUP_MAP.get(model.mapper.persist_selectable.name)
             or "Uncategorized Models"
