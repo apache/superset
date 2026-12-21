@@ -312,6 +312,21 @@ except ImportError:
         """Fallback matching Playwright's timeout error hierarchy."""
 
 
+class BrowserCrashedError(PlaywrightError):
+    """The headless browser or its page died mid-capture (e.g. OOM-killed).
+
+    Raised instead of a generic timeout so the report error names the cause.
+    """
+
+
+def is_browser_crash(ex: BaseException) -> bool:
+    """Whether a Playwright error means the page or browser process died."""
+    if not isinstance(ex, PlaywrightError) or isinstance(ex, PlaywrightTimeout):
+        return False
+    # TargetClosedError is not exported by the public Playwright API.
+    return type(ex).__name__ == "TargetClosedError" or "Target crashed" in str(ex)
+
+
 class ChartHoldersNeverMountedError(PlaywrightTimeout):
     """No chart holder mounted within the load wait of a report capture.
 
@@ -2341,4 +2356,8 @@ def take_tiled_screenshot(  # noqa: C901
         # itself never appearing), not a customer chart taking too long to
         # load, so it stays at ERROR/exception level.
         logger.exception("Tiled screenshot failed: %s%s", e, context_suffix)
+        if is_browser_crash(e):
+            raise BrowserCrashedError(
+                f"Browser crashed during tiled screenshot (possibly out of memory): {e}"
+            ) from e
         return None
