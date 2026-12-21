@@ -201,8 +201,9 @@ Skipped fields are not imported. Check the list to make sure nothing you rely on
 
 ## Exporting and Importing Dashboards
 
-`superset export-dashboards` writes every dashboard the user can access to a ZIP file, in the
-same format as **Export** in the UI. Import it with the import button on the **Dashboards** list,
+`superset export-dashboards` writes every dashboard to a ZIP file, in the same format as **Export** in
+the UI. Run it as a user who can access all of them (`-u`, `admin` by default), or it fails. Import it
+with the import button on the **Dashboards** list,
 or with:
 
 ```bash
@@ -213,8 +214,8 @@ The `legacy_*` commands below are only for the older JSON export format.
 
 To import through the API, `POST` the ZIP as the `formData` field of a multipart request to
 `/api/v1/dashboard/import/`. Form fields such as `passwords` must be valid JSON objects: send
-`{}` or leave the field out, not an empty string. Keep the `databases/` folder in the ZIP:
-datasets whose database isn't in the bundle are skipped.
+`{}` or leave the field out, not an empty string. Keep the `databases/` folder in the ZIP: an import
+whose datasets need a database the bundle doesn't include fails.
 
 ## Dashboard Import Overwrite Behavior
 

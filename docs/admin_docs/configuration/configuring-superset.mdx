@@ -326,7 +326,8 @@ have no equivalent setting.
 
 `PDF_COMPRESSION_LEVEL` sets how much the images in a dashboard's **Download as PDF** are
 compressed: `"NONE"`, `"FAST"`, `"MEDIUM"` (default) or `"SLOW"`. `WEBDRIVER_WINDOW` sets the
-screenshot size for alerts and reports, not for downloads from the browser.
+screenshot size for alerts and reports. Its `slice` entry also sizes the chart images in a
+dashboard's **Export Images to Excel** download; other downloads from the browser don't use it.
 
 ## Enabling the language picker
 

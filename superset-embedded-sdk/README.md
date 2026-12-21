@@ -77,7 +77,7 @@ embedDashboard({
 });
 ```
 
-`fetchGuestToken` must resolve to the guest token string. Superset's guest token endpoint responds with `{"token": "..."}`, so unwrap it before returning it. If the function resolves to a `Response` or an object instead, the dashboard stays on the loading spinner without an error:
+`fetchGuestToken` must resolve to the guest token string. Superset's guest token endpoint responds with `{"token": "..."}`, so unwrap it before returning it. If the function resolves to the JSON object instead, the dashboard shows "Something went wrong with embedded authentication", and if it resolves to a `Response`, it stays on the loading spinner:
 
 ```js
 async function fetchGuestTokenFromBackend() {
@@ -134,7 +134,7 @@ The agent making the `POST` request must be authenticated with the `can_grant_gu
 
 Within your app, using the Guest Token will then allow authentication to your Superset instance via creating an Anonymous user object. This guest anonymous user will default to the public role as per this setting `GUEST_ROLE_NAME = "Public"`.
 
-Every guest gets that one role, so create a dedicated role with only the permissions embedded dashboards need and set `GUEST_ROLE_NAME` to it, rather than sharing `Public` with anonymous users. Don't use `Alpha` or `Admin`, which add actions such as **Edit chart** to the embedded dashboard. Scope each user in your backend instead: list only the dashboards that user should see in `resources`, and add `rls` clauses for their rows.
+Every guest gets that one role, so create a dedicated role with only the permissions embedded dashboards need and set `GUEST_ROLE_NAME` to it, rather than sharing `Public` with anonymous users. Leave `can explore on Superset` out of that role (`Admin`, `Alpha` and `Gamma` all include it): it is what adds actions such as **Edit chart** to the embedded dashboard. Scope each user in your backend instead: list only the dashboards that user should see in `resources`, and add `rls` clauses for their rows.
 
 The user parameters in the example below are optional and are provided as a means of passing user attributes that may be accessed in jinja templates inside your charts.
 

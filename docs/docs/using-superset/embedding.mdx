@@ -59,7 +59,7 @@ embedDashboard({
 
 `fetchGuestToken` must return a **guest token** obtained from your server by calling Superset's `/api/v1/security/guest_token/` endpoint with a service account. Do not call this endpoint from client-side code.
 
-`fetchGuestToken` must resolve to the token **string**. The endpoint responds with `{"token": "..."}`, so unwrap it, whether your backend passes that response through or returns its own JSON. If the function resolves to a `Response` or an object instead, the dashboard stays on the loading spinner without showing an error:
+`fetchGuestToken` must resolve to the token **string**. The endpoint responds with `{"token": "..."}`, so unwrap it, whether your backend passes that response through or returns its own JSON. If the function resolves to the JSON object instead, the dashboard shows "Something went wrong with embedded authentication", and if it resolves to a `Response`, it stays on the loading spinner:
 
 ```javascript
 async function fetchTokenFromYourBackend() {
@@ -73,7 +73,7 @@ If Superset is set up with OAuth or another SSO login, the service account can't
 
 ## The guest role and per-user access
 
-Every guest token user gets the permissions of one role, named by `GUEST_ROLE_NAME` (default: `Public`). Create a dedicated role for guests with only the permissions embedded dashboards need, point `GUEST_ROLE_NAME` at it, and leave `Public` empty unless you also allow anonymous access. Don't use `Admin` or `Alpha` as the guest role: they include `can explore on Superset`, which is why **Edit chart** and similar actions appear in an embedded dashboard. Editing isn't supported in embedded dashboards.
+Every guest token user gets the permissions of one role, named by `GUEST_ROLE_NAME` (default: `Public`). Create a dedicated role for guests with only the permissions embedded dashboards need, point `GUEST_ROLE_NAME` at it, and leave `Public` empty unless you also allow anonymous access. Leave `can explore on Superset` out of that role (`Admin`, `Alpha` and `Gamma` all include it): it is what adds **Edit chart** and similar actions to an embedded dashboard. Editing isn't supported in embedded dashboards.
 
 Since all guests share that role, decide per user in your backend what each one gets when you request the token:
 

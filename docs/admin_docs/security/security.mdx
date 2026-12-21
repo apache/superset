@@ -561,7 +561,7 @@ tokens, have two options:
     -d '{"username": "svc_embed", "password": "...", "provider": "db"}'
   ```
 
-  To request guest tokens, the account's role needs `can grant guest token on SecurityRestApi`.
+  To request guest tokens, the account's role needs `can grant guest token on SecurityRestApi`, plus access to each dashboard it requests tokens for and to every dataset those dashboards use.
 
 ### API Key Authentication
 
@@ -871,8 +871,11 @@ A common setup for serving several customers or organizations from one Superset 
   source permissions, on top of a base role such as Gamma.
 - **Rows:** a [Row Level Security](#row-level-security) filter per customer role on shared
   datasets, for example `customer_id = 42`, all with the same group key (such as `customer`).
-- **Dashboards:** with `ENABLE_VIEWERS`, add the customer's role or group as a viewer on the
-  dashboards it should see (see [Dashboard and Chart-Level Access](#dashboard-and-chart-level-access)).
+- **Dashboards:** with `ENABLE_VIEWERS`, put the customer's users in a group and add that group
+  as a viewer on the dashboards it should see (see
+  [Dashboard and Chart-Level Access](#dashboard-and-chart-level-access)). The viewers picker
+  offers users and groups by default; to pick the customer's role there instead, add
+  `SubjectType.ROLE` to `SUBJECTS_RELATED_TYPES_DASHBOARDS` (see [Subjects](#subjects)).
   Before 7.0 this was the `DASHBOARD_RBAC` feature flag with dashboard roles.
 
 Things to plan around:
