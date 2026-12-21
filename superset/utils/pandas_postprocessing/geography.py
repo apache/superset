@@ -14,15 +14,21 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from typing import Optional
+from typing import Any, Optional
 
 import pygeohash as geohash_lib
 from flask_babel import gettext as _
 from geopy.point import Point
-from pandas import DataFrame
+from pandas import DataFrame, isna
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.pandas_postprocessing.utils import _append_columns
+
+
+def _is_missing(value: Any) -> bool:
+    """Whether a cell holds a missing value (None, NaN, NaT or pd.NA)."""
+    result = isna(value)
+    return bool(result) if isinstance(result, bool) else False
 
 
 def geohash_decode(
@@ -41,14 +47,23 @@ def geohash_decode(
         # Carry `df`'s own index: `_append_columns` aligns on it, so a parsed
         # frame left on a fresh `RangeIndex` matches nothing when the caller's
         # frame is indexed by anything else, as it is after a `pivot`.
-        lonlat_df = DataFrame(index=df.index)
-        lonlat_df["latitude"], lonlat_df["longitude"] = zip(
-            *df[geohash].apply(geohash_lib.decode), strict=False
+        # A missing geohash is a row without a location, not a malformed
+        # one: it decodes to missing coordinates so the rest of the chart
+        # still renders. Building the pairs row by row also keeps an empty
+        # frame empty instead of failing to unpack zero pairs.
+        decoded = [
+            (float("nan"), float("nan"))
+            if _is_missing(value)
+            else geohash_lib.decode(value)
+            for value in df[geohash]
+        ]
+        lonlat_df = DataFrame(
+            decoded, index=df.index, columns=["latitude", "longitude"]
         )
         return _append_columns(
             df, lonlat_df, {"latitude": latitude, "longitude": longitude}
         )
-    except ValueError as ex:
+    except (TypeError, ValueError) as ex:
         raise InvalidPostProcessingError(_("Invalid geohash string")) from ex
 
 
@@ -71,13 +86,15 @@ def geohash_encode(
         encode_df = df[[latitude, longitude]]
         encode_df.columns = ["latitude", "longitude"]
         encode_df["geohash"] = encode_df.apply(
-            lambda row: geohash_lib.encode(
+            lambda row: None
+            if _is_missing(row["latitude"]) or _is_missing(row["longitude"])
+            else geohash_lib.encode(
                 latitude=row["latitude"], longitude=row["longitude"]
             ),
             axis=1,
         )
         return _append_columns(df, encode_df, {"geohash": geohash})
-    except ValueError as ex:
+    except (TypeError, ValueError) as ex:
         raise InvalidPostProcessingError(_("Invalid longitude/latitude")) from ex
 
 
@@ -110,15 +127,23 @@ def geodetic_parse(
 
     try:
         # Carry `df`'s own index, for the reason given in `geohash_decode`.
-        geodetic_df = DataFrame(index=df.index)
-        (
-            geodetic_df["latitude"],
-            geodetic_df["longitude"],
-            geodetic_df["altitude"],
-        ) = zip(*df[geodetic].apply(_parse_location), strict=False)
+        # Missing points stay missing: ``Point(None)`` is latitude and
+        # longitude 0, which would silently plot the row in the Gulf of
+        # Guinea. Row-by-row construction also keeps empty frames empty.
+        parsed = [
+            (float("nan"), float("nan"), float("nan"))
+            if _is_missing(value)
+            else _parse_location(value)
+            for value in df[geodetic]
+        ]
+        geodetic_df = DataFrame(
+            parsed,
+            index=df.index,
+            columns=["latitude", "longitude", "altitude"],
+        )
         columns = {"latitude": latitude, "longitude": longitude}
         if altitude:
             columns["altitude"] = altitude
         return _append_columns(df, geodetic_df, columns)
-    except ValueError as ex:
+    except (TypeError, ValueError) as ex:
         raise InvalidPostProcessingError(_("Invalid geodetic string")) from ex
