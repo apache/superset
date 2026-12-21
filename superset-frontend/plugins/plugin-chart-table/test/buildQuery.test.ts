@@ -450,6 +450,26 @@ test.each([
   },
 );
 
+test.each([
+  ['a column', 'category', ['category', false]],
+  ['a percent metric', '%count', ['count', false]],
+  ['a column the chart no longer has', 'removed', ['count', false]],
+])('sorts by %s with server pagination', (_, key, expected) => {
+  const [query] = buildQueryUncached(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['category'],
+      metrics: ['count'],
+      percent_metrics: ['count'],
+      server_pagination: true,
+    },
+    { ownState: { sortBy: [{ key, desc: true }] } },
+  ).queries;
+
+  expect(query.orderby).toEqual([expected]);
+});
+
 test('semantic aggregate retains a paginated temporal column sort', () => {
   const [query] = buildQueryUncached(
     {
