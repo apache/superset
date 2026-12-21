@@ -11304,6 +11304,20 @@ def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> Non
             "ROWCOUNT => (SELECT COUNT(*) FROM hidden.t)))",
             None,
         ),
+        # Every argument counts, not only the first: Snowflake accepts a
+        # sub-query for TIMELIMIT as well as for ROWCOUNT.
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(GENERATOR("
+            "TIMELIMIT => (SELECT COUNT(*) FROM hidden.t)))",
+            None,
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(GENERATOR("
+            "ROWCOUNT => 3, TIMELIMIT => (SELECT COUNT(*) FROM hidden.t)))",
+            None,
+        ),
         (
             "snowflake",
             "SELECT * FROM TABLE(FLATTEN(input => (SELECT s FROM hidden.t)))",
@@ -11382,6 +11396,16 @@ def test_get_function_table_sources(
             "snowflake",
             "SELECT * FROM TABLE(GENERATOR("
             "ROWCOUNT => (SELECT COUNT(*) FROM hidden.t)))",
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(GENERATOR("
+            "TIMELIMIT => (SELECT COUNT(*) FROM hidden.t)))",
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(GENERATOR("
+            "ROWCOUNT => 3, TIMELIMIT => (SELECT COUNT(*) FROM hidden.t)))",
         ),
         (
             "snowflake",
