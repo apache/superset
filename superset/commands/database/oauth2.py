@@ -18,7 +18,6 @@
 import logging
 from datetime import datetime, timedelta
 from functools import partial
-from typing import cast
 from uuid import UUID
 
 import jwt
@@ -53,22 +52,18 @@ class OAuth2StoreTokenCommand(BaseCommand):
 
     def __init__(self, parameters: OAuth2ProviderResponseSchema):
         self._parameters = parameters
-        self._state: OAuth2State | None = None
-        self._database: Database | None = None
 
     @transaction(on_error=partial(on_error, reraise=OAuth2Error))
     def run(self) -> DatabaseUserOAuth2Tokens:
-        self.validate()
-        self._database = cast(Database, self._database)
-        self._state = cast(OAuth2State, self._state)
+        state, database = self._validate_and_load()
 
-        oauth2_config = self._database.get_oauth2_config()
+        oauth2_config = database.get_oauth2_config()
         if oauth2_config is None:
             raise OAuth2Error("No configuration found for OAuth2")
 
         # Look up PKCE code_verifier from KV store (RFC 7636)
         code_verifier = None
-        tab_id = self._state["tab_id"]
+        tab_id = state["tab_id"]
         try:
             tab_uuid = UUID(tab_id)
         except ValueError:
@@ -84,7 +79,7 @@ class OAuth2StoreTokenCommand(BaseCommand):
                 code_verifier = kv_value.get("code_verifier")
                 KeyValueDAO.delete_entry(KeyValueResource.PKCE_CODE_VERIFIER, tab_uuid)
 
-        engine_spec = self._database.db_engine_spec
+        engine_spec = database.db_engine_spec
         try:
             token_response = engine_spec.get_oauth2_token(
                 oauth2_config,
@@ -99,21 +94,21 @@ class OAuth2StoreTokenCommand(BaseCommand):
                 logger.warning(
                     "OAuth2 token exchange rejected by provider: database_id=%s "
                     "engine=%s status=%s",
-                    self._database.id,
+                    database.id,
                     engine_spec.engine,
                     status,
                 )
                 raise OAuth2RejectedError("Token exchange failed") from None
-            self._log_token_exchange_error(engine_spec.engine, ex)
+            self._log_token_exchange_error(engine_spec.engine, ex, database)
             raise OAuth2Error("Token exchange failed") from None
         except Exception as ex:
-            self._log_token_exchange_error(engine_spec.engine, ex)
+            self._log_token_exchange_error(engine_spec.engine, ex, database)
             raise OAuth2Error("Token exchange failed") from None
 
         # delete old tokens
         if existing := DatabaseUserOAuth2TokensDAO.find_one_or_none(
-            user_id=self._state["user_id"],
-            database_id=self._state["database_id"],
+            user_id=state["user_id"],
+            database_id=state["database_id"],
         ):
             DatabaseUserOAuth2TokensDAO.delete([existing])
             # flush the delete before inserting the replacement -- the unit
@@ -126,16 +121,17 @@ class OAuth2StoreTokenCommand(BaseCommand):
         expiration = datetime.now() + timedelta(seconds=token_response["expires_in"])
         return DatabaseUserOAuth2TokensDAO.create(
             attributes={
-                "user_id": self._state["user_id"],
-                "database_id": self._state["database_id"],
+                "user_id": state["user_id"],
+                "database_id": state["database_id"],
                 "access_token": token_response["access_token"],
                 "access_token_expiration": expiration,
                 "refresh_token": token_response.get("refresh_token"),
             },
         )
 
-    def _log_token_exchange_error(self, engine: str, ex: Exception) -> None:
-        database = cast(Database, self._database)
+    def _log_token_exchange_error(
+        self, engine: str, ex: Exception, database: Database
+    ) -> None:
         logger.error(
             "OAuth2 token exchange failed: database_id=%s engine=%s error_type=%s",
             database.id,
@@ -144,18 +140,21 @@ class OAuth2StoreTokenCommand(BaseCommand):
         )
 
     def validate(self) -> None:
+        self._validate_and_load()
+
+    def _validate_and_load(self) -> tuple[OAuth2State, Database]:
         if self._parameters.get("error"):
             raise OAuth2RejectedError("The OAuth2 provider denied the request")
 
         try:
-            state = self._parameters["state"]
+            raw_state = self._parameters["state"]
         except KeyError:
             raise OAuth2RejectedError(
                 "The OAuth2 callback is missing the state parameter"
             ) from None
 
         try:
-            self._state = decode_oauth2_state(state)
+            state = decode_oauth2_state(raw_state)
         except (jwt.PyJWTError, ValidationError):
             raise OAuth2RejectedError("The OAuth2 state parameter is invalid") from None
 
@@ -166,15 +165,13 @@ class OAuth2StoreTokenCommand(BaseCommand):
             raise OAuth2RejectedError(
                 "The OAuth2 callback requires an authenticated user"
             )
-        if user_id != self._state["user_id"]:
+        if user_id != state["user_id"]:
             raise OAuth2RejectedError("The OAuth2 state belongs to a different user")
 
-        if database := DatabaseUserOAuth2TokensDAO.get_database(
-            self._state["database_id"]
-        ):
-            self._database = database
-        else:
+        database = DatabaseUserOAuth2TokensDAO.get_database(state["database_id"])
+        if not database:
             raise DatabaseNotFoundError("Database not found")
+        return state, database
 
 
 class OAuth2DeleteTokensCommand(BaseCommand):
@@ -194,28 +191,32 @@ class OAuth2DeleteTokensCommand(BaseCommand):
         self._database_id = database_id
         self._token_ids = token_ids
         self._delete_all = delete_all
-        self._database: Database | None = None
-        self._tokens: list[DatabaseUserOAuth2Tokens] = []
 
     @transaction(on_error=partial(on_error, reraise=OAuth2TokensDeleteFailedError))
     def run(self) -> None:
-        self.validate()
+        database, tokens = self._validate_and_load()
         if self._delete_all:
-            assert self._database is not None
-            DatabaseUserOAuth2TokensDAO.delete_all_tokens(self._database.id)
+            DatabaseUserOAuth2TokensDAO.delete_all_tokens(database.id)
         else:
-            DatabaseUserOAuth2TokensDAO.delete(self._tokens)
+            DatabaseUserOAuth2TokensDAO.delete(tokens)
 
     def validate(self) -> None:
+        self._validate_and_load()
+
+    def _validate_and_load(
+        self,
+    ) -> tuple[Database, list[DatabaseUserOAuth2Tokens]]:
         if self._delete_all == (self._token_ids is not None):
             raise ValueError("Specify token_ids or delete_all=True, exclusively.")
-        self._database = DatabaseDAO.find_by_id(self._database_id)
-        if self._database is None:
+        database = DatabaseDAO.find_by_id(self._database_id)
+        if database is None:
             raise DatabaseNotFoundError()
+        tokens: list[DatabaseUserOAuth2Tokens] = []
         if self._token_ids is not None:
             token_ids = list(dict.fromkeys(self._token_ids))
-            self._tokens = DatabaseUserOAuth2TokensDAO.find_by_database_and_ids(
-                self._database.id, token_ids
+            tokens = DatabaseUserOAuth2TokensDAO.find_by_database_and_ids(
+                database.id, token_ids
             )
-            if not self._tokens or len(self._tokens) != len(token_ids):
+            if not tokens or len(tokens) != len(token_ids):
                 raise OAuth2TokenNotFoundError()
+        return database, tokens

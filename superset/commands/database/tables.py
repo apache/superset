@@ -39,8 +39,6 @@ logger = logging.getLogger(__name__)
 
 
 class TablesDatabaseCommand(BaseCommand):
-    _model: Database
-
     def __init__(
         self,
         db_id: int,
@@ -54,19 +52,19 @@ class TablesDatabaseCommand(BaseCommand):
         self._force = force
 
     def run(self) -> dict[str, Any]:
-        self.validate()
+        model, catalog_name, schema_name = self._load_and_resolve()
         try:
             tables = sorted(
                 # get_all_table_names_in_schema may return raw (unserialized) cached
                 # results, so we wrap them as DatasourceName objects here instead of
                 # directly in the method to ensure consistency.
                 DatasourceName(*datasource_name)
-                for datasource_name in self._model.get_all_table_names_in_schema(
-                    catalog=self._catalog_name,
-                    schema=self._schema_name,
+                for datasource_name in model.get_all_table_names_in_schema(
+                    catalog=catalog_name,
+                    schema=schema_name,
                     force=self._force,
-                    cache=self._model.table_cache_enabled,
-                    cache_timeout=self._model.table_cache_timeout,
+                    cache=model.table_cache_enabled,
+                    cache_timeout=model.table_cache_timeout,
                 )
             )
 
@@ -75,12 +73,12 @@ class TablesDatabaseCommand(BaseCommand):
                 # results, so we wrap them as DatasourceName objects here instead of
                 # directly in the method to ensure consistency.
                 DatasourceName(*datasource_name)
-                for datasource_name in self._model.get_all_view_names_in_schema(
-                    catalog=self._catalog_name,
-                    schema=self._schema_name,
+                for datasource_name in model.get_all_view_names_in_schema(
+                    catalog=catalog_name,
+                    schema=schema_name,
                     force=self._force,
-                    cache=self._model.table_cache_enabled,
-                    cache_timeout=self._model.table_cache_timeout,
+                    cache=model.table_cache_enabled,
+                    cache_timeout=model.table_cache_timeout,
                 )
             )
 
@@ -88,12 +86,12 @@ class TablesDatabaseCommand(BaseCommand):
             materialized_views = sorted(
                 DatasourceName(table.table, table.schema, table.catalog)
                 for table in (
-                    self._model.get_all_materialized_view_names_in_schema(
-                        catalog=self._catalog_name,
-                        schema=self._schema_name,
+                    model.get_all_materialized_view_names_in_schema(
+                        catalog=catalog_name,
+                        schema=schema_name,
                         force=self._force,
-                        cache=self._model.table_cache_enabled,
-                        cache_timeout=self._model.table_cache_timeout,
+                        cache=model.table_cache_enabled,
+                        cache_timeout=model.table_cache_timeout,
                     )
                 )
             )
@@ -103,9 +101,9 @@ class TablesDatabaseCommand(BaseCommand):
             # per list ran the same permission queries three times.
             accessible = set(
                 security_manager.get_datasources_accessible_by_user(
-                    database=self._model,
-                    catalog=self._catalog_name,
-                    schema=self._schema_name,
+                    database=model,
+                    catalog=catalog_name,
+                    schema=schema_name,
                     datasource_names=[*tables, *views, *materialized_views],
                 )
             )
@@ -118,9 +116,9 @@ class TablesDatabaseCommand(BaseCommand):
                 for table in (
                     db.session.query(SqlaTable)
                     .filter(
-                        SqlaTable.database_id == self._model.id,
-                        SqlaTable.catalog == self._catalog_name,
-                        SqlaTable.schema == self._schema_name,
+                        SqlaTable.database_id == model.id,
+                        SqlaTable.catalog == catalog_name,
+                        SqlaTable.schema == schema_name,
                     )
                     .options(
                         load_only(
@@ -172,18 +170,25 @@ class TablesDatabaseCommand(BaseCommand):
             raise DatabaseTablesUnexpectedError(str(ex)) from ex
 
     def validate(self) -> None:
-        self._model = cast(Database, DatabaseDAO.find_by_id(self._db_id))
-        if not self._model:
+        self._load_and_resolve()
+
+    def _load_and_resolve(self) -> tuple[Database, str | None, str | None]:
+        model = cast(Database, DatabaseDAO.find_by_id(self._db_id))
+        if not model:
             raise DatabaseNotFoundError()
 
-        self._catalog_name = self._catalog_name or self._model.get_default_catalog()
-        if not self._model.db_engine_spec.supports_schemas:
-            self._schema_name = None
+        catalog_name = self._catalog_name or model.get_default_catalog()
+        schema_name = self._schema_name
+        if not model.db_engine_spec.supports_schemas:
+            schema_name = None
 
-        if self._schema_name:
-            self._validate_schema(self._schema_name)
+        if schema_name:
+            self._validate_schema(model, catalog_name, schema_name)
+        return model, catalog_name, schema_name
 
-    def _validate_schema(self, schema_name: str) -> None:
+    def _validate_schema(
+        self, model: Database, catalog_name: str | None, schema_name: str
+    ) -> None:
         """
         Accept only a schema that the schemas endpoint would list for this user.
 
@@ -192,16 +197,16 @@ class TablesDatabaseCommand(BaseCommand):
         view lookup is run.
         """
         try:
-            schemas = self._model.get_all_schema_names(
-                catalog=self._catalog_name,
-                cache=self._model.schema_cache_enabled,
-                cache_timeout=self._model.schema_cache_timeout or None,
+            schemas = model.get_all_schema_names(
+                catalog=catalog_name,
+                cache=model.schema_cache_enabled,
+                cache_timeout=model.schema_cache_timeout or None,
                 force=self._force,
             )
             accessible = schema_name in schemas and bool(
                 security_manager.get_schemas_accessible_by_user(
-                    self._model,
-                    self._catalog_name,
+                    model,
+                    catalog_name,
                     {schema_name},
                 )
             )

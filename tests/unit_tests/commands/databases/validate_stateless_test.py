@@ -1,0 +1,213 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""
+SIP-99C (#47688): ``validate()`` must not mutate command state.
+
+Each database command used to load its model (and, for some, extra resolved
+values) onto ``self`` inside ``validate()``, so ``run()`` depended on
+``validate()`` having run first. ``validate()`` now delegates to a helper that
+returns what it loads, and ``run()`` calls that helper directly. These tests
+pin the invariant: calling ``validate()`` on a passing path leaves the
+instance ``__dict__`` unchanged.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+from pytest_mock import MockerFixture
+from sqlalchemy.orm.session import Session
+
+
+def test_delete_validate_is_stateless(
+    app_context: None, session: Session, mocker: MockerFixture
+) -> None:
+    from superset import db
+    from superset.commands.database.delete import DeleteDatabaseCommand
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.database import DatabaseDAO
+    from superset.daos.report import ReportScheduleDAO
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="stateless_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    mocker.patch.object(DatabaseDAO, "find_by_id", return_value=database)
+    mocker.patch.object(ReportScheduleDAO, "find_by_database_id", return_value=[])
+
+    command = DeleteDatabaseCommand(database.id)
+    before = dict(command.__dict__)
+    command.validate()
+    assert command.__dict__ == before
+    assert "_model" not in command.__dict__
+
+
+def test_encrypted_extra_hints_validate_is_stateless(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.database.encrypted_extra_hints import (
+        GetEncryptedExtraHintsCommand,
+    )
+
+    mocker.patch(
+        "superset.commands.database.encrypted_extra_hints.DatabaseDAO.find_by_id",
+        return_value=MagicMock(),
+    )
+    command = GetEncryptedExtraHintsCommand(1)
+    before = dict(command.__dict__)
+    command.validate()
+    assert command.__dict__ == before
+    assert "_model" not in command.__dict__
+
+
+def test_validate_sql_validate_is_stateless(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.database.validate_sql import ValidateSQLCommand
+
+    model = MagicMock()
+    model.db_engine_spec.engine = "postgresql"
+    mocker.patch(
+        "superset.commands.database.validate_sql.DatabaseDAO.find_by_id",
+        return_value=model,
+    )
+    mocker.patch.dict(
+        "superset.commands.database.validate_sql.app.config",
+        {"SQL_VALIDATORS_BY_ENGINE": {"postgresql": "PostgreSQLValidator"}},
+    )
+    mocker.patch(
+        "superset.commands.database.validate_sql.get_validator_by_name",
+        return_value=MagicMock(),
+    )
+
+    command = ValidateSQLCommand(1, {"sql": "SELECT 1"})
+    before = dict(command.__dict__)
+    command.validate()
+    assert command.__dict__ == before
+    assert "_model" not in command.__dict__
+    assert "_validator" not in command.__dict__
+
+
+def test_tables_validate_is_stateless(app_context: None, mocker: MockerFixture) -> None:
+    from superset.commands.database.tables import TablesDatabaseCommand
+
+    mocker.patch(
+        "superset.commands.database.tables.DatabaseDAO.find_by_id",
+        return_value=MagicMock(),
+    )
+    # schema_name=None short-circuits the schema access check, so validate()
+    # only resolves the catalog/schema (into locals) without touching self.
+    command = TablesDatabaseCommand(1, "catalog1", None, False)
+    before = dict(command.__dict__)
+    command.validate()
+    assert command.__dict__ == before
+    assert "_model" not in command.__dict__
+
+
+def test_oauth2_store_validate_is_stateless(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.database.oauth2 import OAuth2StoreTokenCommand
+    from superset.extensions import security_manager
+
+    mocker.patch(
+        "superset.commands.database.oauth2.decode_oauth2_state",
+        return_value={"user_id": 1, "database_id": 1, "tab_id": "t"},
+    )
+    mocker.patch("superset.commands.database.oauth2.get_user_id", return_value=1)
+    mocker.patch.object(security_manager, "is_guest_user", return_value=False)
+    mocker.patch(
+        "superset.commands.database.oauth2.DatabaseUserOAuth2TokensDAO.get_database",
+        return_value=MagicMock(),
+    )
+
+    command = OAuth2StoreTokenCommand({"state": "encoded"})  # type: ignore[arg-type]
+    before = dict(command.__dict__)
+    command.validate()
+    assert command.__dict__ == before
+    assert "_state" not in command.__dict__
+    assert "_database" not in command.__dict__
+
+
+def test_oauth2_delete_validate_is_stateless(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.database.oauth2 import OAuth2DeleteTokensCommand
+
+    mocker.patch(
+        "superset.commands.database.oauth2.DatabaseDAO.find_by_id",
+        return_value=MagicMock(),
+    )
+    mocker.patch(
+        "superset.commands.database.oauth2.DatabaseUserOAuth2TokensDAO"
+        ".find_by_database_and_ids",
+        return_value=[MagicMock()],
+    )
+
+    command = OAuth2DeleteTokensCommand(1, token_ids=[7])
+    before = dict(command.__dict__)
+    command.validate()
+    assert command.__dict__ == before
+    assert "_database" not in command.__dict__
+    assert "_tokens" not in command.__dict__
+
+
+def test_sync_permissions_validate_is_stateless(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    from superset.commands.database.sync_permissions import SyncPermissionsCommand
+    from superset.extensions import security_manager
+
+    db_connection = MagicMock()
+    mocker.patch.object(
+        security_manager, "get_user_by_username", return_value=MagicMock(id=101)
+    )
+    mocker.patch("superset.commands.database.sync_permissions.ping", return_value=True)
+
+    command = SyncPermissionsCommand(1, "admin", db_connection=db_connection)
+    before = dict(command.__dict__)
+    command.validate()
+    assert command.__dict__ == before
+    # the resolved user id is returned, never stashed
+    assert "_user_id" not in command.__dict__
+
+
+def test_upload_validate_is_stateless(app_context: None, mocker: MockerFixture) -> None:
+    from superset.commands.database.uploaders.base import UploadCommand
+
+    model = MagicMock()
+    model.db_engine_spec.supports_file_upload = True
+    model.get_default_catalog.return_value = None
+    model.get_default_schema.return_value = None
+    mocker.patch(
+        "superset.commands.database.uploaders.base.DatabaseDAO.find_by_id",
+        return_value=model,
+    )
+    mocker.patch(
+        "superset.commands.database.uploaders.base.schema_allows_file_upload",
+        return_value=True,
+    )
+
+    command = UploadCommand(
+        model_id=1, table_name="t", file=None, schema="s", reader=MagicMock()
+    )
+    before = dict(command.__dict__)
+    command.validate()
+    assert command.__dict__ == before
+    assert "_model" not in command.__dict__
