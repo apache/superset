@@ -4568,6 +4568,36 @@ def test_query_context_modified_orderby_saved_sort_metric_null_direction_ascendi
     assert query_context_modified(query_context) is modified
 
 
+@pytest.mark.parametrize("order_desc", [0, ""])
+@pytest.mark.parametrize(
+    "ascending,modified",
+    [
+        (True, False),
+        (False, True),
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_falsy_direction_ascending(
+    mocker: MockerFixture,
+    order_desc: Any,
+    ascending: bool,
+    modified: bool,
+) -> None:
+    """
+    Test that a saved falsy, non-boolean order_desc sorts ascending.
+
+    The query builders negate order_desc by truthiness, so a saved ``0`` or
+    ``""`` sorts ascending just as ``false`` does.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, ascending)],
+        order_desc=None,
+    )
+    query_context.slice_.params_dict["order_desc"] = order_desc
+
+    assert query_context_modified(query_context) is modified
+
+
 def test_query_context_modified_orderby_saved_sort_metric_direction_blocked(
     mocker: MockerFixture,
 ) -> None:

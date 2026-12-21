@@ -1696,10 +1696,9 @@ def _collect_stored_orderby_entries(
         )
     # The frontend fills a missing ``order_desc`` with its control default
     # (descending) before building the query, for every chart type. It leaves
-    # a saved ``null`` as is, and the query builders negate that to ascending.
-    order_desc = stored_chart.params_dict.get("order_desc", True)
-    if not isinstance(order_desc, bool):
-        order_desc = False if order_desc is None else True
+    # a saved ``null`` as is, and the query builders negate it by truthiness,
+    # so ``null``, ``0`` and ``""`` all sort ascending.
+    order_desc = bool(stored_chart.params_dict.get("order_desc", True))
     for key in ("series_limit_metric", "timeseries_limit_metric"):
         for metric in _metric_control_values(stored_chart.params_dict.get(key)):
             allowed.add(freeze_value([metric, not order_desc]))
