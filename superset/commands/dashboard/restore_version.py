@@ -36,6 +36,7 @@ from superset.extensions import db
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.time_range_limits.policy import check_restored_limits
+from superset.versioning.baseline import OPERATION_DELETE
 from superset.versioning.restore import ChartPurgedDuringRestoreError, RestoreResult
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -69,12 +70,19 @@ class RestoreDashboardVersionCommand(BaseRestoreVersionCommand):
         ver_cls = version_class(Dashboard)
         snapshot = (
             db.session.query(ver_cls)
-            .filter(ver_cls.id == entity.id, ver_cls.transaction_id == transaction_id)
+            .filter(
+                ver_cls.id == entity.id,
+                ver_cls.uuid == entity.uuid,
+                ver_cls.transaction_id == transaction_id,
+            )
             .one_or_none()
         )
-        if snapshot is not None and not DashboardDAO.validate_update_slug_uniqueness(
-            entity.id, snapshot.slug
-        ):
+        if snapshot is None or snapshot.operation_type == OPERATION_DELETE:
+            # No snapshot row, or a DELETE version (never a valid restore
+            # target): the restore engine reports not-found, so the
+            # identity check must not pre-empt it with a conflict.
+            return
+        if not DashboardDAO.validate_update_slug_uniqueness(entity.id, snapshot.slug):
             raise DashboardSlugConflictError()
 
     def _before_revert(self, entity: Dashboard) -> str | None:
