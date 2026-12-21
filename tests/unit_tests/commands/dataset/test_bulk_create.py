@@ -139,7 +139,11 @@ def test_bulk_registration_commits_each_table_independently() -> None:
     datasets[1].fetch_metadata.side_effect = SupersetException("metadata failed")
     with (
         Flask(__name__).app_context(),
-        patch("superset.commands.dataset.create.CreateDatasetCommand.validate"),
+        patch(
+            "superset.commands.dataset.create."
+            "CreateDatasetCommand._validated_properties",
+            return_value={},
+        ),
         patch(
             "superset.commands.dataset.create.DatasetDAO.create", side_effect=datasets
         ),
