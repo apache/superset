@@ -585,7 +585,7 @@ async def _query_dataset(  # noqa: C901
                 )
                 if grain_column is None:
                     main_col = getattr(dataset, "main_dttm_col", None)
-                    if main_col and main_col in dttm_cols:
+                    if main_col and main_col in dttm_cols and main_col in valid_columns:
                         grain_column = main_col
             if grain_column is None:
                 return DatasetError.create(
