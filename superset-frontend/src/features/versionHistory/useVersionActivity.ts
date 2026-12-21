@@ -283,14 +283,14 @@ export function useVersionActivity(
     }
   }, [applyRecords, count, entityType, include, page, q, uuid]);
 
-  // A refresh follows a write (save, restore, or a 412 restore), so the
-  // validator held is no longer trusted: drop it until the new probe lands.
+  // A refresh follows a write (save, restore, or a 412 restore). The
+  // validator held stays until the new probe replaces it: if it is outdated,
+  // a restore sent with it can only 412. Dropping it would let a restore
+  // made while the probe is in flight, or after it fails, go out without
+  // If-Match and overwrite the save a 412 just reported.
   const refresh = useCallback(() => {
-    if (uuid) {
-      dispatch(versionEtagLoaded(uuid, undefined));
-    }
     fetchPage(0, true);
-  }, [dispatch, fetchPage, uuid]);
+  }, [fetchPage]);
 
   // A restore from this entity's history came back 412: reload so the
   // "Current version" label and the ETag a retry sends are current. The

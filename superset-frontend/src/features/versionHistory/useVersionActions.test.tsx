@@ -434,8 +434,9 @@ test('a 412 explains the chart moved on and refreshes the history', async () => 
   expect(
     screen.getByText(
       'This was saved after the version history loaded, so the restore was ' +
-        'cancelled to keep that save. The version history now shows the ' +
-        'latest version; choose the version to restore again.',
+        'cancelled to keep that save. Reopen or refresh the version ' +
+        'history to see the latest version, then choose the version to ' +
+        'restore again.',
     ),
   ).toBeInTheDocument();
   expect(mockToasts.addDangerToast).not.toHaveBeenCalled();

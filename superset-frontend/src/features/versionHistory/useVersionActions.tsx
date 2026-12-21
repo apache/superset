@@ -242,9 +242,9 @@ export function useVersionActions(
           okButtonProps: { danger: true, className: 'btn-danger' },
           content: t(
             'This was saved after the version history loaded, so the ' +
-              'restore was cancelled to keep that save. The version history ' +
-              'now shows the latest version; choose the version to restore ' +
-              'again.',
+              'restore was cancelled to keep that save. Reopen or refresh ' +
+              'the version history to see the latest version, then choose ' +
+              'the version to restore again.',
           ),
         });
         return;

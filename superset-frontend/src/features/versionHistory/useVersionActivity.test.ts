@@ -232,8 +232,38 @@ test('a stale signal for this entity refreshes the history and its ETag', async 
 
   await waitFor(() => expect(etagDispatches('uuid-1', '"live-101"')).toBe(1));
   expect(mockedFetchActivity).toHaveBeenCalledTimes(4);
-  // The refresh drops the old validator before the new read lands.
-  expect(etagDispatches('uuid-1', undefined)).toBe(2);
+  // The old validator stays until the new one replaces it: a retry made
+  // meanwhile 412s again instead of going out unconditional.
+  expect(etagDispatches('uuid-1', undefined)).toBe(1);
+});
+
+test('a refresh whose probe fails keeps the previous ETag', async () => {
+  // After a 412 the refresh probe can fail. Clearing the validator then
+  // would let the next restore skip If-Match and overwrite the save the
+  // 412 just reported; the stale one can only 412, which is safe.
+  let failProbe = false;
+  mockedFetchActivity.mockImplementation(async (_type, _uuid, options) => {
+    if (options?.pageSize === 1) {
+      if (failProbe) {
+        throw new Error('probe failed');
+      }
+      return { count: 1, result: [record(100, 0)], etag: '"live-100"' };
+    }
+    return { count: 1, result: [record(100, 0)] };
+  });
+  const { result } = renderHook(() =>
+    useVersionActivity('chart', 'uuid-1', 'all'),
+  );
+  await waitFor(() => expect(etagDispatches('uuid-1', '"live-100"')).toBe(1));
+
+  failProbe = true;
+  act(() => result.current.refresh());
+  await waitFor(() =>
+    expect(result.current.currentVersionStatus).toBe('unavailable'),
+  );
+
+  // Only the initial entity load cleared it.
+  expect(etagDispatches('uuid-1', undefined)).toBe(1);
 });
 
 test('loadMore chases zero-yield pages until a new entry becomes visible', async () => {
