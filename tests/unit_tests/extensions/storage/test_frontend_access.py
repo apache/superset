@@ -250,8 +250,8 @@ def test_list_returns_encrypted_entries_like_get(
     """An encrypted shared entry marked `read` comes back from the list with
     the same value GET returns for it."""
     mock_get_ext.return_value = _extension()
-    # Encryption reads the dialect from `db.engine`, which this app doesn't
-    # register; point it at the test session's engine.
+    # The encrypt/decrypt path resolves `db.engine`, which this bare app never
+    # registers; the dialect itself is unused, so any engine will do.
     engine = patch.object(
         type(db), "engine", new_callable=PropertyMock, return_value=session.get_bind()
     )
@@ -272,19 +272,22 @@ def test_list_returns_encrypted_entries_like_get(
     assert b'"v"' not in row.value
 
     with engine:
-        _, got = _rest(storage_app, "get_persistent", "enc")
+        get_status, got = _rest(storage_app, "get_persistent", "enc")
         status, listed = _rest(storage_app, "list_persistent", query="?shared=true")
 
+    assert get_status == 200
     assert got["result"] == {"v": 1}
     assert status == 200
+    assert listed["count"] == 1
     assert listed["result"] == [
         {
             "key": "enc",
-            "value": got["result"],
-            "codec": got["codec"],
-            "isBinary": got["isBinary"],
+            "value": {"v": 1},
+            "codec": "json",
+            "isBinary": False,
         }
     ]
+    assert listed["result"][0]["value"] == got["result"]
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
