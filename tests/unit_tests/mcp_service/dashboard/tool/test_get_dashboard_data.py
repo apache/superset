@@ -232,6 +232,50 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
     assert {call.args[0].limit for call in mock_exec.call_args_list} == {100}
 
 
+@patch(
+    "superset.mcp_service.chart.tool.get_chart_data._get_chart_data",
+    new_callable=AsyncMock,
+)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_unapplied_filter_keys_are_reported_per_chart(
+    mock_dao, mock_inner, mcp_server
+):
+    """Keys get_chart_data cannot apply must not read as an applied filter."""
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    mock_inner.return_value = _chart_data(56, "Gender")
+    extra = {"time_compare": "1 year ago", "time_range": "Last week"}
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6, "applied_filters": {"56": extra}})
+
+    assert data["charts"][0]["ignored_extra_form_data_keys"] == ["time_compare"]
+
+
+@patch(
+    "superset.mcp_service.chart.tool.get_chart_data._get_chart_data",
+    new_callable=AsyncMock,
+)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_chart_with_only_unapplied_filter_keys_is_not_filtered(
+    mock_dao, mock_inner, mcp_server
+):
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    mock_inner.return_value = _chart_data(56, "Gender")
+
+    async with Client(mcp_server) as client:
+        data = await _call(
+            client,
+            {
+                "identifier": 6,
+                "applied_filters": {"56": {"time_compare": "1 year ago"}},
+            },
+        )
+
+    assert data["charts"][0]["filtered"] is False
+
+
 @patch(EXEC, new_callable=AsyncMock)
 @patch(DAO)
 @pytest.mark.asyncio
@@ -300,6 +344,25 @@ async def test_malformed_filter_is_recorded_not_fatal(mock_dao, mock_exec, mcp_s
     # The malformed chart never reaches execute_chart_data; the other still runs.
     assert {call.args[0].identifier for call in mock_exec.call_args_list} == {99}
     assert by_id[99]["error"] is None
+
+
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_malformed_filter_error_carries_the_validation_guidance(
+    mock_dao, mock_exec, mcp_server
+):
+    """The caller must be able to fix an applied_filters entry it got wrong."""
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    bad = {"filters": [{"col": "country"}]}
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6, "applied_filters": {"56": bad}})
+
+    chart = data["charts"][0]
+    assert "filters must be a list of objects" in chart["error"]
+    assert chart["error_type"] == "ValidationError"
+    mock_exec.assert_not_called()
 
 
 @patch(DAO)
@@ -543,7 +606,7 @@ def test_rejects_bool_identifier():
     ],
 )
 def test_completeness(row_count, source_total, limit, expected):
-    from superset.mcp_service.dashboard.tool.get_dashboard_data import _completeness
+    from superset.mcp_service.chart.tool.get_chart_data import _completeness
 
     assert _completeness(row_count, source_total, limit) == expected
 
@@ -884,7 +947,7 @@ def test_row_preserving_operations_keep_completeness_checks(operation: str) -> N
 
 def test_post_processing_classification_covers_registry() -> None:
     """New registry operations require an explicit audit but default to caution."""
-    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+    from superset.mcp_service.chart.tool.get_chart_data import (
         _ROW_PRESERVING_OPERATIONS,
     )
     from superset.utils.pandas_postprocessing import OPERATIONS

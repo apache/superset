@@ -1734,6 +1734,36 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return TimestampExpression(time_expr, col, type_=col.type)
 
     @classmethod
+    def get_string_to_timestamp_template(cls, pdf: str | None) -> str | None:
+        """
+        SQL template converting a temporal string column (``{col}``) stored in
+        the ``python_date_format`` ``pdf`` to a timestamp, or ``None`` when the
+        engine has no conversion for that format.
+
+        Where this answers, a column may use a non-ISO ``python_date_format``
+        (e.g. ``%d/%m/%Y``), and time range filters compare it through this
+        conversion instead of as text. Elsewhere only formats that render ISO
+        8601, whose text sorts in date order, are accepted.
+        """
+        return None
+
+    @classmethod
+    def is_string_column_type(
+        cls, native_type: str | None, db_extra: dict[str, Any] | None = None
+    ) -> bool:
+        """
+        Whether ``native_type`` is a string type, the columns
+        `get_string_to_timestamp_template` converts.
+        """
+        column_spec = (
+            cls.get_column_spec(native_type, db_extra=db_extra) if native_type else None
+        )
+        sqla_type = column_spec.sqla_type if column_spec else None
+        return isinstance(sqla_type, types.String) or (
+            isinstance(sqla_type, type) and issubclass(sqla_type, types.String)
+        )
+
+    @classmethod
     def get_temporal_column_shift_expr(
         cls,
         col: ColumnClause,
