@@ -62,7 +62,7 @@ git diff upstream/master
 
 #### Auto-Assignment
 
-GitHub will automatically request reviews based on CODEOWNERS file.
+CI requests reviews based on the paths a PR changes. The reviewers for each path-based label are listed on the project wiki (see [Automatically Applied Labels](./guidelines.md#automatically-applied-labels)), and a review is requested from them when the PR gets that label. Changes under `.github/`, `scripts/` or `.asf.yaml` also need an approval from someone listed for that path in `.github/CODEOWNERS`, and GitHub requests those reviews automatically.
 
 #### Manual Assignment
 
@@ -244,9 +244,8 @@ If no response after 3 days:
 
 #### Minimum Requirements
 
-- **1 approval** from a committer for minor changes
-- **2 approvals** for significant features
-- **3 approvals** for breaking changes
+- **1 approval** from a committer is required on every PR (enforced by `.asf.yaml`)
+- Reviewers may ask for additional approvals on large or risky changes
 
 #### Special Cases
 
@@ -265,9 +264,7 @@ If no response after 3 days:
 
 #### Merge Methods
 
-- **Squash and merge**: Default for feature PRs
-- **Rebase and merge**: For clean history
-- **Create merge commit**: Rarely used
+- **Squash and merge**: the only method enabled for this repository
 
 #### Merge Checklist
 

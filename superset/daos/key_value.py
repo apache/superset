@@ -49,8 +49,9 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         if lock is not None:
             # A locking read also returns the latest committed row under
             # REPEATABLE READ, where a plain SELECT would keep using the
-            # transaction's earlier snapshot.
-            query = lock.apply(query)
+            # transaction's earlier snapshot. ``populate_existing`` refreshes an
+            # entry already loaded in this session with the locked row.
+            query = lock.apply(query).populate_existing()
         return query.first()
 
     @classmethod
