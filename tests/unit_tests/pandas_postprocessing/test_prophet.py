@@ -538,6 +538,37 @@ def test_prophet_forecast_continues_at_period_start(
             [datetime(2025, 8, 15), datetime(2025, 11, 15), datetime(2026, 2, 15)],
             [datetime(2026, 5, 15), datetime(2026, 8, 15)],
         ),
+        # Month-end labels ending in a 30-day month stay on the month end,
+        # which a history ending on the 31st cannot tell apart.
+        (
+            "P1M",
+            [datetime(2022, 4, 30), datetime(2022, 5, 31), datetime(2022, 6, 30)],
+            [datetime(2022, 7, 31), datetime(2022, 8, 31)],
+        ),
+        # Years keep the day of the month too: a leap day lands on February 28
+        # in common years and comes back in the next leap year.
+        (
+            "P1Y",
+            [datetime(2022, 2, 28), datetime(2023, 2, 28), datetime(2024, 2, 29)],
+            [
+                datetime(2025, 2, 28),
+                datetime(2026, 2, 28),
+                datetime(2027, 2, 28),
+                datetime(2028, 2, 29),
+            ],
+        ),
+        # Month-end buckets labelled in a dataset timezone west of UTC: each
+        # UTC month end is shown as the evening before it, more than a day
+        # ahead of the next month start.
+        (
+            "P1M",
+            [
+                datetime(2022, 4, 29, 19),
+                datetime(2022, 5, 30, 19),
+                datetime(2022, 6, 29, 19),
+            ],
+            [datetime(2022, 7, 30, 19), datetime(2022, 8, 30, 19)],
+        ),
         # Month buckets resampled to month end before the forecast.
         (
             "P1M",
@@ -561,13 +592,15 @@ def test_prophet_forecast_continues_at_period_start(
         ),
     ],
 )
-def test_prophet_forecast_keeps_the_history_offset_from_period_start(
+def test_prophet_forecast_keeps_the_history_position_in_its_period(
     time_grain: str,
     history: list[datetime],
     expected_forecast: list[datetime],
 ) -> None:
-    """Forecast points keep the history's offset from the period boundary, so
-    the first one never lands inside the last period of history."""
+    """Forecast points keep the history's place in its period: its offset from
+    the period boundary when labelled just ahead of one, otherwise its day of
+    the month (or weekday and time), so the first one never lands inside the
+    last period of history."""
     df = prophet(
         df=pd.DataFrame({DTTM_ALIAS: history, "x": [1.0, 2.0, 3.0]}),
         time_grain=time_grain,
