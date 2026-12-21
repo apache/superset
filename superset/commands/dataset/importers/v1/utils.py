@@ -723,10 +723,13 @@ def _rls_filters_to_link(
     ``dataset`` is ``None`` for a dataset the import will create, or one the
     user may not see links of (see ``import_dataset``).
 
-    The permission check comes first, then the access check for each rule, so
-    a user who may not change RLS rules, or cannot access the dataset or the
-    rule's tables, learns nothing about a rule's subjects or group from the
-    refusals below.
+    The permission check comes first, for all the rules. The access check is
+    then made for each rule, before that rule's own refusals, so a user who
+    may not change RLS rules, or cannot access the dataset or that rule's
+    tables, learns nothing about that rule's subjects or group. With several
+    rules, a refusal for one rule can still come before the access check of
+    another, depending on the order the rules are read in; each rule's
+    refusal is only reached once its own tables pass.
 
     :raises ForbiddenError: if the user may not change RLS rules
     :raises ImportRefusedError: if a rule cannot protect the dataset as named
