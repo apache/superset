@@ -40,7 +40,11 @@ from superset.tags.models import (
     user_favorite_tag_table,
 )
 from superset.utils import json
-from tests.integration_tests.base_tests import subjects_from_users, SupersetTestCase
+from tests.integration_tests.base_tests import (
+    capture_statements,
+    subjects_from_users,
+    SupersetTestCase,
+)
 from tests.integration_tests.constants import (
     ADMIN_USERNAME,
     ALPHA_USERNAME,
@@ -209,6 +213,27 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         # cleanup
         db.session.delete(tag)
         db.session.commit()
+
+    @pytest.mark.usefixtures("create_tags")
+    def test_get_list_tag_statement_count_is_per_page(self):
+        """
+        Tag API: Test get list does not run a statement per row
+        """
+        self.login(ADMIN_USERNAME)
+
+        def get_list(page_size: int):
+            query = {"page_size": page_size}
+            return self.client.get(f"api/v1/tag/?q={rison.dumps(query)}")
+
+        get_list(1)
+        counts = {}
+        for page_size in (1, TAGS_FIXTURE_COUNT):
+            with capture_statements() as statements:
+                rv = get_list(page_size)
+            assert rv.status_code == 200
+            assert len(json.loads(rv.data.decode("utf-8"))["result"]) == page_size
+            counts[page_size] = len(statements)
+        assert counts[1] == counts[TAGS_FIXTURE_COUNT]
 
     @pytest.mark.usefixtures("create_tags")
     def test_get_list_tag(self):

@@ -1652,7 +1652,7 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
             empty part, or names a table outside the allowed set
         :raises ValueError: If the name has a catalog part
         """
-        table = partition_macro_table(table_name)
+        table = partition_macro_table(table_name, self.engine)
         if table.catalog is not None:
             raise ValueError(
                 "Partition macros take a table name as `schema.table` or `table`"

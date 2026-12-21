@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-19 08:12+0000\n"
+"POT-Creation-Date: 2026-12-20 10:12-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5478,10 +5478,16 @@ msgstr ""
 msgid "Dark Cyan"
 msgstr ""
 
+msgid "Dark (inactive)"
+msgstr ""
+
 msgid "Dark mode"
 msgstr ""
 
-msgid "Dark mode is turned off by the THEME_DARK configuration setting, so a system dark theme would have no effect"
+msgid "Dark mode is turned off for this deployment, so a dark theme cannot be applied"
+msgstr ""
+
+msgid "Dark mode is turned off for this deployment, so a system dark theme would have no effect"
 msgstr ""
 
 msgid "Dashboard"
@@ -5988,6 +5994,10 @@ msgid "Decides which column or measure to sort the base axis by."
 msgstr ""
 
 msgid "Decimal character"
+msgstr ""
+
+#, python-format
+msgid "Decimal degrees, %s to %s"
 msgstr ""
 
 msgid "Deck.gl Layer Visibility"
@@ -7337,6 +7347,12 @@ msgstr ""
 msgid "Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 hours\"). The number can be up to 4 digits (1 to 9999), and the range cannot reach before year 1."
 msgstr ""
 
+msgid "Enter decimal degrees (for example 40.7128), not degrees, minutes and seconds. Latitude ranges from -90 to 90."
+msgstr ""
+
+msgid "Enter decimal degrees (for example 40.7128), not degrees, minutes and seconds. Longitude ranges from -180 to 180."
+msgstr ""
+
 msgid "Enter duration in seconds"
 msgstr ""
 
@@ -7578,6 +7594,9 @@ msgid "Estimate selected query cost"
 msgstr ""
 
 msgid "Estimate the cost before running a query"
+msgstr ""
+
+msgid "Estimated output rows"
 msgstr ""
 
 msgid "Event"
@@ -8417,7 +8436,7 @@ msgstr ""
 msgid "Font size for the smallest value in the list"
 msgstr ""
 
-msgid "For BigQuery, Presto, Trino, Postgres, Oracle and Snowflake, shows a button to compute cost before running a query."
+msgid "For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid "For Trino, describe full schemas of nested ROW types, expanding them with dotted paths"
@@ -11968,6 +11987,9 @@ msgstr ""
 msgid "Options outside the time range limit are disabled."
 msgstr ""
 
+msgid "Options unavailable: the semantic view has changed"
+msgstr ""
+
 msgid "Or choose from all databases"
 msgstr ""
 
@@ -12423,6 +12445,9 @@ msgid "Placements you edited were changed since your revision."
 msgstr ""
 
 msgid "Plain"
+msgstr ""
+
+msgid "Please check your connection details and database settings, and ensure that your database is accepting connections, then try connecting again."
 msgstr ""
 
 msgid "Please check your query and confirm that all template parameters are surround by double braces, for example, \"{{ ds }}\". Then, try running your query again."
@@ -15752,6 +15777,9 @@ msgstr ""
 msgid "Start-to-end duration."
 msgstr ""
 
+msgid "Start-up cost"
+msgstr ""
+
 msgid "Started"
 msgstr ""
 
@@ -17823,6 +17851,9 @@ msgstr ""
 msgid "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter specific parameters."
 msgstr ""
 
+msgid "This Snowflake account is suspended due to a lack of payment method. Please contact your Snowflake account administrator."
+msgstr ""
+
 #, python-format
 msgid "This action will permanently delete %s."
 msgstr ""
@@ -18138,6 +18169,9 @@ msgstr ""
 msgid "This is the default dark theme"
 msgstr ""
 
+msgid "This is the default dark theme, which has no effect while dark mode is turned off for this deployment"
+msgstr ""
+
 msgid "This is the default folder"
 msgstr ""
 
@@ -18316,9 +18350,6 @@ msgid "This semantic view does not support server pagination."
 msgstr ""
 
 msgid "This session has encountered an interruption, and some controls may not work as intended. If you are the developer of this app, please check that the guest token is being generated correctly."
-msgstr ""
-
-msgid "This Snowflake account is suspended due to a lack of payment method. Please contact your Snowflake account administrator."
 msgstr ""
 
 msgid "This storage entry cannot be changed through the REST API."
@@ -18806,6 +18837,9 @@ msgid "Total angle covered by the chart, in degrees. 360° draws a full circle a
 msgstr ""
 
 msgid "Total color"
+msgstr ""
+
+msgid "Total cost"
 msgstr ""
 
 msgid "Total label"
@@ -19927,10 +19961,6 @@ msgid "We can't seem to resolve the column \"%(column_name)s\"."
 msgstr ""
 
 msgid "We couldn’t load the filters from this link, so you’re seeing the default view."
-msgstr ""
-
-#, python-format
-msgid "We have the following keys: %s"
 msgstr ""
 
 msgid "We were unable to activate or deactivate this report."

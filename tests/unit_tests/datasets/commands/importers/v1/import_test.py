@@ -1376,9 +1376,9 @@ def test_import_dataset_params_checked_as_execution_reads_them(
 ) -> None:
     """
     The import stores a config's params as ``json.dumps(params)`` and
-    execution reads them back with ``json_to_dict``, which rewrites ``", }"``
-    even inside a string value. The check must see what execution will see,
-    or it authorizes a branch of the template that never runs.
+    execution reads them back with ``json_to_dict``. A string value holding
+    ``", }"`` must reach the check exactly as execution will read it, or it
+    authorizes a branch of the template that never runs.
     """
     existing, _ = _existing_dataset()
     binding_checks = _record_binding_checks(mocker)
@@ -1386,14 +1386,14 @@ def test_import_dataset_params_checked_as_execution_reads_them(
     import_dataset(
         _overwrite_config(
             existing,
-            sql="SELECT * FROM {{ 'secret_t' if p == 'x}' else 'ok_t' }}",
+            sql="SELECT * FROM {{ 'secret_t' if p == 'x, }' else 'ok_t' }}",
             template_params={"p": "x, }"},
         ),
         overwrite=True,
     )
 
     assert len(binding_checks) == 1
-    assert binding_checks[0]["template_params"] == {"p": "x}"}
+    assert binding_checks[0]["template_params"] == {"p": "x, }"}
 
 
 @pytest.mark.parametrize(
