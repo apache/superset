@@ -39,6 +39,7 @@ jobs:
     permissions:
       contents: read # check out the script
       discussions: write # number, label, move, comment on and close SIP discussions
+      issues: read # search SIP issues: their numbers stay taken, and they're reported until converted
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
