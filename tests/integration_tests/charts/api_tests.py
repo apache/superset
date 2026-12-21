@@ -30,6 +30,7 @@ from flask_babel import lazy_gettext as _
 from parameterized import parameterized
 from sqlalchemy import and_
 from sqlalchemy.sql import func
+from werkzeug.test import TestResponse
 
 from superset.charts.schemas import chart_get_list_schema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
@@ -2186,6 +2187,54 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
                 db.session.delete(chart)
             for table in tables:
                 db.session.delete(table)
+            db.session.delete(database)
+            db.session.commit()
+
+    def test_get_list_chart_statement_count_is_per_page(self) -> None:
+        """
+        Chart API: Test get list does not run a statement per row
+        """
+        admin = self.get_user("admin")
+        database = Database(
+            database_name="per_page_database", sqlalchemy_uri="sqlite://"
+        )
+        db.session.add(database)
+        db.session.flush()
+        # One dataset for every chart: row level filters are fetched once per
+        # dataset, so a shared dataset isolates the per-row costs.
+        table = SqlaTable(table_name="per_page_table", database=database)
+        db.session.add(table)
+        db.session.commit()
+        charts = [
+            self.insert_chart(f"per_page{cx}", [admin.id], table.id)
+            for cx in range(CHARTS_FIXTURE_COUNT)
+        ]
+        page_sizes = (1, CHARTS_FIXTURE_COUNT)
+
+        def get_list(page_size: int) -> TestResponse:
+            query = {
+                "page_size": page_size,
+                "filters": [{"col": "slice_name", "opr": "sw", "value": "per_page"}],
+            }
+            return self.client.get(f"api/v1/chart/?q={rison.dumps(query)}")
+
+        try:
+            self.login(ADMIN_USERNAME)
+            get_list(page_sizes[0])
+            counts = {}
+            for page_size in page_sizes:
+                with capture_statements() as statements:
+                    rv = get_list(page_size)
+                assert rv.status_code == 200
+                result = json.loads(rv.data.decode("utf-8"))["result"]
+                assert len(result) == page_size
+                assert all(chart["thumbnail_url"] for chart in result)
+                counts[page_size] = len(statements)
+            assert counts[page_sizes[0]] == counts[page_sizes[1]]
+        finally:
+            for chart in charts:
+                db.session.delete(chart)
+            db.session.delete(table)
             db.session.delete(database)
             db.session.commit()
 
