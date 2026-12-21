@@ -510,6 +510,12 @@ class WebDriverPlaywright(WebDriverProxy):
                     )
                 )
             except PlaywrightError as ex:
+                if is_browser_crash(ex):
+                    first_line = str(ex).partition("\n")[0]
+                    raise BrowserCrashedError(
+                        "Browser crashed while checking the rendered content "
+                        f"(possibly out of memory): {first_line}"
+                    ) from ex
                 has_rendered_content = False
                 logger.warning(
                     "report_capture_content_state_failed capture=standard%s",
