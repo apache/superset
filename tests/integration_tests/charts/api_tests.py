@@ -1721,8 +1721,9 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
     def test_cache_screenshot_in_progress_entry_without_digest_not_requeued(
         self, cache: SimpleCache, cache_task: mock.MagicMock
     ) -> None:
-        """A fresh in-progress entry is left alone even without a digest, so
-        polling ``cache_screenshot`` does not queue the render again."""
+        """A fresh in-progress entry is not force-rendered even without a
+        digest, so polling ``cache_screenshot`` does not restart a running
+        render. It pins the ``is_in_progress()`` gate, not the re-render."""
         self.login(ADMIN_USERNAME)
         chart = db.session.query(Slice).filter_by(slice_name="Girl Name Cloud").one()
         with override_user(self.get_user(ADMIN_USERNAME)):
