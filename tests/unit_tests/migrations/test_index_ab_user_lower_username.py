@@ -196,6 +196,9 @@ _PG_CREATE = (
     f"ON {migration.TABLE_NAME} (lower(username))"
 )
 _PG_DROP = f"DROP INDEX CONCURRENTLY IF EXISTS {migration.INDEX_NAME}"
+_PG_INVALID_PROBE = (
+    "SELECT 1 FROM pg_index WHERE indexrelid = to_regclass(:name) AND NOT indisvalid"
+)
 
 
 def test_postgres_upgrade_rebuilds_invalid_index(mocker: MockerFixture) -> None:
@@ -208,7 +211,7 @@ def test_postgres_upgrade_rebuilds_invalid_index(mocker: MockerFixture) -> None:
 
     assert [c.args[0] for c in op.execute.call_args_list] == [_PG_DROP, _PG_CREATE]
     query, params = op.get_bind.return_value.scalar.call_args.args
-    assert "indisvalid" in str(query)
+    assert str(query) == _PG_INVALID_PROBE
     assert params == {"name": migration.INDEX_NAME}
 
 
