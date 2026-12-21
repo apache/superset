@@ -689,6 +689,69 @@ class TestDashboardRestoreApi(SupersetTestCase):
         dashboard.dashboard_title = original_title
         db.session.commit()
 
+    def test_restore_refuses_slug_claimed_by_another_dashboard(self) -> None:
+        """Restoring a version whose slug another active dashboard has
+        since claimed must be refused with the slug-conflict error."""
+        from uuid import uuid4
+
+        from superset.daos.version import derive_version_uuid
+
+        _persist_fixture_state()
+        suffix = uuid4().hex[:8]
+        original_slug = f"restore-slug-{suffix}"
+        renamed_slug = f"restore-slug-{suffix}-renamed"
+
+        first = Dashboard(
+            dashboard_title=f"Restore slug {suffix}",
+            slug=original_slug,
+            published=True,
+        )
+        db.session.add(first)
+        db.session.commit()
+        first_id = first.id
+        first_uuid = first.uuid
+        assert first_uuid is not None
+
+        first.slug = renamed_slug
+        db.session.commit()
+        second = Dashboard(
+            dashboard_title=f"Restore slug claimant {suffix}",
+            slug=original_slug,
+            published=True,
+        )
+        db.session.add(second)
+        db.session.commit()
+        second_id = second.id
+
+        try:
+            ver_cls = version_class(Dashboard)
+            target_row = (
+                db.session.query(ver_cls)
+                .filter(ver_cls.id == first_id, ver_cls.slug == original_slug)
+                .order_by(ver_cls.transaction_id.asc())
+                .first()
+            )
+            assert target_row is not None
+            target_uuid = str(
+                derive_version_uuid(first_uuid, target_row.transaction_id)
+            )
+
+            self.login(ADMIN_USERNAME)
+            rv = self._restore(str(first_uuid), target_uuid)
+            assert rv.status_code == 422, rv.data
+            assert b"slug is now used by another active dashboard" in rv.data
+
+            db.session.expire_all()
+            first = db.session.query(Dashboard).filter(Dashboard.id == first_id).one()
+            assert first.slug == renamed_slug
+        finally:
+            db.session.rollback()
+            for dashboard_id in (first_id, second_id):
+                dashboard = db.session.get(Dashboard, dashboard_id)
+                if dashboard is not None:
+                    db.session.delete(dashboard)
+            db.session.commit()
+
 
 def _chart_layout(chart_ids: list[int]) -> dict[str, Any]:
     """Return a one-row dashboard layout holding *chart_ids* in order."""
