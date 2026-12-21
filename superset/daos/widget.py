@@ -22,6 +22,23 @@ from superset.daos.base import BaseDAO
 from superset.widgets.filters import WidgetFilter
 from superset.widgets.flags import widgets_enabled
 from superset.widgets.models import Widget
+from superset.widgets.validation import is_structural
+
+
+def _edited_widgets(widget_ids: Iterable[str]) -> list[Widget]:
+    """The saved widgets of ``widget_ids`` (UUIDs) the current user edits."""
+    if security_manager.is_guest_user():
+        return []
+    uuids: set[UUID] = set()
+    for widget_id in widget_ids:
+        try:
+            uuids.add(UUID(str(widget_id)))
+        except (TypeError, ValueError):
+            continue
+    if not uuids:
+        return []
+    widgets = db.session.query(Widget).filter(Widget.uuid.in_(uuids)).all()
+    return [widget for widget in widgets if security_manager.is_editor(widget)]
 
 
 def editor_widget_ids(widget_ids: Iterable[str]) -> set[str]:
@@ -35,20 +52,7 @@ def editor_widget_ids(widget_ids: Iterable[str]) -> set[str]:
     the change: ``WidgetDAO.editable_widget_ids`` the widget API's, a canvas
     its own ``Canvas`` permission.
     """
-    if security_manager.is_guest_user():
-        return set()
-    uuids: set[UUID] = set()
-    for widget_id in widget_ids:
-        try:
-            uuids.add(UUID(str(widget_id)))
-        except (TypeError, ValueError):
-            continue
-    if not uuids:
-        return set()
-    widgets = db.session.query(Widget).filter(Widget.uuid.in_(uuids)).all()
-    return {
-        str(widget.uuid) for widget in widgets if security_manager.is_editor(widget)
-    }
+    return {str(widget.uuid) for widget in _edited_widgets(widget_ids)}
 
 
 class WidgetDAO(BaseDAO[Widget]):
@@ -59,10 +63,15 @@ class WidgetDAO(BaseDAO[Widget]):
         """
         Those of the saved widgets ``widget_ids`` (UUIDs) the current user may
         change through the widget API: it is on, the user's role has
-        ``can_write`` on ``Widget``, and the user is an editor of the widget.
+        ``can_write`` on ``Widget``, the user is an editor of the widget, and
+        the widget isn't of a structural type, which the API doesn't change.
         """
         if not widgets_enabled() or not security_manager.can_access(
             "can_write", "Widget"
         ):
             return set()
-        return editor_widget_ids(widget_ids)
+        return {
+            str(widget.uuid)
+            for widget in _edited_widgets(widget_ids)
+            if not is_structural(widget.widget_type)
+        }

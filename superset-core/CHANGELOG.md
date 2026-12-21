@@ -86,7 +86,10 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `WidgetDAO.editable_widget_ids(widget_ids)` in `superset_core.widgets.daos`: those
   of some saved widgets the current user may change through the widget API, which
   takes the widget API being on (`WIDGETS` or `CANVAS`), `can_write` on `Widget`
-  and editorship of the widget.
+  and editorship of the widget. Widgets of a structural type are left out.
+- A widget type whose `WidgetBehavior.structural` is set can't be saved as a widget:
+  the widget API refuses to create or change a saved widget of that type. A canvas
+  stores such widgets on their placement.
 - `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
   read-only, before they save a canvas that changed a widget of that type, such
   as what it asks of viewers. No notes by default.

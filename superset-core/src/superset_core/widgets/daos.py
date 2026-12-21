@@ -57,7 +57,8 @@ class WidgetDAO(BaseDAO[WidgetModel]):
         is on (the ``WIDGETS`` or ``CANVAS`` feature flag), the user's role has
         ``can_write`` on ``Widget``, and the user is an editor of the widget,
         as an admin or through their user, roles or groups. Embedded guests
-        change none, and ids that name no widget are left out.
+        change none, and ids that name no widget are left out, as are widgets
+        of a structural type, which the widget API doesn't change.
 
         A canvas decides this for the widgets it places from editorship and
         its own ``Canvas`` permission instead, through

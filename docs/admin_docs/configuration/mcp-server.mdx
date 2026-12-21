@@ -817,8 +817,8 @@ and the scope alone decides:
 | SQL Lab (`execute_sql_query`: `execute_sql`, `get_chart_sql`) | `superset:write` | `superset:sqllab:write` |
 
 `<resource>` is one of `annotation`, `chart`, `dashboard`, `database`, `dataset`, `explore`,
-`query`, `report`, `role`, `rls`, `savedquery`, `sqllab`, `tag`, `task`, `theme` or `user`.
-Canvas and widget tools, and tools with no permission class (such as `health_check`,
+`query`, `report`, `role`, `rls`, `savedquery`, `sqllab`, `tag`, `task`, `theme`, `user` or
+`widget`. Canvas tools, and tools with no permission class (such as `health_check`,
 `get_instance_info`, `find_users` and `get_schema`), accept only the general scope.
 For example, a token with `superset:dashboard:read` can call read tools on dashboards but not on
 charts, and a token with only `superset:read` can't run SQL. `superset:write` does not include

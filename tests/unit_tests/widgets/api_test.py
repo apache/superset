@@ -197,7 +197,7 @@ def test_structural_widget_types_are_refused_with_the_reason(
             "widget_type": {
                 "/widgetType": [
                     f"{widget_type!r} is a structural widget type, which a canvas "
-                    "stores on its placement: it can't be saved as a widget"
+                    "stores on its placement, not as a saved widget"
                 ]
             }
         }

@@ -141,25 +141,32 @@ def checked_props(
     return upgraded
 
 
+def is_structural(widget_type: str, widget_types: WidgetTypes | None = None) -> bool:
+    """
+    Whether ``widget_type`` is registered as structural, a container or text,
+    which a canvas stores on its placement rather than as a saved widget.
+    """
+    widget_types = get_widget_types() if widget_types is None else widget_types
+    widget = widget_types.get(widget_type)
+    return widget is not None and widget.behavior.structural
+
+
 def check_entity_type(
     widget_type: str, widget_types: WidgetTypes | None = None
 ) -> None:
     """
-    Raise ``WidgetContentError`` when ``widget_type`` is structural, a
-    container or text: a canvas stores those on their placement, so no saved
-    widget can be one. A type that isn't registered passes here, so that a
-    widget whose extension is gone can still be renamed or shared;
-    ``entity_props`` refuses it where props are checked.
+    Raise ``WidgetContentError`` when ``widget_type`` is structural: the widget
+    API saves and changes no widget of such a type. A type that isn't
+    registered passes here, so that a widget whose extension is gone can still
+    be renamed or shared; ``entity_props`` refuses it where props are checked.
     """
-    widget_types = get_widget_types() if widget_types is None else widget_types
-    widget = widget_types.get(widget_type)
-    if widget is not None and widget.behavior.structural:
+    if is_structural(widget_type, widget_types):
         raise WidgetContentError(
             "widget_type",
             {
                 "/widgetType": [
                     f"{widget_type!r} is a structural widget type, which a canvas "
-                    "stores on its placement: it can't be saved as a widget"
+                    "stores on its placement, not as a saved widget"
                 ]
             },
         )

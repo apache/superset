@@ -16,14 +16,17 @@
 # under the License.
 """Tests for the saved widget commands, using real database rows."""
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine, event, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm.session import Session
+from superset_core.widgets import Widget as WidgetType, widget, WidgetBehavior
 
 from superset.commands.widget.create import CreateWidgetCommand
 from superset.commands.widget.delete import DeleteWidgetCommand
@@ -49,7 +52,7 @@ def structural_error(widget_type: str) -> dict[str, Any]:
         "widget_type": {
             "/widgetType": [
                 f"{widget_type!r} is a structural widget type, which a canvas "
-                "stores on its placement: it can't be saved as a widget"
+                "stores on its placement, not as a saved widget"
             ]
         }
     }
@@ -105,6 +108,65 @@ def test_create_refuses_a_structural_widget_type(
     assert tables.query(Widget).count() == 0
 
 
+class PanelControls(BaseModel):
+    title: str = ""
+
+
+@pytest.fixture
+def structural_extension_type() -> Iterator[str]:
+    """An extension's container type, registered through the real decorator."""
+    widget_type = "extensions.acme.layout.panel"
+
+    class Panel(WidgetType):
+        controls_class = PanelControls
+        behavior = WidgetBehavior(container=True, structural=True)
+
+    widget(widget_type=widget_type, name="Panel", description="A panel")(Panel)
+    yield widget_type
+    registry.pop(widget_type, None)
+
+
+def test_create_refuses_an_extension_type_that_is_structural(
+    tables: Session, make_user: MakeUser, structural_extension_type: str
+) -> None:
+    alice_user, _ = make_user("alice", "Gamma")
+    tables.commit()
+
+    with override_user(alice_user):
+        with pytest.raises(WidgetInvalidError) as excinfo:
+            CreateWidgetCommand(
+                {
+                    "widget_type": structural_extension_type,
+                    "name": "Totals",
+                    "props": {"title": "Totals"},
+                }
+            ).run()
+
+    assert excinfo.value.normalized_messages() == structural_error(
+        structural_extension_type
+    )
+    assert tables.query(Widget).count() == 0
+
+
+def test_update_refuses_structural_types_but_not_unregistered_ones(
+    tables: Session, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    alice_user, alice = make_user("alice", "Gamma")
+    tab = make_widget("Tab", editors=[alice], widget_type="tab", props={})
+    # Its extension is gone, so its type is no longer registered.
+    orphan = make_widget(
+        "Orphan", editors=[alice], widget_type="extensions.gone.kpi.kpi", props={}
+    )
+    tables.commit()
+
+    with override_user(alice_user):
+        with pytest.raises(WidgetInvalidError):
+            UpdateWidgetCommand(str(tab.uuid), {"name": "Renamed"}).run()
+        renamed = UpdateWidgetCommand(str(orphan.uuid), {"name": "Renamed"}).run()
+
+    assert renamed.name == "Renamed"
+
+
 @pytest.mark.parametrize("widget_type", STRUCTURAL_TYPES)
 def test_update_refuses_a_saved_widget_of_a_structural_type(
     tables: Session, make_user: MakeUser, make_widget: MakeWidget, widget_type: str
@@ -148,7 +210,10 @@ def test_create_refuses_what_a_canvas_would_refuse(
 
 
 def test_update_refuses_props_a_canvas_would_refuse(
-    tables: Session, make_user: MakeUser, make_widget: MakeWidget
+    tables: Session,
+    make_user: MakeUser,
+    make_widget: MakeWidget,
+    readable_datasets: None,
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
     widget = make_widget(
@@ -162,7 +227,7 @@ def test_update_refuses_props_a_canvas_would_refuse(
                 str(widget.uuid), {"props": {**TILE, "decimals": 99}}
             ).run()
 
-    assert "props" in excinfo.value.normalized_messages()
+    assert list(excinfo.value.normalized_messages()["props"]) == ["/props/decimals"]
     tables.refresh(widget)
     assert (widget.props, widget.revision) == (TILE, 1)
 
@@ -171,9 +236,7 @@ def test_update_bumps_the_revision(
     tables: Session, make_user: MakeUser, make_widget: MakeWidget
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
-    widget = make_widget(
-        "Notes", editors=[alice], widget_type="metric-tile", props=TILE
-    )
+    widget = make_widget("Notes", editors=[alice])
     tables.commit()
 
     with override_user(alice_user):
@@ -189,9 +252,7 @@ def test_update_rejects_a_stale_expected_revision(
     tables: Session, make_user: MakeUser, make_widget: MakeWidget
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
-    widget = make_widget(
-        "Notes", editors=[alice], widget_type="metric-tile", props=TILE
-    )
+    widget = make_widget("Notes", editors=[alice])
     tables.commit()
 
     with override_user(alice_user):
@@ -212,9 +273,7 @@ def test_update_detects_a_concurrent_write(
     make_widget: MakeWidget,
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
-    widget = make_widget(
-        "Notes", editors=[alice], widget_type="metric-tile", props=TILE
-    )
+    widget = make_widget("Notes", editors=[alice])
     tables.commit()
 
     # Another writer commits after the command has read the widget at revision
