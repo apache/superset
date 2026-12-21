@@ -701,6 +701,24 @@ function migrateQuery(
     );
 }
 
+function saveTabPosition(
+  tabViewId: string,
+  position: number,
+): Promise<unknown> {
+  return SupersetClient.put({
+    endpoint: encodeURI(`/tabstateview/${tabViewId}`),
+    postPayload: { extra_json: JSON.stringify({ position }) },
+  });
+}
+
+function addTabOrderErrorToast() {
+  return addDangerToast(
+    t(
+      'An error occurred while saving the tab order. Please contact your administrator.',
+    ),
+  );
+}
+
 /**
  * Persist QueryEditor from local storage to backend tab state.
  * This ensures that when new tabs are created, query editors are
@@ -757,6 +775,11 @@ export function syncQueryEditor(
         loaded: true,
         tabViewId: json.id.toString(),
       };
+      // Read from the store: the tab may have been dropped since this sync
+      // started, and drops skip tabs that have no backend id yet.
+      const position = getState().sqlLab.queryEditors.find(
+        ({ id }) => id === queryEditor.id,
+      )?.position;
       dispatch({
         type: MIGRATE_QUERY_EDITOR,
         oldQueryEditor: queryEditor,
@@ -774,6 +797,13 @@ export function syncQueryEditor(
         ...queriesToMigrate.map((query: Query) =>
           migrateQuery(query.id, newQueryEditor.tabViewId!, dispatch),
         ),
+        ...(position === undefined
+          ? []
+          : [
+              saveTabPosition(newQueryEditor.tabViewId, position).catch(() =>
+                dispatch(addTabOrderErrorToast()),
+              ),
+            ]),
       ]);
     } catch {
       return dispatch(
@@ -917,21 +947,10 @@ export function reorderQueryEditors(
         .map((qe, position) =>
           qe.inLocalStorage
             ? null
-            : SupersetClient.put({
-                endpoint: encodeURI(`/tabstateview/${qe.tabViewId ?? qe.id}`),
-                postPayload: { extra_json: JSON.stringify({ position }) },
-              }),
+            : saveTabPosition(qe.tabViewId ?? qe.id, position),
         )
         .filter(Boolean),
-    ).catch(() =>
-      dispatch(
-        addDangerToast(
-          t(
-            'An error occurred while saving the tab order. Please contact your administrator.',
-          ),
-        ),
-      ),
-    );
+    ).catch(() => dispatch(addTabOrderErrorToast()));
   };
 }
 

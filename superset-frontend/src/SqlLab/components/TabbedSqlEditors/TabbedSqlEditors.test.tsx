@@ -40,7 +40,10 @@ import ExtensionsLoader from 'src/extensions/ExtensionsLoader';
 import { SupersetClient } from '@superset-ui/core';
 import reducerIndex from 'spec/helpers/reducerIndex';
 
-const mockDndContextProps: { onDragEnd?: (event: DragEndEvent) => void } = {};
+const mockDndContextProps: {
+  onDragEnd?: (event: DragEndEvent) => void;
+  onDragStart?: jest.Mock;
+} = {};
 jest.mock('@dnd-kit/core', () => {
   const actual = jest.requireActual('@dnd-kit/core');
   const { createElement } = jest.requireActual('react');
@@ -50,7 +53,10 @@ jest.mock('@dnd-kit/core', () => {
       if (props.onDragEnd) {
         mockDndContextProps.onDragEnd = props.onDragEnd;
       }
-      return createElement(actual.DndContext, props);
+      return createElement(actual.DndContext, {
+        ...props,
+        onDragStart: () => mockDndContextProps.onDragStart?.(),
+      });
     },
   };
 });
@@ -503,4 +509,70 @@ test('dropping a tab on another moves it to that place', async () => {
     .filter(tab => !tab.classList.contains('ant-tabs-tab-remove'))
     .map(tab => tab.textContent);
   expect(names[0]).toContain(initialState.sqlLab.queryEditors[2].name);
+});
+
+// Presses on `target`, moves the pointer sideways by `distance` and releases.
+const dragBy = async (target: Element, distance: number) => {
+  // JSDOM may not implement PointerEvent, so build it from a MouseEvent.
+  const pointer = (type: string, clientX: number) =>
+    Object.defineProperty(
+      new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX,
+        clientY: 0,
+      }),
+      'isPrimary',
+      { value: true },
+    );
+  fireEvent(target, pointer('pointerdown', 100));
+  await act(async () => {
+    fireEvent(document, pointer('pointermove', 100 + distance));
+  });
+  await act(async () => {
+    fireEvent(document, pointer('pointermove', 100 + distance));
+  });
+  await act(async () => {
+    fireEvent(document, pointer('pointerup', 100 + distance));
+  });
+};
+
+const dragStartSetup = () => {
+  setup(undefined, initialState);
+  mockDndContextProps.onDragStart = jest.fn();
+  return {
+    dragStart: mockDndContextProps.onDragStart,
+    title: screen.getAllByTestId('sql-editor-tab-title')[0],
+  };
+};
+
+test('a tab drag starts only once the pointer moves past the threshold', async () => {
+  const { dragStart, title } = dragStartSetup();
+
+  await dragBy(title, 3);
+  expect(dragStart).not.toHaveBeenCalled();
+
+  await dragBy(title, 20);
+  expect(dragStart).toHaveBeenCalledTimes(1);
+});
+
+test('dragging inside the rename modal does not drag the tab', async () => {
+  const { dragStart, title } = dragStartSetup();
+  fireEvent.doubleClick(title);
+
+  await dragBy(await screen.findByTestId('rename-tab-input'), 20);
+  expect(dragStart).not.toHaveBeenCalled();
+});
+
+test('dragging inside the tab actions menu does not drag the tab', async () => {
+  const { dragStart, title } = dragStartSetup();
+  fireEvent.click(
+    title
+      .closest('[data-test="sql-editor-tab-header"]')!
+      .querySelector('button')!,
+  );
+
+  await dragBy(await screen.findByTestId('rename-tab-menu-option'), 20);
+  expect(dragStart).not.toHaveBeenCalled();
 });

@@ -43,17 +43,19 @@ export function dedupeTabHistory(tabHistory: string[]) {
  * object keyed by tab id, which iterates numeric ids in ascending order, so
  * put the backend's tabs back in its order, in the slots they already hold.
  * Editors the backend didn't send (only in localStorage) keep their place.
+ * A tab created in this session has its backend id in `tabViewId`.
  */
 function inBackendOrder(
   editors: QueryEditor[],
   tabStateIds: { id: number }[],
 ): QueryEditor[] {
   const order = new Map(tabStateIds.map(({ id }, index) => [`${id}`, index]));
+  const keyOf = ({ id, tabViewId }: QueryEditor) => tabViewId ?? id;
   const fromBackend = editors
-    .filter(({ id }) => order.has(id))
-    .sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+    .filter(editor => order.has(keyOf(editor)))
+    .sort((a, b) => order.get(keyOf(a))! - order.get(keyOf(b))!);
   return editors.map(editor =>
-    order.has(editor.id) ? fromBackend.shift()! : editor,
+    order.has(keyOf(editor)) ? fromBackend.shift()! : editor,
   );
 }
 

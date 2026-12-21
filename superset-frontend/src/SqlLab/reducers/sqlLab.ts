@@ -482,9 +482,11 @@ export default function sqlLabReducer(
       const rank = (id: string) => order.get(id) ?? Number.MAX_SAFE_INTEGER;
       return {
         ...state,
-        queryEditors: [...state.queryEditors].sort(
-          (a, b) => rank(a.id) - rank(b.id),
-        ),
+        queryEditors: [...state.queryEditors]
+          .sort((a, b) => rank(a.id) - rank(b.id))
+          .map((qe, position) =>
+            qe.inLocalStorage ? { ...qe, position } : qe,
+          ),
       };
     },
     [actions.SET_ACTIVE_QUERY_EDITOR]() {

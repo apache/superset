@@ -880,3 +880,16 @@ test('should keep query editors missing from a reorder at the end', () => {
   const newState = sqlLabReducer(state, action);
   expect(newState.queryEditors.map(({ id }) => id)).toEqual(['b', 'a', 'c']);
 });
+
+test('should remember where a tab without a backend id was dropped', () => {
+  const queryEditors = [
+    { ...initialState.queryEditors[0], id: 'a', inLocalStorage: false },
+    { ...initialState.queryEditors[0], id: 'b', inLocalStorage: true },
+  ];
+  const newState = sqlLabReducer(
+    { ...initialState, queryEditors },
+    { type: actions.REORDER_QUERY_EDITORS, queryEditorIds: ['b', 'a'] },
+  );
+  expect(newState.queryEditors[0]).toEqual({ ...queryEditors[1], position: 0 });
+  expect(newState.queryEditors[1]).toBe(queryEditors[0]);
+});

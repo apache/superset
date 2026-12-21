@@ -3058,6 +3058,7 @@ test('updates the tab state in the backend', async () => {
         sqlLab: {
           queries,
           tables,
+          queryEditors: [oldQueryEditor],
         },
       });
       const expectedActions = [
@@ -3136,6 +3137,7 @@ test('clears a deleted database before migrating the tab state', async () => {
         sqlLab: {
           queries: [],
           tables: [staleTable],
+          queryEditors: [oldQueryEditor],
           databases: { 1: {}, 99: {} },
         },
       });
@@ -3436,3 +3438,46 @@ test('reorderQueryEditors only reorders locally without backend persistence', as
     teardownBackendFlag();
   }
 });
+
+test.each([
+  { name: 'dropped before its first sync', position: 1, expected: [1] },
+  { name: 'never dragged', position: undefined, expected: [] },
+])(
+  'syncQueryEditor saves the position of a tab $name',
+  async ({ position, expected }) => {
+    setupAsyncActions();
+    setupBackendSync();
+    try {
+      const oldQueryEditor = { ...queryEditor, inLocalStorage: true };
+      // The store has the latest position: the tab may be dropped while the
+      // sync that was started for it is still running.
+      const store = mockStore({
+        sqlLab: {
+          queries: {},
+          tables: [],
+          queryEditors: [{ ...oldQueryEditor, position }],
+        },
+      });
+      await store.dispatch(actions.syncQueryEditor(oldQueryEditor));
+
+      const puts = fetchMock.callHistory
+        .calls(updateTabStateEndpoint)
+        .filter(({ options }) => options.method?.toLowerCase() === 'put');
+      expect(
+        puts.map(({ url, options }) => [
+          new URL(url).pathname,
+          JSON.parse(
+            JSON.parse(String((options.body as FormData).get('extra_json'))),
+          ),
+        ]),
+      ).toEqual(
+        expected.map(value => ['/tabstateview/1', { position: value }]),
+      );
+    } finally {
+      teardownBackendHistory();
+      teardownBackendFlag();
+      teardownDatasourceRoutes();
+      teardownAsyncHistory();
+    }
+  },
+);
