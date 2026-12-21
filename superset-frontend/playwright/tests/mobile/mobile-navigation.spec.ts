@@ -51,7 +51,6 @@ test.describe('Mobile Navigation', () => {
     // Navigate to chart list (not mobile-supported)
     await page.goto(URL.CHART_LIST);
 
-    // Should show the MobileUnsupported page
     await expect(
       page.getByText("This view isn't available on mobile"),
     ).toBeVisible({ timeout: TIMEOUT.PAGE_LOAD });
@@ -69,12 +68,10 @@ test.describe('Mobile Navigation', () => {
     // Navigate to dashboard list (mobile-supported)
     await page.goto(URL.DASHBOARD_LIST);
 
-    // Should NOT show MobileUnsupported page
     await expect(
       page.getByText("This view isn't available on mobile"),
     ).not.toBeVisible({ timeout: TIMEOUT.FORM_LOAD });
 
-    // Should show dashboard list content (look for dashboard list elements)
     await expect(
       page
         .locator('[data-test="listview-table"]')
@@ -87,12 +84,10 @@ test.describe('Mobile Navigation', () => {
     // Navigate to welcome page (mobile-supported)
     await page.goto(URL.WELCOME);
 
-    // Should NOT show MobileUnsupported page
     await expect(
       page.getByText("This view isn't available on mobile"),
     ).not.toBeVisible({ timeout: TIMEOUT.FORM_LOAD });
 
-    // Should show welcome page content
     await expect(
       page.getByText('Recents').or(page.getByText('Dashboards')).first(),
     ).toBeVisible({
@@ -106,15 +101,12 @@ test.describe('Mobile Navigation', () => {
     // Navigate to unsupported route
     await page.goto(URL.CHART_LIST);
 
-    // Wait for MobileUnsupported page
     await expect(
       page.getByText("This view isn't available on mobile"),
     ).toBeVisible({ timeout: TIMEOUT.PAGE_LOAD });
 
-    // Click View Dashboards button
     await page.getByRole('button', { name: 'View Dashboards' }).click();
 
-    // Should navigate to dashboard list
     await page.waitForURL(url => url.pathname.includes('dashboard/list'), {
       timeout: TIMEOUT.PAGE_LOAD,
     });
@@ -132,15 +124,12 @@ test.describe('Mobile Navigation', () => {
     // Navigate to unsupported route
     await page.goto(URL.CHART_LIST);
 
-    // Wait for MobileUnsupported page
     await expect(
       page.getByText("This view isn't available on mobile"),
     ).toBeVisible({ timeout: TIMEOUT.PAGE_LOAD });
 
-    // Click Go to Welcome Page button
     await page.getByRole('button', { name: 'Go to Welcome Page' }).click();
 
-    // Should navigate to welcome page
     await page.waitForURL(url => url.pathname.includes('welcome'), {
       timeout: TIMEOUT.PAGE_LOAD,
     });
@@ -162,7 +151,6 @@ test.describe('Mobile Navigation', () => {
     // Navigate to SQL Lab (not mobile-supported)
     await page.goto(URL.SQLLAB);
 
-    // Should show the MobileUnsupported page
     await expect(
       page.getByText("This view isn't available on mobile"),
     ).toBeVisible({ timeout: TIMEOUT.PAGE_LOAD });
@@ -176,12 +164,10 @@ test.describe('Desktop Navigation (control group)', () => {
     // Navigate to chart list
     await page.goto(URL.CHART_LIST);
 
-    // Should NOT show MobileUnsupported page
     await expect(
       page.getByText("This view isn't available on mobile"),
     ).not.toBeVisible({ timeout: TIMEOUT.FORM_LOAD });
 
-    // Should show chart list content
     await expect(
       page
         .locator('[data-test="listview-table"]')

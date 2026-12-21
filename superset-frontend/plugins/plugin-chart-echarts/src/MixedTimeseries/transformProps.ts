@@ -77,6 +77,8 @@ import {
   extractTooltipKeys,
   getAxisType,
   getColtypesMapping,
+  getDerivedSeriesDashPattern,
+  getDerivedSeriesPatternIndex,
   getHorizontalLegendAvailableWidth,
   getLegendProps,
   getLegendScrollDataIndex,
@@ -507,6 +509,22 @@ export default function transformProps(
   // sharing the same comparison window (across both queries A and B) get
   // the same dash pattern, mirroring the regular Timeseries transform.
   const offsetPatterns: { [key: string]: number } = {};
+  const getDerivedLineStyle = (
+    entry: SeriesOption,
+    derivedSeries: boolean,
+    seriesName: string,
+  ): LineStyleOption => {
+    if (!derivedSeries || !timeShiftColor) {
+      return {};
+    }
+    const offset = getTimeOffset(entry, array) || seriesName;
+    return {
+      type: getDerivedSeriesDashPattern(
+        getDerivedSeriesPatternIndex(offsetPatterns, offset),
+      ),
+      opacity: OpacityEnum.DerivedSeries,
+    };
+  };
 
   // With "Truncate Metric", the backend drops the metric from the series names
   // of a single-metric query with dimensions (see renameOperator), so those
@@ -559,17 +577,7 @@ export default function transformProps(
       chartProps.rawFormData,
       seriesName,
     );
-    const lineStyle: LineStyleOption = {};
-    if (derivedSeries && timeShiftColor) {
-      const offset = getTimeOffset(entry, array) || seriesName;
-      if (!offsetPatterns[offset]) {
-        offsetPatterns[offset] = Object.keys(offsetPatterns).length + 1;
-      }
-      const patternIndex = offsetPatterns[offset];
-      // use a combination of dash and dot for the line style
-      lineStyle.type = [(patternIndex % 5) + 1, (patternIndex % 3) + 1];
-      lineStyle.opacity = OpacityEnum.DerivedSeries;
-    }
+    const lineStyle = getDerivedLineStyle(entry, derivedSeries, seriesName);
     const colorScaleKey = getOriginalSeries(seriesName, array);
 
     const labelMapValues = rawLabelMap?.[seriesName];
@@ -672,17 +680,7 @@ export default function transformProps(
       chartProps.rawFormData,
       seriesEntry,
     );
-    const lineStyle: LineStyleOption = {};
-    if (derivedSeries && timeShiftColor) {
-      const offset = getTimeOffset(entry, array) || seriesEntry;
-      if (!offsetPatterns[offset]) {
-        offsetPatterns[offset] = Object.keys(offsetPatterns).length + 1;
-      }
-      const patternIndex = offsetPatterns[offset];
-      // use a combination of dash and dot for the line style
-      lineStyle.type = [(patternIndex % 5) + 1, (patternIndex % 3) + 1];
-      lineStyle.opacity = OpacityEnum.DerivedSeries;
-    }
+    const lineStyle = getDerivedLineStyle(entry, derivedSeries, seriesEntry);
 
     const colorScaleKey = getOriginalSeries(seriesEntry, array);
 
