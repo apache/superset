@@ -81,10 +81,6 @@ def _stub_create_deps(
 ) -> None:
     mocker.patch.object(CreateReportScheduleCommand, "_populate_recipients")
     mocker.patch(
-        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
-    )
-    mocker.patch(
         "superset.commands.report.create.ReportScheduleDAO.validate_unique_creation_method",
         return_value=True,
     )
@@ -334,10 +330,6 @@ def _stub_update_deps(
     mocker.patch(
         "superset.commands.report.update.ReportScheduleDAO.find_by_id",
         return_value=model,
-    )
-    mocker.patch(
-        "superset.commands.report.update.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
     )
     mocker.patch(
         "superset.commands.report.update.DatabaseDAO.find_by_id", return_value=Mock()

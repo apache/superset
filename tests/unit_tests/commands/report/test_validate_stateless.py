@@ -251,7 +251,11 @@ def test_create_run_persists_the_validated_payload(
     """``run`` hands the DAO the payload the validator normalized, not the input."""
     from flask import g
 
-    normalized = {"name": "Threshold", "database": Mock()}
+    normalized = {
+        "name": "Threshold",
+        "type": ReportScheduleType.ALERT,
+        "database": Mock(),
+    }
     mocker.patch.object(
         CreateReportScheduleCommand,
         "_validated_properties",

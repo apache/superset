@@ -52,7 +52,6 @@ from superset.commands.report.exceptions import (
 )
 from superset.commands.report.execute import (
     _should_build_execution_context,
-    _without_window_row_limit,
     AsyncExecuteReportScheduleCommand,
     BaseReportState,
     log_report_delivery_phase,
@@ -64,6 +63,7 @@ from superset.commands.report.execute import (
 )
 from superset.commands.report.execution_claim import normalize_window
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+from superset.common.unpaged_queries import _without_window_row_limit
 from superset.daos.report import (
     REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
     REPORT_SCHEDULE_STUCK_RESET_MESSAGE,

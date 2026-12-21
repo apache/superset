@@ -111,10 +111,6 @@ def _stub_create(
 ) -> Mock:
     mocker.patch.object(CreateReportScheduleCommand, "_populate_recipients")
     mocker.patch(
-        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
-    )
-    mocker.patch(
         "superset.commands.report.create.ReportScheduleDAO.validate_unique_creation_method",
         return_value=True,
     )
