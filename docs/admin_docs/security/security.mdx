@@ -561,7 +561,7 @@ tokens, have two options:
     -d '{"username": "svc_embed", "password": "...", "provider": "db"}'
   ```
 
-  To request guest tokens, the account's role needs `can grant guest token on SecurityRestApi`, plus access to each dashboard it requests tokens for and to every dataset those dashboards use.
+  To request guest tokens, the account's role needs `can grant guest token on SecurityRestApi`, plus access to each dashboard it requests tokens for. Unless the account is an Admin, one of the dashboard's editors, or one of its viewers (for a published dashboard), it also needs access to every dataset the dashboard's charts use. When the token request includes a `datasets` list, only the datasets on that list are checked.
 
 ### API Key Authentication
 
