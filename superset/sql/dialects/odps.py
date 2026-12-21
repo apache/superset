@@ -24,10 +24,15 @@ functions it doesn't support (it drops the ``DATEDIFF`` unit and the
 ``REGEXP_REPLACE`` occurrence, and turns ``NAMED_STRUCT`` into ``STRUCT``).
 SQL Lab runs the regenerated SQL, so those rewrites change what a query does.
 
-This dialect starts from sqlglot's base dialect, which passes those functions
-through, and only changes what MaxCompute needs: backtick-quoted identifiers,
-single- or double-quoted string literals, ``STRING`` for text types, and a
-``DATEDIFF`` whose quoted unit is kept as written.
+This dialect starts from sqlglot's base dialect, which leaves those three
+alone, and changes what MaxCompute needs: backtick-quoted identifiers,
+single- or double-quoted string literals escaped with a backslash, ``STRING``
+for text types, and ``DATEDIFF`` and ``TO_CHAR`` calls kept as written.
+
+The base dialect still normalizes some other functions to an equivalent
+spelling (``RLIKE`` becomes ``REGEXP_LIKE``, ``INSTR`` becomes
+``STR_POSITION`` and ``DATE_ADD(ds, 1)`` gains an explicit ``'DAY'`` unit), so
+this is not a full MaxCompute pass-through.
 """
 
 from __future__ import annotations
@@ -46,6 +51,17 @@ def _anonymous_datediff(args: list[exp.Expr]) -> exp.Anonymous:
     return exp.Anonymous(this="DATEDIFF", expressions=args)
 
 
+def _anonymous_to_char(args: list[exp.Expr]) -> exp.Anonymous:
+    """
+    Keep ``TO_CHAR`` arguments verbatim.
+
+    The base dialect turns ``TO_CHAR(dt, fmt)`` into a plain cast to text, which
+    drops the format; MaxCompute needs it to build values such as ``yyyymmdd``
+    partition keys.
+    """
+    return exp.Anonymous(this="TO_CHAR", expressions=args)
+
+
 class Odps(Dialect):
     """
     Superset's ODPS (MaxCompute) dialect, built on sqlglot's base dialect.
@@ -54,11 +70,15 @@ class Odps(Dialect):
     class Tokenizer(tokens.Tokenizer):
         IDENTIFIERS = ["`"]
         QUOTES = ["'", '"']
+        # MaxCompute escapes with a backslash; doubling the quote (the base
+        # dialect's ``''``) reads as two adjacent literals there.
+        STRING_ESCAPES = ["\\"]
 
     class Parser(parser.Parser):
         FUNCTIONS = {
             **parser.Parser.FUNCTIONS,
             "DATEDIFF": _anonymous_datediff,
+            "TO_CHAR": _anonymous_to_char,
         }
 
     class Generator(generator.Generator):

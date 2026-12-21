@@ -805,6 +805,7 @@ LIMIT 100
         "SELECT REGEXP_REPLACE(a, 'x', 'y', 1) FROM t",
         "SELECT NAMED_STRUCT('f1', a, 'f2', b) FROM t",
         "SELECT `my col` FROM `p`.`s`.`t`",
+        "SELECT * FROM t WHERE pt = TO_CHAR(DATEADD(GETDATE(), -1, 'dd'), 'yyyymmdd')",
     ],
 )
 def test_format_odps_keeps_maxcompute_functions(sql: str) -> None:
@@ -816,6 +817,38 @@ def test_format_odps_keeps_maxcompute_functions(sql: str) -> None:
     changes what the query does.
     """
     assert " ".join(SQLScript(sql, "odps").format().split()) == sql
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            """SELECT "O'Brien" AS b FROM t""",
+            r"SELECT 'O\'Brien' AS b FROM t",
+        ),
+        (
+            r"SELECT 'it\'s' AS b FROM t",
+            r"SELECT 'it\'s' AS b FROM t",
+        ),
+        (
+            r"SELECT * FROM t WHERE a RLIKE '\\d+'",
+            r"SELECT * FROM t WHERE REGEXP_LIKE(a, '\\d+')",
+        ),
+        (
+            r"SELECT REGEXP_REPLACE(a, '\\d+', 'n') FROM t",
+            r"SELECT REGEXP_REPLACE(a, '\\d+', 'n') FROM t",
+        ),
+    ],
+)
+def test_format_odps_escapes_strings_with_backslash(sql: str, expected: str) -> None:
+    """
+    Test that ODPS (MaxCompute) string literals keep backslash escaping.
+
+    MaxCompute escapes with a backslash, not by doubling the quote. Strings are
+    regenerated single-quoted, so an apostrophe from a double-quoted literal has
+    to come out as ``\\'``: ``''`` would read as two adjacent literals.
+    """
+    assert " ".join(SQLScript(sql, "odps").format().split()) == expected
 
 
 def test_format_oracle_group_by_keeps_explicit_expressions() -> None:
