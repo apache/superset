@@ -298,9 +298,15 @@ def _run_default_schema_cache_operation(
             with application.app_context():
                 flight.result = operation()
         except Exception:  # pylint: disable=broad-except
-            # Waiters see ``result is None`` and fall back to the uncached path;
-            # log so a failing cache backend is visible instead of silent.
-            logger.warning("The default schema cache operation failed", exc_info=True)
+            # Backstop for unexpected worker failures (app context setup or
+            # teardown, bookkeeping bugs): cache I/O errors are caught and
+            # logged inside the operations themselves. Waiters see
+            # ``result is None`` and fall back to the uncached path; logging
+            # here routes the traceback through the logger, not the thread
+            # excepthook.
+            logger.warning(
+                "Unexpected failure in the default schema cache worker", exc_info=True
+            )
         finally:
             finish()
 

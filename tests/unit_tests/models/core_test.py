@@ -6336,23 +6336,34 @@ def test_default_schema_busy_publication_does_not_wait_or_start_io(
 
 
 def test_default_schema_worker_failure_is_logged_and_falls_back(
-    shared_default_schema_cache: Cache, caplog: pytest.LogCaptureFixture
+    shared_default_schema_cache: Cache,
+    caplog: pytest.LogCaptureFixture,
+    wait_for_default_schema_cache_workers: Callable[[], None],
 ) -> None:
-    """A dying cache worker is logged, and the caller still falls back to None."""
+    """An unexpected worker failure is logged, and the caller falls back to None."""
     from superset.models.core import (
         _DEFAULT_SCHEMA_CACHE_FLIGHTS,
         _run_default_schema_cache_operation,
     )
 
     def broken() -> str | None:
-        """Fail like a cache backend that raises."""
-        raise RuntimeError("cache backend exploded")
+        """Raise past the operation, as an unexpected worker failure would."""
+        raise RuntimeError("worker exploded")
 
     with caplog.at_level(logging.WARNING, logger="superset.models.core"):
         assert _run_default_schema_cache_operation(broken, cache_key="boom") is None
+        wait_for_default_schema_cache_workers()
 
-    assert "cache backend exploded" in caplog.text
-    assert "default schema cache" in caplog.text.lower()
+    records = [
+        record
+        for record in caplog.records
+        if record.name == "superset.models.core"
+        and "default schema cache worker" in record.getMessage()
+    ]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].exc_info is not None
+    assert "worker exploded" in str(records[0].exc_info[1])
     assert "boom" not in _DEFAULT_SCHEMA_CACHE_FLIGHTS
 
 
