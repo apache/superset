@@ -228,7 +228,7 @@ def test_permalink_state_schema_still_rejects_non_string_entries() -> None:
 def test_dashboard_put_schema_rejects_non_object_json_metadata(
     json_metadata: str,
 ) -> None:
-    """Regression test for a TypeError crash (Sentry SUPERSET-PYTHON-1DZ1).
+    """Regression test for a TypeError crash.
 
     A ``json_metadata`` string that parses to something other than a JSON
     object (e.g. the literal ``"null"``) used to reach
@@ -432,3 +432,44 @@ def test_dashboard_dataset_dumps_fractional_offset() -> None:
     """A fractional Hours offset is returned as-is rather than truncated."""
     result = DashboardDatasetSchema().dump({**_dataset_payload(), "offset": 3.5})
     assert result["offset"] == 3.5
+
+
+@pytest.mark.parametrize("schema_cls", [DashboardPostSchema, DashboardPutSchema])
+@pytest.mark.parametrize(
+    "position_json", ["[]", "null", "42", "true", '"just a string"', '["a", "b"]']
+)
+def test_dashboard_schemas_reject_non_object_position_json(
+    schema_cls: type[DashboardPostSchema] | type[DashboardPutSchema],
+    position_json: str,
+) -> None:
+    """``position_json`` that parses to something other than a JSON object
+    (a list, ``null``, a scalar) is rejected at the API boundary instead of
+    being stored and breaking every later read that expects a layout mapping
+    (follow-up to apache/superset#47440)."""
+    with pytest.raises(ValidationError) as exc_info:
+        schema_cls().load({"position_json": position_json})
+    assert "position_json" in exc_info.value.messages
+
+
+@pytest.mark.parametrize("schema_cls", [DashboardPostSchema, DashboardPutSchema])
+@pytest.mark.parametrize("position_json", ["{}", '{"ROOT_ID": {"type": "ROOT"}}', ""])
+def test_dashboard_schemas_accept_object_or_empty_position_json(
+    schema_cls: type[DashboardPostSchema] | type[DashboardPutSchema],
+    position_json: str,
+) -> None:
+    """A JSON object passes, and an empty string keeps passing as before."""
+    loaded = schema_cls().load({"position_json": position_json})
+    assert loaded["position_json"] == position_json
+
+
+@pytest.mark.parametrize("schema_cls", [DashboardPostSchema, DashboardPutSchema])
+def test_dashboard_schemas_still_reject_malformed_position_json(
+    schema_cls: type[DashboardPostSchema] | type[DashboardPutSchema],
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        schema_cls().load({"position_json": '{"a": '})
+    assert "position_json" in exc_info.value.messages
+
+
+def test_dashboard_put_schema_allows_null_position_json() -> None:
+    assert DashboardPutSchema().load({"position_json": None}) == {"position_json": None}
