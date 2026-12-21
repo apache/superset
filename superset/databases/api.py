@@ -1323,6 +1323,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             payload = database.db_engine_spec.get_table_metadata(
                 database, table, partition
             )
+        except NoSuchTableError as ex:
+            # a missing table gets the same 404 as the access-denied branch above
+            raise TableNotFoundException("No such table") from ex
         except _reflection_errors(database) as ex:
             # ``OperationalError`` also wraps query-level failures, so only a
             # genuine connection failure gets the curated message; anything

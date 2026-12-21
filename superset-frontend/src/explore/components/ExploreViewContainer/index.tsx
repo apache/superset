@@ -742,11 +742,30 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   // Leaving Explore (closing the tab, reloading, or navigating elsewhere in
   // the app) while the chart is still loading would otherwise leave its query
   // running in the database with nobody waiting for the result, so stop it the
-  // same way the Stop button does.
-  useStopChartQueriesOnLeave(() => {
-    const running = getRunningChartQuery(props.chart);
-    return running ? [running] : [];
-  });
+  // same way the Stop button does. If the browser later restores the page from
+  // its back/forward cache, run the chart again, through the same checks as
+  // the mount run: the chart posts the current controls, which may have changed
+  // since the run that was stopped.
+  useStopChartQueriesOnLeave(
+    () => {
+      const running = getRunningChartQuery(props.chart);
+      return running ? [running] : [];
+    },
+    {
+      onRestore: () => {
+        if (hasControlErrors) {
+          return;
+        }
+        if (limitsOn) {
+          // marks the controls as queried when the held run goes out
+          props.actions.setTimeRangeRunOnValid('mount');
+          return;
+        }
+        props.actions.triggerQuery(true, props.chart.id);
+        setLastQueriedControls(props.controls);
+      },
+    },
+  );
 
   function toggleCollapse() {
     setIsCollapsed(!isCollapsed);
