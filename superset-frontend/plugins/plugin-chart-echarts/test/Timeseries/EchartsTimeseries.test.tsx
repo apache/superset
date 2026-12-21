@@ -29,13 +29,17 @@ import { GenericDataType } from '@apache-superset/core/common';
 import { logging } from '@apache-superset/core/utils';
 import type { ECElementEvent } from 'echarts/types/src/util/types';
 import EchartsTimeseries from '../../src/Timeseries/EchartsTimeseries';
+import transformProps from '../../src/Timeseries/transformProps';
 import { DEFAULT_FORM_DATA } from '../../src/Timeseries/constants';
 import {
+  EchartsTimeseriesChartProps,
+  EchartsTimeseriesFormData,
   OrientationType,
   TimeseriesChartTransformedProps,
 } from '../../src/Timeseries/types';
 import type { EchartsProps } from '../../src/types';
 import { LegendOrientation, LegendType } from '../../src/types';
+import { createEchartsTimeseriesTestChartProps } from '../helpers';
 
 jest.mock('@visx/responsive', () => ({
   ParentSize: ({
@@ -1319,3 +1323,114 @@ test('drill to detail skips a metric-prefixed series tuple part when building di
     { col: 'platform', op: '==', val: 'PS4', formattedVal: 'PS4' },
   ]);
 });
+
+function transformVerboseNameChart() {
+  // `sum__sales` gets a verbose name; `count` is given the raw label of
+  // `sum__sales`, so its rename would collide and it keeps its raw name
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsTimeseriesFormData,
+    EchartsTimeseriesChartProps
+  >({
+    defaultFormData: DEFAULT_FORM_DATA,
+    defaultVizType: 'echarts_timeseries_line',
+    formData: {
+      metrics: ['sum__sales', 'count'],
+      groupby: ['platform'],
+      xAxis: 'order_date',
+    },
+    queriesData: [
+      {
+        data: [
+          {
+            order_date: 1,
+            'sum__sales, PS4': 50,
+            'sum__sales, Xbox': 40,
+            'count, PS4': 6,
+            'count, Xbox': 4,
+          },
+        ],
+        colnames: [
+          'order_date',
+          'sum__sales, PS4',
+          'sum__sales, Xbox',
+          'count, PS4',
+          'count, Xbox',
+        ],
+        coltypes: [
+          GenericDataType.Temporal,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+        ],
+        label_map: {
+          'sum__sales, PS4': ['sum__sales', 'PS4'],
+          'sum__sales, Xbox': ['sum__sales', 'Xbox'],
+          'count, PS4': ['count', 'PS4'],
+          'count, Xbox': ['count', 'Xbox'],
+        },
+      } as unknown as EchartsTimeseriesChartProps['queriesData'][number],
+    ],
+    datasource: {
+      verboseMap: { sum__sales: 'NA Sales', count: 'sum__sales' },
+    },
+  });
+  return transformProps(chartProps);
+}
+
+test.each([
+  ['NA Sales, Xbox', 'Xbox'],
+  ['count, PS4', 'PS4'],
+])(
+  'cross-filters a series renamed by a metric verbose name through its rendered name (%s)',
+  (seriesName, platform) => {
+    jest.useFakeTimers();
+    const setDataMask = jest.fn();
+    const transformed = transformVerboseNameChart();
+    expect(transformed.legendData).toContain(seriesName);
+    renderTimeseries({
+      ...transformed,
+      emitCrossFilters: true,
+      setDataMask,
+    });
+
+    getLatestEchartProps().eventHandlers?.click?.({
+      componentType: 'series',
+      seriesName,
+    });
+    advanceClickTimer();
+
+    expect(setDataMask).toHaveBeenCalledTimes(1);
+    expect(setDataMask.mock.calls[0][0].extraFormData.filters).toEqual([
+      { col: 'platform', op: 'IN', val: [platform] },
+    ]);
+  },
+);
+
+test.each([
+  ['NA Sales, Xbox', 'Xbox'],
+  ['count, PS4', 'PS4'],
+])(
+  'drills by a series renamed by a metric verbose name through its rendered name (%s)',
+  async (seriesName, platform) => {
+    const onContextMenu = jest.fn();
+    renderTimeseries({
+      ...transformVerboseNameChart(),
+      onContextMenu,
+    });
+
+    await getLatestEchartProps().eventHandlers?.contextmenu?.({
+      componentType: 'series',
+      seriesName,
+      data: [1, 10],
+      event: { stop: jest.fn(), event: { clientX: 10, clientY: 20 } },
+    });
+
+    await waitFor(() => {
+      expect(onContextMenu).toHaveBeenCalled();
+    });
+    expect(onContextMenu.mock.lastCall[2].drillBy.filters).toEqual([
+      { col: 'platform', op: '==', val: platform, formattedVal: platform },
+    ]);
+  },
+);

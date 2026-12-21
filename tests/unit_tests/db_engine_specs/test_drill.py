@@ -181,4 +181,4 @@ def test_epoch_to_dttm() -> None:
 
     # TO_DATE(<epoch ms>) returns a DATE and loses the time of day
     assert spec.epoch_to_dttm().format(col="ts") == "TO_TIMESTAMP(ts)"
-    assert spec.epoch_ms_to_dttm().format(col="ts") == "TO_TIMESTAMP((ts/1000))"
+    assert spec.epoch_ms_to_dttm().format(col="ts") == "TO_TIMESTAMP(((ts)/1000))"

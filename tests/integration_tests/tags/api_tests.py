@@ -40,7 +40,11 @@ from superset.tags.models import (
     user_favorite_tag_table,
 )
 from superset.utils import json
-from tests.integration_tests.base_tests import subjects_from_users, SupersetTestCase
+from tests.integration_tests.base_tests import (
+    capture_statements,
+    subjects_from_users,
+    SupersetTestCase,
+)
 from tests.integration_tests.constants import (
     ADMIN_USERNAME,
     ALPHA_USERNAME,
@@ -211,6 +215,27 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         db.session.commit()
 
     @pytest.mark.usefixtures("create_tags")
+    def test_get_list_tag_statement_count_is_per_page(self):
+        """
+        Tag API: Test get list does not run a statement per row
+        """
+        self.login(ADMIN_USERNAME)
+
+        def get_list(page_size: int):
+            query = {"page_size": page_size}
+            return self.client.get(f"api/v1/tag/?q={rison.dumps(query)}")
+
+        get_list(1)
+        counts = {}
+        for page_size in (1, TAGS_FIXTURE_COUNT):
+            with capture_statements() as statements:
+                rv = get_list(page_size)
+            assert rv.status_code == 200
+            assert len(json.loads(rv.data.decode("utf-8"))["result"]) == page_size
+            counts[page_size] = len(statements)
+        assert counts[1] == counts[TAGS_FIXTURE_COUNT]
+
+    @pytest.mark.usefixtures("create_tags")
     def test_get_list_tag(self):
         """
         Query API: Test get list query
@@ -268,7 +293,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         data = json.loads(rv.data.decode("utf-8"))
         assert data["count"] == 3
 
-    # test add tagged objects
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_add_tagged_objects(self):
@@ -298,7 +322,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         # check that tags were created in database
         tags = db.session.query(Tag).filter(Tag.name.in_(example_tag_names))
         assert tags.count() == 2
-        # check that tagged objects were created
         tag_ids = [tags[0].id, tags[1].id]
         tagged_objects = db.session.query(TaggedObject).filter(
             TaggedObject.tag_id.in_(tag_ids),
@@ -314,7 +337,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
             db.session.delete(tag)
             db.session.commit()
 
-    # test delete tagged object
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     @pytest.mark.usefixtures("create_tags")
@@ -387,7 +409,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         # clean up tagged object
         db.session.delete(other_tagged_object)
 
-    # test get objects
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     @pytest.mark.usefixtures("create_tags")
@@ -423,7 +444,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         # clean up tagged object
         tagged_objects.delete()
 
-    # test get all objects
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     @pytest.mark.usefixtures("create_tags")
@@ -455,7 +475,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         # successful request
         assert rv.status_code == 200
         fetched_objects = rv.json["result"]
-        # check that the dashboard object was fetched
         assert dashboard_id in [obj["id"] for obj in fetched_objects]
         # clean up tagged object
         tagged_objects.delete()
@@ -467,7 +486,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         """
         owner = self.get_user(ADMIN_USERNAME)
 
-        # Create a tag
         tag = self.insert_tag(
             name="test_tagged_objects_visibility",
             tag_type="custom",
@@ -477,7 +495,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
             db.session.query(SqlaTable).order_by(SqlaTable.id).limit(2).all()
         )
 
-        # Create a chart
         chart_first_dataset = self.insert_chart(
             "first_chart", [owner.id], first_dataset.id
         )
@@ -556,7 +573,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         db.session.delete(user)
         db.session.commit()
 
-    # test delete tags
     @pytest.mark.usefixtures("create_tags")
     def test_delete_tags(self):
         self.login(ADMIN_USERNAME)
@@ -564,7 +580,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         example_tag_names = ["example_tag_1", "example_tag_2", "example_tag_3"]
         tags = db.session.query(Tag).filter(Tag.name.in_(example_tag_names))
         assert tags.count() == 3
-        # delete the first tag
         uri = f"api/v1/tag/?q={rison.dumps(example_tag_names[:1])}"
         rv = self.client.delete(uri, follow_redirects=True)
         # successful request
@@ -574,7 +589,6 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         assert tag is None
         tags = db.session.query(Tag).filter(Tag.name.in_(example_tag_names))
         assert tags.count() == 2
-        # delete multiple tags
         uri = f"api/v1/tag/?q={rison.dumps(example_tag_names[1:])}"
         rv = self.client.delete(uri, follow_redirects=True)
         # successful request
