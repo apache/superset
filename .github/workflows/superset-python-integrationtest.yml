@@ -109,7 +109,15 @@ jobs:
   # gate runs the tests on `true`, and also when `changes` itself failed: a
   # broken detector runs the suites rather than letting the required checks
   # pass unseen.
-  test-mysql:
+  #
+  # The MySQL suite runs as two parallel legs. Each leg runs one contiguous,
+  # file-aligned slice of pytest's own collection order, cut where the
+  # collected item counts balance (scripts/pytest_file_shard.py), so new
+  # test files land in a leg without a list to maintain and shard 1 is the
+  # unchanged start of a serial run. The `test-mysql` job below reports the
+  # required context for both legs.
+  test-mysql-shard:
+    name: test-mysql (shard ${{ matrix.shard }}/2)
     needs: changes
     if: >-
       ${{
@@ -119,6 +127,11 @@ jobs:
       }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep in sync with the shard count passed to --file-shard below.
+        shard: [1, 2]
     permissions:
       # Declaring any permission drops the defaults, and checkout and `$/` actions
       # need read access wherever the repository is not public.
@@ -175,17 +188,25 @@ jobs:
         uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here # actionlint:ignore action
         with:
           run: celery-worker
-      - name: Python integration tests (MySQL)
+      - name: Python integration tests (MySQL, shard ${{ matrix.shard }}/2)
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
-          ./scripts/python_tests.sh
+          ./scripts/python_tests.sh -p scripts.pytest_file_shard --file-shard="${SHARD}/2"
       - name: Upload code coverage
+        # Both legs upload under the same flags; Codecov merges the uploads
+        # for a commit.
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           flags: python,mysql
           verbose: true
           use_oidc: true
           slug: apache/superset
+      # One leg produces the diagnostics: the docs workflows download the
+      # `database-diagnostics` artifact by name, and a second upload under the
+      # same name would collide.
       - name: Generate database diagnostics for docs
+        if: matrix.shard == 1
         env:
           SUPERSET_CONFIG: tests.integration_tests.superset_test_config
           SUPERSET__SQLALCHEMY_DATABASE_URI: |
@@ -208,11 +229,36 @@ jobs:
               print(f'Generated diagnostics for {len(docs)} databases')
           "
       - name: Upload database diagnostics artifact
+        if: matrix.shard == 1
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: database-diagnostics
           path: databases-diagnostics.json
           retention-days: 7
+
+  # Reports the required `test-mysql` context for the sharded legs above. A
+  # matrix job skipped by its `if:` is skipped before expansion and reports
+  # no context of its own, so this job reports it: it passes when the legs
+  # succeeded or were skipped (no Python changes), as a skipped `test-mysql`
+  # did before the split, and fails when a leg failed or was cancelled. On a
+  # draft PR `changes` is skipped, and this job is skipped with it, without
+  # taking a runner, exactly as `test-mysql` was.
+  test-mysql:
+    needs: [changes, test-mysql-shard]
+    if: ${{ always() && needs.changes.result != 'skipped' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Check test-mysql shard results
+        env:
+          RESULT: ${{ needs.test-mysql-shard.result }}
+        run: |
+          if [ "$RESULT" != "success" ] && [ "$RESULT" != "skipped" ]; then
+            echo "test-mysql shards did not pass (result: $RESULT)"
+            exit 1
+          fi
+          echo "test-mysql shards result: $RESULT"
+
   # Named for the required `test-postgres-required` context, which a
   # separate aggregator job used to report back when this was a matrix job
   # (a matrix job skipped before expansion reports no context). With one
