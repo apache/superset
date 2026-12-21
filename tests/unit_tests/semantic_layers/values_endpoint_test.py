@@ -17,7 +17,7 @@
 """Endpoint-level tests: filter-value suggestions for semantic views.
 
 The datasource values endpoint duck-types its datasource; these tests pin the
-wiring for ``DatasourceType.SEMANTIC_VIEW`` end to end (sc-119006): 200 with
+wiring for ``DatasourceType.SEMANTIC_VIEW`` end to end: 200 with
 values, search pass-through, the 400 naming an unknown column, and the cache
 header contract.
 """
@@ -53,6 +53,7 @@ def semantic_view_datasource(app: Flask, mocker: MockerFixture) -> SemanticView:
         app.config, {"SEMANTIC_LAYER_CACHE_NAMESPACE": "values-endpoint-tests"}
     )
     implementation: MagicMock = MagicMock(selection_identity_version=None)
+    implementation.get_compatibility_evidence.return_value = None
     implementation.uid.return_value = "semantic_view_uid_123"
     implementation.get_dimensions.return_value = [
         Dimension(id="orders.category", name="category", type=pa.utf8()),

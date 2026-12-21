@@ -139,6 +139,13 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             )
             for query_obj in queries
         ]
+        if (
+            result_format in ChartDataResultFormat.table_like()
+            and result_type != ChartDataResultType.POST_PROCESSED
+        ):
+            # Plain tabular exports hold the detail rows only, without rollups.
+            for query_object in queries_:
+                query_object.grouping_sets = []
         cache_values = {
             "datasource": datasource,
             "queries": queries,
