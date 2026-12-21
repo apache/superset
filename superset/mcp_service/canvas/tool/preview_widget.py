@@ -267,10 +267,15 @@ def _with_layers(
     if (checks := checks_of(rendered.get("checks"))) is not None:
         result["checks"] = checks
     image = rendered.get("png")
-    if not image or "image" not in layers:
+    if not isinstance(image, str) or not image or "image" not in layers:
         return None
     width, height = rendered.get("width"), rendered.get("height")
-    result["image"] = f"attached, {width}x{height} PNG"
+    size = (
+        f"{width}x{height} "
+        if isinstance(width, int) and isinstance(height, int)
+        else ""
+    )
+    result["image"] = f"attached, {size}PNG"
     return image
 
 

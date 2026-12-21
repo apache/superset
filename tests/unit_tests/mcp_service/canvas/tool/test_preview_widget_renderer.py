@@ -235,6 +235,18 @@ def test_what_a_renderer_reads_is_kept_to_its_shape_and_size() -> None:
     assert lines[-1] == "# 50 more lines not shown"
 
 
+def test_an_image_is_attached_only_as_a_string_and_its_size_only_as_numbers() -> None:
+    result, image, _ = preview(
+        TABLE, answer(body={"png": "aGk=", "width": "wide", "height": {"px": 4}})
+    )
+    assert image == "aGk="
+    assert result["image"] == "attached, PNG"
+
+    result, image, _ = preview(TABLE, answer(body={"png": ["aGk="], **SIZE}))
+    assert image is None
+    assert "image" not in result
+
+
 def test_an_outline_asked_for_without_a_renderer_says_why(app: SupersetApp) -> None:
     app.config["CANVAS_WIDGET_RENDERER_URL"] = None
 
