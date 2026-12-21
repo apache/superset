@@ -37,6 +37,7 @@ from superset.explorables.capabilities import (
 from superset.models.core import Database
 from superset.models.dashboard import Dashboard
 from superset.models.sql_lab import Query
+from superset.semantic_layers.exceptions import SemanticLayerExecutionError
 from superset.semantic_layers.mapper import SUPPORTED_FILTER_OPERATORS
 from superset.semantic_layers.models import SemanticView
 from superset.utils.core import FilterOperator
@@ -158,6 +159,8 @@ def test_malformed_host_declarations_grant_nothing(value: object) -> None:
     "fields",
     [
         {"supported": None},
+        {"supported": {ExplorableOperation.ROW_SAMPLE, "RAW_ROWS"}},
+        {"supported": frozenset({ExplorableOperation.ROW_SAMPLE, "RAW_ROWS"})},
         {"supported": "RAW_ROWS"},
         {"supported_operators": "=="},
         {"features": "GROUP_LIMIT"},
@@ -480,3 +483,24 @@ def test_operation_openapi_schema_matches_the_declared_vocabulary() -> None:
     assert set(capabilities["properties"]["operations"]["items"]["enum"]) == {
         operation.value for operation in ExplorableOperation
     }
+
+
+def test_datasource_info_classifies_provider_bind_faults() -> None:
+    """Metadata discovery classifies bind faults before reading capabilities."""
+    source: SemanticView = SemanticView()
+    api: DatasourceRestApi = DatasourceRestApi()
+    with (
+        patch.object(
+            api, "_resolve_for_query", return_value=SimpleNamespace(explorable=source)
+        ),
+        patch.object(
+            SemanticView,
+            "implementation",
+            new_callable=PropertyMock,
+            side_effect=ValueError("provider detail"),
+        ),
+        patch.object(api, "response_400") as response,
+    ):
+        unwrap(DatasourceRestApi.datasource_info)(api, "semantic_view", 7)
+    response.assert_called_once_with(message=str(SemanticLayerExecutionError()))
+    assert "provider detail" not in response.call_args.kwargs["message"]

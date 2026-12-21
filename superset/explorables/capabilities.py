@@ -83,6 +83,10 @@ def _well_formed(declaration: ExplorableCapabilities) -> bool:
     """Check field shapes, which a frozen dataclass does not enforce."""
     return (
         isinstance(declaration.supported, (set, frozenset))
+        and all(
+            isinstance(operation, ExplorableOperation)
+            for operation in declaration.supported
+        )
         and (
             declaration.supported_operators is None
             or _is_name_set(declaration.supported_operators)

@@ -1461,6 +1461,7 @@ class DatasourceRestApi(BaseSupersetApi):
                 if is_semantic_view
                 else {op.value for op in FilterOperator}
             )
+            result: dict[str, Any] = dict(datasource.data)
             declaration: ExplorableCapabilities | None = declared_capabilities(
                 datasource
             )
@@ -1477,7 +1478,6 @@ class DatasourceRestApi(BaseSupersetApi):
                     )
                 )
             )
-            result = dict(datasource.data)
             capabilities: dict[str, Any] = {
                 "is_rls_supported": datasource.is_rls_supported,
                 "query_language": datasource.query_language,
