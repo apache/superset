@@ -73,7 +73,10 @@ export interface WithQueryProps {
   /** The query that produced the widget's data, when the user may see it. */
   query?: string;
   language?: string;
-  /** The widget's dataset, `<id>__table`, for opening the query in SQL Lab. */
+  /**
+   * The widget's source, `<id>__table` or `<id>__semantic_view`; a dataset's
+   * query opens in SQL Lab.
+   */
   datasource?: string;
   children: ReactNode;
 }
