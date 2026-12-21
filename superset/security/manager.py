@@ -1667,16 +1667,6 @@ def _collect_sortable_identifiers(
     return allowed
 
 
-# Charts whose frontend query builder reads ``order_desc`` straight from the
-# form data, so a chart saved without it sorts by its Sort-by metric ascending
-# (``plugin-chart-table``, ``plugin-chart-ag-grid-table`` and
-# ``buildSortMetricOrderby``'s callers). Every other chart goes through
-# ``buildQueryObject``, which defaults an unset ``order_desc`` to descending.
-_UNSET_ORDER_ASCENDING_VIZ_TYPES = frozenset(
-    {"table", "ag-grid-table", "partition", "para"}
-)
-
-
 def _is_tree_mode_chart(stored_chart: "Slice") -> bool:
     """Read the Tree capability from the stored chart, never the request."""
     return is_tree_query_mode(
@@ -1704,11 +1694,12 @@ def _collect_stored_orderby_entries(
             freeze_value(entry)
             for entry in stored_chart.params_dict.get("tree_orderby") or []
         )
-    order_desc = stored_chart.params_dict.get("order_desc")
+    # The frontend fills a missing ``order_desc`` with its control default
+    # (descending) before building the query, for every chart type. It leaves
+    # a saved ``null`` as is, and the query builders negate that to ascending.
+    order_desc = stored_chart.params_dict.get("order_desc", True)
     if not isinstance(order_desc, bool):
-        # No saved direction: use the one the chart's own query builder picks,
-        # so a row-limited chart returns the same rows the saved chart shows.
-        order_desc = stored_chart.viz_type not in _UNSET_ORDER_ASCENDING_VIZ_TYPES
+        order_desc = False if order_desc is None else True
     for key in ("series_limit_metric", "timeseries_limit_metric"):
         for metric in _metric_control_values(stored_chart.params_dict.get(key)):
             allowed.add(freeze_value([metric, not order_desc]))
