@@ -121,10 +121,14 @@ class ChartWarmUpCacheCommand(BaseCommand):
         if self._dashboard_id:
             query_context.limit_dashboard_id = self._dashboard_id
         command = ChartDataCommand(query_context)
-        # The warm-up request carries no ``queries`` body, so Jinja macros such
-        # as ``filter_values()`` and ``get_filters()`` would not see the filters
-        # applied above. Expose the built queries the way the async query path
-        # does, only while this chart runs.
+        # The warm-up request carries no ``queries`` body, so Jinja macros that
+        # read only the request's form data, ``get_time_filter()`` and
+        # ``url_param()``, would render without the time range and URL params
+        # of the queries built above. (``filter_values()`` and ``get_filters()``
+        # also read the query's own filters, so they see the filter clauses
+        # either way.) The rendered SQL is not part of the cache key, so the
+        # result is stored under the key the dashboard reads. Expose the built
+        # queries the way the async query path does, only while this chart runs.
         with scoped_query_context_form_data(
             query_context,
             query_context.datasource.id,
