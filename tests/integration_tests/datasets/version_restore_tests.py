@@ -510,3 +510,79 @@ class TestDatasetRestoreApi(SupersetTestCase):
         assert rv.status_code == 403
         db.session.refresh(table)
         assert table.table_name == "birth_names"
+
+    def test_restore_refuses_physical_table_claimed_by_another_dataset(self) -> None:
+        """Restoring a version whose physical table another active dataset
+        has since claimed must be refused, not land a silent twin."""
+        from uuid import uuid4
+
+        from superset.daos.version import derive_version_uuid
+
+        _persist_fixture_state()
+        suffix = uuid4().hex[:8]
+        original_name = f"restore_twin_{suffix}"
+        renamed_name = f"restore_twin_{suffix}_renamed"
+        birth_names: SqlaTable = (
+            db.session.query(SqlaTable)
+            .filter(SqlaTable.table_name == "birth_names")
+            .first()
+        )
+        assert birth_names is not None
+        database = birth_names.database
+
+        first = SqlaTable(table_name=original_name, database=database)
+        db.session.add(first)
+        db.session.commit()
+        first_id = first.id
+        first_uuid = first.uuid
+        assert first_uuid is not None
+
+        # The dataset moves to a different physical table; another active
+        # dataset then claims the original one.
+        first.table_name = renamed_name
+        db.session.commit()
+        second = SqlaTable(table_name=original_name, database=database)
+        db.session.add(second)
+        db.session.commit()
+        second_id = second.id
+
+        try:
+            ver_cls = version_class(SqlaTable)
+            target_row = (
+                db.session.query(ver_cls)
+                .filter(
+                    ver_cls.id == first_id,
+                    ver_cls.table_name == original_name,
+                )
+                .order_by(ver_cls.transaction_id.asc())
+                .first()
+            )
+            assert target_row is not None
+            target_uuid = str(
+                derive_version_uuid(first_uuid, target_row.transaction_id)
+            )
+
+            self.login(ADMIN_USERNAME)
+            rv = self._restore(str(first_uuid), target_uuid)
+            assert rv.status_code == 422, rv.data
+            assert b"another active dataset" in rv.data
+
+            db.session.expire_all()
+            first = db.session.query(SqlaTable).filter(SqlaTable.id == first_id).one()
+            assert first.table_name == renamed_name
+            twins = (
+                db.session.query(SqlaTable)
+                .filter(
+                    SqlaTable.database_id == database.id,
+                    SqlaTable.table_name == original_name,
+                )
+                .all()
+            )
+            assert [twin.id for twin in twins] == [second_id]
+        finally:
+            db.session.rollback()
+            for dataset_id in (first_id, second_id):
+                dataset = db.session.get(SqlaTable, dataset_id)
+                if dataset is not None:
+                    db.session.delete(dataset)
+            db.session.commit()
