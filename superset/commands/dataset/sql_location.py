@@ -19,9 +19,13 @@
 from __future__ import annotations
 
 import logging
+from functools import cache
 from typing import Any, TYPE_CHECKING
 
+from marshmallow.validate import Length
+
 from superset.connectors.sqla.models import SqlaTable
+from superset.datasets.schemas import DatasetPutSchema
 from superset.models.helpers import template_params_for_access_check
 from superset.sql.parse import process_jinja_sql
 
@@ -44,7 +48,7 @@ def derive_catalog_schema_from_sql(  # noqa: C901
     parse, is not a plain read, changes the default schema, quotes a table
     location (whose identity may be case-sensitive), references no table or an
     unqualified one, spans more than one location, or names a location longer
-    than the dataset's columns hold. A derived catalog of
+    than the dataset's columns or the dataset PUT API accept. A derived catalog of
     ``None`` means the SQL named only the schema, so the caller's catalog stands.
 
     The SQL is rendered with the params chart execution exposes, so the derived
@@ -121,10 +125,29 @@ def derive_catalog_schema_from_sql(  # noqa: C901
 
 
 def _exceeds_column_length(catalog: str | None, schema: str | None) -> bool:
-    """Whether the location won't fit the dataset's catalog or schema column."""
+    """
+    Whether the location won't fit the dataset's catalog or schema.
+
+    Each field is held to the smaller of its column length and the
+    ``DatasetPutSchema`` limit, since the editor echoes the stored location on
+    its next save and a value the PUT API rejects would block every later edit.
+    """
     return any(
         value is not None
-        and (length := getattr(SqlaTable, column).type.length) is not None
+        and (length := _max_length(field)) is not None
         and len(value) > length
-        for column, value in (("catalog", catalog), ("schema", schema))
+        for field, value in (("catalog", catalog), ("schema", schema))
     )
+
+
+@cache
+def _max_length(field: str) -> int | None:
+    """The tightest length limit on ``field``, from the column and PUT schema."""
+    limits = [
+        validator.max
+        for validator in DatasetPutSchema().fields[field].validators
+        if isinstance(validator, Length) and validator.max is not None
+    ]
+    if (column_length := getattr(SqlaTable, field).type.length) is not None:
+        limits.append(column_length)
+    return min(limits, default=None)

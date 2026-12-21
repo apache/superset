@@ -38,7 +38,7 @@ from superset.commands.dataset.update import (
     UpdateDatasetCommand,
     validate_folders,
 )
-from superset.datasets.schemas import FolderSchema
+from superset.datasets.schemas import DatasetPutSchema, FolderSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.models.core import Database
@@ -739,6 +739,33 @@ def test_update_virtual_dataset_keeps_schema_when_derived_one_is_too_long(
 
     assert "schema" not in _updated_attributes(mock_dataset_dao)
     assert raise_for_access.call_args.kwargs["schema"] == "public"
+
+
+def test_update_virtual_dataset_keeps_catalog_the_put_api_cannot_echo(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A derived catalog that fits the column but not the PUT API's limit isn't
+    written in, so the editor's next save, which echoes the stored location
+    back, still passes ``DatasetPutSchema``.
+    """
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=True
+    )
+
+    long_catalog = "a" * 251
+    sql = "SELECT * FROM " + long_catalog + ".sales.orders"  # noqa: S608
+
+    UpdateDatasetCommand(1, {"sql": sql}).run()
+
+    attributes = _updated_attributes(mock_dataset_dao)
+    assert attributes.get("catalog", dataset.catalog) == "catalog"
+    echoed = {
+        "catalog": attributes.get("catalog", dataset.catalog),
+        "schema": attributes.get("schema", dataset.schema),
+        "description": "edited",
+    }
+    assert DatasetPutSchema().load(echoed)["catalog"] == "catalog"
 
 
 @pytest.mark.parametrize(
