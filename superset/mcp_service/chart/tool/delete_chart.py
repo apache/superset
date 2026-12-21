@@ -82,13 +82,14 @@ async def delete_chart(
 ) -> DeleteChartResponse:
     """Delete a saved chart.
 
-    Identify the chart by numeric ID or UUID string (NOT chart name). When the
-    ``SOFT_DELETE`` feature flag is enabled the chart is moved to trash and can
-    be restored by an owner or Admin; otherwise the delete is permanent and
-    cannot be undone. The ``soft_deleted`` response field reports which
-    happened. The caller must be an editor of the chart (owners and Admins
-    qualify); charts with attached alerts/reports cannot be deleted until
-    those are removed.
+    Confirm SOFT_DELETE is on to archive. If unsure, ask the user.
+    If off, deletion is permanent. On success, soft_deleted is true for
+    soft deletes to Recently archived (trash), false otherwise.
+
+    Identify the chart by numeric ID or UUID string (NOT chart name).
+    The caller must be an editor of the chart (owners and Admins qualify).
+    Charts with attached alerts/reports cannot be deleted until those
+    are removed.
 
     Example:
     ```json

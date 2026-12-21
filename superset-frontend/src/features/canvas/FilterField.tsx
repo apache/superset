@@ -22,13 +22,16 @@ import { css, styled } from '@apache-superset/core/theme';
 import ChangeTag from './ChangeTag';
 import { WidgetMarkContext } from './changeMarks';
 
+/**
+ * A floor only where the box has the room, so a narrow placement does not
+ * spill over its neighbour.
+ */
 const Wrapper = styled.div`
   ${({ theme }) => css`
     display: flex;
     flex-direction: column;
     gap: ${theme.sizeUnit}px;
-    /* As narrow as its cell: a minimum would only grow scrollbars there. */
-    min-width: 0;
+    min-width: min(100%, ${theme.sizeUnit * 50}px);
   `}
 `;
 
