@@ -381,22 +381,31 @@ def render_comment(template: str, values: dict[str, Optional[str]]) -> str:
 
 
 def legacy_link_match(
-    email: Email, issues: dict[int, Discussion], legacy: Iterable[int]
+    email: Email, issues: dict[int, Discussion], legacy: Iterable[LegacyIssue]
 ) -> Optional[Match]:
-    """An unmatched result if the email links a SIP that is still an issue.
+    """An unmatched result if the email is about a SIP that is still an issue.
 
-    Mid-migration, a thread that links both an unconverted SIP issue and a
-    discussion may be about the issue, so no link in it can be trusted.
+    Mid-migration, a thread that links or names (by number and title) an
+    unconverted SIP issue may be about that issue rather than a discussion it
+    also links, so it isn't matched.
     """
+    _, _, key, core = classify_subject(email.subject)
     links = {int(n) for n in ISSUE_URL_RE.findall(email.body)}
-    legacy_linked = sorted((links & set(legacy)) - set(issues))
-    if not legacy_linked:
+    named = {
+        i.number
+        for i in legacy
+        if key
+        and parse_title(i.title)[1] == key
+        and similarity(core, strip_title(i.title)) >= STRONG_SIMILARITY
+    }
+    legacy_hit = sorted(((links & {i.number for i in legacy}) | named) - set(issues))
+    if not legacy_hit:
         return None
-    refs = ", ".join(f"#{n}" for n in legacy_linked)
+    refs = ", ".join(f"#{n}" for n in legacy_hit)
     return Match(
         None,
-        f"links SIP issue {refs}, not yet a discussion",
-        sorted(links & (set(issues) | set(legacy_linked))),
+        f"about SIP issue {refs}, not yet a discussion",
+        sorted((links & set(issues)) | set(legacy_hit)),
     )
 
 
@@ -870,6 +879,7 @@ class Steward:
         """
         titles = [d.title for d in sips.values()] + list(reserved_titles or [])
         next_number = max_sip_number(titles) + 1
+        stopped = False
         for sip in sorted(sips.values(), key=lambda d: d.created_at):
             if not sip.is_open:
                 continue
@@ -904,10 +914,18 @@ class Steward:
                     f"Stage 02; number it by hand: {sip.title}"
                 )
                 continue
-            # Unknown SIP issue numbers (None) are reported in issue_titles().
-            if reserved_titles is not None and self._number(sip, next_number):
-                next_number += 1
+            # Unknown SIP issue numbers (None) are reported in issue_titles();
+            # after a mid-run retitle the numbers may be stale, so stop.
+            if reserved_titles is None or stopped:
+                continue
+            numbered = self._number(sip, next_number)
+            stopped = numbered is None
+            next_number += bool(numbered)
 
+        self._report_duplicates(sips)
+
+    def _report_duplicates(self, sips: dict[int, Discussion]) -> None:
+        """SIP numbers used more than once, across discussions and SIP issues."""
         everything: list[Discussion | LegacyIssue] = [
             *sips.values(),
             *self.legacy_issues,
@@ -918,11 +936,22 @@ class Steward:
                 f"SIP-{key} is used by more than one SIP: {refs}"
             )
 
-    def _number(self, sip: Discussion, number: int) -> bool:
-        """Give an accepted Stage 02 draft its number, if it's still one."""
-        # A committer may have sent it back, closed or numbered it since.
+    def _number(self, sip: Discussion, number: int) -> Optional[bool]:
+        """Give an accepted Stage 02 draft its number, if it's still one.
+
+        True if numbered, False if skipped, None if its title changed during
+        the run (possibly numbered by hand), so no more SIPs should be
+        numbered on stale numbers.
+        """
+        # A committer may have sent it back, closed or retitled it since.
         closed, category, current_title = self.refresh(sip)
-        if closed or category != NUMBERED_CATEGORY or parse_title(current_title)[1]:
+        if current_title != sip.title:
+            self.report.attention.append(
+                f"#{sip.number} was retitled during the run; numbering stopped "
+                "until the next run"
+            )
+            return None
+        if closed or category != NUMBERED_CATEGORY:
             self.report.attention.append(
                 f"#{sip.number} changed during the run; not numbered"
             )
@@ -1099,7 +1128,11 @@ class Steward:
                     del evidence[number]
 
     def _links_legacy_sip(
-        self, email: Email, label: str, issues: dict[int, Discussion], legacy: set[int]
+        self,
+        email: Email,
+        label: str,
+        issues: dict[int, Discussion],
+        legacy: list[LegacyIssue],
     ) -> bool:
         """Report a SIP thread that links a SIP still filed as an issue."""
         conflict = legacy_link_match(email, issues, legacy)
@@ -1137,7 +1170,7 @@ class Steward:
         # discussion number -> stage index -> (email, vote email for results)
         evidence: dict[int, dict[int, tuple[Email, Optional[Email]]]] = {}
         vote_by_thread: dict[str, tuple[Email, int]] = {}
-        legacy = {i.number for i in self.legacy_issues}
+        legacy = self.legacy_issues
 
         for email in emails:
             kind = classify_subject(email.subject)[0]

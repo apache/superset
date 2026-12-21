@@ -478,6 +478,22 @@ def test_duplicate_numbers_count_legacy_sip_issues() -> None:
     assert "SIP-240 is used by more than one SIP: #1, #77" in steward.report.attention
 
 
+def test_thread_naming_a_legacy_sip_in_its_subject_is_not_acted_on() -> None:
+    # The subject names the unconverted SIP-240 issue; the only link is to a
+    # related discussion with another number.
+    sips = {2: make_issue(2, "[SIP-241] Gauge color ranges", category=STAGE_03)}
+    steward = make_steward(FakeModel("passed"))
+    steward.legacy_issues = [legacy_issue(77, SIP_TITLE)]
+    vote = Email(
+        "x" * 32,
+        "[VOTE] SIP-240 Dynamically selecting max values for gauges",
+        0,
+        "Related: https://github.com/apache/superset/discussions/2",
+    )
+    assert steward._collect_evidence(sips, [vote]) == {}
+    assert any("#77" in line for line in steward.report.attention)
+
+
 def test_result_linking_a_legacy_sip_issue_is_not_approved_via_its_vote() -> None:
     sips = {1: make_issue(1, SIP_TITLE, category=STAGE_04)}
     steward = make_steward(FakeModel("passed"))
@@ -526,12 +542,37 @@ def test_no_stage_moves_if_sip_issues_cannot_be_read(
     assert any("no SIP was moved" in line for line in steward.report.attention)
 
 
+def test_draft_retitled_meanwhile_is_not_numbered() -> None:
+    gh = FakeGitHub(current={5: (False, STAGE_02, "[SIP] Y, reworded")})
+    steward = make_steward(gh=gh)
+    steward.number_and_label({5: make_issue(5, "[SIP] X", category=STAGE_02)})
+    assert gh.writes == []
+
+
+def test_number_taken_by_hand_meanwhile_is_not_reused() -> None:
+    # A committer numbered #5 by hand as SIP-1, the number #6 would get next.
+    gh = FakeGitHub(current={5: (False, STAGE_02, "[SIP-1] X"), 6: (False, STAGE_02)})
+    steward = make_steward(gh=gh)
+    sips = {
+        5: make_issue(5, "[SIP] X", category=STAGE_02),
+        6: make_issue(6, "[SIP] Unnumbered", category=STAGE_02),
+    }
+    sips[6].labels = set()
+    steward.number_and_label(sips)
+    # No numbering on a stale count, but labeling carries on.
+    assert gh.writes == [
+        ("addLabelsToLabelable", {"labelableId": "D_6", "labelIds": ["LA_sip"]})
+    ]
+
+
 @pytest.mark.parametrize(
     "current",
     [
         (False, STAGE_01),  # sent back to draft
         (True, STAGE_02),  # closed
         (False, STAGE_02, "[SIP-300] X"),  # numbered by hand
+        (False, STAGE_01, "[SIP] X"),  # sent back, title unchanged
+        (True, STAGE_02, "[SIP] X"),  # closed, title unchanged
     ],
 )
 def test_draft_changed_meanwhile_is_not_numbered(current: tuple[Any, ...]) -> None:
@@ -542,7 +583,7 @@ def test_draft_changed_meanwhile_is_not_numbered(current: tuple[Any, ...]) -> No
 
 
 def test_accepted_draft_is_numbered_in_place_and_welcomed() -> None:
-    gh = FakeGitHub(current={5: (False, STAGE_02)})
+    gh = FakeGitHub(current={5: (False, STAGE_02, "[SIP] Proposal for X")})
     steward = make_steward(gh=gh)
     sips = {
         5: make_issue(5, "[SIP] Proposal for X", category=STAGE_02),
@@ -569,7 +610,7 @@ def test_stage_01_draft_waits_for_a_committer() -> None:
 
 
 def test_numbers_held_by_sip_issues_are_not_reused() -> None:
-    gh = FakeGitHub(current={5: (False, STAGE_02)})
+    gh = FakeGitHub(current={5: (False, STAGE_02, "[SIP] X")})
     steward = make_steward(gh=gh)
     sips = {
         5: make_issue(5, "[SIP] X", category=STAGE_02),
@@ -612,7 +653,7 @@ def test_missing_sip_label_is_added() -> None:
 
 
 def test_dry_run_reports_but_writes_nothing() -> None:
-    gh = FakeGitHub(current={5: (False, STAGE_02)})
+    gh = FakeGitHub(current={5: (False, STAGE_02, "[SIP] X")})
     steward = make_steward(gh=gh, live=False)
     steward.number_and_label({5: make_issue(5, "[SIP] X", category=STAGE_02)})
     assert gh.writes == []
