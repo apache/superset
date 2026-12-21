@@ -685,7 +685,9 @@ def test_unclassified_tools_are_refused_under_scope(tool_name: str) -> None:
         apply_call_dashboard_scope(tool_name, inspect.Signature(), (), {})
 
 
-@pytest.mark.parametrize("tool_name", ["list_charts", "get_catalog"])
+@pytest.mark.parametrize(
+    "tool_name", ["list_charts", "get_catalog", "list_semantic_views"]
+)
 def test_neutral_tools_pass_untouched(tool_name: str) -> None:
     kwargs = {"request": {"page": 1}}
     with scope_header(encode(scope_payload({"11": {"filters": [CLIENT_A]}}))):
@@ -1255,6 +1257,7 @@ def test_execute_sql_receives_the_dashboard_constraints() -> None:
     ("tool_name", "request_dict"),
     [
         ("generate_chart", {"generate_preview": True, "preview_formats": ["table"]}),
+        ("duplicate_chart", {"generate_preview": True, "preview_formats": ["table"]}),
         (
             "update_chart_preview",
             {"generate_preview": True, "preview_formats": ["ascii"]},
@@ -1274,6 +1277,15 @@ def test_authoring_data_previews_are_refused(
     ("tool_name", "request_dict"),
     [
         ("generate_chart", {"generate_preview": True, "preview_formats": ["url"]}),
+        ("duplicate_chart", {"generate_preview": True, "preview_formats": ["url"]}),
+        (
+            "duplicate_chart",
+            {
+                "generate_preview": False,
+                "preview_formats": ["table"],
+                "save_chart": True,
+            },
+        ),
         ("generate_chart", {"generate_preview": False, "preview_formats": ["table"]}),
         ("update_chart", {"generate_preview": True, "preview_formats": ["table"]}),
     ],

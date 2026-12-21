@@ -29,11 +29,13 @@ import pytest
 import yaml
 from pydantic import TypeAdapter, ValidationError
 
+from superset import is_feature_enabled
 from superset.mcp_service.chart.chart_helpers import (
     build_query_dicts_from_form_data,
     resolve_gantt_query_fields,
 )
 from superset.mcp_service.chart.chart_utils import (
+    map_config_to_form_data,
     map_gantt_config,
     merge_form_data_for_update,
     merge_gantt_ui_config,
@@ -73,6 +75,7 @@ from superset.mcp_service.chart.validation.dataset_validator import (
 from superset.mcp_service.chart.validation.pipeline import ValidationPipeline
 from superset.mcp_service.chart.validation.schema_validator import SchemaValidator
 from superset.mcp_service.common.error_schemas import DatasetContext
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 update_chart_module = importlib.import_module(
     "superset.mcp_service.chart.tool.update_chart"
@@ -884,6 +887,51 @@ def test_saved_query_fallback_rejects_malformed_native_order() -> None:
         resolve_gantt_query_fields(form_data)
 
 
+@pytest.mark.parametrize(
+    ("options", "subject"),
+    [({}, "Start_Time"), ({"temporal_column": '"end_time"'}, "End_Time")],
+)
+def test_direct_gantt_mapping_resolves_delimited_time_columns(
+    options: dict[str, str], subject: str
+) -> None:
+    config = _config(
+        start_time={"name": "[start_time]"}, end_time={"name": '"end_time"'}, **options
+    )
+    with patch.object(
+        DatasetValidator, "_get_dataset_context", return_value=_dataset_context()
+    ):
+        form_data = map_config_to_form_data(config, dataset_id=1)
+    assert form_data["start_time"] == "Start_Time"
+    assert form_data["end_time"] == "End_Time"
+    assert [f["subject"] for f in form_data["adhoc_filters"]] == [subject]
+
+
+def test_direct_gantt_mapping_rejects_ambiguous_time_column() -> None:
+    config = _config(start_time={"name": "[STARTEDAT]"}, end_time={"name": "EndedAt"})
+    with (
+        patch.object(
+            DatasetValidator,
+            "_get_dataset_context",
+            return_value=_ambiguous_dataset_context(),
+        ),
+        pytest.raises(ValueError, match="is ambiguous"),
+    ):
+        map_config_to_form_data(config, dataset_id=1)
+
+
+@pytest.mark.parametrize(
+    ("field", "name"), [("start_time", "[Priority]"), ("end_time", '"Priority"')]
+)
+def test_direct_gantt_mapping_rejects_delimited_non_temporal_column(
+    field: str, name: str
+) -> None:
+    with patch.object(
+        DatasetValidator, "_get_dataset_context", return_value=_dataset_context()
+    ):
+        with pytest.raises(ValueError, match="must be temporal"):
+            map_config_to_form_data(_config(**{field: {"name": name}}), dataset_id=1)
+
+
 def test_dataset_validation_and_case_normalization() -> None:
     config = _config(
         series={"name": "owner"},
@@ -1080,7 +1128,7 @@ async def test_generate_chart_maps_ambiguous_gantt_reference_to_error() -> None:
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1),
+            return_value=regular_user(id=1),
         ),
         patch.object(
             ValidationPipeline,
@@ -1126,7 +1174,7 @@ async def test_update_chart_maps_gantt_semantic_normalization_to_error() -> None
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1),
+            return_value=regular_user(id=1),
         ),
         patch.object(
             update_chart_module, "find_chart_by_identifier", return_value=chart
@@ -1183,7 +1231,7 @@ def test_update_chart_preview_maps_gantt_semantic_normalization_to_error() -> No
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1),
+            return_value=regular_user(id=1),
         ),
         patch.object(
             update_chart_preview_module, "_find_dataset", return_value=dataset
@@ -1204,9 +1252,18 @@ def test_update_chart_preview_maps_gantt_semantic_normalization_to_error() -> No
 
 
 @pytest.mark.parametrize("generate_query_preview", [False, True])
+@pytest.mark.parametrize("embedded_enabled", [False, True])
 def test_update_chart_preview_normalizes_all_gantt_refs_before_url_and_query_preview(
     generate_query_preview: bool,
+    embedded_enabled: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        "superset.is_feature_enabled",
+        lambda flag: embedded_enabled
+        if flag == "EMBEDDED_SUPERSET"
+        else is_feature_enabled(flag),
+    )
     columns = [
         SimpleNamespace(
             column_name=column["name"],
@@ -1252,7 +1309,7 @@ def test_update_chart_preview_normalizes_all_gantt_refs_before_url_and_query_pre
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1),
+            return_value=regular_user(id=1),
         ),
         patch.object(
             update_chart_preview_module, "_find_dataset", return_value=dataset
@@ -1416,7 +1473,7 @@ def test_cached_update_chart_preview_preserves_or_replaces_temporal_binding(
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1),
+            return_value=regular_user(id=1),
         ),
         patch.object(
             update_chart_preview_module, "_find_dataset", return_value=dataset
@@ -2106,7 +2163,7 @@ async def test_update_chart_rejects_preserved_series_colliding_with_new_category
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1),
+            return_value=regular_user(id=1),
         ),
         patch.object(
             update_chart_module, "find_chart_by_identifier", return_value=chart
@@ -2182,7 +2239,7 @@ def test_update_chart_preview_rejects_cached_series_colliding_with_new_category(
     with (
         patch(
             "superset.mcp_service.auth.get_user_from_request",
-            return_value=Mock(id=1),
+            return_value=regular_user(id=1),
         ),
         patch.object(
             update_chart_preview_module, "_find_dataset", return_value=dataset
@@ -2264,7 +2321,7 @@ async def test_real_update_preserves_omitted_and_overrides_explicit_defaults() -
         with (
             patch(
                 "superset.mcp_service.auth.get_user_from_request",
-                return_value=Mock(id=1),
+                return_value=regular_user(id=1),
             ),
             patch.object(
                 update_chart_module, "find_chart_by_identifier", return_value=chart
@@ -2589,7 +2646,8 @@ async def test_default_gantt_update_validates_named_preview_before_caching() -> 
             side_effect=lambda **kwargs: nullcontext(),
         ),
         patch(
-            "superset.mcp_service.auth.get_user_from_request", return_value=Mock(id=1)
+            "superset.mcp_service.auth.get_user_from_request",
+            return_value=regular_user(id=1),
         ),
         patch.object(
             update_chart_module, "find_chart_by_identifier", return_value=chart

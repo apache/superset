@@ -80,6 +80,7 @@ export const CHARTS_WITHOUT_GROUPBY = [
   'deck_arc',
   'deck_geojson',
   'deck_grid',
+  'deck_h3_hexagon',
   'deck_hex',
   'deck_heatmap',
   'deck_multi',
@@ -88,6 +89,7 @@ export const CHARTS_WITHOUT_GROUPBY = [
   'deck_screengrid',
   'deck_contour',
   'deck_path',
+  'deck_vector_tile',
 ];
 
 export const SINGLE_COLUMN_DIMENSION_CHARTS = [

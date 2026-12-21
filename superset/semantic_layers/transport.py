@@ -220,11 +220,32 @@ class HostProviderTransport(ProviderTransport):
         consume: Callable[[int], None] | None,
     ) -> bytes:
         body: BytesIO = BytesIO()
+        content_length: str | None = response.headers.get("Content-Length")
+        read_chunk: Callable[..., bytes] = getattr(
+            response.raw, "read1", response.raw.read
+        )
         while True:
             bound.remaining()
-            chunk: bytes = response.raw.read1(_CHUNK_BYTES, decode_content=False)
+            chunk: bytes = read_chunk(_CHUNK_BYTES, decode_content=False)
             bound.remaining()  # Shutdown can look like EOF; refuse partial bytes.
             if not chunk:
+                if isinstance(content_length, str) and (
+                    response.request is None or response.request.method != "HEAD"
+                ):
+                    lengths: set[str] = {
+                        part.strip(" \t") for part in content_length.split(",")
+                    }
+                    if len(lengths) != 1:
+                        raise ProviderRequestError(Failure.UNREACHABLE)
+                    content_length = lengths.pop()
+                    if not (content_length.isascii() and content_length.isdecimal()):
+                        raise ProviderRequestError(Failure.UNREACHABLE)
+                    try:
+                        expected_length: int = int(content_length)
+                    except ValueError:
+                        raise ProviderRequestError(Failure.UNREACHABLE) from None
+                    if body.tell() != expected_length:
+                        raise ProviderRequestError(Failure.UNREACHABLE)
                 return body.getvalue()
             if consume is not None:
                 consume(len(chunk))
@@ -234,6 +255,14 @@ class HostProviderTransport(ProviderTransport):
 
     @staticmethod
     def _failure_for(exc: Exception, deadline: float) -> ProviderRequestError:
+        """
+        Map a request failure to a category: REFUSED, then TIMEOUT, then the rest.
+
+        Only explicit links (arguments, ``__cause__`` and ``reason``) are
+        followed. Implicit ``__context__`` is not: urllib3 and Requests carry
+        every wrapped error through those links, and the context may be an
+        exception the caller was already handling, unrelated to this request.
+        """
         if time.monotonic() >= deadline or isinstance(
             exc, (TimeoutError, requests.Timeout)
         ):
@@ -242,6 +271,7 @@ class HostProviderTransport(ProviderTransport):
             return exc
         pending: list[BaseException] = [exc]
         seen: set[int] = set()
+        timed_out: bool = False
         while pending:
             cause: BaseException = pending.pop()
             if id(cause) in seen:
@@ -249,6 +279,9 @@ class HostProviderTransport(ProviderTransport):
             seen.add(id(cause))
             if isinstance(cause, NonPublicAddressError):
                 return ProviderRequestError(Failure.REFUSED)
+            # urllib3 and Requests wrap errors raised while connecting, e.g. a
+            # resolver that ran out of time, so look through the wrappers.
+            timed_out = timed_out or isinstance(cause, TimeoutError)
             pending.extend(
                 item
                 for item in (
@@ -258,6 +291,8 @@ class HostProviderTransport(ProviderTransport):
                 )
                 if isinstance(item, BaseException)
             )
+        if timed_out:
+            return ProviderRequestError(Failure.TIMEOUT)
         return ProviderRequestError(
             Failure.INVALID_URL if isinstance(exc, ValueError) else Failure.UNREACHABLE
         )

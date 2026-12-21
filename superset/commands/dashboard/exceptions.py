@@ -47,6 +47,13 @@ class DashboardInvalidError(CommandInvalidError):
     message = _("Dashboard parameters are invalid.")
 
 
+class DashboardTimeRangeLimitsShapeError(DashboardInvalidError):
+    """``json_metadata.time_range_limits`` isn't a valid policy (bad shape, or a
+    unit that isn't available), answered with 400 like the schema's checks."""
+
+    status = 400
+
+
 class DashboardLayoutInvalidError(DashboardInvalidError):
     """A malformed chart layout prevents rebuilding dashboard membership."""
 

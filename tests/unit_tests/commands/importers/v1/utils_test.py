@@ -32,6 +32,8 @@ from marshmallow.exceptions import ValidationError
 from pandas.errors import OutOfBoundsDatetime
 from sqlalchemy.orm import Session
 
+from superset.utils import json
+
 
 class TestConvertTemporalColumns:
     def test_normal_dates_converted(self) -> None:
@@ -216,6 +218,27 @@ class TestLoadYaml:
         with pytest.raises(ValidationError):
             load_yaml("test.yaml", 'key: "unterminated string')
 
+    def test_unsafe_constructor_tag_raises_validation_error_not_warning_error(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A deserialization-RCE-style payload (``!!python/object/apply:...``)
+        is already refused by ``yaml.safe_load`` itself — that control works
+        correctly. ``load_yaml`` must surface this as the same
+        ``ImportFormatValidationError`` (-> 400/422 at the REST layer) as any
+        other malformed YAML, and must log it at WARNING (not ERROR/exception
+        level), since this is an expected, already-handled rejection of
+        attacker-controlled input, not an unhandled server fault."""
+        from marshmallow.exceptions import ValidationError
+
+        from superset.commands.importers.v1.utils import load_yaml
+
+        payload = "d: !!python/object/apply:time.sleep [0]"
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(ValidationError):
+                load_yaml("dashboards/d.yaml", payload)
+
+        _assert_logged_as_warning(caplog, "Invalid YAML in dashboards/d.yaml")
+
 
 def _assert_logged_as_warning(caplog: pytest.LogCaptureFixture, fragment: str) -> None:
     """Expected, user-input validation failures are already surfaced to the
@@ -303,6 +326,92 @@ class TestLoadConfigs:
         assert file_name in exceptions[0].messages
         assert "masked_encrypted_extra" in exceptions[0].messages[file_name]
         _assert_logged_as_warning(caplog, "Invalid JSON in masked_encrypted_extra")
+
+    @pytest.mark.parametrize(
+        "masked_extra_yaml",
+        [
+            "masked_encrypted_extra:\n  - a-value\n",
+            "masked_encrypted_extra:\n  foo: a-value\n",
+            "masked_encrypted_extra: 42\n",
+        ],
+        ids=["list", "mapping", "number"],
+    )
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_non_string_masked_encrypted_extra_is_collected(
+        self,
+        mock_db: object,
+        masked_extra_yaml: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A ``masked_encrypted_extra`` that YAML parses into something other
+        than a string is a ValidationError, not a raw TypeError, and the value
+        itself stays out of the message."""
+        from marshmallow.exceptions import ValidationError
+
+        from superset.commands.importers.v1.utils import load_configs
+
+        mock_db.session.query.return_value.all.return_value = []  # type: ignore[attr-defined]
+
+        file_name = "databases/db.yaml"
+        exceptions: list[ValidationError] = []
+
+        caplog.set_level(logging.WARNING)
+        configs = load_configs(
+            contents={
+                file_name: "uuid: abc-123\npassword: secret\n" + masked_extra_yaml
+            },
+            schemas={"databases/": self._trivial_schema()},
+            passwords={},
+            exceptions=exceptions,
+            ssh_tunnel_passwords={},
+            ssh_tunnel_private_keys={},
+            ssh_tunnel_priv_key_passwords={},
+            encrypted_extra_secrets={file_name: {"$.foo": "actual_secret"}},
+        )
+
+        assert file_name not in configs
+        assert len(exceptions) == 1
+        assert "masked_encrypted_extra" in exceptions[0].messages[file_name]
+        assert "a-value" not in str(exceptions[0].messages)
+        assert "actual_secret" not in str(exceptions[0].messages)
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    @pytest.mark.parametrize("secrets", ["a-secret", ["a-secret"], None])
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_secrets_that_are_not_a_map_are_collected(
+        self, mock_db: object, secrets: Any
+    ) -> None:
+        """A file's ``encrypted_extra_secrets`` must map JSONPaths to values. Any
+        other shape is a ValidationError, not a raw AttributeError, and the value
+        itself stays out of the message."""
+        from superset.commands.importers.v1.utils import load_configs
+
+        mock_db.session.query.return_value.all.return_value = []  # type: ignore[attr-defined]
+
+        file_name = "databases/db.yaml"
+        exceptions: list[ValidationError] = []
+
+        configs = load_configs(
+            contents={
+                file_name: (
+                    "uuid: abc-123\n"
+                    "password: secret\n"
+                    'masked_encrypted_extra: \'{"foo": "XXXXXXXXXX"}\'\n'
+                )
+            },
+            schemas={"databases/": self._trivial_schema()},
+            passwords={},
+            exceptions=exceptions,
+            ssh_tunnel_passwords={},
+            ssh_tunnel_private_keys={},
+            ssh_tunnel_priv_key_passwords={},
+            encrypted_extra_secrets={file_name: secrets},
+        )
+
+        assert file_name not in configs
+        assert len(exceptions) == 1
+        assert "encrypted_extra_secrets" in exceptions[0].messages[file_name]
+        assert "a-secret" not in str(exceptions[0].messages)
 
     @patch("superset.commands.importers.v1.utils.db")
     def test_valid_json_in_masked_encrypted_extra_still_merges(
@@ -465,6 +574,64 @@ class TestLoadConfigs:
         _assert_logged_as_warning(caplog, "Schema validation failed")
 
     @patch("superset.commands.importers.v1.utils.db")
+    def test_missing_password_validation_failure_logged_as_debug(
+        self, mock_db: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The "must provide a password for a masked field" rejection raised
+        by ``ImportV1DatabaseSchema.validate_password`` (a `_schema`-level
+        error) is the expected, user-recoverable outcome of importing a
+        bundle without supplying a replacement value, not a server-side
+        problem. It must be logged at DEBUG, not WARNING, so it doesn't
+        reach error-tracking (e.g. Sentry) as noise."""
+        from marshmallow import fields, Schema, validates_schema
+        from marshmallow.exceptions import ValidationError
+
+        from superset.commands.importers.v1.utils import load_configs
+
+        class _MaskedPasswordSchema(Schema):
+            uuid = fields.UUID(required=True)
+            database_name = fields.String(required=True)
+            sqlalchemy_uri = fields.String(required=True)
+            password = fields.String(required=False, allow_none=True)
+
+            @validates_schema
+            def validate_password(self, data: Any, **kwargs: Any) -> None:
+                if data.get("password") is None:
+                    raise ValidationError("Must provide a password for the database")
+
+        mock_db.session.query.return_value.all.return_value = []
+
+        contents = {
+            "databases/masked.yaml": (
+                "uuid: 6ff1d5b3-4b0f-4c6a-9d2f-9c8b7a6e5d4c\n"
+                "database_name: masked\n"
+                "sqlalchemy_uri: postgres://XXXXXXXXXX@localhost/db\n"
+            ),
+        }
+        exceptions: list[ValidationError] = []
+
+        caplog.set_level(logging.DEBUG)
+        configs = load_configs(
+            contents,
+            {"databases/": _MaskedPasswordSchema()},
+            {},
+            exceptions,
+            {},
+            {},
+            {},
+            {},
+        )
+
+        assert "databases/masked.yaml" not in configs
+        assert len(exceptions) == 1
+        matching = [
+            r for r in caplog.records if "Schema validation failed" in r.getMessage()
+        ]
+        assert matching, "no 'Schema validation failed' log record found"
+        assert all(r.levelno == logging.DEBUG for r in matching)
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    @patch("superset.commands.importers.v1.utils.db")
     def test_uuid_present_loads_successfully(self, mock_db: MagicMock) -> None:
         """Control: a well-formed databases config loads with no exceptions."""
         from marshmallow.exceptions import ValidationError
@@ -566,7 +733,7 @@ class TestLoadConfigsNonMappingYaml:
         """YAML that ``load_yaml`` cannot parse raises a ValidationError
         *before* ``config`` is assigned. The ``except ValidationError``
         handler's ``isinstance(config, dict)`` diagnostic must not then crash
-        with an UnboundLocalError (regression for SUPERSET-PYTHON-176W)."""
+        with an UnboundLocalError."""
         from superset.commands.importers.v1.utils import load_configs
         from superset.databases.schemas import ImportV1DatabaseSchema
         from superset.models.core import Database
@@ -575,7 +742,7 @@ class TestLoadConfigsNonMappingYaml:
         Database.metadata.create_all(engine)  # pylint: disable=no-member
 
         # An unterminated quoted scalar raises yaml.scanner.ScannerError,
-        # mirroring the malformed chart YAML seen in the Sentry report.
+        # mirroring a malformed chart YAML export.
         contents = {"databases/malformed.yaml": 'key: "unterminated string'}
         exceptions: list[ValidationError] = []
 
@@ -595,66 +762,81 @@ class TestLoadConfigsNonMappingYaml:
         assert "databases/malformed.yaml" in exceptions[0].messages
 
 
-class TestDatabaseConnectionIdentityUnchanged:
+class TestConnectionIdentityChanged:
     """Stored database secrets (password, SSH tunnel key) may only be
     re-attached to an import when the incoming config still points at the
     same connection endpoint as the stored one — a UUID match alone is not
     enough, since UUIDs are not secrets (they appear in every exported
     bundle)."""
 
-    def test_same_endpoint_differing_masked_credential_is_unchanged(self) -> None:
-        from superset.commands.importers.v1.utils import (
-            database_connection_identity_unchanged,
+    STORED_URI = "postgresql://user:XXXXXXXXXX@host1:5432/db"
+
+    def _changed(
+        self,
+        submitted_uri: object,
+        submitted_extra: object = None,
+        stored_uri: str | None = STORED_URI,
+        stored_extra: str | None = None,
+    ) -> bool:
+        from superset.commands.database.utils import connection_identity_changed
+
+        return connection_identity_changed(
+            stored_uri, stored_extra, submitted_uri, submitted_extra
         )
 
-        assert database_connection_identity_unchanged(
-            "postgresql://user:XXXXXXXXXX@host1:5432/db",
-            "postgresql://user:pass@host1:5432/db",
-        )
+    def test_same_endpoint_differing_masked_credential_is_unchanged(self) -> None:
+        assert not self._changed("postgresql://user:pass@host1:5432/db")
 
     def test_host_change_is_changed(self) -> None:
-        from superset.commands.importers.v1.utils import (
-            database_connection_identity_unchanged,
-        )
-
-        assert not database_connection_identity_unchanged(
-            "postgresql://user:XXXXXXXXXX@host1:5432/db",
-            "postgresql://user:XXXXXXXXXX@attacker.example.com:5432/db",
-        )
+        assert self._changed("postgresql://user:XXXXXXXXXX@host2.example.com:5432/db")
 
     def test_port_change_is_changed(self) -> None:
-        from superset.commands.importers.v1.utils import (
-            database_connection_identity_unchanged,
-        )
-
-        assert not database_connection_identity_unchanged(
-            "postgresql://user:XXXXXXXXXX@host1:5432/db",
-            "postgresql://user:XXXXXXXXXX@host1:5433/db",
-        )
+        assert self._changed("postgresql://user:XXXXXXXXXX@host1:5433/db")
 
     def test_query_args_can_redirect_the_connection(self) -> None:
         """Query args become driver connect args (e.g. psycopg2 ``?host=``)
         and can redirect the connection just like the host segment."""
-        from superset.commands.importers.v1.utils import (
-            database_connection_identity_unchanged,
+        assert self._changed(
+            "postgresql://user:XXXXXXXXXX@host1:5432/db?host=host2.example.com"
         )
 
-        assert not database_connection_identity_unchanged(
-            "postgresql://user:XXXXXXXXXX@host1:5432/db",
-            "postgresql://user:XXXXXXXXXX@host1:5432/db?host=attacker.example.com",
+    @pytest.mark.parametrize(
+        "stored_uri,submitted_uri",
+        [
+            (None, STORED_URI),
+            ("", STORED_URI),
+            (STORED_URI, None),
+            (STORED_URI, ""),
+            (STORED_URI, 5432),
+            (STORED_URI, "not a uri"),
+        ],
+    )
+    def test_missing_or_unusable_uri_is_changed(
+        self, stored_uri: str | None, submitted_uri: object
+    ) -> None:
+        assert self._changed(submitted_uri, stored_uri=stored_uri)
+
+    @pytest.mark.parametrize("as_mapping", [True, False])
+    def test_engine_params_change_is_changed(self, as_mapping: bool) -> None:
+        """``engine_params.connect_args`` reaches the driver ahead of the
+        URI, so a change there counts even when the URI is the same; an
+        ``extra`` read from YAML is a mapping, a stored one a string."""
+        mapping = {"engine_params": {"connect_args": {"host": "host2"}}}
+        stored = json.dumps(mapping)
+        extra = mapping if as_mapping else stored
+        assert self._changed(self.STORED_URI, extra)
+        assert not self._changed(self.STORED_URI, extra, stored_extra=stored)
+
+    def test_other_extra_keys_are_not_a_change(self) -> None:
+        assert not self._changed(
+            self.STORED_URI,
+            {"metadata_cache_timeout": {"schema_cache_timeout": 60}},
+            stored_extra="{}",
         )
 
-    def test_missing_either_side_is_never_reusable(self) -> None:
-        from superset.commands.importers.v1.utils import (
-            database_connection_identity_unchanged,
-        )
-
-        assert not database_connection_identity_unchanged(
-            None, "postgresql://user:pass@host1:5432/db"
-        )
-        assert not database_connection_identity_unchanged(
-            "postgresql://user:XXXXXXXXXX@host1:5432/db", None
-        )
+    @pytest.mark.parametrize("extra", [["engine_params"], 1, {"when": object()}])
+    def test_extra_that_cannot_be_compared_is_changed(self, extra: object) -> None:
+        assert self._changed(self.STORED_URI, extra)
 
 
 def _make_bundle() -> bytes:
@@ -883,3 +1065,93 @@ def test_get_contents_from_bundle_non_utf8_member() -> None:
 
     assert excinfo.value.message == "File metadata.yaml is not valid UTF-8"
     assert isinstance(excinfo.value.__cause__, UnicodeDecodeError)
+
+
+UNKNOWN = ["Unknown field."]
+
+
+@pytest.mark.parametrize(
+    "messages, expected_paths, expected_remaining",
+    [
+        pytest.param({"cluster": UNKNOWN}, [("cluster",)], None, id="top-level"),
+        pytest.param(
+            {"extra": {"zz": UNKNOWN}}, [("extra", "zz")], None, id="nested-object"
+        ),
+        pytest.param(
+            {"columns": {3: {"foo": UNKNOWN}}},
+            [("columns", 3, "foo")],
+            None,
+            id="nested-list-index",
+        ),
+        pytest.param(
+            {"_schema": UNKNOWN},
+            [],
+            {"_schema": UNKNOWN},
+            id="schema-entry-never-unknown",
+        ),
+        pytest.param(
+            {
+                "uuid": ["Not a valid UUID."],
+                "cluster": UNKNOWN,
+                "extra": {"a": ["Not a valid integer."], "zz": UNKNOWN},
+            },
+            [("cluster",), ("extra", "zz")],
+            {"uuid": ["Not a valid UUID."], "extra": {"a": ["Not a valid integer."]}},
+            id="mixed-unknown-and-real",
+        ),
+        pytest.param(
+            {"x": ["Unknown field.", "Not a valid integer."]},
+            [],
+            {"x": ["Unknown field.", "Not a valid integer."]},
+            id="unknown-plus-other-error-on-same-key-is-real",
+        ),
+    ],
+)
+def test_split_unknown_field_errors(
+    messages: dict[Any, Any],
+    expected_paths: list[tuple[Any, ...]],
+    expected_remaining: Any,
+) -> None:
+    from superset.commands.importers.v1.utils import split_unknown_field_errors
+
+    assert split_unknown_field_errors(messages) == (expected_paths, expected_remaining)
+
+
+@pytest.mark.parametrize(
+    "paths, expected",
+    [
+        pytest.param(
+            [("cluster",), ("extra", "zz"), ("columns", 1, "foo")],
+            {"extra": {"a": 1}, "columns": [{"name": "a"}, {"name": "b"}]},
+            id="dict-keys-and-list-items",
+        ),
+        pytest.param(
+            [("columns", 0)],
+            {
+                "cluster": "x",
+                "extra": {"zz": 1, "a": 1},
+                "columns": [{"name": "b", "foo": 2}],
+            },
+            id="list-index",
+        ),
+        pytest.param(
+            [("gone",), ("extra", "a", "deeper"), ("columns", 5, "foo")],
+            {
+                "cluster": "x",
+                "extra": {"zz": 1, "a": 1},
+                "columns": [{"name": "a"}, {"name": "b", "foo": 2}],
+            },
+            id="missing-paths-are-skipped",
+        ),
+    ],
+)
+def test_remove_paths(paths: list[tuple[Any, ...]], expected: dict[str, Any]) -> None:
+    from superset.commands.importers.v1.utils import remove_paths
+
+    config: dict[str, Any] = {
+        "cluster": "x",
+        "extra": {"zz": 1, "a": 1},
+        "columns": [{"name": "a"}, {"name": "b", "foo": 2}],
+    }
+    remove_paths(config, paths)
+    assert config == expected

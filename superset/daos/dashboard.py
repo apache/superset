@@ -20,13 +20,13 @@ import logging
 import re
 from collections import defaultdict
 from datetime import datetime
-from typing import Any, Callable, Dict, List, TYPE_CHECKING
+from typing import Any, Callable, cast, Dict, List, TYPE_CHECKING
 
 from flask import g
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
-from sqlalchemy import inspect as sa_inspect, or_, select
-from sqlalchemy.engine import Row
+from sqlalchemy import inspect as sa_inspect, or_, select, Table
+from sqlalchemy.engine import CursorResult, Row
 from sqlalchemy.orm import lazyload, Query, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.state import InstanceState
@@ -39,6 +39,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardNotFoundError,
     DashboardUpdateFailedError,
 )
+from superset.connectors.sqla.models import SqlaTable
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
 from superset.dashboards.filter_scope import derive_metadata_scopes
 from superset.dashboards.filters import DashboardAccessFilter
@@ -55,8 +56,9 @@ from superset.models.dashboard import (
 from superset.models.embedded_dashboard import EmbeddedDashboard
 from superset.models.helpers import skip_visibility_filter
 from superset.models.slice import Slice
+from superset.time_range_limits.policy import TIME_RANGE_LIMITS_KEY
 from superset.utils import json
-from superset.utils.core import get_user_id
+from superset.utils.core import DatasourceType, get_user_id
 from superset.utils.dashboard_filter_scopes_converter import copy_filter_scopes
 from superset.utils.filters import is_excluded_by_extra_access
 
@@ -77,7 +79,8 @@ DASHBOARD_CUSTOM_FIELDS = {
 # Keys ``DashboardDAO.set_dash_metadata`` recomputes or overrides itself,
 # rather than passing straight through from the incoming payload: either
 # because they're structurally transformed (positions, filter_scopes,
-# default_filters), reset to a default when absent (color_namespace, the
+# default_filters), cleared when absent (color_namespace), kept at their
+# stored value when absent and given a default only when never set (the
 # metadata_defaults fields), or always derived and never sent by the
 # frontend (shared_label_colors, map_label_colors, color_scheme_domain).
 # Excluded from the generic merge so that dedicated handling stays
@@ -198,8 +201,8 @@ def _repair_dangling_chart_nodes(
     ``position_json`` is a plain column with no coordination against
     ``dashboard_slices``: a chart hard-deleted while it was a live member
     leaves a layout node referencing an id that no longer resolves to any
-    ``Slice`` row, and a restore-with-skips reproduces the same divergence
-    (sc-115325). Left alone, such a slot silently accumulates
+    ``Slice`` row, and a restore-with-skips reproduces the same divergence.
+    Left alone, such a slot silently accumulates
     ``meta.uuid = None`` on every save.
 
     The repair mirrors the frontend ``swapUnreachableChartSlots`` (#41551):
@@ -322,13 +325,13 @@ def _member_chart_ids(dashboard_id: int | None) -> set[int]:
     )
 
 
-def _raise_for_unreadable_new_charts(
+def _unreadable_new_chart_ids(
     charts: list[Slice], allowed_chart_ids: set[int]
-) -> None:
-    """Refuse a layout that links a chart the caller cannot read.
+) -> set[int]:
+    """IDs of the *charts* a layout would newly link that the caller cannot read.
 
     A chart already allowed (an existing member, or a copy's source member)
-    is accepted as is, so a save never fails over a chart it does not add.
+    is accepted as is, so a save never drops a chart it does not add.
     Dashboard membership feeds the datasource grant for dashboard viewers, so
     a layout must not be a way to attach a chart the caller has no access to.
     """
@@ -343,10 +346,18 @@ def _raise_for_unreadable_new_charts(
             selectinload(Slice.editors),
             selectinload(Slice.viewers),
         ).filter(Slice.id.in_([chart.id for chart in candidates])).all()
-    denied: list[int] = sorted(
+    return {
         chart.id for chart in candidates if not security_manager.can_access_chart(chart)
-    )
-    if denied:
+    }
+
+
+def _raise_for_unreadable_copy_charts(charts: list[Slice]) -> None:
+    """Refuse a copy that carries a source chart the caller cannot read.
+
+    The source's charts are known to whoever can edit it, so unlike a stale
+    tile in a saved layout they are refused rather than hidden.
+    """
+    if denied := sorted(_unreadable_new_chart_ids(charts, set())):
         raise DashboardLayoutInvalidError(
             exceptions=[
                 ValidationError(
@@ -358,7 +369,119 @@ def _raise_for_unreadable_new_charts(
         )
 
 
-def reconcile_position_json(positions: object, dashboard_id: int | None = None) -> int:
+def _native_filter_targets(configuration: Any) -> set[tuple[int, str]]:
+    """The ``(datasource id, type)`` pairs a native-filter configuration targets."""
+    targets: set[tuple[int, str]] = set()
+    if not isinstance(configuration, list):
+        return targets
+    for fltr in configuration:
+        if not isinstance(fltr, dict):
+            continue
+        for target in fltr.get("targets") or []:
+            if not isinstance(target, dict):
+                continue
+            try:
+                datasource_id = int(target["datasetId"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            targets.add((datasource_id, str(target.get("datasourceType") or "table")))
+    return targets
+
+
+def _raise_for_unreadable_new_filter_targets(
+    configuration: Any, previous_configuration: Any
+) -> None:
+    """Refuse native filters that newly target a datasource the caller can't read.
+
+    The ``VIEWER_PROMISCUOUS_MODE`` grant lets a dashboard's viewers query its
+    filter targets, so, as with charts in the layout, a filter must not be a way
+    to attach a datasource the caller has no access to. Targets the dashboard
+    already had are accepted as is, so a save never fails over a filter it
+    doesn't change; a target that doesn't resolve to a datasource holds no data
+    and is skipped.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.datasource import DatasourceDAO
+    from superset.daos.exceptions import (
+        DatasourceNotFound,
+        DatasourceTypeNotSupportedError,
+        DatasourceValueIsIncorrect,
+    )
+    from superset.semantic_layers.access import SemanticLayersDisabledError
+
+    new_targets = _native_filter_targets(configuration) - _native_filter_targets(
+        previous_configuration
+    )
+    if not new_targets or security_manager.is_admin():
+        return
+    denied: list[int] = []
+    for datasource_id, datasource_type in sorted(new_targets):
+        try:
+            datasource = DatasourceDAO.get_datasource(datasource_type, datasource_id)
+        except (
+            DatasourceNotFound,
+            DatasourceTypeNotSupportedError,
+            DatasourceValueIsIncorrect,
+            SemanticLayersDisabledError,
+        ):
+            continue
+        if not security_manager.can_access_datasource(datasource):
+            denied.append(datasource_id)
+    if denied:
+        raise DashboardLayoutInvalidError(
+            exceptions=[
+                ValidationError(
+                    "The native filters reference datasets that are not "
+                    "available: " + ", ".join(str(i) for i in denied),
+                    field_name="native_filter_configuration",
+                )
+            ]
+        )
+
+
+def _raise_for_unreadable_copy_content(
+    original_dash: Dashboard, data: dict[str, Any], metadata: dict[str, Any]
+) -> None:
+    """Refuse a copy that carries a source chart or native-filter target the
+    caller cannot read.
+
+    The copy (and any cloned charts) is the caller's, so it would keep them
+    after the caller loses access to the source: whatever it carries over takes
+    access in its own right. A copy that duplicates charts checks its sources
+    where it picks them; any other copy carries the source's charts, or with a
+    layout its live charts the layout places.
+    """
+    if not data.get("replace_metadata", False):
+        _raise_for_unreadable_new_filter_targets(
+            original_dash.params_dict.get("native_filter_configuration"), None
+        )
+    if data.get("duplicate_slices"):
+        return
+    positions: object = metadata.get("positions")
+    if positions is None:
+        _raise_for_unreadable_copy_charts(list(original_dash.slices))
+    elif isinstance(positions, dict):
+        chart_id: int | None
+        layout_ids: set[int] = {
+            chart_id
+            for node in positions.values()
+            if (chart_id := _layout_chart_id(node)) is not None
+        }
+        _raise_for_unreadable_copy_charts(
+            [
+                slc
+                for slc in original_dash.slices
+                if slc.id in layout_ids and slc.deleted_at is None
+            ]
+        )
+
+
+def reconcile_position_json(
+    positions: object,
+    dashboard_id: int | None = None,
+    *,
+    hide_unreadable: bool = False,
+) -> int:
     """Repair dangling ``CHART`` nodes in a raw ``position_json`` layout.
 
     Collects the layout's chart ids, resolves which still exist (soft-deleted
@@ -366,6 +489,10 @@ def reconcile_position_json(positions: object, dashboard_id: int | None = None) 
     :func:`_repair_dangling_chart_nodes`. Used by the raw ``position_json``
     PUT path, which — unlike ``set_dash_metadata`` — has no ``uuid_map`` to
     reuse. Returns the number of nodes repaired.
+
+    With *hide_unreadable*, a chart that is not a member of *dashboard_id*
+    and that the caller cannot read is repaired like an absent one, so a
+    saved layout does not reveal that the chart exists.
     """
     # ``position_json`` is validated as *parseable JSON*, not as an object, so
     # a payload like ``"[]"`` or ``"null"`` reaches here as a non-dict. Leave it
@@ -378,9 +505,14 @@ def reconcile_position_json(positions: object, dashboard_id: int | None = None) 
         for node in positions.values()
         if (chart_id := _layout_chart_id(node)) is not None
     }
-    return _repair_dangling_chart_nodes(
-        positions, _existing_chart_ids(chart_ids), dashboard_id
-    )
+    valid_chart_ids: set[int] = _existing_chart_ids(chart_ids)
+    if hide_unreadable and valid_chart_ids:
+        with skip_visibility_filter(db.session, Slice):
+            valid_chart_ids -= _unreadable_new_chart_ids(
+                db.session.query(Slice).filter(Slice.id.in_(valid_chart_ids)).all(),
+                _member_chart_ids(dashboard_id),
+            )
+    return _repair_dangling_chart_nodes(positions, valid_chart_ids, dashboard_id)
 
 
 def _remap_copy_chart_ids(values: list[Any], key_map: dict[str, int]) -> list[int]:
@@ -425,6 +557,17 @@ def _remap_copy_scope(config: Any, key_map: dict[str, int]) -> None:
         config["chartsInScope"] = _remap_copy_chart_ids(
             config["chartsInScope"], key_map
         )
+
+
+def _copy_limits(params: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
+    """Keep inherited limits unless the body explicitly replaces them."""
+    if TIME_RANGE_LIMITS_KEY not in metadata:
+        return params
+    if (limits := metadata.get(TIME_RANGE_LIMITS_KEY)) is not None:
+        params[TIME_RANGE_LIMITS_KEY] = limits
+    else:
+        params.pop(TIME_RANGE_LIMITS_KEY, None)
+    return params
 
 
 def _copy_chart_metadata(
@@ -507,6 +650,15 @@ class DashboardDAO(BaseDAO[Dashboard]):
     # slug-like identifier can resolve to a dashboard even when its slug
     # field is empty.
     title_column = "dashboard_title"
+
+    @staticmethod
+    def unreadable_new_chart_ids(
+        charts: list[Slice], allowed_chart_ids: set[int]
+    ) -> set[int]:
+        """IDs of the *charts* that would be newly linked to a dashboard and
+        that the caller cannot read; ids in *allowed_chart_ids* are accepted
+        without a check. Shared by dashboard saves and version restores."""
+        return _unreadable_new_chart_ids(charts, allowed_chart_ids)
 
     @classmethod
     def apply_column_operators(
@@ -598,6 +750,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
 
     @classmethod
     def get_by_id_or_slug(cls, id_or_slug: int | str) -> Dashboard:
+        """Return an accessible dashboard, distinguishing missing from denied access."""
         if is_uuid(id_or_slug):
             # just get dashboard if it's uuid
             dashboard = Dashboard.get(id_or_slug)
@@ -618,6 +771,18 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 query, None
             )
             dashboard = query.one_or_none()
+            # A dashboard hidden by access filters is denied rather than missing,
+            # unless an ``EXTRA_ACCESS_QUERY_EXCLUSIONS`` hook withholds it or the
+            # caller is an embedded guest: those stay indistinguishable from
+            # missing, so guest tokens cannot probe other dashboards by ID/slug.
+            if dashboard is None:
+                existing = Dashboard.get(id_or_slug)
+                if (
+                    existing is not None
+                    and not security_manager.is_guest_user()
+                    and not is_excluded_by_extra_access("dashboards", existing.id)
+                ):
+                    raise DashboardAccessDeniedError()
         if not dashboard:
             raise DashboardNotFoundError()
 
@@ -661,26 +826,57 @@ class DashboardDAO(BaseDAO[Dashboard]):
         ).all()
 
     @staticmethod
-    def validate_layout_chart_access(
-        dashboard: Dashboard, positions: dict[str, Any]
-    ) -> None:
-        """Refuse *positions* if it adds a chart the caller cannot read.
+    def prefetch_dataset_metadata(dashboard: Dashboard) -> list[SqlaTable]:
+        """
+        Load the columns, metrics and editors of a dashboard's datasets up front.
+
+        The datasets payload reads all three on every member dataset, so without
+        this they are three lazy loads per dataset rather than four queries in
+        total.
+
+        Hold the returned list until the payloads are built. The session's
+        identity map is weak, and when the dashboard's charts are not loaded yet
+        nothing else references these datasets, so they could be discarded along
+        with the relationships loaded here.
+
+        :param dashboard: The dashboard
+        :returns: The dashboard's table-backed datasets
+        """
+        return (
+            db.session.query(SqlaTable)
+            .options(
+                # SqlaTable has no eager relationships of its own; this keeps
+                # the editors' joined user/role/group loads from firing, as the
+                # payload reads only each editor's id, label and type.
+                lazyload("*"),
+                selectinload(SqlaTable.columns),
+                selectinload(SqlaTable.metrics),
+                selectinload(SqlaTable.editors),
+            )
+            .filter(
+                # Select the ids through the association table instead of
+                # binding one parameter per dataset, for the same reason as
+                # prefetch_chart_access.
+                SqlaTable.id.in_(  # type: ignore[attr-defined,unused-ignore]
+                    select(Slice.datasource_id)
+                    .join(dashboard_slices, dashboard_slices.c.slice_id == Slice.id)
+                    .where(
+                        dashboard_slices.c.dashboard_id == dashboard.id,
+                        Slice.datasource_type == DatasourceType.TABLE,
+                    )
+                )
+            )
+            .all()
+        )
+
+    @staticmethod
+    def validate_layout_chart_nodes(positions: dict[str, Any]) -> None:
+        """Refuse *positions* if a ``CHART`` node has an unusable ``chartId``.
 
         ``set_dash_metadata`` runs the same check; this lets a command refuse
         the layout before any of its own side effects.
         """
         _reject_malformed_chart_nodes(positions)
-        chart_id: int | None
-        chart_ids: list[int] = [
-            chart_id
-            for value in positions.values()
-            if (chart_id := _layout_chart_id(value)) is not None
-        ]
-        with skip_visibility_filter(db.session, Slice):
-            charts: list[Slice] = (
-                db.session.query(Slice).filter(Slice.id.in_(chart_ids)).all()
-            )
-            _raise_for_unreadable_new_charts(charts, _member_chart_ids(dashboard.id))
 
     @staticmethod
     def get_datasets_for_dashboard(
@@ -691,6 +887,8 @@ class DashboardDAO(BaseDAO[Dashboard]):
     ) -> list[tuple[Any, dict[str, Any]]]:
         """Load datasets, sharing the endpoint's datasource authorization check."""
         dashboard = DashboardDAO.get_by_id_or_slug(id_or_slug)
+        # Kept alive until the payloads are built, see prefetch_dataset_metadata.
+        _datasets = DashboardDAO.prefetch_dataset_metadata(dashboard)
         return dashboard.datasets_trimmed_for_slices(
             can_access_datasource=can_access_datasource
         )
@@ -817,6 +1015,66 @@ class DashboardDAO(BaseDAO[Dashboard]):
         return True
 
     @staticmethod
+    def validate_native_filter_targets(
+        dashboard: Dashboard, configuration: Any
+    ) -> None:
+        """Refuse *configuration* if it newly targets a datasource the caller
+        cannot read.
+
+        ``set_dash_metadata`` runs the same check; this lets a command refuse
+        the filters before any of its own side effects.
+        """
+        _raise_for_unreadable_new_filter_targets(
+            configuration, dashboard.params_dict.get("native_filter_configuration")
+        )
+
+    @staticmethod
+    def lock_metadata(dashboard: Dashboard) -> None:
+        """Lock a saved dashboard and refresh the state used by metadata merges.
+
+        A Core no-op UPDATE also acquires a write lock on SQLite. Pin audit
+        defaults so taking the lock creates neither an edit nor a version.
+        Pending values belong to this transaction (including copy/create
+        seeding and repeated merges) and must not be discarded by refresh.
+        See docs/decisions/dashboard-metadata-merge-locking.md for the invariant.
+        """
+        state: InstanceState[Dashboard] | None = sa_inspect(dashboard, raiseerr=False)
+        if state is None or not state.persistent:
+            return
+        table: Table = Dashboard.__table__
+        values: dict[Any, Any] = {
+            column: column for column in table.c if column.onupdate is not None
+        }
+        values[table.c.json_metadata] = table.c.json_metadata
+        with db.session.no_autoflush:
+            result: CursorResult = cast(
+                CursorResult,
+                db.session.execute(
+                    table.update()
+                    .where(
+                        table.c.uuid == dashboard.uuid,
+                        table.c.deleted_at.is_(None),
+                        table.c.id == dashboard.id,
+                    )
+                    .values(values)
+                ),
+            )
+            if result.rowcount != 1:
+                raise DashboardNotFoundError()
+            refresh: list[str] = [
+                name
+                for name in ("json_metadata", "changed_on", "is_managed_externally")
+                if not state.attrs[name].history.has_changes()
+            ]
+            if refresh:
+                # A locking read sees committed state under MySQL REPEATABLE READ.
+                db.session.refresh(
+                    dashboard,
+                    attribute_names=refresh,
+                    with_for_update={"key_share": True},
+                )
+
+    @staticmethod
     def set_dash_metadata(  # noqa: C901
         dashboard: Dashboard,
         data: dict[Any, Any],
@@ -826,10 +1084,14 @@ class DashboardDAO(BaseDAO[Dashboard]):
         """Merge *data* into *dashboard*'s metadata, rebuilding its chart
         membership from ``data["positions"]`` when present.
 
-        A chart the layout adds must be readable by the caller unless it is
-        already a member or in *allowed_chart_ids*: a copy passes the source's
-        members, or its new clones when it duplicates charts.
+        A chart the layout adds is linked only if the caller can read it, it
+        is already a member, or it is in *allowed_chart_ids*. A copy passes
+        only the charts it cloned, so a copy that does not duplicate charts
+        passes none; ``copy_dashboard`` refuses a source chart the caller
+        cannot read before this call. Any other chart's tile becomes the
+        missing-chart placeholder.
         """
+        DashboardDAO.lock_metadata(dashboard)
         new_filter_scopes = {}
         md = dashboard.params_dict
 
@@ -840,6 +1102,11 @@ class DashboardDAO(BaseDAO[Dashboard]):
         # reach ``dashboard.json_metadata`` -- any other field edited via
         # the Advanced JSON editor would silently revert to its stored
         # value on save (sadpandajoe, #42142).
+        if "native_filter_configuration" in data:
+            _raise_for_unreadable_new_filter_targets(
+                data["native_filter_configuration"],
+                md.get("native_filter_configuration"),
+            )
         md.update(
             {k: v for k, v in data.items() if k not in _SET_DASH_METADATA_SPECIAL_KEYS}
         )
@@ -888,9 +1155,16 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 # The rows stored before this save: the baseline install writes
                 # nothing, and this Core select does not autoflush.
                 member_ids: set[int] = _member_chart_ids(dashboard.id)
-                _raise_for_unreadable_new_charts(
+                # A chart the caller cannot read is left unlinked, and the
+                # repair below turns its tile into the missing-chart
+                # placeholder exactly as for a chart that does not exist, so
+                # the save does not reveal that the chart exists.
+                unreadable_ids: set[int] = _unreadable_new_chart_ids(
                     current_slices, member_ids | (allowed_chart_ids or set())
                 )
+                current_slices = [
+                    chart for chart in current_slices if chart.id not in unreadable_ids
+                ]
                 # Preserve archived membership even when no layout slot represents it.
                 layout_ids: set[int] = {chart.id for chart in current_slices}
                 kept_archived: list[Slice] = [
@@ -910,7 +1184,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
             # filter bypassed, so a soft-deleted member stays valid and is
             # preserved; only genuinely-absent references become placeholders.
             # Done before the loop below so a repaired (now MARKDOWN) node is
-            # skipped there instead of getting ``meta.uuid = None`` (sc-115325).
+            # skipped there instead of getting ``meta.uuid = None``.
             _repair_dangling_chart_nodes(positions, set(uuid_map), dashboard.id)
             for obj in positions.values():
                 if (chart_id := _layout_chart_id(obj)) is not None:
@@ -1162,6 +1436,8 @@ class DashboardDAO(BaseDAO[Dashboard]):
     ) -> Dashboard:
         if not security_manager.is_editor(original_dash):
             raise DashboardForbiddenError()
+        metadata = json.loads(data["json_metadata"])
+        _raise_for_unreadable_copy_content(original_dash, data, metadata)
 
         dash = Dashboard()
         # The copied dashboard and every chart cloned below share one creator,
@@ -1183,7 +1459,6 @@ class DashboardDAO(BaseDAO[Dashboard]):
         dash.dashboard_title = data["dashboard_title"]
         dash.css = data.get("css")
 
-        metadata = json.loads(data["json_metadata"])
         old_to_new_slice_ids: dict[int, int] = {}
         if data.get("duplicate_slices"):
             # Copy-with-charts deliberately does not share archived originals.
@@ -1201,24 +1476,32 @@ class DashboardDAO(BaseDAO[Dashboard]):
                     )
                 )
             _replace_archived_copy_slots(metadata.get("positions"), archived_ids)
-            # Reconcile before cloning (sc-115325, reviewer finding in #44028):
+            # Reconcile before cloning (reviewer finding in #44028):
             # a chart hard-deleted while a member has no clone, so remapping
             # its layout ID would write None and fail strict save validation.
             # The old IDs still identify the original rows here, and no clone
             # IDs exist to confuse the existence lookup. Repairing first uses
             # the raw-layout markdown placeholder while preserving geometry;
-            # the remap below skips that slot because it has no chartId.
-            reconcile_position_json(metadata.get("positions"), original_dash.id)
+            # the remap below skips that slot because it has no chartId. A chart
+            # outside the source that the caller cannot read gets the same
+            # placeholder, so the copy does not reveal that the chart exists.
+            reconcile_position_json(
+                metadata.get("positions"), original_dash.id, hide_unreadable=True
+            )
             chart_id: int | None
             layout_chart_ids: set[int] = {
                 chart_id
                 for node in metadata["positions"].values()
                 if (chart_id := _layout_chart_id(node)) is not None
             }
+            sources: list[Slice] = [
+                slc
+                for slc in original_dash.slices
+                if slc.id not in archived_ids and slc.id in layout_chart_ids
+            ]
+            _raise_for_unreadable_copy_charts(sources)
             # Duplicating slices as well, mapping old ids to new ones
-            for slc in original_dash.slices:
-                if slc.id in archived_ids or slc.id not in layout_chart_ids:
-                    continue
+            for slc in sources:
                 new_slice = slc.clone()
                 # ``Slice.clone()`` carries over no subjects, so both
                 # collections start empty on the new chart.
@@ -1262,11 +1545,9 @@ class DashboardDAO(BaseDAO[Dashboard]):
             dash,
             metadata,
             old_to_new_slice_ids,
-            allowed_chart_ids=(
-                set(old_to_new_slice_ids.values())
-                if old_to_new_slice_ids
-                else _member_chart_ids(original_dash.id)
-            ),
+            # Clones are new charts the caller edits, whose sources were checked
+            # above, as were a layout copy's source charts.
+            allowed_chart_ids=set(old_to_new_slice_ids.values()),
         )
         copied_ids: set[int] = {chart.id for chart in dash.slices}
         chart_id_map: dict[int, int] = (
@@ -1275,7 +1556,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
             else {chart_id: chart_id for chart_id in copied_ids}
         )
         dash.json_metadata = json.dumps(
-            _copy_chart_metadata(dash.params_dict, chart_id_map)
+            _copy_limits(_copy_chart_metadata(dash.params_dict, chart_id_map), metadata)
         )
         db.session.add(dash)
         # Flush so the returned dashboard always has a real, persisted
@@ -1297,7 +1578,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
         metadata = derive_metadata_scopes(
             dashboard, json.loads(dashboard.json_metadata or "{}")
         )
-        native_filter_configuration = metadata.get("native_filter_configuration", [])
+        native_filter_configuration = metadata.get("native_filter_configuration") or []
 
         tab_filters = defaultdict(list)
         for filter in native_filter_configuration:
@@ -1323,8 +1604,8 @@ class DashboardDAO(BaseDAO[Dashboard]):
             except (json.JSONDecodeError, TypeError):
                 _parsed = {}
             metadata = _parsed if isinstance(_parsed, dict) else {}
-            native_filter_configuration = metadata.get(
-                "native_filter_configuration", []
+            native_filter_configuration = (
+                metadata.get("native_filter_configuration") or []
             )
             reordered_filter_ids: list[int] = attributes.get("reordered", [])
             deleted_ids = set(attributes.get("deleted", []))
@@ -1363,6 +1644,9 @@ class DashboardDAO(BaseDAO[Dashboard]):
                     if filter_id in filter_map
                 ]
 
+            _raise_for_unreadable_new_filter_targets(
+                updated_configuration, native_filter_configuration
+            )
             metadata["native_filter_configuration"] = updated_configuration
             dashboard.json_metadata = json.dumps(metadata)
 
@@ -1443,7 +1727,14 @@ class DashboardDAO(BaseDAO[Dashboard]):
     def update_colors_config(
         cls, dashboard: Dashboard, attributes: dict[str, Any]
     ) -> None:
-        metadata = json.loads(dashboard.json_metadata or "{}")
+        """Merge color keys while retaining the row lock until the caller commits."""
+        cls.lock_metadata(dashboard)
+        cls.merge_colors_config(dashboard, attributes)
+
+    @staticmethod
+    def merge_colors_config(dashboard: Dashboard, attributes: dict[str, Any]) -> None:
+        """Merge color keys after the caller has locked and validated the dashboard."""
+        metadata: dict[str, Any] = json.loads(dashboard.json_metadata or "{}")
 
         for key in [
             "color_scheme_domain",
@@ -1455,6 +1746,22 @@ class DashboardDAO(BaseDAO[Dashboard]):
             if key in attributes:
                 metadata[key] = attributes[key]
 
+        dashboard.json_metadata = json.dumps(metadata)
+
+    @staticmethod
+    def update_time_range_limits(
+        dashboard: Dashboard, policy: dict[str, Any] | None
+    ) -> None:
+        try:
+            metadata = dashboard.params_dict
+        except (TypeError, ValueError):
+            metadata = {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        if policy is None:
+            metadata.pop(TIME_RANGE_LIMITS_KEY, None)
+        else:
+            metadata[TIME_RANGE_LIMITS_KEY] = policy
         dashboard.json_metadata = json.dumps(metadata)
 
     @staticmethod

@@ -18,60 +18,33 @@
  */
 import { memo } from 'react';
 import { styled } from '@apache-superset/core/theme';
-import { t } from '@apache-superset/core/translation';
+import { LegendOrientation } from '../types';
+import ChartLegendControls from '../components/ChartLegendControls';
 import TimeseriesLegendIcon, {
   LEGEND_ICON_OVERFLOW_PX,
 } from './TimeseriesLegendIcon';
 import type { TimeseriesCustomLegend } from './types';
 
-const LegendViewport = styled.div<{ maxHeight: number }>`
-  ${({ maxHeight, theme }) => `
+const LegendViewport = styled.div<{ maxHeight: number; maxWidth?: number }>`
+  ${({ maxHeight, maxWidth, theme }) => `
     box-sizing: border-box;
     color: ${theme.colorTextSecondary};
     font-size: ${theme.fontSizeSM}px;
     max-height: ${maxHeight}px;
+    ${maxWidth !== undefined && maxWidth > 0 ? `max-width: ${maxWidth}px;` : ''}
     overflow-x: hidden;
     overflow-y: auto;
     padding: ${theme.sizeUnit}px ${theme.sizeUnit * 2}px;
-    width: 100%;
+    width: ${maxWidth !== undefined && maxWidth > 0 ? 'auto' : '100%'};
   `}
 `;
 
-const SelectorRow = styled.div`
-  ${({ theme }) => `
-    align-items: center;
-    background: ${theme.colorBgContainer};
-    display: flex;
-    gap: ${theme.sizeUnit}px;
-    justify-content: flex-end;
-    padding-bottom: ${theme.sizeUnit}px;
-    position: sticky;
-    top: 0;
-    z-index: 1;
-  `}
-`;
-
-const SelectorButton = styled.button`
-  ${({ theme }) => `
-    background: transparent;
-    border: 1px solid ${theme.colorBorder};
-    border-radius: ${theme.borderRadius}px;
-    color: ${theme.colorText};
-    cursor: pointer;
-    font: inherit;
-    padding: 0 ${theme.sizeUnit}px;
-
-    &:hover {
-      color: ${theme.colorPrimary};
-    }
-  `}
-`;
-
-const ItemList = styled.ul<{ underSelectors: boolean }>`
-  ${({ theme, underSelectors }) => `
+const ItemList = styled.ul<{ isVertical?: boolean; underSelectors: boolean }>`
+  ${({ isVertical, theme, underSelectors }) => `
     align-items: flex-start;
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: ${isVertical ? 'column' : 'row'};
+    flex-wrap: ${isVertical ? 'nowrap' : 'wrap'};
     gap: ${theme.sizeUnit * 2}px;
     list-style: none;
     margin: 0;
@@ -107,9 +80,18 @@ const ItemButton = styled.button<{ selected: boolean }>`
   `}
 `;
 
-const Label = styled.span`
-  overflow-wrap: anywhere;
-  white-space: pre-line;
+const Label = styled.span<{ truncate?: boolean }>`
+  ${({ truncate }) =>
+    truncate
+      ? `
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  `
+      : `
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  `}
 `;
 
 const RowBreak = styled.li`
@@ -118,46 +100,70 @@ const RowBreak = styled.li`
 `;
 
 export type TimeseriesLegendProps = TimeseriesCustomLegend & {
+  highlightMode: boolean;
   maxHeight: number;
+  // Bounds vertical (Left/Right) legends, whose labels truncate to fit.
+  maxWidth?: number;
   onAll: () => void;
   onHover?: (name: string | null) => void;
+  onHighlightToggle: () => void;
   onInverse: () => void;
   onToggle: (name: string) => void;
+  showHighlight: boolean;
 };
 
 function TimeseriesLegend({
+  highlightMode,
   items,
   maxHeight,
+  maxWidth,
   onAll,
   onHover,
+  onHighlightToggle,
   onInverse,
   onToggle,
+  orientation,
   showSelectors,
+  showHighlight,
 }: TimeseriesLegendProps) {
-  if (items.length === 0 || maxHeight <= 0) {
+  const isVertical =
+    orientation === LegendOrientation.Left ||
+    orientation === LegendOrientation.Right;
+  const noSpace =
+    maxHeight <= 0 || (isVertical && maxWidth !== undefined && maxWidth <= 0);
+
+  if (items.length === 0 || noSpace) {
     return null;
   }
 
   return (
-    <LegendViewport data-test="timeseries-custom-legend" maxHeight={maxHeight}>
-      {showSelectors && (
-        <SelectorRow>
-          <SelectorButton type="button" onClick={onAll}>
-            {t('All')}
-          </SelectorButton>
-          <SelectorButton type="button" onClick={onInverse}>
-            {t('Inverse')}
-          </SelectorButton>
-        </SelectorRow>
-      )}
-      <ItemList underSelectors={showSelectors}>
-        {items.map((item, index) =>
-          item.name === '' || item.name === '\n' ? (
-            <RowBreak
-              // ECharts treats these exact values as row-break sentinels.
-              key={`row-break-${item.name}-${index}`}
-            />
-          ) : (
+    <LegendViewport
+      data-test="timeseries-custom-legend"
+      maxHeight={maxHeight}
+      maxWidth={isVertical ? maxWidth : undefined}
+    >
+      <ChartLegendControls
+        highlightMode={highlightMode}
+        orientation={orientation}
+        onAll={onAll}
+        onHighlightToggle={onHighlightToggle}
+        onInverse={onInverse}
+        showHighlight={showHighlight}
+        showSelectors={showSelectors}
+      />
+      <ItemList
+        isVertical={isVertical}
+        underSelectors={showSelectors || showHighlight}
+      >
+        {items.map((item, index) => {
+          // ECharts treats these exact values as row-break sentinels, which
+          // only mean anything to the wrapping horizontal layout.
+          if (item.name === '' || item.name === '\n') {
+            return isVertical ? null : (
+              <RowBreak key={`row-break-${item.name}-${index}`} />
+            );
+          }
+          return (
             <LegendItem key={item.name}>
               <ItemButton
                 aria-pressed={item.selected}
@@ -177,11 +183,16 @@ function TimeseriesLegend({
                   icon={item.icon}
                   selected={item.selected}
                 />
-                <Label>{item.name}</Label>
+                <Label
+                  title={isVertical ? item.name : undefined}
+                  truncate={isVertical}
+                >
+                  {item.name}
+                </Label>
               </ItemButton>
             </LegendItem>
-          ),
-        )}
+          );
+        })}
       </ItemList>
     </LegendViewport>
   );

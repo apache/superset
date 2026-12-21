@@ -17,7 +17,7 @@
 import logging
 from typing import Any, Optional
 
-from flask import request, Response
+from flask import current_app, request, Response
 from flask_appbuilder.api import (
     expose,
     permission_name,
@@ -31,6 +31,10 @@ from flask_babel import gettext, ngettext
 from marshmallow import ValidationError
 
 from superset import is_feature_enabled, security_manager
+from superset.commands.dashboard.exceptions import (
+    DashboardAccessDeniedError,
+    DashboardNotFoundError,
+)
 from superset.commands.report.create import CreateReportScheduleCommand
 from superset.commands.report.delete import DeleteReportScheduleCommand
 from superset.commands.report.exceptions import (
@@ -49,10 +53,12 @@ from superset.commands.report.execute_now import ExecuteReportScheduleNowCommand
 from superset.commands.report.update import UpdateReportScheduleCommand
 from superset.commands.report.update_config import UpdateReportConfigCommand
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
+from superset.daos.dashboard import DashboardDAO
 from superset.daos.report import ReportConfigDAO
 from superset.databases.filters import DatabaseFilter
 from superset.exceptions import SupersetException
 from superset.extensions import event_logger
+from superset.integrations.teams.destinations import list_teams_destinations
 from superset.reports.filters import (
     ReportScheduleAllTextFilter,
     ReportScheduleFilter,
@@ -62,6 +68,7 @@ from superset.reports.filters import (
 from superset.reports.models import ReportCreationMethod, ReportSchedule
 from superset.reports.schemas import (
     get_delete_ids_schema,
+    get_rendered_charts_schema,
     get_slack_channels_schema,
     openapi_spec_methods_override,
     ReportConfigImpactedSchema,
@@ -72,6 +79,12 @@ from superset.reports.schemas import (
     ReportScheduleSubscribeSchema,
 )
 from superset.subjects.filters import FilterRelatedSubjects, subject_type_filter
+from superset.tasks.types import FixedExecutor
+from superset.time_range_limits.enforcement import report_rendered_chart_ids
+from superset.time_range_limits.policy import (
+    FEATURE_FLAG,
+    TimeRangeLimitsUnavailableError,
+)
 from superset.utils.slack import (
     get_channels_with_search,
     SlackChannelListingClientError,
@@ -81,7 +94,9 @@ from superset.views.base_api import (
     RelatedFieldFilter,
     requires_json,
     statsd_metrics,
+    validate_feature_flags,
 )
+from superset.views.error_handling import json_error_response
 from superset.views.filters import BaseFilterRelatedUsers, FilterRelatedUsers
 
 logger = logging.getLogger(__name__)
@@ -108,16 +123,20 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
     include_route_methods = RouteMethod.REST_MODEL_VIEW_CRUD_SET | {
         RouteMethod.RELATED,
         "bulk_delete",
+        "teams_destinations",
         "slack_channels",  # not using RouteMethod since locally defined
         "subscribe",
         "execute",  # not using RouteMethod since locally defined
         "get_configuration",
         "put_configuration",
+        "rendered_charts",
     }
     class_permission_name = "ReportSchedule"
     method_permission_name = {
         **MODEL_API_RW_METHOD_PERMISSION_MAP,
         "get_configuration": "read",
+        "teams_destinations": "read",
+        "rendered_charts": "read",
         "put_configuration": "write",
     }
     resource_name = "report"
@@ -127,6 +146,7 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
         **BaseSupersetModelRestApi.extra_fields_rel_fields,
         "created_by": ["email", "active"],
         "editors": ["type", "active", "secondary_label", "img"],
+        "dashboard": ["published"],
         "run_as": ["email", "active"],
         "run_alert_query_as": ["email", "active"],
     }
@@ -347,6 +367,7 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
     apispec_parameter_schemas = {
         "get_delete_ids_schema": get_delete_ids_schema,
         "get_slack_channels_schema": get_slack_channels_schema,
+        "get_rendered_charts_schema": get_rendered_charts_schema,
     }
     openapi_spec_component_schemas = (
         ReportConfigurationSchema,
@@ -386,6 +407,11 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
                   schema:
                     type: object
                     properties:
+                      default_executor:
+                        type: string
+                        nullable: true
+                        description: >-
+                          Fixed default execution account, visible only to admins.
                       result:
                         $ref: '#/components/schemas/ReportConfigurationSchema'
             401:
@@ -396,7 +422,21 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/500'
         """
         config = ReportConfigDAO.get_effective_config()
-        return self.response(200, result=self.configuration_schema.dump(config))
+        # Only disclose a fixed execution identity to administrators. Other
+        # executor strategies depend on the schedule and cannot be named here.
+        executors = current_app.config["ALERT_REPORTS_EXECUTORS"]
+        default_executor = None
+        if (
+            security_manager.is_admin()
+            and executors
+            and isinstance(executors[0], FixedExecutor)
+        ):
+            default_executor = executors[0].username
+        return self.response(
+            200,
+            result=self.configuration_schema.dump(config),
+            default_executor=default_executor,
+        )
 
     @expose("/configuration/", methods=("PUT",))
     @protect()
@@ -655,6 +695,8 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
+            503:
+              $ref: '#/components/responses/503'
         """
         try:
             item = self.add_model_schema.load(request.json)
@@ -678,6 +720,8 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
             return self.response_400(message=str(ex))
         except ReportScheduleInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response([ex.error], status=ex.status)
         except ReportScheduleCreateFailedError as ex:
             logger.error(
                 "Error creating report schedule %s: %s",
@@ -735,6 +779,8 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
+            503:
+              $ref: '#/components/responses/503'
         """
         try:
             item = self.edit_model_schema.load(request.json)
@@ -758,6 +804,8 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
             return self.response_404()
         except ReportScheduleInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
+        except TimeRangeLimitsUnavailableError as ex:
+            return json_error_response([ex.error], status=ex.status)
         except ReportScheduleForbiddenError:
             return self.response_403()
         except ReportScheduleUpdateFailedError as ex:
@@ -828,6 +876,113 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
             return self.response_403()
         except ReportScheduleDeleteFailedError as ex:
             return self.response_422(message=str(ex))
+
+    @expose("/teams_destinations/", methods=("GET",))
+    @protect()
+    @safe
+    @statsd_metrics
+    def teams_destinations(self) -> Response:
+        """List approved Teams destinations using Reports read permissions.
+        ---
+        get:
+          summary: List approved Teams alert destinations
+          responses:
+            200:
+              description: Approved destinations and installation availability
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key:
+                              type: string
+                            label:
+                              type: string
+                            available:
+                              type: boolean
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+        """
+        return self.response(200, result=list_teams_destinations())
+
+    @expose("/rendered_charts/", methods=("GET",))
+    @validate_feature_flags([FEATURE_FLAG])
+    @protect()
+    @parse_rison(get_rendered_charts_schema)
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.rendered_charts"
+        ),
+        log_to_statsd=False,
+    )
+    def rendered_charts(self, **kwargs: Any) -> Response:
+        """List the charts of a dashboard a report renders.
+        ---
+        get:
+          summary: List the charts of a dashboard a report renders
+          description: >-
+            Splits the dashboard's charts into those a report with the given
+            dashboard state (anchor, hash, activeTabs) renders and those it
+            doesn't, as a report save checks the report's time range filters.
+          parameters:
+          - in: query
+            name: q
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/get_rendered_charts_schema'
+          responses:
+            200:
+              description: The chart ids the report renders and hides
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: object
+                        properties:
+                          rendered:
+                            type: array
+                            items:
+                              type: integer
+                          hidden:
+                            type: array
+                            items:
+                              type: integer
+                          unplaced_rendered:
+                            type: boolean
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        params = kwargs["rison"]
+        try:
+            dashboard = DashboardDAO.get_by_id_or_slug(str(params["dashboard_id"]))
+        except DashboardAccessDeniedError:
+            return self.response_403()
+        except DashboardNotFoundError:
+            return self.response_404()
+        result = report_rendered_chart_ids(
+            dashboard,
+            params.get("dashboard_state"),
+            is_feature_enabled("ALERT_REPORT_TABS"),
+        )
+        return self.response(200, result=result)
 
     @expose("/slack_channels/", methods=("GET",))
     @protect()

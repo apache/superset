@@ -37,16 +37,20 @@ import pytz
 from dateutil import tz as dateutil_tz
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from sqlalchemy.exc import OperationalError
 
+from superset.commands.chart.exceptions import ChartDataQueryFailedError
 from superset.commands.exceptions import CommandException
+from superset.exceptions import OAuth2Error, SupersetException
 from superset.mcp_service.app import mcp
 from superset.mcp_service.auth import is_tool_visible_to_current_user
 from superset.mcp_service.dataset.schemas import DatasetError
 from superset.mcp_service.dataset_scope import OUT_OF_SCOPE_ERROR
 from superset.mcp_service.privacy import tool_requires_data_model_metadata_access
 from superset.utils import json
-from superset.utils.core import GenericDataType
+from superset.utils.core import FilterValues, GenericDataType
 from superset.utils.date_parser import get_since_until
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
     chart_data_command_result,
     HostileTimezone,
@@ -1092,33 +1096,36 @@ async def test_query_dataset_rejects_hostile_data_before_generic_consumers(
 async def test_query_dataset_exposes_filters_to_jinja_macros(
     mcp_server: FastMCP,
 ) -> None:
-    """The MCP query path populates the form data read by dataset Jinja macros."""
-    from superset.common.query_object import QueryObject
+    """The MCP query path populates the form data read by dataset Jinja macros.
 
-    dataset = _make_dataset()
-    query = QueryObject(
-        filters=[{"col": "category", "op": "IN", "val": ["Electronics"]}],
-        columns=["category"],
-        metrics=["count"],
+    Uses the real QueryContextFactory so ``_apply_granularity`` strips the
+    TEMPORAL_RANGE filter; execute_tabular_query overlays the original range.
+    """
+    from flask import g
+
+    from tests.unit_tests.charts.data.form_data_test import (
+        assert_request_dependent_jinja_macros,
     )
-    query_context = SimpleNamespace(queries=[query], form_data={})
-    observed: dict[str, Any] = {}
 
-    def run_query() -> dict[str, Any]:
-        from superset.jinja_context import ExtraCache, get_dataset_id_from_context
+    dataset = _make_dataset(7, main_dttm_col="order_date")
+    observed: dict[str, bool] = {}
 
-        extra_cache = ExtraCache()
-        observed["filter_values"] = extra_cache.filter_values("category")
-        observed["get_filters"] = extra_cache.get_filters("category")
-        # metric() without an explicit dataset ID uses this same context lookup.
-        observed["metric_dataset_id"] = get_dataset_id_from_context("count")
+    def run_query(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        processed_filters = g.form_data["queries"][0]["filters"] or []
+        assert all(
+            (flt.get("op") if isinstance(flt, dict) else None) != "TEMPORAL_RANGE"
+            for flt in processed_filters
+        )
+        # query_dataset has no url_params; skip that chart-only assertion.
+        assert_request_dependent_jinja_macros(expected_url_param=None)
+        observed["ran"] = True
         return _mock_command_result()
 
     with (
         patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
         patch(
-            "superset.common.query_context_factory.QueryContextFactory.create",
-            return_value=query_context,
+            "superset.common.query_context_factory.QueryContextFactory._convert_to_model",
+            return_value=dataset,
         ),
         patch(
             "superset.commands.chart.data.get_data_command.ChartDataCommand.validate",
@@ -1133,26 +1140,23 @@ async def test_query_dataset_exposes_filters_to_jinja_macros(
                 "query_dataset",
                 {
                     "request": {
-                        "dataset_id": 1,
+                        "dataset_id": 7,
                         "metrics": ["count"],
-                        "columns": ["category"],
+                        "columns": ["region"],
                         "filters": [
                             {
-                                "col": "category",
+                                "col": "region",
                                 "op": "IN",
-                                "val": ["Electronics"],
+                                "val": ["North"],
                             }
                         ],
+                        "time_range": "Last week",
                     }
                 },
             )
 
     assert not result.is_error
-    assert observed["filter_values"] == ["Electronics"]
-    assert observed["get_filters"] == [
-        {"col": "category", "op": "IN", "val": ["Electronics"]}
-    ]
-    assert observed["metric_dataset_id"] == 1
+    assert observed["ran"] is True
 
 
 @pytest.mark.asyncio
@@ -1205,6 +1209,102 @@ async def test_query_dataset_invalid_metric(mcp_server: FastMCP) -> None:
     assert "countt" in data["error"]
     # Should suggest "count" as a close match
     assert "count" in data["error"]
+
+
+def _make_temporal_dataset() -> MagicMock:
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    dataset = _make_dataset()
+    dataset.database.db_engine_spec = SqliteEngineSpec
+    for column in dataset.columns:
+        if column.column_name == "order_date":
+            column.type = "DATETIME"
+    return dataset
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_value",
+    ["2000", "not-a-date", "2000-01-01😀12:30:00", "2000-01-01T12:00:00+00:99", 10**30],
+)
+async def test_query_dataset_rejects_invalid_temporal_filter_value(
+    mcp_server: FastMCP, bad_value: str | int
+) -> None:
+    """A non-date comparator on a temporal column never reaches the query."""
+    dataset = _make_temporal_dataset()
+
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
+        patch.object(query_dataset_module, "execute_tabular_query") as execute,
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "filters": [
+                            {"col": "order_date", "op": ">=", "val": bad_value}
+                        ],
+                    }
+                },
+            )
+
+    data = json.loads(result.content[0].text)
+    assert data["error_type"] == "ValidationError"
+    assert "order_date" in data["error"]
+    assert "not a valid date" in data["error"]
+    execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "filter_",
+    [
+        {"col": "order_date", "op": ">=", "val": "2000-01-01"},
+        {"col": "order_date", "op": ">=", "val": 946684800000},
+        {"col": "order_date", "op": "IS NULL"},
+        {"col": "category", "op": "==", "val": "2000"},
+    ],
+)
+async def test_query_dataset_keeps_valid_filters(
+    mcp_server: FastMCP, filter_: dict[str, Any]
+) -> None:
+    dataset = _make_temporal_dataset()
+    captured_queries: list[dict[str, Any]] = []
+
+    def capture_create(**kwargs: Any) -> MagicMock:
+        captured_queries.extend(kwargs.get("queries", []))
+        return MagicMock()
+
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.validate",
+        ),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.run",
+            return_value=_mock_command_result(),
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            side_effect=capture_create,
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "filters": [filter_],
+                    }
+                },
+            )
+
+    assert [f["col"] for f in captured_queries[0]["filters"]] == [filter_["col"]]
 
 
 @pytest.mark.asyncio
@@ -1340,7 +1440,10 @@ async def test_query_dataset_time_range_no_temporal_column(mcp_server: FastMCP) 
 
 
 @pytest.mark.asyncio
-async def test_query_dataset_reversed_time_range(mcp_server: FastMCP) -> None:
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+async def test_query_dataset_reversed_time_range(
+    mcp_server: FastMCP, guest: bool
+) -> None:
     """A reversed explicit time_range (since > until) resolves to a clean
     ValidationError rather than a generic UnexpectedError.
 
@@ -1363,7 +1466,17 @@ async def test_query_dataset_reversed_time_range(mcp_server: FastMCP) -> None:
                     get_since_until(time_range=filt["val"])
         return MagicMock()
 
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        """Capture caller-visible notifications."""
+        notifications.append(str(message.data))
+
     with (
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
         patch.object(
             query_dataset_module,
             "resolve_dataset",
@@ -1372,6 +1485,252 @@ async def test_query_dataset_reversed_time_range(mcp_server: FastMCP) -> None:
         patch(
             "superset.common.query_context_factory.QueryContextFactory.create",
             side_effect=create_with_real_parser,
+        ),
+    ):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "time_range": reversed_range,
+                    }
+                },
+            )
+
+    data = json.loads(result.content[0].text)
+    assert data["error_type"] == "ValidationError"
+    guidance = "From date cannot be larger than to date"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+        assert guidance not in data["error"]
+        assert all(guidance not in text for text in notifications)
+    else:
+        assert guidance in data["error"]
+        assert any(guidance in text for text in notifications)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+async def test_query_dataset_unparsable_time_range(
+    mcp_server: FastMCP, guest: bool
+) -> None:
+    """An explicit range the parser cannot read is a ValidationError with the
+    parser's text for a signed-in user, not an internal error.
+
+    ``"foo : bar"`` carries the separator, so the request guard leaves it to
+    the parser, which raises ``TimeRangeParseFailError``. The client is also
+    notified, as for the request guard's ValueError.
+    """
+    dataset: Any = _make_dataset(main_dttm_col="order_date")
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    def create_with_real_parser(**kwargs: Any) -> MagicMock:
+        for query in kwargs.get("queries", []):
+            for filt in query.get("filters", []):
+                if filt.get("op") == "TEMPORAL_RANGE":
+                    get_since_until(time_range=filt["val"])
+        return MagicMock()
+
+    with (
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+        patch.object(
+            query_dataset_module,
+            "resolve_dataset",
+            return_value=dataset,
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            side_effect=create_with_real_parser,
+        ),
+    ):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            result: Any = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "time_range": "foo : bar",
+                    }
+                },
+            )
+
+    data: dict[str, Any] = json.loads(result.content[0].text)
+    assert data["error_type"] == "ValidationError"
+    guidance: str = "Cannot parse time string [foo"
+    assert any(data["error"] in text for text in notifications)
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+        assert guidance not in data["error"]
+    else:
+        assert guidance in data["error"]
+
+
+_QUERY_LEAK_MARKER = "password=hunter2 host=db.internal"
+_SANITIZATION_REQUIRED = "superset.utils.error_sanitization.is_sanitization_required"
+
+
+async def _query_failing_with(
+    mcp_server: FastMCP, exception: Exception, guest: bool
+) -> tuple[dict[str, Any], str, list[str]]:
+    """Run query_dataset with execution raising ``exception``; return the
+    parsed response, its raw text and the ctx notifications."""
+    notifications: list[str] = []
+
+    async def log_handler(log_message: Any) -> None:
+        notifications.append(str(log_message.data))
+
+    with (
+        patch.object(
+            query_dataset_module, "resolve_dataset", return_value=_make_dataset()
+        ),
+        patch.object(
+            query_dataset_module, "execute_tabular_query", side_effect=exception
+        ),
+        patch(_SANITIZATION_REQUIRED, return_value=guest),
+    ):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {"request": {"dataset_id": 1, "metrics": ["count"]}},
+            )
+
+    text = result.content[0].text
+    return json.loads(text), text, notifications
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+@pytest.mark.parametrize(
+    "exception, error_type, summary",
+    [
+        (
+            ChartDataQueryFailedError(
+                f'column "x" does not exist {_QUERY_LEAK_MARKER}'
+            ),
+            "QueryError",
+            "Query execution failed",
+        ),
+        (
+            CommandException(_QUERY_LEAK_MARKER),
+            "QueryError",
+            "Query execution failed",
+        ),
+        (
+            SupersetException(_QUERY_LEAK_MARKER),
+            "QueryError",
+            "Query execution failed",
+        ),
+    ],
+    ids=["chart_data_query_failed", "command", "superset"],
+)
+async def test_query_dataset_superset_error_text_for_principal(
+    mcp_server: FastMCP,
+    exception: Exception,
+    error_type: str,
+    summary: str,
+    guest: bool,
+) -> None:
+    """A Superset exception's message (the engine error for a failed query)
+    reaches a signed-in user, who needs it to fix the query. An embedded guest
+    gets the generic message in the response and every notification."""
+    data, text, notifications = await _query_failing_with(mcp_server, exception, guest)
+
+    assert data["error_type"] == error_type
+    assert data["error"].startswith(f"{summary}: ")
+    assert notifications
+    if guest:
+        assert data["error"].startswith(f"{summary}: {GENERIC_ERROR_MESSAGE}")
+        assert _QUERY_LEAK_MARKER not in text
+        assert all(_QUERY_LEAK_MARKER not in n for n in notifications)
+        assert any(str(GENERIC_ERROR_MESSAGE) in n for n in notifications)
+    else:
+        assert _QUERY_LEAK_MARKER in data["error"]
+        assert any(_QUERY_LEAK_MARKER in n for n in notifications)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+@pytest.mark.parametrize(
+    "exception, error_type, summary, reason",
+    [
+        (
+            OAuth2Error(_QUERY_LEAK_MARKER),
+            "OAuth2Error",
+            "OAuth2 authentication error",
+            "Something went wrong while doing OAuth2",
+        ),
+        (
+            OperationalError("SELECT 1", {}, Exception(_QUERY_LEAK_MARKER)),
+            "DatabaseError",
+            "Database error",
+            "A database error occurred.",
+        ),
+        (
+            ValueError(_QUERY_LEAK_MARKER),
+            "ValidationError",
+            "The query request was rejected",
+            "An unexpected error occurred.",
+        ),
+    ],
+    ids=["oauth2", "sqlalchemy", "value_error"],
+)
+async def test_query_dataset_failure_text_not_sent(
+    mcp_server: FastMCP,
+    exception: Exception,
+    error_type: str,
+    summary: str,
+    reason: str,
+    guest: bool,
+) -> None:
+    """Driver, SQLAlchemy and provider text stays in the server log for every
+    principal; OAuth2Error keeps its upstream detail out of its message."""
+    data, text, notifications = await _query_failing_with(mcp_server, exception, guest)
+
+    assert data["error_type"] == error_type
+    assert data["error"].startswith(summary)
+    if not guest:
+        assert f": {reason}" in data["error"]
+    assert _QUERY_LEAK_MARKER not in text
+    assert notifications
+    assert all(_QUERY_LEAK_MARKER not in n for n in notifications)
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_reversed_extra_temporal_filter(
+    mcp_server: FastMCP,
+) -> None:
+    """The limits read a reversed extra temporal filter as a query error;
+    the tool still answers a ValidationError with the parser's message."""
+    from superset.time_range_limits.enforcement import _filter_range
+
+    dataset = _make_dataset(main_dttm_col="order_date")
+    reversed_range = "2024-01-01T00:00:00 : 2020-01-01T00:00:00"
+
+    def create_with_limit_parser(**kwargs):
+        for query in kwargs.get("queries", []):
+            for filt in query.get("filters", []):
+                if filt.get("op") == "TEMPORAL_RANGE":
+                    _filter_range(filt["val"], query)
+        return MagicMock()
+
+    with (
+        patch.object(
+            query_dataset_module,
+            "resolve_dataset",
+            return_value=dataset,
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            side_effect=create_with_limit_parser,
         ),
     ):
         async with Client(mcp_server) as client:
@@ -1389,6 +1748,61 @@ async def test_query_dataset_reversed_time_range(mcp_server: FastMCP) -> None:
     data = json.loads(result.content[0].text)
     assert data["error_type"] == "ValidationError"
     assert "From date cannot be larger than to date" in data["error"]
+
+
+async def _query_with_side_effect(
+    mcp_server: FastMCP, side_effect: Any
+) -> dict[str, Any]:
+    with (
+        patch.object(
+            query_dataset_module,
+            "resolve_dataset",
+            return_value=_make_dataset(main_dttm_col="order_date"),
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            side_effect=side_effect,
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {"request": {"dataset_id": 1, "metrics": ["count"]}},
+            )
+    return json.loads(result.content[0].text)
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_other_query_object_error_is_a_query_error(
+    mcp_server: FastMCP,
+) -> None:
+    from superset.exceptions import QueryObjectValidationError
+
+    data = await _query_with_side_effect(
+        mcp_server, QueryObjectValidationError("Columns missing in dataset: nope")
+    )
+
+    assert data["error_type"] == "QueryError"
+    assert "Columns missing in dataset: nope" in data["error"]
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_unparsable_filter_range_message_is_bounded(
+    mcp_server: FastMCP,
+) -> None:
+    from superset.time_range_limits.enforcement import _filter_range
+
+    def limit_parse(*args: Any, **kwargs: Any) -> None:
+        with patch(
+            "superset.time_range_limits.enforcement.get_since_until_from_time_range",
+            side_effect=ValueError("x" * 5000),
+        ):
+            _filter_range("2024-01-01 : 2020-01-01", {})
+
+    data = await _query_with_side_effect(mcp_server, limit_parse)
+
+    assert data["error_type"] == "ValidationError"
+    assert 0 < len(data["error"]) < 1000
 
 
 @pytest.mark.asyncio
@@ -2119,7 +2533,7 @@ class TestQueryDatasetTimeRangeValidation:
     """QueryDatasetRequest.time_range rejects values get_since_until()
     would otherwise silently resolve to an unbounded, full-table range.
 
-    See SC-114824: shared validator in
+    See the shared validator in
     superset.mcp_service.common.time_range_validation. Complements
     TestQueryDatasetBracketShorthandNormalization above, which only
     covers the eight recognized bracket tokens -- this class covers the
@@ -2369,6 +2783,7 @@ async def test_query_dataset_bracket_hour_resolves_without_parse_error(
 @pytest.mark.parametrize("use_filter", [False, True])
 @pytest.mark.parametrize("result_kind", ["fresh", "cached", "empty"])
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("utc_timezone")
 async def test_query_dataset_returns_engine_time_bounds(
     mcp_server: FastMCP,
     expression: str,
@@ -2453,6 +2868,7 @@ async def test_query_dataset_returns_engine_time_bounds(
 
 @pytest.mark.parametrize("empty", [False, True])
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("utc_timezone")
 async def test_query_dataset_reexecutes_across_rollover(
     mcp_server: FastMCP, empty: bool
 ) -> None:
@@ -2761,3 +3177,288 @@ async def test_scope_refuses_out_of_scope_query_and_admits_in_scope_one(
                     )
                 assert OUT_OF_SCOPE_ERROR in str(excinfo.value)
         assert execute.called is in_scope
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_returns_time_range_limit_error(
+    mcp_server: FastMCP,
+) -> None:
+    """A query outside the time range limits keeps its own error type."""
+    from superset.time_range_limits.policy import TimeRangeLimitError
+
+    message = "Range can't be longer than 7 days. This one is 30 days."
+    dataset = _make_dataset()
+
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.validate",
+            side_effect=TimeRangeLimitError(
+                "MAX_SPAN_EXCEEDED", message, {"rule": "max_span"}
+            ),
+        ),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.run",
+        ) as run,
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            return_value=MagicMock(),
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {"request": {"dataset_id": 1, "metrics": ["count"]}},
+            )
+
+    payload = result.structured_content.get("result", result.structured_content)
+    assert payload["error_type"] == "TIME_RANGE_LIMIT_ERROR"
+    assert payload["error"] == message
+    run.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("storage_format", "filter_"),
+    [
+        ("%Y%m%d", {"col": "order_date", "op": "==", "val": "20000101"}),
+        (
+            "%Y-%m-%dT%H:%M:%S.%fZ",
+            {"col": "order_date", "op": "==", "val": "2000-01-01T00:00:00.000Z"},
+        ),
+        (
+            "%Y-%m-%dT%H:%M:%S%z",
+            {"col": "order_date", "op": "IN", "val": ["2000-01-01T00:00:00+00:00"]},
+        ),
+        (
+            "%Y-%m-%dT%H:%M:%S%z",
+            {"col": "order_date", "op": "NOT IN", "val": ["2000-01-01T00:00:00Z"]},
+        ),
+        ("epoch_s", {"col": "order_date", "op": "==", "val": "946684800"}),
+        ("epoch_ms", {"col": "order_date", "op": "==", "val": "946684800000"}),
+        (None, {"col": "order_date", "op": "IN", "val": ["2000-01-01", None]}),
+        (None, {"col": "order_date", "op": "NOT IN", "val": [None, "2000-01-01"]}),
+    ],
+)
+async def test_query_dataset_storage_format_and_null_membership(
+    mcp_server: FastMCP, storage_format: str | None, filter_: dict[str, Any]
+) -> None:
+    dataset = _make_temporal_dataset()
+    if storage_format:
+        column = next(c for c in dataset.columns if c.column_name == "order_date")
+        column.type = "BIGINT" if storage_format.startswith("epoch_") else "VARCHAR"
+        column.python_date_format = storage_format
+    await _assert_query_dataset_filter_preserved(mcp_server, dataset, filter_)
+
+
+async def _assert_query_dataset_filter_preserved(
+    mcp_server: FastMCP, dataset: MagicMock, filter_: dict[str, Any]
+) -> None:
+    """Assert accepted comparators reach the query context without rewriting."""
+    captured_queries: list[dict[str, Any]] = []
+
+    def capture_create(**kwargs: Any) -> MagicMock:
+        captured_queries.extend(kwargs.get("queries", []))
+        return MagicMock()
+
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.validate",
+        ),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.run",
+            return_value=_mock_command_result(),
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            side_effect=capture_create,
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "filters": [filter_],
+                    }
+                },
+            )
+
+    data = json.loads(result.content[0].text)
+    assert "error" not in data, data
+    assert captured_queries[0]["filters"] == [filter_]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operator", ["IN", "NOT IN", "==", "!="])
+@pytest.mark.parametrize("sentinel", ["<NULL>", "<empty string>", "\t<NULL>\n"])
+async def test_query_dataset_temporal_sentinels_are_preserved(
+    mcp_server: FastMCP, operator: str, sentinel: str
+) -> None:
+    """Explore sentinels remain valid through the public dataset query tool."""
+    value = [sentinel, "2000-01-01"] if operator in {"IN", "NOT IN"} else sentinel
+    await _assert_query_dataset_filter_preserved(
+        mcp_server,
+        _make_temporal_dataset(),
+        {"col": "order_date", "op": operator, "val": value},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operator", ["IN", "NOT IN", "==", "!="])
+async def test_query_dataset_unformatted_temporal_text_is_compared_as_string(
+    mcp_server: FastMCP, operator: str
+) -> None:
+    """The temporal UI flag alone must not restrict VARCHAR string predicates."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    dataset = _make_temporal_dataset()
+    column = next(c for c in dataset.columns if c.column_name == "order_date")
+    column.type = "VARCHAR"
+    column.is_dttm = True
+    column.python_date_format = None
+    value: FilterValues = (
+        ["FY2000", "not-a-date"] if operator in {"IN", "NOT IN"} else "FY2000"
+    )
+    await _assert_query_dataset_filter_preserved(
+        mcp_server, dataset, {"col": "order_date", "op": operator, "val": value}
+    )
+    assert (
+        SqlaTable.filter_values_handler(
+            value,
+            operator,
+            GenericDataType.STRING,
+            "VARCHAR",
+            is_list_target=operator in {"IN", "NOT IN"},
+            db_engine_spec=SqliteEngineSpec,
+        )
+        == value
+    )
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_rejects_stored_month_case_mismatch(
+    mcp_server: FastMCP,
+) -> None:
+    """Stored-name case mismatches must be rejected before query execution."""
+    dataset = _make_temporal_dataset()
+    for column in dataset.columns:
+        if column.column_name == "order_date":
+            column.type = "VARCHAR"
+            column.python_date_format = "%d-%b-%Y"
+    with (
+        patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
+        patch.object(query_dataset_module, "execute_tabular_query") as execute,
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {
+                    "request": {
+                        "dataset_id": 1,
+                        "metrics": ["count"],
+                        "filters": [
+                            {"col": "order_date", "op": "==", "val": "01-JAN-2000"}
+                        ],
+                    }
+                },
+            )
+    data = json.loads(result.content[0].text)
+    assert data["error_type"] == "ValidationError"
+    assert "stored date format" in data["error"]
+    execute.assert_not_called()
+
+
+def _warehouse_failure(kind: str) -> Exception:
+    """Raise the exceptions ``ChartDataCommand`` really produces for a failed run."""
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+
+    query_context = MagicMock()
+    query_context.result_type = "full"
+    command = ChartDataCommand(query_context)
+    message = "window functions are not allowed in GROUP BY"
+    try:
+        if kind == "payload_error":
+            # A statement the warehouse rejected comes back as a payload error.
+            command._raise_for_query_error({"error": message})
+        elif kind == "programming_error":
+            raise command._query_failed(
+                ProgrammingError("SELECT 1", {}, Exception(message))
+            ) from ProgrammingError("SELECT 1", {}, Exception(message))
+        else:
+            cause = OperationalError("SELECT 1", {}, Exception("connection refused"))
+            raise command._query_failed(cause) from cause
+    except Exception as ex:  # noqa: BLE001
+        return ex
+    raise AssertionError("expected a failure")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "expected_level"),
+    [
+        ("payload_error", "warning"),
+        ("programming_error", "warning"),
+        ("operational_error", "error"),
+    ],
+)
+async def test_query_dataset_warehouse_failure_log_level(
+    mcp_server: FastMCP, kind: str, expected_level: str
+) -> None:
+    """A warehouse-rejected query logs at warning; a connection fault at error."""
+    failure = _warehouse_failure(kind)
+    with (
+        patch.object(query_dataset_module, "resolve_dataset") as resolve,
+        patch.object(
+            query_dataset_module, "execute_tabular_query", side_effect=failure
+        ),
+        patch.object(query_dataset_module.Context, "warning") as warning,
+        patch.object(query_dataset_module.Context, "error") as error,
+    ):
+        resolve.return_value = _make_dataset()
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {"request": {"dataset_id": 1, "metrics": ["count"]}},
+            )
+
+    assert json.loads(result.content[0].text)["error_type"] == "QueryError"
+    logged = {"warning": warning, "error": error}
+    for level, mock in logged.items():
+        failed = [c for c in mock.call_args_list if "Query failed" in str(c)]
+        assert bool(failed) == (level == expected_level)
+
+
+@pytest.mark.asyncio
+async def test_query_dataset_metadata_programming_error_stays_error(
+    mcp_server: FastMCP,
+) -> None:
+    """A ProgrammingError outside the command (metadata DB) is not downgraded."""
+    from sqlalchemy.exc import ProgrammingError
+
+    with (
+        patch.object(
+            query_dataset_module,
+            "resolve_dataset",
+            side_effect=ProgrammingError(
+                "SELECT", {}, Exception("permission denied for table tables")
+            ),
+        ),
+        patch.object(query_dataset_module.Context, "warning") as warning,
+        patch.object(query_dataset_module.Context, "error") as error,
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "query_dataset",
+                {"request": {"dataset_id": 1, "metrics": ["count"]}},
+            )
+
+    assert json.loads(result.content[0].text)["error_type"] == "DatabaseError"
+    assert any("Database error" in str(c) for c in error.call_args_list)
+    assert not any("Database error" in str(c) for c in warning.call_args_list)

@@ -39,7 +39,7 @@ export interface ToastContent {
  * promise rather than the lack of one. Both cases return 0 here because the
  * copy is the same: recoverable, with no time bound to quote.
  *
- * Drives how the delete-confirmation modal phrases recoverability (sc-111760).
+ * Drives how the delete-confirmation modal phrases recoverability.
  */
 export function getSoftDeleteRetentionDays(): number {
   const conf = getBootstrapData()?.common?.conf as
@@ -163,12 +163,12 @@ export function recoveredToast(
   }
   const linkText = t('View %(type)s', { type: typeLabel });
   return {
-    text: `${escape(message)} <a href="${escape(url)}">${escape(linkText)} →</a>`,
+    text: `${escape(message)} <a href="${escape(ensureAppRoot(url))}">${escape(linkText)} →</a>`,
     options: { allowHtml: true },
   };
 }
 
-type ArchivedObjectType = 'chart' | 'dashboard' | 'dataset';
+type ArchivedObjectType = 'chart' | 'dashboard' | 'dataset' | 'semantic_view';
 
 /** Build a collection URL beneath the configured application root. */
 function archiveHref(type: ArchivedObjectType): string {
@@ -264,11 +264,11 @@ export function datasetArchiveImpact(
   }
   return plural
     ? t(
-        'The selected %(type)s are linked to %(charts)s on %(dashboards)s. Archiving them will make dependent charts unavailable until they are recovered.',
+        'The selected %(type)s are linked to %(charts)s and %(dashboards)s. Archiving them will make dependent charts unavailable until they are recovered.',
         values,
       )
     : t(
-        'This %(type)s is linked to %(charts)s on %(dashboards)s. Archiving it will make dependent charts unavailable until it is recovered.',
+        'This %(type)s is linked to %(charts)s and %(dashboards)s. Archiving it will make dependent charts unavailable until it is recovered.',
         values,
       );
 }

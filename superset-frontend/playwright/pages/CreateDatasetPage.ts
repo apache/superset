@@ -17,13 +17,10 @@
  * under the License.
  */
 
-import { Page } from '@playwright/test';
+import { expect, Page } from '@playwright/test';
 import { Button, Select } from '../components/core';
 import { gotoWithRetry } from '../helpers/navigation';
 
-/**
- * Create Dataset Page object for the dataset creation wizard.
- */
 export class CreateDatasetPage {
   readonly page: Page;
 
@@ -33,8 +30,6 @@ export class CreateDatasetPage {
    */
   private static readonly SELECTORS = {
     DATABASE: '[data-test="select-database"]',
-    SCHEMA: '[data-test="Select schema"]',
-    TABLE: '[data-test="Select table or type to search tables"]',
   } as const;
 
   constructor(page: Page) {
@@ -48,23 +43,6 @@ export class CreateDatasetPage {
     return new Select(this.page, CreateDatasetPage.SELECTORS.DATABASE);
   }
 
-  /**
-   * Gets the schema selector using data-test attribute
-   */
-  getSchemaSelect(): Select {
-    return new Select(this.page, CreateDatasetPage.SELECTORS.SCHEMA);
-  }
-
-  /**
-   * Gets the table selector using data-test attribute
-   */
-  getTableSelect(): Select {
-    return new Select(this.page, CreateDatasetPage.SELECTORS.TABLE);
-  }
-
-  /**
-   * Gets the create and explore button
-   */
   getCreateAndExploreButton(): Button {
     return new Button(
       this.page,
@@ -72,35 +50,53 @@ export class CreateDatasetPage {
     );
   }
 
-  /**
-   * Navigate to the create dataset page
-   */
   async goto(): Promise<void> {
     await gotoWithRetry(this.page, 'dataset/add/');
   }
 
   /**
-   * Select a database from the dropdown
+   * Select a database through the connection/schema popover
    * @param databaseName - The name of the database to select
    */
   async selectDatabase(databaseName: string): Promise<void> {
+    await this.page.getByTestId('database-selector-trigger').click();
     await this.getDatabaseSelect().selectOption(databaseName);
+    const popover = this.page.getByRole('group', {
+      name: 'Select Database and Schema',
+    });
+    await popover.getByRole('button', { name: 'Select', exact: true }).click();
+    await expect(popover).toBeHidden();
   }
 
   /**
-   * Select a schema from the dropdown
+   * Expand a schema in the table browser
    * @param schemaName - The name of the schema to select
    */
   async selectSchema(schemaName: string): Promise<void> {
-    await this.getSchemaSelect().selectOption(schemaName);
+    await this.page.getByTestId('database-selector-trigger').click();
+    const dialog = this.page.getByRole('group', {
+      name: 'Select Database and Schema',
+    });
+    await new Select(
+      this.page,
+      dialog.getByRole('combobox', { name: /^Select schema/ }),
+    ).selectOption(schemaName);
+    await dialog.getByRole('button', { name: 'Select', exact: true }).click();
+    await expect(dialog).toBeHidden();
   }
 
   /**
-   * Select a table from the dropdown
+   * Filter the table browser and select a table
    * @param tableName - The name of the table to select
    */
   async selectTable(tableName: string): Promise<void> {
-    await this.getTableSelect().selectOption(tableName);
+    await this.page
+      .getByPlaceholder('Enter a part of the object name')
+      .fill(tableName);
+    await this.page
+      .getByRole('treeitem')
+      .getByText(tableName, { exact: true })
+      .click();
   }
 
   /**
@@ -123,9 +119,6 @@ export class CreateDatasetPage {
     await this.page.getByText('Create dataset', { exact: true }).click();
   }
 
-  /**
-   * Click the "Create and explore dataset" button
-   */
   async clickCreateAndExploreDataset(): Promise<void> {
     await this.getCreateAndExploreButton().click();
   }
@@ -134,6 +127,8 @@ export class CreateDatasetPage {
    * Wait for the page to load
    */
   async waitForPageLoad(): Promise<void> {
-    await this.getDatabaseSelect().element.waitFor({ state: 'visible' });
+    await this.page
+      .getByTestId('database-selector-trigger')
+      .waitFor({ state: 'visible' });
   }
 }

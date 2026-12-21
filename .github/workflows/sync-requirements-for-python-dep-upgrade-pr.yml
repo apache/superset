@@ -3,6 +3,11 @@ name: Sync requirements for Python dependency PRs
 on:
   pull_request:
     types: [opened, synchronize]
+    # Dependabot pip PRs always touch these. The job-level `if:` still
+    # limits the job to Dependabot; this keeps other PRs from starting a run.
+    paths:
+      - "pyproject.toml"
+      - "requirements/**"
 
 permissions:
   contents: write
@@ -13,6 +18,7 @@ jobs:
     # This action is limited for (1) PRs authored by Dependabot and (2) upstream repo due to write back to remote
     if: github.repository == 'apache/superset' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.fork == false
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     steps:
       - name: Fetch Dependabot metadata
         id: dependabot-metadata
@@ -22,7 +28,7 @@ jobs:
         run: |
           # Get current branch name, extract the package ecosystem and return as GHA step output
           packageEcosystem=$(echo "$BRANCH_NAME" | cut -d'/' -f2)
-          echo "package-ecosystem=$packageEcosystem" >> $GITHUB_OUTPUT
+          echo "package-ecosystem=$packageEcosystem" >> "$GITHUB_OUTPUT"
 
       # zizmor: ignore[artipacked] - required persisted credentials to push synced requirement changes back to remote
       - name: Checkout source code
@@ -38,7 +44,7 @@ jobs:
       - name: Login to Docker Hub
         if: ${{ steps.dependabot-metadata.outputs.package-ecosystem == 'pip' }}
         continue-on-error: true
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USER }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}

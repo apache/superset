@@ -14,13 +14,19 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import dataclasses
 import logging
+import math
+import time
 from typing import Any, cast
 
-from flask import current_app as app, make_response, request, Response
+from flask import current_app as app, g, make_response, request, Response
 from flask_appbuilder.api import expose, protect, rison, safe
 from flask_appbuilder.api.schemas import get_list_schema
 from marshmallow import ValidationError
+from sqlalchemy.exc import OperationalError
+from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+from superset_core.semantic_layers.view import CompatibilityEvidence
 
 from superset import event_logger, is_feature_enabled, security_manager
 from superset.commands.datasource.list import GetCombinedDatasourceListCommand
@@ -39,25 +45,42 @@ from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.daos.datasource import DatasourceDAO
 from superset.daos.exceptions import DatasourceNotFound, DatasourceTypeNotSupportedError
+from superset.databases.utils import is_connection_failure as _is_connection_failure
 from superset.datasource.schemas import DatasourceQuerySchema
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
     QueryObjectValidationError,
     SupersetException,
+    SupersetGenericDBErrorException,
     SupersetSecurityException,
 )
 from superset.extensions import cache_manager
 from superset.models.sql_lab import Query
 from superset.semantic_layers.access import SemanticLayersDisabledError
-from superset.semantic_layers.dimension_resolution import AmbiguousDimensionError
+from superset.semantic_layers.capabilities import supported_view_features
+from superset.semantic_layers.dimension_resolution import (
+    AmbiguousDimensionError,
+    dimension_support,
+    DimensionSupport,
+    GrainSelectionError,
+)
 from superset.semantic_layers.exceptions import (
+    configuration_recovery_message,
+    SemanticLayerConfigurationError,
     SemanticLayerExecutionError,
     SemanticLayerQueryRejectedError,
 )
+from superset.semantic_layers.execution import user_cache_partition
 from superset.semantic_layers.mapper import SUPPORTED_FILTER_OPERATORS
 from superset.semantic_layers.models import SemanticView
-from superset.superset_typing import FlaskResponse
+from superset.superset_typing import FlaskResponse, TimeWindow
+from superset.time_range_limits.enforcement import column_values_window
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
 from superset.utils import json
+from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
 from superset.utils.core import (
     apply_max_row_limit,
     DatasourceType,
@@ -65,11 +88,33 @@ from superset.utils.core import (
     parse_boolean_string,
     SqlExpressionType,
 )
-from superset.utils.error_sanitization import sanitize_error_message
+from superset.utils.error_sanitization import (
+    redact_sensitive_query_fields,
+    sanitize_error_message,
+    sanitize_superset_errors,
+)
 from superset.utils.hashing import hash_from_dict
 from superset.views.base_api import BaseSupersetApi, protect_read, statsd_metrics
 
 logger = logging.getLogger(__name__)
+
+
+def _connection_failure_cause(ex: BaseException) -> OperationalError | None:
+    """
+    Find a connection-failure ``OperationalError`` anywhere in the cause chain.
+
+    pandas wraps query-time driver errors in ``DatabaseError``, so the
+    ``OperationalError`` may be several ``__cause__`` links deep.
+    """
+    seen: set[int] = set()
+    cause = ex.__cause__
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, OperationalError) and _is_connection_failure(cause):
+            return cause
+        cause = cause.__cause__
+    return None
+
 
 # Cache lifetime for search-filtered column values, in seconds.
 SEARCH_CACHE_TIMEOUT = 60
@@ -98,6 +143,25 @@ def _column_values_cache_key(
         discriminator: tuple[str, str] | None = datasource.result_cache_discriminator
         if discriminator is not None:
             material["semantic_result_version"] = discriminator
+        # Semantic views have no database, so the per-user key below never
+        # applies to them; partition with the same rule as the chart result
+        # cache so the two caches cannot drift apart.
+        if (partition := user_cache_partition()) is not None:
+            material["semantic_user"] = partition
+    elif isinstance(datasource, (SqlaTable, Query)) and datasource.database:
+        # Honor optional impersonation/user partitions as well as the
+        # mandatory OAuth connection identity partition below.
+        add_impersonation_cache_key_if_needed(datasource.database, material)
+        if (
+            datasource.database.impersonate_user
+            and datasource.database.is_oauth2_enabled()
+        ):
+            # Only impersonating connections pass the caller's OAuth token to
+            # the engine. Keep that identity partition even with per-user caching off.
+            material["oauth_user_id"] = getattr(getattr(g, "user", None), "id", None)
+        engine_spec = datasource.database.db_engine_spec
+        if engine_spec.has_fetch_memory_cap():
+            material["fetch_memory_cap"] = engine_spec.get_fetch_memory_cap()
     material.update(
         uid=datasource.uid,
         rls=security_manager.get_rls_cache_key(datasource),
@@ -128,6 +192,7 @@ def get_cached_column_values(
     search: str | None = None,
     selection_version: str | None = None,
     force: bool = False,
+    time_window: TimeWindow | None = None,
 ) -> tuple[list[Any], bool]:
     """Return a column's distinct values through the shared ``data_cache`` entry.
 
@@ -138,12 +203,16 @@ def get_cached_column_values(
 
     Callers must have authorized the datasource (``raise_for_access``) first:
     the key partitions entries by effective RLS (the datasource's own rules and
-    those of the tables its SQL reads), not by user, so the cache itself is not
-    an access check. ``search`` must already be stripped, with
-    ``None`` for "no search", so equal queries produce equal keys.
+    those of the tables its SQL reads), by OAuth2 caller identity when impersonation
+    is enabled, and, when per-user caching is enabled (``CACHE_QUERY_BY_USER``,
+    ``CACHE_IMPERSONATION`` with impersonation, or the database's
+    ``per_user_caching``), by user. None of these partitions is an access check;
+    authorization still happens before any lookup. ``search`` must already be
+    stripped, with ``None`` for "no search", so equal queries produce equal keys.
 
     Returns ``(values, cache_hit)``. ``force`` skips the read and refreshes
-    the entry.
+    the entry. ``time_window`` (column, start, end) bounds the values by time,
+    see ``column_values_window``; it is part of the key only when set.
     """
     cache_key: str = _column_values_cache_key(
         datasource,
@@ -158,6 +227,17 @@ def get_cached_column_values(
             "denorm": denormalize_column,
             "elements": array_elements,
             "q": search,
+            **(
+                {
+                    "time_window": [
+                        time_window[0],
+                        time_window[1].isoformat(),
+                        time_window[2].isoformat(),
+                    ]
+                }
+                if time_window is not None
+                else {}
+            ),
         },
     )
     timeout: int = datasource.cache_timeout or app.config.get(
@@ -179,6 +259,7 @@ def get_cached_column_values(
         denormalize_column=denormalize_column,
         array_elements=array_elements,
         search=search,
+        time_window=time_window,
     )
 
     # Warn before caching very large payloads (high-cardinality columns)
@@ -308,7 +389,22 @@ class DatasourceRestApi(BaseSupersetApi):
             404:
               $ref: '#/components/responses/404'
             500:
-              $ref: '#/components/responses/500'
+              description: >-
+                Unexpected error, or the analytics database refused or dropped
+                the connection (the response then carries a typed `errors`
+                list). Deliberately not 502/503/504, which SupersetClient
+                retries.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                      errors:
+                        type: array
+                        items:
+                          type: object
         """
         try:
             datasource = DatasourceDAO.get_datasource(
@@ -332,6 +428,53 @@ class DatasourceRestApi(BaseSupersetApi):
             )
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
+        except SupersetGenericDBErrorException as ex:
+            database = getattr(datasource, "database", None)
+            if database is not None and (cause := _connection_failure_cause(ex)):
+                return self._database_unavailable_response(
+                    datasource, database, column_name, cause
+                )
+            logger.warning(
+                "column-values: query failed: uid=%s col=%s",
+                datasource.uid,
+                column_name,
+                exc_info=True,
+            )
+            # The engine error can quote the compiled query (virtual dataset
+            # SQL, fetch-values predicate, RLS clauses), so serialize the
+            # guest-sanitized error.
+            errors = sanitize_superset_errors([ex.error])
+            return self.response(
+                400,
+                message=errors[0].message,
+                errors=[error.to_dict() for error in errors],
+            )
+
+    def _database_unavailable_response(
+        self,
+        datasource: BaseDatasource,
+        database: Any,
+        column_name: str,
+        ex: OperationalError,
+    ) -> FlaskResponse:
+        """Typed, guest-sanitized 500 for a refused/dropped DB connection."""
+        logger.warning(
+            "column-values: database unavailable: uid=%s col=%s",
+            datasource.uid,
+            column_name,
+            exc_info=True,
+        )
+        errors = database.db_engine_spec.extract_errors(
+            ex, database_name=database.database_name
+        )
+        # The engine error can quote the compiled query (virtual dataset
+        # SQL / WHERE), so serialize the guest-sanitized list.
+        errors = sanitize_superset_errors(errors)
+        return self.response(
+            500,
+            message=errors[0].message,
+            errors=[error.to_dict() for error in errors],
+        )
 
     def _column_values_response(
         self, datasource: BaseDatasource, datasource_type: str, column_name: str
@@ -385,6 +528,16 @@ class DatasourceRestApi(BaseSupersetApi):
         #   for SDK-default providers to preserve their legacy key bytes.
         force: bool = parse_boolean_string(request.args.get("force"))
         try:
+            time_window = column_values_window(datasource)
+        except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+            return self.response(
+                ex.status,
+                errors=[
+                    dataclasses.asdict(error)
+                    for error in sanitize_superset_errors([ex.error])
+                ],
+            )
+        try:
             payload, cache_hit = get_cached_column_values(
                 datasource,
                 column_name=column_name,
@@ -394,6 +547,7 @@ class DatasourceRestApi(BaseSupersetApi):
                 search=search,
                 selection_version=selection_version,
                 force=force,
+                time_window=time_window,
             )
         except (SemanticLayerQueryRejectedError, SemanticLayerExecutionError) as ex:
             return self.response(ex.status, message=ex.message)
@@ -412,6 +566,23 @@ class DatasourceRestApi(BaseSupersetApi):
                     "Unable to get column values for "
                     f"datasource type: {datasource_type}"
                 ),
+            )
+        except OperationalError as ex:
+            # The analytics database refused or dropped the connection (e.g.
+            # MySQL 1040 "Too many connections"). That is the customer
+            # database's condition, not a Superset bug: answer with a typed
+            # error and a warning instead of an unhandled 500 + ERROR. Query
+            # level failures (bad virtual dataset SQL, statement timeouts) are
+            # not connection failures and keep propagating.
+            #
+            # This deliberately stays a 500 rather than 502/503/504:
+            # SupersetClient retries those three times by default, which would
+            # hit an already saturated database repeatedly.
+            database = getattr(datasource, "database", None)
+            if database is None or not _is_connection_failure(ex):
+                raise
+            return self._database_unavailable_response(
+                datasource, database, column_name, ex
             )
 
         response: Response = self.response(200, result=payload, limit=row_limit)
@@ -596,9 +767,7 @@ class DatasourceRestApi(BaseSupersetApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.compatible",
         log_to_statsd=False,
     )
-    def compatible(  # noqa: C901
-        self, datasource_type: str, datasource_id: int
-    ) -> FlaskResponse:
+    def compatible(self, datasource_type: str, datasource_id: int) -> FlaskResponse:
         """Return compatible members, refusing unknown selected names with a 400.
 
         Non-string entries in selection lists do not select datasource members.
@@ -629,6 +798,14 @@ class DatasourceRestApi(BaseSupersetApi):
                       type: array
                       items:
                         type: string
+                    dimension_grains:
+                      type: object
+                      description: >-
+                        Selected dimension names mapped to ISO durations;
+                        null explicitly requests native values.
+                      additionalProperties:
+                        type: string
+                        nullable: true
           responses:
             200:
               description: Compatible metrics and dimensions
@@ -648,6 +825,33 @@ class DatasourceRestApi(BaseSupersetApi):
                             type: array
                             items:
                               type: string
+                          dimension_support:
+                            type: object
+                            description: >-
+                              Per-dimension supported grains and omission defaults.
+                            additionalProperties:
+                              type: object
+                          compatibility_evidence:
+                            type: object
+                            description: >-
+                              Optional finite authority for member suggestions.
+                              Absent for legacy providers. Unknown or expired
+                              evidence must not disable member choices.
+                            properties:
+                              format_version:
+                                type: integer
+                              quality:
+                                type: string
+                                enum: [known, partial, unknown]
+                              metadata_generation:
+                                type: string
+                              valid_for_ms:
+                                type: integer
+                                minimum: 0
+            422:
+              description: >-
+                Saved semantic configuration needs field re-selection;
+                includes error_type and recovery identifiers.
             400:
               $ref: '#/components/responses/400'
             401:
@@ -674,11 +878,23 @@ class DatasourceRestApi(BaseSupersetApi):
             return self.response(403, message=ex.message)
 
         body: Any = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return self.response(400, message="The request body must be an object")
         raw_metrics: object = body.get("selected_metrics", [])
         raw_dimensions: object = body.get("selected_dimensions", [])
         if not isinstance(raw_metrics, list) or not isinstance(raw_dimensions, list):
             return self.response(
                 400, message="selected_metrics and selected_dimensions must be lists"
+            )
+
+        dimension_grains: Any = body.get("dimension_grains", {})
+        if not isinstance(dimension_grains, dict) or any(
+            not isinstance(key, str)
+            or (value is not None and not isinstance(value, str))
+            for key, value in dimension_grains.items()
+        ):
+            return self.response(
+                400, message="dimension_grains must map names to grains or null"
             )
 
         selected_metrics: list[str] = [
@@ -688,6 +904,39 @@ class DatasourceRestApi(BaseSupersetApi):
             name for name in raw_dimensions if isinstance(name, str)
         ]
 
+        try:
+            return self._compatible_result(
+                datasource, selected_metrics, selected_dimensions, dimension_grains
+            )
+        except (SemanticLayerConfigurationError, SemanticViewConfigurationError):
+            return self.response(
+                422,
+                message=configuration_recovery_message(),
+                error_type="SemanticViewConfigurationError",
+                recovery={
+                    "id": datasource.id,
+                    "name": datasource.name,
+                    "semantic_layer_uuid": str(datasource.semantic_layer_uuid),
+                }
+                if isinstance(datasource, SemanticView)
+                else None,
+            )
+        except QueryObjectValidationError as ex:
+            message: str = (
+                str(ex)
+                if isinstance(ex, (GrainSelectionError, AmbiguousDimensionError))
+                else "Unable to validate compatibility."
+            )
+            return self.response(400, message=message)
+
+    def _compatible_result(  # noqa: C901
+        self,
+        datasource: BaseDatasource | SemanticView,
+        selected_metrics: list[str],
+        selected_dimensions: list[str],
+        dimension_grains: dict[str, str | None],
+    ) -> FlaskResponse:
+        """Validate the live selection before serving or storing compatibility."""
         # Check names before the result cache: live datasource members can change
         # without invalidating a previously cached compatibility result.
         selection_errors: list[str] = []
@@ -723,41 +972,150 @@ class DatasourceRestApi(BaseSupersetApi):
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
 
+        # Validate grains against the same advisory selection the lookup uses,
+        # so an unpinned REJECT field beside a pinned one is skipped, not refused.
+        advisory: list[str] | None = None
+        if isinstance(datasource, SemanticView) and dimension_grains:
+            advisory = datasource.advisory_dimension_names(
+                selected_dimensions, dimension_grains
+            )
+            datasource._compat_selection(selected_metrics, advisory, dimension_grains)
+
         # Build a stable cache key from the datasource identity and the
         # (sorted) selection so that order differences don't cause cache misses.
-        cache_key = "compatible:" + hash_from_dict(
+        cache_key: str = "compatible:v4:" + hash_from_dict(
             {
                 "uid": datasource_uid,
                 "changed_on": str(getattr(datasource, "changed_on", "")),
                 "metadata_version": metadata_version,
                 "m": sorted(selected_metrics),
                 "d": sorted(selected_dimensions),
+                "grains": dimension_grains,
             }
         )
 
         timeout: int = datasource.cache_timeout or app.config.get(
             "CACHE_DEFAULT_TIMEOUT", 300
         )
-        cached: dict[str, list[str]] | None
+        evidence_started: float = time.monotonic()
+        created_at: float = time.time()
+        evidence: CompatibilityEvidence | None = (
+            datasource.get_compatibility_evidence()
+            if isinstance(datasource, SemanticView)
+            else None
+        )
+        # An invalid opted-in capability cannot supply negative evidence.
+        if evidence is not None and not isinstance(evidence, CompatibilityEvidence):
+            evidence = CompatibilityEvidence("unknown", 0)
+        cached: dict[str, Any] | None
         if (
             timeout != CACHE_DISABLED_TIMEOUT
             and (cached := cache_manager.data_cache.get(cache_key)) is not None
         ):
-            return self.response(200, result=cached)
+            if evidence is None and "compatibility_evidence" not in cached:
+                return self.response(200, result=cached)
+            if evidence is not None:
+                cached_evidence: Any = cached.get("compatibility_evidence", {})
+                cache_read_at: float = time.time()
+                expires_at: Any = cached.get("_expires_at")
+                cached_at: Any = cached.get("_created_at")
+                if (
+                    isinstance(cached_evidence, dict)
+                    and cached_evidence.get("format_version") == 1
+                    and cached_evidence.get("metadata_generation") == metadata_version
+                    and evidence.quality in ("known", "partial")
+                    # Exclusions proven under one quality are not reused under
+                    # another, even within the same metadata generation.
+                    and cached_evidence.get("quality") == evidence.quality
+                    and type(expires_at) in (int, float)
+                    and type(cached_at) in (int, float)
+                    and math.isfinite(expires_at)
+                    and math.isfinite(cached_at)
+                    and cached_at <= cache_read_at < expires_at
+                ):
+                    remaining: int = min(
+                        int((expires_at - cache_read_at) * 1000),
+                        evidence.valid_for_ms
+                        - int((time.monotonic() - evidence_started) * 1000),
+                    )
+                    if remaining > 0:
+                        result_from_cache: dict[str, Any] = {
+                            key: value
+                            for key, value in cached.items()
+                            if key not in ("_expires_at", "_created_at")
+                        }
+                        result_from_cache["compatibility_evidence"] = {
+                            **cached_evidence,
+                            "valid_for_ms": remaining,
+                        }
+                        return self.response(200, result=result_from_cache)
 
         try:
-            result: dict[str, list[str]] = {
-                "compatible_metrics": datasource.get_compatible_metrics(
+            result: dict[str, Any] = {}
+            if isinstance(datasource, SemanticView):
+                if advisory is None:
+                    advisory = datasource.advisory_dimension_names(
+                        selected_dimensions, dimension_grains
+                    )
+                result["compatible_metrics"] = datasource.get_compatible_metrics(
+                    selected_metrics, advisory, dimension_grains
+                )
+                support: dict[str, DimensionSupport] = {
+                    dimension.name: dimension_support(dimension)
+                    for dimension in datasource.get_compatible_dimension_metadata(
+                        selected_metrics, advisory, dimension_grains
+                    )
+                }
+                result["compatible_dimensions"] = sorted(support)
+                result["dimension_support"] = support
+            else:
+                result["compatible_metrics"] = datasource.get_compatible_metrics(
                     selected_metrics, selected_dimensions
-                ),
-                "compatible_dimensions": datasource.get_compatible_dimensions(
+                )
+                result["compatible_dimensions"] = datasource.get_compatible_dimensions(
                     selected_metrics, selected_dimensions
-                ),
-            }
+                )
         except AmbiguousDimensionError as ex:
             return self.response(400, message=str(ex))
+        except (SemanticLayerQueryRejectedError, SemanticLayerExecutionError) as ex:
+            return self.response(ex.status, message=ex.message)
 
-        if timeout != CACHE_DISABLED_TIMEOUT:
+        if evidence is not None:
+            valid_for_ms: int = max(
+                0,
+                evidence.valid_for_ms
+                - int((time.monotonic() - evidence_started) * 1000),
+            )
+            quality: str = evidence.quality if valid_for_ms > 0 else "unknown"
+            if quality == "unknown":
+                valid_for_ms = 0
+                # Member suggestions are advisory. Preserve the separate grain
+                # declarations; unknown member evidence never grants a grain.
+                result["compatible_metrics"] = sorted(
+                    metric.metric_name for metric in datasource.metrics
+                )
+                result["compatible_dimensions"] = sorted(
+                    column.column_name for column in datasource.columns
+                )
+            result["compatibility_evidence"] = {
+                "format_version": 1,
+                "quality": quality,
+                "metadata_generation": metadata_version,
+                "valid_for_ms": valid_for_ms,
+            }
+            if timeout != CACHE_DISABLED_TIMEOUT and valid_for_ms > 0:
+                cache_manager.data_cache.set(
+                    cache_key,
+                    {
+                        **result,
+                        "_created_at": created_at,
+                        # The entry never outlives its TTL; bound before float math.
+                        "_expires_at": created_at
+                        + min(evidence.valid_for_ms, timeout * 1000) / 1000,
+                    },
+                    timeout=min(timeout, max(1, valid_for_ms // 1000)),
+                )
+        elif timeout != CACHE_DISABLED_TIMEOUT:
             cache_manager.data_cache.set(cache_key, result, timeout=timeout)
 
         return self.response(200, result=result)
@@ -965,9 +1323,18 @@ class DatasourceRestApi(BaseSupersetApi):
                 use_cache=payload["use_cache"],
                 force=payload["force"],
                 cache_timeout=payload["cache_timeout"],
+                time_range=payload.get("time_range"),
             )
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message)
+        except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+            return self.response(
+                ex.status,
+                errors=[
+                    dataclasses.asdict(error)
+                    for error in sanitize_superset_errors([ex.error])
+                ],
+            )
         except (ValueError, QueryObjectValidationError) as ex:
             return self.response_400(message=str(ex))
         except CommandException as ex:
@@ -983,6 +1350,10 @@ class DatasourceRestApi(BaseSupersetApi):
                 queries[0]["data"],
                 mimetype="application/vnd.apache.arrow.stream",
             )
+        # The JSON payload carries the generated SQL under ``query``. Apply the
+        # same redaction as ``/api/v1/chart/data``: the SQL is returned only to
+        # principals with "can view query on Dashboard".
+        redact_sensitive_query_fields(queries)
         response = make_response(
             json.dumps(
                 {"result": queries},
@@ -1058,10 +1429,12 @@ class DatasourceRestApi(BaseSupersetApi):
                 if is_semantic_view
                 else {op.value for op in FilterOperator}
             )
-            features = sorted(
+            features: list[str] = sorted(
                 feature.value
-                for feature in getattr(
-                    getattr(datasource, "implementation", None), "features", set()
+                for feature in supported_view_features(
+                    getattr(
+                        getattr(datasource, "implementation", None), "features", None
+                    )
                 )
             )
             result = dict(datasource.data)
@@ -1109,6 +1482,8 @@ class DatasourceRestApi(BaseSupersetApi):
           responses:
             200:
               description: Combined list of datasets and semantic views
+            400:
+              $ref: '#/components/responses/400'
             401:
               $ref: '#/components/responses/401'
             403:

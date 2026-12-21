@@ -29,6 +29,7 @@ from marshmallow import fields, Schema
 from marshmallow.validate import Range
 from sqlalchemy import column, func, types
 from sqlalchemy.engine.url import URL
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.expression import ColumnClause, ColumnElement, Label
 from urllib3.exceptions import NewConnectionError
 
@@ -47,7 +48,7 @@ from superset.db_engine_specs.exceptions import SupersetDBAPIDatabaseError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.extensions import cache_manager
 from superset.superset_typing import ResultSetColumnType
-from superset.utils.core import GenericDataType
+from superset.utils.core import GenericDataType, get_query_log_comment
 from superset.utils.network import is_hostname_valid, is_port_open
 
 if TYPE_CHECKING:
@@ -159,12 +160,15 @@ class ClickHouseBaseEngineSpec(BaseEngineSpec):
     _time_grain_expressions = {
         None: "{col}",
         "PT1S": "toStartOfSecond(toDateTime64({col}, 3))",
+        "PT5S": "toDateTime(intDiv(toUInt32(toDateTime({col})), 5)*5)",
+        "PT30S": "toDateTime(intDiv(toUInt32(toDateTime({col})), 30)*30)",
         "PT1M": "toStartOfMinute(toDateTime({col}))",
         "PT5M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 300)*300)",
         "PT10M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 600)*600)",
         "PT15M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 900)*900)",
         "PT30M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 1800)*1800)",
         "PT1H": "toStartOfHour(toDateTime({col}))",
+        "PT6H": "toStartOfInterval(toDateTime({col}), INTERVAL 6 HOUR)",
         "P1D": "toStartOfDay(toDateTime({col}))",
         "P1W": "toMonday(toDateTime({col}))",
         "P1M": "toStartOfMonth(toDateTime({col}))",
@@ -338,6 +342,8 @@ class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
         "pypi_packages": ["clickhouse-sqlalchemy"],
         "connection_string": "clickhouse://{username}:{password}@{host}:{port}/{database}",
         "default_port": 8123,
+        "docs_url": "https://clickhouse.com/docs/",
+        "sqlalchemy_docs_url": "https://github.com/xzkostyan/clickhouse-sqlalchemy",
     }
 
     @classmethod
@@ -380,6 +386,14 @@ class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
             # if the results have a single column, use that
             if len(columns) == 1:
                 return df[columns[0]].tolist()
+        except DBAPIError as ex:
+            # an unreachable database is an expected, transient condition
+            logger.warning(
+                "Unable to fetch function names with `%s`: %s",
+                system_functions_sql,
+                str(ex),
+            )
+            return []
         except Exception as ex:  # pylint: disable=broad-except
             logger.error(
                 "Query `%s` fire error %s. ",
@@ -482,6 +496,10 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
         "logo": "clickhouse.svg",
         "logo_dark": "clickhouse-dark.svg",
         "homepage_url": "https://clickhouse.com/",
+        "sqlalchemy_docs_url": (
+            "https://clickhouse.com/docs/integrations/connectors/"
+            "data-visualization/superset-and-clickhouse"
+        ),
         "categories": [
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.OPEN_SOURCE,
@@ -551,7 +569,10 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             'echo "clickhouse-connect>=1.8.0,<2.0" >> ./docker/requirements-local.txt\n'
             "# Restart the containers after adding the driver."
         ),
-        "docs_url": "https://clickhouse.com/docs/integrations/superset",
+        "docs_url": (
+            "https://clickhouse.com/docs/integrations/connectors/"
+            "data-visualization/superset-and-clickhouse"
+        ),
         "notes": (
             "The SQL playground at sql.clickhouse.com uses the database endpoint "
             "sql-clickhouse.clickhouse.com; the example connects to its uk sample "
@@ -869,15 +890,9 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
         # here would run the statement to completion even though Superset
         # already told the user it stopped.
         try:
-            # flush() first: refresh() does NOT autoflush -- without this,
-            # a pending, uncommitted attribute set just before this call
-            # (e.g. the async/Celery path's own execute_fn sets
-            # query.executed_sql = sql immediately before calling
-            # execute_with_cursor, with no commit in between) would be
-            # silently discarded and reloaded back to its previous
-            # committed value instead of surviving to this query's later
-            # commits. Same idiom and same reasoning as the existing
-            # flush()-before-refresh() pairs already in sql_lab.py.
+            # Preserve any pending caller metadata before the full refresh.
+            # SQL Lab publishes executed_sql before dispatch, but this engine
+            # hook also supports callers with uncommitted query attributes.
             db.session.flush()
             db.session.refresh(query)
             already_stopped = query.status == QueryStatus.STOPPED
@@ -893,7 +908,7 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
 
         cancel_query_id = query.extra.get(QUERY_CANCEL_KEY)
         settings = {"query_id": cancel_query_id} if cancel_query_id else None
-        cls.execute(cursor, sql, query.database, settings=settings)
+        cls.execute(cursor, sql, query.database, settings=settings, sqllab_query=query)
         logger.debug("Query %d: Handling cursor", query.id)
         cls.handle_cursor(cursor, query)
 
@@ -907,10 +922,33 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
     ) -> None:
         if cls.arraysize:
             cursor.arraysize = cls.arraysize
+        settings = kwargs.get("settings")
+        if log_comment := cls.get_log_comment(
+            cursor, database, kwargs.get("sqllab_query")
+        ):
+            settings = {"log_comment": log_comment, **(settings or {})}
         try:
-            cursor.execute(query, settings=kwargs.get("settings"))
+            cursor.execute(query, settings=settings)
         except Exception as ex:
             raise cls.get_dbapi_mapped_exception(ex) from ex
+
+    @classmethod
+    def get_log_comment(
+        cls,
+        cursor: Any,
+        database: Database,
+        query: Query | None = None,
+    ) -> str | None:
+        if not (log_comment := get_query_log_comment(database, query)):
+            return None
+        setting = cursor.client.server_settings.get("log_comment")
+        if setting is not None and setting.readonly:
+            logger.warning(
+                "Skipping log_comment: it is read-only for the user of database %s",
+                database.database_name,
+            )
+            return None
+        return log_comment
 
     # ClickHouse's own enum for the `kill_status` column `KILL QUERY SYNC`
     # returns per matched process (https://clickhouse.com/docs/sql-reference/

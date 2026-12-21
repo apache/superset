@@ -20,7 +20,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useHistory, useLocation } from 'react-router-dom';
 import { getItem, LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import { useAppSelector } from 'src/views/store';
-import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
+import {
+  FeatureFlag,
+  getClientErrorObject,
+  isFeatureEnabled,
+  SupersetClient,
+} from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import {
@@ -43,6 +48,8 @@ import withToasts from 'src/components/MessageToasts/withToasts';
 import { recoveredToast } from 'src/utils/softDeleteCopy';
 import { findPermission } from 'src/utils/findPermission';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   ARCHIVED_TYPES,
   ARCHIVED_TYPE_CONFIG,
@@ -94,7 +101,14 @@ const TYPE_LABELS: Record<ArchivedType, () => string> = {
   chart: () => t('Chart'),
   dashboard: () => t('Dashboard'),
   dataset: datasetLabel,
+  semantic_view: () => t('Semantic view'),
 };
+
+/** Semantic views are archivable only where semantic layers are enabled. */
+const typesForEnabledFeatures = (): readonly ArchivedType[] =>
+  isFeatureEnabled(FeatureFlag.SemanticLayers)
+    ? ARCHIVED_TYPES
+    : ARCHIVED_TYPES.filter(option => option !== 'semantic_view');
 
 interface ToastProps {
   addDangerToast: (msg: string) => void;
@@ -155,6 +169,53 @@ function ArchivedRowActions({
         </ConfirmStatusChange>
       )}
     </StyledActions>
+  );
+}
+
+// Defined at module scope so the cell keeps a stable component type across
+// renders; a nested definition would remount the cell on every render
+// (see #45312).
+function ArchivedNameCell({
+  item,
+  name,
+  canWrite,
+  type,
+}: {
+  item: ArchivedItem;
+  name: string;
+  canWrite: boolean;
+  type: ArchivedType;
+}) {
+  // Archived objects are not viewable in place. Verified against a
+  // running instance: an archived dashboard's page 404s, and an
+  // archived chart's explore page answers 200 with no chart and no
+  // error — the reader is shown what looks like an empty new chart
+  // rather than told anything. Neither is a preview, and the silent
+  // one is the worse of the two, so no row links out until the object
+  // is recovered. Both audiences get told why: editors are prompted
+  // to recover; readers, who cannot recover, learn the precondition.
+  return (
+    <>
+      <Tooltip
+        title={
+          canWrite
+            ? t('Recover this item to open it')
+            : t('Archived items must be recovered before they can be opened.')
+        }
+      >
+        <span>{name}</span>
+      </Tooltip>
+      {/* The live list's own location, so an extension marking up
+          asset rows need not register twice. `archived` is the only
+          way the component can tell the two lists apart. Semantic
+          views have no list-view location yet, so they get no slot. */}
+      {type !== 'semantic_view' && (
+        <ViewListExtension
+          viewId={ViewLocations.listView[type].nameCell}
+          viewProps={{ assetId: item.id, archived: true }}
+        />
+      )}
+    </>
   );
 }
 
@@ -424,41 +485,53 @@ function ArchivedListBody({
     refreshData,
   ]);
 
+  const renderNameCell = useCallback(
+    ({ row: { original } }: ArchivedCell) => (
+      <ArchivedNameCell
+        item={original}
+        name={String(original[config.nameField] ?? '')}
+        canWrite={canWrite}
+        type={type}
+      />
+    ),
+    [config.nameField, canWrite, type],
+  );
+
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: ArchivedCell) => (
+      <ArchivedRowActions
+        item={original}
+        name={String(original[config.nameField] ?? '')}
+        onRestore={handleRestore}
+        onPurge={type === 'dataset' ? loadDatasetPurgeImpact : handlePurge}
+        previewBeforePurge={type === 'dataset'}
+        busy={inFlight.includes(original.uuid)}
+      />
+    ),
+    [
+      config.nameField,
+      type,
+      handleRestore,
+      handlePurge,
+      loadDatasetPurgeImpact,
+      inFlight,
+    ],
+  );
+
   const columns = useMemo<ListViewProps['columns']>(
     () => [
       {
-        Cell: ({ row: { original } }: ArchivedCell) => {
-          const name = String(original[config.nameField] ?? '');
-          // Archived objects are not viewable in place. Verified against a
-          // running instance: an archived dashboard's page 404s, and an
-          // archived chart's explore page answers 200 with no chart and no
-          // error — the reader is shown what looks like an empty new chart
-          // rather than told anything. Neither is a preview, and the silent
-          // one is the worse of the two, so no row links out until the object
-          // is recovered. Both audiences get told why: editors are prompted
-          // to recover; readers, who cannot recover, learn the precondition.
-          return (
-            <Tooltip
-              title={
-                canWrite
-                  ? t('Recover this item to open it')
-                  : t(
-                      'Archived items must be recovered before they can be opened.',
-                    )
-              }
-            >
-              <span>{name}</span>
-            </Tooltip>
-          );
-        },
+        Cell: renderNameCell,
         accessor: config.nameField,
         Header: t('Name'),
         id: config.nameField,
+        layout: 'title',
       },
       {
         Cell: () => TYPE_LABELS[type](),
         Header: t('Type'),
         id: 'type',
+        layout: 'status',
         disableSortBy: true,
       },
       {
@@ -473,6 +546,7 @@ function ArchivedListBody({
           String(original.deleted_at_delta_humanized ?? ''),
         Header: t('Archived'),
         id: 'deleted_at',
+        layout: 'dateRelative',
       },
       {
         // Archiving user, from changed_by. Non-sortable — there is no backend
@@ -488,35 +562,19 @@ function ArchivedListBody({
         },
         Header: t('Archived by'),
         id: 'archived_by',
+        layout: 'text',
         disableSortBy: true,
       },
       {
-        Cell: ({ row: { original } }: ArchivedCell) => (
-          <ArchivedRowActions
-            item={original}
-            name={String(original[config.nameField] ?? '')}
-            onRestore={handleRestore}
-            onPurge={type === 'dataset' ? loadDatasetPurgeImpact : handlePurge}
-            previewBeforePurge={type === 'dataset'}
-            busy={inFlight.includes(original.uuid)}
-          />
-        ),
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         hidden: !canWrite,
         disableSortBy: true,
-        size: 'sm',
+        layout: 'actions',
       },
     ],
-    [
-      config.nameField,
-      canWrite,
-      type,
-      handleRestore,
-      handlePurge,
-      loadDatasetPurgeImpact,
-      inFlight,
-    ],
+    [config.nameField, canWrite, type, renderNameCell, renderActionsCell],
   );
 
   // Default to most-recently-archived first. `deleted_at` is orderable on all
@@ -610,7 +668,7 @@ function ArchivedListBody({
 }
 
 /**
- * Archive (Recently-Archived) view (sc-111760): find and restore soft-deleted
+ * Archive (Recently-Archived) view: find and restore soft-deleted
  * charts, dashboards, and datasets — one type at a time via the Type selector.
  */
 function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
@@ -633,7 +691,7 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
     // let the APIs answer — the same behaviour as before this filter existed.
     // Narrowing on missing information would hide the whole page instead.
     if (!roles) {
-      return ARCHIVED_TYPES;
+      return typesForEnabledFeatures();
     }
     // A viewer whose roles resolve to NO readable type is refused by the
     // server-side shell admission with a 403 before this component ever
@@ -641,7 +699,7 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
     // viewers. This client-side filter exists for the partial case
     // (some-but-not-all types readable): offering a type whose API answers
     // 403 turns a permissions fact into what reads like a broken page.
-    return ARCHIVED_TYPES.filter(option =>
+    return typesForEnabledFeatures().filter(option =>
       findPermission(
         'can_read',
         ARCHIVED_TYPE_CONFIG[option].permissionResource,
@@ -696,7 +754,7 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
       params.delete('sortColumn');
       params.delete('sortOrder');
       params.delete('pageIndex');
-      history.replace({ search: params.toString() });
+      history.push({ search: params.toString() });
     },
     [history],
   );

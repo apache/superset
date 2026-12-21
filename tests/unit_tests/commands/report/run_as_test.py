@@ -81,10 +81,6 @@ def _stub_create_deps(
 ) -> None:
     mocker.patch.object(CreateReportScheduleCommand, "_populate_recipients")
     mocker.patch(
-        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
-    )
-    mocker.patch(
         "superset.commands.report.create.ReportScheduleDAO.validate_unique_creation_method",
         return_value=True,
     )
@@ -336,10 +332,6 @@ def _stub_update_deps(
         return_value=model,
     )
     mocker.patch(
-        "superset.commands.report.update.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
-    )
-    mocker.patch(
         "superset.commands.report.update.DatabaseDAO.find_by_id", return_value=Mock()
     )
     mocker.patch.object(UpdateReportScheduleCommand, "validate_chart_dashboard")
@@ -551,7 +543,6 @@ def test_empty_cc_and_bcc_do_not_change_non_email_recipients(
         },
     )
     command.validate()
-
     assert command._changed_content_fields() == set()
 
 
