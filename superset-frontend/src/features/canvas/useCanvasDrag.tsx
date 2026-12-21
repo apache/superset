@@ -330,12 +330,10 @@ export function CanvasDragProvider({ children }: { children: ReactNode }) {
         //
         // Every other grid is tested against its container's box, which
         // reaches past the rows its children fill (see `bounds`). The root
-        // grid has no container, so its box stops at its content -- and the
-        // page below the canvas then belonged to no grid at all, which is
-        // where a widget dragged out of a group to the end of the canvas is
-        // let go. Finding nothing there, the drag went on reading the gesture
-        // as a move inside the group, so the widget stayed in it and the
-        // group stretched down to hold it.
+        // grid has no container, so its box stops at its content. Without
+        // this, the page below the canvas belongs to no grid at all, and a
+        // widget dragged out of a group and let go there stays in the group,
+        // which stretches down to hold it.
         const bottom = grid.depth === 0 ? Infinity : hit.bottom;
         const over =
           x >= hit.left && x <= hit.right && y >= hit.top && y <= bottom;
