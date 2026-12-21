@@ -23,8 +23,9 @@ from flask import current_app
 from flask_appbuilder.models.sqla import Model
 from flask_babel import gettext as _
 from marshmallow import ValidationError
+from sqlalchemy.exc import IntegrityError
 
-from superset import is_feature_enabled, security_manager
+from superset import db, is_feature_enabled, security_manager
 from superset.commands.base import UpdateMixin
 from superset.commands.report.base import BaseReportScheduleCommand
 from superset.commands.report.exceptions import (
@@ -150,7 +151,32 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
     @transaction(on_error=partial(on_error, reraise=ReportScheduleUpdateFailedError))
     def run(self) -> Model:
         self.validate()
-        return ReportScheduleDAO.update(self._model, self._properties)
+        assert self._model
+        # Resolve before the flush: a failed flush expires the model, so reading
+        # its attributes afterwards raises PendingRollbackError.
+        report_type = self._properties.get("type", self._model.type)
+        name = self._properties.get("name", self._model.name)
+        try:
+            report_schedule = ReportScheduleDAO.update(self._model, self._properties)
+            db.session.flush()
+        except IntegrityError as ex:
+            # The flush failed, so the session must be rolled back before it can
+            # be queried again. Only report a name conflict when the name/type is
+            # actually taken; other constraint failures keep their generic error.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            if ReportScheduleDAO.validate_update_uniqueness(
+                name, report_type, expect_id=self._model_id
+            ):
+                raise
+            raise ReportScheduleInvalidError(
+                exceptions=[
+                    ReportScheduleNameUniquenessValidationError(
+                        report_type=report_type,
+                        name=name,
+                    )
+                ]
+            ) from ex
+        return report_schedule
 
     def _compare_fields(
         self,
@@ -371,8 +397,8 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
 
     def validate(self) -> None:  # noqa: C901
         """
-        Validates the properties of a report schedule configuration, including uniqueness
-        of name and type, relations based on the report type, frequency, etc. Populates
+        Validates the properties of a report schedule configuration, including
+        relations based on the report type, frequency, etc. Populates
         a list of `ValidationErrors` to be returned in the API response if any.
 
         Fields were loaded according to the `ReportSchedulePutSchema` schema.
@@ -384,7 +410,6 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
 
         # Required fields for validation
         cron_schedule = self._properties.get("crontab", self._model.crontab)
-        name = self._properties.get("name", self._model.name)
         report_type = self._properties.get("type", self._model.type)
 
         # Optional fields
@@ -436,17 +461,6 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
             if report_type == ReportScheduleType.ALERT
             else set()
         )
-
-        # Validate name/type uniqueness if either is changing
-        if name != self._model.name or report_type != self._model.type:
-            if not ReportScheduleDAO.validate_update_uniqueness(
-                name, report_type, expect_id=self._model_id
-            ):
-                exceptions.append(
-                    ReportScheduleNameUniquenessValidationError(
-                        report_type=report_type, name=name
-                    )
-                )
 
         # Determine effective database state (payload overrides model)
         if "database" in self._properties:

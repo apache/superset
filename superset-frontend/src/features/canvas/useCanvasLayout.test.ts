@@ -1233,6 +1233,31 @@ test('a widget carried to another grid belongs to it at once', () => {
   expect(result.current.childOrder).toEqual({ root: ['trend'], g: ['kpi'] });
 });
 
+test("a widget carried into a row of another grid shows at that row's height", () => {
+  fetchMock.patch(endpoint, {
+    result: { revision: 4, ops: [], placements: {} },
+  });
+  const TALL: GridPlacement = { col: 1, row: 1, colSpan: 6, rowSpan: 8 };
+  const { result } = renderHook(() =>
+    useCanvasLayout(
+      7,
+      {
+        ...resultAt(3, true, { kpi: KPI, trend: TREND, tall: TALL }),
+        layouts: { kpi: KPI, trend: TREND, tall: TALL },
+        childOrder: { root: ['trend', 'kpi'], g: ['tall'] },
+        gridColumns: { g: 24 },
+      } as unknown as CanvasDefinitionResult,
+      jest.fn(),
+    ),
+  );
+
+  act(() => result.current.move('kpi', 'g', 1, MOVED));
+
+  // Not its old height until the response lands: the server grows it too.
+  expect(result.current.placements.kpi).toEqual({ ...MOVED, rowSpan: 8 });
+  expect(result.current.layouts.kpi).toEqual({ ...MOVED, rowSpan: 8 });
+});
+
 test('a drop within one grid is ordered as its placements were settled', () => {
   // The placements below are settled from a replay that reorders the drop,
   // so the order has to follow: anything re-derived from it before the
@@ -1395,22 +1420,76 @@ test('the widgets a drop pushes aside hold where they were pushed to', () => {
     useCanvasLayout(7, resultAt(3), jest.fn()),
   );
 
-  expect(result.current.placements.trend).toEqual(TREND);
+  expect(result.current.placements.kpi).toEqual(KPI);
 
-  // 'kpi' is four rows at the top; dropped onto 'trend' it pushes it down.
-  act(() =>
-    result.current.place('kpi', { col: 1, row: 5, colSpan: 6, rowSpan: 4 }),
-  );
+  // 'trend' dropped onto 'kpi' at the top takes the spot and pushes it down.
+  act(() => result.current.place('trend', { ...TREND, row: 1 }));
 
-  expect(result.current.placements.kpi).toEqual({
-    col: 1,
-    row: 5,
-    colSpan: 6,
-    rowSpan: 4,
-  });
-  expect(result.current.placements.trend).not.toEqual(TREND);
+  expect(result.current.placements.trend).toEqual({ ...TREND, row: 1 });
+  expect(result.current.placements.kpi).toEqual({ ...KPI, row: 9 });
   // Its stored layout is left alone, though: what gets written for a pushed
   // widget is the server's to say, and an auto-placed one has no column of
   // its own to be given one here.
-  expect(result.current.layouts.trend).toEqual(TREND);
+  expect(result.current.layouts.kpi).toEqual(KPI);
+});
+
+test('tidy is sent as one tidy op, and the response settles the layout', async () => {
+  const tidied: GridPlacement = { col: 1, row: 1, colSpan: 24, rowSpan: 8 };
+  fetchMock.patch(endpoint, {
+    result: {
+      revision: 4,
+      ops: [{ op: 'tidy' }],
+      placements: { kpi: KPI, trend: { ...tidied, row: 5 } },
+      layouts: { kpi: KPI, trend: { ...tidied, row: 5 } },
+      childOrder: { root: ['kpi', 'trend'] },
+      layoutConstraints: {},
+    },
+  });
+  const { result } = renderHook(() =>
+    useCanvasLayout(7, resultAt(3), jest.fn()),
+  );
+
+  act(() => result.current.tidy());
+
+  // Not optimistic: nothing moves until the server says where.
+  expect(result.current.placements).toEqual({ kpi: KPI, trend: TREND });
+  expect(result.current.saving).toBe(true);
+
+  await waitFor(() => expect(result.current.saving).toBe(false));
+  const [call] = fetchMock.callHistory.calls();
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    base_revision: 3,
+    ops: [{ op: 'tidy' }],
+  });
+  expect(result.current.revision).toBe(4);
+  expect(result.current.childOrder).toEqual({ root: ['kpi', 'trend'] });
+});
+
+test('tidy goes to the draft while one is open', async () => {
+  fetchMock.patch('glob:*/api/v1/canvas/draft', {
+    result: { revision: 1, ops: [{ op: 'tidy' }], placements: {} },
+  });
+  const { result } = renderHook(() =>
+    useCanvasLayout(7, resultAt(0), jest.fn(), 'tok-123'),
+  );
+
+  act(() => result.current.tidy());
+
+  await waitFor(() => expect(fetchMock.callHistory.calls()).toHaveLength(1));
+  const [call] = fetchMock.callHistory.calls();
+  expect(call.url).toContain('/api/v1/canvas/draft');
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    revision: 0,
+    ops: [{ op: 'tidy' }],
+  });
+});
+
+test('tidy does nothing for someone who cannot edit', () => {
+  const { result } = renderHook(() =>
+    useCanvasLayout(7, resultAt(3, false), jest.fn()),
+  );
+
+  act(() => result.current.tidy());
+
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
 });

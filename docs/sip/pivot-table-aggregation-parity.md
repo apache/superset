@@ -109,7 +109,7 @@ dict silently in the first place).
 2. Survey remaining engines for real dialect support; wire up whichever are confirmed, same pattern, likely as follow-up PRs per engine or a small batch.
 3. Resolve the open question above, then decide the actual migration shape for orphaned Median/StdDev/Variance/CountUnique `aggregateFunction` values — likely the "flagged for review" approach #42895's SIP proposed (exact surfacing mechanism — Tag vs. report vs. in-product banner — still Evan's call, not yet decided).
 4. Revisit apache/superset#44625 (reports/exports re-aggregation bug) once shelved time is up.
-5. Out of scope for now: Table / Table v2 parity (confirmed not affected the same way — no pivot-style global aggregate control there) and AG Grid Interactive Pivot (separate viz, tracked as sc-118999 internally).
+5. Out of scope for now: Table / Table v2 parity (confirmed not affected the same way — no pivot-style global aggregate control there) and AG Grid Interactive Pivot (separate viz, tracked separately).
 
 ## Empty metric columns
 

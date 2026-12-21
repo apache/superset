@@ -46,10 +46,14 @@ from superset.mcp_service.dashboard.schemas import (
     serialize_chart_summary,
     serialize_tag_object,
 )
+from superset.mcp_service.dashboard.tool.governance_utils import (
+    time_range_limits_error,
+)
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
 from superset.mcp_service.system.schemas import serialize_subject_object
 from superset.mcp_service.utils.response_utils import humanize_timestamp
 from superset.mcp_service.utils.url_utils import get_superset_base_url
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
@@ -118,7 +122,6 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
                 "type": "COLUMN",
             }
 
-        # Create row containing the columns
         layout[row_id] = {
             "children": column_keys,
             "id": row_id,
@@ -127,7 +130,6 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
             "type": "ROW",
         }
 
-    # Add GRID container
     layout["GRID_ID"] = {
         "children": row_ids,
         "id": "GRID_ID",
@@ -135,14 +137,12 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
         "type": "GRID",
     }
 
-    # Add root layout container
     layout["ROOT_ID"] = {
         "children": ["GRID_ID"],
         "id": "ROOT_ID",
         "type": "ROOT",
     }
 
-    # Add dashboard version
     layout["DASHBOARD_VERSION_KEY"] = "v2"
 
     return layout
@@ -198,6 +198,7 @@ def _generate_title_from_charts(chart_objects: List[Any]) -> str:
         openWorldHint=False,
     ),
 )
+@limit_path("mcp")
 def generate_dashboard(  # noqa: C901
     request: Annotated[
         GenerateDashboardRequest,
@@ -287,7 +288,6 @@ def generate_dashboard(  # noqa: C901
                         ),
                     )
 
-        # Create dashboard layout with chart objects.
         # If the caller provided an explicit position_json, use its
         # children/meta as given; otherwise auto-generate a packed-grid
         # layout from the chart ids (which already carries correct parents).
@@ -359,6 +359,14 @@ def generate_dashboard(  # noqa: C901
                 "chart_configuration": {},
             }
             if request.json_metadata_overrides:
+                if limits_error := time_range_limits_error(
+                    request.json_metadata_overrides, None
+                ):
+                    return GenerateDashboardResponse(
+                        dashboard=None,
+                        dashboard_url=None,
+                        error=limits_error[1],
+                    )
                 json_metadata_dict.update(request.json_metadata_overrides)
             json_metadata = json.dumps(json_metadata_dict)
 

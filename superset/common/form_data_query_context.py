@@ -339,6 +339,11 @@ def is_raw_query_mode(form_data: dict[str, Any]) -> bool:
     return bool(form_data.get("all_columns"))
 
 
+# Viz types whose frontend ``buildQuery`` orders by the metric only when
+# ``sort_by_metric`` is set, and otherwise sends no ``orderby`` at all.
+_SORT_BY_METRIC_ONLY_VIZ_TYPES = frozenset({"sunburst_v2", "funnel"})
+
+
 def orderby_from_form_data(
     form_data: dict[str, Any], metrics: list[Any], viz_type: str | None = None
 ) -> list[list[Any]]:
@@ -378,10 +383,12 @@ def orderby_from_form_data(
     if not metrics:
         return []
 
-    # Sunburst's frontend adds ordering only when sort_by_metric is enabled.
-    # Do not apply the generic aggregate-chart fallback when it is explicitly
-    # false, or compile/preview selects different rows from Explore.
-    if viz_type == "sunburst_v2" and not form_data.get("sort_by_metric"):
+    # Sunburst's and Funnel's frontends add ordering only when sort_by_metric
+    # is enabled. Do not apply the generic aggregate-chart fallback when it is
+    # explicitly false, or compile/preview selects different rows from Explore.
+    if viz_type in _SORT_BY_METRIC_ONLY_VIZ_TYPES and not form_data.get(
+        "sort_by_metric"
+    ):
         return []
 
     # The drag-and-drop "sort by" control persists a list; the frontend unwraps it
@@ -513,10 +520,11 @@ def _base_query_object(  # noqa: C901
 ) -> dict[str, Any]:
     """Build the shared frontend-equivalent portion of a QueryObject."""
     columns, metrics, orderby = query_fields_from_form_data(form_data)
-    query: dict[str, Any] = {
-        "columns": columns,
-        "metrics": metrics,
-    }
+    query: dict[str, Any] = {"columns": columns}
+    if form_data.get("query_mode") != "raw":
+        # Like ``extractQueryFields``: raw mode leaves metrics undefined. An
+        # empty list would make ``get_sqla_query`` GROUP BY the columns.
+        query["metrics"] = metrics
     if orderby:
         query["orderby"] = orderby
 
@@ -671,6 +679,13 @@ def _box_temporalized_columns(
     temporal_lookup = form_data.get("temporal_columns_lookup")
     if not time_grain or not isinstance(temporal_lookup, Mapping):
         return columns
+    # A semantic view accepts only its own dimensions, so mark the grained
+    # column as a reference to one rather than custom SQL.
+    reference: dict[str, bool] = (
+        {"isColumnReference": True}
+        if str(form_data.get("datasource") or "").endswith("__semantic_view")
+        else {}
+    )
     return [
         {
             "timeGrain": time_grain,
@@ -678,6 +693,7 @@ def _box_temporalized_columns(
             "sqlExpression": column,
             "label": column,
             "expressionType": "SQL",
+            **reference,
         }
         if isinstance(column, str) and temporal_lookup.get(column) is True
         else column
@@ -756,7 +772,9 @@ def _histogram_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
             }
         ]
     else:
-        query["metrics"] = []
+        # Leave metrics unset, like the frontend: an empty list would make
+        # ``get_sqla_query`` GROUP BY the column and bin distinct values only.
+        query.pop("metrics", None)
 
 
 def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
@@ -785,7 +803,9 @@ def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
                 "whisker_type": whisker_type,
                 "percentiles": percentiles,
                 "groupby": [_label(value) for value in groupby],
-                "metrics": [_label(value, metric=True) for value in query["metrics"]],
+                "metrics": [
+                    _label(value, metric=True) for value in query.get("metrics") or []
+                ],
             },
         }
     ]
@@ -938,11 +958,49 @@ def _pivot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
         query["grouping_sets"] = _pivot_grouping_sets(form_data, rows, columns)
 
 
+def waterfall_orderby(
+    form_data: Mapping[str, Any], columns: list[Any], metrics: list[Any]
+) -> list[list[Any]]:
+    """Mirror the Waterfall ``buildQuery`` ORDER BY clause.
+
+    The grouping columns are always tiebreakers (ascending) so each category's
+    rows stay contiguous. When ``x_axis_sort`` is set it leads: a key that is
+    already a grouping column or a selected metric is referenced by label,
+    while any other dataset column is wrapped in MIN() so an aggregated query
+    can order by it without widening the GROUP BY (#42372). A key that is
+    itself a grouping column is dropped from the tiebreakers, since repeating
+    a column in ORDER BY is rejected by some engines (e.g. SQL Server).
+    """
+    base = [[column, True] for column in columns]
+    sort_key = form_data.get("x_axis_sort")
+    if not sort_key:
+        return base
+    ascending = form_data.get("x_axis_sort_asc")
+    ascending = True if ascending is None else bool(ascending)
+    sort_by: Any
+    if any(_label(column) == sort_key for column in columns):
+        sort_by = sort_key
+        base = [entry for entry in base if _label(entry[0]) != sort_key]
+    elif any(_label(metric, metric=True) == sort_key for metric in metrics):
+        sort_by = sort_key
+    else:
+        sort_by = {
+            "expressionType": "SIMPLE",
+            "column": {"column_name": sort_key},
+            "aggregate": "MIN",
+            "label": sort_key,
+            "hasCustomLabel": True,
+        }
+    return [[sort_by, ascending], *base]
+
+
 def _waterfall_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     x_axis = form_data.get("x_axis") or form_data.get("granularity_sqla")
     columns = [*_as_list(x_axis), *_as_list(form_data.get("groupby"))]
     query["columns"] = _deduplicate_fields(columns)
-    query["orderby"] = [[column, True] for column in query["columns"]]
+    query["orderby"] = waterfall_orderby(
+        form_data, query["columns"], query.get("metrics") or []
+    )
 
 
 def _gantt_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
@@ -1484,7 +1542,6 @@ def _table_queries(  # noqa: C901
         query["columns"] = list(
             form_data.get("all_columns") or form_data.get("columns") or []
         )
-        query["metrics"] = []
         if raw_orderby := orderby_from_form_data(form_data, [], "table"):
             query["orderby"] = raw_orderby
         else:

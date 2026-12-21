@@ -200,7 +200,7 @@ export const AddControlLabel = styled.div<{
   display: flex;
   align-items: center;
   width: 100%;
-  height: ${({ theme }) => theme.sizeUnit * 6}px;
+  min-height: ${({ theme }) => theme.sizeUnit * 6}px;
   padding-left: ${({ theme }) => theme.sizeUnit}px;
   font-size: ${({ theme }) => theme.fontSize}px;
   color: ${({ theme }) => theme.colorTextSecondary};

@@ -452,8 +452,9 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
           ? [
               {
                 ...queryObject,
-                // Only the percent metrics are summed; the grouping, filters
-                // and ordering stay the page's.
+                // The percent metrics are summed; the grouping, filters and
+                // ordering stay the page's. On a semantic view the server also
+                // selects the page's metrics, which decide its groups.
                 metrics: ensureIsArray(percentMetrics),
                 // An interactive sort names a metric by its label. The window
                 // does not select the display metrics, so an ad hoc metric is
@@ -509,19 +510,21 @@ export const cachedBuildQuery = (): BuildQuery<TableChartFormData> => {
     cachedChanges = { ...cachedChanges, ...newChanges };
   };
 
-  return (formData, options) =>
-    buildQuery(
+  return (formData, options) => {
+    const callerCachedChanges = options?.extras?.cachedChanges;
+    return buildQuery(
       { ...formData },
       {
-        extras: { cachedChanges },
+        extras: { cachedChanges: callerCachedChanges ?? cachedChanges },
         ownState: options?.ownState ?? {},
         hooks: {
           ...options?.hooks,
           setDataMask: () => {},
-          setCachedChanges,
+          setCachedChanges: callerCachedChanges ? () => {} : setCachedChanges,
         },
       },
     );
+  };
 };
 
 export default cachedBuildQuery();
