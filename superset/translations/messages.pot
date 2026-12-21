@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-20 10:12-0800\n"
+"POT-Creation-Date: 2026-12-21 11:44-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -12296,6 +12296,9 @@ msgid "Percentages over the row limit of a paged table can be computed for at mo
 msgstr ""
 
 msgid "Percentages over the row limit of a paged table cannot be combined with time comparison. Compute percentages over all records, or turn off server pagination."
+msgstr ""
+
+msgid "Percentages over the row limit on this datasource need every page of the request to select the same metrics."
 msgstr ""
 
 msgid "Performance"
