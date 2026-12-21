@@ -192,3 +192,35 @@ def test_get_objects_includes_viewers(
     assert response.json["result"][0]["viewers"] == [
         {"id": 2, "label": "Jane Viewer", "type": 1}
     ]
+
+
+def test_bulk_create_forwards_description_only_when_sent(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """``POST /api/v1/tag/bulk_create`` passes a description on to the command
+    only when the request carried one, so reusing an existing tag by name
+    (the bulk tag modal sends only a name and objects) does not blank it."""
+    mock_command = mocker.patch(
+        "superset.tags.api.CreateCustomTagWithRelationshipsCommand"
+    )
+    mock_command.return_value.run.return_value = (set(), set())
+
+    response = client.post(
+        "/api/v1/tag/bulk_create",
+        json={
+            "tags": [
+                {"name": "no_description", "objects_to_tag": [["chart", 1]]},
+                {"name": "with_description", "description": "sent"},
+                {"name": "null_description", "description": None},
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert [call.args[0] for call in mock_command.call_args_list] == [
+        {"name": "no_description", "objects_to_tag": [("chart", 1)]},
+        {"name": "with_description", "description": "sent"},
+        {"name": "null_description", "description": None},
+    ]

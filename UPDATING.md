@@ -43,7 +43,11 @@ assists people when migrating to a new version.
   tag that already exists still reuse that tag and attach the listed objects,
   but they now change its description only for an admin or the tag's creator.
   For anyone else the request succeeds as before and the existing description
-  is kept.
+  is kept. A request that leaves `description` out no longer clears it, on
+  those two routes and on `PUT /api/v1/tag/<pk>`: send `"description": null`
+  (or an empty string) to clear it. A new tag created through `bulk_create`
+  without a description gets an empty one, like one created through
+  `POST /api/v1/tag/`, rather than null.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since

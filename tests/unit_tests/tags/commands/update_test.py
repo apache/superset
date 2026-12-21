@@ -24,6 +24,7 @@ from sqlalchemy.orm.session import Session
 from superset import db
 from superset.utils.core import DatasourceType
 from tests.unit_tests.conftest import with_feature_flags
+from tests.unit_tests.tags.commands.conftest import as_user
 
 
 @pytest.fixture
@@ -252,7 +253,7 @@ def test_update_command_names_every_invalid_object_type(
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 
-    _as_user(mocker, "owner")
+    as_user(mocker, "owner")
     tag = TagDAO.find_by_name("owned_tag")
 
     with pytest.raises(TagInvalidError) as excinfo:
@@ -575,57 +576,13 @@ def test_update_command_drops_association_on_missing_object(
     )
 
 
-@pytest.fixture
-def session_with_owned_tags(session_with_data: Session):
-    from flask_appbuilder.security.sqla.models import User
-
-    from superset.tags.models import Tag, TagType
-
-    owner = User(
-        first_name="owner", last_name="owner", username="owner", email="owner@x.com"
-    )
-    other = User(
-        first_name="other", last_name="other", username="other", email="other@x.com"
-    )
-    session_with_data.add(owner)
-    session_with_data.add(other)
-    session_with_data.flush()
-
-    session_with_data.add(
-        Tag(
-            name="owned_tag",
-            description="owned",
-            type=TagType.custom,
-            created_by_fk=owner.id,
-            created_by=owner,
-        )
-    )
-    session_with_data.add(Tag(name="type:some_type", type=TagType.type))
-    session_with_data.commit()
-    return session_with_data
-
-
-def _as_user(mocker: MockerFixture, username: str, is_admin: bool = False) -> None:
-    from flask_appbuilder.security.sqla.models import User
-
-    user = db.session.query(User).filter_by(username=username).one()
-    mocker.patch(
-        "superset.security.SupersetSecurityManager.is_admin", return_value=is_admin
-    )
-    mocker.patch(
-        "superset.security.SupersetSecurityManager.current_user",
-        new_callable=PropertyMock,
-        return_value=user,
-    )
-
-
 def test_update_command_creator_can_update_own_tag(
     session_with_owned_tags: Session, mocker: MockerFixture
 ):
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 
-    _as_user(mocker, "owner")
+    as_user(mocker, "owner")
     tag = TagDAO.find_by_name("owned_tag")
 
     UpdateTagCommand(tag.id, {"name": "renamed", "description": "new"}).run()
@@ -641,7 +598,7 @@ def test_update_command_admin_can_update_any_custom_tag(
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 
-    _as_user(mocker, "other", is_admin=True)
+    as_user(mocker, "other", is_admin=True)
     tag = TagDAO.find_by_name("owned_tag")
 
     UpdateTagCommand(tag.id, {"name": "renamed", "description": "new"}).run()
@@ -658,7 +615,7 @@ def test_update_command_non_creator_non_admin_denied(
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 
-    _as_user(mocker, "other")
+    as_user(mocker, "other")
     tag = TagDAO.find_by_name("owned_tag")
 
     with pytest.raises(TagInvalidError) as excinfo:
@@ -680,7 +637,7 @@ def test_update_command_creatorless_tag_non_admin_denied(
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 
-    _as_user(mocker, "other")
+    as_user(mocker, "other")
     tag = TagDAO.find_by_name("test_name")
     assert tag.created_by is None
 
@@ -733,7 +690,7 @@ def test_update_command_creatorless_tag_admin_allowed(
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 
-    _as_user(mocker, "other", is_admin=True)
+    as_user(mocker, "other", is_admin=True)
     tag = TagDAO.find_by_name("test_name")
     assert tag.created_by is None
 
@@ -752,7 +709,7 @@ def test_update_command_refuses_system_tag_even_for_admin(
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 
-    _as_user(mocker, "owner", is_admin=True)
+    as_user(mocker, "owner", is_admin=True)
     tag = TagDAO.find_by_name("type:some_type")
 
     with pytest.raises(TagInvalidError) as excinfo:
@@ -791,7 +748,7 @@ def test_update_command_non_creator_can_edit_associations(
     )
     db.session.commit()
 
-    _as_user(mocker, "other")
+    as_user(mocker, "other")
     mocker.patch("superset.daos.chart.ChartDAO.find_by_id", return_value=chart)
     mocker.patch(
         "superset.daos.dashboard.DashboardDAO.find_by_id", return_value=dashboard
@@ -838,7 +795,7 @@ def test_update_command_non_creator_empty_description_is_unchanged(
     tag.description = None
     db.session.commit()
 
-    _as_user(mocker, "other")
+    as_user(mocker, "other")
 
     UpdateTagCommand(
         tag.id, {"name": "owned_tag", "description": description, "objects_to_tag": []}
@@ -869,7 +826,7 @@ def test_update_command_non_creator_cannot_change_name_or_description(
     from superset.tags.models import ObjectType, TaggedObject
 
     chart = db.session.query(Slice).first()
-    _as_user(mocker, "other")
+    as_user(mocker, "other")
     mocker.patch("superset.daos.chart.ChartDAO.find_by_id", return_value=chart)
     mocker.patch(
         "superset.commands.tag.update.current_user_can_modify_object",
@@ -901,7 +858,7 @@ def test_update_command_refuses_system_tag_association_edit(
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 
-    _as_user(mocker, "other")
+    as_user(mocker, "other")
     tag = TagDAO.find_by_name("type:some_type")
 
     with pytest.raises(TagInvalidError) as excinfo:
@@ -919,7 +876,7 @@ def test_update_command_database_error_raises_update_failed(
     from superset.commands.tag.update import UpdateTagCommand
     from superset.daos.tag import TagDAO
 
-    _as_user(mocker, "owner")
+    as_user(mocker, "owner")
     tag = TagDAO.find_by_name("owned_tag")
     mocker.patch(
         "superset.commands.tag.update.TagDAO.create_tag_relationship",
@@ -932,3 +889,68 @@ def test_update_command_database_error_raises_update_failed(
     db.session.expire_all()
     assert TagDAO.find_by_name("owned_tag") is not None
     assert TagDAO.find_by_name("renamed") is None
+
+
+def test_update_command_database_error_is_logged(
+    session_with_owned_tags: Session,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.commands.tag.exceptions import TagUpdateFailedError
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+
+    as_user(mocker, "owner")
+    tag = TagDAO.find_by_name("owned_tag")
+    mocker.patch(
+        "superset.commands.tag.update.TagDAO.create_tag_relationship",
+        side_effect=SQLAlchemyError("boom"),
+    )
+
+    with pytest.raises(TagUpdateFailedError):
+        UpdateTagCommand(tag.id, {"name": "owned_tag"}).run()
+
+    assert "boom" in caplog.text
+
+
+@pytest.mark.parametrize(("username", "is_admin"), [("owner", False), ("other", True)])
+def test_update_command_keeps_description_when_none_is_sent(
+    session_with_owned_tags: Session,
+    mocker: MockerFixture,
+    username: str,
+    is_admin: bool,
+):
+    """A PUT that leaves the description out does not change it, for an
+    admin and the tag's creator too."""
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+
+    as_user(mocker, username, is_admin=is_admin)
+    tag = TagDAO.find_by_name("owned_tag")
+
+    UpdateTagCommand(tag.id, {"name": "renamed"}).run()
+
+    db.session.expire_all()
+    assert TagDAO.find_by_name("renamed").description == "owned"
+
+
+@pytest.mark.parametrize(("username", "is_admin"), [("owner", False), ("other", True)])
+def test_update_command_creator_or_admin_can_clear_description(
+    session_with_owned_tags: Session,
+    mocker: MockerFixture,
+    username: str,
+    is_admin: bool,
+):
+    """An explicit null is a description that was sent, so it still clears."""
+    from superset.commands.tag.update import UpdateTagCommand
+    from superset.daos.tag import TagDAO
+
+    as_user(mocker, username, is_admin=is_admin)
+    tag = TagDAO.find_by_name("owned_tag")
+
+    UpdateTagCommand(tag.id, {"name": "owned_tag", "description": None}).run()
+
+    db.session.expire_all()
+    assert TagDAO.find_by_name("owned_tag").description is None

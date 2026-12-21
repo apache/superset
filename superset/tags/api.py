@@ -263,10 +263,11 @@ class TagRestApi(BaseSupersetModelRestApi):
                 # ``objects_to_tag`` is optional, and passing it as an
                 # explicit ``None`` fails the load below because the field
                 # does not allow null values.
-                tag_payload: dict[str, Any] = {
-                    "name": tag.get("name"),
-                    "description": tag.get("description"),
-                }
+                # The same goes for ``description``: left out, it stays out,
+                # so a tag that already exists keeps the one it has.
+                tag_payload: dict[str, Any] = {"name": tag.get("name")}
+                if "description" in tag:
+                    tag_payload["description"] = tag["description"]
                 if tag.get("objects_to_tag") is not None:
                     tag_payload["objects_to_tag"] = tag["objects_to_tag"]
                 tagged_item: dict[str, Any] = self.add_model_schema.load(tag_payload)

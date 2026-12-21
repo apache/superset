@@ -1059,6 +1059,25 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
             )
             assert rv.status_code == 201
             assert description() == "new description"
+
+            # Without a description in the request, the admin (who is also
+            # the creator here) keeps the existing one on all three routes.
+            rv = self.client.post(
+                "api/v1/tag/bulk_create",
+                json={"tags": [{"name": "post_details_kept"}]},
+            )
+            assert rv.status_code == 200
+            assert description() == "new description"
+
+            rv = self.client.post("api/v1/tag/", json={"name": "post_details_kept"})
+            assert rv.status_code == 201
+            assert description() == "new description"
+
+            rv = self.client.put(
+                f"api/v1/tag/{tag_id}", json={"name": "post_details_kept"}
+            )
+            assert rv.status_code == 200
+            assert description() == "new description"
         finally:
             db.session.query(Tag).filter(Tag.id == tag_id).delete()
             db.session.commit()

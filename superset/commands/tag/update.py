@@ -31,13 +31,14 @@ from superset.commands.tag.exceptions import (
 )
 from superset.commands.tag.utils import (
     current_user_can_change_tag_details,
+    on_tag_error,
     to_object_model,
     to_object_type,
 )
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.tag import TagDAO
 from superset.tags.models import Tag, TagType
-from superset.utils.decorators import on_error, transaction
+from superset.utils.decorators import transaction
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
         self._model: Optional[Tag] = None
         self._can_change_details = False
 
-    @transaction(on_error=partial(on_error, reraise=TagUpdateFailedError))
+    @transaction(on_error=partial(on_tag_error, reraise=TagUpdateFailedError))
     def run(self) -> Model:
         self.validate()
         assert self._model
@@ -59,8 +60,10 @@ class UpdateTagCommand(UpdateMixin, BaseCommand):
             objects_to_tag=self._properties.get("objects_to_tag", []),
             tag=self._model,
         )
-        if self._can_change_details:
-            self._model.description = self._properties.get("description")
+        # A description that is left out is not a change (_changes_details),
+        # so it is not written either.
+        if self._can_change_details and "description" in self._properties:
+            self._model.description = self._properties["description"]
         db.session.add(self._model)
 
         return self._model
