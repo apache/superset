@@ -3234,17 +3234,16 @@ def map_sankey_config(config: SankeyChartConfig) -> Dict[str, Any]:
     """Map sankey config to Superset form_data (viz_type ``sankey_v2``).
 
     Matches the frontend Sankey buildQuery contract: a ``source`` and
-    ``target`` column form the edges (the query groups by both) and one
-    ``metric`` weights each edge. When ``sort_by_metric`` is set the query
-    orders by the metric descending.
+    ``target`` column form the edges and one ``metric`` weights each edge.
 
-    ``source`` and ``target`` are the control names the frontend reads, and
-    ``buildQuery`` derives ``groupby = [source, target]`` from them. The MCP
-    path does not run ``buildQuery``, and the backend builders resolve grouping
-    columns from ``groupby`` alone, carrying aliases for ``entity`` and
-    ``series`` but none for ``source``/``target``. Emit ``groupby`` explicitly,
-    as every sibling mapper does, or the query groups by nothing and collapses
-    every edge into a single aggregate row.
+    ``source`` and ``target`` are the control names the frontend reads. On the
+    backend, ``_sankey_query`` in ``superset/common/form_data_query_context.py``
+    builds the query from them: it groups by source and target and, when a row
+    limit is set, orders by the metric descending (only when
+    ``sort_by_metric`` is set) followed by source and target ascending.
+    ``groupby`` is emitted as well, as every sibling mapper does, because MCP
+    helpers such as ``resolve_groupby`` read grouping columns from ``groupby``
+    and have no alias for ``source``/``target``.
     """
     form_data: Dict[str, Any] = {
         "viz_type": "sankey_v2",
@@ -3256,10 +3255,8 @@ def map_sankey_config(config: SankeyChartConfig) -> Dict[str, Any]:
         "row_limit": config.row_limit,
         "color_scheme": config.color_scheme or "supersetColors",
     }
-    # sort_by_metric ordering is applied by the shared query-dict builder
-    # (_build_single_query_dict), which emits ORDER BY the metric descending. A
-    # top-level form_data['orderby'] would be ignored on the MCP path, so it is
-    # deliberately not set here.
+    # Ordering is not set here: _sankey_query derives it from sort_by_metric,
+    # source and target when it builds the query.
     _add_adhoc_filters(form_data, config.filters)
     return form_data
 
