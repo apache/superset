@@ -370,9 +370,9 @@ class ClickHouseBaseEngineSpec(BaseEngineSpec):
         for row in raw_cost:
             formatted = {}
             for label, key in (
-                ("Rows scanned", "rows_scanned"),
-                ("Parts scanned", "parts_scanned"),
-                ("Marks scanned", "marks_scanned"),
+                (__("Rows scanned"), "rows_scanned"),
+                (__("Parts scanned"), "parts_scanned"),
+                (__("Marks scanned"), "marks_scanned"),
             ):
                 value = row.get(key)
                 formatted[label] = "" if value is None else humanize.intcomma(value)

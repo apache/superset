@@ -10031,6 +10031,9 @@ msgstr ""
 msgid "Marks charts created through the MCP geographic contract so Explore keeps their validation guards."
 msgstr ""
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid "Marks the column as a time column for time range filters and time grains. If the column type in the database is not a date or timestamp, set a Datetime format below: for strings it sets how time range filter values are written, and for epoch numbers (epoch_s, epoch_ms, epoch_us) it converts them to timestamps. A Datetime format does not convert a string column, so on some databases a time grain on it can fail or return wrong results; a calculated column that casts the value to a timestamp avoids this."
 msgstr ""
 
@@ -11785,6 +11788,9 @@ msgstr ""
 msgid "Partitions whose height to parent height proportions are below this value are pruned"
 msgstr ""
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr ""
 
@@ -13362,6 +13368,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr ""
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"

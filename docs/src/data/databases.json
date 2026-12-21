@@ -2816,7 +2816,7 @@
       "expand_data": false,
       "query_cost_estimation": true,
       "sql_validation": false,
-      "score": 75,
+      "score": 85,
       "max_score": 201,
       "documentation": {
         "description": "ClickHouse is an open-source column-oriented database for real-time analytics using SQL. It's known for extremely fast query performance on large datasets.",
@@ -2977,7 +2977,7 @@
       "expand_data": false,
       "query_cost_estimation": true,
       "sql_validation": false,
-      "score": 55,
+      "score": 65,
       "max_score": 201,
       "documentation": {
         "description": "ClickHouse is an open-source column-oriented database for real-time analytics using SQL (legacy clickhouse-sqlalchemy driver).",
