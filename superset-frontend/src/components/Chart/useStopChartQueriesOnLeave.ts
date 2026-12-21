@@ -54,14 +54,19 @@ export interface StopChartQueriesOnLeaveOptions {
  * The query a chart is still waiting on, or null when nothing is in flight.
  *
  * A run is in flight from CHART_UPDATE_STARTED (which clears
- * `chartUpdateEndTime`) until it succeeds, fails or stops. Checking 'loading'
- * alone would also match a queued trigger that still carries the previous,
- * finished run's id.
+ * `chartUpdateEndTime` and stores the run's controller) until it succeeds,
+ * fails or stops. Checking 'loading' alone would also match a queued trigger
+ * that still carries the previous, finished run's id, and a chart a dashboard
+ * has hydrated but not started (e.g. on a tab not opened yet).
  */
 export function getRunningChartQuery(
   chart: Partial<ChartRunState> | null | undefined,
 ): RunningChartQuery | null {
-  if (chart?.chartStatus !== 'loading' || chart.chartUpdateEndTime !== null) {
+  if (
+    chart?.chartStatus !== 'loading' ||
+    chart.chartUpdateEndTime !== null ||
+    !chart.queryController
+  ) {
     return null;
   }
   return {

@@ -1721,16 +1721,16 @@ def test_engine_with_an_id_only_after_execute_is_unchanged(
 
 
 @pytest.mark.parametrize(
-    ("sqlalchemy_uri", "form_data", "cancellable"),
+    ("sqlalchemy_uri", "dashboard_render", "cancellable"),
     [
-        ("postgresql://user@host/db", {"dashboardId": 7}, True),
-        ("sqlite://", {"dashboardId": 7}, False),
+        ("postgresql://user@host/db", True, True),
+        ("sqlite://", True, False),
         # Explore keeps its Stop checkpoints on every engine.
-        ("sqlite://", {}, True),
+        ("sqlite://", False, True),
     ],
 )
 def test_chart_query_cancel_bookkeeping_only_for_engines_that_cancel(
-    sqlalchemy_uri: str, form_data: dict[str, Any], cancellable: bool
+    sqlalchemy_uri: str, dashboard_render: bool, cancellable: bool
 ) -> None:
     """A dashboard chart run registers a cancel entry only when its engine can cancel.
 
@@ -1755,10 +1755,9 @@ def test_chart_query_cancel_bookkeeping_only_for_engines_that_cancel(
         "superset.daos.datasource.DatasourceDAO.get_datasource",
         return_value=dataset,
     ):
-        context = QueryContextFactory().create(
+        context = QueryContextFactory(dashboard_render=dashboard_render).create(
             datasource={"id": 1, "type": "table"},
             queries=[{"columns": ["country"]}],
-            form_data=form_data,
             client_id="client-1",
         )
 

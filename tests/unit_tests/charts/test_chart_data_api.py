@@ -31,7 +31,7 @@ from superset.charts.data.api import ChartDataRestApi
 from superset.charts.data.dashboard_filter_context import (
     apply_dashboard_filter_context,
 )
-from superset.charts.schemas import ChartDataTimingSchema
+from superset.charts.schemas import ChartDataQueryContextSchema, ChartDataTimingSchema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.commands.chart.exceptions import (
     ChartDataCacheLoadError,
@@ -1657,6 +1657,36 @@ def test_data_marks_form_submitted_exports_as_downloads(
         body, expected_rows=120000 if submitted_as_form else None
     )
     assert create_query_context.return_value.is_download is submitted_as_form
+
+
+@pytest.mark.parametrize(
+    ("query_string", "dashboard_render"),
+    [("?dashboard_id=3", True), ("", False)],
+)
+def test_create_query_context_from_form_marks_dashboard_renders(
+    query_string: str, dashboard_render: bool
+) -> None:
+    """Only dashboard chart requests (``dashboard_id`` in the query string) are
+    built as dashboard renders; Explore's, even for a chart opened from a
+    dashboard, are not."""
+    api = ChartDataRestApi()
+    seen: list[bool] = []
+
+    def load(schema: ChartDataQueryContextSchema, data: dict[str, Any]) -> None:
+        factory = schema.query_context_factory
+        assert factory is not None
+        seen.append(factory._dashboard_render)
+
+    app = Flask(__name__)
+    with app.test_request_context(
+        f"/api/v1/chart/data{query_string}",
+        method="POST",
+        json={"form_data": {"dashboardId": 3}},
+    ):
+        with patch.object(ChartDataQueryContextSchema, "load", load):
+            api._create_query_context_from_form({"form_data": {"dashboardId": 3}})
+
+    assert seen == [dashboard_render]
 
 
 def test_create_query_context_from_form_converts_value_error_to_400() -> None:

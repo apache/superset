@@ -79,6 +79,14 @@ test('getRunningChartQuery only reports a chart whose run is in flight', () => {
       chartUpdateEndTime: 1700000000000,
     }),
   ).toBeNull();
+  // Hydrated on a dashboard but never started: no run to stop or re-run.
+  expect(
+    getRunningChartQuery({
+      ...loadingChart('never-started'),
+      latestQueryId: undefined,
+      queryController: null,
+    }),
+  ).toBeNull();
   expect(getRunningChartQuery(undefined)).toBeNull();
 });
 

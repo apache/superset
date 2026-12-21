@@ -59,9 +59,16 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
     _query_object_factory: QueryObjectFactory
     _authorize_semantic_before_metadata: bool
 
-    def __init__(self, authorize_semantic_before_metadata: bool = False) -> None:
+    def __init__(
+        self,
+        authorize_semantic_before_metadata: bool = False,
+        dashboard_render: bool = False,
+    ) -> None:
         self._query_object_factory = create_query_object_factory()
         self._authorize_semantic_before_metadata = authorize_semantic_before_metadata
+        # Whether the context renders a chart on a dashboard, as opposed to
+        # Explore; decides where the run's cancel bookkeeping is kept.
+        self._dashboard_render = dashboard_render
 
     def create(  # pylint: disable=too-many-arguments
         self,
@@ -162,18 +169,13 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             result_format=result_format,
             force=force,
             force_nonce=force_nonce,
-            client_id=self._cancel_client_id(
-                client_id, form_data, datasource_model_instance
-            ),
+            client_id=self._cancel_client_id(client_id, datasource_model_instance),
             custom_cache_timeout=custom_cache_timeout,
             cache_values=cache_values,
         )
 
-    @staticmethod
     def _cancel_client_id(
-        client_id: str | None,
-        form_data: dict[str, Any] | None,
-        datasource: Explorable | None,
+        self, client_id: str | None, datasource: Explorable | None
     ) -> str | None:
         """The run's ``client_id``, kept only where its cancel bookkeeping pays.
 
@@ -184,7 +186,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         numerous and stopped only when the viewer leaves, keep it only on
         engines that can cancel a running query.
         """
-        if not client_id or not (form_data or {}).get("dashboardId"):
+        if not client_id or not self._dashboard_render:
             return client_id
         database = getattr(datasource, "database", None)
         return client_id if supports_chart_query_cancel(database) else None
