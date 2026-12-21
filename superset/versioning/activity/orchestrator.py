@@ -410,7 +410,8 @@ def activity_endpoint(
     without a live Flask context.
     """
     # pylint: disable=import-outside-toplevel
-    from superset.versioning.etag import set_version_etag_by_uuid
+    from superset.daos.version import VersionDAO
+    from superset.versioning.etag import set_version_etag
     from superset.versioning.schemas import ActivityResponseSchema
 
     try:
@@ -423,21 +424,22 @@ def activity_endpoint(
     except ActivityParamsError as exc:
         return api.response_400(message=str(exc))
 
+    # Same validator as the ``/versions/`` reads: the history panel replays
+    # it as ``If-Match`` on restore, so a restore chosen from a history the
+    # entity has since moved past is refused with 412. It is read *before*
+    # the records: a save committing in between then makes the validator
+    # older than the records (a spurious 412), never newer (a restore that
+    # passes and overwrites a save the panel never showed).
+    live_version_uuid = VersionDAO.current_live_version_uuid(
+        model_cls, entity.id, entity.uuid
+    )
     records, count, truncated = get_activity(
         model_cls, entity.uuid, resolved_entity=entity, **params
     )
     payload = ActivityResponseSchema().dump(
         {"result": records, "count": count, "truncated": truncated}
     )
-    # Same validator as the ``/versions/`` reads: the history panel replays
-    # it as ``If-Match`` on restore, so a restore chosen from a history the
-    # entity has since moved past is refused with 412.
-    return set_version_etag_by_uuid(
-        api.response(200, **payload),
-        model_cls,
-        entity.uuid,
-        entity_id=entity.id,
-    )
+    return set_version_etag(api.response(200, **payload), live_version_uuid)
 
 
 # ---- Observability -------------------------------------------------------

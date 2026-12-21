@@ -26,6 +26,7 @@ import {
   restoreVersion,
 } from './api';
 import RestoreConfirmModal from './RestoreConfirmModal';
+import { versionActivityStale } from './reducer';
 import {
   useVersionActions,
   type UseVersionActionsResult,
@@ -400,11 +401,14 @@ test("never sends another entity's ETag", async () => {
   );
 });
 
-test('a 412 explains that the chart moved on instead of reporting a failure', async () => {
-  const staleMessage =
-    'The chart was changed by another user or browser tab after you opened it.';
+test('a 412 explains the chart moved on and refreshes the history', async () => {
   (restoreVersion as jest.Mock).mockRejectedValue(
-    new Response(JSON.stringify({ message: staleMessage }), { status: 412 }),
+    new Response(
+      JSON.stringify({ message: 'Precondition failed' }),
+      // The 412 carries the entity's live validator. Adopting it would let a
+      // blind retry overwrite the save the user still hasn't seen.
+      { status: 412, headers: { ETag: '"newer-version"' } },
+    ),
   );
   let actions: UseVersionActionsResult | undefined;
   const Harness = () => {
@@ -421,9 +425,24 @@ test('a 412 explains that the chart moved on instead of reporting a failure', as
   });
 
   expect(
-    await screen.findAllByText('Chart changed since you opened it'),
-  ).not.toHaveLength(0);
-  expect(screen.getByText(staleMessage)).toBeInTheDocument();
+    await screen.findByRole('dialog', {
+      name: 'Chart changed since you opened it',
+    }),
+  ).toBeInTheDocument();
+  // The copy doesn't blame another user: a same-tab write (the dashboard
+  // publish toggle) gets here too.
+  expect(
+    screen.getByText(
+      'This was saved after the version history loaded, so the restore was ' +
+        'cancelled to keep that save. The version history now shows the ' +
+        'latest version; choose the version to restore again.',
+    ),
+  ).toBeInTheDocument();
   expect(mockToasts.addDangerToast).not.toHaveBeenCalled();
-  expect(mockDispatch).not.toHaveBeenCalled();
+  // The panel reloads, which replaces the ETag with a fresh read; the page
+  // itself is not rehydrated, since nothing was restored.
+  expect(mockDispatch).toHaveBeenCalledTimes(1);
+  expect(mockDispatch).toHaveBeenCalledWith(
+    versionActivityStale('entity-uuid'),
+  );
 });

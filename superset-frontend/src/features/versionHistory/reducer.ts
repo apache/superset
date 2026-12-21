@@ -34,6 +34,7 @@ export const CLEAR_VERSION_PREVIEW = 'CLEAR_VERSION_PREVIEW';
 export const VERSION_PREVIEW_APPLIED = 'VERSION_PREVIEW_APPLIED';
 export const VERSION_RESTORED = 'VERSION_RESTORED';
 export const VERSION_ETAG_LOADED = 'VERSION_ETAG_LOADED';
+export const VERSION_ACTIVITY_STALE = 'VERSION_ACTIVITY_STALE';
 export const APPEND_VERSION_SESSION_LOG = 'APPEND_VERSION_SESSION_LOG';
 export const CLEAR_VERSION_SESSION_LOG = 'CLEAR_VERSION_SESSION_LOG';
 export const HYDRATE_CHART_NORMALIZATION = 'HYDRATE_CHART_NORMALIZATION';
@@ -94,6 +95,11 @@ interface VersionEtagLoadedAction {
   etag: string | undefined;
 }
 
+interface VersionActivityStaleAction {
+  type: typeof VERSION_ACTIVITY_STALE;
+  entityUuid: string;
+}
+
 interface AppendSessionLogAction {
   type: typeof APPEND_VERSION_SESSION_LOG;
   entry: SessionLogEntry;
@@ -137,6 +143,7 @@ export type VersionHistoryAction =
   | PreviewAppliedAction
   | VersionRestoredAction
   | VersionEtagLoadedAction
+  | VersionActivityStaleAction
   | AppendSessionLogAction
   | ClearSessionLogAction
   | HydrateChartNormalizationAction
@@ -213,6 +220,18 @@ export const versionEtagLoaded = (
   etag,
 });
 
+/**
+ * Signals that *entityUuid*'s loaded history is out of date (a restore came
+ * back 412), so its panel reloads. Unlike `versionRestored`, the page is not
+ * rehydrated: nothing was written.
+ */
+export const versionActivityStale = (
+  entityUuid: string,
+): VersionActivityStaleAction => ({
+  type: VERSION_ACTIVITY_STALE,
+  entityUuid,
+});
+
 export const appendVersionSessionLog = (
   entry: SessionLogEntry,
 ): AppendSessionLogAction => ({
@@ -272,6 +291,8 @@ const initialState: VersionHistoryState = {
   restoreCount: 0,
   lastRestoredEntityUuid: null,
   currentEtag: null,
+  activityStaleCount: 0,
+  lastStaleEntityUuid: null,
   chartNormalization: null,
 };
 
@@ -334,6 +355,12 @@ export default function versionHistoryReducer(
         currentEtag: action.etag
           ? { entityUuid: action.entityUuid, etag: action.etag }
           : null,
+      };
+    case VERSION_ACTIVITY_STALE:
+      return {
+        ...state,
+        activityStaleCount: (state.activityStaleCount ?? 0) + 1,
+        lastStaleEntityUuid: action.entityUuid,
       };
     case APPEND_VERSION_SESSION_LOG: {
       const last = state.sessionLog[state.sessionLog.length - 1];
@@ -461,6 +488,14 @@ export const selectVersionRestoreCount = (state: VersionHistoryRootState) =>
 
 export const selectVersionLastRestoredUuid = (state: VersionHistoryRootState) =>
   selectVersionHistory(state).lastRestoredEntityUuid;
+
+export const selectVersionActivityStaleCount = (
+  state: VersionHistoryRootState,
+) => selectVersionHistory(state).activityStaleCount ?? 0;
+
+export const selectVersionActivityStaleUuid = (
+  state: VersionHistoryRootState,
+) => selectVersionHistory(state).lastStaleEntityUuid ?? null;
 
 /** The stored `ETag`, only when it was read for *entityUuid*. */
 export const selectVersionEtag = (

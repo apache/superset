@@ -40,6 +40,7 @@ import {
   clearVersionPreview,
   selectVersionEtag,
   selectVersionSessionLog,
+  versionActivityStale,
   versionRestored,
   type VersionHistoryRootState,
 } from './reducer';
@@ -225,28 +226,30 @@ export function useVersionActions(
       dispatch(clearVersionPreview(uuid));
       dispatch(versionRestored(uuid));
     } catch (error) {
-      const { error: errMsg } = await getClientErrorObject(error);
       if ((error as Response)?.status === 412) {
-        // Someone saved after the history was loaded. Same dialog as the
-        // dataset editor's stale save; the server's message says what to do.
+        // A save landed after the history was loaded: another user, another
+        // tab, or a write from this page that doesn't refresh the history
+        // (the dashboard publish toggle). Reload the history so the label
+        // and the ETag a retry sends are current. The 412's own ETag is not
+        // adopted, or a blind retry would overwrite the save just reported.
         setRestoreTarget(null);
+        dispatch(versionActivityStale(uuid));
         modal.error({
           title:
             entityType === 'chart'
               ? t('Chart changed since you opened it')
               : t('Dashboard changed since you opened it'),
           okButtonProps: { danger: true, className: 'btn-danger' },
-          content:
-            errMsg ||
-            t(
-              'Someone else, or another one of your browser tabs, saved ' +
-                'this after you opened its history, so the restore was ' +
-                'cancelled. Reopen the version history to see the latest ' +
-                'version, then choose the version to restore again.',
-            ),
+          content: t(
+            'This was saved after the version history loaded, so the ' +
+              'restore was cancelled to keep that save. The version history ' +
+              'now shows the latest version; choose the version to restore ' +
+              'again.',
+          ),
         });
         return;
       }
+      const { error: errMsg } = await getClientErrorObject(error);
       addDangerToast(
         errMsg
           ? t('Failed to restore %s: %s', restoreTarget.headline, errMsg)

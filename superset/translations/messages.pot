@@ -15488,9 +15488,6 @@ msgstr ""
 msgid "Some tables are not shown. Refine your search."
 msgstr ""
 
-msgid "Someone else, or another one of your browser tabs, saved this after you opened its history, so the restore was cancelled. Reopen the version history to see the latest version, then choose the version to restore again."
-msgstr ""
-
 msgid "Someone else, or another one of your browser tabs, saved this dataset after you opened it. Saving now would undo those changes, so it was cancelled. Copy your edits, close this dialog, and reopen the dataset to reapply them."
 msgstr ""
 
@@ -18392,6 +18389,9 @@ msgid "This visualization type does not support cross-filtering."
 msgstr ""
 
 msgid "This visualization type is not supported."
+msgstr ""
+
+msgid "This was saved after the version history loaded, so the restore was cancelled to keep that save. The version history now shows the latest version; choose the version to restore again."
 msgstr ""
 
 msgid "This was triggered by:"
