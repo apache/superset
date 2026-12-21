@@ -746,12 +746,28 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
 
   // `pagehide` also fires when the page enters the back/forward cache. If the
   // browser later restores it, the chart would sit at "Updating chart was
-  // stopped" with nothing re-running it, so remember that pagehide stopped a
-  // run and re-run it on a `pageshow` with `persisted` set.
-  const stoppedByPageHideRef = useRef(false);
+  // stopped" with nothing re-running it, so remember that leaving stopped a
+  // run and re-run it on a `pageshow` with `persisted` set. The unmount
+  // cleanup sets the flag too, but it also removes the `pageshow` listener,
+  // so only a `pagehide` stop can lead to a re-run.
+  const queryStoppedOnLeaveRef = useRef(false);
   const rerunChartRef = useRef<() => void>(() => {});
-  rerunChartRef.current = () =>
+  // Reassigned every render so the listener sees the current controls and
+  // gate. The re-run goes through the same checks as the mount run: the
+  // chart posts the current controls, which may have changed since the run
+  // that was stopped.
+  rerunChartRef.current = () => {
+    if (hasControlErrors) {
+      return;
+    }
+    if (limitsOn) {
+      // marks the controls as queried when the held run goes out
+      props.actions.setTimeRangeRunOnValid('mount');
+      return;
+    }
     props.actions.triggerQuery(true, props.chart.id);
+    setLastQueriedControls(props.controls);
+  };
 
   useEffect(() => {
     const stopRunningQuery = () => {
@@ -760,7 +776,7 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         return;
       }
       runningQueryRef.current = null;
-      stoppedByPageHideRef.current = true;
+      queryStoppedOnLeaveRef.current = true;
       running.controller?.abort();
       if (running.clientId) {
         // keepalive lets the request finish after the page is gone
@@ -772,8 +788,8 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
       }
     };
     const rerunAfterRestore = (event: PageTransitionEvent) => {
-      if (event.persisted && stoppedByPageHideRef.current) {
-        stoppedByPageHideRef.current = false;
+      if (event.persisted && queryStoppedOnLeaveRef.current) {
+        queryStoppedOnLeaveRef.current = false;
         rerunChartRef.current();
       }
     };
