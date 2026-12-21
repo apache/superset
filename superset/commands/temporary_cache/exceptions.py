@@ -29,6 +29,19 @@ class TemporaryCacheCreateFailedError(CreateFailedError):
     message = _("An error occurred while creating the value.")
 
 
+class TemporaryCacheDatabaseTimeoutError(TemporaryCacheCreateFailedError):
+    """
+    Raised when creating a cache entry fails because a lookup against
+    Superset's own metadata database (e.g. resolving a chart/dataset by id)
+    timed out or hit a connection-level failure. This is a transient
+    availability issue rather than a bug, so it is surfaced as a 503
+    (which clients retry) instead of the generic 500 used for other create failures.
+    """
+
+    status = 503
+    message = _("A database error occurred. Please try again shortly.")
+
+
 class TemporaryCacheGetFailedError(CommandException):
     message = _("An error occurred while accessing the value.")
 

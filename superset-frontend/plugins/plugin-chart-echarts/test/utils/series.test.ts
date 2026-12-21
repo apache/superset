@@ -52,6 +52,9 @@ import {
   sortAndFilterSeries,
   sortRows,
   getTimeCompareStackId,
+  DERIVED_SERIES_DASH_PATTERNS,
+  getDerivedSeriesDashPattern,
+  getDerivedSeriesPatternIndex,
 } from '../../src/utils/series';
 import {
   EchartsTimeseriesSeriesType,
@@ -2839,4 +2842,21 @@ test('sortRows still counts a hidden column the sort explicitly targets', () => 
     ['profit'],
   );
   expect(sorted.map(({ row }) => row.my_x_axis)).toEqual(['B', 'A']);
+});
+
+test('getDerivedSeriesPatternIndex gives each offset a stable index', () => {
+  const offsetIndexes: Record<string, number> = {};
+  expect(getDerivedSeriesPatternIndex(offsetIndexes, '1 week ago')).toBe(1);
+  expect(getDerivedSeriesPatternIndex(offsetIndexes, '1 year ago')).toBe(2);
+  expect(getDerivedSeriesPatternIndex(offsetIndexes, '1 week ago')).toBe(1);
+  expect(offsetIndexes).toEqual({ '1 week ago': 1, '1 year ago': 2 });
+});
+
+test('getDerivedSeriesDashPattern cycles through the visible patterns', () => {
+  const count = DERIVED_SERIES_DASH_PATTERNS.length;
+  expect(getDerivedSeriesDashPattern(0)).toBe(DERIVED_SERIES_DASH_PATTERNS[0]);
+  expect(getDerivedSeriesDashPattern(1)).toBe(DERIVED_SERIES_DASH_PATTERNS[1]);
+  expect(getDerivedSeriesDashPattern(count + 2)).toBe(
+    DERIVED_SERIES_DASH_PATTERNS[2],
+  );
 });

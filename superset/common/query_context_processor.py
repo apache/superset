@@ -31,6 +31,7 @@ from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
 
+from superset.charts.data.form_data import set_checked_form_data
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     QueryAcquisitionResult,
@@ -71,7 +72,7 @@ from superset.exceptions import (
     SupersetTemplateException,
 )
 from superset.explorables.base import Explorable
-from superset.extensions import cache_manager, security_manager
+from superset.extensions import cache_manager, feature_flag_manager, security_manager
 from superset.models.core import track_default_schema_cache_reads
 from superset.models.helpers import ExploreMixin, QueryResult
 from superset.models.sql_lab import Query
@@ -86,8 +87,24 @@ from superset.tasks.query_cancel import (
     chart_query_cancel_requested,
     chart_query_run,
 )
+from superset.time_range_limits.enforcement import (
+    apply_request_dashboard,
+    check_query_context_date_ranges,
+    mark_interval_overlap,
+    request_dashboard,
+)
+from superset.time_range_limits.policy import (
+    FEATURE_FLAG,
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
+from superset.time_range_limits.telemetry import limit_scope
 from superset.utils import csv, excel, json
-from superset.utils.cache import generate_cache_key, set_and_log_cache
+from superset.utils.cache import (
+    default_data_cache_timeout,
+    generate_cache_key,
+    set_and_log_cache,
+)
 from superset.utils.cache_keys import embedded_guest_cache_key
 from superset.utils.core import (
     ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
@@ -121,6 +138,8 @@ if TYPE_CHECKING:
     from superset.common.query_object import QueryObject
     from superset.daos.datasource import Datasource
     from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
 
 logger = logging.getLogger(__name__)
 
@@ -141,13 +160,23 @@ def _window_rules(post_processing: Any) -> list[dict[str, Any]]:
     ]
 
 
+def sums_window_natively(datasource: Any) -> bool:
+    """Whether the datasource sums a window in SQL, over its percentage metrics
+    only. A SQL query's groups do not depend on the metrics it selects; other
+    datasources' window reads also select their pages' metrics."""
+    return isinstance(datasource, ExploreMixin)
+
+
 def declares_window(query: QueryObject) -> bool:
     """Whether the query is one page of a paged "Row limit" percentage chart."""
     return bool(_window_rules(getattr(query, "post_processing", None)))
 
 
 def _wire_window_totals(
-    queries: list[QueryObject], cache_values: dict[str, Any], window_idx: int
+    queries: list[QueryObject],
+    cache_values: dict[str, Any],
+    window_idx: int,
+    select_page_metrics: bool = False,
 ) -> list[int]:
     """Give every page that declares a window the window-totals query.
 
@@ -156,9 +185,16 @@ def _wire_window_totals(
     ``cache_values`` entry, so each page's cache key names the window its
     shares were computed over -- also when a caller overrode the limits or the
     server capped them.
+
+    With ``select_page_metrics``, the window also selects every metric of its
+    pages, on the ``QueryObject`` and in its ``cache_values`` entry: where the
+    groups a read returns depend on the metrics it selects (a semantic view
+    over several facts), only the page's metrics give the page's groups.
     """
-    limit = queries[window_idx].row_limit
+    window = queries[window_idx]
+    limit = window.row_limit
     raw_queries = cache_values.get("queries", [])
+    raw_window = raw_queries[window_idx] if window_idx < len(raw_queries) else None
     pages: list[int] = []
     for index, query in enumerate(queries):
         if index == window_idx or not declares_window(query):
@@ -172,12 +208,29 @@ def _wire_window_totals(
         ]:
             rule["options"]["window_row_limit"] = limit
         pages.append(index)
+        if select_page_metrics:
+            # The page's metrics in the page's order, then any percentage
+            # metric the page does not show.
+            page_labels = set(query.metric_names)
+            window.metrics = [
+                *(query.metrics or []),
+                *(
+                    metric
+                    for metric, label in zip(
+                        window.metrics or [], window.metric_names, strict=True
+                    )
+                    if label not in page_labels
+                ),
+            ]
+            if isinstance(raw_window, dict):
+                raw_window["metrics"] = list(window.metrics)
     return pages
 
 
 def normalize_contribution_totals(
     queries: list[QueryObject],
     cache_values: dict[str, Any],
+    select_page_metrics: bool = False,
 ) -> tuple[list[int], int | None]:
     """Identify contribution queries and normalize the totals query in place.
 
@@ -210,7 +263,10 @@ def normalize_contribution_totals(
         None,
     )
     if window_idx is not None:
-        return _wire_window_totals(queries, cache_values, window_idx), window_idx
+        pages = _wire_window_totals(
+            queries, cache_values, window_idx, select_page_metrics
+        )
+        return pages, window_idx
 
     queries_needing_totals: list[int] = []
     totals_idx: int | None = None
@@ -239,7 +295,9 @@ def normalize_contribution_totals(
     return queries_needing_totals, totals_idx
 
 
-def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame:
+def window_totals_frame(
+    df: pd.DataFrame, labels: Sequence[str], strict: bool = True
+) -> pd.DataFrame:
     """Sum each metric column of a window into a single row.
 
     Mirrors how ``contribution`` totals the rows it is given (nulls count as
@@ -248,6 +306,11 @@ def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame
     numeric strings. A missing or non-numeric metric is refused, since it
     would otherwise give a 0% share without any error. An empty window sums to
     zero.
+
+    With ``strict`` off, a non-numeric metric is left out instead: a window
+    that also selects its pages' other metrics cannot tell them from the
+    percentage metrics, and the page's ``contribution`` step refuses a
+    percentage metric with no total.
     """
     if df.empty:
         return pd.DataFrame([dict.fromkeys(labels, 0)], columns=list(labels))
@@ -264,6 +327,8 @@ def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame
         try:
             values = pd.to_numeric(df[label])
         except (TypeError, ValueError) as ex:
+            if not strict:
+                continue
             raise QueryObjectValidationError(
                 _(
                     "Cannot compute percentages over the row limit: %(column)s "
@@ -272,7 +337,7 @@ def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame
                 )
             ) from ex
         sums[label] = values.sum()
-    return pd.DataFrame([sums], columns=list(labels))
+    return pd.DataFrame([sums], columns=list(sums))
 
 
 def is_summable(series: pd.Series) -> bool:
@@ -437,6 +502,7 @@ def _apply_interval_overlap(
             }
         )
     query_object.from_dttm = query_object.to_dttm = None
+    mark_interval_overlap(query_object, start_column, end_column, since, until)
 
 
 def _apply_time_grain(query_context: QueryContext, time_grain: str) -> None:
@@ -791,15 +857,16 @@ class QueryContextProcessor:
                         str(query_obj.metrics[idx])
                         if not is_adhoc_metric(query_obj.metrics[idx])
                         else (
-                            str(
-                                cast(AdhocMetric, query_obj.metrics[idx])[
-                                    "sqlExpression"
-                                ]
-                            )
-                            if cast(AdhocMetric, query_obj.metrics[idx])[
+                            str(sql_expression)
+                            if cast(AdhocMetric, query_obj.metrics[idx]).get(
                                 "expressionType"
-                            ]
+                            )
                             == "SQL"
+                            and (
+                                sql_expression := cast(
+                                    AdhocMetric, query_obj.metrics[idx]
+                                ).get("sqlExpression")
+                            )
                             else metric_name
                         )
                     ),
@@ -1124,14 +1191,17 @@ class QueryContextProcessor:
     def _window_totals_result(self, query_object: QueryObject) -> QueryResult:
         """Sum each metric over the first ``row_limit`` rows of the query.
 
-        The query's metrics are the percentage metrics; its grouping, filters
-        and ordering are the page's.
+        Its grouping, filters and ordering are the page's.
 
         - SQL datasources sum in the database, over the same ordered and
-          limited subquery the pages are cut from, and return one row.
+          limited subquery the pages are cut from, and return one row. The
+          query's metrics are the percentage metrics.
         - Semantic views have no "sum of the first N rows" request, so the
           grouped window is read -- the read an unpaged chart with the same row
-          limit makes -- and summed here. The read is bounded by
+          limit makes -- and summed here. The query also selects its pages'
+          metrics (see ``normalize_contribution_totals``), since the groups
+          such a read returns can depend on the metrics it selects; its
+          numeric metrics are summed. The read is bounded by
           ``SQL_MAX_ROW``, the limit unpaged charts have; a provider signals an
           incomplete result by raising, which propagates.
 
@@ -1152,13 +1222,16 @@ class QueryContextProcessor:
                     "all records, or turn off server pagination."
                 )
             )
-        if isinstance(self._qc_datasource, ExploreMixin):
+        sql = sums_window_natively(self._qc_datasource)
+        if sql:
             result = self._execute_query_object(query_object)
         else:
             result = self._read_and_sum_window(query_object)
         if result.status == QueryStatus.FAILED:
             return result
-        result.df = window_totals_frame(result.df, query_object.metric_names)
+        result.df = window_totals_frame(
+            result.df, query_object.metric_names, strict=sql
+        )
         return result
 
     def _read_and_sum_window(self, query_object: QueryObject) -> QueryResult:
@@ -1352,7 +1425,8 @@ class QueryContextProcessor:
         if self._query_context.result_format in ChartDataResultFormat.table_like():
             include_index = not isinstance(df.index, pd.RangeIndex)
             columns = list(df.columns)
-            verbose_map = self._qc_datasource.data.get("verbose_map", {})
+            datasource_data = self._qc_datasource.data
+            verbose_map = datasource_data.get("verbose_map", {})
             if verbose_map:
                 df.columns = [verbose_map.get(column, column) for column in columns]
 
@@ -1403,7 +1477,7 @@ class QueryContextProcessor:
                     )
                     result = write_explore_xlsx(
                         df,
-                        attach_datasource_formats(form_data, self._qc_datasource.data),
+                        attach_datasource_formats(form_data, datasource_data),
                         include_index=include_index,
                         number_format=None,
                         export_kwargs=export_kwargs,
@@ -1622,16 +1696,8 @@ class QueryContextProcessor:
         if (cache_timeout := self._query_context.get_cache_timeout()) is not None:
             return cache_timeout
 
-        # Step 4: DATA_CACHE_CONFIG fallback.
-        if (
-            data_cache_timeout := current_app.config["DATA_CACHE_CONFIG"].get(
-                "CACHE_DEFAULT_TIMEOUT"
-            )
-        ) is not None:
-            return data_cache_timeout
-
-        # Step 5: Global fallback.
-        return current_app.config["CACHE_DEFAULT_TIMEOUT"]
+        # Steps 4 and 5: DATA_CACHE_CONFIG, then the global fallback.
+        return default_data_cache_timeout(current_app.config)[0]
 
     def _apply_async_min_cache_ttl(self, timeout: int) -> int:
         """Floor an async execution's result-cache TTL (no-op otherwise).
@@ -1697,15 +1763,23 @@ class QueryContextProcessor:
 
     def get_annotation_data(self, query_obj: QueryObject) -> dict[str, Any]:
         annotation_data: dict[str, Any] = self.get_native_annotation_data(query_obj)
-        for annotation_layer in [
+        chart_layers = [
             layer
             for layer in query_obj.annotation_layers
             if layer["sourceType"] in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
-        ]:
+        ]
+        dashboard = request_dashboard(self._query_context) if chart_layers else None
+        for annotation_layer in chart_layers:
             name = annotation_layer["name"]
             annotation_data[name] = self.get_viz_annotation_data(
-                annotation_layer, self._query_context.force, host_query=query_obj
+                annotation_layer,
+                self._query_context.force,
+                dashboard,
+                host_query=query_obj,
             )
+        if chart_layers and feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+            # Each layer's chart query set its own checked form data.
+            set_checked_form_data(self._query_context)
         return annotation_data
 
     @staticmethod
@@ -1755,20 +1829,75 @@ class QueryContextProcessor:
             annotation_data[layer_name] = result
         return annotation_data
 
+    def check_annotation_layers(self) -> None:
+        """
+        Check the charts behind the chart-referencing annotation layers of every
+        query that loads them against the time range limits, without SQL. A
+        layer whose chart can't be built is skipped. A layer the user can't access
+        raises the error its load would raise.
+        """
+        if not feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+            return
+        chart_layers = [
+            (query_obj, annotation_layer)
+            for query_obj in self._query_context.queries
+            if (query_obj.result_type or self._query_context.result_type)
+            not in (
+                ChartDataResultType.QUERY,
+                ChartDataResultType.COLUMNS,
+                ChartDataResultType.TIMEGRAINS,
+            )
+            for annotation_layer in query_obj.annotation_layers
+            if annotation_layer.get("sourceType")
+            in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
+        ]
+        if not chart_layers:
+            return
+        dashboard = request_dashboard(self._query_context)
+        for query_obj, annotation_layer in chart_layers:
+            self.check_annotation_layer(
+                annotation_layer,
+                self._query_context.force,
+                dashboard,
+                host_query=query_obj,
+            )
+
     @staticmethod
-    def get_viz_annotation_data(
+    def check_annotation_layer(
         annotation_layer: dict[str, Any],
         force: bool,
+        dashboard: Dashboard | None = None,
         host_query: QueryObject | None = None,
-    ) -> dict[str, Any]:
-        """Run the chart an annotation layer is sourced from and return its rows.
-
-        ``host_query`` is the query of the chart drawing the layer; the layer's
-        ``overrides`` may inherit its time range and time grain.
+    ) -> None:
         """
-        # pylint: disable=import-outside-toplevel
-        from superset.commands.chart.data.get_data_command import ChartDataCommand
+        Check the chart behind one annotation layer against the time range
+        limits, without SQL, as ``get_viz_annotation_data`` would check it
+        when it loads the layer. ``dashboard`` is the one whose limits apply to
+        the chart that shows the layer, ``host_query`` the query that draws it.
+        """
+        try:
+            chart = QueryContextProcessor._annotation_chart(annotation_layer)
+            query_context = QueryContextProcessor._annotation_query_context(
+                chart, annotation_layer, force, dashboard, host_query
+            )
+            with limit_scope(chart_id=chart.id):
+                query_context.raise_for_access()
+        except (TimeRangeLimitError, TimeRangeLimitsUnavailableError):
+            raise
+        except SupersetSecurityException as ex:
+            if (
+                ex.error.error_type
+                == SupersetErrorType.SEMANTIC_EXECUTION_REFUSED_ERROR
+            ):
+                raise
+            raise QueryObjectValidationError(error_msg_from_exception(ex)) from ex
+        except Exception:  # pylint: disable=broad-except
+            logger.debug(
+                "Annotation layer %s not checked", annotation_layer.get("name")
+            )
 
+    @staticmethod
+    def _annotation_chart(annotation_layer: dict[str, Any]) -> Slice:
         if not (chart := ChartDAO.find_by_id(annotation_layer["value"])):
             raise QueryObjectValidationError(
                 _(
@@ -1779,34 +1908,74 @@ class QueryContextProcessor:
                     layer_name=annotation_layer["name"],
                 )
             )
+        return chart
 
-        try:
-            if not (query_context := chart.get_query_context()):
-                raise QueryObjectValidationError(
-                    _(
-                        "The query context for chart ID %(chart_id)s (referenced "
-                        "by annotation layer '%(layer_name)s') was not found. "
-                        "Please ensure the chart is properly configured and has a "
-                        "valid query context.",
-                        chart_id=chart.id,
-                        layer_name=annotation_layer["name"],
-                    )
+    @staticmethod
+    def _annotation_query_context(
+        chart: Slice,
+        annotation_layer: dict[str, Any],
+        force: bool,
+        dashboard: Dashboard | None = None,
+        host_query: QueryObject | None = None,
+    ) -> QueryContext:
+        """
+        Build the query context an annotation layer runs: the source chart's
+        query context with the layer's overrides applied, checked against the
+        limits of ``dashboard``. ``host_query`` is the query of the chart drawing
+        the layer; the overrides may inherit its time range and time grain.
+        """
+        if not (query_context := chart.get_query_context()):
+            raise QueryObjectValidationError(
+                _(
+                    "The query context for chart ID %(chart_id)s (referenced "
+                    "by annotation layer '%(layer_name)s') was not found. "
+                    "Please ensure the chart is properly configured and has a "
+                    "valid query context.",
+                    chart_id=chart.id,
+                    layer_name=annotation_layer["name"],
                 )
+            )
 
-            # Only the source chart's rows are used. Dropping its own annotation
-            # layers also stops charts that annotate each other (A -> B -> A)
-            # from recursing.
-            for query_object in query_context.queries:
-                query_object.annotation_layers = []
+        # Only the source chart's rows are used. Dropping its own annotation
+        # layers also stops charts that annotate each other (A -> B -> A)
+        # from recursing.
+        for query_object in query_context.queries:
+            query_object.annotation_layers = []
 
-            _apply_annotation_overrides(query_context, annotation_layer, host_query)
+        _apply_annotation_overrides(query_context, annotation_layer, host_query)
 
-            query_context.force = force
-            command = ChartDataCommand(query_context)
-            command.validate()
-            payload = command.run()
+        query_context.force = force
+        apply_request_dashboard(query_context, dashboard)
+        return query_context
+
+    @staticmethod
+    def get_viz_annotation_data(
+        annotation_layer: dict[str, Any],
+        force: bool,
+        dashboard: Dashboard | None = None,
+        host_query: QueryObject | None = None,
+    ) -> dict[str, Any]:
+        """Run the chart an annotation layer is sourced from and return its rows.
+
+        ``host_query`` is the query of the chart drawing the layer; the layer's
+        ``overrides`` may inherit its time range and time grain.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.commands.chart.data.get_data_command import ChartDataCommand
+
+        chart = QueryContextProcessor._annotation_chart(annotation_layer)
+        try:
+            query_context = QueryContextProcessor._annotation_query_context(
+                chart, annotation_layer, force, dashboard, host_query
+            )
+            with limit_scope(chart_id=chart.id):
+                command = ChartDataCommand(query_context)
+                command.validate()
+                payload = command.run()
             return {"records": payload["queries"][0]["data"]}
         except (
+            TimeRangeLimitError,
+            TimeRangeLimitsUnavailableError,
             SemanticLayerQueryRejectedError,
             SemanticLayerExecutionError,
             SemanticResultCompletenessError,
@@ -1853,3 +2022,8 @@ class QueryContextProcessor:
 
         for query in self._query_context.queries:
             query.validate()
+
+        check_query_context_date_ranges(self._query_context)
+        self.check_annotation_layers()
+        if feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+            set_checked_form_data(self._query_context)

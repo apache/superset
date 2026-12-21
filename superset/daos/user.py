@@ -99,6 +99,28 @@ def user_foreign_keys(user_table: Table) -> Iterator[ForeignKey]:
                 yield foreign_key
 
 
+_IN_CLAUSE_BATCH_SIZE = 500
+
+
+def _update_keeping_audit_columns(
+    table: Table, whereclause: Any, values: dict[str, Any]
+) -> None:
+    """
+    Run ``UPDATE table SET values WHERE whereclause`` without stamping the row.
+
+    A plain UPDATE would fire the ``onupdate`` default of the audit columns
+    (``changed_on``, ``changed_by_fk``), making every touched row look as if
+    the current user had just edited it. Set those columns to themselves to
+    keep their values.
+    """
+    keep: dict[str, Any] = {
+        c.name: c
+        for c in table.columns
+        if c.name not in values and c.onupdate is not None
+    }
+    db.session.execute(update(table).where(whereclause).values({**keep, **values}))
+
+
 class UserDAO(BaseDAO[User]):
     @staticmethod
     def get_by_id(user_id: int) -> User:
@@ -187,6 +209,13 @@ class UserDAO(BaseDAO[User]):
         db.session.query(Role).filter_by(name=admin_role_name).with_for_update(
             key_share=True
         ).one_or_none()
+        if not user.active:
+            # Inactive administrators still take the role lock above, so their
+            # deletes take turns too: concurrent deletes of users who reference
+            # each other would otherwise deadlock. They skip the count, though,
+            # because deleting an inactive user does not change how many
+            # active administrators there are.
+            return
         leaving = {u.id for u in together_with or ()} | {user.id}
         direct_admins = (
             select(assoc_user_role.c.user_id)
@@ -281,12 +310,15 @@ class UserDAO(BaseDAO[User]):
                 ),
             )
             # Lock them, in a fixed order, until the delete commits. Two users
-            # who share a schedule can be deleted at the same time (the Users
-            # list sends a bulk delete as parallel requests); without the lock
-            # each delete keeps the schedule active because the other user is
-            # still there, and it is left with nobody to run it.
+            # who share a schedule can be deleted at the same time (two admins,
+            # or two API clients, each deleting one); without the lock each
+            # delete keeps the schedule active because the other user is still
+            # there, and it is left with nobody to run it.
             .order_by(ReportSchedule.id)
             .with_for_update(of=ReportSchedule)
+            # A schedule loaded while releasing another user deleted in the
+            # same call still holds that user in its audit columns; reload it.
+            .populate_existing()
             .all()
         )
         if not schedules:
@@ -314,8 +346,21 @@ class UserDAO(BaseDAO[User]):
                 orphaned = [s for s in schedules if not resolves(s)]
         finally:
             user.active = was_active
+        if not orphaned:
+            return
+        # Bypass the ORM so that the audit columns keep naming the last person
+        # who edited the schedule, not the one deleting the user.
+        orphaned_ids = [s.id for s in orphaned]
+        # Bound IN clauses for metadata databases with parameter limits.
+        for offset in range(0, len(orphaned_ids), _IN_CLAUSE_BATCH_SIZE):
+            _update_keeping_audit_columns(
+                ReportSchedule.__table__,
+                ReportSchedule.id.in_(
+                    orphaned_ids[offset : offset + _IN_CLAUSE_BATCH_SIZE]
+                ),
+                {"active": False},
+            )
         for schedule in orphaned:
-            schedule.active = False
             logger.info(
                 "Deactivated report schedule %s (%s): nobody left to run it "
                 "once user %s is deleted",
@@ -323,6 +368,7 @@ class UserDAO(BaseDAO[User]):
                 schedule.name,
                 user.username,
             )
+            db.session.expire(schedule, ["active"])
 
     @classmethod
     def release_references(cls, user: User) -> None:
@@ -376,18 +422,9 @@ class UserDAO(BaseDAO[User]):
 
     @staticmethod
     def _clear_user_reference(column: Column[Any], user_id: int) -> None:
-        # A plain UPDATE would fire the ``onupdate`` default of the other audit
-        # columns (``changed_on``, ``changed_by_fk``), making every touched row
-        # look as if the current user had just edited it. Set those columns to
-        # themselves to keep their values.
-        table = column.table
-        values: dict[str, Any] = {
-            c.name: c
-            for c in table.columns
-            if c is not column and c.onupdate is not None
-        }
-        values[column.name] = None
-        db.session.execute(update(table).where(column == user_id).values(values))
+        _update_keeping_audit_columns(
+            column.table, column == user_id, {column.name: None}
+        )
 
     @staticmethod
     def _sync_subject(user: User) -> None:

@@ -64,7 +64,7 @@ import {
   LabelPositionEnum,
 } from '../../src/types';
 import { DEFAULT_FORM_DATA } from '../../src/Timeseries/constants';
-import { getTimeseriesLegendMaxWidth } from '../../src/Timeseries/EchartsTimeseries';
+import { getTimeseriesLegendMaxWidth } from '../../src/Timeseries/transformers';
 import * as formatters from '../../src/utils/formatters';
 import { createEchartsTimeseriesTestChartProps } from '../helpers';
 import { BASE_TIMESTAMP, createTestData } from './helpers';
@@ -5696,15 +5696,19 @@ test.each([
 });
 
 test.each([
-  [false, { minInterval: 60000, maxInterval: undefined }],
-  [true, { minInterval: 0, maxInterval: 60000 }],
+  [TimeGranularity.MINUTE, false, 60000],
+  [TimeGranularity.MINUTE, true, 60000],
+  [TimeGranularity.QUARTER, false, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER, true, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER_YEAR, false, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER_YEAR, true, 3600 * 1000 * 24 * 31 * 3],
 ])(
-  'derives the x-axis interval from a minute time grain (forceMaxInterval: %s)',
-  (forceMaxInterval, expected) => {
+  'derives the x-axis interval from time grain %s (forceMaxInterval: %s)',
+  (timeGrainSqla, forceMaxInterval, interval) => {
     const queriesData: ChartDataResponseResult[] = [
       createTestQueryData(
         createTestData([{ 'Series A': 1 }, { 'Series A': 2 }], {
-          intervalMs: 60000,
+          intervalMs: interval,
         }),
         {
           colnames: ['Series A', '__timestamp'],
@@ -5717,8 +5721,9 @@ test.each([
       formData: {
         ...baseFormDataHorizontalBar,
         orientation: OrientationType.Vertical,
-        timeGrainSqla: TimeGranularity.MINUTE,
+        timeGrainSqla,
         forceMaxInterval,
+        xAxisLabelRotation: 45,
       },
       queriesData,
     });
@@ -5730,8 +5735,8 @@ test.each([
       maxInterval?: number;
     };
     expect(xAxis.type).toBe('time');
-    expect(xAxis.minInterval).toBe(expected.minInterval);
-    expect(xAxis.maxInterval).toBe(expected.maxInterval);
+    expect(xAxis.minInterval).toBe(forceMaxInterval ? 0 : interval);
+    expect(xAxis.maxInterval).toBe(forceMaxInterval ? interval : undefined);
   },
 );
 
@@ -6129,6 +6134,59 @@ test('picks the same series to keep a shared verbose name whatever the metric or
   expect(reversed).toEqual(forward);
 });
 
+test.each([
+  ['a legend state', { legendState: { 'Sales, PS4': true } }, {}],
+  [
+    'a value sort with swapped values',
+    {},
+    { sortSeriesType: 'sum', sortSeriesAscending: true },
+  ],
+])(
+  'picks the same series to keep a shared verbose name across metric orders with %s',
+  (_label, extraProps, extraFormData) => {
+    const getNames = (metrics: string[], values: number[]) => {
+      const keys = metrics.map(metric => `${metric}, PS4`);
+      const { echartOptions, labelMap } = transformProps({
+        ...createTestChartProps({
+          formData: { metrics, groupby: ['platform'], ...extraFormData },
+          queriesData: [
+            createTestQueryData(
+              [
+                {
+                  __timestamp: BASE_TIMESTAMP,
+                  ...Object.fromEntries(keys.map((key, i) => [key, values[i]])),
+                },
+              ],
+              {
+                label_map: Object.fromEntries(
+                  metrics.map((metric, i) => [keys[i], [metric, 'PS4']]),
+                ),
+              },
+            ),
+          ],
+          datasource: {
+            verboseMap: { sum__sales: 'Sales', sum__revenue: 'Sales' },
+          },
+        }),
+        ...extraProps,
+      });
+      const names = (echartOptions.series as VerboseNameTestSeries[])
+        .map(s => s.name)
+        .sort();
+      return { names, sharedNameOwner: labelMap['Sales, PS4'] };
+    };
+
+    // the first metric listed is also the smaller one, so a value sort looks
+    // it up first in both orders
+    const forward = getNames(['sum__sales', 'sum__revenue'], [50, 70]);
+    const reversed = getNames(['sum__revenue', 'sum__sales'], [50, 70]);
+
+    expect(forward.names).toEqual(['Sales, PS4', 'sum__sales, PS4']);
+    expect(forward.sharedNameOwner).toEqual(['sum__revenue', 'PS4']);
+    expect(reversed).toEqual(forward);
+  },
+);
+
 test('a label map key renamed away in the data does not claim a shared verbose name', () => {
   // the datasource gives `sum__revenue, PS4` a verbose name of its own, so its
   // data column is renamed and only `sum__sales, PS4` renders as `Sales, PS4`
@@ -6442,3 +6500,148 @@ describe('stack total labels with forecast confidence bands', () => {
     ]);
   });
 });
+
+test.each([
+  [174, 1],
+  [280, 1],
+  [174, 10_000_000_000],
+  [280, 10_000_000_000],
+])(
+  'keeps the plot and both time boundaries inside a %ipx card with a right legend (scale %i)',
+  (width, scale) => {
+    const height = 320;
+    const data = [1, 30].map(day => ({
+      __timestamp: Date.UTC(2026, 8, day),
+      sales: day * scale,
+    }));
+    const { echartOptions } = transformProps(
+      createTestChartProps({
+        width,
+        height,
+        formData: {
+          ...formData,
+          timeGrainSqla: TimeGranularity.DAY,
+          seriesType: EchartsTimeseriesSeriesType.Line,
+          legendOrientation: LegendOrientation.Right,
+          legendType: LegendType.Scroll,
+          showLegend: true,
+          xAxisTitle: 'Date of observation (September 2026)',
+          ...(scale > 1 && { yAxisFormat: ',.2f' }),
+          yAxisTitle: 'Number of observations per group',
+        },
+        queriesData: [
+          createTestQueryData(data, {
+            colnames: ['__timestamp', 'sales'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          }),
+        ],
+      }),
+    );
+    const right = getTimeseriesLegendMaxWidth(width);
+    const maxWidth = width - TIMESERIES_CONSTANTS.gridOffsetLeft - right;
+    expect(echartOptions.grid).toMatchObject({ right, containLabel: false });
+    expect(echartOptions.yAxis).toMatchObject({
+      name: 'Number of observations per group',
+      axisLabel: { width: right, overflow: 'truncate' },
+      nameTextStyle: { align: 'left' },
+      nameTruncate: { maxWidth },
+      tooltip: { show: true },
+    });
+    expect(echartOptions.xAxis).toMatchObject({
+      name: 'Date of observation (September 2026)',
+      nameTruncate: { maxWidth },
+      tooltip: { show: true },
+    });
+    const chart = init(null, null, {
+      height,
+      width,
+      renderer: 'svg',
+      ssr: true,
+    });
+    try {
+      chart.setOption(echartOptions);
+      const [start, end] = data.map(row =>
+        chart.convertToPixel({ xAxisIndex: 0 }, row.__timestamp),
+      );
+      expect(start).toBeLessThan(end);
+      expect(end).toBeGreaterThanOrEqual(width - right);
+      const axis = chart
+        .getZr()
+        .storage.getDisplayList()
+        .filter(el => el.type === 'tspan' && !el.ignore);
+      expect(axis.length).toBeGreaterThan(0);
+      for (const label of axis) {
+        const box = label.getBoundingRect().clone();
+        if (label.transform) box.applyTransform(label.transform);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+    } finally {
+      chart.dispose();
+    }
+  },
+);
+
+test.each([
+  ['auto', true],
+  ['0', false],
+] as const)(
+  'respects the %s interval for rotated ticks on a narrow time axis',
+  (interval, hideOverlap) => {
+    const { echartOptions } = transformProps(
+      createTestChartProps({
+        width: 174,
+        height: 320,
+        queriesData: [
+          createTestQueryData([{ __timestamp: BASE_TIMESTAMP, sales: 1 }], {
+            colnames: ['__timestamp', 'sales'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          }),
+        ],
+        formData: {
+          ...formData,
+          timeGrainSqla: TimeGranularity.DAY,
+          seriesType: EchartsTimeseriesSeriesType.Line,
+          legendOrientation: LegendOrientation.Right,
+          legendType: LegendType.Scroll,
+          showLegend: true,
+          xAxisLabelRotation: 90,
+          xAxisLabelInterval: interval,
+        },
+      }),
+    );
+    expect(echartOptions.xAxis).toMatchObject({
+      type: AxisType.Time,
+      axisLabel: { hideOverlap },
+    });
+    // The 90° labels reserve 100px on the right, leaving 174 - 20 - 100.
+    expect(echartOptions.yAxis).toMatchObject({ axisLabel: { width: 54 } });
+  },
+);
+
+test.each([
+  [640, null, 170],
+  [240, 75, 75],
+  [240, 0, 0],
+] as const)(
+  'preserves a wide grid or explicit legend margin at %ipx (margin %s)',
+  (width, legendMargin, right) => {
+    const { echartOptions } = transformProps(
+      createTestChartProps({
+        width,
+        height: 320,
+        formData: {
+          ...formData,
+          legendOrientation: LegendOrientation.Right,
+          legendType: LegendType.Scroll,
+          showLegend: true,
+          legendMargin,
+          yAxisTitle: 'Sales',
+        },
+      }),
+    );
+    expect(echartOptions.grid).toMatchObject({ right, containLabel: true });
+    expect(echartOptions.yAxis).not.toHaveProperty('nameTruncate');
+    expect(echartOptions.yAxis).not.toHaveProperty('axisLabel.width');
+  },
+);

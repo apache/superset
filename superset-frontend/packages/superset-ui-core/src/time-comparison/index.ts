@@ -26,5 +26,13 @@ export {
   getTimeOffset,
   computeCustomDateTime,
 } from './getTimeOffset';
-export { SEPARATOR, fetchTimeRange } from './fetchTimeRange';
+export {
+  SEPARATOR,
+  fetchTimeRange,
+  formatResolvedTimeRange,
+} from './fetchTimeRange';
+export type {
+  ResolvedTimeRange,
+  TimeRangeRequestOptions,
+} from './fetchTimeRange';
 export { customTimeRangeDecode } from './customTimeRangeDecode';

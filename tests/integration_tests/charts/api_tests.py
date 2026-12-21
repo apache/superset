@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import re
 import uuid
 from datetime import datetime, timedelta
 from io import BytesIO
@@ -29,6 +30,7 @@ from flask_babel import lazy_gettext as _
 from parameterized import parameterized
 from sqlalchemy import and_
 from sqlalchemy.sql import func
+from werkzeug.test import TestResponse
 
 from superset.charts.schemas import chart_get_list_schema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
@@ -55,6 +57,7 @@ from superset.utils.screenshots import (
 from tests.conftest import with_config
 from tests.integration_tests.base_api_tests import ApiEditorsTestCaseMixin
 from tests.integration_tests.base_tests import (
+    capture_statements,
     subjects_from_users,
     SupersetTestCase,
     user_is_editor,
@@ -1101,7 +1104,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         db.session.commit()
 
     def test_update_chart_refuses_externally_managed(self) -> None:
-        """sc-120011: PUT on an externally managed chart is refused with 403.
+        """PUT on an externally managed chart is refused with 403.
 
         Refused server-side even for an admin who could otherwise edit it:
         the update would be overwritten on the next external sync, and the
@@ -1428,23 +1431,74 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             .filter_by(slice_name="Girl Name Cloud")
             .one_or_none()
         )
-        # A valid, correctly-scoped image whose entry is in ERROR backoff.
-        payload = ScreenshotCachePayload(
-            b"fake image data",
-            scope=f"chart:{chart.id}",
-        )
-        payload.status = StatusValues.ERROR
-        mock_get_from_cache_key.return_value = payload
-
         # Resolve the digest under the requesting user, mirroring the thumbnail
         # test: THUMBNAIL_EXECUTORS defaults to CURRENT_USER.
         with override_user(self.get_user(ADMIN_USERNAME)):
             digest = chart.digest
 
+        # A valid, correctly-scoped image whose entry is in ERROR backoff,
+        # rendered under the requesting user's own digest.
+        payload = ScreenshotCachePayload(
+            b"fake image data",
+            scope=f"chart:{chart.id}",
+            digest=digest,
+        )
+        payload.status = StatusValues.ERROR
+        mock_get_from_cache_key.return_value = payload
+
         rv = self.client.get(f"api/v1/chart/{chart.id}/screenshot/{digest}/")
 
         assert rv.status_code == 200
         assert rv.data == b"fake image data"
+
+    @with_feature_flags(THUMBNAILS=True)
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    @patch("superset.charts.api.ChartScreenshot.get_from_cache_key")
+    def test_screenshot_rejects_render_bound_to_another_digest(
+        self, mock_get_from_cache_key
+    ):
+        """The cached entry is bound to the render key it was produced under. A
+        chart's digest captures the rendering context, so an entry produced
+        under one context carries a different digest than the same chart
+        produced under another. The read path must refuse (404) an entry whose
+        stored digest does not match the digest recomputed for the current
+        request, consistent with the thumbnail endpoint. The matching-digest
+        path still serves (200)."""
+        self.login(ADMIN_USERNAME)
+
+        chart = (
+            db.session.query(Slice)
+            .filter_by(slice_name="Girl Name Cloud")
+            .one_or_none()
+        )
+
+        # The digest the current requester (admin) would compute for this chart.
+        with override_user(self.get_user(ADMIN_USERNAME)):
+            requester_digest = chart.digest
+
+        # An entry produced under a different render key: same chart (scope
+        # matches), different digest.
+        foreign_payload = ScreenshotCachePayload(
+            b"render for a different key",
+            scope=f"chart:{chart.id}",
+            digest=f"{requester_digest}-different",
+        )
+        mock_get_from_cache_key.return_value = foreign_payload
+        rv = self.client.get(f"api/v1/chart/{chart.id}/screenshot/{requester_digest}/")
+        assert rv.status_code == 404
+        assert rv.data != b"render for a different key"
+
+        # The same read path still serves an entry whose digest matches the
+        # current request.
+        own_payload = ScreenshotCachePayload(
+            b"render for this key",
+            scope=f"chart:{chart.id}",
+            digest=requester_digest,
+        )
+        mock_get_from_cache_key.return_value = own_payload
+        rv = self.client.get(f"api/v1/chart/{chart.id}/screenshot/{requester_digest}/")
+        assert rv.status_code == 200
+        assert rv.data == b"render for this key"
 
     @with_feature_flags(THUMBNAILS=True)
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
@@ -2088,6 +2142,100 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         finally:
             db.session.delete(chart_older)
             db.session.delete(chart_newer)
+            db.session.commit()
+
+    def test_get_charts_does_not_load_columns_row_by_row(self):
+        """
+        Chart API: Test get charts does not lazy-load columns one row at a time
+        """
+        admin = self.get_user("admin")
+        database = Database(
+            database_name="row_by_row_database", sqlalchemy_uri="sqlite://"
+        )
+        db.session.add(database)
+        db.session.flush()
+        tables = [
+            SqlaTable(table_name=f"row_by_row_table{cx}", database=database)
+            for cx in range(CHARTS_FIXTURE_COUNT)
+        ]
+        db.session.add_all(tables)
+        db.session.commit()
+        charts = [
+            self.insert_chart(f"row_by_row{cx}", [admin.id], table.id)
+            for cx, table in enumerate(tables)
+        ]
+        try:
+            self.login(ADMIN_USERNAME)
+            query = {"page_size": CHARTS_FIXTURE_COUNT}
+            with capture_statements() as statements:
+                rv = self.client.get(f"api/v1/chart/?q={rison.dumps(query)}")
+            # Match any paramstyle (?, %s, %(pk_1)s) and optional quoting.
+            row_loads = [
+                statement
+                for statement in statements
+                if re.search(
+                    r"FROM [`\"]?(tables|slices)[`\"]?\s+"
+                    r"WHERE [`\"]?(tables|slices)[`\"]?\.[`\"]?id[`\"]? = ",
+                    statement,
+                )
+            ]
+            assert rv.status_code == 200
+            assert len(json.loads(rv.data.decode("utf-8"))["result"]) == len(charts)
+            assert row_loads == []
+        finally:
+            for chart in charts:
+                db.session.delete(chart)
+            for table in tables:
+                db.session.delete(table)
+            db.session.delete(database)
+            db.session.commit()
+
+    def test_get_list_chart_statement_count_is_per_page(self) -> None:
+        """
+        Chart API: Test get list does not run a statement per row
+        """
+        admin = self.get_user("admin")
+        database = Database(
+            database_name="per_page_database", sqlalchemy_uri="sqlite://"
+        )
+        db.session.add(database)
+        db.session.flush()
+        # One dataset for every chart: row level filters are fetched once per
+        # dataset, so a shared dataset isolates the per-row costs.
+        table = SqlaTable(table_name="per_page_table", database=database)
+        db.session.add(table)
+        db.session.commit()
+        charts = [
+            self.insert_chart(f"per_page{cx}", [admin.id], table.id)
+            for cx in range(CHARTS_FIXTURE_COUNT)
+        ]
+        page_sizes = (1, CHARTS_FIXTURE_COUNT)
+
+        def get_list(page_size: int) -> TestResponse:
+            query = {
+                "page_size": page_size,
+                "filters": [{"col": "slice_name", "opr": "sw", "value": "per_page"}],
+            }
+            return self.client.get(f"api/v1/chart/?q={rison.dumps(query)}")
+
+        try:
+            self.login(ADMIN_USERNAME)
+            get_list(page_sizes[0])
+            counts = {}
+            for page_size in page_sizes:
+                with capture_statements() as statements:
+                    rv = get_list(page_size)
+                assert rv.status_code == 200
+                result = json.loads(rv.data.decode("utf-8"))["result"]
+                assert len(result) == page_size
+                assert all(chart["thumbnail_url"] for chart in result)
+                counts[page_size] = len(statements)
+            assert counts[page_sizes[0]] == counts[page_sizes[1]]
+        finally:
+            for chart in charts:
+                db.session.delete(chart)
+            db.session.delete(table)
+            db.session.delete(database)
             db.session.commit()
 
     def test_get_charts_changed_on(self):
@@ -3542,7 +3690,6 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             db.session.query(Slice).filter(Slice.slice_name == "chart with tag").first()
         )
 
-        # get existing tag and add a new one
         new_tags = [tag.id for tag in chart.tags if tag.type == TagType.custom]
         new_tags.pop()
 
