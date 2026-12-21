@@ -457,6 +457,10 @@ msgid "%(username)s is named in %(setting)s; change that setting before deleting
 msgstr ""
 
 #, python-format
+msgid "%(username)s was changed while it was being deleted; reload and try again."
+msgstr ""
+
+#, python-format
 msgid ""
 "%(validator)s was unable to check your query.\n"
 "Please recheck your query.\n"
