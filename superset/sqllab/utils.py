@@ -64,11 +64,11 @@ DATABASE_KEYS = [
 
 def get_query_limit(query_limit: int | None) -> int:
     """Normalize the SQL Lab dropdown limit using the execution row cap."""
-    limit = apply_max_row_limit(query_limit or 0)
+    limit = query_limit or 0
     if limit < 0:
         logger.warning("Invalid limit of %i specified. Defaulting to max limit.", limit)
         limit = 0
-    return limit
+    return apply_max_row_limit(limit)
 
 
 def set_query_limit(

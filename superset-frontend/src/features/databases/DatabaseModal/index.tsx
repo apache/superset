@@ -117,7 +117,11 @@ import ModalHeader, { DOCUMENTATION_LINK } from './ModalHeader';
 import SSHTunnelForm from './SSHTunnelForm';
 import SSHTunnelSwitch from './SSHTunnelSwitch';
 import NetworkAccessNote from './NetworkAccessNote';
-import { driverMessage, normalizeMetadataCacheTimeouts } from './utils';
+import {
+  driverMessage,
+  normalizeMetadataCacheTimeouts,
+  parseDatabaseExtra,
+} from './utils';
 import useSemanticLayerConnect from '../../semanticLayers/useSemanticLayerConnect';
 import semanticLayerSteps from '../../semanticLayers/SemanticLayerSteps';
 import SemanticLayerPicker from '../../semanticLayers/SemanticLayerPicker';
@@ -859,11 +863,14 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
   };
 
   const [tabKey, setTabKey] = useState<string>(DEFAULT_TAB_KEY);
-  const queryCostWarningHasError = !!getQueryCostWarningError(
-    getQueryCostWarning(JSON.parse(db?.extra || '{}')),
-    db?.engine_information?.query_cost_warning_metric,
-    db?.engine_information?.query_warning_supported,
-  );
+  const extra = parseDatabaseExtra(db?.extra || '{}');
+  const queryCostWarningHasError =
+    !extra ||
+    !!getQueryCostWarningError(
+      getQueryCostWarning(extra),
+      db?.engine_information?.query_cost_warning_metric,
+      db?.engine_information?.query_warning_supported,
+    );
   // Bumped after each successful update, so revealed secret endings reset.
   const [secretsGeneration, setSecretsGeneration] = useState(0);
   // Bumped to ask the Advanced tab to open and scroll to Secure extra. Never
@@ -1915,6 +1922,12 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
       dbFetchedGeneration.current === databaseRequestGeneration.current &&
       (!databaseId || dbFetched.id === databaseId)
     ) {
+      // Never replace unreadable saved settings with an empty object on save.
+      if (dbFetched.extra && !parseDatabaseExtra(dbFetched.extra)) {
+        addDangerToast(t('Invalid JSON configuration'));
+        onClose();
+        return;
+      }
       setDB({
         type: ActionType.Fetched,
         isEditMode,

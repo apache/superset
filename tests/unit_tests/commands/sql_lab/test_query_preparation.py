@@ -160,28 +160,32 @@ def preparation(app: Flask, session: Session, mocker: MockerFixture) -> Iterator
 
 
 @pytest.mark.parametrize(
-    ("sql", "limit", "factor"),
+    ("sql", "dropdown", "limit", "factor"),
     [
-        ("SELECT 42", 1000, LimitingFactor.DROPDOWN),
-        ("SELECT 42 LIMIT 10", 10, LimitingFactor.QUERY),
-        ("SELECT 42 LIMIT 1000", 1000, LimitingFactor.QUERY_AND_DROPDOWN),
+        ("SELECT 42", 1000, 1000, LimitingFactor.DROPDOWN),
+        ("SELECT 42 LIMIT 10", 1000, 10, LimitingFactor.QUERY),
+        ("SELECT 42 LIMIT 10", -1, 10, LimitingFactor.QUERY),
+        ("SELECT 42 LIMIT 1000", 1000, 1000, LimitingFactor.QUERY_AND_DROPDOWN),
     ],
 )
 def test_preparation_retains_row_limit_metadata(
     preparation: Any,
     session: Session,
     sql: str,
+    dropdown: int,
     limit: int,
     factor: LimitingFactor,
 ) -> None:
     """Confirmation must retain the limit and its source across database reloads."""
     make, _, _ = preparation
-    response = make(sql=sql).prepare_warning()
+    response = make(sql=sql, queryLimit=dropdown).prepare_warning()
     session.expire_all()
     query = session.query(Query).one()
     assert query.limit == limit
     assert query.limiting_factor == factor
-    command = make(sql=sql, prepared_query_id=response["prepared_query_id"])
+    command = make(
+        sql=sql, queryLimit=dropdown, prepared_query_id=response["prepared_query_id"]
+    )
     command._resume_prepared_query()
     session.expire_all()
     assert query.limit == limit
