@@ -4327,7 +4327,14 @@ class SQLScript:
 
         :return: The number of statements that mutate state
         """
-        return sum(statement.is_mutating() for statement in self.statements)
+        count = sum(statement.is_mutating() for statement in self.statements)
+        # ``has_mutation`` also flags an opaque BigQuery scripting body that no
+        # individual statement reports as mutating (e.g. an ``INSERT`` inside an
+        # ``IF ... END IF``). Keep the count in step with it so such a body
+        # still counts as at least one mutation and the two never contradict.
+        if count == 0 and self.has_mutation():
+            return 1
+        return count
 
     def get_client_file_transfer_commands(self) -> list[str]:
         """

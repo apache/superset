@@ -268,37 +268,70 @@ def _appends_mutation(sql: str, **kwargs: Any) -> str:
     return sql + "; DROP TABLE users"
 
 
-def test_build_statement_blocks_revalidates_regenerated_sql(
+# Dialects where a read ``SELECT ... INTO t`` round-trips through ``format()``
+# into a mutating ``CREATE TABLE t AS ...``. The up-front gate validates it as a
+# read, but the regenerated text actually executed is a write: the
+# validated-vs-executed gap the re-check closes, deterministic across parser
+# versions (unlike a collapsed-quote round-trip).
+_SELECT_INTO_DIALECTS = {
+    "trino": "trino://user@localhost:8080/catalog",
+    "bigquery": "bigquery://project",
+    "mysql": "mysql://user:pw@localhost/db",
+    "snowflake": "snowflake://user:pw@account/db/schema",
+}
+
+
+def _identity_mutator(sql: str, **_kwargs: Any) -> str:
+    return sql
+
+
+def _unparseable_mutator(sql: str, **_kwargs: Any) -> str:
+    # Operator-supplied output our parser cannot model; it must not loosen the
+    # re-check, which runs on Superset's own regenerated text.
+    return sql + ";\n)("
+
+
+@pytest.mark.parametrize("dialect,uri", sorted(_SELECT_INTO_DIALECTS.items()))
+@pytest.mark.parametrize("mutate_after_split", [False, True])
+@pytest.mark.parametrize(
+    "mutator",
+    [None, _identity_mutator, _unparseable_mutator],
+    ids=["no_mutator", "identity_mutator", "unparseable_mutator"],
+)
+def test_build_statement_blocks_rejects_select_into_regenerated_as_ctas(
     mocker: MockerFixture,
     app_context: None,
+    dialect: str,
+    uri: str,
+    mutate_after_split: bool,
+    mutator: Any,
 ) -> None:
-    """The statement-type gate must hold on the text that is actually executed.
+    """A read that regenerates into a write is rejected on a DML-off database.
 
-    The up-front gate validates the parsed script, but execution runs the
-    assembled blocks. When a mutator rewrites one validated non-mutating
-    statement into text that runs an additional mutating statement, and the
-    database does not allow DML, building the blocks must reject it so
-    validation and execution agree.
+    ``SELECT col INTO t FROM src`` validates as a read, but ``format()``
+    regenerates it as ``CREATE TABLE t AS SELECT ...``. The re-check runs on
+    Superset's own regenerated text before ``SQL_QUERY_MUTATOR``, so it rejects
+    this identically across the ``MUTATE_AFTER_SPLIT`` matrix, with the identity
+    default mutator, and even when the mutator's output does not parse.
     """
     from superset.exceptions import SupersetDMLNotAllowedException
     from superset.sql.execution.executor import build_statement_blocks
 
     mocker.patch.dict(
         current_app.config,
-        {"SQL_QUERY_MUTATOR": _appends_mutation, "MUTATE_AFTER_SPLIT": False},
+        {"SQL_QUERY_MUTATOR": mutator, "MUTATE_AFTER_SPLIT": mutate_after_split},
     )
 
     database = Database(
-        database_name="pg_no_dml",
-        sqlalchemy_uri="postgresql://localhost/test",
+        database_name=f"{dialect}_select_into",
+        sqlalchemy_uri=uri,
         allow_dml=False,
     )
     engine = database.db_engine_spec.engine
-    parsed_script = SQLScript("SELECT 1 AS n", engine=engine)
+    parsed_script = SQLScript("SELECT col INTO t FROM src", engine=engine)
 
-    # Precondition: the up-front gate sees a single non-mutating statement and
-    # would let this through.
-    assert len(parsed_script.statements) == 1
+    # Precondition: the up-front gate sees a read and would let this through.
+    assert parsed_script.mutation_count() == 0
     assert parsed_script.has_mutation() is False
 
     with pytest.raises(SupersetDMLNotAllowedException):
@@ -340,33 +373,37 @@ def test_build_statement_blocks_rejects_unparseable_regenerated_sql(
         )
 
 
-def test_build_statement_blocks_tolerates_unparseable_mutator_output(
+def test_build_statement_blocks_allows_mutator_added_statement(
     mocker: MockerFixture,
     app_context: None,
 ) -> None:
-    """Raw mutator output in a joined block is left to the engine to judge."""
-    from superset.exceptions import SupersetParseError
-    from superset.sql.execution import executor
+    """A statement the mutator adds is not rejected by the re-check.
 
-    database = Database(
-        database_name="pg_no_dml_joined_mutator",
-        sqlalchemy_uri="postgresql://localhost/test",
-        allow_dml=False,
-    )
-    parsed_script = SQLScript("SELECT 1 AS n", engine=database.db_engine_spec.engine)
+    The re-check runs on Superset's own regenerated text before
+    ``SQL_QUERY_MUTATOR``, so a mutator that legitimately prepends a statement
+    (for example a ``SET ROLE``, see #47339) is left to the engine to run and
+    does not trip the DML gate, even on a DML-off database.
+    """
+    from superset.sql.execution.executor import build_statement_blocks
 
     mocker.patch.dict(
         current_app.config,
-        {"MUTATE_AFTER_SPLIT": True, "SQL_QUERY_MUTATOR": lambda sql, **_: sql},
-    )
-    mocker.patch.object(database.db_engine_spec, "run_multiple_statements_as_one", True)
-    mocker.patch.object(
-        executor,
-        "SQLScript",
-        side_effect=SupersetParseError("SELECT 1 AS n"),
+        {
+            "SQL_QUERY_MUTATOR": lambda sql, **_: "SET ROLE reporting;\n" + sql,
+            "MUTATE_AFTER_SPLIT": False,
+        },
     )
 
-    _script, blocks = executor.build_statement_blocks(
+    database = Database(
+        database_name="pg_no_dml_set_role",
+        sqlalchemy_uri="postgresql://localhost/test",
+        allow_dml=False,
+    )
+    engine = database.db_engine_spec.engine
+    parsed_script = SQLScript("SELECT 1 AS n", engine=engine)
+
+    # Does not raise: the mutator's added statement is not re-gated.
+    _script, blocks = build_statement_blocks(
         parsed_script, database.db_engine_spec, database
     )
     assert blocks
@@ -452,45 +489,33 @@ def test_build_statement_blocks_revalidation_respects_allow_dml(
     assert blocks
 
 
-def test_build_statement_blocks_revalidates_ctas_wrapped_sql(
-    mocker: MockerFixture,
+def test_build_statement_blocks_rechecks_when_validated_already_mutating(
     app_context: None,
 ) -> None:
-    """The re-check must still fire when the validated script is already mutating.
+    """The re-check compares counts, so it fires even on an already-mutating script.
 
-    SQL Lab rewrites an approved ``SELECT`` into ``CREATE TABLE AS SELECT``
-    before the blocks are built, so the validated script is already mutating by
-    the time it reaches ``build_statement_blocks``. A plain "is anything
-    mutating" check would then skip the re-check entirely. Here a mutator
-    appends an extra statement beyond the single expected CREATE, so the count
-    of mutating statements in the executed text exceeds what was validated and
-    building the blocks must still reject it.
+    A script may legitimately validate as mutating (an approved CTAS), so a
+    plain "is anything mutating" check would skip the re-check entirely. Here an
+    approved ``CREATE TABLE AS`` is followed by a ``SELECT ... INTO`` that
+    regenerates into a second CTAS, so the executed text holds two mutating
+    statements where the gate validated one, and building the blocks must still
+    reject it.
     """
     from superset.exceptions import SupersetDMLNotAllowedException
     from superset.sql.execution.executor import build_statement_blocks
-    from superset.sql.parse import CTASMethod, Table
-
-    mocker.patch.dict(
-        current_app.config,
-        {"SQL_QUERY_MUTATOR": _appends_mutation, "MUTATE_AFTER_SPLIT": False},
-    )
 
     database = Database(
-        database_name="pg_no_dml_ctas",
-        sqlalchemy_uri="postgresql://localhost/test",
+        database_name="mysql_no_dml_mixed",
+        sqlalchemy_uri="mysql://user:pw@localhost/db",
         allow_dml=False,
     )
     engine = database.db_engine_spec.engine
-    parsed_script = SQLScript("SELECT 1 AS n", engine=engine)
-
-    # Mirror sql_lab.apply_ctas: wrap the last statement in CREATE TABLE AS.
-    parsed_script.statements[-1] = parsed_script.statements[-1].as_create_table(  # type: ignore
-        Table(table="tmp_result", schema="public"),
-        CTASMethod.TABLE,
+    parsed_script = SQLScript(
+        "CREATE TABLE keep AS SELECT 1; SELECT a INTO t FROM src", engine=engine
     )
 
-    # Precondition: the wrapped script is now already mutating (one CREATE),
-    # so the boolean short-circuit would have let it through.
+    # Precondition: the gate validates one mutation (the CREATE); the SELECT
+    # INTO still reads, so a boolean short-circuit would let it through.
     assert parsed_script.mutation_count() == 1
 
     with pytest.raises(SupersetDMLNotAllowedException):
@@ -695,6 +720,105 @@ def test_prepare_statement_blocks_rejects_surfaced_mutation_in_async_worker(
             database,
             validated_mutation_count=0,
         )
+
+
+# A read whose regenerated text is a write: validated as a read, executed as a
+# CREATE TABLE AS. Drives the entry-point re-check deterministically.
+_SELECT_INTO = "SELECT col INTO t FROM src"
+
+
+def test_execute_rejects_select_into_before_execution(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_db_session: MagicMock,
+) -> None:
+    """``execute`` rejects a read that regenerates into a write, before running.
+
+    This exercises the guard in ``execute`` through the public entry point: a
+    helper-level test would stay green if the guard were dropped. With execution
+    fully mocked, removing the ``_reject_added_mutations`` call lets the query
+    run and return SUCCESS, so this failing is what keeps the wiring in place.
+    """
+    from superset.sql.execution.executor import SQLExecutor
+
+    database = Database(
+        database_name="mysql_execute_into",
+        sqlalchemy_uri="mysql://user:pw@localhost/db",
+        allow_dml=False,
+    )
+    get_conn = mock_query_execution(
+        mocker, database, return_data=[(1,)], column_names=["col"]
+    )
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": None,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "QUERY_LOGGER": None,
+        },
+    )
+    mock_query = MagicMock()
+    mock_query.id = 1
+    mocker.patch.object(SQLExecutor, "_create_query_record", return_value=mock_query)
+
+    result = database.execute(_SELECT_INTO)
+
+    assert result.status == QueryStatus.FAILED
+    assert "does not allow for DDL/DML" in (result.error_message or "")
+    get_conn.assert_not_called()
+
+
+def test_execute_dry_run_rejects_select_into(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """``execute(dry_run=True)`` runs the same re-check and rejects before return."""
+    database = Database(
+        database_name="mysql_execute_into_dry",
+        sqlalchemy_uri="mysql://user:pw@localhost/db",
+        allow_dml=False,
+    )
+    mocker.patch.dict(
+        current_app.config, {"SQL_QUERY_MUTATOR": None, "SQLLAB_TIMEOUT": 30}
+    )
+    get_conn = mocker.patch.object(database, "get_raw_connection")
+
+    result = database.execute(_SELECT_INTO, options=QueryOptions(dry_run=True))
+
+    assert result.status == QueryStatus.FAILED
+    assert "does not allow for DDL/DML" in (result.error_message or "")
+    get_conn.assert_not_called()
+
+
+def test_execute_async_dry_run_rejects_select_into(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """``execute_async(dry_run=True)`` runs the same re-check as ``execute``.
+
+    Without the re-check on the async dry-run path the read-that-regenerates-
+    into-a-write would be returned as a successful transformed query. Removing
+    the guard makes this stop raising, so the test fails closed on the wiring.
+    """
+    from superset.exceptions import SupersetDMLNotAllowedException
+
+    database = Database(
+        database_name="mysql_execute_async_into_dry",
+        sqlalchemy_uri="mysql://user:pw@localhost/db",
+        allow_dml=False,
+    )
+    mocker.patch.dict(
+        current_app.config, {"SQL_QUERY_MUTATOR": None, "SQLLAB_TIMEOUT": 30}
+    )
+    mock_celery_task = mocker.patch(
+        "superset.sql.execution.celery_task.execute_sql_task"
+    )
+
+    with pytest.raises(SupersetDMLNotAllowedException):
+        database.execute_async(_SELECT_INTO, options=QueryOptions(dry_run=True))
+
+    mock_celery_task.delay.assert_not_called()
 
 
 # =============================================================================

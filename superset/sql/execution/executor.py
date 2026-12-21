@@ -151,26 +151,23 @@ def _check_regenerated_blocks(
     blocks: list[str],
     engine: str,
     validated_mutation_count: int,
-    tolerate_parse_errors: bool,
 ) -> None:
     """
     Reject blocks that re-parse into more mutating statements than validated.
 
+    The blocks are always text Superset itself regenerated with ``format()``
+    (never raw ``SQL_QUERY_MUTATOR`` output), so a block that cannot be
+    re-parsed is a real problem and fails closed, surfaced as the parse error
+    it is.
+
     :raises SupersetDMLNotAllowedException: if the blocks hold more mutating
         statements than ``validated_mutation_count``
-    :raises SupersetParseError: if a block cannot be re-parsed and
-        ``tolerate_parse_errors`` is false (fail closed, surfaced as the parse
-        error it is)
+    :raises SupersetParseError: if a block cannot be re-parsed (fail closed)
     """
     regenerated_mutation_count = 0
     for block in blocks:
-        try:
-            reparsed = SQLScript(block, engine=engine)
-        except SupersetParseError:
-            if tolerate_parse_errors:
-                continue
-            # Text we regenerated ourselves must re-parse; fail closed.
-            raise
+        # Text we regenerated ourselves must re-parse; fail closed if it does not.
+        reparsed = SQLScript(block, engine=engine)
         regenerated_mutation_count += reparsed.mutation_count()
     if regenerated_mutation_count > validated_mutation_count:
         raise SupersetDMLNotAllowedException()
@@ -226,16 +223,28 @@ def build_statement_blocks(
     if validated_mutation_count is None:
         validated_mutation_count = parsed_script.mutation_count()
 
+    # Re-check the text Superset itself regenerates, before `SQL_QUERY_MUTATOR`
+    # is applied below: `format()` can turn a validated statement into text that
+    # re-parses into additional mutating statements (e.g. `SELECT ... INTO t`
+    # round-tripping into `CREATE TABLE t AS ...`, or a collapsed doubled quote
+    # re-opening a literal). Checking our own per-statement regeneration keeps
+    # this strict and gives the same result across the whole
+    # `run_multiple_statements_as_one` x `MUTATE_AFTER_SPLIT` matrix, and leaves
+    # statements the mutator legitimately adds (e.g. a prepended `SET ROLE`,
+    # #47339) untouched. Skipped when the database allows DML.
+    if not database.allow_dml:
+        _check_regenerated_blocks(
+            [
+                statement.format(comments=db_engine_spec.allows_sql_comments)
+                for statement in parsed_script.statements
+            ],
+            db_engine_spec.engine,
+            validated_mutation_count,
+        )
+
     blocks: list[str]
-    # Only this branch embeds raw `SQL_QUERY_MUTATOR` output in the blocks
-    # without re-parsing it; that operator-supplied text may legitimately be
-    # SQL our parser cannot model.
-    blocks_hold_raw_mutator_output = False
     if db_engine_spec.run_multiple_statements_as_one:
         if app.config["MUTATE_AFTER_SPLIT"]:
-            # With no mutator configured the blocks are only our own
-            # regenerated text, which must re-parse.
-            blocks_hold_raw_mutator_output = bool(app.config["SQL_QUERY_MUTATOR"])
             # These engines never actually execute statements individually, so
             # the per-block mutation call at execution time (whose `is_split` is
             # always `False` here) would never fire. Mutate each statement here,
@@ -272,18 +281,6 @@ def build_statement_blocks(
             statement.format(comments=db_engine_spec.allows_sql_comments)
             for statement in parsed_script.statements
         ]
-
-    # Re-check the text actually sent to the engine: regeneration can turn a
-    # validated statement into text that re-parses into extra statements (e.g.
-    # a collapsed doubled quote re-opening a literal). Skipped when DML is
-    # allowed.
-    if not database.allow_dml:
-        _check_regenerated_blocks(
-            blocks,
-            db_engine_spec.engine,
-            validated_mutation_count,
-            tolerate_parse_errors=blocks_hold_raw_mutator_output,
-        )
 
     return parsed_script, blocks
 
@@ -909,6 +906,11 @@ class SQLExecutor:
         validated_mutation_count = transformed_script.mutation_count()
         final_sql = transformed_script.format()
 
+        # Re-check the regenerated text that is actually executed, before the
+        # dry-run branch, so the async path rejects an added mutation exactly
+        # like `execute()` does (the worker also re-checks on real runs).
+        self._reject_added_mutations(transformed_script, final_sql)
+
         # DRY RUN: Return transformed SQL as completed async handle
         if opts.dry_run:
             from superset_core.queries.types import StatementResult
@@ -1048,7 +1050,6 @@ class SQLExecutor:
             [final_sql],
             self.database.db_engine_spec.engine,
             transformed_script.mutation_count(),
-            tolerate_parse_errors=False,
         )
 
     def _check_security(
