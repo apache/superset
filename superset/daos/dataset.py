@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any, Dict, List
+from uuid import uuid4
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError, NoSuchTableError, SQLAlchemyError
@@ -93,6 +94,55 @@ def _certified_clause(c: ColumnOperator) -> ColumnElement[bool]:
     if not isinstance(c.value, bool):
         raise ValueError("certified requires a boolean value")
     return dataset_certified_clause(c.value)
+
+
+def _flush_temporary_name_changes(
+    name_updates: list[tuple[Any, str]],
+    attribute_name: str,
+    used_names: set[str],
+    additional_final_names: set[str] | None = None,
+) -> None:
+    """Flush temporary names when requested names overlap current names.
+
+    SQLAlchemy may update rows one at a time, so a final-state-valid swap can
+    still violate an immediate unique constraint halfway through the flush.
+    Move the changing rows out of the current name set first, then let the
+    caller assign their final names in its normal flush.
+    """
+    if not name_updates:
+        return
+
+    occupied_names = {
+        getattr(model, attribute_name).casefold() for model, _ in name_updates
+    }
+    final_names = {name for _, name in name_updates}
+    final_names.update(additional_final_names or set())
+    if not any(name.casefold() in occupied_names for name in final_names):
+        return
+
+    used = {name.casefold() for name in used_names}
+    for model, _ in name_updates:
+        while True:
+            temporary_name = f"__superset_tmp_{uuid4().hex}"
+            normalized_name = temporary_name.casefold()
+            if normalized_name not in used:
+                used.add(normalized_name)
+                setattr(model, attribute_name, temporary_name)
+                break
+
+    db.session.flush()
+
+
+def _flush_explicit_metric_deletions(model: SqlaTable, metric_ids: set[int]) -> None:
+    """Release explicitly deleted metric names before applying replacements."""
+    deleted_metrics = [metric for metric in model.metrics if metric.id in metric_ids]
+    if not deleted_metrics:
+        return
+
+    for metric in deleted_metrics:
+        db.session.delete(metric)
+    db.session.flush()
+    db.session.expire(model, ["metrics"])
 
 
 class DatasetDAO(BaseDAO[SqlaTable]):
@@ -680,10 +730,17 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 )
 
         if item and delete_metric_ids:
-            for metric in item.metrics:
-                if metric.id in delete_metric_ids:
-                    db.session.delete(metric)
+            _flush_explicit_metric_deletions(item, delete_metric_ids)
             attributes = {**(attributes or {}), "changed_on": datetime.now()}
+            if "metrics" in attributes:
+                # Explicit deletion wins if the same payload also contains an
+                # update for that metric. The row has already been flushed, so
+                # drop the stale ID before update_metrics builds its ID map.
+                attributes["metrics"] = [
+                    metric
+                    for metric in attributes["metrics"]
+                    if metric.get("id") not in delete_metric_ids
+                ]
 
         surviving_column_names: set[str] | None = None
         if item and attributes:
@@ -979,6 +1036,47 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             if "id" in properties
         }
 
+        ids_to_keep = set(property_columns_by_id)
+        columns_to_delete = [
+            column for column in model.columns if column.id not in ids_to_keep
+        ]
+        for column in columns_to_delete:
+            db.session.delete(column)
+        if columns_to_delete:
+            # A new column may legitimately reuse a name removed by this same
+            # payload. Delete first so the replacement is not blocked by the
+            # unit-of-work INSERT-before-DELETE flush order.
+            db.session.flush()
+            db.session.expire(model, ["columns"])
+
+        name_updates = [
+            (columns_by_id[properties["id"]], properties["column_name"])
+            for properties in property_columns_by_id.values()
+            if isinstance(properties.get("column_name"), str)
+            and properties["column_name"] != columns_by_id[properties["id"]].column_name
+        ]
+        used_names = {
+            column.column_name
+            for column in columns_by_id.values()
+            if isinstance(column.column_name, str)
+        }
+        used_names.update(
+            properties["column_name"]
+            for properties in property_columns
+            if isinstance(properties.get("column_name"), str)
+        )
+        new_column_names = {
+            properties["column_name"]
+            for properties in property_columns
+            if "id" not in properties and isinstance(properties.get("column_name"), str)
+        }
+        _flush_temporary_name_changes(
+            name_updates,
+            "column_name",
+            used_names,
+            additional_final_names=new_column_names,
+        )
+
         surviving_column_names: set[str] = set()
 
         for properties in property_columns:
@@ -993,11 +1091,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             # A partial update may omit ``column_name``, in which case the
             # column keeps the name it already had.
             surviving_column_names.add(col.column_name)
-
-        ids_to_keep = property_columns_by_id.keys()
-        for col in model.columns:
-            if col.id not in ids_to_keep:
-                db.session.delete(col)
 
         return surviving_column_names
 
@@ -1065,6 +1158,47 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             if "id" in properties
         }
 
+        if not preserve_existing:
+            ids_to_keep = set(property_metrics_by_id)
+            metrics_to_delete = [
+                metric for metric in model.metrics if metric.id not in ids_to_keep
+            ]
+            for metric in metrics_to_delete:
+                db.session.delete(metric)
+            if metrics_to_delete:
+                # A replacement metric may reuse a name that the payload
+                # removed. Flush removals before inserting the replacement.
+                db.session.flush()
+                db.session.expire(model, ["metrics"])
+
+        name_updates = [
+            (metrics_by_id[properties["id"]], properties["metric_name"])
+            for properties in property_metrics_by_id.values()
+            if isinstance(properties.get("metric_name"), str)
+            and properties["metric_name"] != metrics_by_id[properties["id"]].metric_name
+        ]
+        used_names = {
+            metric.metric_name
+            for metric in metrics_by_id.values()
+            if isinstance(metric.metric_name, str)
+        }
+        used_names.update(
+            properties["metric_name"]
+            for properties in property_metrics
+            if isinstance(properties.get("metric_name"), str)
+        )
+        new_metric_names = {
+            properties["metric_name"]
+            for properties in property_metrics
+            if "id" not in properties and isinstance(properties.get("metric_name"), str)
+        }
+        _flush_temporary_name_changes(
+            name_updates,
+            "metric_name",
+            used_names,
+            additional_final_names=new_metric_names,
+        )
+
         # Insert new metrics
         for properties in property_metrics:
             if "id" not in properties:
@@ -1075,16 +1209,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             metric = metrics_by_id[properties["id"]]
             for key, value in properties.items():
                 setattr(metric, key, value)
-
-        # Additive mutations must not delete metrics absent from their payload.
-        if preserve_existing:
-            return
-
-        # Delete removed metrics
-        ids_to_keep = property_metrics_by_id.keys()
-        for metric in model.metrics:
-            if metric.id not in ids_to_keep:
-                db.session.delete(metric)
 
     @classmethod
     def find_dataset_column(cls, dataset_id: int, column_id: int) -> TableColumn | None:
