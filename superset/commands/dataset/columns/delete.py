@@ -89,6 +89,6 @@ class DeleteDatasetColumnCommand(BaseCommand):
     def _validate_model(self, model: TableColumn) -> None:
         # Check editorship
         try:
-            security_manager.raise_for_editorship(model)
+            security_manager.raise_for_editorship(model.table)
         except SupersetSecurityException as ex:
             raise DatasetColumnForbiddenError() from ex
