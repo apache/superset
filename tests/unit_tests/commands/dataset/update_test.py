@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import logging
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -3359,3 +3360,50 @@ def test_an_extra_only_request_does_not_mark_a_never_set_column(
     command._mark_cleared_main_dttm_col()
 
     assert command._properties["extra"] == extra
+
+
+def test_an_extra_only_request_leaves_a_set_column_unmarked(
+    mocker: MockerFixture,
+) -> None:
+    """The common case: the dataset has a datetime column and keeps it."""
+    extra = json.dumps({"certified_by": "Ana"})
+    command = _dttm_marker_command(mocker, {"extra": extra})
+
+    command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == extra
+
+
+@pytest.mark.parametrize("extra", ["{oops", "null", "[]"])
+def test_losing_the_marker_to_an_unusable_extra_is_logged(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    extra: str,
+) -> None:
+    """An `extra` that isn't a JSON object can't hold the marker."""
+    command = _dttm_marker_command(
+        mocker,
+        {"extra": extra},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    with caplog.at_level(logging.WARNING, logger="superset.commands.dataset.update"):
+        command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == extra
+    assert "is not a JSON object" in caplog.text
+
+
+def test_an_unusable_extra_is_not_logged_when_the_column_is_set(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """There is no clear to lose, so nothing to warn about."""
+    command = _dttm_marker_command(mocker, {"extra": "{oops"})
+
+    with caplog.at_level(logging.WARNING, logger="superset.commands.dataset.update"):
+        command._mark_cleared_main_dttm_col()
+
+    assert command._properties["extra"] == "{oops"
+    assert not caplog.records

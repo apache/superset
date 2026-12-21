@@ -215,7 +215,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         removes it. Saving NULL over NULL is not a clear: the editor echoes the
         field back on every save. It does keep an existing marker when the
         request replaces ``extra``, including a request that sends ``extra``
-        without ``main_dttm_col``.
+        without ``main_dttm_col``. An ``extra`` that isn't a JSON object can't
+        hold the marker: it is saved as sent, and a warning is logged.
 
         The marker is managed by the server: removing it from ``extra`` by hand
         while the column is still empty has no effect, since the next save
@@ -237,14 +238,15 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             ):
                 return
 
-        if "extra" in self._properties:
-            try:
-                extra = json.loads(self._properties["extra"] or "{}")
-            except (TypeError, json.JSONDecodeError):
-                return
-        else:
-            extra = dict(stored_extra)
+        extra = self._extra_to_store(stored_extra)
         if not isinstance(extra, dict):
+            if cleared:
+                logger.warning(
+                    "The extra sent for dataset %s is not a JSON object, so it "
+                    "can't record that the default datetime column was cleared; "
+                    "the next metadata sync may set one again",
+                    self._model_id,
+                )
             return
 
         if cleared:
@@ -252,6 +254,18 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         elif extra.pop(MAIN_DTTM_COL_CLEARED_KEY, None) is None:
             return
         self._properties["extra"] = json.dumps(extra)
+
+    def _extra_to_store(self, stored_extra: dict[str, Any]) -> Any:
+        """
+        The ``extra`` the dataset has after this request: the parsed one it sends
+        (None if that isn't valid JSON), or a copy of the stored one.
+        """
+        if "extra" not in self._properties:
+            return dict(stored_extra)
+        try:
+            return json.loads(self._properties["extra"] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            return None
 
     def _validate_time_range_limits(self, exceptions: list[ValidationError]) -> None:
         if "extra" not in self._properties:
