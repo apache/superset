@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { CategoricalColorNamespace } from '@superset-ui/core';
 import Chord from '../src/Chord';
 
 test('renders SQL NULL distinctly in chord labels and tooltips', () => {
@@ -100,4 +101,54 @@ test('renders SQL NULL distinctly in chord labels and tooltips', () => {
     0,
     unmatchedQuote,
   ]);
+});
+
+test('keys chord colors on the displayed label, not the raw value', () => {
+  Object.defineProperties(SVGElement.prototype, {
+    getTotalLength: { configurable: true, value: () => 500 },
+    getComputedTextLength: { configurable: true, value: () => 10 },
+  });
+
+  const namespace = CategoricalColorNamespace.getNamespace();
+  const sqlNullColor = '#123456';
+  const literalNullColor = '#abcdef';
+  namespace.setColor('<NULL>', sqlNullColor);
+  namespace.setColor('"<NULL>"', literalNullColor);
+
+  const element = document.createElement('div');
+  try {
+    Chord(element, {
+      data: {
+        nodes: [null, '<NULL>'],
+        matrix: [
+          [0, 2],
+          [1, 0],
+        ],
+      },
+      width: 800,
+      height: 600,
+      colorScheme: 'd3Category10',
+      numberFormat: '.0f',
+      sliceId: 0,
+    });
+  } finally {
+    namespace.resetColors();
+    Reflect.deleteProperty(SVGElement.prototype, 'getTotalLength');
+    Reflect.deleteProperty(SVGElement.prototype, 'getComputedTextLength');
+  }
+
+  const groupFills = Array.from(
+    element.querySelectorAll<SVGPathElement>('.group path'),
+    node => node.style.fill,
+  );
+  expect(groupFills).toEqual([sqlNullColor, literalNullColor]);
+
+  const chordFills = Array.from(
+    element.querySelectorAll<SVGPathElement>('path.chord'),
+    node => node.style.fill,
+  );
+  expect(chordFills.length).toBeGreaterThan(0);
+  chordFills.forEach(fill =>
+    expect([groupFills[0], groupFills[1]]).toContain(fill),
+  );
 });

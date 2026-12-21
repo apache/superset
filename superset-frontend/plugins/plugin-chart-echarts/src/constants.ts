@@ -18,7 +18,7 @@
  */
 
 import { t } from '@apache-superset/core/translation';
-import { JsonValue, TimeGranularity } from '@superset-ui/core';
+import { JsonValue, NULL_LABEL, TimeGranularity } from '@superset-ui/core';
 import { ReactNode } from 'react';
 import {
   LegendFormData,
@@ -27,8 +27,7 @@ import {
   TitleFormData,
 } from './types';
 
-// eslint-disable-next-line import/prefer-default-export
-export const NULL_STRING = '<NULL>';
+export const NULL_STRING = NULL_LABEL;
 
 // Marks a cross-filter emitted from the x-axis value, so series-level
 // selection styling is not applied to it when the chart has dimensions.
