@@ -16,6 +16,14 @@ outputs:
   python:
     description: Whether Python-related files were changed
     value: ${{ steps.change-detector.outputs.python }}
+  python-app:
+    description: >-
+      Whether files the app-level suites (Integration, E2E, App CLI) depend on
+      were changed: "python" minus unit tests
+    value: ${{ steps.change-detector.outputs.python-app }}
+  translations:
+    description: Whether translation catalogs or their tooling were changed
+    value: ${{ steps.change-detector.outputs.translations }}
   frontend:
     description: Whether frontend-related files were changed
     value: ${{ steps.change-detector.outputs.frontend }}

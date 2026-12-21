@@ -1221,3 +1221,224 @@ def test_e2e_app_root_group_patterns_each_have_a_case() -> None:
         assert any(
             expected and re.match(pattern, path) for path, expected in APP_ROOT_CASES
         ), pattern
+
+
+def _groups_for(path: str) -> set[str]:
+    return {
+        group
+        for group, patterns in change_detector.PATTERNS.items()
+        if change_detector.detect_changes([path], patterns)
+    }
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/translations/es/LC_MESSAGES/messages.po",
+        "superset/translations/pt_BR/LC_MESSAGES/messages.po",
+        "superset/translations/messages.pot",
+        "superset/translations/de/LC_MESSAGES/messages.mo",
+    ],
+)
+def test_catalog_only_change_runs_translations_but_no_app_suites(path: str) -> None:
+    """A catalog-only change runs the Translations checks (babel-extract and
+    the language-pack build) and nothing gated on "python" or "python-app"."""
+    groups = _groups_for(path)
+    assert "translations" in groups
+    assert "python" not in groups
+    assert "python-app" not in groups
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/translations/utils.py",
+        "superset/translations/__init__.py",
+        "superset/translations/babel.cfg",
+        "superset/translations/do-not-translate.txt",
+        "superset/translations/empty_language_pack.json",
+        "superset/translations/requirements.txt",
+        "superset/views/core.py",
+    ],
+)
+def test_non_catalog_superset_files_still_run_python(path: str) -> None:
+    groups = _groups_for(path)
+    assert {"python", "python-app"} <= groups
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/translations/babel_update.sh",
+        ".github/workflows/superset-translations.yml",
+    ],
+)
+def test_translation_tooling_runs_translations(path: str) -> None:
+    assert "translations" in _groups_for(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/unit_tests/sql/parse_tests.py",
+        "tests/unit_tests/conftest.py",
+        "tests/unit_tests/translations/sk_czech_letters_test.py",
+    ],
+)
+def test_unit_test_only_change_skips_app_suites(path: str) -> None:
+    """Python-Unit runs unit tests; Integration, E2E and App CLI don't."""
+    groups = _groups_for(path)
+    assert "python" in groups
+    assert "python-app" not in groups
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/integration_tests/charts/api_tests.py",
+        "tests/integration_tests/superset_test_config.py",
+        "tests/conftest.py",
+        "tests/common/query_context_generator.py",
+        "tests/fixtures/birth_names.py",
+        "tests/example_data/data_loading/base_data_loader.py",
+        "tests/e2e_extensions/README.md",
+        "tests/unit_tests/fixtures/common.py",
+        "tests/unit_tests/annotation_layers/fixtures.py",
+        "tests/unit_tests/commands/report/execution_claim_test.py",
+        "tests/unit_tests/semantic_layers/conftest.py",
+        "tests/unit_tests/__init__.py",
+    ],
+)
+def test_shared_test_support_runs_app_suites(path: str) -> None:
+    groups = _groups_for(path)
+    assert {"python", "python-app"} <= groups
+
+
+def test_python_app_is_python_without_unit_tests_or_catalogs() -> None:
+    """Anything outside tests/unit_tests/ that sets "python" sets "python-app"
+    too, so the app suites never miss a change Python-Unit would see."""
+    for path in [
+        "superset-core/src/superset_core/api.py",
+        "scripts/python_tests.sh",
+        "requirements/base.txt",
+        "pyproject.toml",
+        "setup.py",
+        ".github/actions/setup-backend/action.yml",
+        ".github/workflows/superset-python-integrationtest.yml",
+        "docker-compose-image-tag.yml",
+    ]:
+        assert {"python", "python-app"} <= _groups_for(path), path
+
+
+def _tests_imports(path: Path) -> set[str]:
+    # pylint: disable=import-outside-toplevel
+    import ast
+
+    modules: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+        elif isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        else:
+            continue
+        modules.update(name for name in names if name.split(".")[0] == "tests")
+    return modules
+
+
+def test_python_app_covers_unit_test_modules_the_app_suites_import() -> None:
+    """The integration suites import some modules from tests/unit_tests/.
+    A change to one of those has to keep running them, so every module they
+    reach (directly or through another module) must be in "python-app"."""
+    root = Path(change_detector.__file__).resolve().parents[1]
+
+    def module_file(module: str) -> Path | None:
+        base = root.joinpath(*module.split("."))
+        for candidate in (base / "__init__.py", base.with_suffix(".py")):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    pending = [
+        path
+        for path in (root / "tests").rglob("*.py")
+        if not path.relative_to(root).as_posix().startswith("tests/unit_tests/")
+    ]
+    seen: set[Path] = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        for module in _tests_imports(path):
+            parts = module.split(".")
+            for end in range(2, len(parts) + 1):
+                if (found := module_file(".".join(parts[:end]))) and found not in seen:
+                    pending.append(found)
+
+    reached = sorted(
+        path.relative_to(root).as_posix()
+        for path in seen
+        if path.relative_to(root).as_posix().startswith("tests/unit_tests/")
+    )
+    assert reached, "expected the integration suites to import some unit-test modules"
+    missing = [
+        path
+        for path in reached
+        if not change_detector.detect_changes(
+            [path], change_detector.PATTERNS["python-app"]
+        )
+    ]
+    assert not missing, (
+        "Add these to UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES in "
+        f"scripts/change_detector.py: {missing}"
+    )
+
+
+def test_babel_extract_runs_on_translation_changes() -> None:
+    """babel-extract is a required check: on a catalog-only change "python"
+    is unset, so every step it gates must also run on "translations"."""
+    # pylint: disable=import-outside-toplevel
+    import yaml
+
+    workflow = yaml.safe_load(
+        (
+            Path(change_detector.__file__).parents[1]
+            / ".github/workflows/superset-translations.yml"
+        ).read_text(encoding="utf-8")
+    )
+    gated = [
+        step
+        for step in workflow["jobs"]["babel-extract"]["steps"]
+        if "steps.check.outputs.python" in str(step.get("if", ""))
+    ]
+    assert gated
+    for step in gated:
+        assert "steps.check.outputs.translations == 'true'" in step["if"], step["name"]
+
+
+@pytest.mark.parametrize(
+    ("workflow_file", "job"),
+    [
+        ("superset-python-integrationtest.yml", "test-mysql"),
+        ("superset-python-integrationtest.yml", "test-postgres"),
+        ("superset-python-integrationtest.yml", "test-sqlite"),
+        ("superset-e2e.yml", "testdata"),
+        ("superset-e2e.yml", "playwright-tests"),
+        ("superset-e2e.yml", "playwright-tests-gaq"),
+    ],
+)
+def test_app_suites_gate_on_python_app(workflow_file: str, job: str) -> None:
+    # pylint: disable=import-outside-toplevel
+    import yaml
+
+    workflow = yaml.safe_load(
+        (
+            Path(change_detector.__file__).parents[1]
+            / ".github/workflows"
+            / workflow_file
+        ).read_text(encoding="utf-8")
+    )
+    condition = workflow["jobs"][job]["if"]
+    assert "needs.changes.outputs.python-app == 'true'" in condition
+    assert "needs.changes.outputs.python ==" not in condition
