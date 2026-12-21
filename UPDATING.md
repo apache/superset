@@ -24,6 +24,7 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
