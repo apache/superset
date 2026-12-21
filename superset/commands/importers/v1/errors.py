@@ -65,6 +65,14 @@ class ImportBundleError(ImportFailedError):
     status = 400
 
 
+class _ServerSideMessage(str):
+    """Recovery text for a failure that is the server's fault, not the user's.
+
+    The client still gets a 4xx with actionable text; the marker only tells
+    ``_asset_error`` to log the failure at ERROR.
+    """
+
+
 def _exception_chain(ex: Exception) -> list[Exception]:
     """Follow driver wrappers without assuming a particular DBAPI implementation."""
     pending = [ex]
@@ -195,9 +203,15 @@ def _recovery_message(ex: Exception, config: dict[str, Any]) -> str | None:
             "retry."
         )
     if isinstance(ex, (TimeoutError, SQLAlchemyTimeoutError)):
-        return _(
+        message = _(
             "The database connection timed out. Check database availability "
             "and network access, then retry the import."
+        )
+        # An exhausted connection pool is a server-side capacity problem.
+        return (
+            _ServerSideMessage(message)
+            if isinstance(ex, SQLAlchemyTimeoutError)
+            else message
         )
 
     if config and any(
@@ -261,10 +275,12 @@ def _database_recovery_message(ex: Exception, config: dict[str, Any]) -> str | N
         and not isinstance(ex, IntegrityError)
         and isinstance(ex, (DBAPIError, SupersetDBAPIError, ConnectionError))
     ):
-        return _(
-            "A database operation failed. Test the destination database "
-            "connection and check its credentials and permissions. If it "
-            "still fails, contact an administrator with the reference below."
+        return _ServerSideMessage(
+            _(
+                "A database operation failed. Test the destination database "
+                "connection and check its credentials and permissions. If it "
+                "still fails, contact an administrator with the reference below."
+            )
         )
     return None
 
@@ -323,8 +339,11 @@ def _asset_error(ex: Exception, asset: str, config: dict[str, Any]) -> ImportAss
     # 4xx cases are expected user/permission/config errors already surfaced
     # with actionable text below; only genuinely unexpected failures (5xx)
     # need ERROR-level logging, since that's what external log-based alerting
-    # (e.g. Sentry's logging integration) treats as a reportable event.
-    if status >= 500:
+    # (e.g. Sentry's logging integration) treats as a reportable event. The
+    # exception is a 4xx whose cause is server-side (pool exhaustion, or an
+    # unclassified database error): the client text is kept, but it is logged
+    # at ERROR so it stays visible to that alerting.
+    if status >= 500 or isinstance(recovery, _ServerSideMessage):
         logger.exception("Import failed for %s (reference %s)", asset, reference)
     else:
         logger.warning(
