@@ -135,7 +135,7 @@ class ImportExamplesCommand(ImportModelsCommand):
                 self._import(
                     self._configs,
                     self.overwrite,
-                    self.force_data,
+                    force_data=self.force_data,
                 )
         except SemanticReferenceError:
             raise

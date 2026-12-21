@@ -41,7 +41,12 @@ from superset.commands.dataset.exceptions import DatasetImportError
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
 from superset.commands.dataset.importers.v1.utils import import_dataset
-from superset.commands.exceptions import ForbiddenError, ImportRefusedError
+from superset.commands.exceptions import (
+    CommandException,
+    ForbiddenError,
+    ImportRefusedError,
+)
+from superset.commands.importers.v1.examples import ImportExamplesCommand
 from superset.commands.security.exceptions import RLSDatasourceForbiddenError
 from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
 from superset.daos.security import RLSDAO
@@ -837,3 +842,77 @@ def test_bundle_drops_loaded_tables_when_the_metadata_commit_fails(
         ImportDatasetsCommand(contents).run()
 
     assert target_tables(target_uri) == ["existing"]
+
+
+def examples_bundle_with_data(
+    mocker: MockerFixture,
+    target_uri: str,
+    *datasets: dict[str, Any],
+    fail_on: str | None = None,
+) -> dict[str, str]:
+    """``bundle_with_data`` in the form the examples importer takes."""
+    contents = bundle_with_data(mocker, target_uri, *datasets, fail_on=fail_on)
+    # Without a ``type`` the metadata fits any model, as ``import-directory``
+    # does for an exported bundle.
+    metadata = {**dataset_metadata_config}
+    del metadata["type"]
+    contents["metadata.yaml"] = yaml.safe_dump(metadata)
+    return contents
+
+
+def target_rows(target_uri: str, table_name: str) -> list[tuple[Any, ...]]:
+    with create_engine(target_uri).connect() as connection:
+        rows = connection.exec_driver_sql(
+            f"SELECT * FROM {table_name}"  # noqa: S608
+        ).fetchall()
+    return [tuple(row) for row in rows]
+
+
+@pytest.mark.parametrize("force_data", [False, True])
+def test_examples_import_reloads_an_existing_table_only_with_force_data(
+    database: Database, mocker: MockerFixture, tmp_path: Path, force_data: bool
+) -> None:
+    """
+    ``force_data`` (``load-examples --force``, ``import-directory --force``)
+    reloads the data of a table that is already there. Without it the table is
+    left as it is.
+    """
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with create_engine(target_uri).begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE existing (id INTEGER)")
+        connection.exec_driver_sql("INSERT INTO existing VALUES (7)")
+    contents = examples_bundle_with_data(
+        mocker, target_uri, dataset_with_data("existing")
+    )
+
+    ImportExamplesCommand(contents, overwrite=True, force_data=force_data).run()
+
+    expected: list[tuple[Any, ...]] = [(1, 10), (2, 20)] if force_data else [(7,)]
+    assert target_rows(target_uri, "existing") == expected
+
+
+def test_examples_import_with_force_data_keeps_an_existing_table_on_failure(
+    database: Database, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """
+    With ``force_data`` a table that was already there is reloaded. When a
+    later load of the bundle fails, the tables the import created are dropped,
+    but a reloaded one was not created by the import, so it stays.
+    """
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with create_engine(target_uri).begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE existing (id INTEGER)")
+    contents = examples_bundle_with_data(
+        mocker,
+        target_uri,
+        dataset_with_data("first"),
+        dataset_with_data("existing"),
+        dataset_with_data("third"),
+        fail_on="third.csv",
+    )
+
+    with pytest.raises(CommandException):
+        ImportExamplesCommand(contents, overwrite=True, force_data=True).run()
+
+    assert target_tables(target_uri) == ["existing"]
+    assert target_rows(target_uri, "existing") == [(1, 10), (2, 20)]
