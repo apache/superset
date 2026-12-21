@@ -1,0 +1,216 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+from pathlib import Path
+
+import pytest
+
+from scripts import testcontainers_matrix
+from superset.utils import json
+
+MATRIX = [
+    {"dialect": "postgres", "timeout": 10},
+    {"dialect": "cockroachdb", "timeout": 10},
+    {"dialect": "trino", "timeout": 10},
+    {"dialect": "mysql", "timeout": 10},
+]
+
+
+def _write(root: Path, path: str, text: str = "") -> None:
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A small tree shaped like superset/db_engine_specs and its suites."""
+    specs = "superset/db_engine_specs/"
+    _write(tmp_path, "superset/__init__.py")
+    _write(tmp_path, f"{specs}__init__.py")
+    _write(tmp_path, f"{specs}base.py", "import os\n")
+    _write(tmp_path, f"{specs}exceptions.py")
+    _write(
+        tmp_path,
+        f"{specs}postgres.py",
+        "from superset.db_engine_specs.base import BaseEngineSpec\n"
+        "def lazy():\n"
+        "    from superset.db_engine_specs.aws_iam import AWSIAMAuthMixin\n",
+    )
+    _write(tmp_path, f"{specs}aws_iam.py")
+    _write(
+        tmp_path,
+        f"{specs}cockroachdb.py",
+        "from .postgres import PostgresEngineSpec\n",
+    )
+    _write(
+        tmp_path,
+        f"{specs}presto.py",
+        "from superset.db_engine_specs import base\n",
+    )
+    _write(
+        tmp_path,
+        f"{specs}trino.py",
+        "from superset.db_engine_specs.presto import PrestoBaseEngineSpec\n",
+    )
+    _write(tmp_path, f"{specs}mysql.py", "from . import base\n")
+    _write(tmp_path, f"{specs}databricks.py", "from .base import BaseEngineSpec\n")
+    tests = "tests/testcontainers/db_engine_specs/"
+    for dialect, module in [
+        ("postgres", "postgres"),
+        ("cockroachdb", "cockroachdb"),
+        ("trino", "trino"),
+        ("mysql", "mysql"),
+    ]:
+        _write(
+            tmp_path,
+            f"{tests}test_{dialect}.py",
+            f"from superset.db_engine_specs.{module} import Spec\n",
+        )
+    _write(tmp_path, f"{tests}_driver.py")
+    return tmp_path
+
+
+def _dialects(repo: Path, *changed: str) -> list[str]:
+    selected, _ = testcontainers_matrix.select(MATRIX, list(changed), repo)
+    return [str(entry["dialect"]) for entry in selected]
+
+
+def test_engine_without_a_suite_runs_nothing(repo: Path) -> None:
+    assert _dialects(repo, "superset/db_engine_specs/databricks.py") == []
+
+
+def test_non_python_file_runs_nothing(repo: Path) -> None:
+    assert _dialects(repo, "superset/db_engine_specs/README.md") == []
+
+
+def test_spec_runs_itself_and_subclasses(repo: Path) -> None:
+    assert _dialects(repo, "superset/db_engine_specs/postgres.py") == [
+        "postgres",
+        "cockroachdb",
+    ]
+
+
+def test_relative_import_is_followed(repo: Path) -> None:
+    assert _dialects(repo, "superset/db_engine_specs/cockroachdb.py") == ["cockroachdb"]
+
+
+def test_parent_spec_reaches_through_imports(repo: Path) -> None:
+    assert _dialects(repo, "superset/db_engine_specs/presto.py") == ["trino"]
+
+
+def test_lazy_import_counts(repo: Path) -> None:
+    assert _dialects(repo, "superset/db_engine_specs/aws_iam.py") == [
+        "postgres",
+        "cockroachdb",
+    ]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["superset/db_engine_specs/base.py", "superset/db_engine_specs/__init__.py"],
+)
+def test_shared_spec_runs_every_dialect(repo: Path, changed: str) -> None:
+    assert _dialects(repo, changed) == [
+        "postgres",
+        "cockroachdb",
+        "trino",
+        "mysql",
+    ]
+
+
+def test_own_test_file_runs_that_dialect(repo: Path) -> None:
+    assert _dialects(repo, "tests/testcontainers/db_engine_specs/test_mysql.py") == [
+        "mysql"
+    ]
+
+
+def test_versioning_suite_is_ignored(repo: Path) -> None:
+    assert _dialects(repo, "tests/testcontainers/versioning/test_x.py") == []
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "tests/testcontainers/db_engine_specs/_driver.py",
+        ".github/workflows/testcontainers.yml",
+        "scripts/testcontainers_matrix.py",
+        "pyproject.toml",
+        "requirements/development.txt",
+    ],
+)
+def test_shared_files_run_the_full_matrix(repo: Path, changed: str) -> None:
+    selected, reason = testcontainers_matrix.select(
+        MATRIX, ["superset/db_engine_specs/databricks.py", changed], repo
+    )
+    assert selected == MATRIX
+    assert reason.startswith("full matrix")
+
+
+def test_dialect_without_a_test_file_still_runs(repo: Path) -> None:
+    matrix = [*MATRIX, {"dialect": "newdb", "timeout": 10}]
+    selected, _ = testcontainers_matrix.select(
+        matrix, ["superset/db_engine_specs/databricks.py"], repo
+    )
+    assert [entry["dialect"] for entry in selected] == ["newdb"]
+
+
+def _run_main(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    changed: str,
+) -> list[dict[str, object]]:
+    listing = tmp_path / "changed.txt"
+    listing.write_text(changed)
+    monkeypatch.setenv("FULL_MATRIX", json.dumps(MATRIX))
+    testcontainers_matrix.main(["--changed-files", str(listing), "--root", str(repo)])
+    return json.loads(capsys.readouterr().out)
+
+
+def test_main_prints_the_selection(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = _run_main(
+        repo, tmp_path, monkeypatch, capsys, "superset/db_engine_specs/presto.py\n"
+    )
+    assert out == [MATRIX[2]]
+
+
+def test_main_runs_everything_when_nothing_is_listed(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _run_main(repo, tmp_path, monkeypatch, capsys, "") == MATRIX
+
+
+def test_main_runs_everything_on_a_parse_error(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _write(repo, "superset/db_engine_specs/postgres.py", "def broken(:\n")
+    out = _run_main(
+        repo, tmp_path, monkeypatch, capsys, "superset/db_engine_specs/trino.py\n"
+    )
+    assert out == MATRIX
