@@ -244,9 +244,8 @@ If no response after 3 days:
 
 #### Minimum Requirements
 
-- **1 approval** from a committer for minor changes
-- **2 approvals** for significant features
-- **3 approvals** for breaking changes
+- **1 approval** from a committer is required on every PR (enforced by `.asf.yaml`)
+- Reviewers may ask for additional approvals on large or risky changes
 
 #### Special Cases
 
@@ -265,9 +264,7 @@ If no response after 3 days:
 
 #### Merge Methods
 
-- **Squash and merge**: Default for feature PRs
-- **Rebase and merge**: For clean history
-- **Create merge commit**: Rarely used
+- **Squash and merge**: the only method enabled for this repository
 
 #### Merge Checklist
 
