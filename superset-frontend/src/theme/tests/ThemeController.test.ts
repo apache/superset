@@ -927,7 +927,6 @@ test('recovery flow: fetchSystemDefaultTheme returns theme → applies fetched t
       }),
     );
 
-    // Verify controller is in default mode
     expect(controller.getCurrentMode()).toBe(ThemeMode.DEFAULT);
   } finally {
     global.fetch = originalFetch;
@@ -968,7 +967,6 @@ test('recovery flow: both API fetches fail → falls back to cached default them
       }),
     );
 
-    // Verify controller is in default mode
     expect(controller.getCurrentMode()).toBe(ThemeMode.DEFAULT);
   } finally {
     global.fetch = originalFetch;
@@ -983,7 +981,6 @@ test('recovery flow: fetched theme fails to apply → falls back to cached defau
   const controller = createController();
 
   try {
-    // Mock fetch to return a theme
     const systemTheme = { token: { colorPrimary: '#bad-theme' } };
     const mockFetch = jest.fn().mockResolvedValueOnce({
       ok: true,
@@ -1005,7 +1002,6 @@ test('recovery flow: fetched theme fails to apply → falls back to cached defau
     // Trigger fallbackToDefaultMode
     await (controller as any).fallbackToDefaultMode();
 
-    // Verify fetch was called
     expect(mockFetch).toHaveBeenCalled();
 
     // Verify both attempts were made: fetched theme (failed) then cached default
@@ -1027,7 +1023,6 @@ test('recovery flow: fetched theme fails to apply → falls back to cached defau
       }),
     );
 
-    // Verify controller is in default mode
     expect(controller.getCurrentMode()).toBe(ThemeMode.DEFAULT);
   } finally {
     global.fetch = originalFetch;
@@ -2042,7 +2037,6 @@ test('SDK override toggling and dynamic transitions', () => {
 
   expect(controller.hasThemeConfigOverride()).toBe(false);
 
-  // Set theme config override
   const sdkThemeConfig: SupersetThemeConfig = {
     theme_default: { token: { colorPrimary: '#sdk-default' } },
     theme_dark: { token: { colorPrimary: '#sdk-dark' } },

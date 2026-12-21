@@ -1182,6 +1182,42 @@ def test_window_totals_only_for_paged_row_limit_percentages(
             assert "window_row_limit" not in (rule.get("options") or {})
 
 
+@pytest.mark.parametrize(
+    ("datasource", "expected_reference"),
+    [("7__semantic_view", {"isColumnReference": True}), ("7__table", {})],
+)
+def test_box_plot_marks_grained_time_column_only_on_semantic_views(
+    datasource: str, expected_reference: dict[str, Any]
+) -> None:
+    form_data: dict[str, Any] = {
+        "datasource": datasource,
+        "viz_type": "box_plot",
+        "columns": [],
+        "granularity_sqla": "ds",
+        "groupby": ["region"],
+        "metrics": ["count"],
+        "time_grain_sqla": "P1M",
+        "temporal_columns_lookup": {"ds": True},
+        "whiskerOptions": "Tukey / Outliers",
+    }
+
+    ctx: dict[str, Any] = build_query_context_from_form_data(
+        form_data, DATASOURCE, viz_type="box_plot"
+    )
+
+    assert ctx["queries"][0]["columns"] == [
+        {
+            "timeGrain": "P1M",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "ds",
+            "label": "ds",
+            "expressionType": "SQL",
+            **expected_reference,
+        },
+        "region",
+    ]
+
+
 WATERFALL_FORM_DATA = {
     "viz_type": "waterfall",
     "x_axis": "stage",
