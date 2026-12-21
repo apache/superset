@@ -336,12 +336,20 @@ def export_datasources(
     help="Apply the changes the dashboards' time ranges need to fit the time "
     "range limits",
 )
+@click.option(
+    "--overwrite-all",
+    is_flag=True,
+    default=False,
+    help="Also overwrite the charts, datasets and databases the dashboards use, "
+    "not only the dashboards themselves",
+)
 @ignore_unknown_fields_option
 def import_dashboards(
     path: str,
     username: Optional[str],
     ignore_unknown_fields: bool,
     adjust_time_ranges: bool = False,
+    overwrite_all: bool = False,
 ) -> None:
     """Import dashboards from ZIP file"""
     # pylint: disable=import-outside-toplevel
@@ -359,6 +367,7 @@ def import_dashboards(
     command = ImportDashboardsCommand(
         contents,
         overwrite=True,
+        overwrite_all=overwrite_all,
         adjust_time_ranges=adjust_time_ranges,
         ignore_unknown_fields=ignore_unknown_fields,
     )

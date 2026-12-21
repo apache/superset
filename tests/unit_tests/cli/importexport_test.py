@@ -25,7 +25,11 @@ from click.testing import CliRunner
 from flask import g
 from pytest_mock import MockerFixture
 
-from superset.cli.importexport import export_dashboards, export_datasources
+from superset.cli.importexport import (
+    export_dashboards,
+    export_datasources,
+    import_dashboards,
+)
 
 EXPORT_COMMANDS = [
     pytest.param(
@@ -294,3 +298,41 @@ def test_export_dashboards_skips_dashboards_it_cannot_fully_export(
     ) in result.output
     warning.assert_called_once()
     assert "Mixed" in warning.call_args.args
+
+
+@pytest.mark.parametrize(
+    "args,overwrite_all",
+    [
+        pytest.param([], False, id="default"),
+        pytest.param(["--overwrite-all"], True, id="overwrite-all"),
+    ],
+)
+def test_import_dashboards_overwrite_all(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    args: list[str],
+    overwrite_all: bool,
+) -> None:
+    """
+    ``--overwrite-all`` makes the import also overwrite the dashboards' charts,
+    datasets and databases; without it only the dashboards are overwritten.
+    """
+    mocker.patch("superset.cli.importexport.security_manager.find_user")
+    command = mocker.patch(
+        "superset.commands.dashboard.importers.dispatcher.ImportDashboardsCommand"
+    )
+    command.return_value.warnings = []
+    bundle = tmp_path / "dashboard.yaml"
+    bundle.write_text("key: value\n")
+
+    result = CliRunner().invoke(
+        import_dashboards, ["-p", str(bundle), "-u", "admin", *args]
+    )
+
+    assert result.exit_code == 0, result.output
+    command.assert_called_once()
+    kwargs = command.call_args.kwargs
+    assert kwargs["overwrite"] is True
+    assert kwargs["overwrite_all"] is overwrite_all
+    command.return_value.run.assert_called_once_with()

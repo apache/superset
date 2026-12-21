@@ -344,6 +344,7 @@ def test_import_dashboards_versioned_export(import_dashboards_command, app_conte
     import_dashboards_command.assert_called_with(
         expected_contents,
         overwrite=True,
+        overwrite_all=False,
         adjust_time_ranges=False,
         ignore_unknown_fields=False,
     )
@@ -357,6 +358,7 @@ def test_import_dashboards_versioned_export(import_dashboards_command, app_conte
     import_dashboards_command.assert_called_with(
         expected_contents,
         overwrite=True,
+        overwrite_all=False,
         adjust_time_ranges=True,
         ignore_unknown_fields=False,
     )
@@ -377,6 +379,7 @@ def test_import_dashboards_versioned_export(import_dashboards_command, app_conte
     import_dashboards_command.assert_called_with(
         expected_contents,
         overwrite=True,
+        overwrite_all=False,
         adjust_time_ranges=False,
         ignore_unknown_fields=False,
     )
@@ -409,6 +412,7 @@ def test_import_dashboards_ignore_unknown_fields(
     import_dashboards_command.assert_called_with(
         {"dashboards.json": '{"hello": "world"}'},
         overwrite=True,
+        overwrite_all=False,
         adjust_time_ranges=False,
         ignore_unknown_fields=True,
     )

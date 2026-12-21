@@ -896,6 +896,65 @@ def test_import_database_engine_params_change_requires_new_credentials(
     assert database.password == "pass"  # noqa: S105
 
 
+def test_import_databases_command_engine_params_change_requires_new_credentials(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The same rule holds through the whole command: ``load_configs`` must not
+    re-attach the stored password to a file that keeps the stored URI but
+    changes ``extra.engine_params``, or ``import_database`` sees a password
+    and takes the change as confirmed.
+    """
+    import yaml
+
+    from superset import security_manager
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.commands.exceptions import CommandException
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        metadata_files,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = import_database(copy.deepcopy(database_config))
+    db.session.commit()
+    assert database.password == "pass"  # noqa: S105
+    stored_uri = database.sqlalchemy_uri
+    stored_extra = database.extra
+
+    def bundle(extra: dict[str, object]) -> dict[str, str]:
+        # what an export carries: the stored (masked) URI and no password
+        config = copy.deepcopy(database_config)
+        config["sqlalchemy_uri"] = stored_uri
+        config["extra"] = extra
+        return {
+            "metadata.yaml": yaml.safe_dump(metadata_files["database"]),
+            "databases/imported_database.yaml": yaml.safe_dump(config),
+        }
+
+    moved: dict[str, object] = {
+        "engine_params": {"connect_args": {"host": "host2", "port": 15432}}
+    }
+    with pytest.raises(CommandException):
+        ImportDatabasesCommand(bundle(moved), overwrite=True).run()
+
+    database = db.session.query(Database).one()
+    assert database.extra == stored_extra
+    assert database.password == "pass"  # noqa: S105
+
+    # an unchanged re-import of the same export still keeps the stored password
+    ImportDatabasesCommand(bundle({}), overwrite=True).run()
+    database = db.session.query(Database).one()
+    assert database.password == "pass"  # noqa: S105
+
+
 def test_import_database_unparseable_uri_treated_as_change(
     mocker: MockerFixture, session: Session
 ) -> None:
