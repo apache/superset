@@ -524,6 +524,46 @@ def test_warm_up_time_range_reaches_get_time_filter(
     assert _warm_up_and_render(sql, explicit_filters) == expected
 
 
+def test_warm_up_url_params_reach_url_param() -> None:
+    """Dataset SQL using ``url_param()`` sees the URL params saved in the
+    chart's form data, and records the value for the cache key, as it does when
+    the dashboard requests the chart. The warm-up request has no such query
+    string or form data of its own, so without the built queries the macro
+    would render its default."""
+    chart = Slice(id=123, slice_name="Countries")
+    query_context = _query_context([], SAVED_TIME_RANGE)
+    query_context.form_data = {"url_params": {"region": "EMEA"}}
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    rendered: list[str] = []
+    extra_cache_keys: list[Any] = []
+
+    with (
+        current_app.test_request_context(method="PUT", json={"chart_id": 123}),
+        patch.object(chart, "get_query_context", return_value=query_context),
+        patch("superset.commands.chart.warm_up_cache.ChartDataCommand") as command,
+    ):
+
+        def run() -> dict[str, Any]:
+            processor = get_template_processor(
+                database=database, extra_cache_keys=extra_cache_keys
+            )
+            rendered.append(
+                processor.process_template(
+                    "SELECT * FROM sales "
+                    "WHERE region = '{{ url_param('region', 'none') }}'"
+                )
+            )
+            return {"queries": []}
+
+        command.return_value.run.side_effect = run
+        result = ChartWarmUpCacheCommand(chart, None, None).run()
+        assert "form_data" not in g
+
+    assert result["viz_error"] is None
+    assert rendered == ["SELECT * FROM sales WHERE region = 'EMEA'"]
+    assert extra_cache_keys == ["EMEA"]
+
+
 def test_warm_up_form_data_is_scoped_to_each_chart() -> None:
     """One chart's time range is not read by the next chart warmed in the same
     context, and form data set before the warm-up is put back."""

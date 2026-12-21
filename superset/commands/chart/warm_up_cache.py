@@ -126,9 +126,12 @@ class ChartWarmUpCacheCommand(BaseCommand):
         # ``url_param()``, would render without the time range and URL params
         # of the queries built above. (``filter_values()`` and ``get_filters()``
         # also read the query's own filters, so they see the filter clauses
-        # either way.) The rendered SQL is not part of the cache key, so the
-        # result is stored under the key the dashboard reads. Expose the built
-        # queries the way the async query path does, only while this chart runs.
+        # either way.) The cache key comes from the query object plus the
+        # values ``url_param()`` records, not the rendered SQL, so SQL rendered
+        # without the time range would store wrong rows under the key the
+        # dashboard reads, and a URL param that is not seen would warm a key
+        # the dashboard never reads. Expose the built queries the way the async
+        # query path does, only while this chart runs.
         with scoped_query_context_form_data(
             query_context,
             query_context.datasource.id,
