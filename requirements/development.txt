@@ -419,7 +419,7 @@ google-auth-oauthlib==1.2.1
     # via
     #   pandas-gbq
     #   pydata-google-auth
-google-cloud-bigquery==3.47.0
+google-cloud-bigquery==3.47.2
     # via
     #   apache-superset
     #   pandas-gbq
@@ -439,6 +439,7 @@ greenlet==3.5.6
     #   -c requirements/base-constraint.txt
     #   apache-superset
     #   gevent
+    #   playwright
     #   shillelagh
     #   sqlalchemy
 griffelib==2.0.2
@@ -764,6 +765,8 @@ platformdirs==4.14.9
     #   pylint
     #   requests-cache
     #   snowflake-connector-python
+playwright==1.66.1
+    # via apache-superset
 pluggy==1.5.0
     # via pytest
 polib==1.2.0

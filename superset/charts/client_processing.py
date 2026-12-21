@@ -1536,6 +1536,23 @@ def pivot_table_v2(
         },
     }
 
+    # A row/column/metric label the request names but the query result does
+    # not carry is a stale or malformed chart request: reject it up front so
+    # it reads as a validation error, while a KeyError raised further down by
+    # the pivot itself stays a server error that reaches the error logs.
+    # Without rows or columns the frame is not pivoted, so nothing is looked up.
+    dimensions = [*pivot_options["rows"], *pivot_options["columns"]]
+    requested = [*dimensions, *metrics] if dimensions else []
+    if missing := [
+        label for label in dict.fromkeys(requested) if label not in df.columns
+    ]:
+        raise QueryObjectValidationError(
+            __(
+                "Invalid column or metric name: %(column)s",
+                column=", ".join(str(label) for label in missing),
+            )
+        )
+
     pivoted = pivot_df(df, **pivot_options)
     if apply_number_format:
         if percent_mode:
@@ -2378,23 +2395,13 @@ def _apply_client_processing(  # noqa: C901
             )
 
         apply_number_format = query["result_format"] == ChartDataResultFormat.JSON
-        try:
-            processed_df = post_processor(
-                df,
-                form_data,
-                datasource,
-                apply_number_format,
-                query.get("detected_currency"),
-            )
-        except KeyError as ex:
-            # A requested row/column/metric label (e.g. a pivot table groupby
-            # or metric alias) that isn't actually a column of the query
-            # result is a malformed/stale chart request, not a server bug --
-            # surface it as a validation error (400) instead of letting it
-            # escape as an unhandled 500.
-            raise QueryObjectValidationError(
-                __("Invalid column or metric name: %(column)s", column=str(ex))
-            ) from ex
+        processed_df = post_processor(
+            df,
+            form_data,
+            datasource,
+            apply_number_format,
+            query.get("detected_currency"),
+        )
 
         query["colnames"] = list(processed_df.columns)
         query["indexnames"] = list(processed_df.index)
