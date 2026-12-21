@@ -31622,6 +31622,27 @@
                 "schema": {
                   "properties": {
                     "result": {
+                      "properties": {
+                        "capabilities": {
+                          "properties": {
+                            "operations": {
+                              "description": "Optional declared host operations, not access grants. Absent preserves legacy behavior; an empty array declares no operations. Clients must ignore unrecognized values.",
+                              "items": {
+                                "enum": [
+                                  "RAW_ROWS",
+                                  "ADHOC_METRICS",
+                                  "ROW_SAMPLE",
+                                  "FILTERED_ROWS",
+                                  "SQL_HANDOFF"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
                       "type": "object"
                     }
                   },
