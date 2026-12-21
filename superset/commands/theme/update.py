@@ -16,7 +16,7 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Any, Optional
+from typing import Any
 
 from marshmallow import ValidationError
 
@@ -42,30 +42,34 @@ class UpdateThemeCommand(UpdateMixin):
     def __init__(self, model_id: int, data: dict[str, Any]):
         self._model_id = model_id
         self._properties = data.copy()
-        self._model: Optional[Theme] = None
 
     @transaction(on_error=partial(on_error, reraise=Exception))
     def run(self) -> Theme:
-        self.validate()
-        assert self._model
-        theme = ThemeDAO.update(self._model, self._properties)
-        return theme
+        model, properties = self._validated_model_and_properties()
+        return ThemeDAO.update(model, properties)
 
     def validate(self) -> None:
-        # Validate theme exists
-        self._model = ThemeDAO.find_by_id(self._model_id)
-        if not self._model:
+        self._validated_model_and_properties()
+
+    def _validated_model_and_properties(self) -> tuple[Theme, dict[str, Any]]:
+        """Load the theme and check the update without storing either.
+
+        ``compute_subjects`` fills editors on a copy of the submitted payload.
+        ``self._properties`` stays the payload the command was constructed with.
+        """
+        properties = dict(self._properties)
+        model = ThemeDAO.find_by_id(self._model_id)
+        if not model:
             raise ThemeNotFoundError()
 
-        # Check if it's a system theme
-        if self._model.is_system:
+        if model.is_system:
             raise SystemThemeProtectedError()
 
         # The active system-default/dark theme slot may be edited by admins
         # only; a non-admin editing it would change the theme rendered for
         # every user, including the login page and other admins.
         if (
-            self._model.is_system_default or self._model.is_system_dark
+            model.is_system_default or model.is_system_dark
         ) and not security_manager.is_admin():
             raise SystemThemeInUseError()
 
@@ -74,16 +78,17 @@ class UpdateThemeCommand(UpdateMixin):
         # Check editorship on the persisted model FIRST, so that a non-editor
         # cannot PUT themselves onto the editors list.
         try:
-            security_manager.raise_for_editorship(self._model)
+            security_manager.raise_for_editorship(model)
         except SupersetSecurityException as ex:
             raise ThemeForbiddenError() from ex
 
         compute_subjects(
-            self._model,
-            self._properties,
+            model,
+            properties,
             exceptions,
             include_viewers=False,
         )
 
         if exceptions:
             raise ThemeInvalidError(exceptions=exceptions)
+        return model, properties
