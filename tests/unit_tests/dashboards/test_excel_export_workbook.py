@@ -179,3 +179,30 @@ def test_time_option_semantic_partition_is_listed_without_running(
 
     assert errored == {email.ERROR_UNSUPPORTED_CHART_TYPE: ["20 - Partition"]}
     mocks["ChartDataCommand"].return_value.run.assert_called_once()
+
+
+@pytest.mark.parametrize("unavailable", [False, True], ids=["refused", "unavailable"])
+def test_a_chart_refused_by_time_range_limits_is_listed_with_its_reason(
+    mocks: dict[str, Any], workbook_path: str, unavailable: bool
+) -> None:
+    from superset.time_range_limits.policy import (
+        TimeRangeLimitError,
+        TimeRangeLimitsUnavailableError,
+    )
+
+    chart = _chart(10, "Sales")
+    mocks["get_charts_in_layout_order"].return_value = [chart]
+    mocks["ChartDataCommand"].return_value.run.side_effect = (
+        TimeRangeLimitsUnavailableError()
+        if unavailable
+        else TimeRangeLimitError("MAX_SPAN_EXCEEDED", "Too long", {})
+    )
+
+    with mock.patch(f"{MODULE}.logger") as logger:
+        errored = _build(workbook_path, query_contexts={10: {"queries": [{}]}})
+
+    assert errored == {email.ERROR_TIME_RANGE_LIMITS: ["10 - Sales"]}
+    logger.exception.assert_not_called()
+    assert email.errored_groups(errored)[0][0].startswith(
+        "The following charts were omitted because of the time range limits"
+    )

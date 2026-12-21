@@ -33,7 +33,7 @@ from superset.constants import (
 )
 from superset.models.dashboard import Dashboard
 from superset.utils import json
-from superset.utils.core import QueryObjectFilterClause
+from superset.utils.core import merge_custom_form_data, QueryObjectFilterClause
 from superset.utils.date_parser import is_no_time_range
 
 logger = logging.getLogger(__name__)
@@ -149,16 +149,7 @@ def _merge_extra_form_data(
     base_custom = base.get("custom_form_data") or {}
     new_custom = new.get("custom_form_data") or {}
     if isinstance(base_custom, dict) and isinstance(new_custom, dict):
-        merged_custom = dict(base_custom)
-        for key, value in new_custom.items():
-            if (
-                key in merged_custom
-                and isinstance(merged_custom[key], list)
-                and isinstance(value, list)
-            ):
-                merged_custom[key] = merged_custom[key] + value
-            else:
-                merged_custom[key] = value
+        merged_custom = merge_custom_form_data(base_custom, new_custom)
         if merged_custom:
             merged["custom_form_data"] = merged_custom
 

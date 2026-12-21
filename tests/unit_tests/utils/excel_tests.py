@@ -16,21 +16,28 @@
 # under the License.
 
 import io
+import zipfile
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
 import pytest
 from openpyxl import load_workbook
 from pandas.api.types import is_numeric_dtype
+from pandas.io.formats.excel import ExcelFormatter
 
 from superset.utils.core import GenericDataType
 from superset.utils.excel import (
+    _BodyWriter,
     apply_column_types,
     df_to_excel,
+    NEUTRAL_DOCUMENT_PROPERTIES,
     NEUTRAL_TIMESTAMP,
     quote_formulas,
+    strip_timezones_for_excel,
 )
 
 
@@ -641,3 +648,171 @@ def test_apply_column_types_numeric_type_error_falls_back_to_text() -> None:
     df = pd.DataFrame({"value": pd.Series([[1, 2], [3]], dtype=object)})
     apply_column_types(df, [GenericDataType.NUMERIC])
     assert df["value"].tolist() == ["[1, 2]", "[3]"]
+
+
+def _workbook_parts(contents: bytes) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(contents)) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def _pandas_workbook(df: pd.DataFrame, **kwargs: Any) -> bytes:
+    """The workbook ``df_to_excel`` builds when pandas writes every cell."""
+    output = io.BytesIO()
+    df = quote_formulas(strip_timezones_for_excel(df))
+    with pd.ExcelWriter(
+        output,
+        engine="xlsxwriter",
+        engine_kwargs={"options": {"strings_to_urls": False}},
+    ) as writer:
+        df.to_excel(writer, **kwargs)
+        writer.book.set_properties(NEUTRAL_DOCUMENT_PROPERTIES)
+    return output.getvalue()
+
+
+_EQUIVALENCE_FRAMES: dict[str, pd.DataFrame] = {
+    "strings": pd.DataFrame(
+        {
+            "text": ["a", "", None, "=1+1", " =cmd", "{=SUM(A1)}", "{json}", "é ✓"],
+            "str_dtype": pd.Series(
+                ["x", None, "", "-5", "+1", "@a", "y", "z"], dtype="str"
+            ),
+        }
+    ),
+    "numbers": pd.DataFrame(
+        {
+            "int": np.array([1, -2, 0, 2**62], dtype="int64"),
+            "uint": np.array([1, 2, 3, 2**63 + 5], dtype="uint64"),
+            "float": [1.5, np.nan, np.inf, -np.inf],
+            "float32": np.array([0.1, np.nan, 3, -1], dtype="float32"),
+            "bool": [True, False, True, False],
+            "nullable_int": pd.array([1, None, 3, 4], dtype="Int64"),
+            "nullable_bool": pd.array([True, None, False, True], dtype="boolean"),
+        }
+    ),
+    "temporal": pd.DataFrame(
+        {
+            "datetime": pd.to_datetime(
+                ["2024-01-02 03:04:05", None, "2024-03-04 00:00:00"]
+            ),
+            "date": [datetime(2024, 1, 2).date(), None, datetime(2024, 5, 6).date()],
+            "timedelta": pd.to_timedelta(["1 day", "2 hours", None]),
+            "aware": pd.to_datetime(
+                ["2024-01-02 03:04:05", None, "2024-03-04 00:00:00"]
+            ).tz_localize("America/New_York"),
+            "time": [
+                datetime(2024, 1, 1, 12, 30).time(),
+                None,
+                datetime(2024, 1, 1, 1, 2).time(),
+            ],
+        }
+    ),
+    "objects": pd.DataFrame(
+        {
+            "mixed": pd.Series(
+                [1, 2.5, "x", None, np.int64(7), Decimal("1.25"), [1, 2], {"a": 1}],
+                dtype=object,
+            ),
+            "decimal": pd.Series(
+                [Decimal("1.5"), Decimal("NaN"), None, Decimal("-2")] * 2,
+                dtype=object,
+            ),
+            "category": pd.Categorical(["a", "b", None, "a"] * 2),
+            "floats_as_objects": pd.Series(
+                [1.0, np.nan, np.inf, 2, 3, -np.inf, None, 4], dtype=object
+            ),
+        }
+    ),
+    "labels": pd.DataFrame(
+        [[1, "a", 2.5], [2, "b", 3.5]],
+        columns=[0, "=bad", pd.Timestamp("2024-01-01")],
+    ),
+    "duplicate_labels": pd.DataFrame([[1, "a"], [2, "b"]], columns=["x", "x"]),
+    "empty": pd.DataFrame({"a": pd.Series([], dtype="int64"), "b": []}),
+    "no_columns": pd.DataFrame(index=range(3)),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_EQUIVALENCE_FRAMES))
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"index": False},
+        {"index": False, "sheet_name": "Data", "na_rep": "N/A", "inf_rep": "INF"},
+    ],
+)
+def test_df_to_excel_matches_pandas_workbook(name: str, kwargs: dict[str, Any]) -> None:
+    """
+    Chart downloads write data cells directly; the workbook stays the one pandas
+    writes, part for part.
+    """
+    df = _EQUIVALENCE_FRAMES[name]
+
+    assert _workbook_parts(df_to_excel(df.copy(), **kwargs)) == _workbook_parts(
+        _pandas_workbook(df.copy(), **kwargs)
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"index": True},
+        {"index": False, "startrow": 2},
+        {"index": False, "float_format": "%.2f"},
+    ],
+)
+def test_df_to_excel_keeps_pandas_for_other_layouts(kwargs: dict[str, Any]) -> None:
+    """Index columns and other ``to_excel`` options are left to pandas."""
+    df = pd.DataFrame({"a": [1.234, 2.0], "b": ["x", "y"]}, index=["r1", "r2"])
+
+    assert _workbook_parts(df_to_excel(df.copy(), **kwargs)) == _workbook_parts(
+        _pandas_workbook(df.copy(), **kwargs)
+    )
+
+
+def test_df_to_excel_does_not_format_data_cells_through_pandas() -> None:
+    """
+    Large downloads spent most of their time in pandas' per-cell ``to_excel``
+    formatting; only the header row goes through it.
+    """
+    df = pd.DataFrame(
+        {
+            "n": range(200),
+            "label": [f"value_{i}" for i in range(200)],
+            "metric": [i * 1.5 for i in range(200)],
+        }
+    )
+    original = ExcelFormatter._format_value
+
+    with patch.object(
+        ExcelFormatter, "_format_value", autospec=True, side_effect=original
+    ) as format_value:
+        contents = df_to_excel(df, index=False)
+
+    assert format_value.call_count == len(df.columns)
+    sheet = load_workbook(io.BytesIO(contents)).active
+    assert [cell.value for cell in sheet[1]] == ["n", "label", "metric"]
+    assert [cell.value for cell in sheet[201]] == [199, "value_199", 298.5]
+
+
+def test_df_to_excel_rejects_timezone_aware_object_values() -> None:
+    """A tz-aware value the frame still carries raises like ``to_excel``."""
+    aware = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    writer = MagicMock()
+    body = _BodyWriter(writer, MagicMock(), na_rep="", inf_rep="inf")
+
+    with pytest.raises(ValueError, match="Excel does not support datetimes"):
+        body.write_column(0, 1, pd.Series([aware], dtype=object))
+
+
+def test_df_to_excel_blank_sheet_name_uses_pandas() -> None:
+    """
+    A blank ``sheet_name`` (e.g. from ``EXCEL_EXPORT``) is renamed by
+    xlsxwriter, so the frame is written by pandas rather than failing.
+    """
+    df = pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+
+    contents = df_to_excel(df.copy(), index=False, sheet_name="")
+
+    assert _workbook_parts(contents) == _workbook_parts(
+        _pandas_workbook(df.copy(), index=False, sheet_name="")
+    )

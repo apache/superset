@@ -346,12 +346,13 @@ class ListDatasetsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) datasets: 'only' returns just "
-                "trashed datasets, 'include' returns live and trashed datasets "
-                "together. Omit for live datasets only (default). Trashed rows "
-                "carry a non-null deleted_at and are limited to datasets the "
-                "caller owns (admins see all); requires the SOFT_DELETE "
-                "feature flag to have produced trashed rows."
+                "Find soft-deleted datasets in Recently archived (trash). "
+                "Use 'only' for archived datasets or 'include' for live and "
+                "archived datasets. Omit for live datasets only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "datasets the caller can edit (admins see all). Some restorable "
+                "datasets may be missing. Only datasets deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]
@@ -1130,12 +1131,14 @@ class DatasetColumnProperties(OmittedMeansUnchanged):
     @field_validator("python_date_format")
     @classmethod
     def python_date_format_must_be_valid(cls, value: str | None) -> str | None:
-        from superset.daos.dataset import DatasetDAO
+        from superset.utils.dates import is_valid_python_date_format
 
-        if value is not None and not DatasetDAO.validate_python_date_format(value):
+        if value is not None and not is_valid_python_date_format(value):
             raise ValueError(
-                "Invalid python_date_format: must be a strftime format that "
-                "produces an ISO 8601 timestamp, or 'epoch_s' / 'epoch_ms'"
+                "Invalid python_date_format: must be a strftime format such as "
+                "'%Y-%m-%d' (or a non-ISO one such as '%d/%m/%Y' on databases "
+                "that can parse it, e.g. PostgreSQL), or 'epoch_s' / 'epoch_ms' "
+                "/ 'epoch_us'"
             )
         return value
 
