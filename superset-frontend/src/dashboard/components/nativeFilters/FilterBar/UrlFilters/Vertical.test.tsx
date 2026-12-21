@@ -26,9 +26,21 @@
  */
 import { createMemoryHistory } from 'history';
 import { Router } from 'react-router-dom';
-import { act, render, screen, userEvent } from 'spec/helpers/testing-library';
+import {
+  act,
+  render,
+  screen,
+  userEvent,
+  within,
+} from 'spec/helpers/testing-library';
 import { REMOVE_DATA_MASK, UPDATE_DATA_MASK } from 'src/dataMask/actions';
-import { RISON_UNMATCHED_DATAMASK_ID } from 'src/dashboard/util/risonFilters';
+import {
+  injectRisonFiltersIntelligently,
+  parseRisonFilters,
+  RISON_UNMATCHED_DATAMASK_ID,
+  risonFiltersToString,
+} from 'src/dashboard/util/risonFilters';
+import type { PartialFilters } from '@superset-ui/core';
 import UrlFiltersVertical from './Vertical';
 
 const mockDispatch = jest.fn();
@@ -136,4 +148,41 @@ test('chip list re-renders when the URL changes (popstate/programmatic nav)', ()
   expect(screen.getByText('priority')).toBeInTheDocument();
   expect(screen.getByText('high')).toBeInTheDocument();
   expect(screen.queryByText('region')).not.toBeInTheDocument();
+});
+
+// A native select filter on `country` that can't show a negation, so `NOT`
+// clauses on that column are routed to URL Filters under its spelling.
+const countryNativeFilters: PartialFilters = {
+  'NATIVE_FILTER-country': {
+    id: 'NATIVE_FILTER-country',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 1, column: { name: 'country' } }],
+  },
+};
+
+test('removing one of two routed chips on a column keeps the other under the native column name', async () => {
+  // What the dashboard writes to the URL after loading `Country` and `country`
+  // clauses that both route past the `country` native filter.
+  const { unmatchedFilters } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(NOT:(Country:USA,country:Canada))'),
+    countryNativeFilters,
+    {},
+  );
+  const { history } = renderAt(`?f=${risonFiltersToString(unmatchedFilters)}`);
+
+  expect(screen.getByText('USA')).toBeInTheDocument();
+  expect(screen.getByText('Canada')).toBeInTheDocument();
+
+  const usaChip = screen.getByText('USA').closest('.ant-tag');
+  expect(usaChip).not.toBeNull();
+  await userEvent.click(
+    within(usaChip as HTMLElement).getByRole('button', { name: /close/i }),
+  );
+
+  const f = new URLSearchParams(history.location.search).get('f');
+  expect(parseRisonFilters(f ?? '')).toEqual([
+    { subject: 'country', operator: '!=', comparator: 'Canada' },
+  ]);
+  expect(screen.queryByText('USA')).not.toBeInTheDocument();
+  expect(screen.getByText('Canada')).toBeInTheDocument();
 });

@@ -545,6 +545,7 @@ Add an `f` parameter to a dashboard URL to open it with filters applied. The val
 | SQL `LIKE` pattern (write `%` as `%25`) | `(name:(like:'Acme%25'))` |
 | Not equal, not one of | `(NOT:(status:archived))`, `(NOT:(status:!(archived,deleted)))` |
 | Either of two values for one column | `(OR:!((country:USA),(country:Canada)))` |
+| More than one condition on one column | `(year:(gte:2020),AND:!((year:(lt:2024))))` |
 
 For example:
 

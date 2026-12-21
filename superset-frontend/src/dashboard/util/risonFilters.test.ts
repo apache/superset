@@ -28,7 +28,6 @@ import {
   injectRisonFiltersIntelligently,
   RisonFilter,
   parseRisonFilters,
-  risonFiltersEncodeLosslessly,
   risonFiltersToExtraFormDataFilters,
   risonFiltersToString,
   risonToAdhocFilters,
@@ -612,26 +611,73 @@ test('matchedNativeFilter is set for injected and routed clauses only', () => {
   ).toBe(false);
 });
 
-test('risonFiltersEncodeLosslessly spots clauses that collapse in the URL', () => {
+const expectSameClauses = (actual: RisonFilter[], expected: RisonFilter[]) => {
+  expect(actual).toHaveLength(expected.length);
+  expect(actual).toEqual(expect.arrayContaining(expected));
+};
+
+test('several clauses on one column read back after encoding', () => {
+  const cases: RisonFilter[][] = [
+    [
+      { subject: 'country', operator: '!=', comparator: 'USA' },
+      { subject: 'country', operator: '!=', comparator: 'Canada' },
+    ],
+    [
+      { subject: 'year', operator: '>=', comparator: 2000 },
+      { subject: 'year', operator: '<', comparator: 2010 },
+    ],
+    [
+      { subject: 'country', operator: 'IN', comparator: ['USA', 'FR'] },
+      { subject: 'country', operator: '==', comparator: 'USA' },
+      { subject: 'country', operator: 'NOT LIKE', comparator: 'U%' },
+      { subject: 'country', operator: 'NOT IN', comparator: ['DE'] },
+      { subject: 'region', operator: '==', comparator: 'EMEA' },
+    ],
+  ];
+  cases.forEach(filters => {
+    expectSameClauses(
+      parseRisonFilters(risonFiltersToString(filters)),
+      filters,
+    );
+  });
+});
+
+test('clauses that fit one entry per column are encoded without AND', () => {
   expect(
-    risonFiltersEncodeLosslessly([
+    risonFiltersToString([
       { subject: 'country', operator: '!=', comparator: 'USA' },
       { subject: 'region', operator: '==', comparator: 'EMEA' },
     ]),
-  ).toBe(true);
-  // One URL entry per column, so the second clause overwrites the first.
+  ).toBe('(NOT:(country:USA),region:EMEA)');
+});
+
+test('a second clause on a taken column goes into AND', () => {
   expect(
-    risonFiltersEncodeLosslessly([
+    risonFiltersToString([
       { subject: 'country', operator: '!=', comparator: 'USA' },
       { subject: 'country', operator: '!=', comparator: 'Canada' },
     ]),
-  ).toBe(false);
-  expect(
-    risonFiltersEncodeLosslessly([
-      { subject: 'country', operator: '>=', comparator: 2000 },
-      { subject: 'country', operator: '<', comparator: 2010 },
-    ]),
-  ).toBe(false);
+  ).toBe('(AND:!((NOT:(country:Canada))),NOT:(country:USA))');
+});
+
+test('parses extra clauses on a column from AND', () => {
+  expectSameClauses(
+    parseRisonFilters(
+      '(year:(gte:2000),AND:!((year:(lt:2010)),(NOT:(country:Canada))),NOT:(country:USA))',
+    ),
+    [
+      { subject: 'year', operator: '>=', comparator: 2000 },
+      { subject: 'year', operator: '<', comparator: 2010 },
+      { subject: 'country', operator: '!=', comparator: 'USA' },
+      { subject: 'country', operator: '!=', comparator: 'Canada' },
+    ],
+  );
+});
+
+test('ignores AND branches that are not objects', () => {
+  expect(parseRisonFilters('(region:EMEA,AND:!(x,!(1)))')).toEqual([
+    { subject: 'region', operator: '==', comparator: 'EMEA' },
+  ]);
 });
 
 const injectOne = (filter: RisonFilter, nativeFilters = mockNativeFilters) =>
