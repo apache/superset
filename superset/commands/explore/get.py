@@ -276,6 +276,10 @@ class GetExploreCommand(BaseCommand, ABC):
                     and callable(data_for_slices)
                 ):
                     datasource_data = data_for_slices([slc])
+                    if isinstance(datasource_data.get("column_names"), set):
+                        datasource_data["column_names"] = sorted(
+                            datasource_data["column_names"]
+                        )
                 else:
                     datasource_data = datasource.data
         except SupersetException as ex:

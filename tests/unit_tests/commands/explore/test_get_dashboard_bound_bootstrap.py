@@ -674,3 +674,19 @@ def test_bound_bootstrap_keeps_full_dataset_for_user_with_own_access(
         fx.published.id,
         fx.draft.id,
     }
+
+
+def test_bound_bootstrap_result_is_json_serializable(
+    bootstrap_fixtures: SimpleNamespace, promiscuous: None
+) -> None:
+    """The API returns the bootstrap through Flask's JSON provider, so the
+    trimmed dataset must not carry values it can't encode (such as a set)."""
+    from flask import current_app
+
+    fx = bootstrap_fixtures
+    _add_used_and_unused_fields(fx)
+    with acting_as(fx.viewer_user):
+        result = _run_bootstrap(fx, dashboard_id=fx.published.id)
+    assert result is not None
+    assert isinstance(result["dataset"]["column_names"], list)
+    current_app.json.dumps(result)
