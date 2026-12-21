@@ -1091,38 +1091,31 @@ def test_csv_reader_engine_selection():
         options=CSVReaderOptions(),
     )
 
+    # Wrap pd.read_csv rather than mocking pandas, so the file is still read
+    # for real and only the arguments are checked
+    read_csv = "superset.commands.database.uploaders.csv_reader.pd.read_csv"
+
     # Test 1: Feature flag disabled (default) - should use c engine
-    with patch("superset.commands.database.uploaders.csv_reader.pd") as mock_pd:
+    with patch(read_csv, wraps=pd.read_csv) as mock_read_csv:
         with patch(
             "superset.commands.database.uploaders.csv_reader.is_feature_enabled"
         ) as mock_flag:
             mock_flag.return_value = False
-            mock_pd.__version__ = "2.0.0"
-            mock_pd.read_csv = MagicMock(return_value=pd.DataFrame({"col1": [1, 2, 3]}))
-            mock_pd.DataFrame = pd.DataFrame
 
             file = create_csv_file([["col1"], ["1"], ["2"], ["3"]])
             csv_reader.file_to_dataframe(file)
 
             # Check that c engine is selected when feature flag is disabled
-            call_kwargs = mock_pd.read_csv.call_args[1]
+            call_kwargs = mock_read_csv.call_args[1]
             assert call_kwargs.get("engine") == "c"
 
     # Test 2: Feature flag enabled - pyarrow would be used but chunking prevents it
-    with patch("superset.commands.database.uploaders.csv_reader.pd") as mock_pd:
+    with patch(read_csv, wraps=pd.read_csv) as mock_read_csv:
         with patch(
             "superset.commands.database.uploaders.csv_reader.is_feature_enabled"
         ) as mock_flag:
             with patch("importlib.util") as mock_util:
                 mock_flag.return_value = True
-                mock_pd.__version__ = "2.0.0"
-                mock_pd.read_csv = MagicMock(
-                    return_value=pd.DataFrame({"col1": [1, 2, 3]})
-                )
-                mock_pd.DataFrame = pd.DataFrame
-                mock_pd.concat = MagicMock(
-                    return_value=pd.DataFrame({"col1": [1, 2, 3]})
-                )
                 mock_util.find_spec = MagicMock(return_value=True)
 
                 file = create_csv_file([["col1"], ["1"], ["2"], ["3"]])
@@ -1130,18 +1123,15 @@ def test_csv_reader_engine_selection():
 
                 # Check that c engine is selected due to chunking (default behavior)
                 # Even with feature flag enabled, chunking prevents pyarrow usage
-                call_kwargs = mock_pd.read_csv.call_args[1]
+                call_kwargs = mock_read_csv.call_args[1]
                 assert call_kwargs.get("engine") == "c"
 
     # Test 3: Feature flag enabled but unsupported options - should use c engine
-    with patch("superset.commands.database.uploaders.csv_reader.pd") as mock_pd:
+    with patch(read_csv, wraps=pd.read_csv) as mock_read_csv:
         with patch(
             "superset.commands.database.uploaders.csv_reader.is_feature_enabled"
         ) as mock_flag:
             mock_flag.return_value = True
-            mock_pd.__version__ = "2.0.0"
-            mock_pd.read_csv = MagicMock(return_value=pd.DataFrame({"col1": [1, 2, 3]}))
-            mock_pd.DataFrame = pd.DataFrame
 
             # Create reader with date parsing (unsupported by pyarrow)
             csv_reader_with_dates = CSVReader(
@@ -1151,51 +1141,47 @@ def test_csv_reader_engine_selection():
             csv_reader_with_dates.file_to_dataframe(file)
 
             # Check that c engine is selected due to unsupported options
-            call_kwargs = mock_pd.read_csv.call_args[1]
+            call_kwargs = mock_read_csv.call_args[1]
             assert call_kwargs.get("engine") == "c"
 
 
 def test_csv_reader_low_memory_setting():
     """Test that low_memory is set to False."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import patch
 
     csv_reader = CSVReader(
         options=CSVReaderOptions(),
     )
 
-    with patch("superset.commands.database.uploaders.csv_reader.pd") as mock_pd:
-        mock_pd.__version__ = "2.0.0"
-        mock_pd.read_csv = MagicMock(return_value=pd.DataFrame({"col1": [1, 2, 3]}))
-        mock_pd.DataFrame = pd.DataFrame
-
+    with patch(
+        "superset.commands.database.uploaders.csv_reader.pd.read_csv",
+        wraps=pd.read_csv,
+    ) as mock_read_csv:
         file = create_csv_file([["col1"], ["1"], ["2"], ["3"]])
         csv_reader.file_to_dataframe(file)
 
         # Check that low_memory=False was set
-        call_kwargs = mock_pd.read_csv.call_args[1]
+        call_kwargs = mock_read_csv.call_args[1]
         assert call_kwargs.get("low_memory") is False
 
 
 def test_csv_reader_cache_dates_setting():
     """Test that cache_dates is set to True for performance."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import patch
 
     csv_reader = CSVReader(
         options=CSVReaderOptions(column_dates=["date_col"]),
     )
 
-    with patch("superset.commands.database.uploaders.csv_reader.pd") as mock_pd:
-        mock_pd.__version__ = "2.0.0"
-        mock_pd.read_csv = MagicMock(
-            return_value=pd.DataFrame({"date_col": ["2023-01-01"]})
-        )
-        mock_pd.DataFrame = pd.DataFrame
-
+    with patch(
+        "superset.commands.database.uploaders.csv_reader.pd.read_csv",
+        wraps=pd.read_csv,
+    ) as mock_read_csv:
         file = create_csv_file([["date_col"], ["2023-01-01"]])
         csv_reader.file_to_dataframe(file)
 
         # Check that cache_dates=True was set
-        call_kwargs = mock_pd.read_csv.call_args[1]
+        call_kwargs = mock_read_csv.call_args[1]
         assert call_kwargs.get("cache_dates") is True
 
 
@@ -1450,3 +1436,164 @@ def test_csv_reader_chunk_concatenation_error_warning(caplog):
             "inconsistent date parsing across chunks" in record.message
             for record in caplog.records
         )
+
+
+@pytest.fixture
+def small_chunks(app):
+    """Read uploads 10 rows at a time, so a short file spans several chunks."""
+    from unittest.mock import patch
+
+    with patch.dict(app.config, {"READ_CSV_CHUNK_SIZE": 10}):
+        yield
+
+
+def test_csv_reader_keeps_leading_zeros_across_chunks(small_chunks):
+    """
+    A column that looks numeric in the first chunk but has text further down
+    must be read as text in every row, not as numbers in the first chunk only.
+    """
+    data = [["id", "code", "phone"]]
+    for i in range(30):
+        data.append([str(i), "A07" if i == 25 else "007", "0612345678"])
+    data[-1][2] = "+91 98765"  # The last row makes "phone" a text column too
+
+    df = CSVReader(options=CSVReaderOptions()).file_to_dataframe(create_csv_file(data))
+
+    assert df["code"].tolist() == ["007"] * 25 + ["A07"] + ["007"] * 4
+    assert df["phone"].tolist() == ["0612345678"] * 29 + ["+91 98765"]
+    assert df["id"].tolist() == list(range(30))
+
+
+def test_csv_reader_keeps_scientific_looking_codes_across_chunks(small_chunks):
+    """Product codes like 1E5 must not become 100000.0 in the first chunk."""
+    data = [["sku"]] + [["1E5"]] * 15 + [["XK9"]]
+
+    df = CSVReader(options=CSVReaderOptions()).file_to_dataframe(create_csv_file(data))
+
+    assert df["sku"].tolist() == ["1E5"] * 15 + ["XK9"]
+
+
+def test_csv_reader_keeps_index_column_consistent_across_chunks(small_chunks):
+    """The index column gets the same treatment as the other columns."""
+    data = [["code", "value"]]
+    for i in range(20):
+        data.append(["A07" if i == 15 else f"{i:03d}", str(i)])
+
+    df = CSVReader(
+        options=CSVReaderOptions(index_column="code"),
+    ).file_to_dataframe(create_csv_file(data))
+
+    assert df.index.name == "code"
+    assert df.index[0] == "000"
+    assert df.index[15] == "A07"
+
+
+def test_csv_reader_matches_single_read_across_chunks(small_chunks):
+    """Reading in chunks gives the same values as one pd.read_csv call."""
+    data = [["code", "amount", "flag"]]
+    for i in range(25):
+        data.append(["X1" if i == 20 else "010", str(i), "True"])
+    file = create_csv_file(data)
+    expected = pd.read_csv(io.BytesIO(file.stream.getvalue()))
+
+    df = CSVReader(options=CSVReaderOptions()).file_to_dataframe(file)
+
+    assert df["code"].tolist() == expected["code"].tolist()
+    assert df["amount"].tolist() == expected["amount"].tolist()
+    assert df["flag"].tolist() == expected["flag"].tolist()
+
+
+def test_csv_reader_reads_consistent_file_once(small_chunks):
+    """
+    A second read only happens when chunks disagree. Whole numbers in one chunk
+    and decimals or blanks in another are not a disagreement.
+    """
+    from unittest.mock import patch
+
+    data = [["id", "score"]]
+    for i in range(25):
+        data.append([str(i), "" if i >= 20 else str(i)])
+
+    with patch(
+        "superset.commands.database.uploaders.csv_reader.pd.read_csv",
+        wraps=pd.read_csv,
+    ) as mock_read_csv:
+        df = CSVReader(options=CSVReaderOptions()).file_to_dataframe(
+            create_csv_file(data)
+        )
+
+    assert mock_read_csv.call_count == 1
+    assert df["score"].iloc[0] == 0
+    assert df["score"].isna().sum() == 5
+
+
+def test_csv_reader_rereads_mixed_file_once(small_chunks):
+    """A file with a mixed column is read twice, and no more."""
+    from unittest.mock import patch
+
+    data = [["code"]] + [["007"]] * 15 + [["A07"]]
+
+    with patch(
+        "superset.commands.database.uploaders.csv_reader.pd.read_csv",
+        wraps=pd.read_csv,
+    ) as mock_read_csv:
+        CSVReader(options=CSVReaderOptions()).file_to_dataframe(create_csv_file(data))
+
+    assert mock_read_csv.call_count == 2
+    assert mock_read_csv.call_args[1]["dtype"]["code"] == "str"
+
+
+def test_csv_reader_uses_one_date_format_across_chunks(small_chunks):
+    """
+    Each chunk must not guess its own date format. Here the first chunk holds
+    only days up to 12, so on its own it would be read month first, while
+    the second chunk would be read day first.
+    """
+    days = [f"{day:02d}/02/2024" for day in range(1, 11)]  # 01/02 .. 10/02
+    days += [f"{day:02d}/02/2024" for day in range(13, 23)]  # 13/02 .. 22/02
+    data = [["day"]] + [[day] for day in days]
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"]),
+    ).file_to_dataframe(create_csv_file(data))
+    # Without "day first", the dates don't all fit one format, so they stay
+    # as text, as with a single read; none of them is silently swapped
+    assert df["day"].tolist() == days
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"], day_first=True),
+    ).file_to_dataframe(create_csv_file(data))
+    assert pd.api.types.is_datetime64_any_dtype(df["day"])
+    assert [d.strftime("%d/%m/%Y") for d in df["day"]] == days
+
+
+def test_csv_reader_parses_date_index_across_chunks(small_chunks):
+    """A date column that is also the index column is parsed too."""
+    data = [["day", "value"]]
+    for i in range(15):
+        data.append([f"2024-01-{i + 1:02d}", str(i)])
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"], index_column="day"),
+    ).file_to_dataframe(create_csv_file(data))
+
+    assert df.index.name == "day"
+    assert df.index[14] == pd.Timestamp("2024-01-15")
+
+
+def test_csv_reader_dates_survive_encoding_retry(small_chunks):
+    """
+    Detecting the encoding reads the file again with the same options, so the
+    date columns must still be parsed on that second try.
+    """
+    rows = ["name,day"] + [f"caf\xe9{i},2024-01-{i + 1:02d}" for i in range(15)]
+    file = FileStorage(
+        stream=io.BytesIO("\n".join(rows).encode("latin-1")), filename="t.csv"
+    )
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"]),
+    ).file_to_dataframe(file)
+
+    assert df["name"].iloc[0] == "caf\xe90"
+    assert df["day"].iloc[14] == pd.Timestamp("2024-01-15")
