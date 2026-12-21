@@ -4912,3 +4912,28 @@ def test_escape_value_bigquery_parameterless_execution(value: str) -> None:
 
     # Use the same parameterless path as cursor.execute(query).
     assert _format_operation(rendered, None)[0] == f"SELECT '{value}' AS value"
+
+
+@pytest.mark.parametrize("value", ["50%", "%s", "a%%b"])
+def test_escape_value_databend_parameterless_execution(value: str) -> None:
+    """Databend's cursor halves ``%%`` even without parameters."""
+    pytest.importorskip("databend_sqlalchemy")
+    from unittest.mock import MagicMock
+
+    from databend_sqlalchemy.connector import Cursor
+    from databend_sqlalchemy.databend_dialect import DatabendDialect
+
+    from superset.db_engine_specs.databend import DatabendEngineSpec
+
+    with current_app.test_request_context(query_string={"pct": value}):
+        cache = ExtraCache(dialect=DatabendDialect())
+        rendered = f"SELECT '{cache.url_param('pct')}' AS value"
+
+    class Inner:
+        def execute(self, query: str) -> None:
+            self.query = query
+
+    cursor = Cursor.__new__(Cursor)
+    cursor.inner = Inner()
+    DatabendEngineSpec.execute(cursor, rendered, MagicMock())
+    assert cursor.inner.query == f"SELECT '{value}' AS value"

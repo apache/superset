@@ -233,6 +233,23 @@ class DatabendEngineSpec(BasicParametersMixin, DatabendBaseEngineSpec):
     }
 
     @classmethod
+    def execute(
+        cls,
+        cursor: Any,
+        query: str,
+        database: Database,
+        **kwargs: Any,
+    ) -> None:
+        """
+        Execute a SQL query, keeping its percent signs as written.
+
+        The query is final SQL with no parameters, but ``databend-sqlalchemy``'s
+        cursor still replaces ``%%`` with ``%`` even when ``execute`` receives no
+        parameters, so percent signs are doubled first.
+        """
+        super().execute(cursor, query.replace("%", "%%"), database, **kwargs)
+
+    @classmethod
     def get_dbapi_exception_mapping(cls) -> dict[type[Exception], type[Exception]]:
         return {NewConnectionError: SupersetDBAPIDatabaseError}
 

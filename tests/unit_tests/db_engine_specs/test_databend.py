@@ -323,3 +323,48 @@ def test_parameters_round_trip(encryption: bool) -> None:
     assert parameters["host"] == "localhost"
     assert parameters["port"] == 443
     assert parameters["query"] == {"warehouse": "wh1"}
+
+
+@pytest.mark.parametrize(
+    "sql,expected_cursor_sql",
+    [
+        ("SELECT '50%' AS value", "SELECT '50%%' AS value"),
+        ("SELECT '%s' AS value", "SELECT '%%s' AS value"),
+        ("SELECT 'a%%b' AS value", "SELECT 'a%%%%b' AS value"),
+        ("SELECT '%%%' AS value", "SELECT '%%%%%%' AS value"),
+    ],
+)
+def test_execute_escapes_percent_signs(sql: str, expected_cursor_sql: str) -> None:
+    """``DatabendEngineSpec.execute`` doubles ``%`` before passing SQL to the cursor."""
+    from superset.db_engine_specs.databend import DatabendEngineSpec
+
+    database = Mock()
+    cursor = Mock()
+
+    DatabendEngineSpec.execute(cursor, sql, database)
+
+    cursor.execute.assert_called_once_with(expected_cursor_sql)
+
+
+@pytest.mark.parametrize("value", ["50%", "%s", "a%%b", "%%%", "%(value)s"])
+def test_execute_keeps_percent_signs_with_databend_cursor(value: str) -> None:
+    """
+    Databend's cursor replaces ``%%`` with ``%`` even when no parameters are
+    passed, so ``DatabendEngineSpec.execute`` must preserve literal percents.
+    """
+    pytest.importorskip("databend_sqlalchemy")
+    from databend_sqlalchemy.connector import Cursor
+
+    from superset.db_engine_specs.databend import DatabendEngineSpec
+
+    class Inner:
+        def execute(self, query: str) -> None:
+            self.query = query
+
+    cursor = Cursor.__new__(Cursor)
+    cursor.inner = Inner()
+    sql = f"SELECT '{value}' AS value"
+
+    DatabendEngineSpec.execute(cursor, sql, Mock())
+
+    assert cursor.inner.query == sql
