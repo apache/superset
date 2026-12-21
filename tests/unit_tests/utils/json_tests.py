@@ -843,6 +843,35 @@ def test_get_sensitive_field_hints_agree_with_paths() -> None:
     )
 
 
+def test_sensitive_paths_are_parsed_once() -> None:
+    """
+    Each sensitive JSONPath is parsed once and the parsed expression is reused,
+    without one payload's matches leaking into the next.
+    """
+    json._parse_sensitive_path.cache_clear()
+    sensitive_fields = {"$.password", "$.credentials.user_token"}
+
+    with patch("superset.utils.json.parse", wraps=json.parse) as parse:
+        for secret in ("FIRST", "SECOND"):
+            payload = {"password": secret, "credentials": {"user_token": secret}}
+            redacted = json.redact_sensitive(payload, sensitive_fields)
+            assert redacted == {
+                "password": PASSWORD_MASK,
+                "credentials": {"user_token": PASSWORD_MASK},
+            }
+            assert json.reveal_sensitive(payload, redacted, sensitive_fields) == (
+                payload
+            )
+            assert sorted(json.get_masked_fields(redacted, sensitive_fields)) == [
+                "$.credentials.user_token",
+                "$.password",
+            ]
+
+    assert sorted(call.args[0] for call in parse.call_args_list) == sorted(
+        sensitive_fields
+    )
+
+
 def test_reveal_sensitive_missing_in_old_payload() -> None:
     """
     Test that a masked value with no counterpart in the old payload is passed

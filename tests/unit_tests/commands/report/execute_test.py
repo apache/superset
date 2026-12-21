@@ -53,7 +53,6 @@ from superset.commands.report.exceptions import (
 )
 from superset.commands.report.execute import (
     _should_build_execution_context,
-    _without_window_row_limit,
     AsyncExecuteReportScheduleCommand,
     BaseReportState,
     log_report_delivery_phase,
@@ -65,6 +64,7 @@ from superset.commands.report.execute import (
 )
 from superset.commands.report.execution_claim import normalize_window
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+from superset.common.unpaged_queries import _without_window_row_limit
 from superset.daos.report import (
     REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
     REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
@@ -7873,19 +7873,29 @@ def test_send_refuses_a_report_whose_filter_was_deleted(
     send.assert_not_called()
 
 
-def test_send_refuses_a_report_whose_tab_was_deleted(
+@with_feature_flags(ALERT_REPORT_TABS=True)
+def test_send_does_not_refuse_over_a_deleted_tab(
     mocker: MockerFixture,
 ) -> None:
-    state = _reference_report_state(mocker, ["dashboard tab TAB-deleted"])
+    """A deleted tab is not asked about, even with ``ALERT_REPORT_TABS`` on.
+
+    A deleted filter changes the numbers that are sent, which is what makes a
+    silent success wrong. A deleted tab only changes which part of the layout
+    is shown, and chart selection already falls back to the tabs the page
+    renders, so refusing over one would stop a report that still delivers the
+    right figures.
+    """
+    state = _reference_report_state(mocker, [])
     mocker.patch.object(BaseReportState, "_validate_recipients_policy")
     mocker.patch.object(BaseReportState, "_get_notification_content")
     send = mocker.patch.object(BaseReportState, "_send")
 
-    with pytest.raises(ReportScheduleDashboardReferenceMissingError) as exc_info:
-        state.send()
+    state.send()
 
-    assert "TAB-deleted" in str(exc_info.value)
-    send.assert_not_called()
+    state._report_schedule.missing_dashboard_references.assert_called_once_with(  # type: ignore[attr-defined]
+        include_tabs=False
+    )
+    send.assert_called_once()
 
 
 def test_send_proceeds_when_all_references_are_live(
