@@ -195,6 +195,10 @@ row-count completeness checks. Check the saved chart configuration, `fetch_row_l
 full-population claims. Distribution responses without operation metadata also
 report unknown totals and unverified coverage conservatively.
 
+`get_chart_data` reports `row_limit` and `limit_reached`; when `limit_reached` is
+true the result may be cut. `total_rows` is null when the first query may be cut. `ignored_extra_form_data_keys`
+lists `extra_form_data` keys that were accepted but not applied to the query.
+
 Chart configuration examples use plain number formats. Currency formatting should
 come from user instructions or verified source metadata, not a field name such
 as sales, revenue or CPC.
@@ -1353,7 +1357,9 @@ MCP_CACHE_CONFIG = {
 | `read_resource_ttl`  | `3600`    | Cache TTL for `resources/read`                              |
 | `get_prompt_ttl`     | `3600`    | Cache TTL for `prompts/get`                                 |
 | `call_tool_ttl`      | `3600`    | Cache TTL for `tools/call`                                  |
-| `max_item_size`      | `1048576` | Maximum cached item size in bytes (1 MB)                    |
+| `list_tools_enabled`, `list_resources_enabled`, `list_prompts_enabled`, `read_resource_enabled`, `get_prompt_enabled`, `call_tool_enabled` | Unset | Set to `False` to skip caching for the corresponding operation. |
+| `max_item_size`      | `1048576` | Items larger than this limit in bytes are never cached. |
+| `included_tools`     | Unset     | Only cache calls to the listed tools. An empty list disables tool-call caching. Exclusions take precedence. |
 | `excluded_tools`     | See above | Tools that are never cached (mutating or non-deterministic) |
 | `dangerously_share_cache_across_principals` | `False` | Must be `True` for caching to start. Cache keys don't include the requesting principal and cache hits are served ahead of authorization checks, so only set it when every request comes from the same principal. With `enabled` set and this key `False`, caching stays off and a warning is logged. |
 
@@ -1923,7 +1929,11 @@ on other datasource types even when their numeric IDs overlap.
 
 ## Trash Listing (Soft-Deleted Objects)
 
-When the `SOFT_DELETE` feature flag is enabled, deleting a chart, dashboard or dataset moves it to trash rather than removing it outright. The `list_charts`, `list_dashboards` and `list_datasets` tools accept a `deleted_state` parameter to surface those trashed objects:
+With `SOFT_DELETE` enabled, `delete_chart`, `delete_dashboard` and `delete_dataset` archive the object by moving it to **Recently archived** (trash). This is a soft delete. Use `restore_chart`, `restore_dashboard` or `restore_dataset` to bring it back. With `SOFT_DELETE` disabled, deletion is permanent.
+
+On a successful delete, `soft_deleted` is `true` for an archive and `false` for a permanent deletion. `get_instance_info` reports accessible menus but does not expose this flag. Confirm that soft delete is enabled before using a delete tool to archive an object.
+
+The `list_charts`, `list_dashboards` and `list_datasets` tools accept a `deleted_state` parameter to find archived objects.
 
 - `deleted_state="only"` — return only trashed objects
 - `deleted_state="include"` — return live and trashed objects together
@@ -2056,6 +2066,7 @@ The `generate_chart` tool dispatches each request, by its `chart_type`, to a reg
 | `histogram` | Histogram |
 | `box_plot` | Box Plot |
 | `heatmap_v2` | Heatmap |
+| `sankey_v2` | Sankey Chart |
 | `waterfall` | Waterfall Chart |
 | `gantt` | Gantt Chart |
 | `country_map` | Country Map |

@@ -32,6 +32,7 @@ from superset.exceptions import (
     SupersetErrorsException,
     SupersetGenericErrorException,
     SupersetParseError,
+    SupersetSecurityException,
 )
 from superset.models.core import Database
 from superset.models.sql_lab import Query
@@ -123,6 +124,16 @@ class ExecuteSqlCommand(BaseCommand):
         except (SupersetErrorException, SupersetErrorsException):
             # to make sure we raising the original
             # SupersetErrorsException || SupersetErrorsException
+            raise
+        except QueryIsForbiddenToAccessException as ex:
+            # A security denial is raised as it is, so the API answers it with
+            # 403; any other failure of the access check stays a 500.
+            if isinstance(ex.exception, SupersetSecurityException):
+                raise
+            raise SqlLabException(self._execution_context, exception=ex) from ex
+        except SqlLabException:
+            # Already a SQL Lab error (such as a template that fails to
+            # render), so it keeps its own status and payload.
             raise
         except Exception as ex:
             raise SqlLabException(self._execution_context, exception=ex) from ex
