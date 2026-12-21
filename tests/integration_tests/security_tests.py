@@ -43,7 +43,7 @@ from superset.security.guest_token import (
     GuestTokenRlsRule,
     GuestTokenUser,
 )
-from superset.sql.parse import Table
+from superset.sql.parse import process_jinja_sql, Table
 from superset.utils.core import (
     DatasourceType,
     backend,
@@ -342,7 +342,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -384,7 +383,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -399,7 +397,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is not None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -438,7 +435,6 @@ class TestRolePermission(SupersetTestCase):
             )
             is None
         )
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "database_access", f"[tmp_db2].(id:{tmp_db1.id})"
@@ -523,7 +519,6 @@ class TestRolePermission(SupersetTestCase):
             is None
         )
 
-        # Assert that the db permission was updated
         assert (
             security_manager.find_permission_view_menu(
                 "datasource_access", f"[tmp_db2].[tmp_table1](id:{table1.id})"
@@ -2130,7 +2125,7 @@ class TestSecurityManager(SupersetTestCase):
         with self.assertRaises(SupersetSecurityException):  # noqa: PT027
             security_manager.raise_for_access(query=query, force_dataset_match=True)
 
-    @patch("superset.security.manager.process_jinja_sql")
+    @patch("superset.security.manager.process_jinja_sql", wraps=process_jinja_sql)
     @patch("superset.connectors.sqla.models.SqlaTable.query_datasources_by_name")
     @patch("superset.security.SupersetSecurityManager.is_editor")
     @patch("superset.security.SupersetSecurityManager.can_access")
@@ -2142,13 +2137,9 @@ class TestSecurityManager(SupersetTestCase):
         mock_process_jinja,
     ):
         """
-        Re-validation (results fetch, CSV export, streaming export) does not
-        carry template_params, so the security manager parses
-        ``executed_sql`` (the rendered SQL that actually ran) when it is set
-        to keep the table set aligned with the execute-time check.
+        Results fetch and export lack the original template parameters. Parse
+        the executed SQL directly and scan the source only for partition macros.
         """
-        from superset.sql.parse import JinjaSQLResult, SQLScript
-
         query = Mock(
             database=get_example_database(),
             schema="bar",
@@ -2156,22 +2147,19 @@ class TestSecurityManager(SupersetTestCase):
             executed_sql="SELECT * FROM bar.foo",
             catalog=None,
         )
-        mock_process_jinja.return_value = JinjaSQLResult(
-            script=SQLScript("SELECT * FROM bar.foo", "postgresql"),
-            tables=set(),
-        )
         mock_query_datasources.return_value = []
         mock_can_access.return_value = False
         mock_is_editor.return_value = False
 
-        security_manager.raise_for_access(query=query, force_dataset_match=True)
+        with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+            security_manager.raise_for_access(query=query, force_dataset_match=True)
 
-        # executed_sql is checked as already-rendered text, not re-rendered
-        assert (
-            mock_process_jinja.call_args.kwargs["rendered_sql"]
-            == "SELECT * FROM bar.foo"
+        mock_process_jinja.assert_called_once_with(
+            query.sql, query.database, partition_macros_only=True
         )
-        assert mock_process_jinja.call_args.args[2] is None
+        mock_query_datasources.assert_called_once()
+        assert mock_query_datasources.call_args.args[1] == "foo"
+        assert mock_query_datasources.call_args.kwargs["schema"] == "bar"
 
     @patch("superset.connectors.sqla.models.SqlaTable.query_datasources_by_name")
     @patch("superset.security.SupersetSecurityManager.is_editor")

@@ -17,15 +17,35 @@
 import re
 from typing import Any, Mapping, Union
 
-from marshmallow import fields, post_dump, post_load, pre_load, Schema, validates
+from marshmallow import (
+    fields,
+    post_dump,
+    post_load,
+    pre_load,
+    Schema,
+    validates,
+    validates_schema,
+)
 from marshmallow.validate import Length, OneOf, ValidationError
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.exceptions import SupersetException
 from superset.subjects.schemas import SubjectReferenceField, SubjectResponseSchema
 from superset.tags.models import TagType
+from superset.time_range_limits.policy import (
+    check_stricter_than_global,
+    imported_dashboard_errors,
+    limits_errors,
+    limits_shape_error,
+    parse_time_range_limits,
+    parse_written_policy,
+    stored_limits,
+    TIME_RANGE_LIMITS_KEY,
+    TimeRangeLimitsInvalidError,
+)
 from superset.utils import json
 from superset.utils.date_parser import get_since_until
+from superset.utils.i18n import is_asset_translation_enabled, translate_many
 from superset.utils.schema import (
     DiscardIsManagedExternallyMixin,
     validate_external_url,
@@ -68,6 +88,13 @@ description_description = "A description for the dashboard."
 localized_title_description = (
     "The dashboard title resolved for the viewer's locale (read-only). "
     "Falls back to dashboard_title when no translation applies."
+)
+localized_native_filter_names_description = (
+    "Native filter names resolved for the viewer's locale, as a mapping of "
+    "filter id to translated name (read-only). Only filters whose name actually "
+    "translates are included; the canonical name in json_metadata is unchanged "
+    "and remains what the filters-config modal edits. Null when asset-metadata "
+    "translation is disabled or nothing translates."
 )
 slug_description = "Unique identifying part for the web address of the dashboard."
 editors_description = (
@@ -122,11 +149,21 @@ CUSTOM_TIME_PRESET_REGEX = re.compile(
 )
 
 
-def validate_json(value: Union[bytes, bytearray, str]) -> None:
+def validate_position_json(value: Union[bytes, bytearray, str]) -> None:
+    """
+    ``position_json`` holds the dashboard layout, a mapping of component id to
+    component. Every reader treats it as one, so a value that parses to a list,
+    ``null`` or a scalar is rejected here rather than stored. An empty value is
+    still accepted, as before.
+    """
+    if not value:
+        return
     try:
-        json.validate_json(value)
+        value_obj = json.loads(value)
     except json.JSONDecodeError as ex:
         raise ValidationError("JSON not valid") from ex
+    if not isinstance(value_obj, dict):
+        raise ValidationError("position_json must be a JSON object")
 
 
 def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
@@ -270,13 +307,19 @@ class DashboardJSONMetadataSchema(Schema):
             seen_presets.add(preset)
             try:
                 since, until = get_since_until(preset)
-            except (ValueError, OverflowError, SupersetException) as e:
+            except (ValueError, OverflowError) as e:
+                # A preset that matches the format can only fail to
+                # resolve by reaching back past the earliest
+                # representable date, e.g. "Last 9999 years" or
+                # "Last 9999 quarters".
+                raise ValidationError(
+                    f"Time range preset '{preset}' reaches before year 1. "
+                    "Use a smaller number or a smaller unit."
+                ) from e
+            except SupersetException as e:
                 raise ValidationError(
                     f"Invalid time range preset '{preset}': {e}"
                 ) from e
-            # A preset that matches the format can only fail to resolve by
-            # reaching back past the earliest representable date, e.g.
-            # "Last 9999 years" or "Last 9999 quarters".
             if since is None or until is None or since >= until:
                 raise ValidationError(
                     f"Time range preset '{preset}' reaches before year 1. "
@@ -292,6 +335,7 @@ class DashboardJSONMetadataSchema(Schema):
         allow_none=True,
         validate=OneOf(["default", "force_on", "force_off"]),
     )
+    time_range_limits = fields.Raw(allow_none=True)
 
     @pre_load
     def remove_show_native_filters(  # pylint: disable=unused-argument
@@ -330,6 +374,34 @@ class ThemeSchema(Schema):
     json_data = fields.String()
 
 
+def _native_filter_ids_by_name(json_metadata: str | None) -> dict[str, list[str]]:
+    """Parse ``json_metadata`` into ``{canonical_name: [filter_id, ...]}``.
+
+    Tolerant of absent or malformed metadata -- returns an empty mapping rather
+    than raising, so a bad blob never breaks serialization.
+    """
+    try:
+        metadata = json.loads(json_metadata or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(metadata, dict):
+        return {}
+
+    configuration = metadata.get("native_filter_configuration") or []
+    if not isinstance(configuration, list):
+        return {}
+
+    ids_by_name: dict[str, list[str]] = {}
+    for native_filter in configuration:
+        if not isinstance(native_filter, dict):
+            continue
+        name = native_filter.get("name")
+        filter_id = native_filter.get("id")
+        if isinstance(name, str) and name and isinstance(filter_id, str):
+            ids_by_name.setdefault(name, []).append(filter_id)
+    return ids_by_name
+
+
 class DashboardGetResponseSchema(Schema):
     id = fields.Int()
     slug = fields.String()
@@ -341,6 +413,12 @@ class DashboardGetResponseSchema(Schema):
         dump_only=True,
         allow_none=True,
         metadata={"description": localized_title_description},
+    )
+    localized_native_filter_names = fields.Method(
+        "get_localized_native_filter_names",
+        dump_only=True,
+        allow_none=True,
+        metadata={"description": localized_native_filter_names_description},
     )
     thumbnail_url = fields.String(allow_none=True)
     published = fields.Boolean()
@@ -367,6 +445,46 @@ class DashboardGetResponseSchema(Schema):
     uuid = fields.UUID(allow_none=True)
     description = fields.String(allow_none=True)
 
+    def get_localized_native_filter_names(self, obj: Any) -> dict[str, str] | None:
+        """Resolve native filter names for the viewer's locale, by filter id.
+
+        The names live in ``json_metadata.native_filter_configuration[].name``,
+        which round-trips through the save path, so -- like ``localized_title``
+        -- the translation cannot live there. It rides alongside as a read-only
+        ``{filter_id: localized_name}`` map that the dashboard hydrate overlays
+        for display; the canonical name is untouched and stays what the
+        filters-config modal edits.
+
+        Returns ``None`` when translation is disabled, the metadata is absent or
+        malformed, or nothing actually translates, so single-language and
+        untranslated dashboards add no payload.
+        """
+        if not is_asset_translation_enabled():
+            return None
+
+        # Map canonical name -> the filter ids carrying it; one name may be
+        # reused across filters, and translate_many dedupes the hook call.
+        ids_by_name = _native_filter_ids_by_name(getattr(obj, "json_metadata", None))
+        if not ids_by_name:
+            return None
+
+        resolved = translate_many(
+            ids_by_name.keys(),
+            model_name="NativeFilter",
+            field_name="name",
+        )
+
+        localized: dict[str, str] = {}
+        for name, filter_ids in ids_by_name.items():
+            translated = resolved.get(name)
+            # Only carry genuine translations; a value equal to the canonical
+            # name is what the frontend already shows from json_metadata.
+            if translated and translated != name:
+                for filter_id in filter_ids:
+                    localized[filter_id] = translated
+
+        return localized or None
+
     # pylint: disable=unused-argument
     @post_dump()
     def post_dump(self, serialized: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
@@ -381,7 +499,27 @@ class DashboardGetResponseSchema(Schema):
             del serialized["changed_by"]
             serialized.pop("editors", None)
             serialized.pop("viewers", None)
+            if "json_metadata" in serialized:
+                serialized["json_metadata"] = _without_time_range_limits(
+                    serialized["json_metadata"]
+                )
         return serialized
+
+
+def _without_time_range_limits(json_metadata: Any) -> Any:
+    """
+    ``json_metadata`` without the stored time range limits, which an embedded
+    guest reads through the dashboard limits endpoint instead. Metadata that is
+    not a JSON object, or has no limits, is handed back untouched.
+    """
+    try:
+        metadata = json.loads(json_metadata)
+    except (TypeError, ValueError, RecursionError):
+        return json_metadata
+    if not isinstance(metadata, dict) or "time_range_limits" not in metadata:
+        return json_metadata
+    del metadata["time_range_limits"]
+    return json.dumps(metadata)
 
 
 class DatabaseSchema(Schema):
@@ -517,7 +655,28 @@ class BaseDashboardSchema(Schema):
         return data
 
 
-class DashboardPostSchema(BaseDashboardSchema):
+class TimeRangeLimitsMixin:
+    """
+    Checks the shape of ``json_metadata.time_range_limits`` on a write. The
+    units are checked by the command, which knows the stored policy.
+    """
+
+    # pylint: disable=unused-argument
+    @validates_schema(skip_on_field_errors=True)
+    def validate_time_range_limits(self, data: dict[str, Any], **kwargs: Any) -> None:
+        if not (json_metadata := data.get("json_metadata")):
+            return
+        try:
+            parse_time_range_limits(
+                json.loads(json_metadata).get(TIME_RANGE_LIMITS_KEY), check_units=False
+            )
+        except TimeRangeLimitsInvalidError as ex:
+            raise ValidationError(
+                limits_shape_error("json_metadata.time_range_limits", ex)
+            ) from ex
+
+
+class DashboardPostSchema(TimeRangeLimitsMixin, BaseDashboardSchema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
@@ -539,7 +698,8 @@ class DashboardPostSchema(BaseDashboardSchema):
         SubjectReferenceField(metadata={"description": viewers_description})
     )
     position_json = fields.String(
-        metadata={"description": position_json_description}, validate=validate_json
+        metadata={"description": position_json_description},
+        validate=validate_position_json,
     )
     css = fields.String(
         metadata={"description": css_description}, validate=validate_css
@@ -563,7 +723,7 @@ class DashboardPostSchema(BaseDashboardSchema):
     uuid = fields.UUID(allow_none=True)
 
 
-class DashboardCopySchema(Schema):
+class DashboardCopySchema(TimeRangeLimitsMixin, Schema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
@@ -590,9 +750,106 @@ class DashboardCopySchema(Schema):
             "description": "Whether or not to also copy all charts on the dashboard"
         }
     )
+    adjust_time_ranges = fields.Boolean(
+        load_default=False,
+        metadata={
+            "description": "Apply the changes the copy's time ranges need to fit "
+            "the time range limits. Without it, a copy that needs them answers 422 "
+            "with the changes in time_range_adjustments, and nothing is copied."
+        },
+    )
+    time_range_adjustments_fingerprint = fields.String(
+        load_default=None,
+        allow_none=True,
+        metadata={
+            "description": "The time_range_adjustments_fingerprint of the 422 the "
+            "caller agreed to. With it, adjust_time_ranges applies only those "
+            "changes and answers a new 422 if they changed since; without it, "
+            "adjust_time_ranges applies whatever changes are needed."
+        },
+    )
 
 
-class DashboardPutSchema(DiscardIsManagedExternallyMixin, BaseDashboardSchema):
+class TimeRangeAdjustmentSchema(Schema):
+    kind = fields.String(metadata={"description": "time_range_limit or filter_default"})
+    dashboard = fields.String(metadata={"description": "Dashboard title"})
+    dashboard_key = fields.String(
+        metadata={
+            "description": "The source dashboard's UUID on a copy, the imported "
+            "dashboard's UUID on an import"
+        }
+    )
+    file = fields.String(
+        allow_none=True, metadata={"description": "Import file of the dashboard"}
+    )
+    name = fields.String(
+        metadata={"description": "Dashboard title for a rule, filter name otherwise"}
+    )
+    filter_id = fields.String(
+        allow_none=True, metadata={"description": "Native filter id"}
+    )
+    field = fields.String(
+        metadata={
+            "description": "max_span, max_look_back or max_look_forward for a rule; "
+            "default or applied_range for a filter"
+        }
+    )
+    old = fields.Raw(allow_none=True, metadata={"description": "Stored value"})
+    new = fields.Raw(allow_none=True, metadata={"description": "Value saved"})
+    old_label = fields.String(metadata={"description": "Stored value in words"})
+    new_label = fields.String(metadata={"description": "Value saved in words"})
+
+
+FINGERPRINT_DESCRIPTION = (
+    "Send back with adjust_time_ranges to agree to exactly these changes"
+)
+
+
+class TimeRangeAdjustmentsResponseSchema(Schema):
+    message = fields.Raw(
+        metadata={
+            "description": "The changes, in words, and how to agree to them; for "
+            "invalid parameters, a map of fields to their errors instead",
+            "oneOf": [{"type": "string"}, {"type": "object"}],
+        }
+    )
+    time_range_adjustments = fields.List(fields.Nested(TimeRangeAdjustmentSchema))
+    time_range_adjustments_fingerprint = fields.String(
+        metadata={"description": FINGERPRINT_DESCRIPTION}
+    )
+
+
+class TimeRangeAdjustmentsFileSchema(Schema):
+    time_range_adjustments = fields.List(fields.Nested(TimeRangeAdjustmentSchema))
+
+
+class TimeRangeAdjustmentsImportErrorItemSchema(Schema):
+    message = fields.String()
+    error_type = fields.String()
+    level = fields.String()
+    extra = fields.Dict(
+        keys=fields.String(),
+        values=fields.Nested(TimeRangeAdjustmentsFileSchema),
+        metadata={
+            "description": "When time ranges need changes: each dashboard file "
+            "mapped to its changes, and the fingerprint",
+            "properties": {
+                "time_range_adjustments_fingerprint": {
+                    "type": "string",
+                    "description": FINGERPRINT_DESCRIPTION,
+                }
+            },
+        },
+    )
+
+
+class TimeRangeAdjustmentsImportErrorSchema(Schema):
+    errors = fields.List(fields.Nested(TimeRangeAdjustmentsImportErrorItemSchema))
+
+
+class DashboardPutSchema(
+    TimeRangeLimitsMixin, DiscardIsManagedExternallyMixin, BaseDashboardSchema
+):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
@@ -620,7 +877,7 @@ class DashboardPutSchema(DiscardIsManagedExternallyMixin, BaseDashboardSchema):
     position_json = fields.String(
         metadata={"description": position_json_description},
         allow_none=True,
-        validate=validate_json,
+        validate=validate_position_json,
     )
     # Not validated here: a dashboard PUT sends the full object on every save
     # (renaming, moving a chart, editing a filter all resend the unchanged
@@ -679,6 +936,28 @@ class DashboardColorsConfigUpdateSchema(BaseDashboardSchema):
     color_scheme_domain = fields.List(fields.String(), allow_none=False)
 
 
+class DashboardTimeRangeLimitsPutSchema(Schema):
+    global_revision = fields.Integer(
+        allow_none=True,
+        metadata={"description": "Accepted and ignored: the global has no revisions."},
+    )
+    policy = fields.Raw(
+        required=True,
+        allow_none=True,
+        metadata={
+            "description": "The dashboard's time range limits, or null to remove them."
+        },
+    )
+
+    # pylint: disable=unused-argument
+    @validates_schema(skip_on_field_errors=True)
+    def validate_policy(self, data: dict[str, Any], **kwargs: Any) -> None:
+        try:
+            parse_time_range_limits(data["policy"])
+        except TimeRangeLimitsInvalidError as ex:
+            raise ValidationError(limits_shape_error("policy", ex)) from ex
+
+
 class DashboardScreenshotPostSchema(Schema):
     dataMask = fields.Dict(  # noqa: N815
         keys=fields.Str(),
@@ -696,6 +975,15 @@ class DashboardScreenshotPostSchema(Schema):
             (fields.Str(), fields.Str()),
         ),
         metadata={"description": "A list of tuples, each containing two strings."},
+    )
+    chartStates = fields.Dict(  # noqa: N815
+        allow_none=True,
+        metadata={
+            "description": (
+                "An object mapping chart ids to their client-side state, such as "
+                "table sort order, so the rendered screenshot matches the dashboard."
+            )
+        },
     )
 
 
@@ -741,6 +1029,47 @@ class ImportV1DashboardSchema(Schema):
     theme_id = fields.Integer(allow_none=True)
     extra = fields.Dict(allow_none=True, load_only=True)
 
+    @validates("metadata")
+    def validate_metadata(self, value: dict[str, Any], **kwargs: Any) -> None:
+        try:
+            parse_written_policy(value.get(TIME_RANGE_LIMITS_KEY))
+        except TimeRangeLimitsInvalidError as ex:
+            raise ValidationError(limits_shape_error(TIME_RANGE_LIMITS_KEY, ex)) from ex
+
+    # pylint: disable=unused-argument
+    @validates_schema(skip_on_field_errors=True)
+    def validate_stricter_than_global(
+        self, data: dict[str, Any], **kwargs: Any
+    ) -> None:
+        from superset.models.dashboard import Dashboard
+
+        raw = (data.get("metadata") or {}).get(TIME_RANGE_LIMITS_KEY)
+
+        def find_existing() -> Dashboard | None:
+            from superset.commands.importers.v1.utils import find_existing_for_import
+
+            # The row the import overwrites or restores, as import_dashboard finds it.
+            existing = find_existing_for_import(Dashboard, data["uuid"])
+            if existing is None and (slug := data.get("slug")) is not None:
+                existing = (
+                    db.session.query(Dashboard)
+                    .filter(Dashboard.slug == slug, Dashboard.deleted_at.is_(None))
+                    .one_or_none()
+                )
+            return existing
+
+        if errors := check_stricter_than_global(
+            parse_written_policy(raw), None, "dashboard"
+        ):
+            if (existing := find_existing()) is not None:
+                errors = imported_dashboard_errors(
+                    raw, stored_limits(existing.json_metadata)
+                )
+        if errors:
+            raise ValidationError(
+                {"metadata": limits_errors(TIME_RANGE_LIMITS_KEY, errors)}
+            )
+
 
 class EmbeddedDashboardConfigSchema(Schema):
     allowed_domains = fields.List(fields.String(), required=True)
@@ -785,6 +1114,7 @@ class CacheScreenshotSchema(Schema):
         fields.List(fields.Str(), validate=lambda x: len(x) == 2), required=False
     )
     permalinkKey = fields.Str(required=False)  # noqa: N815
+    chartStates = fields.Dict(required=False, allow_none=True)  # noqa: N815
 
 
 class DashboardExportXlsxPostSchema(Schema):
