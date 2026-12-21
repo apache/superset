@@ -382,7 +382,26 @@ class UserDAO(BaseDAO[User]):
         # user that is still running cannot then add a reference between the
         # cleanup below and the delete: an insert with a foreign key to this
         # row waits for the lock, and fails once the row is gone.
-        db.session.query(type(user)).filter_by(id=user.id).with_for_update().one()
+        active_now = (
+            db.session.query(type(user).active)
+            .filter_by(id=user.id)
+            .with_for_update()
+            .one()
+            .active
+        )
+        # ``check_can_delete`` skips the administrator count for a user loaded
+        # as inactive. If the account has been reactivated since, that skip was
+        # based on old data: another administrator may have been deleted in
+        # the meantime on the strength of this one being active. The row is
+        # locked now, so its flag can no longer change under this delete.
+        if active_now and not user.active:
+            raise UserDeletionBlockedError(
+                _(
+                    "%(username)s was changed while it was being deleted; "
+                    "reload and try again.",
+                    username=user.username,
+                )
+            )
         # A user whose audit column points at itself cannot be ordered for
         # DELETE (``CircularDependencyError``); clear those in the loaded object.
         for column_name in _SELF_REFERENCE_COLUMNS:

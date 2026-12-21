@@ -844,13 +844,15 @@ function ColumnCollectionTable({
                     source={t(
                       'The pattern of timestamp format. For strings use ' +
                         '[Python datetime string pattern](%(python_url)s) ' +
-                        'expression which needs to adhere to the ' +
-                        '[ISO 8601](%(iso_url)s) standard to ensure that the ' +
-                        'lexicographical ordering coincides with the ' +
-                        'chronological ordering. If the timestamp format does ' +
-                        'not adhere to the ISO 8601 standard you will need to ' +
-                        'define an expression and type for transforming the ' +
-                        'string into a date or timestamp. Note currently time ' +
+                        'expression. A pattern that adheres to the ' +
+                        '[ISO 8601](%(iso_url)s) standard works on every ' +
+                        'database, since its lexicographical ordering ' +
+                        'coincides with the chronological ordering. Other ' +
+                        'patterns, such as day/month/year, work on string ' +
+                        'columns in databases that can parse them, such as ' +
+                        'PostgreSQL; elsewhere you will need to define an ' +
+                        'expression and type for transforming the string ' +
+                        'into a date or timestamp. Note currently time ' +
                         'zones are not supported. If time is stored in epoch ' +
                         'format, put `epoch_s`, `epoch_ms` or `epoch_us`. If ' +
                         'no pattern is specified we fall back to using the ' +
