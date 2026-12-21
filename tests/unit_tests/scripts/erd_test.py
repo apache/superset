@@ -119,7 +119,9 @@ def test_many_to_many_labels_include_the_association_table() -> None:
     assert all(field["primary_key"] for field in person["fields"])
 
 
-def test_introspect_models_uses_fab_model_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_introspect_models_uses_fab_model_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class Base(DeclarativeBase):
         pass
 
