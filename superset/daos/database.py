@@ -36,11 +36,13 @@ except ImportError:
     BaseODPSError = None
 
 from superset import is_feature_enabled
+from superset.commands.database.exceptions import DatabaseInvalidError
 from superset.commands.database.ssh_tunnel.exceptions import SSHTunnelingNotEnabledError
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.base import BaseDAO, SKIP_VISIBILITY_FILTER_CLASSES
 from superset.databases.filters import DatabaseFilter
 from superset.databases.ssh_tunnel.models import SSHTunnel
+from superset.databases.utils import make_url_safe
 from superset.extensions import db
 from superset.models.core import Database, DatabaseUserOAuth2Tokens
 from superset.models.dashboard import Dashboard
@@ -308,15 +310,43 @@ class DatabaseDAO(BaseDAO[Database]):
             .all()
         )
 
+    @staticmethod
+    def _get_odps_schema_kwargs(uri: str, schema: str | None) -> dict[str, str]:
+        """
+        Build the keyword arguments that locate a table's schema for pyodps.
+
+        Mirrors how the pyodps SQLAlchemy dialect resolves the schema it reports:
+        with ``project_as_schema`` set in the URI the schema is a project name,
+        otherwise it's a schema inside the URI's project. Without a schema nothing
+        is passed, so pyodps falls back to the default one.
+        """
+        if not schema:
+            return {}
+        try:
+            query = dict(make_url_safe(uri).query)
+        except DatabaseInvalidError:
+            query = {}
+        project_as_schema = query.get("project_as_schema", "false")
+        if isinstance(project_as_schema, (list, tuple)):
+            project_as_schema = project_as_schema[-1] if project_as_schema else "false"
+        if str(project_as_schema).lower() != "false":
+            return {"project": schema}
+        return {"schema": schema}
+
     @classmethod
     def is_odps_partitioned_table(
-        cls, database: Database, table_name: str
+        cls, database: Database, table_name: str, schema: str | None = None
     ) -> tuple[bool, list[str]]:
         """
         This function is used to determine and retrieve
         partition information of the ODPS table.
         The return values are whether the partition
         table is partitioned and the names of all partition fields.
+
+        :param database: Database instance
+        :param table_name: Name of the table
+        :param schema: Schema the table lives in; when omitted, the table is
+            looked up in the project's default schema
         """
         if not database:
             raise ValueError("Database not found")
@@ -349,7 +379,9 @@ class DatabaseDAO(BaseDAO[Database]):
                 odps_options.read_timeout = timeout
             try:
                 odps_client = ODPS(access_id, access_key, project, endpoint=endpoint)
-                table = odps_client.get_table(table_name)
+                table = odps_client.get_table(
+                    table_name, **cls._get_odps_schema_kwargs(uri, schema)
+                )
                 if table.exist_partition:
                     partition_spec = table.table_schema.partitions
                     partition_fields = [partition.name for partition in partition_spec]

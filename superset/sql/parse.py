@@ -222,6 +222,8 @@ SQLGLOT_DIALECTS = {
     "oceanbase": Dialects.MYSQL,
     # "ocient": ???
     "odelasticsearch": OpenSearch,
+    # MaxCompute SQL is Hive-compatible: backtick-quoted identifiers, STRING type
+    "odps": Dialects.HIVE,
     "openobserve": Dialects.POSTGRES,
     "oracle": Dialects.ORACLE,
     "parseable": Dialects.POSTGRES,

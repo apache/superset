@@ -774,6 +774,30 @@ WHERE
     )
 
 
+def test_format_odps_keeps_backticks_and_string_type() -> None:
+    """
+    Test that formatting ODPS (MaxCompute) SQL keeps its identifier quoting and types.
+
+    The table preview formats the generated ``SELECT *``; a schema that needs
+    quoting, such as ``default``, has to stay backtick-quoted and ``STRING`` has
+    to stay ``STRING`` for MaxCompute to accept the query.
+    """
+    sql = (
+        "SELECT * FROM `default`.`my_table` WHERE CAST(pt AS STRING) LIKE '%' LIMIT 100"
+    )
+    assert (
+        SQLScript(sql, "odps").format()
+        == """
+SELECT
+  *
+FROM `default`.`my_table`
+WHERE
+  CAST(pt AS STRING) LIKE '%'
+LIMIT 100
+        """.strip()
+    )
+
+
 def test_format_oracle_group_by_keeps_explicit_expressions() -> None:
     """
     Test that formatting Oracle SQL doesn't rewrite ``GROUP BY`` to ordinals.

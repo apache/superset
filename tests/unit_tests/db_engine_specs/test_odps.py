@@ -186,6 +186,58 @@ def test_is_odps_partitioned_table_not_partitioned() -> None:
     assert result == (False, [])
 
 
+@pytest.mark.parametrize(
+    "uri, schema, expected_kwargs",
+    [
+        (
+            "odps://mykey:mysecret@myproject/?endpoint=http://service.odps.test",
+            "my_schema",
+            {"schema": "my_schema"},
+        ),
+        (
+            "odps://mykey:mysecret@myproject/?endpoint=http://service.odps.test",
+            None,
+            {},
+        ),
+        (
+            "odps://mykey:mysecret@myproject/?endpoint=http://service.odps.test"
+            "&project_as_schema=true",
+            "other_project",
+            {"project": "other_project"},
+        ),
+        (
+            "odps://mykey:mysecret@myproject/?endpoint=http://service.odps.test"
+            "&project_as_schema=false",
+            "my_schema",
+            {"schema": "my_schema"},
+        ),
+    ],
+)
+def test_is_odps_partitioned_table_passes_schema(
+    uri: str, schema: str | None, expected_kwargs: dict[str, str]
+) -> None:
+    """The table's schema reaches ``get_table``, the way the dialect resolves it."""
+    database = MagicMock()
+    database.backend = "odps"
+    database.sqlalchemy_uri = uri
+    database.password = "mysecret"  # noqa: S105
+
+    mock_partition = MagicMock()
+    mock_partition.name = "pt"
+    mock_table = MagicMock()
+    mock_table.exist_partition = True
+    mock_table.table_schema.partitions = [mock_partition]
+    mock_odps_client = MagicMock()
+    mock_odps_client.get_table.return_value = mock_table
+    mock_odps_class = MagicMock(return_value=mock_odps_client)
+
+    with patch("superset.daos.database.ODPS", mock_odps_class):
+        result = DatabaseDAO.is_odps_partitioned_table(database, "my_table", schema)
+
+    assert result == (True, ["pt"])
+    mock_odps_client.get_table.assert_called_once_with("my_table", **expected_kwargs)
+
+
 def test_odps_metadata_has_required_fields() -> None:
     """Regression test for #42980: OdpsEngineSpec must expose the four
     ``REQUIRED_FIELDS`` from ``lint_metadata.py`` so the DB picker renders
