@@ -1274,8 +1274,9 @@ def _drill_by_query_modified(query_context: "QueryContext") -> bool:
     ``granularity`` of a timeseries query, series-limit metrics and order-by
     terms. ``raise_for_access`` checks that the requested ``groupby`` is
     drillable; this checks the ``queries`` that are actually executed. SQL
-    extras, adhoc filters and annotation layers are not validated here, as on
-    every chartless path (see ``query_context_modified``). A request whose
+    extras are compared with the source chart separately (see
+    ``_chartless_sql_extras_modified``); adhoc filters and annotation layers
+    are not validated on chartless paths. A request whose
     source chart cannot be loaded or whose stored query context cannot be read
     is rejected.
     """
@@ -1507,8 +1508,8 @@ def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     the configured sort metric are rejected. Row-restricting clauses
     (``filter``/``extras``) are not constrained here: cross-filters
     legitimately reference other columns and they do not return column
-    values; that blind-inference surface is a separate concern shared with
-    the chart path.
+    values. ``extras.where``/``extras.having`` are compared with the filter's
+    configured pre-filters in ``_chartless_sql_extras_modified``.
     """
     form_data = query_context.form_data or {}
     if not (
@@ -2059,6 +2060,184 @@ def _add_dashboard_column_expressions(
         _add_column_sql_expressions(allowed, slc.params_dict)
 
 
+def _chart_allowed_extras(chart: "Slice") -> set[str]:
+    """
+    The ``extras.where``/``extras.having`` expressions ``chart`` was saved with
+    (see ``_collect_allowed_sql``), or an empty set when its params or stored
+    query context cannot be read.
+    """
+    try:
+        stored_query_context: Any = (
+            json.loads(cast(str, chart.query_context)) if chart.query_context else None
+        )
+        if not isinstance(chart.params_dict, dict):
+            return set()
+    except (ValueError, TypeError):  # json.JSONDecodeError is a ValueError
+        return set()
+    if stored_query_context is not None and not isinstance(stored_query_context, dict):
+        return set()
+    try:
+        return _collect_allowed_sql(chart, stored_query_context)[0]
+    except (AttributeError, TypeError):
+        # A stored query context whose ``queries`` have an unexpected shape.
+        return set()
+
+
+def _native_filter_allowed_extras(form_data: dict[str, Any]) -> set[str]:
+    """
+    The SQL pre-filter expressions configured on the native filter a request
+    names (``adhoc_filters`` of the filter in the dashboard's
+    ``native_filter_configuration``).
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.models.dashboard import Dashboard
+
+    allowed: set[str] = set()
+    native_filter_id = form_data.get("native_filter_id")
+    dashboard_id = form_data.get("dashboardId")
+    if not native_filter_id or not dashboard_id:
+        return allowed
+    dashboard = (
+        db.session.query(Dashboard).filter(Dashboard.id == dashboard_id).one_or_none()
+    )
+    if dashboard is None or not dashboard.json_metadata:
+        return allowed
+    try:
+        metadata = json.loads(dashboard.json_metadata)
+    except (TypeError, ValueError):
+        return allowed
+    if not isinstance(metadata, dict):
+        return allowed
+    for fltr in metadata.get("native_filter_configuration") or []:
+        if not isinstance(fltr, dict) or fltr.get("id") != native_filter_id:
+            continue
+        for adhoc_filter in fltr.get("adhoc_filters") or []:
+            if (
+                isinstance(adhoc_filter, dict)
+                and adhoc_filter.get("expressionType") == "SQL"
+                and isinstance(adhoc_filter.get("sqlExpression"), str)
+                and adhoc_filter["sqlExpression"]
+            ):
+                allowed.add(adhoc_filter["sqlExpression"])
+        # Filter ids are unique, so the matching filter is the only one.
+        break
+    return allowed
+
+
+def _dashboard_charts_allowed_extras(
+    query_context: "QueryContext", form_data: dict[str, Any]
+) -> set[str]:
+    """
+    The ``extras.where``/``extras.having`` expressions saved on the charts of
+    the requesting dashboard that use the request's datasource.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.models.dashboard import Dashboard
+
+    allowed: set[str] = set()
+    dashboard_id = form_data.get("dashboardId")
+    if not dashboard_id:
+        return allowed
+    dashboard = (
+        db.session.query(Dashboard).filter(Dashboard.id == dashboard_id).one_or_none()
+    )
+    if dashboard is None:
+        return allowed
+    for slc in dashboard.slices:
+        if _datasource_matches(
+            query_context.datasource, slc.datasource_id, slc.datasource_type
+        ):
+            allowed.update(_chart_allowed_extras(slc))
+    return allowed
+
+
+def _chartless_allowed_extras(query_context: "QueryContext") -> set[str]:
+    """
+    The ``extras.where``/``extras.having`` expressions a request with no
+    resolved chart may carry, by the kind of request:
+
+    * native filter (``NATIVE_FILTER`` type marker or ``native_filter_id``):
+      the SQL pre-filters configured on that filter;
+    * Drill By (``slice_id`` sentinel ``0`` plus a source ``chart_id``): what
+      the source chart was saved with;
+    * a named chart that did not resolve (a deck.gl layer chart reached
+      through its container): what that chart was saved with, plus what the
+      ``parent_slice_id`` container was saved with, since the container merges
+      its own filters into each layer's request (see ``Multi.tsx``);
+    * Drill to Detail (no ``slice_id``/``chart_id``): what the charts of the
+      requesting dashboard that use the request's datasource were saved with,
+      since the request does not say which chart it was opened from.
+
+    The baseline only decides which saved expressions a request may repeat;
+    whether the dashboard, chart and datasource are ones the guest may read is
+    still decided by ``raise_for_access``.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.models.slice import Slice
+
+    form_data = query_context.form_data or {}
+    if form_data.get("type") == "NATIVE_FILTER" or form_data.get("native_filter_id"):
+        return _native_filter_allowed_extras(form_data)
+
+    slice_id = form_data.get("slice_id")
+    chart_id: Any = (
+        _drill_by_source_chart_id(form_data) if slice_id == 0 else slice_id or None
+    )
+    if chart_id is None:
+        if slice_id is None and form_data.get("chart_id") is None:
+            return _dashboard_charts_allowed_extras(query_context, form_data)
+        return set()
+    chart_ids: list[Any] = [chart_id]
+    if slice_id != 0:
+        chart_ids.append(form_data.get("parent_slice_id"))
+    allowed: set[str] = set()
+    for candidate_id in chart_ids:
+        if not isinstance(candidate_id, int) or isinstance(candidate_id, bool):
+            continue
+        chart: Optional[Slice] = (
+            db.session.query(Slice).filter(Slice.id == candidate_id).one_or_none()
+        )
+        if chart is not None:
+            allowed.update(_chart_allowed_extras(chart))
+    return allowed
+
+
+def _chartless_sql_extras_modified(query_context: "QueryContext") -> bool:
+    """
+    Whether a request with no resolved chart carries ``extras.where`` /
+    ``extras.having`` SQL that nothing saved on the dashboard accounts for.
+
+    With a stored chart, ``_sql_filters_modified`` compares these extras with
+    what the chart was saved with. Without one, they are compared with the
+    saved configuration the request derives from instead (see
+    ``_chartless_allowed_extras``): the frontend builds every such request
+    from a saved native filter or a saved chart, so a legitimate request only
+    repeats expressions found there. The ``(1 = 0)`` empty-filter sentinel is
+    always allowed, and cache-replay requests are skipped, as in
+    ``_sql_filters_modified``. The saved configuration is only loaded when a
+    query carries extras other than the sentinel.
+    """
+    if getattr(query_context, "_from_cache_replay", False) is True:
+        return False
+
+    allowed: set[str] = {_EMPTY_FILTER_SENTINEL}
+    if not any(_query_has_novel_extras(q, allowed) for q in query_context.queries):
+        return False
+
+    allowed.update(_chartless_allowed_extras(query_context))
+    if any(_query_has_novel_extras(q, allowed) for q in query_context.queries):
+        # A fixed reason only; request values are not logged.
+        logger.warning(
+            "Guest chart payload rejected: SQL extras not on the saved native "
+            "filter or chart(s) the request derives from"
+        )
+        return True
+    return False
+
+
 def _sql_filters_modified(
     query_context: "QueryContext",
     form_data: dict[str, Any],
@@ -2473,18 +2652,19 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # likewise limited to non-row-expanding result types
     # (see _unresolved_chart_row_expanding_result_type).
     #
-    # SQL extras (extras.where/having) are NOT validated on chartless paths:
-    # without a stored chart there is nothing to validate against, and
-    # tightening this would break legitimate chartless flows (native-filter
-    # pre-filtering, drill-to-detail) that carry SQL extras.  These paths
-    # are still protected by datasource-access checks in raise_for_access.
-    # The _sql_filters_modified check below covers chart payloads only.
+    # SQL extras (extras.where/having) have no stored chart to be compared
+    # with here, so they are compared with the saved configuration each
+    # chartless flow builds its request from: the native filter's pre-filters,
+    # the Drill By source chart, the named layer chart and its container, or -
+    # for Drill to Detail - the dashboard's charts on the request's datasource
+    # (see _chartless_sql_extras_modified).
     if stored_chart is None:
         return (
             _native_filter_request_modified(query_context)
             or _drill_by_row_expanding_result_type(query_context)
             or _drill_by_query_modified(query_context)
             or _unresolved_chart_row_expanding_result_type(query_context)
+            or _chartless_sql_extras_modified(query_context)
         )
 
     if form_data is None:

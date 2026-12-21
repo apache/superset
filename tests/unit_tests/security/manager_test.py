@@ -3247,8 +3247,25 @@ def _layer_chart_ctx(mocker: MockerFixture, query: SimpleNamespace) -> MagicMock
     """
     A deck.gl Multiple Layers layer request as ``Multi.tsx`` builds it: the
     layer chart's ``slice_id`` plus the container's ``parent_slice_id``, with
-    no stored chart resolved for the layer.
+    no stored chart resolved for the layer. The layer chart is saved with a
+    ``num > 0`` SQL filter.
     """
+    layer_chart = Slice(
+        id=42,
+        params=json.dumps(
+            {
+                "adhoc_filters": [
+                    {
+                        "expressionType": "SQL",
+                        "clause": "WHERE",
+                        "sqlExpression": "num > 0",
+                    }
+                ]
+            }
+        ),
+    )
+    query_chain: MagicMock = mocker.patch("superset.db.session.query")
+    query_chain.return_value.filter.return_value.one_or_none.return_value = layer_chart
     qc = mocker.MagicMock()
     qc.slice_ = None
     qc.result_type = None
