@@ -24,6 +24,10 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
+  SQL Superset executes is no longer collapsed to `%` by the driver. Saved
+  queries, datasets or charts that wrote `%%` to get a single `%` (for example
+  `FORMAT_DATE('%%Y', d)`) should change it to `%`.
 - PostgreSQL installs already stamped at migration `88a01c781622`
   (`ix_ab_user_lower_username`), including 7.0.0rc1 to rc3, may have kept an
   INVALID index if an earlier concurrent build of it failed and `db upgrade` was
