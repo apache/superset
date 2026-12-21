@@ -584,6 +584,37 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     [formData.sortAscending, formData.sortMetric, datatype],
   );
 
+  // `undefined` means "never set", as opposed to `null` for "user cleared".
+  // A value reset to `undefined` from outside (e.g. the dashboard being
+  // re-hydrated) must re-run the defaults below, even when `data` is unchanged.
+  const isValueUnset = filterState.value === undefined;
+
+  const wasValueUnsetRef = useRef(isValueUnset);
+  // Declared before the defaults effect so it runs first in the same commit.
+  useEffect(() => {
+    const becameUnset = isValueUnset && !wasValueUnsetRef.current;
+    wasValueUnsetRef.current = isValueUnset;
+    // A parent change stages `undefined` too, but the mask on hand still
+    // holds the value the parent's old selection scoped. That value is
+    // resolved by the re-initialization below once the re-scoped options
+    // arrive, so republishing it here would send a stale first option.
+    if (
+      !becameUnset ||
+      !defaultToFirstItem ||
+      cascadeReinitPending ||
+      cascadeReinitTrigger
+    ) {
+      return;
+    }
+    // A reset to "never set" discards a clear the user had not applied, so it
+    // must not keep the first value from being selected again.
+    userClearedRef.current = false;
+    // Republished on the next render, once the defaults below have rebuilt
+    // the mask.
+    setRepublishToken(token => token + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isValueUnset]);
+
   // Use effect for initialisation for filter plugin
   // this should run only once when filter is configured & saved
   // & shouldnt run when the component is remounted on change of
@@ -663,6 +694,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     col,
     inverseSelection,
     clearAllTrigger,
+    isValueUnset,
   ]);
 
   useEffect(() => {
@@ -707,7 +739,6 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
 
   // Only unsearched, fully loaded options may initialize an automatic pick.
   const hasDefaultValue = ensureIsArray(formData.defaultValue).length > 0;
-  const isValueUnset = filterState.value === undefined;
   useEffect(() => {
     if (
       !isAutoSelectEnabled ||

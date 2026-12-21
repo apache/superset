@@ -28,6 +28,7 @@ import { getLayer as deck_polygon } from './Polygon/Polygon';
 import { getLayer as deck_heatmap } from './Heatmap/Heatmap';
 import { getLayer as deck_contour } from './Contour/Contour';
 import { getLayer as deck_h3_hexagon } from './H3Hexagon/H3Hexagon';
+import { getLayer as deck_vector_tile } from './VectorTile/VectorTile';
 
 const layerGenerators = {
   deck_grid,
@@ -41,6 +42,7 @@ const layerGenerators = {
   deck_heatmap,
   deck_contour,
   deck_h3_hexagon,
+  deck_vector_tile,
 };
 
 export default layerGenerators;
