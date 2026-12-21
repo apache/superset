@@ -23,7 +23,7 @@ import {
   useCallback,
   useRef,
 } from 'react';
-import isEqual from 'lodash/isEqual';
+import { isEqual } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
 import {

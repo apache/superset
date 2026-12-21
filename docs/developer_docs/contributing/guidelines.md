@@ -34,9 +34,9 @@ The purpose is to separate problem from possible solutions.
 
 **Bug fixes:** If you're only fixing a small bug, it's fine to submit a pull request right away but we highly recommend filing an issue detailing what you're fixing. This is helpful in case we don't accept that specific fix but want to keep track of the issue. Please keep in mind that the project maintainers reserve the rights to accept or reject incoming PRs, so it is better to separate the issue and the code to fix it from each other. In some cases, project maintainers may request you to create a separate issue from PR before proceeding.
 
-**Refactor:** For small refactors, it can be a standalone PR itself detailing what you are refactoring and why. If there are concerns, project maintainers may request you to create a `#SIP` for the PR before proceeding.
+**Refactor:** For small refactors, it can be a standalone PR itself detailing what you are refactoring and why. If there are concerns, project maintainers may request you to create a SIP for the PR before proceeding.
 
-**Feature/Large changes:** If you intend to change the public API, or make any non-trivial changes to the implementation, we require you to file a new issue as `#SIP` (Superset Improvement Proposal). This lets us reach an agreement on your proposal before you put significant effort into it. You are welcome to submit a PR along with the SIP (sometimes necessary for demonstration), but we will not review/merge the code until the SIP is approved.
+**Feature/Large changes:** If you intend to change the public API, or make any non-trivial changes to the implementation, we require you to open a SIP (Superset Improvement Proposal) as a [GitHub Discussion in the "Stage 01: Draft SIPs" category](https://github.com/apache/superset/discussions/new?category=stage-01-draft-sips). This lets us reach an agreement on your proposal before you put significant effort into it. You are welcome to submit a PR along with the SIP (sometimes necessary for demonstration), but we will not review/merge the code until the SIP is approved.
 
 In general, small PRs are always easier to review than large PRs. The best practice is to break your work into smaller independent PRs and refer to the same issue. This will greatly reduce turnaround time.
 
@@ -79,7 +79,7 @@ Finally, never submit a PR that will put master branch in broken state. If the P
   - For TypeScript/JavaScript, include new libraries in `package.json`
 - **Tests:** The pull request should include tests, either as doctests, unit tests, or both. Make sure to resolve all errors and test failures. See [Testing](./howtos.md#testing) for how to run tests.
 - **Documentation:** If the pull request adds functionality, the docs should be updated as part of the same PR.
-- **CI:** Reviewers will not review the code until all CI tests are passed. Sometimes there can be flaky tests. You can close and open PR to re-run CI test. Please report if the issue persists. After the CI fix has been deployed to `master`, please rebase your PR.
+- **CI:** Reviewers will not review the code until all CI tests are passed. Sometimes there can be flaky tests. You can close and open PR to re-run CI test. Please report if the issue persists. After the CI fix has been deployed to `master`, please rebase your PR. See [CI and Merge Labels](./ci-and-labels.md) for the required checks and what to do about flaky ones.
 - **Code coverage:** Please ensure that code coverage does not decrease.
 - Remove `[WIP]` when ready for review. Please note that it may be merged soon after approved so please make sure the PR is ready to merge and do not expect more time for post-approval edits.
 - If the PR was not ready for review and inactive for > 30 days, we will close it due to inactivity. The author is welcome to re-open and update.
@@ -138,7 +138,6 @@ First, add **Category labels (a.k.a. hash labels)**. Every issue/PR must have on
 | `#refine`       | Propose improvement such as adjusting padding or refining UI style, excluding new features, bug fixes, and refactoring. | Implementation of improvement such as adjusting padding or refining UI style, excluding new features, bug fixes, and refactoring. |
 | `#doc`          | Documentation                                                                                                           | Documentation                                                                                                                     |
 | `#question`     | Troubleshooting: Installation, Running locally, Ask how to do something. Can be changed to `#bug` later.                | N/A                                                                                                                               |
-| `#SIP`          | Superset Improvement Proposal                                                                                           | N/A                                                                                                                               |
 | `#ASF`          | Tasks related to Apache Software Foundation policy                                                                      | Tasks related to Apache Software Foundation policy                                                                                |
 
 Then add other types of labels as appropriate.
@@ -159,15 +158,7 @@ When creating a PR, if you're aiming to have it included in a specific release, 
 
 ### Automatically Applied Labels
 
-Some labels are applied by CI rather than by hand, from rules kept on the project wiki so committers can update them without opening a PR:
-
-- [Labeling Automation](https://github.com/apache/superset/wiki/Labeling-Automation) lists every wiki page that drives labels.
-- [Label Rosters](https://github.com/apache/superset/wiki/Label-Rosters) maps labels to GitHub handles, for labels that depend on who opened the PR or issue (for example `utsc2026`, for students contributing through a university course).
-- [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) maps `hold:audit-*` labels to file paths. A PR that changes one of those paths is held from merging until a reviewer has checked the risk described on that page and removed the label.
-
-A section on any of these pages can also list reviewers. CI requests a review from them when a PR gets that section's label (once the PR is out of draft), which is how path-based review requests work without a `CODEOWNERS` entry.
-
-The wiki is edited by committers, and each page keeps its full edit history. Changes take effect within a few minutes. The workflow (`.github/workflows/wiki-labeler.yml`) limits which labels each page can apply, so adding a new roster label still takes a PR. Every wiki edit is also checked by `.github/workflows/wiki-labels-lint.yml`, which fails and notifies the editor if a page no longer reads cleanly.
+Some labels are applied by CI rather than by hand, including the `hold:audit-*` labels that block a merge until a reviewer removes them. Several are driven by pages on the project wiki, indexed at [Labeling Automation](https://github.com/apache/superset/wiki/Labeling-Automation). [CI and Merge Labels](./ci-and-labels.md) explains how those labels, the `check-hold-label` status and the required checks fit together.
 
 ## Revert Guidelines
 
