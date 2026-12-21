@@ -38,7 +38,7 @@ skinparam ClassBackgroundColor<<new>> #204143
         {% for model in models -%}
         entity "{{ model.class_name }} ({{ model.table_name }})" as {{ model.table_name }} {
             {%- for field in model.fields %}
-            {{ field.field_name }}: {{ field.type -}}
+            {{ field.field_name }}: {{ field.type }}{% if field.primary_key %} <<PK>>{% endif -%}
             {%- endfor %}
         }
         {% endfor -%}
@@ -49,7 +49,7 @@ skinparam ClassBackgroundColor<<new>> #204143
 {% for models in data.values() -%}
 {% for model in models -%}
     {%- for rel in model.relationships %}
-    {{ model.table_name }} {{ rel.squiggle }} {{ rel.related_table }}
+    {{ model.table_name }} {{ rel.squiggle }} {{ rel.related_table }}{% if rel.column_label %} : {{ rel.column_label }}{% endif %}
     {%- endfor %}
 {% endfor -%}
 {% endfor -%}
