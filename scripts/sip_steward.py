@@ -959,6 +959,21 @@ class Steward:
             target = max(stages)
             if not sip.is_open or sip.category not in SIP_CATEGORIES:
                 continue
+            if sip.category == DRAFT_CATEGORY:
+                # Only a committer's move to Stage 02 accepts (and numbers) a
+                # draft, so a dev@ thread alone must not skip that step.
+                self.report.attention.append(
+                    f"#{number} matched a dev@ thread but is still a Stage 01 "
+                    "draft; move it to Stage 02 first"
+                )
+                continue
+            if sip.category == NUMBERED_CATEGORY and not parse_title(sip.title)[1]:
+                # Numbering happens only in Stage 02; leave it for a later run.
+                self.report.attention.append(
+                    f"#{number} matched a dev@ thread but has no SIP number yet; "
+                    "left in Stage 02"
+                )
+                continue
             have = current_stage(sip.category)
             if target < have:
                 continue  # stages only move forward
