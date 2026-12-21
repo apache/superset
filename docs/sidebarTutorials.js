@@ -38,6 +38,7 @@ const sidebars = {
         'contributing/ai-pr-guideline',
         'contributing/submitting-pr',
         'contributing/guidelines',
+        'contributing/ci-and-labels',
         'contributing/code-review',
         'contributing/issue-reporting',
         'contributing/howtos',
