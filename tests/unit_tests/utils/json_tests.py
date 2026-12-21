@@ -28,6 +28,7 @@ import pandas as pd
 import pytest
 import pytz
 from freezegun import freeze_time
+from pytest_mock import MockerFixture
 
 from superset.constants import PASSWORD_MASK
 from superset.utils import json
@@ -386,6 +387,32 @@ def test_set_masked_fields_accepts_path_at_the_length_limit() -> None:
     assert json.set_masked_fields({key: "XXXXXXXXXX"}, {path: "new_value"}) == {
         key: "new_value"
     }
+
+
+def test_set_masked_fields_rejects_path_over_the_length_limit() -> None:
+    """
+    A path one character longer than ``MAX_JSONPATH_LENGTH`` is rejected.
+    """
+    key = "a" * (json.MAX_JSONPATH_LENGTH - 1)
+    path = f"$.{key}"
+    assert len(path) == json.MAX_JSONPATH_LENGTH + 1
+
+    with pytest.raises(json.JSONPathFieldError):
+        json.set_masked_fields({key: "XXXXXXXXXX"}, {path: "new_value"})
+
+
+def test_set_masked_fields_rejects_empty_match(mocker: MockerFixture) -> None:
+    """
+    A ``None`` match raises ``JSONPathFieldError``.
+
+    ``python -O`` strips the assertion jsonpath-ng relies on for a parent step
+    with nothing above it, so ``find`` returns ``None`` among its matches.
+    """
+    parse = mocker.patch("superset.utils.json.parse")
+    parse.return_value.find.return_value = [None]
+
+    with pytest.raises(json.JSONPathFieldError):
+        json.set_masked_fields({"foo": "XXXXXXXXXX"}, {"$..`parent`": "new_value"})
 
 
 def test_set_masked_fields_checks_every_path_before_writing() -> None:

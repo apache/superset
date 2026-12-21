@@ -664,10 +664,12 @@ def set_masked_fields(
 
         # Check every match before writing any of them: a match is only
         # writable when it is a named field (not the root, not a list index)
-        # of an object.
+        # of an object. A match can be ``None``: ``python -O`` strips the
+        # assertion caught above, and ``find`` then returns the missing parent.
         for match in matches:
             if (
-                match.context is None
+                match is None
+                or match.context is None
                 or not isinstance(match.path, Fields)
                 or not isinstance(match.context.value, dict)
             ):
