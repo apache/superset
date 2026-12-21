@@ -21,7 +21,7 @@ import logging
 import time
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, ClassVar
+from typing import Any, Callable, ClassVar, TYPE_CHECKING
 from zipfile import is_zipfile, ZipFile
 
 from flask import current_app as app, request, Response
@@ -112,6 +112,7 @@ from superset.datasets.schemas import (
     PartitionMappingPreviewSchema,
 )
 from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
+from superset.errors import SupersetErrorType
 from superset.exceptions import (
     OAuth2RedirectError,
     SupersetGenericDBErrorException,
@@ -191,6 +192,9 @@ from superset.views.filters import (
     SoftDeleteApiMixin,
 )
 
+if TYPE_CHECKING:
+    from superset.models.core import Database
+
 logger = logging.getLogger(__name__)
 
 _DATASET_PURGE_BINDING = SoftDeleteBinding(
@@ -206,15 +210,53 @@ _DATASET_PURGE_BINDING = SoftDeleteBinding(
 PREVIEW_RATE_LIMIT_WINDOW = 60
 
 
-def _is_user_sql_error(ex: Exception) -> bool:
+#: Error types an engine spec's ``extract_errors`` assigns to SQL the caller
+#: can fix, as opposed to connection, permission or capacity problems.
+_USER_SQL_ERROR_TYPES = frozenset(
+    {
+        SupersetErrorType.COLUMN_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.TABLE_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.SCHEMA_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.OBJECT_DOES_NOT_EXIST_ERROR,
+        SupersetErrorType.SYNTAX_ERROR,
+        SupersetErrorType.INVALID_SQL_ERROR,
+        SupersetErrorType.MISSING_TEMPLATE_PARAMS_ERROR,
+        SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR,
+    }
+)
+
+
+def _is_engine_user_sql_error(cause: BaseException, database: Database | None) -> bool:
+    """
+    Whether the database's engine spec classifies a driver error as user SQL.
+
+    Not every driver raises ``ProgrammingError`` for bad SQL: SQLite reports an
+    unknown column as ``sqlite3.OperationalError``, the same class it uses for
+    a database file it cannot open. The engine spec's ``custom_errors`` tell
+    the two apart by message, so ask it rather than widening the class check.
+    """
+    if database is None or not isinstance(cause, Exception):
+        return False
+    try:
+        errors = database.db_engine_spec.extract_errors(
+            cause, database_name=database.database_name
+        )
+    except Exception:  # pylint: disable=broad-except
+        logger.debug("Could not classify refresh error", exc_info=True)
+        return False
+    return any(error.error_type in _USER_SQL_ERROR_TYPES for error in errors)
+
+
+def _is_user_sql_error(ex: Exception, database: Database | None = None) -> bool:
     """
     Whether a refresh failure was caused by the dataset's own SQL being rejected.
 
     ``get_columns_description`` wraps every failure, connection errors included,
     in ``SupersetGenericDBErrorException``. Wrapped infrastructure failures
     carry their driver error as the cause, while rejected user SQL carries a
-    parse error or a DBAPI programming/data error. A generic error raised
-    directly (e.g. an empty virtual dataset query) has no cause at all.
+    parse error or a DBAPI programming/data error, or a driver error that the
+    database's engine spec maps to a user SQL error type. A generic error
+    raised directly (e.g. an empty virtual dataset query) has no cause at all.
     """
     if ex.__cause__ is None and ex.__context__ is None:
         return True
@@ -228,6 +270,8 @@ def _is_user_sql_error(ex: Exception) -> bool:
             cls.__name__ in {"ProgrammingError", "DataError"}
             for cls in type(cause).__mro__
         ):
+            return True
+        if cause is not ex and _is_engine_user_sql_error(cause, database):
             return True
         cause = cause.__cause__ or cause.__context__
     return False
@@ -1406,7 +1450,10 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             SupersetDBAPIProgrammingError,
             SupersetParseError,
         ) as ex:
-            if not _is_user_sql_error(ex):
+            # Access was checked by the command; this only picks the engine spec.
+            dataset = DatasetDAO.find_by_id(pk, skip_base_filter=True)
+            database = dataset.database if dataset else None
+            if not _is_user_sql_error(ex, database):
                 # Connection and other infrastructure failures stay loud.
                 raise
             # The dataset's own SQL is unrunnable (ambiguous column, malformed

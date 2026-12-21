@@ -1768,3 +1768,75 @@ def test_refresh_dataset_self_referential_cause_is_not_422(
     response = client.put("/api/v1/dataset/1/refresh")
 
     assert response.status_code != 422
+
+
+def test_refresh_dataset_sqlite_unknown_column_returns_422(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    SQLite reports an unknown column as ``sqlite3.OperationalError``, not a
+    ProgrammingError. The engine spec maps it to COLUMN_DOES_NOT_EXIST_ERROR,
+    so the refresh is a caller-fixable 422, not a 500.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(
+        table_name="unknown_column",
+        database=database,
+        sql="SELECT no_such_col",
+    )
+    db.session.add(dataset)
+    # Committed, as a saved dataset is: the refresh rolls back on failure.
+    db.session.commit()
+    mocker.patch(
+        "superset.commands.dataset.refresh.security_manager.raise_for_editorship"
+    )
+
+    response = client.put(f"/api/v1/dataset/{dataset.id}/refresh")
+
+    assert response.status_code == 422
+    assert "no_such_col" in response.json["message"]
+
+
+def test_refresh_dataset_sqlite_connection_failure_is_not_422(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    tmp_path: Any,
+) -> None:
+    """
+    A SQLite OperationalError that is not about the dataset's SQL (here, a
+    database file that cannot be opened) is an outage and stays a 500.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+    missing = tmp_path / "missing_dir" / "db.sqlite"
+    database = Database(
+        database_name="unreachable_db", sqlalchemy_uri=f"sqlite:///{missing}"
+    )
+    dataset = SqlaTable(
+        table_name="unreachable",
+        database=database,
+        sql="SELECT 1 AS a",
+    )
+    db.session.add(dataset)
+    # Committed, as a saved dataset is: the refresh rolls back on failure.
+    db.session.commit()
+    mocker.patch(
+        "superset.commands.dataset.refresh.security_manager.raise_for_editorship"
+    )
+
+    response = client.put(f"/api/v1/dataset/{dataset.id}/refresh")
+
+    assert response.status_code == 500
