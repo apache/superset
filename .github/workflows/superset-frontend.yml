@@ -7,6 +7,10 @@ on:
       - "[0-9].[0-9]*"
   pull_request:
     types: [synchronize, opened, reopened, ready_for_review]
+  # Merge queue builds. No effect until a merge queue is enabled for the
+  # branch: GitHub only sends this event for queue entries.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 # A newer push to a PR cancels that PR's run. Pushes to master and release
@@ -105,15 +109,16 @@ jobs:
       # or an oxlint.json edit would go unlinted there (#43587). The
       # whole-tree run below covers those: on PRs it runs only when the lint
       # config, the custom rules or the dependencies change, and it always
-      # runs on pushes so the branch's baseline stays checked.
+      # runs on pushes so the branch's baseline stays checked. A merge queue
+      # build is scoped like a PR, to what its own entry changes.
       - name: Check for lint config or dependency changes
         id: lint-config
         if: steps.uploaded.outputs.image == 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ] && [ "$EVENT_NAME" != "merge_group" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -201,7 +206,9 @@ jobs:
     needs: [frontend-build, sharded-frontend-tests]
     # Only when every shard passed: a partial upload (5 of 6 shards) would
     # let the core-packages statuses go red on incomplete coverage.
-    if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' && needs.sharded-frontend-tests.result == 'success' }}
+    # Not from merge queue builds: the push to the branch that follows uploads
+    # the same tree.
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.frontend-build.outputs.image-uploaded == 'true' && needs.sharded-frontend-tests.result == 'success' }}
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
@@ -258,9 +265,11 @@ jobs:
 
   # Chromatic publishes from its own weekly workflow (chromatic.yml), not
   # from here.
+  # Not required, so merge queue builds leave it to the pull request's run
+  # and the push to the branch.
   test-storybook:
     needs: frontend-build
-    if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.frontend-build.outputs.image-uploaded == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     steps:

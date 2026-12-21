@@ -13,6 +13,10 @@ on:
     # Not on ready_for_review: no job here skips drafts, and results stay
     # on the commit, so marking a draft ready has nothing to re-check.
     types: [opened, synchronize, reopened]
+  # Merge queue builds. No effect until a merge queue is enabled for the
+  # branch: GitHub only sends this event for queue entries.
+  merge_group:
+    types: [checks_requested]
   push:
     branches:
       - "master"
@@ -42,12 +46,22 @@ jobs:
   asf-allowlist-check:
     runs-on: ubuntu-slim
     steps:
+      # The pull request passed this check before it could be queued, and a
+      # push that changes .github/ runs it again on the branch. The job still
+      # runs so the required `asf-allowlist-check` context reports on the
+      # queue commit.
+      - name: Report for a merge queue build
+        if: github.event_name == 'merge_group'
+        run: echo "The pull request's action refs were checked before it entered the merge queue."
+
       - name: Checkout Repository
+        if: github.event_name != 'merge_group'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Check action refs against the ASF allowlist
+        if: github.event_name != 'merge_group'
         uses: apache/infrastructure-actions/allowlist-check@47b297bbe90f580139129bee531bd84bd95b7f5d # allowlist-check/v1.0.4
         with:
           # Default scan-glob is .github/**/*.yml, which misses .yaml files.

@@ -89,7 +89,7 @@ These are the required contexts in `.asf.yaml` and the workflows that report the
 | Check | Workflow |
 | --- | --- |
 | `lint-check` (PR title format) | `pr-lint.yml` |
-| `check-hold-label` | `wiki-labeler.yml` (commit status) |
+| `check-hold-label` | `wiki-labeler.yml` (commit status); `merge-queue-hold-check.yml` in a [merge queue build](#merge-queue-builds) |
 | `pre-commit (current)` | `pre-commit.yml` |
 | `babel-extract` | `superset-translations.yml` |
 | `dependency-review` | `dependency-review.yml` |
@@ -112,6 +112,21 @@ A required check that never reports blocks a merge forever, so each required tes
 - `frontend-tests-required` and `playwright-tests-required` are small gate jobs that check the result of a matrix job. They pass when the matrix passed or was skipped, and fail otherwise. `playwright-tests-required` also fails if the change detector didn't succeed, so a broken detector can't turn into a green check.
 
 Draft PRs skip the gate jobs along with the tests they check. Marking the PR ready for review starts a full run.
+
+### Merge queue builds
+
+`master` has no [merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), so none of this runs. The workflows are ready for one, though: every workflow behind a required check also starts on the `merge_group` event, which GitHub sends only for the entries of a queue. If a queue is turned on for a branch, each entry is built as the branch plus every entry ahead of it plus the PR, and every required check reports on that commit:
+
+| In a queue build | Checks |
+| --- | --- |
+| Runs on the queue commit, for the groups the entry's own files touch | `unit-tests-required`, `test-mysql`, `test-sqlite`, `test-postgres-required`, `frontend-build`, `frontend-tests-required`, `babel-extract`, `pre-commit (current)` |
+| Always runs on the queue commit | `enforce-single-migration-head` |
+| Reads the labels of the queued PRs | `check-hold-label`, from [`merge-queue-hold-check.yml`](https://github.com/apache/superset/blob/master/.github/workflows/merge-queue-hold-check.yml). It fails if the entry's PR, or the PR of an entry ahead of it, carries a label containing `hold`. |
+| Reports without running again, because the PR passed it before it could be queued | `lint-check`, `dependency-review`, `asf-allowlist-check`, `playwright-tests-required`, `test-postgres-presto`, `test-postgres-hive` |
+
+The change detector compares the queue commit with the commit it was built on (`merge_group.base_sha`), so an entry runs the suites for its own files, not for the entries ahead of it. That relies on a queue that merges an entry only when its own build passed (GitHub's `ALLGREEN` grouping).
+
+Workflows that back no required check (Docker images, CodeQL, Testcontainers, the app CLI and websocket tests, Python checks) don't start for a queue build. Within the workflows that do, the E2E suites, the Presto and Hive legs, Storybook tests and Codecov uploads are left to the PR's own run and to the push to the branch after the merge.
 
 ## Fork PRs and first-time contributors
 

@@ -502,6 +502,9 @@ def is_int(s: str) -> bool:
 def get_push_event() -> dict[str, Any]:
     """Reads the webhook payload GitHub writes for the triggering event.
 
+    Despite the name, the payload is whatever event started the run; the
+    `merge_group` branch reads its event through this too.
+
     Returns an empty dict when `GITHUB_EVENT_PATH` is unset (local runs).
     """
     event_path = os.getenv("GITHUB_EVENT_PATH")
@@ -598,6 +601,28 @@ def push_changed_files(repo: str, sha: str) -> Optional[List[str]]:
     return files
 
 
+def merge_group_changed_files(repo: str, sha: str) -> Optional[List[str]]:
+    """Files a merge queue entry changes, or None when every group should run.
+
+    A `merge_group` run checks out the queue's temporary branch, whose head
+    (`head_sha`) is the base branch plus every entry ahead in the queue plus
+    this entry. `base_sha` is the commit that head was built on, so the diff
+    between the two is what this entry adds. Read from git first, like the
+    other events; the compare API is only the fallback.
+    """
+    merge_group = get_push_event().get("merge_group") or {}
+    base_sha = merge_group.get("base_sha")
+    head_sha = merge_group.get("head_sha") or sha
+    if not base_sha or base_sha == ZERO_SHA:
+        # Nothing to diff against: run everything rather than skip a suite.
+        print("merge_group event without a base commit, assuming all changed")
+        return None
+    files = changed_files_push(repo, head_sha, base_sha)
+    print("Files touched by merge group:")
+    print_files(files)
+    return files
+
+
 def main(event_type: str, sha: str, repo: str) -> None:
     """Main function to check for file changes based on event context."""
     print("SHA:", sha)
@@ -612,6 +637,9 @@ def main(event_type: str, sha: str, repo: str) -> None:
 
     elif event_type == "push":
         files = push_changed_files(repo, sha)
+
+    elif event_type == "merge_group":
+        files = merge_group_changed_files(repo, sha)
 
     elif event_type in ("workflow_dispatch", "schedule"):
         # Manual or cron-triggered runs aren't tied to a specific diff, so

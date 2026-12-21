@@ -7,6 +7,10 @@ on:
       - "[0-9].[0-9]*"
   pull_request:
     types: [synchronize, opened, reopened, ready_for_review]
+  # Merge queue builds. No effect until a merge queue is enabled for the
+  # branch: GitHub only sends this event for queue entries.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       ref:
@@ -37,7 +41,11 @@ jobs:
     # Draft PRs skip this workflow's jobs; marking the PR ready for review
     # (`ready_for_review`) starts a full run. A job skipped by its `if:` takes
     # no runner, and the jobs that `needs` it are skipped with it.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # Merge queue builds skip the E2E suites the same way; only
+    # `playwright-tests-required` runs there, to report the required context.
+    if: >-
+      github.event_name != 'merge_group' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
@@ -736,9 +744,18 @@ jobs:
     steps:
       - name: Check playwright-tests result
         env:
+          EVENT_NAME: ${{ github.event_name }}
           CHANGES: ${{ needs.changes.result }}
           RESULT: ${{ needs.playwright-tests.result }}
         run: |
+          # Merge queue builds don't run the E2E suites (see `changes`): the
+          # pull request passed this check before it could be queued, and the
+          # push to the branch runs them again. Report the required context
+          # so the queue entry isn't left waiting on it.
+          if [ "$EVENT_NAME" = "merge_group" ]; then
+            echo "E2E is not run in merge queue builds (changes: $CHANGES, playwright-tests: $RESULT)"
+            exit 0
+          fi
           if [ "$CHANGES" != "success" ]; then
             echo "change detection did not succeed (result: $CHANGES); refusing to pass on a skipped matrix"
             exit 1
