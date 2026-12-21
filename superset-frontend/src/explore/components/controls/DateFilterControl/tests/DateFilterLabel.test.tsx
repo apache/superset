@@ -1753,6 +1753,7 @@ test.each([
 
   expect(await frameOptions()).toEqual([
     'Advanced',
+    'Calendar',
     'Current',
     'Custom',
     'Last',

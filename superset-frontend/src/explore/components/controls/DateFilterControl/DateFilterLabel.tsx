@@ -356,7 +356,10 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
   function onOpen() {
     setTimeRangeValue(value);
     setFrame(
-      limitsOn && guessedFrame === NO_TIME_RANGE ? 'Advanced' : guessedFrame,
+      limitsOn &&
+        (guessedFrame === NO_TIME_RANGE || guessedFrame === 'DateRange')
+        ? 'Advanced'
+        : guessedFrame,
     );
     setShow(true);
     onOpenPopover();
@@ -465,7 +468,13 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
         ariaLabel={t('Range type')}
         options={
           limitsOn
-            ? FRAME_OPTIONS.filter(option => option.value !== NO_TIME_RANGE)
+            ? // The Calendar range type cannot enforce limits, so like "No filter"
+              // it is not offered while they are on.
+              FRAME_OPTIONS.filter(
+                option =>
+                  option.value !== NO_TIME_RANGE &&
+                  option.value !== 'DateRange',
+              )
             : FRAME_OPTIONS
         }
         value={frame}
