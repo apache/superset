@@ -885,6 +885,51 @@ def test_get_data_response_redacts_a_real_engine_error_for_guests(
     )
 
 
+def test_data_returns_typed_503_on_statement_timeout(app: SupersetApp) -> None:
+    """A statement-timeout `OperationalError` raised while building the data
+    response (e.g. a slow row-level-access predicate re-raised as a
+    metadata-DB fault by ``_get_data_response``'s own ``DBAPIError`` handling)
+    must surface as the typed 503 the rest of chart data already uses for
+    this class of fault, not an unhandled 500.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    api = ChartDataRestApi()
+    query_context = MagicMock()
+    command = MagicMock()
+
+    with (
+        app.test_request_context(
+            "/api/v1/chart/data",
+            method="POST",
+            json={"datasource": {"id": 1, "type": "table"}, "queries": []},
+        ),
+        patch.object(
+            ChartDataRestApi,
+            "_create_query_context_from_form",
+            return_value=query_context,
+        ),
+        patch.object(ChartDataCommand, "validate", return_value=None),
+        patch.object(ChartDataRestApi, "_should_run_async", return_value=False),
+        patch(
+            "superset.charts.data.api.ChartDataCommand",
+            return_value=command,
+        ),
+        patch.object(
+            ChartDataRestApi,
+            "_get_data_response",
+            side_effect=OperationalError(
+                "SELECT 1",
+                {},
+                Exception("canceling statement due to statement timeout"),
+            ),
+        ),
+    ):
+        response = api.data()
+
+    assert response.status_code == 503
+
+
 def test_send_chart_response_pairs_each_timing_with_its_query(
     app: SupersetApp,
 ) -> None:

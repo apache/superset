@@ -42,9 +42,10 @@ from flask_appbuilder.const import (
 )
 from flask_appbuilder.hooks import before_request
 from flask_appbuilder.models.sqla.interface import SQLAInterface
-from flask_babel import ngettext
+from flask_babel import gettext as _, ngettext
 from marshmallow import Schema, ValidationError
 from sqlalchemy import asc, case, desc
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Query
 from sqlalchemy.orm.util import AliasedClass
 from werkzeug.wrappers import Response as WerkzeugResponse
@@ -1683,7 +1684,17 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/500'
         """
         requested_ids = kwargs["rison"]
-        charts = ChartDAO.find_by_ids(requested_ids)
+        try:
+            charts = ChartDAO.find_by_ids(requested_ids)
+        except OperationalError as ex:
+            # A statement-timeout or connection-level failure while applying
+            # the access filter to Superset's own metadata database is a
+            # transient availability issue, not a bug in this request.
+            logger.warning("Metadata database error in favorite_status: %s", ex)
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            return self.response(
+                503, message=_("A database error occurred. Please try again shortly.")
+            )
         if not charts:
             return self.response_404()
         favorited_chart_ids = ChartDAO.favorited_ids(charts)

@@ -49,3 +49,25 @@ def test_get_chart_returns_typed_500_on_statement_timeout(
     assert response.status_code == 500
     body = json.loads(response.data)
     assert body == {"message": "Fatal error"}  # no driver SQL/params leaked
+
+
+def test_favorite_status_returns_typed_503_on_statement_timeout(
+    mocker: MockerFixture, client: Any, full_api_access: None
+) -> None:
+    """A `QueryCanceled` statement-timeout while filtering ``favorite_status``'s
+    chart lookup (e.g. a slow row-level-access predicate) surfaces as
+    `OperationalError`. It is a transient availability issue, not an
+    unhandled 500.
+    """
+    mocker.patch(
+        "superset.charts.api.ChartDAO.find_by_ids",
+        side_effect=OperationalError(
+            "SELECT 1", {}, Exception("canceling statement due to statement timeout")
+        ),
+    )
+
+    response = client.get("/api/v1/chart/favorite_status/?q=(ids:!(1))")
+
+    assert response.status_code == 503
+    body = json.loads(response.data)
+    assert "database error" in body["message"].lower()
