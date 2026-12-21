@@ -981,7 +981,14 @@ class ChartDataRestApi(ChartRestApi):
             authored = query_context.queries[0].row_limit if query_context else None
         else:
             queries = json_body.get("queries") or [{}]
-            authored = queries[0].get("row_limit")
+            # The body's query context is a bare dict on the request schema,
+            # so its row limit is never coerced: a JSON string would reach the
+            # comparison below and raise.
+            raw_limit = queries[0].get("row_limit")
+            try:
+                authored = int(raw_limit) if raw_limit is not None else None
+            except (TypeError, ValueError):
+                authored = None
         if not authored:
             # Falsy covers both an absent limit and the explicit 0 that
             # ``apply_max_row_limit`` reads as "the server's default".

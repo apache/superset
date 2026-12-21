@@ -439,8 +439,19 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
             # the export: when the limit fires the export may be waiting on
             # the warehouse or suspended while the writer works, and an
             # exception raised here reaches neither.
+            #
+            # The requester and a request context are established again for
+            # it: this runs after both have exited, and cancelling opens a
+            # fresh connection -- which on a per-user OAuth2 or impersonating
+            # connection is refused without them.
             with contextlib.suppress(Exception):
-                source.command.cancel_running_query()
+                with (
+                    override_user(_resolve_user(user_id), force=True),
+                    nullcontext()
+                    if has_request_context()
+                    else current_app.test_request_context(),
+                ):
+                    source.command.cancel_running_query()
         settle_failure(
             "timeout",
             str(_TIMEOUT_FAILURE_MESSAGE),

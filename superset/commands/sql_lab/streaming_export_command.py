@@ -93,6 +93,7 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
         *,
         progress_callback: Callable[[int, int], None] | None = None,
         raise_on_error: bool = False,
+        cancellable: bool = False,
     ):
         """
         Initialize the SQL Lab streaming export command.
@@ -102,11 +103,13 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
             chunk_size: Number of rows to fetch per database query (default: 1000)
             progress_callback: See ``BaseStreamingCSVExportCommand``
             raise_on_error: See ``BaseStreamingCSVExportCommand``
+            cancellable: See ``BaseStreamingCSVExportCommand``
         """
         super().__init__(
             chunk_size,
             progress_callback=progress_callback,
             raise_on_error=raise_on_error,
+            cancellable=cancellable,
         )
         self._client_id = client_id
         self._query: Query | None = None
@@ -500,14 +503,23 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
         assert self._query is not None
         script = SQLScript(sql, database.db_engine_spec.engine)
         # Resolved the way SQL Lab resolves it when it applies RLS in the first
-        # place (``get_default_schema_for_query`` in ``superset.sql_lab``), not
+        # place (``resolve_query_default_schema`` in ``superset.sql_lab``), not
         # from ``Query.schema``: an engine without dynamic schemas reads
         # unqualified tables from the schema in its URI, or the connection's
         # default, whatever the editor had selected. Going by ``Query.schema``
         # would file the current rules under a schema the statement never reads
         # from, leaving unqualified tables governed by the stored predicates
         # alone.
-        effective_schema = database.get_default_schema_for_query(self._query)
+        #
+        # ``rendered=True`` with the SQL about to run, not the query's Jinja
+        # source: the original template params are not persisted, so rendering
+        # it again would fail to parse a templated query and fail the export.
+        effective_schema = database.resolve_query_default_schema(
+            sql,
+            self._query.schema,
+            self._query.catalog,
+            rendered=True,
+        )
         table_schemas = get_unqualified_table_schemas(
             database, catalog, effective_schema, script.statements
         )

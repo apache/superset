@@ -61,10 +61,10 @@ copy of the same work.
 
 ## Prerequisites
 
-The feature needs three things. Where any is missing the endpoints answer
-`400` and the UI hides the action, rather than falling back to a download
-inside the request — that request-bound download is exactly the limit this
-feature exists to remove.
+The feature needs three things. Without the flag the endpoints answer `404`;
+without storage or a worker they answer `400`. Either way the UI hides the
+action rather than falling back to a download inside the request — that
+request-bound download is exactly the limit this feature exists to remove.
 
 1. **The feature flag.**
 
