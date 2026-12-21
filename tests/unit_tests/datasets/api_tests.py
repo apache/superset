@@ -1840,3 +1840,14 @@ def test_refresh_dataset_sqlite_connection_failure_is_not_422(
     response = client.put(f"/api/v1/dataset/{dataset.id}/refresh")
 
     assert response.status_code == 500
+
+
+def test_user_sql_error_types_exclude_connection_errors() -> None:
+    """
+    A type in both sets would make a refresh report a connection failure as a
+    caller-fixable 422.
+    """
+    from superset.datasets.api import _USER_SQL_ERROR_TYPES
+    from superset.mcp_service.constants import CONNECTION_ERROR_TYPES
+
+    assert _USER_SQL_ERROR_TYPES.isdisjoint(CONNECTION_ERROR_TYPES)

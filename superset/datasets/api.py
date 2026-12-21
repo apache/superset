@@ -211,7 +211,11 @@ PREVIEW_RATE_LIMIT_WINDOW = 60
 
 
 #: Error types an engine spec's ``extract_errors`` assigns to SQL the caller
-#: can fix, as opposed to connection, permission or capacity problems.
+#: can fix. They decide an HTTP status (422 rather than 500), so an engine-spec
+#: regex mapped to one of these types must not match a permission, capacity or
+#: configuration failure. One mapping is ambiguous by nature: Snowflake reports
+#: a missing object and one the role has no grant on with the same "does not
+#: exist or not authorized" message, mapped to ``OBJECT_DOES_NOT_EXIST_ERROR``.
 _USER_SQL_ERROR_TYPES = frozenset(
     {
         SupersetErrorType.COLUMN_DOES_NOT_EXIST_ERROR,
