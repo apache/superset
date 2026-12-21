@@ -118,7 +118,7 @@ async def test_start_time_filter_error_names_reason_on_the_wire():
     message = " ".join(
         block.text for block in result.content if isinstance(block, TextContent)
     )
-    assert "start_time must be a numeric epoch timestamp" in message
+    assert "start_time must be a numeric epoch timestamp in milliseconds" in message
     assert "Invalid value; check the field schema" not in message
     assert iso_value not in message
 

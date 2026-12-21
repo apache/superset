@@ -93,7 +93,8 @@ class QueryFilter(ColumnOperator):
         ...,
         description=(
             "Value to filter by (type depends on col and opr). For start_time, "
-            "use a numeric epoch timestamp (not an ISO date string)."
+            "use a numeric epoch timestamp in milliseconds (not an ISO date "
+            "string)."
         ),
     )
 
