@@ -584,6 +584,8 @@ surrounding spaces):
 `OR` is only kept when every branch is an equality or list on the same column, which turns
 it into one list. `NOT` covers equality, lists, comparisons and `like`, but not `between`.
 Other `OR` and `NOT` forms are ignored; use only the operators in the table above.
+Each `AND` branch is an object in the same format as the top level, and its conditions must
+match along with the rest.
 
 As with other shared links, filters applied from the URL are not saved as the viewer's own
 filter selections unless the viewer then changes a filter.

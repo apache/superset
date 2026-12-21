@@ -611,9 +611,15 @@ test('matchedNativeFilter is set for injected and routed clauses only', () => {
   ).toBe(false);
 });
 
+// Same clauses the same number of times, in any order.
 const expectSameClauses = (actual: RisonFilter[], expected: RisonFilter[]) => {
-  expect(actual).toHaveLength(expected.length);
-  expect(actual).toEqual(expect.arrayContaining(expected));
+  const sorted = (filters: RisonFilter[]) =>
+    filters
+      .map(({ subject, operator, comparator }) =>
+        JSON.stringify([subject, operator, comparator]),
+      )
+      .sort();
+  expect(sorted(actual)).toEqual(sorted(expected));
 };
 
 test('several clauses on one column read back after encoding', () => {
@@ -660,6 +666,15 @@ test('a second clause on a taken column goes into AND', () => {
   ).toBe('(AND:!((NOT:(country:Canada))),NOT:(country:USA))');
 });
 
+test('a clause that repeats an earlier one is encoded once', () => {
+  const { unmatchedFilters } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(NOT:(Country:USA,country:USA))'),
+    mockNativeFilters,
+    mockDataMask,
+  );
+  expect(risonFiltersToString(unmatchedFilters)).toBe('(NOT:(country:USA))');
+});
+
 test('parses extra clauses on a column from AND', () => {
   expectSameClauses(
     parseRisonFilters(
@@ -678,6 +693,25 @@ test('ignores AND branches that are not objects', () => {
   expect(parseRisonFilters('(region:EMEA,AND:!(x,!(1)))')).toEqual([
     { subject: 'region', operator: '==', comparator: 'EMEA' },
   ]);
+});
+
+test('warns when AND holds something other than an array', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(parseRisonFilters('(region:EMEA,AND:(country:USA))')).toEqual([
+      { subject: 'region', operator: '==', comparator: 'EMEA' },
+    ]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison AND condition',
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('ignores a top-level array instead of reading its positions as columns', () => {
+  expect(parseRisonFilters('!(1,2)')).toEqual([]);
 });
 
 const injectOne = (filter: RisonFilter, nativeFilters = mockNativeFilters) =>

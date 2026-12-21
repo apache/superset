@@ -277,6 +277,8 @@ function parseRisonObject(parsedObj: Record<string, unknown>): RisonFilter[] {
         console.warn('Ignoring unsupported Rison AND condition');
       }
     });
+  } else if (Object.hasOwn(parsedObj, 'AND')) {
+    console.warn('Ignoring unsupported Rison AND condition');
   }
 
   return filters;
@@ -394,10 +396,13 @@ export function getRisonFilterParam(): string | null {
 }
 
 /**
- * Convert an array of RisonFilter back to Rison string format. Every clause
- * reads back from the result: an object holds one entry per column (and one
- * per column under `NOT`), so a clause whose slot is taken goes into an
- * `AND:!(...)` branch instead of overwriting the first.
+ * Convert an array of RisonFilter back to Rison string format. An object holds
+ * one entry per column (and one per column under `NOT`), so a clause whose slot
+ * is taken goes into an `AND:!(...)` branch instead of overwriting the first. A
+ * clause that repeats an earlier one is written once.
+ *
+ * Every distinct clause reads back from the result, except on a column called
+ * `AND`, `OR` or `NOT`: the parser reads those names as keywords.
  */
 export function risonFiltersToString(filters: RisonFilter[]): string {
   if (filters.length === 0) {
@@ -439,7 +444,16 @@ export function risonFiltersToString(filters: RisonFilter[]): string {
 
   // The first layer is the top-level object; the rest become AND branches.
   const layers: RisonLayer[] = [];
+  const seen = new Set<string>();
   filters.forEach(filter => {
+    const identity = `${filter.subject}|${filter.operator}|${JSON.stringify(
+      filter.comparator,
+    )}`;
+    if (seen.has(identity)) {
+      return;
+    }
+    seen.add(identity);
+
     const positiveOp = notOperators[filter.operator];
     const side = positiveOp ? 'negative' : 'positive';
     let layer = layers.find(

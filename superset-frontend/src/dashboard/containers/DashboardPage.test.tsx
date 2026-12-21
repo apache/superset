@@ -1850,6 +1850,17 @@ test('URL filters keep every routed clause on one column when rewritten', async 
   expect(urlClauses()).toEqual(expect.arrayContaining(routedCountryClauses));
 });
 
+// Both spellings become the native column name, which makes the clauses equal.
+test('URL filters that become the same clause are written to the URL once', async () => {
+  window.history.replaceState({}, '', '/?f=(NOT:(Country:USA,country:USA))');
+  renderPersistingDashboard();
+
+  await waitForHydration();
+  expect(urlClauses()).toEqual([
+    { subject: 'country', operator: '!=', comparator: 'USA' },
+  ]);
+});
+
 // With a clause injected into a native filter, the injected clause leaves the
 // URL and the routed clauses on the same column stay.
 test('URL filters keep routed clauses when a clause was injected', async () => {

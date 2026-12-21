@@ -160,15 +160,23 @@ const countryNativeFilters: PartialFilters = {
   },
 };
 
-test('removing one of two routed chips on a column keeps the other under the native column name', async () => {
-  // What the dashboard writes to the URL after loading `Country` and `country`
-  // clauses that both route past the `country` native filter.
+test('two routed clauses that become the same clause show one chip', () => {
   const { unmatchedFilters } = injectRisonFiltersIntelligently(
-    parseRisonFilters('(NOT:(Country:USA,country:Canada))'),
+    parseRisonFilters('(NOT:(Country:USA,country:USA))'),
     countryNativeFilters,
     {},
   );
-  const { history } = renderAt(`?f=${risonFiltersToString(unmatchedFilters)}`);
+  renderAt(`?f=${risonFiltersToString(unmatchedFilters)}`);
+
+  expect(screen.getAllByText('USA')).toHaveLength(1);
+});
+
+test('removing one of two routed chips on a column keeps the other under the native column name', async () => {
+  // What the dashboard writes to the URL after loading `Country` and `country`
+  // clauses that both route past the `country` native filter.
+  const { history } = renderAt(
+    '?f=(AND:!((NOT:(country:Canada))),NOT:(country:USA))',
+  );
 
   expect(screen.getByText('USA')).toBeInTheDocument();
   expect(screen.getByText('Canada')).toBeInTheDocument();
