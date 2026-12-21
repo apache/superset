@@ -277,6 +277,7 @@ async def get_dashboard_data(
             timestamp=datetime.now(timezone.utc),
         )
 
+    dashboard_id = dashboard.id
     slices = list(dashboard.slices or [])
     applied_filters = request.applied_filters or {}
     selected = _order_by_layout(slices, dashboard.position_json)[: request.max_charts]
@@ -316,7 +317,9 @@ async def get_dashboard_data(
             continue
         try:
             # Reuse get_chart_data's core so guest auth + filter handling match.
-            result = await execute_chart_data(chart_request, ctx)
+            result = await execute_chart_data(
+                chart_request, ctx, limit_dashboard_id=dashboard_id
+            )
         except Exception as exc:  # noqa: BLE001
             chart_error = await report_tool_error(
                 ctx,
