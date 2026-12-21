@@ -7278,6 +7278,9 @@ msgstr ""
 msgid "Estimate the cost before running a query"
 msgstr ""
 
+msgid "Estimated output rows"
+msgstr ""
+
 msgid "Event"
 msgstr ""
 
@@ -15312,6 +15315,9 @@ msgstr ""
 msgid "Start y-axis at zero. Uncheck to start y-axis at minimum value in the data."
 msgstr ""
 
+msgid "Start-up cost"
+msgstr ""
+
 msgid "Started"
 msgstr ""
 
@@ -18197,6 +18203,9 @@ msgid "Total angle covered by the chart, in degrees. 360° draws a full circle a
 msgstr ""
 
 msgid "Total color"
+msgstr ""
+
+msgid "Total cost"
 msgstr ""
 
 msgid "Total label"

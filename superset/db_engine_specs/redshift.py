@@ -487,9 +487,9 @@ class RedshiftEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
 
         return [
             {
-                "Start-up cost": cost(row.get("startup_cost_units")),
-                "Total cost": cost(row.get("cost_units")),
-                "Estimated output rows": count(row.get("rows_output")),
+                __("Start-up cost"): cost(row.get("startup_cost_units")),
+                __("Total cost"): cost(row.get("cost_units")),
+                __("Estimated output rows"): count(row.get("rows_output")),
             }
             for row in raw_cost
         ]
