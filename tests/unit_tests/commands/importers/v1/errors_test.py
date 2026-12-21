@@ -310,21 +310,30 @@ def test_trino_auth_failure_without_transport_cause() -> None:
 
 
 @pytest.mark.parametrize(
-    "can_access,expected_name,expected_recovery",
+    "can_access,expected_name,expected_recovery,expected_level",
     [
         # The caller can access the matched connection, so its name and engine
         # describe the failure.
-        (True, "stored-name", "A database operation failed"),
-        # Otherwise the imported file's own name and engine describe it.
-        (False, "imported-name", "rejected the connection credentials"),
+        (True, "stored-name", "A database operation failed", logging.ERROR),
+        # Otherwise the imported file's own name and engine describe it. The
+        # failure still came from the stored connection, so the log level
+        # matches the accessible case.
+        (
+            False,
+            "imported-name",
+            "rejected the connection credentials",
+            logging.ERROR,
+        ),
     ],
 )
 def test_existing_connection_context_follows_database_access(
     mocker: MockerFixture,
     session: Session,
+    caplog: pytest.LogCaptureFixture,
     can_access: bool,
     expected_name: str,
     expected_recovery: str,
+    expected_level: int,
 ) -> None:
     """A connection matched by UUID supplies its name and URI under one check."""
     from superset import db, security_manager
@@ -353,10 +362,12 @@ def test_existing_connection_context_follows_database_access(
     cause = OperationalError(
         None, None, Exception("Access denied for user 'hidden-user'@'hidden-host'")
     )
-    with pytest.raises(ImportAssetError) as caught:
+    with caplog.at_level(logging.WARNING), pytest.raises(ImportAssetError) as caught:
         with import_error_context("datasets/example.yaml", config):
             raise cause
     assert caught.value.status == 400
+    records = [r for r in caplog.records if "Import failed for" in r.getMessage()]
+    assert [r.levelno for r in records] == [expected_level]
     assert f'(database "{expected_name}")' in caught.value.message
     assert expected_recovery in caught.value.message
     assert "hidden-" not in caught.value.message
