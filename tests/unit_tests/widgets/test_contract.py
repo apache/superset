@@ -63,6 +63,10 @@ def test_built_in_widgets_declare_a_consistent_contract() -> None:
             WidgetBehavior(container=True, grid_columns=12, child_layout_model=_Props),
             "not both",
         ),
+        (
+            WidgetBehavior(structural=True, created_elsewhere=True),
+            "a structural widget is created on its canvas",
+        ),
     ],
 )
 def test_inconsistent_behavior_is_rejected(

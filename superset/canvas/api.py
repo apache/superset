@@ -284,6 +284,7 @@ def describe_widget(widget: type[Widget]) -> dict[str, Any]:
         "schemaVersion": widget.schema_version,
         "container": behavior.container,
         "structural": behavior.structural,
+        "createdElsewhere": behavior.created_elsewhere,
         "acceptedChildren": names(behavior.accepted_children),
         "allowedParents": names(behavior.allowed_parents),
         "gridColumns": behavior.grid_columns,

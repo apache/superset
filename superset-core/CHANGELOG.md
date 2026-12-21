@@ -86,6 +86,12 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
   read-only, before they save a canvas that changed a widget of that type, such
   as what it asks of viewers. No notes by default.
+- `WidgetBehavior.created_elsewhere`, the last field, for a widget type whose
+  widgets its own tools create. A canvas places an existing one by its
+  `widgetId`; a canvas `add` operation asking for a new one is refused. The
+  widget API and `CreateWidgetCommand` still create one, for those tools. The
+  canvas schema route and the `list_widget_types` MCP tool report it as
+  `createdElsewhere`. Off by default; a structural widget can't set it.
 
 ### Compatibility
 

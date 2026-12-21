@@ -38,6 +38,7 @@ def _canvas_facts(cls: Any) -> Dict[str, Any]:
     facts: Dict[str, Any] = {
         "container": behavior.container,
         "structural": behavior.structural,
+        "createdElsewhere": behavior.created_elsewhere,
         "acceptedChildren": sorted(behavior.accepted_children)
         if behavior.accepted_children is not None
         else None,
@@ -101,7 +102,9 @@ def list_widget_types() -> ListWidgetTypesResponse:
     lists ``allowedParents``, filters are ``filter``, widgets that filters
     narrow are ``filterable``, and ``defaultSize`` is ``[columns, rows]`` in
     the parent's grid. ``structural`` types (containers, text) live in the
-    canvas; adding any other type creates a saved widget.
+    canvas; adding any other type creates a saved widget, except a
+    ``createdElsewhere`` type, whose own tools create it: add an existing one
+    by its widgetId.
     """
     return ListWidgetTypesResponse.model_validate(
         {
