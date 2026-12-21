@@ -303,3 +303,59 @@ def test_restore_checks_no_time_range_limits_while_the_flag_is_off(
     command_cls: type[BaseRestoreVersionCommand], app_context: None
 ) -> None:
     _restore_to(command_cls, _limits_text(9), _limits_text(13))
+
+@pytest.mark.parametrize(
+    "command_cls, module, dao_name",
+    [
+        (
+            RestoreDashboardVersionCommand,
+            "superset.commands.dashboard.restore_version",
+            "DashboardDAO",
+        ),
+        (
+            RestoreDatasetVersionCommand,
+            "superset.commands.dataset.restore_version",
+            "DatasetDAO",
+        ),
+    ],
+    ids=["dashboard", "dataset"],
+)
+def test_validate_snapshot_skips_delete_version(
+    command_cls: type[BaseRestoreVersionCommand],
+    module: str,
+    dao_name: str,
+    app_context: None,
+) -> None:
+    """A DELETE version row is never a valid restore target — the restore
+    engine reports it as not-found. The snapshot-identity check must not
+    pre-empt that with a 422 conflict when the deleted row's slug/table
+    has since been claimed by another active row."""
+    from superset.versioning.baseline import OPERATION_DELETE
+
+    snapshot = MagicMock()
+    snapshot.operation_type = OPERATION_DELETE
+    snapshot.slug = "claimed-slug"
+    snapshot.database_id = 1
+    snapshot.catalog = None
+    snapshot.schema = None
+    snapshot.table_name = "claimed_table"
+
+    entity = MagicMock()
+    entity.id = 1
+    entity.uuid = uuid4()
+
+    with (
+        patch(f"{module}.db") as mock_db,
+        patch(f"{module}.{dao_name}") as mock_dao,
+    ):
+        query = mock_db.session.query.return_value
+        query.filter.return_value.one_or_none.return_value = snapshot
+        mock_db.session.get.return_value = MagicMock()
+        # The identity is claimed, so the check would refuse if it ran.
+        mock_dao.validate_update_slug_uniqueness.return_value = False
+        mock_dao.has_active_logical_duplicate.return_value = True
+
+        command_cls(uuid4(), uuid4())._validate_snapshot(entity, 42)
+
+        mock_dao.validate_update_slug_uniqueness.assert_not_called()
+        mock_dao.has_active_logical_duplicate.assert_not_called()
