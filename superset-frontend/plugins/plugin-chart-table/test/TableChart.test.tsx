@@ -52,7 +52,7 @@ import { GenericDataType } from '@apache-superset/core/common';
 import transformProps from '../src/transformProps';
 import testData from './testData';
 import { ProviderWrapper } from './testHelpers';
-import { TableChartFormData } from '../src/types';
+import { TableChartFormData, TableChartProps } from '../src/types';
 
 // The bar's width is written into the rule its styled component emits, so
 // reading that rule back is what tells a scaled bar apart from the full-width
@@ -5008,6 +5008,154 @@ test('does not push a column sort to the server own state when server pagination
     Object.prototype.hasOwnProperty.call(mask?.ownState ?? {}, 'sortBy'),
   );
   expect(pushedSort).toBe(false);
+});
+
+const sortableProps = (
+  serverPagination: boolean,
+  overrides: Partial<TableChartProps> = {},
+) =>
+  transformProps({
+    ...testData.raw,
+    rawFormData: {
+      ...testData.raw.rawFormData,
+      order_desc: false,
+      server_pagination: serverPagination,
+    },
+    queriesData: [
+      {
+        ...testData.raw.queriesData[0],
+        colnames: ['city', 'name'],
+        coltypes: [GenericDataType.String, GenericDataType.String],
+        data: [
+          { city: 'Paris', name: 'John' },
+          { city: 'Berlin', name: 'Michael' },
+          { city: 'Berlin', name: 'Anna' },
+        ],
+      },
+    ],
+    ...overrides,
+  });
+
+test('saves every sorted column by key in the chart state', () => {
+  const onChartStateChange = jest.fn();
+  render(
+    ProviderWrapper({
+      children: (
+        <TableChart
+          {...sortableProps(false, { hooks: { onChartStateChange } })}
+          sticky={false}
+        />
+      ),
+    }),
+  );
+  expect(onChartStateChange).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByText('city'));
+  fireEvent.click(screen.getByText('name'), { shiftKey: true });
+  expect(onChartStateChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      serverPagination: false,
+      sortModel: [
+        { colId: 'city', sort: 'asc' },
+        { colId: 'name', sort: 'asc' },
+      ],
+    }),
+  );
+});
+
+test.each([false, true])(
+  'restores a saved sort without saving it again (server pagination: %s)',
+  serverPagination => {
+    const setDataMask = jest.fn();
+    const onChartStateChange = jest.fn();
+    render(
+      ProviderWrapper({
+        children: (
+          <TableChart
+            {...sortableProps(serverPagination, {
+              ownState: {
+                chartState: { sortModel: [{ colId: 'name', sort: 'desc' }] },
+                ...(serverPagination && {
+                  sortBy: [{ id: 'name', key: 'name', desc: true }],
+                }),
+              },
+              hooks: { setDataMask, onChartStateChange },
+            })}
+            sticky={false}
+          />
+        ),
+      }),
+    );
+
+    expect(screen.getByText('name').closest('th')).toHaveClass('is-sorted');
+    expect(screen.getByText('city').closest('th')).not.toHaveClass('is-sorted');
+    expect(onChartStateChange).not.toHaveBeenCalled();
+    expect(setDataMask).not.toHaveBeenCalledWith({
+      ownState: expect.objectContaining({ sortBy: expect.anything() }),
+    });
+  },
+);
+
+test.each([false, true])(
+  'keeps the sort on its column when the columns move (server pagination: %s)',
+  serverPagination => {
+    const savedSort = {
+      ownState: {
+        chartState: { sortModel: [{ colId: 'name', sort: 'desc' }] },
+        sortBy: [{ id: 'name', key: 'name', desc: true }],
+      },
+    };
+    const { data } = sortableProps(serverPagination);
+    const renderTable = (colnames: string[]) =>
+      ProviderWrapper({
+        children: (
+          <TableChart
+            {...sortableProps(serverPagination, {
+              ...savedSort,
+              queriesData: [
+                {
+                  ...testData.raw.queriesData[0],
+                  colnames,
+                  coltypes: colnames.map(() => GenericDataType.String),
+                  data,
+                },
+              ],
+            })}
+            sticky={false}
+          />
+        ),
+      });
+    const { rerender } = render(renderTable(['city', 'name']));
+    rerender(renderTable(['name', 'city']));
+
+    expect(screen.getByText('name').closest('th')).toHaveClass('is-sorted');
+    expect(screen.getByText('city').closest('th')).not.toHaveClass('is-sorted');
+  },
+);
+
+test('ignores a saved sort on a column the table no longer has', () => {
+  const { container } = render(
+    ProviderWrapper({
+      children: (
+        <TableChart
+          {...sortableProps(false, {
+            ownState: {
+              chartState: { sortModel: [{ colId: 'country', sort: 'asc' }] },
+            },
+          })}
+          sticky={false}
+        />
+      ),
+    }),
+  );
+
+  expect(container.querySelector('.is-sorted')).not.toBeInTheDocument();
+  expect(
+    Array.from(
+      container.querySelectorAll('tbody tr td:last-child'),
+      cell => cell.textContent,
+    ),
+  ).toEqual(['John', 'Michael', 'Anna']);
 });
 
 test('an explicit cell-bar rule keeps its scale on a time-comparison column', () => {

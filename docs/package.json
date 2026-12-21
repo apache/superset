@@ -53,9 +53,8 @@
     "@emotion/core": "^11.0.0",
     "@emotion/react": "^11.13.3",
     "@emotion/styled": "^11.14.1",
-    "@fontsource/fira-code": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@fontsource/inter": "^5.3.1",
+    "@fontsource/inter": "^5.3.2",
     "@storybook/addon-docs": "^10.6.9",
     "@superset-ui/core": "^0.20.4",
     "@swc/core": "^1.16.30",
@@ -119,7 +118,8 @@
     "**/file-loader/schema-utils": "^4.3.0",
     "**/null-loader/schema-utils": "^4.3.0",
     "**/url-loader/schema-utils": "^4.3.0",
-    "**/postman-collection/semver": "^7.8.6"
+    "**/postman-collection/semver": "^7.8.6",
+    "**/openapi-to-postmanv2/js-yaml": "^4.3.2"
   },
   "packageManager": "yarn@1.22.22+sha1.ac34549e6aa8e7ead463a7407e1c7390f61a6610"
 }
