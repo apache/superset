@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-20 10:12-0800\n"
+"POT-Creation-Date: 2026-12-20 16:22-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4848,6 +4848,9 @@ msgstr ""
 msgid "Connect database"
 msgstr ""
 
+msgid "Connect null values"
+msgstr ""
+
 msgid "Connect this database using the dynamic form instead"
 msgstr ""
 
@@ -6755,6 +6758,9 @@ msgid "Draw split lines for minor y-axis ticks"
 msgstr ""
 
 msgid "Draw split lines for the main value axis ticks."
+msgstr ""
+
+msgid "Draw the line through missing values instead of leaving a gap"
 msgstr ""
 
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
