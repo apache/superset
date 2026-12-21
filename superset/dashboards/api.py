@@ -2971,7 +2971,9 @@ class DashboardRestApi(
                         request_cache_key,
                         cache_key,
                     )
-                    cache_payload = ScreenshotCachePayload(scope=cache_scope)
+                    cache_payload = ScreenshotCachePayload(
+                        scope=cache_scope, digest=screenshot_obj.digest
+                    )
                     cache_payload.pending()
                     # A force-less staleness refresh of a still-valid capture must
                     # not publish an imageless successor: carry the prior
@@ -2997,6 +2999,12 @@ class DashboardRestApi(
                             cache_payload.retain_image(
                                 cached_payload.get_image().read()
                             )
+                            # Carry the render digest with the retained image so
+                            # the read path can still bind the served bytes to
+                            # the context they were produced under. Without this
+                            # the successor would carry no digest and the read
+                            # path would refuse the retained image.
+                            cache_payload.set_digest(cached_payload.get_digest())
                         except ScreenshotImageNotAvailableException:
                             pass
                     try:
@@ -3241,6 +3249,15 @@ class DashboardRestApi(
                     message=gettext("Not found"),
                     extra={"task_status": cache_payload.get_status()},
                 )
+            # An image is present: bind it to the current request's render key
+            # before serving. The cache key is caller-supplied and a dashboard's
+            # digest captures the rendering context (see
+            # superset.thumbnails.digest), so recompute the digest for the
+            # current request and refuse a mismatch, mirroring the chart read
+            # path and the thumbnail endpoint. Placed after the no-image branch
+            # so error entries keep their terminal task-status response.
+            if cache_payload.get_digest() != dashboard.digest:
+                return self.response_404()
 
             filename = get_filename(
                 dashboard.dashboard_title or "screenshot", dashboard.id, skip_id=True
