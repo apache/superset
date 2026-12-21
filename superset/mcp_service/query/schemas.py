@@ -99,8 +99,12 @@ class QueryFilter(ColumnOperator):
     @model_validator(mode="after")
     def _validate_start_time_value(self) -> QueryFilter:
         """start_time is a numeric column; reject non-numeric values up front
-        instead of letting the database raise a DataError."""
-        if self.col != "start_time":
+        instead of letting the database raise a DataError. is_null and
+        is_not_null ignore the value, so it is not coerced."""
+        if self.col != "start_time" or self.opr in (
+            ColumnOperatorEnum.is_null,
+            ColumnOperatorEnum.is_not_null,
+        ):
             return self
 
         def _to_number(item: Any) -> float:

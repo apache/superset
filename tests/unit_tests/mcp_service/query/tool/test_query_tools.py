@@ -83,6 +83,14 @@ class TestQueryFilterSchema:
         with pytest.raises(ValidationError):
             QueryFilter(col="start_time", opr="in", value=[1700000000, "yesterday"])
 
+    @pytest.mark.parametrize("opr", ["is_null", "is_not_null"])
+    @pytest.mark.parametrize("value", ["", True])
+    def test_start_time_null_operators_skip_value_coercion(self, opr, value):
+        """is_null/is_not_null ignore the value, so it is left as given."""
+        f = QueryFilter(col="start_time", opr=opr, value=value)
+        assert f.value == value
+        assert isinstance(f.value, type(value))
+
 
 def create_mock_query(
     query_id: int = 1,
