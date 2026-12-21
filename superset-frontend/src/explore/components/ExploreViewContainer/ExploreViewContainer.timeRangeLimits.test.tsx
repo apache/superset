@@ -319,9 +319,9 @@ test('dashboardId: the URL state is the same as with the flag off', async () => 
   renderExplore(state({ limits: null, formData: { dashboardId: 7 } }));
   await waitFor(() => expect(chartDataCalls()).toBe(1));
   const [chartData] = fetchMock.callHistory.calls(CHART_DATA);
-  expect(
-    JSON.parse(String(chartData.options.body)).form_data.dashboardId,
-  ).toBe(7);
+  expect(JSON.parse(String(chartData.options.body)).form_data.dashboardId).toBe(
+    7,
+  );
   const urlState = fetchMock.callHistory
     .calls('glob:*/api/v1/explore/form_data*')
     .map(call => JSON.parse(JSON.parse(String(call.options.body)).form_data));
