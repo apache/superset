@@ -49,10 +49,11 @@ def _drill_by_ctx(
     *,
     backend: str = "postgresql",
     filters: Optional[list[dict[str, Any]]] = None,
+    saved_filters: tuple[str, ...] = (_SAVED_CHART_SQL,),
 ) -> Any:
     """
     A Drill By request from a chart grouped by the Custom SQL dimension, whose
-    ``where`` holds the chart's saved filter and the click's ``predicate``.
+    ``where`` holds the chart's saved filters and the click's ``predicate``.
     """
     source_chart = _saved_chart(
         5,
@@ -66,14 +67,14 @@ def _drill_by_ctx(
                 }
             ],
             "metrics": [_SUM_NUM],
-            "adhoc_filters": [_sql_adhoc_filter(_SAVED_CHART_SQL)],
+            "adhoc_filters": [_sql_adhoc_filter(sql) for sql in saved_filters],
         },
     )
     query = SimpleNamespace(
         columns=["gender"],
         metrics=[_SUM_NUM],
         filter=filters or [],
-        extras={"where": _composed_where(_SAVED_CHART_SQL, predicate)},
+        extras={"where": _composed_where(*saved_filters, predicate)},
     )
     qc = _chartless_extras_ctx(
         mocker,
@@ -158,6 +159,26 @@ def test_drill_by_backslash_value_cannot_end_the_literal(
     ):
         qc = _drill_by_ctx(mocker, predicate, backend=backend)
         assert query_context_modified(qc), predicate
+
+
+@pytest.mark.parametrize("saved_filters", [(), (_SAVED_CHART_SQL,)])
+@pytest.mark.parametrize("value", ["ACME (West", "a) AND (b", "x)"])
+def test_drill_by_value_with_parentheses_allowed(
+    mocker: MockerFixture, saved_filters: tuple[str, ...], value: str
+) -> None:
+    """Parentheses inside a clicked value do not split or unbalance the filter."""
+    qc = _drill_by_ctx(mocker, f"{_SUBJECT} = '{value}'", saved_filters=saved_filters)
+    assert not query_context_modified(qc)
+
+
+def test_drill_by_on_dimension_also_saved_as_filter_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """A dimension whose expression is also a saved filter can still be drilled."""
+    qc = _drill_by_ctx(
+        mocker, f"{_SUBJECT} = FALSE", saved_filters=(_SAVED_CHART_SQL, _DIMENSION)
+    )
+    assert not query_context_modified(qc)
 
 
 def test_drill_by_backslash_inside_value_allowed(mocker: MockerFixture) -> None:

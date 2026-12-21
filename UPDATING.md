@@ -32,8 +32,9 @@ assists people when migrating to a new version.
   drilling from a Custom SQL dimension: `(<saved expression>) <operator>
   <values>`, where the expression is a column expression a chart on the
   dashboard saved and the values are plain literals. A structured filter on an
-  ad-hoc column must use a column expression saved on the dashboard, or the
-  name of one of the dataset's own columns. A request that names no
+  ad-hoc column must use a column expression saved on the dashboard, or be a
+  column reference (`isColumnReference: true`) naming one of the dataset's own
+  columns. A request that names no
   `dashboardId`, or names a dashboard the guest token does not grant, may send
   only the empty-filter predicate, and a column or time-grain options request
   may send nothing but that predicate. An embedded integration that builds its

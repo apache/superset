@@ -2389,7 +2389,9 @@ def _chartless_sql_not_saved(
 
     dashboard_id = _coerce_dashboard_id(form_data.get("dashboardId"))
     allowed, columns = _dashboard_allowed_extras_sql(dashboard_id)
-    subjects = columns - allowed
+    # A saved filter expression is also a valid subject: comparing it reads no
+    # more than leaving that filter out, which a chartless request may do.
+    subjects = columns
     backend = getattr(
         getattr(query_context.datasource, "database", None), "backend", None
     )
@@ -2404,6 +2406,7 @@ def _chartless_sql_not_saved(
             not clause
             or clause in allowed
             or all(predicate_allowed(e) for e in _split_extras_clauses(clause))
+            or _is_conjunction_of(clause, predicate_allowed)
         )
 
     refused = (
@@ -2432,6 +2435,34 @@ def _chartless_sql_not_saved(
             dashboard_id,
         )
     return refused
+
+
+#: More ``) AND (`` boundaries than any composed filter clause needs.
+_MAX_CLAUSE_BOUNDARIES = 20
+
+
+def _is_conjunction_of(clause: str, is_allowed: Callable[[str], bool]) -> bool:
+    """
+    Whether ``clause`` is ``(p1) AND (p2) ...`` as ``processFilters`` composes
+    it, with every part allowed. Each ``) AND (`` is tried as a boundary, so
+    one inside a quoted value neither splits nor unbalances its filter.
+    """
+    if not (clause.startswith("(") and clause.endswith(")")):
+        return False
+    body = clause[1:-1]
+    cuts = [m.span() for m in re.finditer(r"\)\s+AND\s+\(", body, re.IGNORECASE)]
+    if len(cuts) > _MAX_CLAUSE_BOUNDARIES:
+        return False
+    starts = [0] + [end for _, end in cuts]
+    ends = [start for start, _ in cuts] + [len(body)]
+    # rest[i]: the text from starts[i] to the end is a conjunction of parts.
+    rest = [False] * len(starts) + [True]
+    for i in reversed(range(len(starts))):
+        rest[i] = any(
+            rest[j + 1] and is_allowed(body[starts[i] : ends[j]])
+            for j in range(i, len(ends))
+        )
+    return rest[0]
 
 
 #: The operators ``translateToSql`` writes into the filter Drill By builds on a
