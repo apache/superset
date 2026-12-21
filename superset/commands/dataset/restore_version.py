@@ -65,7 +65,7 @@ class RestoreDatasetVersionCommand(BaseRestoreVersionCommand):
             db.session.query(ver_cls)
             .filter(
                 ver_cls.id == entity.id,
-                ver_cls.uuid == entity.uuid,
+                ver_cls.uuid == self._uuid,
                 ver_cls.transaction_id == transaction_id,
             )
             .one_or_none()
