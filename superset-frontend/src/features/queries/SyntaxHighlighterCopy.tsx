@@ -106,7 +106,6 @@ export default function SyntaxHighlighterCopy({
   const handleCopyClick = (e: React.MouseEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.blur();
     copyToClipboard(children);
   };
 

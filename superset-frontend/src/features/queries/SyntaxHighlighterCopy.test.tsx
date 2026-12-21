@@ -60,3 +60,16 @@ test('copy button is reachable by keyboard', async () => {
     screen.getByRole('button', { name: 'Copy code to clipboard' }),
   ).toHaveFocus();
 });
+
+test('keeps focus on the copy button after keyboard activation', async () => {
+  render(
+    <SyntaxHighlighterCopy language="sql">SELECT 1</SyntaxHighlighterCopy>,
+  );
+
+  await userEvent.tab();
+  await userEvent.keyboard('{Enter}');
+
+  expect(
+    screen.getByRole('button', { name: 'Copy code to clipboard' }),
+  ).toHaveFocus();
+});
