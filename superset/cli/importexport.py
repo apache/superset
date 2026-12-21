@@ -32,6 +32,36 @@ from superset.utils.core import override_user, write_zip_entry
 logger = logging.getLogger(__name__)
 
 
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _dashboards_with_readable_charts(dashboards: list[Any], username: str) -> list[int]:
+    """
+    Return the IDs of the dashboards whose charts the current user can all read.
+
+    Exporting a dashboard exports its charts too, and the chart export fails when
+    any chart ID is not found for the current user, which would end the whole
+    export. Those dashboards are left out and logged instead.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.chart import ChartDAO
+
+    dashboard_ids = []
+    for dashboard in dashboards:
+        chart_ids = [chart.id for chart in dashboard.slices]
+        if chart_ids and len(ChartDAO.find_by_ids(chart_ids)) != len(chart_ids):
+            logger.warning(
+                "Skipping dashboard %r (id %s): user %s can't access all of its charts",
+                dashboard.dashboard_title,
+                dashboard.id,
+                username,
+            )
+            continue
+        dashboard_ids.append(dashboard.id)
+    return dashboard_ids
+
+
 def _error_lines(errors: Any, path: str = "") -> Iterator[str]:
     if isinstance(errors, dict):
         for key, value in errors.items():
@@ -154,7 +184,7 @@ def import_directory(
     default="admin",
     help=(
         "Specify the user name to export dashboards as. Only dashboards this user "
-        "can access are exported"
+        "can access, along with all of their charts, are exported"
     ),
 )
 def export_dashboards(
@@ -171,7 +201,8 @@ def export_dashboards(
             f"User '{username}' not found.", param_hint="'--username'"
         )
     with override_user(user=user):
-        dashboard_ids = [dashboard.id for dashboard in DashboardDAO.find_all()]
+        dashboards = DashboardDAO.find_all()
+        dashboard_ids = _dashboards_with_readable_charts(dashboards, username)
         timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
         root = f"dashboard_export_{timestamp}"
         dashboard_file = dashboard_file or f"{root}.zip"
@@ -190,6 +221,16 @@ def export_dashboards(
                 "the exception traceback in the log"
             )
             sys.exit(1)
+
+    click.echo(
+        f"Exported {_plural(len(dashboard_ids), 'dashboard')} as {username} "
+        f"to {dashboard_file}"
+    )
+    if skipped := len(dashboards) - len(dashboard_ids):
+        click.echo(
+            f"Skipped {_plural(skipped, 'dashboard')} with charts {username} "
+            "can't access"
+        )
 
 
 @click.command()
@@ -240,6 +281,11 @@ def export_datasources(
                 "the exception traceback in the log"
             )
             sys.exit(1)
+
+    click.echo(
+        f"Exported {_plural(len(dataset_ids), 'dataset')} as {username} "
+        f"to {datasource_file}"
+    )
 
 
 @click.command()

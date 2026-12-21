@@ -192,3 +192,78 @@ def test_export_uses_accessible_ids(
     assert result.exit_code == 0, result.exception
     find_all.assert_called_once_with()
     export_command.assert_called_once_with([23, 7])
+
+
+@pytest.mark.parametrize(
+    "command,command_path,find_all_path,expected",
+    [
+        (*param.values, expected)
+        for param, expected in zip(
+            EXPORT_COMMANDS,
+            ["Exported 2 dashboards as alice", "Exported 2 datasets as alice"],
+            strict=True,
+        )
+    ],
+    ids=[param.id for param in EXPORT_COMMANDS],
+)
+def test_export_reports_count_and_user(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    command: click.Command,
+    command_path: str,
+    find_all_path: str,
+    expected: str,
+) -> None:
+    """Say how many assets were exported and as which user."""
+    _, find_all, _ = _mock_export(mocker, command_path, find_all_path)
+    find_all.return_value = [MagicMock(id=23, slices=[]), MagicMock(id=7, slices=[])]
+
+    result = CliRunner().invoke(
+        command, ["--username", "alice", "-f", str(tmp_path / "export.zip")]
+    )
+
+    assert result.exit_code == 0, result.exception
+    assert expected in result.output
+
+
+def test_export_dashboards_skips_dashboards_with_unreadable_charts(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+) -> None:
+    """
+    Leave out a dashboard with a chart the export user can't read.
+
+    Exporting it would fail the whole export when the chart export checks the
+    chart IDs, so the dashboard is skipped and named in the log instead.
+    """
+    _, find_all, export_command = _mock_export(
+        mocker,
+        "superset.commands.dashboard.export.ExportDashboardsCommand",
+        "superset.daos.dashboard.DashboardDAO.find_all",
+    )
+    readable, unreadable = MagicMock(id=1), MagicMock(id=2)
+    find_all.return_value = [
+        MagicMock(id=23, slices=[readable]),
+        MagicMock(id=7, dashboard_title="Mixed", slices=[readable, unreadable]),
+        MagicMock(id=5, slices=[]),
+    ]
+    find_by_ids = mocker.patch(
+        "superset.daos.chart.ChartDAO.find_by_ids",
+        side_effect=lambda ids: [chart for chart in (readable,) if chart.id in ids],
+    )
+    warning = mocker.patch("superset.cli.importexport.logger.warning")
+
+    result = CliRunner().invoke(
+        export_dashboards,
+        ["--username", "alice", "-f", str(tmp_path / "export.zip")],
+    )
+
+    assert result.exit_code == 0, result.exception
+    export_command.assert_called_once_with([23, 5])
+    find_by_ids.assert_any_call([1, 2])
+    assert "Exported 2 dashboards as alice" in result.output
+    assert "Skipped 1 dashboard with charts alice can't access" in result.output
+    warning.assert_called_once()
+    assert "Mixed" in warning.call_args.args

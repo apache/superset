@@ -17,13 +17,14 @@
 
 import importlib
 import logging
-from pathlib import Path
+from collections.abc import Iterator
+from pathlib import Path, PurePosixPath
 from typing import Any
 from unittest import mock
 from zipfile import is_zipfile, ZipFile
 
 import pytest
-import yaml  # noqa: F401
+import yaml
 from flask import current_app, g
 from flask.ctx import AppContext
 from freezegun import freeze_time
@@ -77,62 +78,88 @@ def test_export_dashboards_versioned_export(app_context, fs):
 
 
 @pytest.fixture
-def restricted_export_assets(app_context):
+def restricted_export_assets(app_context: AppContext) -> Iterator[None]:
     """
-    Two dashboards and two datasets, of which "gamma" can only access one each.
+    Dashboards and datasets of which "gamma" can only access some.
 
     "gamma" has no ``all_datasource_access``, so the assets it edits are the only
-    ones in the pair it can see.
+    ones it can see. It also edits "cli export mixed", but that dashboard's one
+    chart sits on the hidden dataset, so "gamma" can't read the chart.
     """
     from superset.connectors.sqla.models import SqlaTable
     from superset.extensions import security_manager
+    from superset.models.slice import Slice
     from superset.utils.database import get_example_database
     from tests.integration_tests.base_tests import subjects_from_users
 
     gamma = subjects_from_users([security_manager.find_user("gamma")])
     database = get_example_database()
+    hidden_dataset = SqlaTable(table_name="cli_export_hidden", database=database)
+    datasets = [
+        SqlaTable(table_name="cli_export_visible", database=database, editors=gamma),
+        hidden_dataset,
+    ]
+    db.session.add_all(datasets)
+    db.session.commit()
+
+    hidden_chart = Slice(
+        slice_name="cli export hidden chart",
+        viz_type="table",
+        datasource_type="table",
+        datasource_id=hidden_dataset.id,
+        params="{}",
+    )
     assets = [
         Dashboard(dashboard_title="cli export visible", editors=gamma),
         Dashboard(dashboard_title="cli export hidden"),
-        SqlaTable(table_name="cli_export_visible", database=database, editors=gamma),
-        SqlaTable(table_name="cli_export_hidden", database=database),
+        Dashboard(
+            dashboard_title="cli export mixed", editors=gamma, slices=[hidden_chart]
+        ),
+        hidden_chart,
     ]
     db.session.add_all(assets)
     db.session.commit()
 
     yield
 
-    for asset in assets:
+    for asset in [*assets, *datasets]:
         db.session.delete(db.session.merge(asset))
     db.session.commit()
 
 
-def _exported_values(zip_path: Path, folder: str, key: str) -> set[str]:
+def _exported_values(zip_path: Path, folder: str, key: str) -> list[str]:
     """Read ``key`` from every YAML file under ``folder`` in an export bundle."""
     with ZipFile(zip_path) as bundle:
-        return {
+        return [
             yaml.safe_load(bundle.read(name))[key]
             for name in bundle.namelist()
-            if name.split("/")[1] == folder
-        }
+            if PurePosixPath(name).parts[1:2] == (folder,)
+        ]
+
+
+def _counted(items: list[str], noun: str) -> str:
+    """Format a count the way the export commands print it."""
+    return f"1 {noun}" if len(items) == 1 else f"{len(items)} {noun}s"
 
 
 @pytest.mark.parametrize(
-    "command_name,folder,key,visible,hidden",
+    "command_name,folder,key,visible,hidden,noun",
     [
         (
             "export_dashboards",
             "dashboards",
             "dashboard_title",
-            "cli export visible",
-            "cli export hidden",
+            {"cli export visible"},
+            {"cli export hidden", "cli export mixed"},
+            "dashboard",
         ),
         (
             "export_datasources",
             "datasets",
             "table_name",
-            "cli_export_visible",
-            "cli_export_hidden",
+            {"cli_export_visible"},
+            {"cli_export_hidden"},
+            "dataset",
         ),
     ],
 )
@@ -142,15 +169,18 @@ def test_export_only_includes_what_the_user_can_access(
     command_name: str,
     folder: str,
     key: str,
-    visible: str,
-    hidden: str,
+    visible: set[str],
+    hidden: set[str],
+    noun: str,
 ) -> None:
     """
     The export contains the assets the ``--username`` user can access, no more.
 
     A user who cannot access every dashboard or dataset still gets a successful
     export of the ones they can, while the default "admin" user keeps getting all
-    of them.
+    of them. A dashboard the user can see but with a chart they can't read is
+    left out rather than failing the export. The command says how many assets it
+    exported and as which user.
     """
     command = getattr(superset.cli.importexport, command_name)
     runner = current_app.test_cli_runner()
@@ -160,14 +190,17 @@ def test_export_only_includes_what_the_user_can_access(
 
     assert response.exit_code == 0, response.output
     exported = _exported_values(restricted_zip, folder, key)
-    assert visible in exported
-    assert hidden not in exported
+    assert visible <= set(exported)
+    assert not hidden & set(exported)
+    assert f"Exported {_counted(exported, noun)} as gamma" in response.output
 
     admin_zip = tmp_path / "admin.zip"
     response = runner.invoke(command, ("-f", str(admin_zip)))
 
     assert response.exit_code == 0, response.output
-    assert {visible, hidden} <= _exported_values(admin_zip, folder, key)
+    exported = _exported_values(admin_zip, folder, key)
+    assert visible | hidden <= set(exported)
+    assert f"Exported {_counted(exported, noun)} as admin" in response.output
 
 
 @mock.patch(
