@@ -16,21 +16,21 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ComponentType } from "react";
+import { ComponentType } from 'react';
 import {
   AppSection,
   getExtensionsRegistry,
   NO_TIME_RANGE,
-} from "@superset-ui/core";
-import { act, render as rtlRender, screen } from "spec/helpers/testing-library";
-import userEvent from "@testing-library/user-event";
-import { DateFilterControlProps } from "src/explore/components/controls/DateFilterControl/types";
-import TimeFilterPlugin from "./TimeFilterPlugin";
-import { PluginFilterTimeProps } from "./types";
+} from '@superset-ui/core';
+import { act, render as rtlRender, screen } from 'spec/helpers/testing-library';
+import userEvent from '@testing-library/user-event';
+import { DateFilterControlProps } from 'src/explore/components/controls/DateFilterControl/types';
+import TimeFilterPlugin from './TimeFilterPlugin';
+import { PluginFilterTimeProps } from './types';
 
 const capturedProps: Array<Record<string, unknown>> = [];
 jest.mock(
-  "src/explore/components/controls/DateFilterControl",
+  'src/explore/components/controls/DateFilterControl',
   () =>
     function MockDateFilterControl(props: Record<string, unknown>) {
       capturedProps.push(props);
@@ -49,18 +49,18 @@ const defaultProps: PluginFilterTimeProps = {
   behaviors: [],
   data: [],
   formData: {
-    datasource: "3__table",
-    viz_type: "filter_time",
+    datasource: '3__table',
+    viz_type: 'filter_time',
     groupby: [],
     adhoc_filters: [],
     extra_filters: [],
     extra_form_data: {},
-    granularity_sqla: "ds",
-    time_range_endpoints: ["inclusive", "exclusive"],
+    granularity_sqla: 'ds',
+    time_range_endpoints: ['inclusive', 'exclusive'],
     url_params: {},
     height: 300,
     width: 300,
-    nativeFilterId: "filter-1",
+    nativeFilterId: 'filter-1',
     inView: true,
   },
   filterState: {
@@ -79,7 +79,7 @@ const defaultProps: PluginFilterTimeProps = {
   inputRef: { current: null },
 };
 
-const CUSTOM_PRESETS = ["Last 5 minutes", "Last 2 hours"];
+const CUSTOM_PRESETS = ['Last 5 minutes', 'Last 2 hours'];
 
 // TimeFilterPlugin reads the dashboard's custom_time_presets from the store,
 // so every render needs a redux Provider.
@@ -96,19 +96,19 @@ beforeEach(() => {
   mockSetDataMask.mockClear();
 });
 
-test("passes formData.displayFormat through to the underlying date filter control", () => {
+test('passes formData.displayFormat through to the underlying date filter control', () => {
   render(
     <TimeFilterPlugin
       {...defaultProps}
-      formData={{ ...defaultProps.formData, displayFormat: "%d-%m-%Y" }}
+      formData={{ ...defaultProps.formData, displayFormat: '%d-%m-%Y' }}
     />,
   );
 
   expect(capturedProps).toHaveLength(1);
-  expect(capturedProps[0]).toMatchObject({ displayFormat: "%d-%m-%Y" });
+  expect(capturedProps[0]).toMatchObject({ displayFormat: '%d-%m-%Y' });
 });
 
-test("passes an undefined displayFormat through when none is configured", () => {
+test('passes an undefined displayFormat through when none is configured', () => {
   render(<TimeFilterPlugin {...defaultProps} />);
 
   expect(capturedProps).toHaveLength(1);
@@ -122,23 +122,23 @@ const chooseTimeRange = (value?: string) => {
   act(() => onChange(value));
 };
 
-test("choosing a time range emits time_range through setDataMask", () => {
+test('choosing a time range emits time_range through setDataMask', () => {
   render(<TimeFilterPlugin {...defaultProps} />);
   mockSetDataMask.mockClear();
 
-  chooseTimeRange("Last week");
+  chooseTimeRange('Last week');
 
   expect(mockSetDataMask).toHaveBeenCalledWith({
-    extraFormData: { time_range: "Last week" },
-    filterState: { value: "Last week" },
+    extraFormData: { time_range: 'Last week' },
+    filterState: { value: 'Last week' },
   });
 });
 
-test("clearing the time range emits an empty value through setDataMask", () => {
+test('clearing the time range emits an empty value through setDataMask', () => {
   render(
     <TimeFilterPlugin
       {...defaultProps}
-      filterState={{ ...defaultProps.filterState, value: "Last week" }}
+      filterState={{ ...defaultProps.filterState, value: 'Last week' }}
     />,
   );
   mockSetDataMask.mockClear();
@@ -151,33 +151,33 @@ test("clearing the time range emits an empty value through setDataMask", () => {
   });
 });
 
-test("the default (no calendar picker) renders the full date filter control", () => {
+test('the default (no calendar picker) renders the full date filter control', () => {
   render(<TimeFilterPlugin {...defaultProps} />);
   expect(capturedProps).toHaveLength(1);
-  expect(screen.queryByPlaceholderText("Start date")).not.toBeInTheDocument();
+  expect(screen.queryByPlaceholderText('Start date')).not.toBeInTheDocument();
 });
 
-test("the calendar picker option renders only the date range picker", () => {
+test('the calendar picker option renders only the date range picker', () => {
   render(
     <TimeFilterPlugin
       {...defaultProps}
       formData={{ ...defaultProps.formData, calendarPicker: true }}
-      filterState={{ value: "2024-01-01 : 2024-02-01" }}
+      filterState={{ value: '2024-01-01 : 2024-02-01' }}
     />,
   );
   expect(capturedProps).toHaveLength(0);
-  expect(screen.getByPlaceholderText("Start date")).toHaveValue("2024-01-01");
-  expect(screen.getByPlaceholderText("End date")).toHaveValue("2024-01-31");
+  expect(screen.getByPlaceholderText('Start date')).toHaveValue('2024-01-01');
+  expect(screen.getByPlaceholderText('End date')).toHaveValue('2024-01-31');
 });
 
 test.each([
   [
     true,
-    "inside the filter in the overflow menu, so picking a date keeps the menu open",
+    'inside the filter in the overflow menu, so picking a date keeps the menu open',
   ],
-  [false, "in the page body when the filter is not in the overflow menu"],
+  [false, 'in the page body when the filter is not in the overflow menu'],
 ])(
-  "with overflow %s the calendar opens %s",
+  'with overflow %s the calendar opens %s',
   async (isOverflowingFilterBar, _description) => {
     const inputRef = { current: null as HTMLInputElement | null };
     render(
@@ -186,50 +186,50 @@ test.each([
         inputRef={inputRef}
         isOverflowingFilterBar={isOverflowingFilterBar}
         formData={{ ...defaultProps.formData, calendarPicker: true }}
-        filterState={{ value: "2024-01-01 : 2024-02-01" }}
+        filterState={{ value: '2024-01-01 : 2024-02-01' }}
       />,
     );
 
-    await userEvent.click(screen.getByPlaceholderText("Start date"));
+    await userEvent.click(screen.getByPlaceholderText('Start date'));
 
-    const dropdown = document.querySelector(".ant-picker-dropdown");
+    const dropdown = document.querySelector('.ant-picker-dropdown');
     expect(dropdown).toBeInTheDocument();
     expect(inputRef.current?.contains(dropdown)).toBe(isOverflowingFilterBar);
   },
 );
 
-test("the calendar picker option emits the fixed range through setDataMask", () => {
+test('the calendar picker option emits the fixed range through setDataMask', () => {
   render(
     <TimeFilterPlugin
       {...defaultProps}
       formData={{ ...defaultProps.formData, calendarPicker: true }}
-      filterState={{ value: "2024-01-01 : 2024-02-01" }}
+      filterState={{ value: '2024-01-01 : 2024-02-01' }}
     />,
   );
   // The label is the days the user picked (end day included), for places that print the value.
   expect(mockSetDataMask).toHaveBeenCalledWith({
-    extraFormData: { time_range: "2024-01-01 : 2024-02-01" },
+    extraFormData: { time_range: '2024-01-01 : 2024-02-01' },
     filterState: {
-      value: "2024-01-01 : 2024-02-01",
-      label: "2024-01-01 – 2024-01-31",
+      value: '2024-01-01 : 2024-02-01',
+      label: '2024-01-01 – 2024-01-31',
     },
   });
 });
 
-test("without the calendar picker the value is emitted with no label", () => {
+test('without the calendar picker the value is emitted with no label', () => {
   render(
     <TimeFilterPlugin
       {...defaultProps}
-      filterState={{ value: "2024-01-01 : 2024-02-01" }}
+      filterState={{ value: '2024-01-01 : 2024-02-01' }}
     />,
   );
   expect(mockSetDataMask).toHaveBeenCalledWith({
-    extraFormData: { time_range: "2024-01-01 : 2024-02-01" },
-    filterState: { value: "2024-01-01 : 2024-02-01" },
+    extraFormData: { time_range: '2024-01-01 : 2024-02-01' },
+    filterState: { value: '2024-01-01 : 2024-02-01' },
   });
 });
 
-test("the settings dialog default value always uses the full control, even with the calendar picker option on", () => {
+test('the settings dialog default value always uses the full control, even with the calendar picker option on', () => {
   render(
     <TimeFilterPlugin
       {...defaultProps}
@@ -238,10 +238,10 @@ test("the settings dialog default value always uses the full control, even with 
     />,
   );
   expect(capturedProps).toHaveLength(1);
-  expect(screen.queryByPlaceholderText("Start date")).not.toBeInTheDocument();
+  expect(screen.queryByPlaceholderText('Start date')).not.toBeInTheDocument();
 });
 
-test("the full control is told the calendar interface is enabled only when the option is on", () => {
+test('the full control is told the calendar interface is enabled only when the option is on', () => {
   const { unmount } = render(
     <TimeFilterPlugin
       {...defaultProps}
@@ -257,33 +257,33 @@ test("the full control is told the calendar interface is enabled only when the o
   expect(capturedProps[0].calendarFrame).toBe(false);
 });
 
-test("a registered filter.dateFilterControl override is used instead of the built-in calendar picker", () => {
+test('a registered filter.dateFilterControl override is used instead of the built-in calendar picker', () => {
   const overrideProps: Array<Record<string, unknown>> = [];
-  const Override: ComponentType<DateFilterControlProps> = (props) => {
+  const Override: ComponentType<DateFilterControlProps> = props => {
     overrideProps.push({ ...props });
     return <div data-test="date-filter-override" />;
   };
   const registry = getExtensionsRegistry();
-  const previous = registry.get("filter.dateFilterControl");
-  registry.set("filter.dateFilterControl", Override);
+  const previous = registry.get('filter.dateFilterControl');
+  registry.set('filter.dateFilterControl', Override);
   try {
     render(
       <TimeFilterPlugin
         {...defaultProps}
         formData={{ ...defaultProps.formData, calendarPicker: true }}
-        filterState={{ value: "2024-01-01 : 2024-02-01" }}
+        filterState={{ value: '2024-01-01 : 2024-02-01' }}
       />,
     );
     expect(overrideProps).toHaveLength(1);
     expect(overrideProps[0].calendarFrame).toBe(true);
-    expect(screen.queryByPlaceholderText("Start date")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Start date')).not.toBeInTheDocument();
   } finally {
     // TypedRegistry has no remove; restore whatever was registered before.
-    registry.set("filter.dateFilterControl", previous);
+    registry.set('filter.dateFilterControl', previous);
   }
 });
 
-test("passes the dashboard custom_time_presets through to the underlying date filter control", () => {
+test('passes the dashboard custom_time_presets through to the underlying date filter control', () => {
   render(<TimeFilterPlugin {...defaultProps} />);
 
   expect(capturedProps).toHaveLength(1);
