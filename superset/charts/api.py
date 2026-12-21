@@ -360,7 +360,14 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "tags.type",
         "uuid",
     ]
-    list_select_columns = list_columns + ["changed_by_fk", "changed_on"]
+    list_select_columns = list_columns + [
+        "changed_by_fk",
+        "changed_on",
+        "created_on",
+        "table.schema",
+        "table.database_id",
+        "table.catalog",
+    ]
     order_columns = [
         "changed_by.first_name",
         "changed_on_delta_humanized",
