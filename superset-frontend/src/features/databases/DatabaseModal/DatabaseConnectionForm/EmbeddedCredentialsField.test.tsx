@@ -367,7 +367,8 @@ test('uses a password input with a visibility toggle and no autofill', () => {
   const password = getByTestId('embedded-credentials-password');
   expect(password).toHaveAttribute('type', 'password');
   expect(password).toHaveAttribute('autocomplete', 'new-password');
-  expect(password).toHaveAttribute('placeholder');
+  // Placeholders are only format examples; a masked password has none.
+  expect(password).not.toHaveAttribute('placeholder');
   expect(getByTestId('embedded-credentials-username')).toHaveAttribute(
     'autocomplete',
     'off',
@@ -574,7 +575,7 @@ test.each([
   ['a blank client secret', { id: 'client-id', secret: '   ' }],
   ['a blank client id', { id: '', secret: 'XXXXXXXXXX' }],
 ])('is inactive when the stored OAuth2 client has %s', (_, client) => {
-  // sc-127897: a blank client is no client, matching the server's save check.
+  // A blank client is no client, matching the server's save check.
   const props = {
     ...defaultProps,
     db: {

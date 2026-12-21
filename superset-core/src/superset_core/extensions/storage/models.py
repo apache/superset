@@ -66,6 +66,7 @@ class ExtensionStorageEntry(CoreModel):
     value_size: int
     codec: str
     is_encrypted: bool
+    frontend_access: str
 
     # Audit fields
     created_on: "datetime | None"

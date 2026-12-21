@@ -34,7 +34,6 @@ import * as hooks from 'src/views/CRUD/hooks';
 import handleResourceExport from 'src/utils/export';
 import DashboardTable from './DashboardTable';
 
-// Mock the export module
 jest.mock('src/utils/export', () => ({
   __esModule: true,
   default: jest.fn(),
@@ -58,7 +57,6 @@ jest.mock('src/views/CRUD/utils', () => ({
     }),
 }));
 
-// Mock the CRUD hooks
 jest.mock('src/views/CRUD/hooks', () => ({
   ...jest.requireActual('src/views/CRUD/hooks'),
   useListViewResource: jest.fn().mockReturnValue({
@@ -322,9 +320,9 @@ test('handles bulk dashboard export with correct ID and shows spinner', async ()
     { store },
   );
 
-  const moreOptionsButton = screen.getAllByRole('img', {
+  const [moreOptionsButton] = screen.getAllByRole('img', {
     name: 'more',
-  })[0];
+  });
   await userEvent.click(moreOptionsButton);
 
   // Wait for dropdown menu to appear
@@ -401,7 +399,7 @@ test('handles dashboard deletion confirmation', async () => {
     { store },
   );
 
-  const moreOptionsButton = screen.getAllByLabelText('more')[0];
+  const [moreOptionsButton] = screen.getAllByLabelText('more');
   await userEvent.click(moreOptionsButton);
 
   await waitFor(() => {
@@ -411,7 +409,6 @@ test('handles dashboard deletion confirmation', async () => {
   const deleteOption = screen.getByText('Delete');
   await userEvent.click(deleteOption);
 
-  // Verify Delete button is initially disabled
   const confirmDeleteButton = screen.getByTestId('modal-confirm-button');
   expect(confirmDeleteButton).toBeDisabled();
 
@@ -419,7 +416,6 @@ test('handles dashboard deletion confirmation', async () => {
   const deleteInput = screen.getByTestId('delete-modal-input');
   await userEvent.type(deleteInput, 'DELETE');
 
-  // Verify Delete button becomes enabled
   await waitFor(() => {
     expect(confirmDeleteButton).toBeEnabled();
   });
@@ -541,8 +537,8 @@ test('passes correct parameters to handleDashboardDelete for Other tab', async (
     expect.any(Function),
   );
 
-  const lastCall = mockHandleDashboardDelete.mock.calls[0];
-  const getDataParam = lastCall[6];
+  const [lastCall] = mockHandleDashboardDelete.mock.calls;
+  const [, , , , , , getDataParam] = lastCall;
 
   // The default mock also invokes refreshData; isolate the getData path.
   onActivityRefresh.mockClear();
@@ -664,7 +660,7 @@ test('notifies the Home activity feed through both delete refresh paths', async 
   });
 
   // The Other tab refreshes through the getData callback instead.
-  const getDataParam = mockHandleDashboardDelete.mock.calls[0][6];
+  const [[, , , , , , getDataParam]] = mockHandleDashboardDelete.mock.calls;
   getDataParam('Other');
   expect(onActivityRefresh).toHaveBeenCalledTimes(2);
 });

@@ -90,6 +90,10 @@ if TYPE_CHECKING:
 # Realtime stats logger, a StatsD implementation exists
 STATS_LOGGER = DummyStatsLogger()
 
+# When True, the existing chart_data.cache.* / chart_data.query.* metrics carry a
+# ``chart_id`` tag, only if the logger sets ``supports_tags``. No new metric names.
+STATS_LOGGER_CACHE_DETAIL = False
+
 # By default will log events to the metadata database with `DBEventLogger`
 # Note that you can use `StdOutEventLogger` for debugging
 # Note that you can write your own event logger by extending `AbstractEventLogger`
@@ -859,6 +863,11 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # Shows the Tree query mode in Table V2 (AG Grid table)
     # @lifecycle: development
     "TABLE_V2_TREE_MODE_ENABLED": False,
+    # Enforce the time range limits (see TIME_RANGE_LIMITS_GLOBAL) on
+    # chart data queries
+    # @lifecycle: development
+    # @docs: https://superset.apache.org/admin-docs/configuration/time-range-limits
+    "TIME_RANGE_LIMITS": False,
     # Enables chart and dashboard version history panels and their supporting
     # API endpoints.
     # History only accrues while ``ENABLE_VERSIONING_CAPTURE`` is also on;
@@ -923,7 +932,7 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @docs: https://superset.apache.org/user-docs/databases/supported/superset-meta-database
     "ENABLE_SUPERSET_META_DB": False,
     # Enable query cost estimation.
-    # Supported in Presto, Postgres, BigQuery, and Oracle.
+    # Supported in Presto, Postgres, BigQuery, Oracle, and Snowflake.
     # Requires `cost_estimate_enabled: true` in database `extra` attribute.
     # @lifecycle: testing
     "ESTIMATE_QUERY_COST": False,
@@ -1413,8 +1422,11 @@ def sync_theme_logo_href(
 
 
 # Theme behavior and user preference settings
-# To force a single theme on all users, set THEME_DARK = None
-# When both THEME_DEFAULT and THEME_DARK are defined:
+# To force a single theme on all users, set THEME_DARK = None (an empty
+# dict counts as unset too). A theme designated as the system dark theme
+# in the UI does not override this.
+# When both THEME_DEFAULT and THEME_DARK are defined (dark from here,
+# optionally replaced by a theme designated in the UI):
 # - Users can manually switch between themes
 # - OS preference detection is automatically enabled
 #
@@ -2302,8 +2314,13 @@ DEFAULT_DB_ID = None
 # Timeout duration for SQL Lab synchronous queries
 SQLLAB_TIMEOUT = int(timedelta(seconds=30).total_seconds())
 
-# BigQuery max fetch size in MB (limits memory usage when fetching large results)
-BQ_FETCH_MAX_MB = 200
+# BigQuery max fetch size in MB (limits memory usage when fetching large results
+# that are rendered in the browser). Rows past the estimated budget are dropped
+# and the chart or SQL Lab result reports the truncation. Chart CSV/XLSX/JSON
+# downloads and SQL Lab CSV re-execution bypass the cap. SQL Lab scripts unsafe
+# to re-execute export only stored rows, which may remain capped (see UPDATING.md).
+# Set to None (or 0) to disable the cap.
+BQ_FETCH_MAX_MB: int | None = 200
 
 # Timeout duration for SQL Lab query validation
 SQLLAB_VALIDATION_TIMEOUT = int(timedelta(seconds=10).total_seconds())
@@ -2611,11 +2628,13 @@ ENGINE_CONTEXT_MANAGER = engine_context_manager
 #   def DB_CONNECTION_MUTATOR(uri, params, username, security_manager, source):
 #       user = security_manager.find_user(username=username)
 #       if user and user.email:
-#           uri.username = user.email
+#           uri = uri.set(username=user.email)
 #       return uri, params
 #
-# Note that the returned uri and params are passed directly to sqlalchemy's
-# as such `create_engine(url, **params)`
+# SQLAlchemy's ``URL`` is immutable, so build a new one with ``uri.set(...)``
+# (or ``uri.update_query_dict(...)``) and return it; assigning to its
+# attributes raises an error. The returned uri and params are passed directly
+# to sqlalchemy as `create_engine(url, **params)`
 DB_CONNECTION_MUTATOR = None
 
 
@@ -2805,10 +2824,9 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
     # subject to.
     #
     # Named bare rather than package-qualified: `DBMS_XMLGEN.GETXML(...)`
-    # parses as an anonymous function called `GETXML`, so the package prefix
-    # never reaches the matcher. `getclobval` and `extract` are deliberately
-    # absent -- they read an XMLType the caller already has rather than
-    # building one from a query.
+    # matches on the leaf `GETXML` whatever package or schema prefixes it.
+    # `getclobval` and `extract` are deliberately absent -- they read an XMLType
+    # the caller already has rather than building one from a query.
     "oracle": {
         "getxml",
         "getxmltype",
@@ -2823,6 +2841,15 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "geturi",
         "xdburitype",
         "httpuritype",
+        # File, network and LDAP packages, always called package-qualified
+        # (``UTL_HTTP.REQUEST(...)`` or, with no arguments, without
+        # parentheses); the entry names the whole package.
+        "utl_http",
+        "utl_tcp",
+        "utl_smtp",
+        "utl_file",
+        "utl_inaddr",
+        "dbms_ldap",
     },
 }
 
@@ -3236,6 +3263,13 @@ SEMANTIC_LAYER_DOCUMENTATION_URL: str | None = None
 DEFAULT_RELATIVE_START_TIME = "today"
 DEFAULT_RELATIVE_END_TIME = "today"
 
+# Global time range limits, enforced with the TIME_RANGE_LIMITS feature flag.
+# Dataset extra and dashboard json_metadata can tighten them via time_range_limits.
+# Use schema_version=1 and max_span, max_look_back, max_look_forward rules; each is
+# None or {"quantity": int, "time_grain": str}. Invalid policies fail queries closed.
+# Configuration and rule formulas: docs/admin_docs/configuration/time-range-limits.mdx
+TIME_RANGE_LIMITS_GLOBAL: dict[str, Any] | None = None
+
 # Configure which SQL validator to use for each engine
 SQL_VALIDATORS_BY_ENGINE = {
     "presto": "PrestoDBSQLValidator",
@@ -3469,6 +3503,15 @@ PREVENT_UNSAFE_DB_CONNECTIONS = True
 # the hints.
 ENCRYPTED_EXTRA_HINT_CHARS = 0
 
+# Dialects blocked by default (sqlite, shillelagh, duckdb) that this deployment
+# chooses to permit, eg {"duckdb"} for duckdb/MotherDuck. These dialects can
+# resolve local filesystem paths at query time, so only allow one where the
+# users who can create or edit database connections are trusted with that
+# access. Matching is on the base dialect, case-insensitive, ignoring any
+# "+driver" suffix; any other name is ignored. No effect when
+# PREVENT_UNSAFE_DB_CONNECTIONS is False.
+ALLOWED_UNSAFE_DB_DIALECTS: set[str] = set()
+
 # If true all default urls on datasets will be handled as relative URLs by the frontend
 PREVENT_UNSAFE_DEFAULT_URLS_ON_DATASET = True
 
@@ -3592,7 +3635,7 @@ GLOBAL_ASYNC_QUERIES_DEFAULT = True
 # (derived from the authorized principal channel), and sends a fresh one on the
 # open socket before the current one expires. No credential rides the handshake
 # or the URL. Set a strong
-# random WEBSOCKET_JWT_SECRET (>= 32 bytes) in production.
+# random WEBSOCKET_JWT_SECRET (>= 32 characters) in production.
 # The websocket server can be configured with a previous validation secret
 # during rotations; the Flask app always mints new tickets with the current key.
 # The websocket server validates the signed ticket in-band and closes sockets
@@ -3962,6 +4005,16 @@ TASK_PROGRESS_UPDATE_THROTTLE_INTERVAL = 2  # seconds
 # CELERY_CONFIG.beat_schedule).
 GTF_TASK_HEARTBEAT_INTERVAL = 15  # seconds
 GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
+# The same reaper also fails PENDING tasks that no worker has picked up (NULL
+# heartbeat, no Celery id) this many seconds after creation, e.g. when the
+# Celery message was lost or never sent, so their dedup key is freed. Time a DAG
+# dependent spends waiting on prerequisites does not count. Set it above the
+# longest broker backlog you expect. created_on is stored in local time, so the
+# cutoff is converted to local time and a DST change never fails a task early
+# (after the clocks go back it can fail up to an hour late). Web and worker hosts
+# must share one timezone, since created_on is written by the host that creates
+# the task. None or 0 disables it.
+GTF_QUEUED_TASK_TIMEOUT: int | None = 60 * 60  # seconds
 
 # ---------------------------------------------------
 # Distributed Coordination Configuration
@@ -4014,6 +4067,11 @@ GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
 #     "CACHE_REDIS_SENTINEL_PASSWORD": None,
 #     "CACHE_REDIS_DB": 0,
 #     "CACHE_REDIS_PASSWORD": "",
+#     # TLS: ``CACHE_REDIS_SSL`` secures the connection to the master and
+#     # ``CACHE_REDIS_SENTINEL_SSL`` the connections to the sentinel nodes, both
+#     # using the CACHE_REDIS_SSL_* certificate/CA settings shown above.
+#     "CACHE_REDIS_SSL": False,
+#     "CACHE_REDIS_SENTINEL_SSL": False,
 # }
 DISTRIBUTED_COORDINATION_CONFIG: CacheConfig | None = None
 
@@ -4068,11 +4126,17 @@ def _config_fingerprint(source: bytes | None) -> str:
     "loading successfully". Logging the digest of the exact bytes that were
     executed (rather than reopening the file afterward, which can observe
     different bytes than the ones that were actually loaded) makes that skew
-    diagnosable: compare it against ``md5 <path>`` on the host.
+    diagnosable: compare it against ``shasum -a 256 <path>`` on the host.
+
+    SHA-256 rather than MD5 because this runs at import time, before any
+    config is in effect: an MD5 call aborts startup outright on a FIPS-enabled
+    host, and no ``superset_config`` setting can intervene. The digest carries
+    no security claim -- it is a checksum -- but it has no stored values to
+    reproduce either, so it can simply use an algorithm FIPS permits.
     """
     if source is None:
         return "unreadable"
-    return hashlib.md5(source).hexdigest()[:12]  # noqa: S324
+    return hashlib.sha256(source).hexdigest()[:12]
 
 
 _legacy_history_retention_override: bool = False
@@ -4116,7 +4180,7 @@ if CONFIG_PATH_ENV_VAR in os.environ:
 
         click.secho(
             f"Loaded your LOCAL configuration at [{cfg_path}] "
-            f"(md5:{_config_fingerprint(config_source)})",
+            f"(sha256:{_config_fingerprint(config_source)})",
             fg="cyan",
         )
     except Exception:
@@ -4153,7 +4217,7 @@ elif importlib.util.find_spec("superset_config"):
 
         click.secho(
             f"Loaded your LOCAL configuration at [{superset_config.__file__}] "
-            f"(md5:{_config_fingerprint(config_source)})",
+            f"(sha256:{_config_fingerprint(config_source)})",
             fg="cyan",
         )
     except Exception:

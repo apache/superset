@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, cast, ClassVar, Optional, TYPE_CHECKING
 
@@ -25,6 +26,7 @@ from flask_appbuilder.models.filters import BaseFilter
 from flask_babel import lazy_gettext
 from sqlalchemy import and_, false as sa_false, or_
 from sqlalchemy.orm import Query
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset import security_manager
 from superset.extensions import db
@@ -190,17 +192,29 @@ def scope_query_to_restore_audience(
     remains hidden. Callers must enforce any explicit guest exclusions
     before invoking this helper.
 
-    A model *without* an ``editors`` relationship fails closed for
-    non-admins: there is no audience to scope to, so nothing is
-    enumerable. Returning the query unfiltered here would hand every
-    soft-deleted row of a future ``SoftDeleteMixin`` adopter to anyone
-    with list access -- a fail-open default on a security-scoped filter.
+    A model without ``editors`` may name its audience with a
+    ``restore_audience_clause(user_id)`` classmethod (semantic views use their
+    creator). A model with neither fails closed for non-admins: there is no
+    audience to scope to, so nothing is enumerable. Returning the query
+    unfiltered here would hand every soft-deleted row of a future
+    ``SoftDeleteMixin`` adopter to anyone with list access -- a fail-open
+    default on a security-scoped filter.
     """
     if normalized == "only":
         query = query.filter(model.deleted_at.is_not(None))
     if security_manager.is_admin():
         return query
     editors = getattr(model, "editors", None)
+    audience_clause: Callable[[int | None], ColumnElement[bool]] | None = getattr(
+        model, "restore_audience_clause", None
+    )
+    if editors is None and audience_clause is not None:
+        # A model without editors names its own restore audience, such as the
+        # creator of a semantic view.
+        audience: ColumnElement[bool] = audience_clause(get_user_id())
+        if normalized == "only":
+            return query.filter(audience)
+        return query.filter(or_(model.deleted_at.is_(None), audience))
     if editors is None:
         if normalized == "only":
             # Nothing is enumerable; emit an always-false predicate rather

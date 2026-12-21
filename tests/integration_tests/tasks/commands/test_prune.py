@@ -24,6 +24,7 @@ from superset_core.tasks.types import TaskScope, TaskStatus
 from superset import db
 from superset.commands.tasks import TaskPruneCommand
 from superset.daos.tasks import TaskDAO
+from superset.models.task_dependencies import TaskDependency
 from superset.models.tasks import Task
 
 
@@ -247,6 +248,61 @@ def test_prune_deletes_all_completed_statuses(
                 db.session.delete(existing)
         db.session.commit()
         raise
+
+
+@freeze_time("2024-02-15")
+@patch("superset.tasks.utils.get_current_user")
+def test_prune_keeps_failed_prerequisite_with_pending_dependent(
+    mock_get_user, app_context, get_user, login_as
+) -> None:
+    """Test pruning keeps a failed prerequisite while a dependent is pending"""
+    login_as("admin")
+    admin = get_user("admin")
+    mock_get_user.return_value = admin.username
+
+    old_date = datetime(2024, 1, 11, tzinfo=timezone.utc)
+
+    prerequisite = TaskDAO.create_task(
+        task_type="test_type",
+        task_key="failed_prerequisite",
+        scope=TaskScope.PRIVATE,
+        user_id=admin.id,
+    )
+    prerequisite.created_by = admin
+    prerequisite.set_status(TaskStatus.FAILURE)
+    prerequisite.ended_at = old_date
+    prerequisite_id = prerequisite.id
+
+    dependent = TaskDAO.create_task(
+        task_type="test_type",
+        task_key="pending_dependent",
+        scope=TaskScope.PRIVATE,
+        user_id=admin.id,
+    )
+    dependent.created_by = admin
+    dependent_id = dependent.id
+    TaskDAO.add_dependencies(dependent_id, [prerequisite_id])
+
+    db.session.commit()
+
+    try:
+        command = TaskPruneCommand(retention_period_days=30)
+        command.run()
+
+        assert db.session.get(Task, prerequisite_id) is not None
+        assert (
+            db.session.query(TaskDependency)
+            .filter_by(task_id=dependent_id, depends_on_task_id=prerequisite_id)
+            .one_or_none()
+            is not None
+        )
+    finally:
+        db.session.query(TaskDependency).filter_by(task_id=dependent_id).delete()
+        for task_id in [dependent_id, prerequisite_id]:
+            existing = db.session.get(Task, task_id)
+            if existing:
+                db.session.delete(existing)
+        db.session.commit()
 
 
 def test_prune_no_tasks_to_delete(app_context, login_as) -> None:

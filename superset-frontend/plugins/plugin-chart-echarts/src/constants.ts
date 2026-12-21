@@ -21,6 +21,7 @@ import { t } from '@apache-superset/core/translation';
 import { JsonValue, NULL_LABEL, TimeGranularity } from '@superset-ui/core';
 import { ReactNode } from 'react';
 import {
+  HighlightFormData,
   LegendFormData,
   LegendOrientation,
   LegendType,
@@ -28,6 +29,12 @@ import {
 } from './types';
 
 export const NULL_STRING = NULL_LABEL;
+
+/**
+ * Display text for an empty string. Matches `optionLabel` in
+ * `src/utils/common.ts`; this plugin cannot import that module.
+ */
+export const EMPTY_STRING = '<empty string>';
 
 // Marks a cross-filter emitted from the x-axis value, so series-level
 // selection styling is not applied to it when the chart has dimensions.
@@ -124,6 +131,7 @@ export const TIMEGRAIN_TO_TIMESTAMP = {
   [TimeGranularity.DAY]: 3600 * 1000 * 24,
   [TimeGranularity.MONTH]: 3600 * 1000 * 24 * 31,
   [TimeGranularity.QUARTER]: 3600 * 1000 * 24 * 31 * 3,
+  [TimeGranularity.QUARTER_YEAR]: 3600 * 1000 * 24 * 31 * 3,
   [TimeGranularity.YEAR]: 3600 * 1000 * 24 * 31 * 12,
 };
 
@@ -134,6 +142,12 @@ export const DEFAULT_LEGEND_FORM_DATA: LegendFormData = {
   showLegend: true,
   legendSort: null,
   showSelectorLegend: true,
+};
+
+export const DEFAULT_HIGHLIGHT_FORM_DATA: HighlightFormData = {
+  showHighlightLegend: false,
+  highlightOpacity: 0.3,
+  highlightDeselectedSeries: [],
 };
 
 export const DEFAULT_TITLE_FORM_DATA: TitleFormData = {

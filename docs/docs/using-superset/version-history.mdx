@@ -222,6 +222,11 @@ cache information, and results controls. Close history to see the full chart.
 Closing history also exits any active version preview and returns to the live
 chart.
 
+On dashboards and charts, opening history from the actions menu moves keyboard
+focus to the close button. Press **Escape** while focus is in the panel to close
+it and return focus to the actions button. If a menu or restore confirmation is
+open, the first **Escape** dismisses it and leaves history open.
+
 The entry appears for users who may edit the entity — the same rule the server
 applies to overwriting it: administrators, plus anyone whose subjects are among
 the entity's editors. Users who cannot edit do not see the panel.
@@ -307,6 +312,11 @@ The count includes archived and unplaced members, reflects membership when the
 dialog checks it, and may change if another user edits the dashboard before you
 confirm. If the check fails, the dialog warns that the removal count is unknown.
 
+In Explore, setting a control to a value equivalent to its current one does not
+add an entry to **Current version** or block restoring an earlier version. Browser
+Back/Forward steps and dataset edits are always logged, and real control
+changes still appear in the log and must be saved or discarded before restoring.
+
 **Restore** rewrites the entity back to the selected version. Two things are
 worth knowing:
 
@@ -314,8 +324,12 @@ worth knowing:
   you moved away from. Returning to one of those states depends on its history
   still being available; retention and permanent deletion can remove it.
 - **A dashboard restore may be partial.** If the version referenced charts that
-  have since been permanently deleted, they are not reattached and Superset
-  tells you how many. Their layout slots come back as the version had them.
+  are no longer available, because they were deleted or because you do not
+  have access to them, they are not reattached and Superset tells you how many.
+  A chart that was permanently purged from the archive is the exception: the
+  purge also removes the chart from the dashboard's version history, so the
+  version no longer references it and the restore does not count it. Layout
+  slots come back as the version had them.
   Archived charts are not skipped: they are linked to the dashboard as in the
   version, so restoring one from the archive later puts it back on that
   dashboard. An archived chart that was not in the version is unlinked, so
@@ -327,6 +341,17 @@ worth knowing:
 Restoring is offered to the same users who may edit the entity, and is withheld
 from externally managed entities, whose source of truth lives outside Superset
 and would overwrite the restore on the next sync.
+
+API clients can guard a restore against edits they haven't seen: send the
+`ETag` from an earlier read of the entity (or of its version list) as an
+`If-Match` header on `POST /api/v1/{chart,dashboard,dataset}/<uuid>/versions/<version_uuid>/restore`.
+If someone saved the entity in the meantime, the restore is refused with
+`412 Precondition Failed`, nothing changes, and the response's `ETag` names the
+current version. Without the header, the restore runs unconditionally.
+The check only notices saves that create a new version of the entity itself.
+Adding a chart to a dashboard or removing it, for example from the chart's
+save dialog, doesn't create a new dashboard version, so a dashboard restore
+with an older `ETag` still goes ahead and undoes that change.
 
 ## Opening a version as something new
 

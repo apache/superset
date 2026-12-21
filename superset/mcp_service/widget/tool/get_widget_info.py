@@ -29,6 +29,10 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.extensions import event_logger
 from superset.mcp_service.mcp_core import ModelGetInfoCore
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 from superset.mcp_service.widget.schemas import (
     GetWidgetInfoRequest,
     serialize_widget_object,
@@ -99,12 +103,14 @@ async def get_widget_info(
         return result
 
     except Exception as e:
-        await ctx.error(
-            "Widget information retrieval failed: identifier=%s, error=%s, "
-            "error_type=%s" % (request.identifier, str(e), type(e).__name__)
+        await report_tool_error(
+            ctx, "Failed to get widget info", e, identifier=request.identifier
         )
-        return WidgetError(
-            error=f"Failed to get widget info: {str(e)}",
+        return internal_error_response(
+            WidgetError,
+            "Failed to get widget info",
+            e,
+            log=False,
             error_type="InternalError",
             timestamp=datetime.now(timezone.utc),
         )

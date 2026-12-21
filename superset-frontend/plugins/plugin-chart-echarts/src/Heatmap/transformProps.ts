@@ -43,6 +43,9 @@ import { getDefaultTooltip } from '../utils/tooltip';
 import { Refs } from '../types';
 import { parseAxisBound } from '../utils/controls';
 import { getPercentFormatter } from '../utils/formatters';
+import { OpacityEnum } from '../constants';
+import { getColtypesMapping } from '../utils/series';
+import { getSelectedHeatmapKeys, heatmapCellKey } from './crossFilter';
 
 type EChartsOption = ComposeOption<HeatmapSeriesOption>;
 
@@ -178,8 +181,17 @@ export default function transformProps(
   chartProps: HeatmapChartProps,
 ): HeatmapTransformedProps {
   const refs: Refs = {};
-  const { width, height, formData, queriesData, datasource, theme } =
-    chartProps;
+  const {
+    width,
+    height,
+    formData,
+    queriesData,
+    datasource,
+    theme,
+    hooks = {},
+    filterState,
+    emitCrossFilters = false,
+  } = chartProps;
   const {
     bottomMargin,
     linearColorScheme,
@@ -204,12 +216,8 @@ export default function transformProps(
     sortYAxis,
   } = formData;
   const metricLabel = getMetricLabel(metric);
-  const {
-    data,
-    colnames,
-    coltypes,
-    detected_currency: detectedCurrency,
-  } = queriesData[0];
+  const [{ data, colnames, coltypes, detected_currency: detectedCurrency }] =
+    queriesData;
   const {
     columnFormats = {},
     currencyFormats = {},
@@ -257,8 +265,7 @@ export default function transformProps(
 
   // Extract and sort unique axis values
   // Use colnames to get the actual column names in the data
-  const xAxisColumnName = colnames[0];
-  const yAxisColumnName = colnames[1];
+  const [xAxisColumnName, yAxisColumnName] = colnames;
 
   const xAxisValues = extractUniqueValues(data, xAxisColumnName);
   const yAxisValues = extractUniqueValues(data, yAxisColumnName);
@@ -294,6 +301,10 @@ export default function transformProps(
   const yAxisIndexMap = new Map<DataRecordValue, number>(
     sortedYAxisValues.map((value, index) => [value, index]),
   );
+
+  const coltypeMapping = getColtypesMapping(queriesData[0]);
+  const selectedKeys = getSelectedHeatmapKeys(filterState?.selectedValues);
+  const hasSelection = selectedKeys.length > 0;
 
   // Heatmap cells are uniformly sized because both axes are categorical and
   // divide the plot area evenly. Estimate a single cell's footprint so the
@@ -339,6 +350,7 @@ export default function transformProps(
     {
       name: metricLabel,
       type: 'heatmap',
+      cursor: emitCrossFilters ? 'pointer' : 'default',
       data: data.flatMap(row => {
         const xValue = row[xAxisColumnName];
         const yValue = row[yAxisColumnName];
@@ -365,12 +377,30 @@ export default function transformProps(
           return [];
         }
 
-        // Include rank as 4th dimension when normalized is enabled
-        // This allows visualMap to use dimension: 3 to color by rank percentile
-        if (normalized) {
-          return [[xIndex, yIndex, metricValue, rankValue]];
-        }
-        return [[xIndex, yIndex, metricValue]];
+        const cellKey = heatmapCellKey(xValue, yValue);
+        const isSelected = selectedKeys.includes(cellKey);
+        const cellValue = normalized
+          ? [xIndex, yIndex, metricValue, rankValue]
+          : [xIndex, yIndex, metricValue];
+
+        return [
+          {
+            value: cellValue,
+            xValue,
+            yValue,
+            ...(hasSelection && {
+              itemStyle: isSelected
+                ? {
+                    opacity: OpacityEnum.NonTransparent,
+                    borderColor: theme.colorText,
+                    borderWidth: 2,
+                  }
+                : {
+                    opacity: OpacityEnum.SemiTransparent,
+                  },
+            }),
+          },
+        ];
       }) as any,
       label: {
         show: showValueLabels,
@@ -504,5 +534,10 @@ export default function transformProps(
     width,
     height,
     formData,
+    onContextMenu: hooks.onContextMenu,
+    setDataMask: hooks.setDataMask,
+    filterState,
+    emitCrossFilters,
+    coltypeMapping,
   };
 }

@@ -18,6 +18,7 @@
  */
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import { t } from '@apache-superset/core/translation';
+import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import {
   TableView,
@@ -27,6 +28,7 @@ import { EmptyState } from '@superset-ui/core/components';
 import { TagsList, type TagType } from 'src/components';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
 import { TaggedObject, TaggedObjects } from 'src/types/TaggedObject';
+import type Subject from 'src/types/Subject';
 import { Typography } from '@superset-ui/core/components/Typography';
 import { ensureAppRoot } from 'src/utils/navigationUtils';
 
@@ -81,6 +83,7 @@ export default function AllEntitiesTable({
       modified: o.changed_on ? extendedDayjs.utc(o.changed_on).fromNow() : '',
       tags: o.tags,
       editors: o.editors,
+      viewers: o.viewers,
     }));
 
     return (
@@ -133,6 +136,30 @@ export default function AllEntitiesTable({
             disableSortBy: true,
             size: 'xl',
             id: 'editors',
+          },
+          ...(isFeatureEnabled(FeatureFlag.EnableViewers)
+            ? [
+                {
+                  Cell: ({
+                    row: {
+                      original: { viewers = [] },
+                    },
+                  }: {
+                    row: { original: { viewers?: Subject[] } };
+                  }) => <SubjectPile subjects={viewers} />,
+                  Header: t('Viewers'),
+                  accessor: 'viewers',
+                  disableSortBy: true,
+                  size: 'xl',
+                  id: 'viewers',
+                },
+              ]
+            : []),
+          {
+            accessor: 'modified',
+            Header: t('Last modified'),
+            disableSortBy: true,
+            id: 'modified',
           },
         ]}
       />
