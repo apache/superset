@@ -41,6 +41,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      # The change detector lists this workflow's earlier runs (since-last-run).
+      actions: read
     outputs:
       python: ${{ steps.check.outputs.python }}
       frontend: ${{ steps.check.outputs.frontend }}
@@ -63,8 +65,9 @@ jobs:
       # an otherwise-fine commit instead of a clean "Skipped" one. Check up
       # front whether this run is still building its branch's current tip
       # and, if not, skip the whole matrix cleanly before it ever joins that
-      # queue. This job is outside any concurrency group, so it runs
-      # immediately for every trigger. Mirrors check-freshness in
+      # queue. The workflow-level group above already replaces a pending
+      # push run with a newer one; this covers a run that started and was
+      # then overtaken by a newer commit. Mirrors check-freshness in
       # superset-docs-deploy.yml, which hit the same cancelled-vs-skipped
       # problem first.
       - name: "Check whether this is still the branch's current commit"
@@ -98,6 +101,8 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
       # The docker build command check runs whatever the change detector
       # says (and even if an earlier step failed), so regressions in the
       # assembled Supersetbot command are always caught on PRs. The real

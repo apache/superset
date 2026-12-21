@@ -11,12 +11,15 @@ name: Testcontainers
 # unrelated PRs across the repo are never affected.
 #
 # On pull_request, compute-matrix narrows the matrix to the dialects whose
-# tests load a changed engine spec, directly or through the spec modules it
-# imports (scripts/testcontainers_matrix.py): a change to one engine runs
-# that engine and the ones built on it, and a change to an engine with no
-# suite here runs none. Shared files (this workflow, the selector,
-# pyproject.toml, requirements/, shared test helpers) run the full matrix, as does any
-# selector error. Nightly and manual runs always run the full matrix.
+# tests import a changed engine spec, directly or through the spec modules
+# and helpers they import (scripts/testcontainers_matrix.py): a change to
+# one engine runs that engine and the ones built on it, and a change to an
+# engine no suite imports runs none. The suites also load every spec module
+# at run time (load_engine_specs), which the selector does not follow: that
+# path is left to the unit tests and the nightly run. Shared files (this
+# workflow, the selector, pyproject.toml, requirements/, shared test
+# helpers) run the full matrix, as does any selector error. Nightly and
+# manual runs always run the full matrix.
 #
 # A matrix entry can set `nightly_only: true` to run only on the cron (or a
 # manual workflow_dispatch), never on pull_request -- for a dialect whose
@@ -115,8 +118,12 @@ jobs:
           echo "include=${include}" >> "$GITHUB_OUTPUT"
       # The merge commit GitHub builds for a pull request has the base tip as
       # its first parent, so depth 2 is enough to diff the PR's changes.
+      # A failed checkout (no merge commit for a conflicted PR, a fetch
+      # error) must not fail this job, which would skip every dialect: the
+      # next step then finds no selector and runs the full matrix.
       - name: Checkout
         if: github.event_name == 'pull_request'
+        continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

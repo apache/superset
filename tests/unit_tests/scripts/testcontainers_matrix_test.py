@@ -214,3 +214,79 @@ def test_main_runs_everything_on_a_parse_error(
         repo, tmp_path, monkeypatch, capsys, "superset/db_engine_specs/trino.py\n"
     )
     assert out == MATRIX
+
+
+def test_test_file_of_a_dialect_not_in_the_matrix_runs_nothing(repo: Path) -> None:
+    """A nightly-only dialect is filtered out of the pull request matrix, so
+    its own test file is not a shared helper: it runs nothing here, alone or
+    next to its engine spec."""
+    _write(repo, "superset/db_engine_specs/oceanbase.py", "from . import mysql\n")
+    own_test = "tests/testcontainers/db_engine_specs/test_oceanbase.py"
+    _write(repo, own_test, "from superset.db_engine_specs.oceanbase import Spec\n")
+    assert _dialects(repo, own_test) == []
+    assert _dialects(repo, own_test, "superset/db_engine_specs/oceanbase.py") == []
+
+
+def test_spec_imported_through_a_test_helper_counts(repo: Path) -> None:
+    """A suite's relative import of a shared helper is followed, so a spec
+    only the helper imports still selects the dialects that use the helper."""
+    tests = "tests/testcontainers/db_engine_specs/"
+    _write(repo, "tests/__init__.py")
+    _write(repo, "tests/testcontainers/__init__.py")
+    _write(repo, f"{tests}__init__.py")
+    _write(
+        repo,
+        f"{tests}_driver.py",
+        "from superset.db_engine_specs.exceptions import SupersetDBAPIError\n",
+    )
+    _write(
+        repo,
+        f"{tests}test_trino.py",
+        "from superset.db_engine_specs.trino import Spec\n"
+        "from ._driver import require_driver\n",
+    )
+    assert _dialects(repo, "superset/db_engine_specs/exceptions.py") == ["trino"]
+
+
+def test_main_prints_an_empty_list_when_nothing_is_selected(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The workflow skips the job by comparing the output with '[]'."""
+    listing = tmp_path / "changed.txt"
+    listing.write_text("superset/db_engine_specs/databricks.py\n")
+    monkeypatch.setenv("FULL_MATRIX", json.dumps(MATRIX))
+    assert (
+        testcontainers_matrix.main(
+            ["--changed-files", str(listing), "--root", str(repo)]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.strip() == "[]"
+
+
+@pytest.mark.parametrize("full_matrix", [None, "", "[{", '{"dialect": "x"}'])
+def test_main_fails_without_a_usable_full_matrix(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    full_matrix: str | None,
+) -> None:
+    """With no matrix to fall back to, exit non-zero and print nothing, so
+    the workflow step falls back to its own copy of the full matrix."""
+    listing = tmp_path / "changed.txt"
+    listing.write_text("superset/db_engine_specs/presto.py\n")
+    if full_matrix is None:
+        monkeypatch.delenv("FULL_MATRIX", raising=False)
+    else:
+        monkeypatch.setenv("FULL_MATRIX", full_matrix)
+    assert (
+        testcontainers_matrix.main(
+            ["--changed-files", str(listing), "--root", str(repo)]
+        )
+        == 1
+    )
+    assert capsys.readouterr().out == ""
