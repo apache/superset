@@ -1345,3 +1345,40 @@ def test_main_merge_group_assumes_all_changed_without_a_base(
 def test_main_rejects_an_unsupported_event() -> None:
     with pytest.raises(ValueError, match="Unsupported event type"):
         change_detector.main("issue_comment", "sha", "apache/superset")
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("superset/db_engine_specs/hive.py", True),
+        ("superset/views/core.py", False),
+    ],
+)
+def test_main_merge_group_scopes_presto_hive_like_a_pull_request(
+    path: str, expected: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A queue build writes `db-engines` only for the paths the Presto/Hive
+    legs exercise, and the workflow gates both legs on it for `merge_group`."""
+    output_file = _merge_group_event(
+        tmp_path, monkeypatch, {"base_sha": "base-sha", "head_sha": "head-sha"}
+    )
+    monkeypatch.setattr(
+        change_detector, "fetch_changed_files_git", lambda *a, **k: [path]
+    )
+
+    change_detector.main("merge_group", "head-sha", "apache/superset")
+
+    output = output_file.read_text().splitlines()
+    assert "python=true" in output
+    assert ("db-engines=true" in output) is expected
+
+    repo_root = Path(change_detector.__file__).resolve().parent.parent
+    workflow = (
+        repo_root / ".github/workflows/superset-python-presto-hive.yml"
+    ).read_text(encoding="utf-8")
+    gate = (
+        "((github.event_name != 'pull_request' && "
+        "github.event_name != 'merge_group') ||\n"
+        "       needs.changes.outputs.db-engines == 'true')"
+    )
+    assert workflow.count(gate) == 2

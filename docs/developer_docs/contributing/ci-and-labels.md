@@ -108,7 +108,7 @@ Most test workflows start with a `changes` job that runs [`scripts/change_detect
 A required check that never reports blocks a merge forever, so each required test has a stable context that reports whether or not the tests ran:
 
 - `unit-tests-required`, `test-postgres-required`, `test-mysql` and `test-sqlite` are plain jobs. When the change detector skips them, GitHub counts the skipped job as passing. If the `changes` job itself fails, they run anyway rather than pass unseen.
-- `test-postgres-presto` and `test-postgres-hive` are plain jobs too, but on PRs they run only when the `db-engines` group changed. They have no guard for a failed `changes` job, so if it fails they are skipped and count as passing.
+- `test-postgres-presto` and `test-postgres-hive` are plain jobs too, but on PRs (and in merge queue builds) they run only when the `db-engines` group changed. They have no guard for a failed `changes` job, so if it fails they are skipped and count as passing.
 - `frontend-tests-required` and `playwright-tests-required` are small gate jobs that check the result of a matrix job. They pass when the matrix passed or was skipped, and fail otherwise. `playwright-tests-required` also fails if the change detector didn't succeed, so a broken detector can't turn into a green check.
 
 Draft PRs skip the gate jobs along with the tests they check. Marking the PR ready for review starts a full run.
@@ -119,14 +119,14 @@ Draft PRs skip the gate jobs along with the tests they check. Marking the PR rea
 
 | In a queue build | Checks |
 | --- | --- |
-| Runs on the queue commit, for the groups the entry's own files touch | `unit-tests-required`, `test-mysql`, `test-sqlite`, `test-postgres-required`, `frontend-build`, `frontend-tests-required`, `babel-extract`, `pre-commit (current)` |
+| Runs on the queue commit, for the groups the entry's own files touch | `unit-tests-required`, `test-mysql`, `test-sqlite`, `test-postgres-required`, `frontend-build`, `frontend-tests-required`, `babel-extract`, `pre-commit (current)`; `test-postgres-presto` and `test-postgres-hive` when the entry touches the `db-engines` group, as on a PR |
 | Always runs on the queue commit | `enforce-single-migration-head` |
 | Reads the labels of the queued PRs | `check-hold-label`, from [`merge-queue-hold-check.yml`](https://github.com/apache/superset/blob/master/.github/workflows/merge-queue-hold-check.yml). It fails if the entry's PR, or the PR of an entry ahead of it, carries a label containing `hold`. |
-| Reports without running again, because the PR passed it before it could be queued | `lint-check`, `dependency-review`, `asf-allowlist-check`, `playwright-tests-required`, `test-postgres-presto`, `test-postgres-hive` |
+| Reports without running again, because the PR passed it before it could be queued | `lint-check`, `dependency-review`, `asf-allowlist-check`, `playwright-tests-required` |
 
 The change detector compares the queue commit with the commit it was built on (`merge_group.base_sha`), so an entry runs the suites for its own files, not for the entries ahead of it. That relies on a queue that merges an entry only when its own build passed (GitHub's `ALLGREEN` grouping).
 
-Workflows that back no required check (Docker images, CodeQL, Testcontainers, the app CLI and websocket tests, Python checks) don't start for a queue build. Within the workflows that do, the E2E suites, the Presto and Hive legs, Storybook tests and Codecov uploads are left to the PR's own run and to the push to the branch after the merge.
+Workflows that back no required check (Docker images, CodeQL, Testcontainers, the app CLI and websocket tests, Python checks) don't start for a queue build. Within the workflows that do, the E2E suites, Storybook tests and Codecov uploads are left to the PR's own run and to the push to the branch after the merge.
 
 ## Fork PRs and first-time contributors
 
