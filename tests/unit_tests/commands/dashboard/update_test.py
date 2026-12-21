@@ -299,8 +299,12 @@ def test_run_repairs_a_position_json_with_a_detached_cycle(
         },
     }
     command = UpdateDashboardCommand(1, {"position_json": json.dumps(position)})
-    command._model = MagicMock()  # noqa: SLF001
-    mocker.patch.object(command, "validate")
+    model = MagicMock()
+    mocker.patch.object(
+        command,
+        "_validated_model_and_properties",
+        return_value=(model, command._properties),  # noqa: SLF001
+    )
     mocker.patch.object(command, "process_tab_diff")
     mocker.patch.object(command, "process_native_filter_diff")
     mocker.patch("superset.db")
@@ -519,7 +523,11 @@ def _run_filters_command(
 ) -> MagicMock:
     # The real DAO mutation runs so the diff sees what is actually stored.
     with (
-        patch.object(UpdateDashboardCommand, "validate"),
+        patch.object(
+            UpdateDashboardCommand,
+            "_validated_model_and_properties",
+            lambda self: (self._model, self._properties),  # noqa: SLF001
+        ),
         patch("superset.daos.dashboard.derive_metadata_scopes") as derive,
         patch("superset.commands.dashboard.update.ReportScheduleDAO") as report_dao,
         patch.object(UpdateDashboardCommand, "_send_deactivated_report_email"),
@@ -606,7 +614,11 @@ def test_native_filters_command_survives_a_failed_deactivation_email(
     report.editors = [editor]
 
     with (
-        patch.object(UpdateDashboardCommand, "validate"),
+        patch.object(
+            UpdateDashboardCommand,
+            "_validated_model_and_properties",
+            lambda self: (self._model, self._properties),  # noqa: SLF001
+        ),
         patch("superset.daos.dashboard.derive_metadata_scopes") as derive,
         patch("superset.commands.dashboard.update.ReportScheduleDAO") as report_dao,
         patch(
@@ -747,7 +759,11 @@ def test_native_filters_reject_concurrent_metadata_change(
         with (
             patch("superset.commands.dashboard.update.db.session", session),
             patch("superset.commands.dashboard.update.Dashboard", StoredDashboard),
-            patch.object(UpdateDashboardCommand, "validate"),
+            patch.object(
+                UpdateDashboardCommand,
+                "_validated_model_and_properties",
+                lambda self: (self._model, self._properties),  # noqa: SLF001
+            ),
             patch(
                 "superset.commands.dashboard.update.DashboardDAO.update_native_filters_config",
                 side_effect=update_config,

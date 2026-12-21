@@ -16,7 +16,6 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Optional
 
 from flask_babel import lazy_gettext as _
 
@@ -57,20 +56,19 @@ class DeleteEmbeddedDashboardCommand(BaseCommand):
 class DeleteDashboardCommand(BaseCommand):
     def __init__(self, model_ids: list[int]):
         self._model_ids = model_ids
-        self._models: Optional[list[Dashboard]] = None
 
     @transaction(on_error=partial(on_error, reraise=DashboardDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        assert self._models
-        DashboardDAO.delete(self._models)
+        DashboardDAO.delete(self._validated_models())
 
     def validate(self) -> None:
-        # Validate/populate model exists
-        self._models = DashboardDAO.find_by_ids(self._model_ids)
-        if not self._models or len(self._models) != len(self._model_ids):
+        self._validated_models()
+
+    def _validated_models(self) -> list[Dashboard]:
+        """Load every selected dashboard and refuse a blocked delete."""
+        models = DashboardDAO.find_by_ids(self._model_ids)
+        if not models or len(models) != len(self._model_ids):
             raise DashboardNotFoundError()
-        # Check there are no associated ReportSchedules
         if reports := ReportScheduleDAO.find_by_dashboard_ids(self._model_ids):
             report_names = [report.name for report in reports]
             raise DashboardDeleteFailedReportsExistError(
@@ -79,9 +77,9 @@ class DeleteDashboardCommand(BaseCommand):
                     report_names=",".join(report_names),
                 )
             )
-        # Check editorship
-        for model in self._models:
+        for model in models:
             try:
                 security_manager.raise_for_editorship(model)
             except SupersetSecurityException as ex:
                 raise DashboardForbiddenError() from ex
+        return models

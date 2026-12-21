@@ -275,8 +275,11 @@ def test_managed_color_validation_uses_the_locked_metadata(
     command: UpdateDashboardColorsConfigCommand = UpdateDashboardColorsConfigCommand(
         100, {"label_colors": {"East": "#111111"}}
     )
-    command._model = stale  # noqa: SLF001
-    with patch.object(UpdateDashboardCommand, "validate"):
+    with patch.object(
+        UpdateDashboardCommand,
+        "_validated_model_and_properties",
+        lambda self: (stale, self._properties),  # noqa: SLF001
+    ):
         with pytest.raises(DashboardForbiddenError):
             command.validate()
 
@@ -362,10 +365,13 @@ def test_color_command_takes_one_metadata_lock(session_with_data: Session) -> No
     command: UpdateDashboardColorsConfigCommand = UpdateDashboardColorsConfigCommand(
         100, {"color_scheme": "supersetColors"}
     )
-    command._model = dashboard  # noqa: SLF001
     lock: MagicMock
     with (
-        patch.object(UpdateDashboardCommand, "validate"),
+        patch.object(
+            UpdateDashboardCommand,
+            "_validated_model_and_properties",
+            lambda self: (dashboard, self._properties),  # noqa: SLF001
+        ),
         patch.object(
             DashboardDAO, "lock_metadata", wraps=DashboardDAO.lock_metadata
         ) as lock,

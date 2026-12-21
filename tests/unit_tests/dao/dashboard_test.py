@@ -1634,8 +1634,11 @@ def _save_review_layout(
     command: UpdateDashboardCommand = UpdateDashboardCommand(
         dashboard.id, {field: json.dumps(payload)}
     )
-    command._model = dashboard  # noqa: SLF001
-    with patch.object(command, "validate"):
+    with patch.object(
+        command,
+        "_validated_model_and_properties",
+        return_value=(dashboard, command._properties),  # noqa: SLF001
+    ):
         command.run()
     db.session.flush()
     db.session.expire(dashboard, ["position_json"])
