@@ -422,19 +422,20 @@ class TestStandardScreenshotValidation:
         page.screenshot.return_value = _png("white")
         page.evaluate.side_effect = PlaywrightError("content probe failed")
 
+        report_context = _report_context()
         with pytest.raises(
             ScreenshotBlankCaptureError,
             match="Unable to establish capture content state",
-        ) as ei:
+        ):
             WebDriverPlaywright._get_validated_screenshot(
                 page,
                 element,
                 "standalone",
                 "execution_id=test",
-                _report_context(),
+                report_context,
             )
 
-        assert not isinstance(ei.value, BrowserCrashedError)
+        assert report_context.capture_rejection_reasons == ("content_state_unknown",)
 
     def test_api_capture_discards_chart_that_returns_to_loading(self):
         page = MagicMock()
