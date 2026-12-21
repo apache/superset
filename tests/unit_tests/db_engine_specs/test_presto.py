@@ -1547,6 +1547,67 @@ def test_partition_query_includes_ascending_order_by_fields(
     assert sql.rstrip().endswith("ORDER BY event_type")
 
 
+@pytest.mark.parametrize(
+    "extra, table, expected",
+    [
+        # A dot inside a quoted part of the name a partition macro was
+        # given belongs to that identifier, so both parts are quoted in
+        # the rendered query instead of reading as extra qualifiers.
+        (
+            {},
+            Table(table="my.table", schema="my.schema"),
+            'SELECT * FROM "my.schema"."my.table$partitions"',
+        ),
+        (
+            {},
+            Table(table="my.table"),
+            'SELECT * FROM "my.table$partitions"',
+        ),
+        # An embedded double quote is escaped by doubling it, so it cannot
+        # close the identifier early.
+        (
+            {},
+            Table(table='a"b', schema='c"d'),
+            'SELECT * FROM "c""d"."a""b$partitions"',
+        ),
+        # The pre-0.199 syntax quotes the same way.
+        (
+            {"version": "0.198"},
+            Table(table="my.table", schema="my.schema"),
+            'SHOW PARTITIONS FROM "my.schema"."my.table"',
+        ),
+        (
+            {"version": "0.198"},
+            Table(table='a"b', schema='c"d'),
+            'SHOW PARTITIONS FROM "c""d"."a""b"',
+        ),
+        (
+            {"version": "0.198"},
+            Table(table="my.table"),
+            'SHOW PARTITIONS FROM "my.table"',
+        ),
+    ],
+)
+def test_partition_query_quotes_schema_and_table(
+    mocker: MockerFixture,
+    extra: dict[str, str],
+    table: Table,
+    expected: str,
+) -> None:
+    from superset.db_engine_specs.presto import PrestoBaseEngineSpec
+
+    database: mock.MagicMock = mocker.MagicMock()
+    database.get_extra.return_value = extra
+
+    sql: str = PrestoBaseEngineSpec._partition_query(
+        table,
+        indexes=[{"column_names": ["ds"]}],
+        database=database,
+    )
+
+    assert expected in sql
+
+
 def test_mask_encrypted_extra() -> None:
     """
     The sensitive `auth_params` values are masked, while `auth_method` and

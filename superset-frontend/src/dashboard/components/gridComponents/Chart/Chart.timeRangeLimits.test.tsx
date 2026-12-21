@@ -49,6 +49,10 @@ import { onRefresh } from 'src/dashboard/actions/dashboardState';
 import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
 import { clearDataMaskState, updateDataMask } from 'src/dataMask/actions';
 import type { RootState } from 'src/dashboard/types';
+import {
+  __chartStateConverterRegistryForTesting__ as chartStateConverters,
+  registerChartStateConverter,
+} from 'src/dashboard/util/chartStateConverter';
 import TimeRangeLimitsAlert from 'src/dashboard/components/DashboardBuilder/TimeRangeLimitsAlert';
 import Chart from './Chart';
 
@@ -532,6 +536,36 @@ test.each([
     expect(rangeCalls()).toHaveLength(2);
   },
 );
+
+test('limits on, endpoint call failed: a refresh checks a chart that has not run yet with its restored chart state', async () => {
+  registerChartStateConverter(VizType.Table, ({ sortBy }) => ({ sortBy }));
+  try {
+    fetchMock.post(RANGES_URL, { status: 500, body: {} });
+    const { store, findByText, findByTestId } = setupWithStore({
+      dashboardState: {
+        ...defaultState.dashboardState,
+        chartStates: {
+          [queryId]: { state: { sortBy: [{ key: 'game', desc: true }] } },
+        },
+      },
+    });
+    expect(
+      await findByText('Waiting for a valid time range'),
+    ).toBeInTheDocument();
+    fetchMock.removeRoutes();
+    fetchMock.post(
+      RANGES_URL,
+      answerWith({ status: 'ok', ranges: [], non_temporal: true }),
+    );
+
+    await store.dispatch(onRefresh([queryId], true, 0, 111) as never);
+
+    expect(await findByTestId('chart-container')).toBeInTheDocument();
+    expect(capturedChartContainerProps.triggerQuery).toBe(true);
+  } finally {
+    chartStateConverters.unregister(VizType.Table);
+  }
+});
 
 test.each([
   ['slow', 30],

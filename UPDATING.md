@@ -24,6 +24,10 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
+  SQL Superset executes is no longer collapsed to `%` by the driver. Saved
+  queries, datasets or charts that wrote `%%` to get a single `%` (for example
+  `FORMAT_DATE('%%Y', d)`) should change it to `%`.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion. Through this endpoint, a custom tag can be
   changed only by an admin or by the user who created it: anyone else used to

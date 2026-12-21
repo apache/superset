@@ -77,6 +77,7 @@ from superset.commands.report.execution_claim import (
 )
 from superset.commands.report.slack_upgrade import SlackV1UpgradeCoordinator
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+from superset.common.unpaged_queries import unpage_queries
 from superset.daos.report import (
     REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
     REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
@@ -276,42 +277,6 @@ def _get_embedded_row_limit(row_limit: int | str) -> int:
     except (TypeError, ValueError, OverflowError):
         parsed_limit = 0
     return apply_max_row_limit(parsed_limit)
-
-
-def _unpaged_data_query(query: dict[str, Any], row_limit: int | str) -> dict[str, Any]:
-    """Rewrite a paged chart's page query to hold its whole result."""
-    unpaged = {**query, "row_limit": row_limit, "row_offset": 0}
-    if unpaged.get("post_processing"):
-        # A single query holds every row: its percentages divide by its own
-        # rows, as they did before paged charts declared a window.
-        unpaged["post_processing"] = _without_window_row_limit(
-            unpaged["post_processing"]
-        )
-    return unpaged
-
-
-def _without_window_row_limit(post_processing: Any) -> Any:
-    """Drop the paged row-limit window a saved ``contribution`` rule declares."""
-    if not isinstance(post_processing, list):
-        return post_processing
-    rules: list[Any] = []
-    for rule in post_processing:
-        options = rule.get("options") if isinstance(rule, dict) else None
-        if (
-            isinstance(options, dict)
-            and rule.get("operation") == "contribution"
-            and "window_row_limit" in options
-        ):
-            rule = {
-                **rule,
-                "options": {
-                    key: value
-                    for key, value in options.items()
-                    if key != "window_row_limit"
-                },
-            }
-        rules.append(rule)
-    return rules
 
 
 def alerts_attach_reports_enabled() -> bool:
@@ -1631,18 +1596,7 @@ class BaseReportState:
                 )
                 queries = query_context.get("queries")
                 if isinstance(queries, list):
-                    data_query_updated = False
-                    download_queries = []
-                    for query in queries:
-                        if isinstance(query, dict) and (
-                            query.get("is_rowcount") or query.get("is_window_totals")
-                        ):
-                            continue
-                        if isinstance(query, dict) and not data_query_updated:
-                            query = _unpaged_data_query(query, row_limit)
-                            data_query_updated = True
-                        download_queries.append(query)
-                    query_context["queries"] = download_queries
+                    query_context["queries"] = unpage_queries(queries, row_limit)
 
         return query_context
 
