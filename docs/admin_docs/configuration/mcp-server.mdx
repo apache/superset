@@ -1353,7 +1353,9 @@ MCP_CACHE_CONFIG = {
 | `read_resource_ttl`  | `3600`    | Cache TTL for `resources/read`                              |
 | `get_prompt_ttl`     | `3600`    | Cache TTL for `prompts/get`                                 |
 | `call_tool_ttl`      | `3600`    | Cache TTL for `tools/call`                                  |
-| `max_item_size`      | `1048576` | Maximum cached item size in bytes (1 MB)                    |
+| `list_tools_enabled`, `list_resources_enabled`, `list_prompts_enabled`, `read_resource_enabled`, `get_prompt_enabled`, `call_tool_enabled` | Unset | Set to `False` to skip caching for the corresponding operation. |
+| `max_item_size`      | `1048576` | Items larger than this limit in bytes are never cached. |
+| `included_tools`     | Unset     | Only cache calls to the listed tools. An empty list disables tool-call caching. Exclusions take precedence. |
 | `excluded_tools`     | See above | Tools that are never cached (mutating or non-deterministic) |
 | `dangerously_share_cache_across_principals` | `False` | Must be `True` for caching to start. Cache keys don't include the requesting principal and cache hits are served ahead of authorization checks, so only set it when every request comes from the same principal. With `enabled` set and this key `False`, caching stays off and a warning is logged. |
 
@@ -2060,6 +2062,7 @@ The `generate_chart` tool dispatches each request, by its `chart_type`, to a reg
 | `histogram` | Histogram |
 | `box_plot` | Box Plot |
 | `heatmap_v2` | Heatmap |
+| `sankey_v2` | Sankey Chart |
 | `waterfall` | Waterfall Chart |
 | `gantt` | Gantt Chart |
 | `country_map` | Country Map |

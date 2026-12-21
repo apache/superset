@@ -28701,11 +28701,6 @@ msgid ""
 " view."
 msgstr ""
 
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "Имамо следеће кључеве: %s"
-
 # uk]
 msgid "We were unable to activate or deactivate this report."
 msgstr "Нисмо могли да активирамо или деактивирамо овај извештај."
