@@ -23,7 +23,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import requests
 from fastmcp.tools import ToolResult
@@ -87,6 +87,20 @@ GAP = 16
 class UnsupportedWidgetTypeError(Exception):
     """The renderer doesn't draw this widget type."""
 
+    def __init__(self, status: int) -> None:
+        super().__init__(status)
+        self.status = status
+
+
+def _loggable_url(url: str) -> str:
+    """``url`` without credentials, query string or fragment."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "(unparsable URL)"
+    host = parts.netloc.rpartition("@")[2]
+    return urlunsplit((parts.scheme, host, parts.path, "", ""))
+
 
 def _pixel_size(definition: dict[str, Any], placement_id: str) -> tuple[int, int]:
     root_layout = definition["root"].get("layout", {})
@@ -132,7 +146,7 @@ def _render(
         timeout=RENDER_TIMEOUT_SECONDS,
     )
     if response.status_code in UNSUPPORTED_STATUSES:
-        raise UnsupportedWidgetTypeError()
+        raise UnsupportedWidgetTypeError(response.status_code)
     response.raise_for_status()
     return response.json()
 
@@ -187,7 +201,17 @@ def _with_render(
             widget_type=widget_type,
             layers=layers,
         )
-    except UnsupportedWidgetTypeError:
+    except UnsupportedWidgetTypeError as ex:
+        # A wrong base URL also answers 404, for every type, and the caller's
+        # warning can't tell it apart from a type the renderer doesn't draw.
+        logger.warning(
+            "Canvas widget renderer %s answered %s for widget type %r, so the "
+            "widget was not drawn. If every widget type gets a 404, check "
+            "CANVAS_WIDGET_RENDERER_URL.",
+            _loggable_url(url),
+            ex.status,
+            widget_type,
+        )
         result["rendered"] = False
         warnings.append(UNSUPPORTED_MESSAGE.format(widget_type=widget_type))
         return None

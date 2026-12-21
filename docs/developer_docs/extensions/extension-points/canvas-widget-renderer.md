@@ -76,6 +76,10 @@ A renderer that drives its page with Playwright gets the outline from
 
 A renderer that doesn't draw a type answers 404 or 501. The preview then keeps
 its rows and carries a warning saying the widget wasn't checked visually.
+Superset also logs each of these answers at `WARNING`, with the renderer's base
+URL (without credentials or query string), the widget type and the status. A
+wrong base URL answers 404 for every type too: when every type gets a 404,
+check `CANVAS_WIDGET_RENDERER_URL`.
 
 ## Limits
 

@@ -20,6 +20,7 @@ and a renderer that doesn't draw a type. Only the HTTP call is replaced."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -138,6 +139,31 @@ def test_a_type_the_renderer_does_not_draw_gives_one_warning(status: int) -> Non
     assert result["warnings"] == [UNSUPPORTED_MESSAGE.format(widget_type="table")]
     assert "error" not in result
     assert "error_type" not in result
+
+
+@pytest.mark.parametrize("status", [404, 501])
+def test_a_type_the_renderer_does_not_draw_is_logged_for_the_operator(
+    app: SupersetApp, caplog: pytest.LogCaptureFixture, status: int
+) -> None:
+    # A wrong base URL also answers 404, so the log names the URL it used.
+    app.config["CANVAS_WIDGET_RENDERER_URL"] = (
+        "https://bot:s3cret@renderer.internal:8443/v1/?token=abc#top"
+    )
+
+    with caplog.at_level(logging.WARNING, logger=PREVIEW):
+        result, _, _ = preview(TABLE, answer(status=status))
+
+    assert result["warnings"] == [UNSUPPORTED_MESSAGE.format(widget_type="table")]
+    [record] = [record for record in caplog.records if record.name == PREVIEW]
+    assert record.levelno == logging.WARNING
+    message = record.getMessage()
+    assert "https://renderer.internal:8443/v1/ " in message
+    assert f"answered {status} for widget type 'table'" in message
+    assert "If every widget type gets a 404, check CANVAS_WIDGET_RENDERER_URL" in (
+        message
+    )
+    for secret in ("bot:", "s3cret", "token=abc", "#top"):
+        assert secret not in message
 
 
 def test_echarts_requests_and_answers_keep_their_shape() -> None:
