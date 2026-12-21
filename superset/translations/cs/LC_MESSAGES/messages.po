@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-16 09:48+0530\n"
+"POT-Creation-Date: 2026-12-10 10:36+0100\n"
 "PO-Revision-Date: 2016-05-02 08:49-0700\n"
 "Last-Translator: Jan Šmejkal <jan.smejkal@orgis.cz>\n"
 "Language: cs\n"
@@ -407,10 +407,6 @@ msgstr "Vráceno %(rows)d řádků"
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
-#, python-format
-msgid "%(start)s to %(end)s of %(total)s+"
-msgstr ""
-
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -441,10 +437,6 @@ msgid "%s %s"
 msgstr "%s%s"
 
 #, python-format
-msgid "%s (%s → %s)"
-msgstr ""
-
-#, python-format
 msgid "%s (Bot installation required)"
 msgstr ""
 
@@ -468,14 +460,6 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (kopie z %s)"
-
-#, python-format
-msgid "%s (missing)"
-msgstr ""
-
-#, python-format
-msgid "%s (now temporal)"
-msgstr ""
 
 #, python-format
 msgid "%s (semantic view, not selectable)"
@@ -1158,6 +1142,9 @@ msgstr "před 2 lety"
 
 msgid "2/98 percentiles"
 msgstr "2/98 percentilů"
+
+msgid "22"
+msgstr "22"
 
 #, fuzzy
 msgid "24 hours"
@@ -1904,8 +1891,9 @@ msgstr "Přístupový token"
 msgid "Accessible"
 msgstr ""
 
-msgid "Account identifier"
-msgstr ""
+#, fuzzy
+msgid "Account"
+msgstr "Účet"
 
 msgid "Action"
 msgstr "Akce"
@@ -2012,6 +2000,9 @@ msgstr "Přidat novou kartu"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "Přidat novou kartu pro vytvoření SQL dotazu"
+
+msgid "Add additional custom parameters"
+msgstr "Přidat další vlastní parametry"
 
 #, fuzzy
 msgid "Add alert"
@@ -2277,9 +2268,11 @@ msgstr[0] "Přidáno na 1 nástěnku"
 msgstr[1] "Přidáno na %s nástěnky"
 msgstr[2] "Přidáno na %s nástěnek"
 
-#, python-format
-msgid "Added: %s"
-msgstr ""
+msgid "Additional Parameters"
+msgstr "Další parametry"
+
+msgid "Additional fields may be required"
+msgstr "Mohou být vyžadována další pole"
 
 msgid "Additional information"
 msgstr "Další informace"
@@ -2435,9 +2428,6 @@ msgstr "Upozornění"
 msgid "Alert \"%(alertName)s\" triggered successfully"
 msgstr ""
 
-msgid "Alert History Chart"
-msgstr ""
-
 msgid "Alert Triggered, In Grace Period"
 msgstr "Upozornění spuštěno, v ochranné lhůtě"
 
@@ -2472,9 +2462,6 @@ msgstr "Minimální interval upozornění"
 
 msgid "Alert name"
 msgstr "Název upozornění"
-
-msgid "Alert name is required"
-msgstr ""
 
 msgid "Alert on grace period"
 msgstr "Upozornění na ochrannou lhůtu"
@@ -2676,9 +2663,6 @@ msgstr ""
 "Povolit provádění DDL (Data Definition Language: CREATE, DROP, TRUNCATE, "
 "atd.) a DML (Data Modification Language: INSERT, UPDATE, DELETE, atd.)"
 
-msgid "Allow these addresses in your firewall or network policy."
-msgstr ""
-
 msgid "Allow this database to be explored"
 msgstr "Povolit prozkoumávání této databáze"
 
@@ -2775,10 +2759,6 @@ msgstr "Došlo k chybě"
 
 msgid "An error occurred"
 msgstr "Došlo k chybě"
-
-#, python-format
-msgid "An error occurred (status %s)"
-msgstr ""
 
 msgid "An error occurred saving dataset"
 msgstr "Při ukládání sady dat došlo k chybě"
@@ -3277,9 +3257,6 @@ msgstr "Anotace se nepodařilo smazat."
 msgid "Another save is in progress for this dataset. Retry the same request."
 msgstr "Pro tuto datovou sadu probíhá jiné ukládání. Zopakujte stejný požadavek."
 
-msgid "Another tab at this level already uses this URL name."
-msgstr ""
-
 msgid "Ant Design Theme Editor"
 msgstr "Editor Ant Design tématu"
 
@@ -3306,8 +3283,17 @@ msgstr ""
 msgid "Any dashboards using this theme will be automatically dissociated from it."
 msgstr "Jakákoli nástěnky využívající toto téma od něj budou automaticky odvázány."
 
-msgid "Any database with a SQLAlchemy URI can be added."
+msgid "Any databases that allow connections via SQL Alchemy URIs can be added. "
 msgstr ""
+"Lze přidat jakékoli databáze, které umožňují připojení přes URI SQL "
+"Alchemy. "
+
+msgid ""
+"Any databases that allow connections via SQL Alchemy URIs can be added. "
+"Learn about how to connect a database driver "
+msgstr ""
+"Lze přidat jakékoli databáze, které umožňují připojení přes URI SQL "
+"Alchemy. Zjistěte více o tom, jak připojit databázový ovladač "
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3390,9 +3376,6 @@ msgstr "Aplikovat filtry"
 
 msgid "Apply metrics on"
 msgstr "Aplikovat metriky na"
-
-msgid "Apply or Discard the changes from \"Sync columns from source\" first."
-msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
@@ -3626,6 +3609,9 @@ msgstr "Šipka"
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
+msgid "Ask the chat to add widgets to it."
+msgstr ""
+
 msgid "Assign a set of parameters as"
 msgstr "Přiřadit sadu parametrů jako"
 
@@ -3639,9 +3625,6 @@ msgstr "Související upozornění a reporty"
 
 msgid "Asynchronous query execution"
 msgstr "Asynchronní provádění dotazů"
-
-msgid "At least one editor is required"
-msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -3692,9 +3675,6 @@ msgstr "Frekvence obnovení musí být alespoň %s sekund."
 msgid "Auto-detect"
 msgstr "Automatické detekce"
 
-msgid "Auto-select when only one value is available"
-msgstr ""
-
 msgid "Autocomplete"
 msgstr "Automatické doplňování"
 
@@ -3703,9 +3683,6 @@ msgstr "Filtry s automatickým doplňováním"
 
 msgid "Autocomplete query predicate"
 msgstr "Predikát dotazu s automatickým doplňováním"
-
-msgid "Automatic selection cleared: more than one option is available"
-msgstr ""
 
 msgid "Automatically adjust column width based on available space"
 msgstr "Automaticky upravovat šířku sloupce na základě dostupného prostoru"
@@ -3789,9 +3766,6 @@ msgstr "Zpět na vše"
 msgid "Back to current"
 msgstr ""
 
-msgid "Back to execution log"
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Back to sign in"
@@ -3829,6 +3803,9 @@ msgstr "Základna"
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 msgid "Base exponent"
 msgstr "Exponent základu"
 
@@ -3855,6 +3832,9 @@ msgstr "Styl mapy základní vrstvy. Viz dokumentaci Mapbox: %s"
 
 msgid "Base slope"
 msgstr "Sklon základu"
+
+msgid "Base title"
+msgstr ""
 
 msgid "Base width"
 msgstr "Šířka základu"
@@ -3887,9 +3867,6 @@ msgstr "Buďte opatrní."
 
 msgid "Before"
 msgstr "Před"
-
-msgid "Before you save"
-msgstr ""
 
 msgid "Big Number"
 msgstr "Velké číslo"
@@ -4280,18 +4257,12 @@ msgstr "Počítané sloupce"
 msgid "Calculation type"
 msgstr "Typ výpočtu"
 
-msgid "Calendar"
-msgstr ""
-
 msgid "Calendar Heatmap"
 msgstr "Kalendářová teplotní mapa"
 
 msgid ""
 "Calendar Heatmap is not yet supported on semantic views. Use a Line or "
 "Bar chart."
-msgstr ""
-
-msgid "Calendar date picker"
 msgstr ""
 
 msgid "Can not move top level tab into nested tabs"
@@ -4402,12 +4373,6 @@ msgstr "Nelze vkládat složky do výchozích složek"
 #, python-format
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "Nelze zpracovat časový řetězec [%(human_readable)s]"
-
-#, python-format
-msgid ""
-"Cannot sort by metric %(metric)s because it is not among the chart's "
-"metrics. Add it to the chart's metrics or change the sort."
-msgstr ""
 
 msgid "Canvas"
 msgstr ""
@@ -4624,16 +4589,6 @@ msgstr "Změněno časové období"
 #, fuzzy, python-format
 msgid "Changed time range to '%s'"
 msgstr "Časové období změněno na '%s'"
-
-#, python-format
-msgid "Changed: %s"
-msgstr ""
-
-msgid "Changes discarded"
-msgstr ""
-
-msgid "Changes saved"
-msgstr ""
 
 msgid "Changes saved."
 msgstr "Změny uloženy."
@@ -4984,14 +4939,14 @@ msgstr "Vyberte buď graf, nebo nástěnku, ne obojí"
 msgid "Choose a data connection to browse schemas, tables, and views."
 msgstr ""
 
-msgid "Choose a database"
-msgstr ""
-
 msgid "Choose a database..."
 msgstr "Vyberte databázi..."
 
 msgid "Choose a delimiter"
 msgstr "Vyberte oddělovač"
+
+msgid "Choose a filter or the base title"
+msgstr ""
 
 msgid "Choose a metric for right axis"
 msgstr "Vyberte metriku pro pravou osu"
@@ -5589,15 +5544,6 @@ msgstr "Název sloupce"
 msgid "Column name [%s] is duplicated"
 msgstr "Název sloupce [%s] je duplicitní"
 
-msgid ""
-"Column or metric used to order the X-axis categories. Pick a dedicated "
-"sort column to control the category order — for example, to drive a "
-"waterfall movement narrative. A column that is not the X-axis or the "
-"breakdown is ordered by its lowest value within each category, so the "
-"sort never changes what the bars aggregate. Leave empty to sort by the "
-"X-axis value."
-msgstr ""
-
 #, python-format
 msgid "Column referenced by aggregate is undefined: %(column)s"
 msgstr "Sloupec odkazovaný agregací není definován: %(column)s"
@@ -5845,9 +5791,6 @@ msgstr "Konfigurovat %s"
 msgid "Configure Advanced Time Range "
 msgstr "Konfigurovat pokročilý časový rozsah "
 
-msgid "Configure Time Range: Calendar..."
-msgstr ""
-
 msgid "Configure Time Range: Current..."
 msgstr "Konfigurovat časový rozsah: Aktuální..."
 
@@ -5862,6 +5805,9 @@ msgstr "Konfigurovat automatické obnovení nástěnky"
 
 msgid "Configure caching and performance settings"
 msgstr "Konfigurovat nastavení cache a výkonu"
+
+msgid "Configure chart title"
+msgstr ""
 
 msgid "Configure custom time range"
 msgstr "Konfigurovat vlastní časový rozsah"
@@ -6055,10 +6001,6 @@ msgstr ""
 msgid "Copied"
 msgstr "Zkopírováno"
 
-#, python-format
-msgid "Copied link to the \"%s\" tab"
-msgstr ""
-
 msgid "Copied to clipboard!"
 msgstr "Zkopírováno do schránky!"
 
@@ -6068,9 +6010,6 @@ msgstr "Kód zkopírován!"
 
 msgid "Copy"
 msgstr "Kopírovat"
-
-msgid "Copy IP addresses"
-msgstr ""
 
 msgid "Copy SELECT statement"
 msgstr "Kopírovat příkaz SELECT"
@@ -6091,12 +6030,6 @@ msgstr "Kopírovat kód do schránky"
 #, fuzzy
 msgid "Copy column name"
 msgstr "Název sloupce"
-
-msgid "Copy link to this tab"
-msgstr ""
-
-msgid "Copy link with current filters"
-msgstr ""
 
 #, python-format
 msgid "Copy of %s"
@@ -6122,14 +6055,17 @@ msgstr "Kopírovat URL dotazu"
 msgid "Copy query link to your clipboard"
 msgstr "Kopírovat odkaz na dotaz do schránky"
 
-msgid "Copy the HTTP path of your cluster."
-msgstr ""
-
 msgid "Copy the current data"
 msgstr "Kopírovat aktuální data"
 
 msgid "Copy the identifier of the account you are trying to connect to."
 msgstr "Zkopírujte identifikátor účtu, ke kterému se pokoušíte připojit."
+
+msgid "Copy the name of the HTTP Path of your cluster."
+msgstr "Zkopírujte název HTTP cesty vašeho clusteru."
+
+msgid "Copy the name of the database you are trying to connect to."
+msgstr "Zkopírujte název databáze, ke které se pokoušíte připojit."
 
 msgid "Copy to Clipboard"
 msgstr "Kopírovat do schránky"
@@ -6298,18 +6234,7 @@ msgstr ""
 "všechny dimenze."
 
 #, python-format
-msgid "Couldn't connect to %(name)s: %(reason)s"
-msgstr ""
-
-#, python-format
-msgid "Couldn't connect to the database: %(reason)s"
-msgstr ""
-
-#, python-format
 msgid "Couldn't load %s —"
-msgstr ""
-
-msgid "Couldn't validate the selected fields. Check the selection and try again."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -6608,9 +6533,6 @@ msgstr "Vlastní pole nejsou dostupná v agregovaných maticových buňkách"
 
 msgid "Custom time filter plugin"
 msgstr "Vlastní plugin časového filtru"
-
-msgid "Custom time presets"
-msgstr ""
 
 msgid "Custom width of the screenshot in pixels"
 msgstr "Vlastní šířka snímku obrazovky v pixelech"
@@ -6994,9 +6916,6 @@ msgstr "Ověření dat vyžaduje fyzické sloupce a číselný klíč oddílu."
 msgid "DataFrame include at least one series"
 msgstr "Datový rámec musí obsahovat alespoň jednu sérii"
 
-msgid "DataFrame must include at least one numeric series"
-msgstr ""
-
 msgid "DataFrame must include temporal column"
 msgstr "Datový rámec musí obsahovat časový sloupec"
 
@@ -7005,6 +6924,9 @@ msgstr "Databáze"
 
 msgid "Database Connections"
 msgstr "Připojení k databázi"
+
+msgid "Database Creation Error"
+msgstr "Chyba při vytváření databáze"
 
 msgid "Database connected"
 msgstr "Databáze připojena"
@@ -7902,12 +7824,6 @@ msgstr "Odznačit vše"
 msgid "Deselect the items you cannot modify and try again."
 msgstr ""
 
-msgid "Deselected series"
-msgstr ""
-
-msgid "Deselected series opacity"
-msgstr ""
-
 #, fuzzy
 msgid "Design with"
 msgstr "Návrh s"
@@ -8060,13 +7976,6 @@ msgstr "Zakáže funkci přechodu na detail pro tuto databázi."
 
 msgid "Discard"
 msgstr "Zahodit"
-
-#, python-format
-msgid "Discard %s change(s)?"
-msgstr ""
-
-msgid "Discard changes?"
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -8290,6 +8199,15 @@ msgid "Draft"
 msgstr "Koncept"
 
 msgid "Draft dashboard access"
+msgstr ""
+
+msgid "Draft discarded"
+msgstr ""
+
+msgid "Draft published"
+msgstr ""
+
+msgid "Draft. Only you can see these changes."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -8555,6 +8473,12 @@ msgstr "EMAIL_REPORTS_CTA"
 msgid "ERROR"
 msgstr "CHYBA"
 
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
+# ja, pt, pt_BR, sl, zh]
+#, fuzzy, python-format
+msgid "ERROR: %s"
+msgstr "CHYBA: %s"
+
 msgid "Each level needs an id_column"
 msgstr ""
 
@@ -8631,6 +8555,9 @@ msgstr "Upravit vrstvu anotací"
 
 msgid "Edit annotation layer properties"
 msgstr "Upravit vlastnosti vrstvy anotací"
+
+msgid "Edit canvas"
+msgstr ""
 
 msgid "Edit chart"
 msgstr "Upravit graf"
@@ -8711,14 +8638,8 @@ msgstr[2] ""
 msgid "Edited widget content"
 msgstr ""
 
-msgid "Editing"
-msgstr ""
-
 msgid "Editing 1 filter:"
 msgstr "Úprava 1 filtru:"
-
-msgid "Editing could not be started."
-msgstr ""
 
 msgid "Editor"
 msgstr "Editor"
@@ -8915,9 +8836,6 @@ msgstr "Povolit rozbalení řádků ve schématech"
 msgid "Enable server side pagination of results (experimental feature)"
 msgstr "Povolit stránkování výsledků na straně serveru (experimentální funkce)"
 
-msgid "Enable the Highlight button in the legend."
-msgstr ""
-
 msgid "Enables rendering of icons for GeoJSON points"
 msgstr "Povolí vykreslování ikon pro GeoJSON body"
 
@@ -8928,6 +8846,10 @@ msgstr "Povolí vykreslování popisků pro GeoJSON body"
 #, fuzzy
 msgid "Encrypted extra field must be a mapping from string keys to values."
 msgstr "Šifrované dodatečné pole musí být mapování řetězcových klíčů na hodnoty."
+
+#, fuzzy
+msgid "Encrypted extra fields"
+msgstr "Pole sdíleného dotazu"
 
 msgid "End"
 msgstr "Konec"
@@ -9002,6 +8924,9 @@ msgstr "Zadejte nové heslo"
 msgid "Enter a part of the object name"
 msgstr "Zadejte část názvu objektu"
 
+msgid "Enter a title template."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
@@ -9009,12 +8934,6 @@ msgstr "Před ověřením vůči datům zadejte transformaci hodnoty."
 
 msgid "Enter alert name"
 msgstr "Zadejte název upozornění"
-
-msgid ""
-"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
-"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
-"cannot reach before year 1."
-msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Zadejte dobu trvání v sekundách"
@@ -9040,9 +8959,6 @@ msgstr "Zadejte název reportu"
 #, fuzzy
 msgid "Enter stored epoch partition keys, not timestamps"
 msgstr "Zadejte uložené klíče oddílů v epoše, nikoli časová razítka"
-
-msgid "Enter the database passwords to import them."
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9074,6 +8990,9 @@ msgid ""
 "the user's default role."
 msgstr ""
 
+msgid "Enter the unique project id for your database."
+msgstr "Zadejte jedinečné ID projektu pro vaši databázi."
+
 msgid "Enter the user's email"
 msgstr "Zadejte e-mail uživatele"
 
@@ -9090,9 +9009,6 @@ msgstr "Zadejte heslo uživatele"
 msgid "Enter the user's username"
 msgstr "Zadejte uživatelské jméno uživatele"
 
-msgid "Enter the values that were masked on export to import this database."
-msgstr ""
-
 #, fuzzy
 msgid "Enter theme name"
 msgstr "Zadejte název tématu"
@@ -9101,10 +9017,6 @@ msgstr "Zadejte název tématu"
 #, fuzzy
 msgid "Enter values"
 msgstr "Zadejte hodnoty"
-
-#, python-format
-msgid "Enter your %(dbModelName)s database connection details"
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9324,6 +9236,9 @@ msgstr ""
 "Export příkladů nepodporuje grafy ani filtry využívající sémantické "
 "pohledy."
 
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
+
 msgid "Examples"
 msgstr "Příklady"
 
@@ -9481,9 +9396,6 @@ msgstr ""
 "Podporované země: USA, Kanada, Austrálie, Japonsko, Spojené království. "
 "Nerozpoznané nebo nejednoznačné hodnoty skončí chybou, místo aby se "
 "zobrazily prázdné oblasti."
-
-msgid "Explicit grain required"
-msgstr ""
 
 msgid "Explore"
 msgstr "Prozkoumat"
@@ -9677,10 +9589,6 @@ msgstr "Rozšíření"
 #, fuzzy
 msgid "Extensions are not enabled on this server"
 msgstr "Rozšíření nejsou na tomto serveru povolena"
-
-#, python-format
-msgid "Extensions failed to load: %s"
-msgstr ""
 
 msgid "Extent"
 msgstr "Rozsah"
@@ -10060,12 +9968,6 @@ msgid ""
 msgstr ""
 "Souborové zpracování není podporováno v tomto prohlížeči. Prosím, "
 "použijte moderní prohlížeč jako Chrome nebo Edge."
-
-msgid "File name"
-msgstr ""
-
-msgid "File name (optional)"
-msgstr ""
 
 msgid "File settings"
 msgstr "Nastavení souboru"
@@ -10720,6 +10622,10 @@ msgstr "Název a URL Tabulky Google"
 msgid "Grace period"
 msgstr "Ochranná lhůta"
 
+#, fuzzy
+msgid "Grain"
+msgstr "Časová granularita"
+
 msgid "Graph Chart"
 msgstr "Graf"
 
@@ -10791,11 +10697,6 @@ msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
 "semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
 "metric."
-msgstr ""
-
-msgid ""
-"Group remaining as \"Others\" is not supported on this semantic view. "
-"Turn it off to continue."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -10933,9 +10834,6 @@ msgstr "Nejvyšší cena"
 msgid "Highest value for each period."
 msgstr "Nejvyšší hodnota za každé období."
 
-msgid "Highlight"
-msgstr ""
-
 msgid "Histogram"
 msgstr "Histogram"
 
@@ -11034,12 +10932,6 @@ msgid "Huge"
 msgstr "Obrovský"
 
 msgid "ID column"
-msgstr ""
-
-msgid "IP addresses"
-msgstr ""
-
-msgid "IP addresses to allow"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -11359,6 +11251,9 @@ msgstr "Vložit URL vrstvy"
 msgid "Insert Layer title"
 msgstr "Vložit název vrstvy"
 
+msgid "Insert token"
+msgstr ""
+
 #, fuzzy
 msgid "Inside"
 msgstr "Uvnitř"
@@ -11545,9 +11440,6 @@ msgstr "Neplatný kumulativní operátor: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Neplatný kód měny v uložených metrikách"
 
-msgid "Invalid custom time preset"
-msgstr ""
-
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -11661,12 +11553,6 @@ msgstr "Neplatná ID karet: %(tab_ids)s"
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Neplatná hodnota časového filtru pro sloupec %(column)s"
 
-#, python-format
-msgid ""
-"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
-"\"Last 5 minutes\"."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid time range boundary for resample: %(value)s"
@@ -11748,6 +11634,9 @@ msgstr "Problém 1000 - Sada dat je příliš velká na dotazování."
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Problém 1001 - Databáze je pod neobvyklou zátěží."
+
+msgid "It was published, discarded or expired, or it belongs to someone else."
+msgstr ""
 
 msgid ""
 "It won't be removed even if empty. It won't be shown in chart editing "
@@ -12081,9 +11970,6 @@ msgstr "Typ rozložení grafu"
 msgid "Layout type of tree"
 msgstr "Typ rozložení stromu"
 
-msgid "Learn how to connect a database driver"
-msgstr ""
-
 msgid "Least recently modified"
 msgstr "Nejméně nedávno změněné"
 
@@ -12407,10 +12293,6 @@ msgid "Linked to %(parent)s by"
 msgstr ""
 
 msgid "Linked to parent by"
-msgstr ""
-
-#, python-format
-msgid "Links to this tab use ?active_tabs=%s"
 msgstr ""
 
 #, fuzzy
@@ -13598,12 +13480,6 @@ msgid ""
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
-msgid "Native"
-msgstr ""
-
-msgid "Native allowed"
-msgstr ""
-
 #, fuzzy
 msgid "Native filter column is required"
 msgstr "Sloupec pro nativní filtr je povinný"
@@ -13612,15 +13488,11 @@ msgstr "Sloupec pro nativní filtr je povinný"
 msgid "Native filter values has no values"
 msgstr "Hodnoty pro nativní filtr nejsou k dispozici"
 
-msgid "Native grain"
-msgstr ""
-
 msgid "Need help? Learn how to connect your database"
 msgstr "Potřebujete pomoc? Zjistěte, jak připojit svou databázi"
 
-#, python-format
-msgid "Need help? Read the %(dbModelName)s setup guide"
-msgstr ""
+msgid "Need help? Learn more about"
+msgstr "Potřebujete pomoc? Zjistěte více o"
 
 msgid "Network Error"
 msgstr "Chyba sítě"
@@ -13908,15 +13780,13 @@ msgstr "Žádné odpovídající výsledky"
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "Na této nástěnce nejsou v současné době přidány žádné filtry."
 
+msgid "No native filters affect this chart."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No partition column is set."
 msgstr "Není nastaven žádný sloupec oddílu."
-
-msgid ""
-"No past runs with a numeric value yet. The chart appears once the alert "
-"has run a few times."
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13928,9 +13798,6 @@ msgstr "Nebyly nalezeny žádné záznamy"
 
 msgid "No results"
 msgstr "Žádné výsledky"
-
-msgid "No results for the current filters"
-msgstr ""
 
 msgid "No results found"
 msgstr "Nebyly nalezeny žádné výsledky"
@@ -14022,9 +13889,6 @@ msgstr ""
 msgid "No semantic views were deleted because other assets depend on %s."
 msgstr ""
 
-msgid "No series available"
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No sort (original order)"
@@ -14111,12 +13975,6 @@ msgstr "Žádný -> Šipka"
 msgid "None -> None"
 msgstr "Žádný -> Žádný"
 
-#, python-format
-msgid ""
-"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
-" to %(parent)s by\" column of the %(children)s level."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -14190,14 +14048,6 @@ msgid "Not available"
 msgstr "Není k dispozici"
 
 msgid "Not available while editing. Save or discard your changes to export."
-msgstr ""
-
-msgid ""
-"Not available with \"Inverse selection\" or \"Select first filter value "
-"by default\"."
-msgstr ""
-
-msgid "Not available yet"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -14358,9 +14208,6 @@ msgstr ""
 msgid "Number of rows to skip at start of file."
 msgstr "Počet řádků k přeskočení na začátku souboru."
 
-msgid "Number of runs"
-msgstr ""
-
 msgid "Number of split segments on the axis"
 msgstr "Počet dělicích segmentů na ose"
 
@@ -14435,18 +14282,12 @@ msgstr "Offline"
 msgid "Older history exists but is beyond what can be shown here."
 msgstr "Starší historie existuje, ale přesahuje to, co lze zde zobrazit."
 
-msgid "Omitted grain"
-msgstr ""
-
 msgid "On Grace"
 msgstr "V ochranné lhůtě"
 
 #, fuzzy
 msgid "On dashboards"
 msgstr "Na nástěnkách"
-
-msgid "On semantic views you can sort only by metrics on the chart."
-msgstr ""
 
 msgid ""
 "One or many columns to group by. High cardinality groupings should "
@@ -14616,14 +14457,8 @@ msgstr "Neprůhlednost plošného grafu."
 msgid "Opacity of bubbles, 0 means completely transparent, 1 means opaque"
 msgstr "Neprůhlednost bublin, 0 znamená zcela průhledné, 1 znamená neprůhledné"
 
-msgid "Opacity of deselected series."
-msgstr ""
-
 msgid "Opacity, expects values between 0 and 100"
 msgstr "Neprůhlednost, očekává hodnoty mezi 0 a 100"
-
-msgid "Open AI assistant"
-msgstr ""
 
 msgid "Open Datasource tab"
 msgstr "Otevřít kartu Zdroje dat"
@@ -14744,12 +14579,6 @@ msgid ""
 "value, e.g. a per-region quota."
 msgstr ""
 
-msgid ""
-"Optional metric that scales each arc between the minimum and maximum "
-"width. Rows are grouped by start and end point, plus the dimension and "
-"tooltip columns."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -14799,8 +14628,8 @@ msgstr ""
 msgid "Options"
 msgstr "Možnosti"
 
-msgid "Or choose from all databases"
-msgstr ""
+msgid "Or choose from a list of other databases we support:"
+msgstr "Nebo si vyberte ze seznamu dalších databází, které podporujeme:"
 
 msgid "Order results by selected columns"
 msgstr "Seřadit výsledky podle vybraných sloupců"
@@ -15129,7 +14958,7 @@ msgstr "Vložit"
 msgid "Paste Private Key here"
 msgstr "Vložte sem soukromý klíč"
 
-msgid "Paste a new token into Secure extra and click Save."
+msgid "Paste a new token into Secure extra and click Finish."
 msgstr ""
 
 msgid "Paste content of service credentials JSON file here"
@@ -15137,6 +14966,9 @@ msgstr "Vložte sem obsah souboru JSON s přihlašovacími údaji služby"
 
 msgid "Paste the shareable Google Sheet URL here"
 msgstr "Vložte sem sdílenou URL adresu Tabulky Google"
+
+msgid "Paste your access token here"
+msgstr "Vložte sem svůj přístupový token"
 
 #, fuzzy
 msgid "Path Color"
@@ -15292,6 +15124,9 @@ msgstr "Vyberte dimenzi, ze které jsou definovány kategorické barvy"
 
 msgid "Pick a name to help you identify this database."
 msgstr "Vyberte název, který vám pomůže identifikovat tuto databázi."
+
+msgid "Pick a nickname for how the database will display in Superset."
+msgstr "Vyberte přezdívku, jak se bude databáze zobrazovat v Supersetu."
 
 msgid "Pick a title for you annotation."
 msgstr "Vyberte název pro vaši anotaci."
@@ -15974,13 +15809,7 @@ msgstr ""
 msgid "Raw records"
 msgstr "Nezpracované záznamy"
 
-msgid "Re-enter the access token to test this connection"
-msgstr ""
-
 msgid "Re-enter the access token when changing the connection destination."
-msgstr ""
-
-msgid "Re-enter the password to test this connection"
 msgstr ""
 
 msgid ""
@@ -15997,13 +15826,6 @@ msgstr "Znovu vybrat pole"
 #, fuzzy
 msgid "Re-pick fields for this chart"
 msgstr "Znovu vybrat pole pro tento graf"
-
-msgid "Re-select fields"
-msgstr ""
-
-#, python-format
-msgid "Re-select fields for %s"
-msgstr ""
 
 msgid "Read from the token's exp claim."
 msgstr ""
@@ -16362,10 +16184,6 @@ msgstr "Odebrána metrika"
 msgid "Removed filter on '%s'"
 msgstr "Odebrán filtr na '%s'"
 
-#, python-format
-msgid "Removed: %s"
-msgstr ""
-
 msgid "Rename tab"
 msgstr "Přejmenovat kartu"
 
@@ -16376,11 +16194,6 @@ msgstr "Graf byl přejmenován"
 
 #, python-format
 msgid "Renamed to “%s”"
-msgstr ""
-
-msgid ""
-"Renaming the tab keeps its URL name. Links that use a previous URL name "
-"keep working."
 msgstr ""
 
 msgid "Render HTML"
@@ -16532,9 +16345,6 @@ msgstr "Minimální interval reportu"
 
 msgid "Report name"
 msgstr "Název reportu"
-
-msgid "Report name is required"
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -16808,8 +16618,8 @@ msgstr ""
 "ztracena."
 
 msgid ""
-"Restoring saves a new version, so no history is lost. Unsaved changes "
-"made before the restore can no longer be saved."
+"Restoring saves a new version, so no history is lost. Drafts started "
+"before the restore can no longer be published."
 msgstr ""
 
 #, python-format
@@ -16890,9 +16700,6 @@ msgstr "Obrátit zeměpisnou šířku a délku"
 
 msgid "Reverse lat/long "
 msgstr "Obrátit zeměpisnou šířku/délku "
-
-msgid "Review the changes from the source before applying them"
-msgstr ""
 
 #, fuzzy
 msgid "Revoke"
@@ -17150,9 +16957,6 @@ msgstr "Spustit dotaz v nové kartě"
 msgid "Run selection"
 msgstr "Spustit výběr"
 
-msgid "Run the chart to load series"
-msgstr ""
-
 msgid "Running"
 msgstr "Běží"
 
@@ -17177,9 +16981,6 @@ msgstr "ZÁŘ"
 
 msgid "SQL"
 msgstr "SQL"
-
-msgid "SQL Editor"
-msgstr ""
 
 msgid "SQL Lab"
 msgstr "SQL Lab"
@@ -17404,9 +17205,6 @@ msgstr "Uložit nástěnku"
 msgid "Save dataset"
 msgstr "Uložit sadu dat"
 
-msgid "Save fields"
-msgstr ""
-
 msgid "Save for this session"
 msgstr "Uložit pro tuto relaci"
 
@@ -17425,6 +17223,9 @@ msgstr "Uložte nebo zahoďte neuložené změny, abyste mohli obnovit verzi."
 
 msgid "Save query"
 msgstr "Uložit dotaz"
+
+msgid "Save the dashboard to persist these changes."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -18008,6 +17809,14 @@ msgstr "Vybrat nástěnky"
 msgid "Select database"
 msgstr "Vybrat databázi"
 
+msgid ""
+"Select databases require additional fields to be completed in the "
+"Advanced tab to successfully connect the database. Learn what "
+"requirements your databases has "
+msgstr ""
+"Vybrané databáze vyžadují vyplnění dalších polí na kartě Pokročilé pro "
+"úspěšné připojení databáze. Zjistěte, jaké požadavky má vaše databáze "
+
 msgid "Select dataset source"
 msgstr "Vybrat zdroj sady dat"
 
@@ -18158,9 +17967,6 @@ msgstr "Vybrat schéma"
 msgid "Select semantic views"
 msgstr "Vybrat schéma"
 
-msgid "Select series"
-msgstr ""
-
 msgid ""
 "Select shape for computing values. \"FIXED\" sets all zoom levels to the "
 "same size. \"LINEAR\" increases sizes linearly based on specified slope. "
@@ -18248,9 +18054,6 @@ msgstr "Vyberte fixní barvu"
 msgid "Select the geojson column"
 msgstr "Vyberte sloupec geojson"
 
-msgid "Select the legend series to fade."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -18314,9 +18117,6 @@ msgstr ""
 msgid "Selected"
 msgstr "0 vybráno"
 
-msgid "Selected automatically (only option)"
-msgstr ""
-
 msgid "Selecting a database is required"
 msgstr "Výběr databáze je povinný"
 
@@ -18351,6 +18151,15 @@ msgstr "Sémantická mezipaměť"
 
 msgid "Semantic colors"
 msgstr ""
+
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+#, fuzzy, python-format
+msgid ""
+"Semantic dimension '%(name)s' has ambiguous variants for grain "
+"'%(grain)s'. Use one dimension per name and grain."
+msgstr ""
+"Sémantická dimenze „%(name)s“ má nejednoznačné varianty pro granularitu "
+"„%(grain)s“. Použijte jednu dimenzi na každý název a granularitu."
 
 #, fuzzy
 msgid "Semantic layer"
@@ -18430,15 +18239,6 @@ msgstr "Sadu dat se nepodařilo aktualizovat."
 #, fuzzy
 msgid "Semantic view does not exist"
 msgstr "Sada dat neexistuje"
-
-msgid "Semantic view fields could not be updated"
-msgstr ""
-
-msgid "Semantic view fields could not be updated. Please try again."
-msgstr ""
-
-msgid "Semantic view fields updated"
-msgstr ""
 
 #, fuzzy
 msgid "Semantic view parameters are invalid."
@@ -18737,6 +18537,11 @@ msgstr[0] "Zobrazit %s další změnu"
 msgstr[1] "Zobrazit %s další změny"
 msgstr[2] "Zobrazit %s dalších změn"
 
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+#, fuzzy
+msgid "Show All/Invert buttons in legend"
+msgstr "Zobrazit tlačítka „Zobrazit vše“/„Invertovat“ v legendě"
+
 msgid "Show Bubbles"
 msgstr "Zobrazit bubliny"
 
@@ -18745,9 +18550,6 @@ msgstr "Zobrazit příkaz CREATE VIEW"
 
 msgid "Show Dashboard"
 msgstr "Zobrazit nástěnku"
-
-msgid "Show Highlight button in legend"
-msgstr ""
 
 msgid "Show Labels"
 msgstr "Zobrazit popisky"
@@ -18823,12 +18625,6 @@ msgstr ""
 msgid "Show a draggable slider to control the visible range of the Y-axis."
 msgstr "Zobrazí přetahovatelný posuvník pro ovládání viditelného rozsahu osy Y."
 
-msgid ""
-"Show a plain date range picker that selects whole days, with the end date"
-" included, instead of all time range options. The default value is still "
-"set with all options."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -18847,9 +18643,6 @@ msgstr "Zobrazit vše"
 
 msgid "Show all columns"
 msgstr "Zobrazit všechny sloupce"
-
-msgid "Show axis labels"
-msgstr ""
 
 msgid "Show axis line ticks"
 msgstr "Zobrazit značky na ose"
@@ -18878,9 +18671,6 @@ msgstr "Zobrazit souhrny sloupců"
 
 msgid "Show columns subtotal"
 msgstr "Zobrazit mezisoučet sloupců"
-
-msgid "Show control buttons in legend"
-msgstr ""
 
 msgid "Show empty columns"
 msgstr "Zobrazit prázdné sloupce"
@@ -19000,9 +18790,6 @@ msgstr "Zobrazit dělicí čáry"
 msgid "Show summary"
 msgstr "Zobrazit souhrn"
 
-msgid "Show the IP addresses to allow"
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Show the main ticks on axes."
@@ -19013,7 +18800,7 @@ msgstr "Zobrazit hlavní značky na osách."
 msgid "Show the numbers along the value axis."
 msgstr "Zobrazit čísla podél osy hodnot."
 
-msgid "Show the saved canvas"
+msgid "Show the published canvas"
 msgstr ""
 
 msgid "Show total"
@@ -19241,10 +19028,6 @@ msgstr ""
 "Některá stávající upozornění/reporty jsou v konfliktu s novou "
 "konfigurací. Nejprve je prosím aktualizujte."
 
-#, python-format
-msgid "Some extensions failed to load: %s"
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -19425,11 +19208,6 @@ msgstr "Řadit podle dat"
 msgid "Sort by metric"
 msgstr "Řadit podle metriky"
 
-msgid ""
-"Sort by must be one of the chart's metrics on this semantic view. Choose "
-"one or clear it."
-msgstr ""
-
 #, fuzzy
 msgid "Sort by original table order"
 msgstr "Původní pořadí sloupců tabulky"
@@ -19588,9 +19366,6 @@ msgstr "Počáteční zeměpisná délka a šířka"
 #, fuzzy
 msgid "Start Time"
 msgstr "Počáteční čas"
-
-msgid "Start and end date (end date included)"
-msgstr ""
 
 msgid "Start angle"
 msgstr "Počáteční úhel"
@@ -19915,8 +19690,8 @@ msgid ""
 "one."
 msgstr ""
 
-msgid "Supported grains"
-msgstr ""
+msgid "Supported databases"
+msgstr "Podporované databáze"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, sl, sr, sr_Latn, zh]
@@ -20022,9 +19797,6 @@ msgstr "Název karty"
 #, python-format
 msgid "Tab schema is invalid, caused by: %(error)s"
 msgstr "Schéma karty je neplatné, způsobeno: %(error)s"
-
-msgid "Tab settings"
-msgstr ""
 
 msgid "Tab title"
 msgstr "Název karty"
@@ -20236,9 +20008,6 @@ msgstr ""
 msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr ""
 
-msgid "Tell the AI assistant what you want to see."
-msgstr ""
-
 msgid "Template"
 msgstr "Šablona"
 
@@ -20318,6 +20087,9 @@ msgid "That change could not be saved."
 msgstr ""
 
 msgid "That change could not be undone."
+msgstr ""
+
+msgid "That draft could not be started."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -20552,6 +20324,11 @@ msgstr ""
 msgid "The background color of the charts."
 msgstr "Barva pozadí grafů."
 
+msgid ""
+"The base title is shown when a referenced filter has no value or no "
+"longer affects this chart."
+msgstr ""
+
 #, python-format
 msgid ""
 "The bundle is missing a %(asset_type)s required by an imported asset. Re-"
@@ -20740,9 +20517,6 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr "Nástěnka byla uložena"
 
-msgid "The dashboard layout (position_json) is not a JSON object"
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -20897,17 +20671,11 @@ msgstr "Zdroj dat se nepodařilo načíst"
 msgid "The datasource is too large to query."
 msgstr "Zdroj dat je příliš velký na dotazování."
 
-#, python-format
-msgid ""
-"The default datetime column \"%s\" is not a column of this dataset. "
-"Choose another default datetime column."
-msgstr ""
+msgid "The default catalog that should be used for the connection."
+msgstr "Výchozí katalog, který by měl být použit pro připojení."
 
-#, python-format
-msgid ""
-"The default datetime column \"%s\" will be removed. Choose another "
-"default datetime column."
-msgstr ""
+msgid "The default schema that should be used for the connection."
+msgstr "Výchozí schéma, které by mělo být použito pro připojení."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21032,14 +20800,27 @@ msgid ""
 "%(columns)s. "
 msgstr "Následující položky v `series_columns` chybí v `columns`: %(columns)s. "
 
+# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
+# sr_Latn]
+#, fuzzy
+msgid ""
+"The following fields contain sensitive information that was masked during"
+" export. Please provide the values to import this database."
+msgstr ""
+"Následující pole obsahují citlivé informace, které byly při exportu "
+"maskovány. Zadejte hodnoty pro import této databáze."
+
 #, python-format
 msgid ""
 "The following filters have the 'Select first filter value by default'\n"
-"                    or 'Auto-select when only one value is available' "
-"option checked and could not be loaded, which is preventing the dashboard"
-"\n"
+"                    option checked and could not be loaded, which is "
+"preventing the dashboard\n"
 "                    from rendering: %s"
 msgstr ""
+"Následující filtry mají zaškrtnutou možnost 'Vybrat první hodnotu filtru "
+"jako výchozí'\n"
+"                    a nepodařilo se je načíst, což brání vykreslení\n"
+"                    nástěnky: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -21164,11 +20945,6 @@ msgid ""
 msgstr ""
 "Parametr metadata_params v poli Extra není správně nakonfigurován. Klíč "
 "%(key)s je neplatný."
-
-msgid ""
-"The metadata_params in Extra field must be a mapping from string keys to "
-"values."
-msgstr ""
 
 msgid ""
 "The metadata_params object gets unpacked into the sqlalchemy.MetaData "
@@ -21355,6 +21131,12 @@ msgid ""
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
 msgstr ""
+
+# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
+# sr_Latn]
+#, fuzzy
+msgid "The passwords for the databases below are needed in order to import them."
+msgstr "Pro import níže uvedených databází jsou potřeba jejich hesla."
 
 #. i18n: translate the whole sentence, including the link
 #. text; keep the [text](%(…)s) link syntax, the backticks
@@ -21582,12 +21364,6 @@ msgstr "Rola byla úspěšně duplikována."
 msgid "The role has been updated successfully."
 msgstr "Rola byla úspěšně aktualizována."
 
-#, python-format
-msgid ""
-"The row limit of %s was reached, so more rows may match. Filter by ID to "
-"find a specific row, or raise the row limit."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -21750,16 +21526,6 @@ msgstr "Odeslaná data mají nesprávný formát."
 
 msgid "The submitted payload has the incorrect schema."
 msgstr "Odeslaná data mají nesprávné schéma."
-
-msgid ""
-"The tab in this link no longer exists, so the dashboard opened on its "
-"first tab."
-msgstr ""
-
-msgid ""
-"The tab in this link no longer exists, so the dashboard opened on the "
-"closest available tab."
-msgstr ""
 
 #, python-format
 msgid ""
@@ -22544,22 +22310,6 @@ msgstr ""
 msgid "These are the datasets this filter will be applied to."
 msgstr "Toto jsou sady dat, na které bude tento filtr aplikován."
 
-msgid "These changes are no longer available"
-msgstr ""
-
-msgid ""
-"These changes are no longer available. They were saved, discarded or "
-"expired elsewhere."
-msgstr ""
-
-msgid ""
-"These databases already exist. Overwriting them may lose some of your "
-"work."
-msgstr ""
-
-msgid "They were saved, discarded or expired, or they belong to someone else."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -22708,12 +22458,10 @@ msgstr "Tuto akci nelze vrátit zpět."
 msgid "This canvas changed while you were editing, so your change was undone."
 msgstr ""
 
-msgid ""
-"This canvas changed while you were editing, so your changes couldn't be "
-"saved."
+msgid "This canvas does not exist, or you do not have access to it"
 msgstr ""
 
-msgid "This canvas does not exist, or you do not have access to it"
+msgid "This canvas is empty"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
@@ -22741,7 +22489,8 @@ msgid ""
 "up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
-msgid "This chart couldn't be drawn."
+#, python-format
+msgid "This chart could not be drawn: %s"
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -23063,6 +22812,12 @@ msgstr ""
 "Tato dimenze není kompatibilní s aktuálním výběrem. Vyberte kompatibilní "
 "dimenzi."
 
+msgid "This draft is no longer available"
+msgstr ""
+
+msgid "This draft was published, discarded or expired elsewhere."
+msgstr ""
+
 #, fuzzy
 msgid ""
 "This email is already associated with an account. Please choose another "
@@ -23138,13 +22893,6 @@ msgstr "Tento filtr zatím není použit v žádném grafu"
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "Tento filtr může být nekompatibilní s aktuálním %s"
-
-#, python-format
-msgid "This filter needs a value before the changes can be applied: %s"
-msgid_plural "These filters need a value before the changes can be applied: %s"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
 
 msgid "This folder is currently empty"
 msgstr "Tento složka je aktuálně prázdná."
@@ -23258,15 +23006,6 @@ msgstr "Tento může být způsoben neaktivovaným rozšířením nebo nedostupn
 msgid "This may be triggered by:"
 msgstr "To může být spuštěno:"
 
-msgid ""
-"This metric can only be filtered on whole time periods, such as whole "
-"days or months. Choose a time range that starts and ends on those period "
-"boundaries, for example a calendar range such as \"previous calendar "
-"month\" or \"previous calendar year\", or remove the time range. A filter"
-" with <= or > on a date or time must use >= and < on period starts "
-"instead, for example < 2024-02-01 rather than <= 2024-01-31."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -23345,16 +23084,6 @@ msgstr ""
 "Zkontrolujte je a poté toto upozornění potvrďte nebo graf uložte."
 
 msgid "This placement has no data binding."
-msgstr ""
-
-msgid ""
-"This query asks for more rows than this semantic provider can return. "
-"Request fewer rows, add filters, or go back to an earlier page."
-msgstr ""
-
-msgid ""
-"This range includes a time of day, so it is not made of whole days. Pick "
-"dates to use whole days."
 msgstr ""
 
 #, python-format
@@ -23498,12 +23227,6 @@ msgstr ""
 "Tento sémantický poskytovatel tento dotaz nepodporuje. Odeberte "
 "nepodporované filtry nebo seskupení a zkuste to znovu."
 
-msgid ""
-"This semantic view configuration version or its selected fields are no "
-"longer supported. Ask the semantic view's owner to open it, click Re-"
-"select fields and save."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "This semantic view does not support server pagination."
@@ -23618,9 +23341,6 @@ msgstr[2] "To může být spuštěno:"
 msgid "This widget is unavailable"
 msgstr ""
 
-msgid "This widget's data couldn't be loaded."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy, python-format
@@ -23671,14 +23391,8 @@ msgstr "Miniatury"
 msgid "Thursday"
 msgstr "Čtvrtek"
 
-msgid "Tidy up layout"
-msgstr ""
-
 msgid "Time"
 msgstr "Čas"
-
-msgid "Time (UTC)"
-msgstr ""
 
 msgid "Time Column"
 msgstr "Časový sloupec"
@@ -23897,6 +23611,20 @@ msgstr "Název je povinný"
 msgid "Title or Slug"
 msgstr "Název nebo Slug"
 
+msgid "Title template"
+msgstr ""
+
+msgid ""
+"To begin using your Google Sheets, you need to create a database first. "
+"Databases are used as a way to identify your data so that it can be "
+"queried and visualized. This database will hold all of your individual "
+"Google Sheets you choose to connect here."
+msgstr ""
+"Pro začátek používání vašich Google Sheets potřebujete vytvořit databázi."
+" Databáze slouží jako způsob identifikace vašich dat, abyste mohli je "
+"dotazovat a vizualizovat. Tato databáze bude obsahovat všechny vaše "
+"jednotlivé Google Sheets, které chcete připojit zde."
+
 msgid ""
 "To enable multiple column sorting, hold down the ⇧ Shift key while "
 "clicking the column header."
@@ -23923,16 +23651,15 @@ msgstr[0] "Chcete-li požádat o přístup, obraťte se na vlastníka grafu: %s.
 msgstr[1] "Chcete-li požádat o přístup, obraťte se na vlastníky grafu: %s."
 msgstr[2] "Chcete-li požádat o přístup, obraťte se na vlastníky grafu: %s."
 
-msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend."
-msgstr ""
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+#, fuzzy
+msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
+msgstr "Přepnutím zobrazíte nebo skryjete tlačítka „Vše/Invertovat“ v legendě."
 
 msgid "Token Request URI"
 msgstr "URI žádosti o token"
 
 msgid "Tokens expired or expiring soon"
-msgstr ""
-
-msgid "Too many custom time presets"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -23958,10 +23685,6 @@ msgid ""
 msgstr ""
 "Bylo vyžádáno příliš mnoho dílčích řezů. Maximální povolený počet je "
 "%(max)s, ale bylo vyžádáno %(count)s."
-
-#, python-format
-msgid "Too many time presets: %s. A dashboard can have at most %s."
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -24298,9 +24021,6 @@ msgstr "Parametry URL"
 #, fuzzy
 msgid "URL Slug"
 msgstr "URL slug"
-
-msgid "URL name"
-msgstr ""
 
 msgid "URL parameters"
 msgstr "Parametry URL"
@@ -24777,6 +24497,10 @@ msgstr "Nastavit interval automatického obnovení"
 msgid "Update chart"
 msgstr "Aktualizovat graf"
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 msgid "Updating chart was stopped"
 msgstr "Aktualizace grafu byla zastavena"
 
@@ -24865,6 +24589,9 @@ msgstr ""
 "Použijte Handlebars syntaxi pro vytvoření vlastních nápověd. Dostupné "
 "proměnné jsou založené na výběru výpisů nápovědy výše."
 
+msgid "Use a dynamic title"
+msgstr ""
+
 msgid "Use a log scale"
 msgstr "Použít logaritmickou stupnici"
 
@@ -24932,10 +24659,6 @@ msgstr "Použít gradient"
 msgid "Use instance default"
 msgstr ""
 
-#, python-format
-msgid "Use lowercase letters, numbers and single hyphens, up to %s characters."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Use metric definition"
@@ -24950,10 +24673,6 @@ msgstr "Použít pouze jednu hodnotu."
 msgid "Use scheme colors"
 msgstr ""
 
-#, python-format
-msgid "Use suggested slug: %s"
-msgstr ""
-
 msgid "Use the Advanced Analytics options below"
 msgstr "Použijte níže uvedené možnosti Pokročilé analytiky"
 
@@ -24966,7 +24685,7 @@ msgstr "Použijte tuto sekci, pokud chcete dotazovat atomické řádky"
 msgid "Use this to define a static color for all circles"
 msgstr "Použijte toto k definování statické barvy pro všechny kruhy"
 
-msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
+msgid "Use tokens in the format {{filter_name}}."
 msgstr ""
 
 msgid ""
@@ -25086,9 +24805,6 @@ msgstr ""
 #, fuzzy
 msgid "Uses the first 25 values if the dimension has more."
 msgstr "Použije prvních 25 hodnot, pokud dimenze obsahuje více."
-
-msgid "Using a firewall?"
-msgstr ""
 
 #, fuzzy
 msgid "Valid SQL expression"
@@ -25509,6 +25225,9 @@ msgstr "Čeká se na dokončení %s předchozích úloh"
 msgid "Waiting on database..."
 msgstr "Čeká se na databázi..."
 
+msgid "Want to add a new database?"
+msgstr "Chcete přidat novou databázi?"
+
 msgid "Warehouse"
 msgstr "Sklad"
 
@@ -25540,6 +25259,10 @@ msgid "Waterfall Chart"
 msgstr "Vodopádový graf"
 
 #, fuzzy
+msgid "We are unable to connect to your database."
+msgstr "Nepodařilo se nám připojit k vaší databázi."
+
+#, fuzzy
 msgid "We are working on your query"
 msgstr "Pracujeme na vašem dotazu"
 
@@ -25568,10 +25291,6 @@ msgid ""
 "We couldn’t load the filters from this link, so you’re seeing the default"
 " view."
 msgstr ""
-
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "Máme následující klíče: %s"
 
 #, fuzzy
 msgid "We were unable to activate or deactivate this report."
@@ -25743,13 +25462,6 @@ msgstr ""
 "sloupce v datové sadě budou synchronizovány při uložení datové sady."
 
 msgid ""
-"When the filter has no value and its options narrow to a single value, "
-"for example after a parent filter changes or because of data access "
-"rules, that value is selected automatically. Saved, shared and default "
-"values are never replaced."
-msgstr ""
-
-msgid ""
 "When the secondary temporal columns are filtered, apply the same filter "
 "to the main datetime column."
 msgstr ""
@@ -25820,11 +25532,6 @@ msgstr ""
 "Určuje, kam se umístí výpustka, když je popisek v tooltipu příliš dlouhý."
 " Zvolte „Vypnuto“ pro vždy zobrazený celý popisek, nebo „Začátek“, pokud "
 "mají popisky společnou předponu."
-
-msgid ""
-"Whether the X-axis categories are ordered ascending or descending by the "
-"selected sort field."
-msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
 msgstr "Zda se ukazatel pokroku překrývá, pokud existuje více skupin dat"
@@ -25960,9 +25667,6 @@ msgstr "Zda naplnit možnosti filtrů s automatickým doplňováním"
 msgid "Whether to show as Nightingale chart."
 msgstr "Zda zobrazit jako Nightingale graf."
 
-msgid "Whether to show axis labels on the gauge"
-msgstr ""
-
 msgid ""
 "Whether to show extra controls or not. Extra controls include things like"
 " making multiBar charts stacked or side by side."
@@ -26017,6 +25721,10 @@ msgstr "Možnosti vousů/odlehlých hodnot"
 msgid "Why are you downloading this data?"
 msgstr ""
 
+#, fuzzy
+msgid "Why do I need to create a database?"
+msgstr "Proč potřebuji vytvořit databázi?"
+
 msgid "Widget could not be created."
 msgstr ""
 
@@ -26032,22 +25740,8 @@ msgstr ""
 msgid "Widgets this draft changes were changed since; start a new draft."
 msgstr ""
 
-msgid "Widgets you changed say this about what they ask of viewers."
-msgstr ""
-
 msgid "Width"
 msgstr "Šířka"
-
-msgid "Width metric"
-msgstr ""
-
-msgid "Width of the arc with the highest width metric value, in pixels."
-msgstr ""
-
-msgid ""
-"Width of the arc with the lowest width metric value, in pixels. Arcs with"
-" no value use this width."
-msgstr ""
 
 msgid "Width of the confidence interval. Should be between 0 and 1"
 msgstr "Šířka intervalu spolehlivosti. Měla by být mezi 0 a 1"
@@ -26294,6 +25988,14 @@ msgstr ""
 "způsobit ztrátu vaší práce. Jste si jisti, že chcete přepsat?"
 
 msgid ""
+"You are importing one or more databases that already exist. Overwriting "
+"might cause you to lose some of your work. Are you sure you want to "
+"overwrite?"
+msgstr ""
+"Importujete jednu nebo více databází, které již existují. Přepsání může "
+"způsobit ztrátu vaší práce. Jste si jisti, že chcete přepsat?"
+
+msgid ""
 "You are importing one or more datasets that already exist. Overwriting "
 "might cause you to lose some of your work. Are you sure you want to "
 "overwrite?"
@@ -26411,9 +26113,6 @@ msgstr ""
 
 msgid "You can't apply cross-filter on this data point."
 msgstr "Na tento datový bod nelze aplikovat křížový filtr."
-
-msgid "You can't undo this."
-msgstr ""
 
 msgid ""
 "You cannot delete the last temporal filter as it's used for time range "
@@ -26746,16 +26445,6 @@ msgstr ""
 "odběratele/dalších odběratelů."
 
 msgid ""
-"You're editing. Only you can see changes until you save. You can also ask"
-" the AI assistant or use MCP to make changes."
-msgstr ""
-
-msgid ""
-"You're editing. Only you can see changes until you save. You can also use"
-" MCP to make changes."
-msgstr ""
-
-msgid ""
 "You've changed datasets. Any controls with data (columns, metrics) that "
 "match this new dataset have been retained."
 msgstr ""
@@ -26765,13 +26454,7 @@ msgstr ""
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Váš účet je aktivován. Můžete se přihlásit pomocí přihlašovacích údajů."
 
-msgid "Your canvas is empty"
-msgstr ""
-
 msgid "Your changes were accepted but are not live yet."
-msgstr ""
-
-msgid "Your changes were saved, discarded or expired elsewhere."
 msgstr ""
 
 msgid "Your changes will be lost if you leave without saving."
@@ -26939,6 +26622,9 @@ msgstr "Úroveň přiblížení"
 
 msgid "Zoom level of the map"
 msgstr "Úroveň přiblížení mapy"
+
+msgid "[ untitled chart ]"
+msgstr ""
 
 msgid "[ untitled dashboard ]"
 msgstr "[ nepojmenovaná nástěnka ]"
@@ -27198,6 +26884,10 @@ msgstr "typ barvy"
 msgid "column"
 msgstr "sloupec"
 
+#, python-format
+msgid "connecting to %(dbModelName)s"
+msgstr "připojuje se k %(dbModelName)s"
+
 msgid "containing"
 msgstr "obsahuje"
 
@@ -27288,9 +26978,6 @@ msgstr "den v měsíci"
 msgid "day of the week"
 msgstr "den v týdnu"
 
-msgid "days"
-msgstr ""
-
 msgid "deck.gl 3D Hexagon"
 msgstr "deck.gl 3D šestiúhelník"
 
@@ -27371,17 +27058,13 @@ msgstr "dokumentace"
 msgid "dttm"
 msgstr "dttm"
 
-#, python-format
-msgid "e.g. %(example)s"
-msgstr ""
+msgid "e.g. ********"
+msgstr "např. ********"
 
 msgid "e.g. 127.0.0.1"
 msgstr "např. 127.0.0.1"
 
 msgid "e.g. 1433"
-msgstr ""
-
-msgid "e.g. 22"
 msgstr ""
 
 msgid "e.g. 5432"
@@ -27396,11 +27079,11 @@ msgstr ""
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
 msgstr ""
 
+msgid "e.g. AccountAdmin"
+msgstr "např. AccountAdmin"
+
 msgid "e.g. Analytics"
 msgstr "např. Analytics"
-
-msgid "e.g. analyst"
-msgstr ""
 
 msgid "e.g. compute_wh"
 msgstr "např. compute_wh"
@@ -27417,9 +27100,6 @@ msgstr ""
 msgid "e.g. hive_metastore"
 msgstr "např. hive_metastore"
 
-msgid "e.g. myorg-myaccount"
-msgstr ""
-
 msgid "e.g. param1=value1&param2=value2"
 msgstr "např. param1=hodnota1&param2=hodnota2"
 
@@ -27432,9 +27112,6 @@ msgstr ""
 msgid "e.g. s3://my-bucket/athena-results/"
 msgstr ""
 
-msgid "e.g. schema1,schema2"
-msgstr ""
-
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "např. sql/protocolv1/o/12345"
 
@@ -27444,17 +27121,14 @@ msgstr ""
 msgid "e.g. world_population"
 msgstr "např. world_population"
 
-msgid "e.g. your-project-1234-a1"
-msgstr ""
+msgid "e.g. xy12345.us-east-2.aws"
+msgstr "např. xy12345.us-east-2.aws"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "např. CI/CD Pipeline, Analytický skript"
-
-msgid "e.g., Last 5 minutes"
-msgstr ""
 
 msgid "edit mode"
 msgstr "režim úprav"
@@ -27512,10 +27186,19 @@ msgstr "rozbalit"
 msgid "extra.dashboard must be an object"
 msgstr "extra.dashboard musí být objekt"
 
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+#, fuzzy
+msgid "extra.dashboard.position_json is not valid JSON"
+msgstr "extra.dashboard.position_json není platný JSON"
+
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+#, fuzzy
 msgid ""
-"extra.nativeFilters could not be validated: dashboard metadata is not a "
-"valid JSON object"
+"extra.nativeFilters could not be validated: dashboard metadata is not "
+"valid JSON"
 msgstr ""
+"extra.nativeFilters se nepodařilo ověřit: metadata dashboardu nejsou "
+"platný JSON"
 
 msgid "failed"
 msgstr "selhalo"
@@ -27586,9 +27269,6 @@ msgstr "zde"
 
 msgid "hour"
 msgstr "hodina"
-
-msgid "hours"
-msgstr ""
 
 msgid "in"
 msgstr "v"
@@ -27727,9 +27407,6 @@ msgstr "minuty"
 msgid "month"
 msgstr "měsíc"
 
-msgid "month to date"
-msgstr ""
-
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "více než {max} {name}"
@@ -27853,9 +27530,6 @@ msgstr "p95"
 msgid "p99"
 msgstr "p99"
 
-msgid "pages"
-msgstr ""
-
 msgid "pending"
 msgstr "čeká"
 
@@ -27895,9 +27569,6 @@ msgstr "Vyžadováno oprávnění"
 
 msgid "quarter"
 msgstr "čtvrtletí"
-
-msgid "quarter to date"
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -27967,9 +27638,6 @@ msgstr "řádek"
 msgid "rowlevelsecurity"
 msgstr "zabezpečení_na_úrovni_řádků"
 
-msgid "rows"
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "run as"
@@ -27985,6 +27653,10 @@ msgstr "uložit"
 #, fuzzy, python-format
 msgid "schedule \"%s\" runs more often than the minimum interval"
 msgstr "plán \"%s\" se spouští častěji, než dovoluje minimální interval"
+
+#. do-not-translate
+msgid "schema1,schema2"
+msgstr "schema1,schema2"
 
 msgid "seconds"
 msgstr "sekundy"
@@ -28205,9 +27877,6 @@ msgstr "týden končící sobotou"
 msgid "week starting Sunday"
 msgstr "týden začínající nedělí"
 
-msgid "week to date"
-msgstr ""
-
 msgid "working timeout"
 msgstr "časový limit pro zpracování"
 
@@ -28226,11 +27895,12 @@ msgstr "y: hodnoty jsou normalizovány v rámci každého řádku"
 msgid "year"
 msgstr "rok"
 
-msgid "year to date"
-msgstr ""
-
 msgid "you do not have permission to edit this dashboard."
 msgstr ""
+
+#. do-not-translate
+msgid "your-project-1234-a1"
+msgstr "your-project-1234-a1"
 
 msgid "zoom area"
 msgstr "oblast přiblížení"

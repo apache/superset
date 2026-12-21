@@ -187,6 +187,13 @@ class UserDAO(BaseDAO[User]):
         db.session.query(Role).filter_by(name=admin_role_name).with_for_update(
             key_share=True
         ).one_or_none()
+        if not user.active:
+            # Inactive administrators still take the role lock above, so their
+            # deletes take turns too: concurrent deletes of users who reference
+            # each other would otherwise deadlock. They skip the count, though,
+            # because deleting an inactive user does not change how many
+            # active administrators there are.
+            return
         leaving = {u.id for u in together_with or ()} | {user.id}
         direct_admins = (
             select(assoc_user_role.c.user_id)
@@ -281,10 +288,10 @@ class UserDAO(BaseDAO[User]):
                 ),
             )
             # Lock them, in a fixed order, until the delete commits. Two users
-            # who share a schedule can be deleted at the same time (the Users
-            # list sends a bulk delete as parallel requests); without the lock
-            # each delete keeps the schedule active because the other user is
-            # still there, and it is left with nobody to run it.
+            # who share a schedule can be deleted at the same time (two admins,
+            # or two API clients, each deleting one); without the lock each
+            # delete keeps the schedule active because the other user is still
+            # there, and it is left with nobody to run it.
             .order_by(ReportSchedule.id)
             .with_for_update(of=ReportSchedule)
             .all()

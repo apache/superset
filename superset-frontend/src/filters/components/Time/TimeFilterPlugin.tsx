@@ -18,16 +18,25 @@
  */
 import {
   AppSection,
+  DataMask,
   NO_TIME_RANGE,
   getExtensionsRegistry,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
-import { useCallback, useEffect } from 'react';
+import { FormItem } from '@superset-ui/core/components';
+import { FocusEvent, useCallback, useContext, useEffect, useRef } from 'react';
 import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
 import { CalendarRangePicker } from 'src/explore/components/controls/DateFilterControl/components';
 import { formatCalendarRangeLabel } from 'src/explore/components/controls/DateFilterControl/utils/calendarRange';
+import {
+  checkTimeRange,
+  hasLimits,
+  type LimitCheck,
+} from 'src/utils/timeRangeLimits';
+import { limitCheckMessage } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
+import { TimeRangeDraftContext } from 'src/dashboard/components/nativeFilters/FilterBar/timeRangeDraft';
 import { PluginFilterTimeProps } from './types';
-import { FilterPluginStyle } from '../common';
+import { FilterPluginStyle, StatusMessage } from '../common';
 import { useSelector } from 'react-redux';
 import { RootState } from 'src/dashboard/types';
 
@@ -101,7 +110,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
   // A registered `filter.dateFilterControl` override wins: it replaces the date
   // control, so the built-in calendar must not bypass it.
   const useCalendarPicker =
-    !!props.formData.calendarPicker &&
+    !!props.formData?.calendarPicker &&
     appSection !== AppSection.FilterConfigModal &&
     !DateFilterControlExtension;
 
@@ -109,6 +118,16 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
     state => state.dashboardInfo?.metadata?.custom_time_presets,
   );
 
+  const limits = props.formData?.timeRangeLimits;
+  const limitsOn = !!limits && hasLimits(limits.levels);
+  const levelsKey = JSON.stringify(limitsOn ? limits.levels : null);
+  const limitsRef = useRef({ limitsOn, levelsKey, limits });
+  limitsRef.current = { limitsOn, levelsKey, limits };
+  const lastCheck = useRef<{ levelsKey: string; check: LimitCheck }>();
+  const checkRequest = useRef(0);
+
+  // With limits on, the value is checked first and set together with its
+  // error in one data mask, so the error never reaches Redux on its own.
   const handleTimeRangeChange = useCallback(
     (timeRange?: string): void => {
       const isSet = timeRange && timeRange !== NO_TIME_RANGE;
@@ -119,7 +138,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
         isSet && useCalendarPicker
           ? formatCalendarRangeLabel(timeRange)
           : undefined;
-      setDataMask({
+      const dataMask: DataMask = {
         extraFormData: isSet
           ? {
               time_range: timeRange,
@@ -129,6 +148,42 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
           value: isSet ? timeRange : undefined,
           ...(label ? { label } : {}),
         },
+      };
+      checkRequest.current += 1;
+      const { current } = limitsRef;
+      if (!current.limitsOn || !current.limits) {
+        setDataMask(dataMask);
+        return;
+      }
+      const request = checkRequest.current;
+      const value = isSet ? timeRange : NO_TIME_RANGE;
+      const cached = lastCheck.current;
+      const check =
+        cached?.levelsKey === current.levelsKey &&
+        cached.check.timeRange === value
+          ? Promise.resolve(cached.check)
+          : checkTimeRange(value, current.limits.levels);
+      check.then(result => {
+        if (request !== checkRequest.current) {
+          return;
+        }
+        if (result.status === 'checked') {
+          lastCheck.current = { levelsKey: current.levelsKey, check: result };
+        }
+        const validateMessage = limitCheckMessage(result);
+        setDataMask(
+          validateMessage
+            ? {
+                ...dataMask,
+                filterState: {
+                  ...dataMask.filterState,
+                  validateStatus: 'error',
+                  limitInvalid: true,
+                  validateMessage,
+                },
+              }
+            : dataMask,
+        );
       });
     },
     [setDataMask, useCalendarPicker],
@@ -136,59 +191,118 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
 
   useEffect(() => {
     handleTimeRangeChange(filterState.value);
-  }, [filterState.value]);
+  }, [filterState.value, levelsKey, filterState.limitInvalid]);
 
-  return props.formData?.inView ? (
-    <TimeFilterStyles width={width} height={height}>
-      <ControlContainer
-        ref={inputRef}
-        validateStatus={filterState.validateStatus}
-        onFocus={setFocusedFilter}
-        onBlur={unsetFocusedFilter}
-        onMouseEnter={setHoveredFilter}
-        onMouseLeave={unsetHoveredFilter}
-        tabIndex={-1}
-      >
-        {useCalendarPicker ? (
-          <CalendarRangePicker
-            value={filterState.value || NO_TIME_RANGE}
-            onChange={handleTimeRangeChange}
-            onOpenChange={open => {
-              setFilterActive(open);
-              if (!open) {
-                unsetHoveredFilter();
-                unsetFocusedFilter();
-              }
-            }}
-            status={
-              filterState.validateStatus === 'error' ? 'error' : undefined
-            }
-            // In the horizontal bar's overflow menu the calendar stays inside the filter's own
-            // container; rendered in document.body, a click on a date would close the menu.
-            getPopupContainer={
-              isOverflowingFilterBar
-                ? () => inputRef.current ?? document.body
-                : undefined
-            }
-          />
-        ) : (
-          <DateFilterComponent
-            value={filterState.value || NO_TIME_RANGE}
-            name={props.formData.nativeFilterId || 'time_range'}
-            onChange={handleTimeRangeChange}
-            onOpenPopover={() => setFilterActive(true)}
-            onClosePopover={() => {
-              setFilterActive(false);
+  const nativeFilterId = props.formData?.nativeFilterId;
+  const setDraftInvalid = useContext(TimeRangeDraftContext);
+  const onDraftInvalidChange = useCallback(
+    (invalid: boolean) => {
+      if (nativeFilterId) {
+        setDraftInvalid?.(nativeFilterId, invalid);
+      }
+    },
+    [nativeFilterId, setDraftInvalid],
+  );
+  const messageId = `${nativeFilterId || 'time_range'}-limit-error`;
+  // In filter settings the Default Value field shows the error and sets
+  // describedBy, so the plugin shows no message of its own there.
+  const showMessage =
+    !!filterState.validateMessage &&
+    appSection !== AppSection.FilterConfigModal;
+  const pickerLimits = limits && {
+    ...limits,
+    ...(showMessage && { describedBy: messageId }),
+    ...(nativeFilterId && { labelledBy: `filter-name-${nativeFilterId}` }),
+  };
+  // The filter bar focuses this container to show a filter; with limits on,
+  // focus goes on to the time range trigger unless its picker is open.
+  const onFocus = (event: FocusEvent<HTMLDivElement>) => {
+    setFocusedFilter();
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    const trigger = event.currentTarget.querySelector<HTMLElement>(
+      '[data-test="time-range-trigger"] button',
+    );
+    if (trigger && trigger.getAttribute('aria-expanded') !== 'true') {
+      trigger.focus();
+    }
+  };
+  const control = (
+    <ControlContainer
+      ref={inputRef}
+      validateStatus={filterState.validateStatus}
+      onFocus={limitsOn ? onFocus : setFocusedFilter}
+      onBlur={unsetFocusedFilter}
+      onMouseEnter={setHoveredFilter}
+      onMouseLeave={unsetHoveredFilter}
+      tabIndex={-1}
+    >
+      {useCalendarPicker ? (
+        <CalendarRangePicker
+          value={filterState.value || NO_TIME_RANGE}
+          onChange={handleTimeRangeChange}
+          onOpenChange={open => {
+            setFilterActive(open);
+            if (!open) {
               unsetHoveredFilter();
               unsetFocusedFilter();
-            }}
-            isOverflowingFilterBar={isOverflowingFilterBar}
-            displayFormat={props.formData.displayFormat}
-            customTimePresets={customTimePresets}
-            calendarFrame={!!props.formData.calendarPicker}
-          />
-        )}
-      </ControlContainer>
+            }
+          }}
+          status={filterState.validateStatus === 'error' ? 'error' : undefined}
+          // In the horizontal bar's overflow menu the calendar stays inside the filter's own
+          // container; rendered in document.body, a click on a date would close the menu.
+          getPopupContainer={
+            isOverflowingFilterBar
+              ? () => inputRef.current ?? document.body
+              : undefined
+          }
+        />
+      ) : (
+        <DateFilterComponent
+          value={filterState.value || NO_TIME_RANGE}
+          name={props.formData?.nativeFilterId || 'time_range'}
+          onChange={handleTimeRangeChange}
+          onOpenPopover={() => setFilterActive(true)}
+          onDraftInvalidChange={onDraftInvalidChange}
+          onClosePopover={() => {
+            setFilterActive(false);
+            unsetHoveredFilter();
+            unsetFocusedFilter();
+          }}
+          isOverflowingFilterBar={isOverflowingFilterBar}
+          displayFormat={props.formData?.displayFormat}
+          timeRangeLimits={pickerLimits}
+          customTimePresets={customTimePresets}
+          calendarFrame={!!props.formData?.calendarPicker}
+        />
+      )}
+    </ControlContainer>
+  );
+
+  if (!props.formData?.inView) {
+    return null;
+  }
+  // With limits on, the filter lays out as SelectFilterPlugin: a FormItem
+  // with the error under the control.
+  return limitsOn ? (
+    <FilterPluginStyle width={width} height={height}>
+      <FormItem
+        validateStatus={filterState.validateStatus}
+        extra={
+          showMessage ? (
+            <StatusMessage id={messageId} status={filterState.validateStatus}>
+              {filterState.validateMessage}
+            </StatusMessage>
+          ) : undefined
+        }
+      >
+        {control}
+      </FormItem>
+    </FilterPluginStyle>
+  ) : (
+    <TimeFilterStyles width={width} height={height}>
+      {control}
     </TimeFilterStyles>
-  ) : null;
+  );
 }

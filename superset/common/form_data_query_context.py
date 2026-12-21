@@ -520,10 +520,11 @@ def _base_query_object(  # noqa: C901
 ) -> dict[str, Any]:
     """Build the shared frontend-equivalent portion of a QueryObject."""
     columns, metrics, orderby = query_fields_from_form_data(form_data)
-    query: dict[str, Any] = {
-        "columns": columns,
-        "metrics": metrics,
-    }
+    query: dict[str, Any] = {"columns": columns}
+    if form_data.get("query_mode") != "raw":
+        # Like ``extractQueryFields``: raw mode leaves metrics undefined. An
+        # empty list would make ``get_sqla_query`` GROUP BY the columns.
+        query["metrics"] = metrics
     if orderby:
         query["orderby"] = orderby
 
@@ -771,7 +772,9 @@ def _histogram_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
             }
         ]
     else:
-        query["metrics"] = []
+        # Leave metrics unset, like the frontend: an empty list would make
+        # ``get_sqla_query`` GROUP BY the column and bin distinct values only.
+        query.pop("metrics", None)
 
 
 def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
@@ -800,7 +803,9 @@ def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
                 "whisker_type": whisker_type,
                 "percentiles": percentiles,
                 "groupby": [_label(value) for value in groupby],
-                "metrics": [_label(value, metric=True) for value in query["metrics"]],
+                "metrics": [
+                    _label(value, metric=True) for value in query.get("metrics") or []
+                ],
             },
         }
     ]
@@ -1537,7 +1542,6 @@ def _table_queries(  # noqa: C901
         query["columns"] = list(
             form_data.get("all_columns") or form_data.get("columns") or []
         )
-        query["metrics"] = []
         if raw_orderby := orderby_from_form_data(form_data, [], "table"):
             query["orderby"] = raw_orderby
         else:
