@@ -304,6 +304,10 @@ def import_error_context(
                 if asset.startswith("databases/")
                 else _('%(file)s (database "%(name)s")', name=name, file=asset)
             )
+        # When the matched connection is inaccessible, the bundle's URI is a
+        # deliberate stand-in for classifying the failure. The importer may
+        # still use the stored engine; with the same UUID the two engines
+        # almost always match.
         if existing and accessible:
             config["sqlalchemy_uri"] = existing.sqlalchemy_uri
     try:
