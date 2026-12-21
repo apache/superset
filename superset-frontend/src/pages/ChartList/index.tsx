@@ -75,6 +75,7 @@ import {
   TagsList,
   TagType,
   ListView,
+  getListViewStateKey,
   type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   DashboardCrossLinks,
@@ -1207,6 +1208,7 @@ function ChartList(props: ChartListProps) {
           }
           return (
             <ListView<Chart>
+              stateStorageKey={getListViewStateKey('chart', user?.userId)}
               bulkActions={bulkActions}
               bulkSelectEnabled={bulkSelectEnabled}
               cardSortSelectOptions={sortTypes}
