@@ -93,8 +93,8 @@ test('stores the ETag the newest-self probe was read against', async () => {
       versionEtagLoaded('uuid-1', '"live-100"'),
     ),
   );
-  // A reset drops the previous validator first, so a restore can't replay
-  // it while the probe is still in flight.
+  // The only clear is the entity effect on mount; a reset keeps the
+  // validator, so a restore sent while the probe is in flight can only 412.
   expect(mockDispatch).toHaveBeenNthCalledWith(
     1,
     versionEtagLoaded('uuid-1', undefined),
