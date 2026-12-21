@@ -1540,8 +1540,10 @@ class ChartDataQueryObjectSchema(Schema):
     )
     time_shift = fields.String(
         metadata={
-            "description": "A human-readable date/time string. "
-            "Please refer to [parsdatetime](https://github.com/bear/parsedatetime) "
+            "description": "A human-readable date/time shift, applied per row "
+            "as calendar arithmetic (e.g. `1 month ago`). An empty value "
+            "applies no shift. Please refer to "
+            "[parsedatetime](https://github.com/bear/parsedatetime) "
             "documentation for details on valid values."
         },
         allow_none=True,
@@ -1996,6 +1998,10 @@ class ChartDataResponseResult(Schema):
     colnames = fields.List(
         fields.String(), metadata={"description": "A list of column names"}
     )
+    collabels = fields.List(
+        fields.String(),
+        metadata={"description": "A list of column labels, for display purposes"},
+    )
     coltypes = fields.List(
         fields.Integer(),
         metadata={"description": "A list of generic data types of each column"},
@@ -2193,6 +2199,12 @@ class ChartCacheWarmUpResponseSingleSchema(Schema):
     )
     viz_status = fields.String(
         metadata={"description": "Status of the underlying query for the viz"}
+    )
+    errors = fields.List(
+        fields.Dict(),
+        metadata={
+            "description": "SIP-40 errors, when the chart breaks the time range limits"
+        },
     )
 
 

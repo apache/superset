@@ -43,6 +43,8 @@ import Subject from 'src/types/Subject';
 import { TagType } from 'src/components/Tag/TagType';
 import { ChartState } from '../explore/types';
 import { AutoRefreshStatus } from './types/autoRefresh';
+import type { TimeRangeLimitsState } from './reducers/timeRangeLimits';
+import type { TimeRangeAdjustment } from 'src/components/TimeRangeAdjustmentList/types';
 
 export type { Dashboard } from 'src/types/Dashboard';
 
@@ -146,6 +148,13 @@ export type DashboardState = {
     dashboardId: number;
     data: JsonObject;
   };
+  copyAdjustConfirmMetadata?: {
+    dashboardId: number;
+    data: JsonObject;
+    adjustments: TimeRangeAdjustment[];
+    fingerprint: string;
+    changed: boolean;
+  };
   chartStates?: Record<string, JsonObject>;
   autoRefreshStatus?: AutoRefreshStatus;
   autoRefreshPaused?: boolean;
@@ -156,6 +165,7 @@ export type DashboardState = {
   refreshErrorCount?: number;
   autoRefreshFetchStartTime?: number | null;
   autoRefreshPauseOnInactiveTab?: boolean;
+  propertiesModalSection?: string | null;
   labelsColorMapMustSync?: boolean;
   sharedLabelsColorsMustSync?: boolean;
   maxUndoHistoryExceeded?: boolean;
@@ -286,6 +296,7 @@ export type RootState = {
   dataMask: DataMaskStateWithId;
   impressionId: string;
   nativeFilters: NativeFiltersState;
+  timeRangeLimits: TimeRangeLimitsState;
   user: UserWithPermissionsAndRoles;
   common?: { conf: JsonObject };
   lastModifiedTime: number;
@@ -300,6 +311,11 @@ export type Charts = { [key: number]: Chart };
 type ComponentTypesKeys = keyof typeof componentTypes;
 export type ComponentType = (typeof componentTypes)[ComponentTypesKeys];
 
+export type DynamicTitleConfig = {
+  template: string;
+  tokenMappings: Record<string, string>;
+};
+
 export type LayoutItemMeta = {
   chartId?: number;
   defaultText?: string;
@@ -307,6 +323,7 @@ export type LayoutItemMeta = {
   placeholder?: string;
   sliceName?: string;
   sliceNameOverride?: string;
+  dynamicTitle?: DynamicTitleConfig;
   text?: string;
   uuid?: string;
   width?: number;

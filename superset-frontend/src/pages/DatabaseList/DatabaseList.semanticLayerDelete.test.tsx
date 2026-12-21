@@ -632,6 +632,7 @@ test('failed authorized upload lookup leaves uploads disabled', async () => {
 
 test('a layer created after Cancel refreshes the Connections list', async () => {
   setupMocks({ dependents: [], rows: [] });
+  fetchMock.get('glob:*/api/v1/database/available*', { databases: [] });
   fetchMock.get('glob:*/api/v1/semantic_layer/types', {
     result: [{ id: 'example', name: 'Example provider' }],
   });
@@ -654,22 +655,11 @@ test('a layer created after Cancel refreshes the Connections list', async () => 
   );
   const initialLoads = fetchMock.callHistory.calls(CONNECTIONS_ROUTE).length;
 
-  await userEvent.click(screen.getByTestId('btn-create-new'));
+  await userEvent.click(screen.getByTestId('btn-create-database'));
   await userEvent.click(
-    await screen.findByRole('menuitem', { name: 'Semantic Layer' }),
+    await screen.findByRole('button', { name: 'Example provider' }),
   );
-  const typePicker = await screen.findByRole('combobox', {
-    name: 'Semantic layer type',
-  });
-  await waitFor(() => expect(typePicker).toBeEnabled());
-  fireEvent.mouseDown(typePicker);
-  await userEvent.click(
-    await screen.findByText('Example provider', {
-      selector: '.ant-select-item-option-content',
-    }),
-  );
-  await userEvent.click(screen.getByRole('button', { name: 'Add' }));
-  const create = await screen.findByRole('button', { name: 'Create' });
+  const create = await screen.findByRole('button', { name: 'Connect' });
   await waitFor(() => expect(create).toBeEnabled());
   await userEvent.click(create);
   await waitFor(() =>
@@ -677,7 +667,8 @@ test('a layer created after Cancel refreshes the Connections list', async () => 
       fetchMock.callHistory.calls('glob:*/api/v1/semantic_layer/'),
     ).toHaveLength(1),
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  // The modal's own close icon.
+  await userEvent.click(screen.getAllByRole('button', { name: 'Close' })[0]);
   await waitFor(() =>
     expect(
       fetchMock.callHistory.calls(CONNECTIONS_ROUTE).length,
@@ -727,7 +718,7 @@ test('a layer updated after Cancel refreshes the Connections list again', async 
     ).toBeGreaterThan(0),
   );
   await userEvent.click(await screen.findByTestId('Edit'));
-  const name = await screen.findByPlaceholderText('Name of the semantic layer');
+  const name = await screen.findByRole('textbox', { name: 'Display Name' });
   await userEvent.clear(name);
   await userEvent.type(name, 'Updated Semantic Layer');
   const save = screen.getByRole('button', { name: 'Save' });
@@ -741,7 +732,8 @@ test('a layer updated after Cancel refreshes the Connections list again', async 
 
   const loadsBeforeCancel =
     fetchMock.callHistory.calls(CONNECTIONS_ROUTE).length;
-  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  // The modal's own close icon.
+  await userEvent.click(screen.getAllByRole('button', { name: 'Close' })[0]);
   await waitFor(() =>
     expect(
       fetchMock.callHistory.calls(CONNECTIONS_ROUTE).length,

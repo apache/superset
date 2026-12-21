@@ -55,10 +55,8 @@ beforeEach(() => {
   // Reset all mocks
   jest.clearAllMocks();
 
-  // Mock Blob
   mockBlob = new Blob(['test data'], { type: 'application/zip' });
 
-  // Mock Response with Headers
   mockResponse = {
     headers: new Headers({
       'Content-Disposition': 'attachment; filename="dashboard_export.zip"',
@@ -66,7 +64,6 @@ beforeEach(() => {
     blob: jest.fn().mockResolvedValue(mockBlob),
   } as unknown as Response;
 
-  // Mock SupersetClient.get
   (SupersetClient.get as jest.Mock).mockResolvedValue(mockResponse);
 
   // Mock DOM APIs
@@ -78,7 +75,6 @@ beforeEach(() => {
   jest.spyOn(document.body, 'appendChild').mockImplementation(() => mockAnchor);
   jest.spyOn(document.body, 'removeChild').mockImplementation(() => mockAnchor);
 
-  // Mock URL.createObjectURL and revokeObjectURL
   createObjectURLSpy = jest
     .spyOn(window.URL, 'createObjectURL')
     .mockReturnValue('blob:mock-url');
@@ -118,7 +114,6 @@ test('creates blob and triggers download', async () => {
   // Check that blob was created
   expect(mockResponse.blob).toHaveBeenCalled();
 
-  // Check that object URL was created
   expect(window.URL.createObjectURL).toHaveBeenCalledWith(mockBlob);
 
   // Check that anchor element was created and configured
