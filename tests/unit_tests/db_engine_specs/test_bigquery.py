@@ -2103,3 +2103,49 @@ def test_get_catalog_names_forbidden_mentioning_quota_propagates(
 
     with pytest.raises(Forbidden):
         BigQueryEngineSpec.get_catalog_names(mock.MagicMock(), mock.MagicMock())
+
+
+@pytest.mark.parametrize(
+    "pdf,conversion",
+    [
+        ("epoch_s", "TIMESTAMP_SECONDS(ts)"),
+        ("epoch_ms", "TIMESTAMP_MILLIS(ts)"),
+        ("epoch_us", "TIMESTAMP_MICROS(ts)"),
+    ],
+)
+@pytest.mark.parametrize(
+    "time_grain,expected_template",
+    [
+        (
+            "PT1S",
+            "CAST(TIMESTAMP_SECONDS("
+            "UNIX_SECONDS(CAST({conversion} AS TIMESTAMP))"
+            ") AS TIMESTAMP)",
+        ),
+        (
+            "PT5M",
+            "CAST(TIMESTAMP_SECONDS("
+            "5*60 * DIV(UNIX_SECONDS(CAST({conversion} AS TIMESTAMP)), 5*60)"
+            ") AS TIMESTAMP)",
+        ),
+        ("PT1H", "TIMESTAMP_TRUNC({conversion}, HOUR)"),
+        ("P1D", "TIMESTAMP_TRUNC({conversion}, DAY)"),
+        ("P1Y", "TIMESTAMP_TRUNC({conversion}, YEAR)"),
+    ],
+)
+def test_epoch_column_time_grain_expressions(
+    pdf: str, conversion: str, time_grain: str, expected_template: str
+) -> None:
+    """
+    Epoch temporal columns are INT64 in BigQuery, but the epoch conversion
+    yields a TIMESTAMP, so grained expressions must resolve the trunc
+    function and cast type from that converted type instead of leaving
+    ``{func}``/``{type}`` placeholders in the generated SQL.
+    """
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    col = column("ts", type_=sqltypes.BigInteger())
+    actual = BigQueryEngineSpec.get_timestamp_expr(
+        col=col, pdf=pdf, time_grain=time_grain
+    )
+    assert str(actual) == expected_template.format(conversion=conversion)
