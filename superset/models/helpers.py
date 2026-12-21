@@ -3680,6 +3680,22 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     values = list(dict.fromkeys(df[col].tolist()))
                 except TypeError:
                     continue
+                # A nullable integer column arrives as float64, which cannot
+                # represent every integer at or above 2**53: the frame holds
+                # a rounded value that no stored integer equals, so an IN
+                # filter on it would exclude the very group it means to keep
+                # and its comparison value would join to null. Leave such a
+                # column unfiltered -- the offset rows still join on the same
+                # float keys -- and let the remaining columns bound the query.
+                if any(
+                    isinstance(value, float)
+                    and (
+                        not math.isfinite(value)
+                        or (value.is_integer() and abs(value) >= 2**53)
+                    )
+                    for value in values
+                ):
+                    continue
                 group_filters.append(
                     {
                         "col": col,

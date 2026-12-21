@@ -8731,6 +8731,107 @@ def test_time_comparison_keeps_groups_outside_offset_period_top_rows(
     assert not seen[0].get("orderby")
 
 
+@pytest.mark.parametrize(
+    "big,expect_big_filter",
+    [
+        # A nullable BIGINT reaches the frame as float64; at this magnitude
+        # the float is a rounded value no stored integer equals, so filtering
+        # the offset query on it would drop the group it means to keep.
+        (3.334664809862924e17, False),
+        # Exactly representable floats still bound the offset query.
+        (1000.0, True),
+    ],
+)
+def test_time_comparison_skips_in_filter_for_inexact_float_groups(
+    database: Database, big: float, expect_big_filter: bool
+) -> None:
+    """The main-page IN filter is skipped only for inexact float groups."""
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="grp", type="TEXT"),
+            TableColumn(column_name="big", type="BIGINT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[
+            {
+                "label": "event_ts",
+                "sqlExpression": "event_ts",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            },
+            "grp",
+            "big",
+        ],
+        metrics=[metric],
+        row_limit=2,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12"]),
+            "grp": ["a"],
+            "big": [big],
+            "COUNT(*)": [100],
+        }
+    )
+    previous = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-05"]),
+            "grp": ["a"],
+            "big": [big],
+            "COUNT(*)": [40],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        return QueryResult(
+            df=previous.copy(),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    in_filters = {
+        flt["col"]: flt["val"]
+        for flt in seen[0].get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    }
+    assert in_filters["grp"] == ["a"]
+    assert ("big" in in_filters) is expect_big_filter
+    assert result["df"][RELATIVE_COMPARISON_COLUMN].tolist() == [40]
+
+
 def test_get_from_clause_aliases_unnamed_projections_for_trino(
     mocker: MockerFixture,
     database: Database,
