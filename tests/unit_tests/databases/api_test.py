@@ -130,6 +130,27 @@ def test_post_with_uuid(
     assert database.uuid == UUID("7c1b7880-a59d-47cd-8bf1-f1eb8d2863cb")
 
 
+@pytest.mark.parametrize("body", [[], "abc", 5, None, True])
+def test_post_non_object_body_is_rejected(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    body: Any,
+) -> None:
+    """
+    A request body that is valid JSON but not an object is rejected with a 4xx
+    instead of crashing with a 500.
+    """
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    response = client.post("/api/v1/database/", json=body)
+
+    assert 400 <= response.status_code < 500
+    assert session.query(Database).count() == 0
+
+
 @pytest.mark.parametrize("method", ["POST", "PUT"])
 @pytest.mark.parametrize("engine", ["bigquery", "gsheets"])
 @pytest.mark.parametrize("credential_type", ["oauth2", "service_account"])
@@ -2764,6 +2785,37 @@ def test_table_metadata_shillelagh_error(
     assert response.status_code == 422
 
 
+def test_table_metadata_missing_table(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_metadata` endpoint returns 404, the same response as a table
+    the caller cannot access, when the table does not exist.
+    """
+    from sqlalchemy.exc import NoSuchTableError
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = NoSuchTableError("t")
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 404
+    assert response.json == {
+        "errors": [
+            {
+                "message": "No such table",
+                "error_type": "TABLE_NOT_FOUND_ERROR",
+                "level": "error",
+                "extra": None,
+            }
+        ]
+    }
+
+
 def test_table_metadata_reflection_error_sanitized_for_guest(
     mocker: MockerFixture,
     client: Any,
@@ -4779,6 +4831,63 @@ def test_schemas_dialect_initialize_error_is_marked(
 
     assert response.status_code == 422
     assert response.json == {"message": "There was an error connecting to the database"}
+
+
+def test_table_metadata_driver_error_is_422_but_unexpected_error_propagates(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A DB-API driver ``Error`` raised straight out of reflection is a 422, while
+    an unrelated exception is not swallowed.
+    """
+
+    class DriverError(Exception):
+        pass
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    mocker.patch(
+        "superset.databases.api._reflection_errors",
+        return_value=(DriverError,),
+    )
+
+    database.db_engine_spec.get_table_metadata.side_effect = DriverError("no access")
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+
+    database.db_engine_spec.get_table_metadata.side_effect = KeyError("bug")
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 500
+
+
+def test_reflection_errors_includes_driver_error(mocker: MockerFixture) -> None:
+    """The driver's DB-API ``Error`` is resolved from the database's dialect."""
+    from shillelagh.exceptions import Error as ShillelaghError
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.databases.api import _reflection_errors
+
+    class DriverError(Exception):
+        pass
+
+    dialect_cls = mocker.MagicMock()
+    dialect_cls.import_dbapi.return_value = mocker.MagicMock(Error=DriverError)
+    mocker.patch(
+        "superset.databases.api.make_url_safe"
+    ).return_value.get_dialect.return_value = dialect_cls
+
+    assert _reflection_errors(mocker.MagicMock()) == (
+        SQLAlchemyError,
+        ShillelaghError,
+        DriverError,
+    )
+
+    dialect_cls.import_dbapi.side_effect = ImportError
+    assert _reflection_errors(mocker.MagicMock()) == (SQLAlchemyError, ShillelaghError)
 
 
 @pytest.mark.parametrize(

@@ -381,3 +381,154 @@ def test_semantic_view_window_with_nullable_integers(app_context: None) -> None:
         result = _processor(view).get_query_result(_window_query(view))
 
     assert result.df.to_dict("records") == [{"m": 65}]
+
+
+# --- the window reads the page's groups ------------------------------------
+
+# Two facts behind one view: units are recorded for A, B and C, revenue for B,
+# C and D. Which regions a read returns depends on the metrics it selects.
+UNITS = {"A": 1, "B": 2, "C": 3}
+REVENUE = {"B": 10, "C": 20, "D": 30}
+
+
+def _two_fact_provider(query: QueryObject) -> QueryResult:
+    """Return the regions the selected metrics have rows for, ordered by
+    region and limited like the query."""
+    facts = {"units": UNITS, "revenue": REVENUE}
+    selected = [name for name in query.metric_names if name in facts]
+    regions = sorted({region for name in selected for region in facts[name]})
+    regions = regions[: query.row_limit] if query.row_limit else regions
+    columns: dict[str, Any] = {"region": regions}
+    for name in query.metric_names:
+        values = facts.get(name, {})
+        columns[name] = [values.get(region) for region in regions]
+    return _result(pd.DataFrame(columns))
+
+
+def _paged_context(datasource: Any, page_metrics: list[str]) -> QueryContext:
+    """One page of a chart over ``page_metrics`` with "Row limit" percentages
+    of revenue (row limit 3, page size 2), and its window-totals query."""
+    from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+
+    datasource.verbose_map = {}
+    page_rule = {
+        "operation": "contribution",
+        "options": {
+            "columns": ["revenue"],
+            "rename_columns": ["%revenue"],
+            "window_row_limit": 3,
+        },
+    }
+    shared = {
+        "datasource": datasource,
+        "columns": ["region"],
+        "orderby": [("region", True)],
+    }
+    page = QueryObject(
+        metrics=list[Any](page_metrics),
+        row_limit=2,
+        post_processing=[page_rule],
+        **shared,
+    )
+    window = QueryObject(
+        metrics=["revenue"], row_limit=3, is_window_totals=True, **shared
+    )
+    return QueryContext(
+        datasource=datasource,
+        queries=[page, window],
+        slice_=None,
+        form_data=None,
+        result_type=ChartDataResultType.FULL,
+        result_format=ChartDataResultFormat.JSON,
+        cache_values={"queries": [page.to_dict(), window.to_dict()]},
+    )
+
+
+def test_semantic_window_reads_the_page_groups(app_context: None) -> None:
+    """The page shows A, B and C, so revenue's share is over A, B and C
+    (10 + 20 = 30). A read of revenue alone would sum B, C and D (60)."""
+    datasource = MagicMock()  # not a SQL datasource: the window is read
+    datasource.get_query_result.side_effect = _two_fact_provider
+    context = _paged_context(datasource, ["units", "revenue"])
+    window = context.queries[1]
+
+    result = context._processor.get_query_result(window)
+
+    sent: QueryObject = datasource.get_query_result.call_args.args[0]
+    # The page's request: its metrics, in its order.
+    assert sent.metric_names == ["units", "revenue"]
+    assert result.df["revenue"].tolist() == [30]
+    # The cache key covers what is read: the window's cache entry selects the
+    # page's metrics too.
+    assert context.cache_values["queries"][1]["metrics"] == ["units", "revenue"]
+
+
+def test_semantic_page_shares_are_over_its_own_groups(app_context: None) -> None:
+    """End to end: the page's revenue shares divide by the window it shows."""
+    from superset.utils.pandas_postprocessing import contribution
+
+    datasource = MagicMock()
+    datasource.get_query_result.side_effect = _two_fact_provider
+    context = _paged_context(datasource, ["units", "revenue"])
+    page = context.queries[0]
+
+    window = context._processor.get_query_result(context.queries[1]).df
+    totals = {column: window[column].sum() for column in window.columns}
+    # The first page: A and B.
+    shares = contribution(
+        pd.DataFrame({"units": [1, 2], "revenue": [None, 10]}),
+        **page.post_processing[0]["options"],
+        contribution_totals=totals,
+    )
+
+    assert shares["%revenue"].tolist() == [0, pytest.approx(1 / 3)]
+
+
+def test_semantic_window_refuses_a_missing_percentage_column(
+    app_context: None,
+) -> None:
+    """Every metric of the window was asked for, so a provider that leaves
+    one out is refused, as for a SQL window."""
+
+    def provider(query: QueryObject) -> QueryResult:
+        result = _two_fact_provider(query)
+        result.df = result.df.drop(columns=["revenue"])
+        return result
+
+    datasource = MagicMock()
+    datasource.get_query_result.side_effect = provider
+    context = _paged_context(datasource, ["units", "revenue"])
+
+    with pytest.raises(QueryObjectValidationError, match="no revenue column"):
+        context._processor.get_query_result(context.queries[1])
+
+
+def test_semantic_window_skips_page_metrics_it_cannot_sum(
+    app_context: None,
+) -> None:
+    """A page metric that is not a percentage is read for the groups only; one
+    that is not a number (here a date) does not stop the totals."""
+
+    def provider(query: QueryObject) -> QueryResult:
+        result = _two_fact_provider(query)
+        result.df["last_day"] = "2024-01-01"
+        return result
+
+    datasource = MagicMock()
+    datasource.get_query_result.side_effect = provider
+    context = _paged_context(datasource, ["units", "revenue", "last_day"])
+
+    result = context._processor.get_query_result(context.queries[1])
+
+    assert result.df.to_dict("records") == [{"revenue": 30, "units": 6}]
+
+
+def test_sql_window_keeps_its_own_metrics(app_context: None) -> None:
+    """A SQL query's groups do not depend on its metrics, so the native sum
+    keeps selecting the percentage metrics only."""
+    from superset.connectors.sqla.models import SqlaTable
+
+    context = _paged_context(MagicMock(spec=SqlaTable), ["units", "revenue"])
+
+    assert context.queries[1].metric_names == ["revenue"]
+    assert context.cache_values["queries"][1]["metrics"] == ["revenue"]

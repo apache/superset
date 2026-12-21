@@ -10,9 +10,13 @@ name: SIP steward
 #
 # Scheduled runs are dry runs unless the repository variable
 # SIP_STEWARD_LIVE is "true". Manual runs choose with the `live` input.
+#
+# DISABLED: SIP-248 (https://github.com/apache/superset/issues/47118) moves
+# SIPs from Issues to Discussions, so this issue-based steward is switched
+# off: the schedule is removed and the job is skipped (`if: false`). A rework
+# that drives Discussions categories instead of issue labels follows in a
+# separate PR, which restores the schedule.
 on:
-  schedule:
-    - cron: "17 7 * * *"
   workflow_dispatch:
     inputs:
       live:
@@ -33,7 +37,8 @@ concurrency:
 jobs:
   sip-steward:
     name: SIP steward
-    if: github.repository == 'apache/superset'
+    # Disabled pending the SIP-248 Discussions rework (see the note at the top).
+    if: false && github.repository == 'apache/superset'
     runs-on: ubuntu-slim
     timeout-minutes: 30
     permissions:

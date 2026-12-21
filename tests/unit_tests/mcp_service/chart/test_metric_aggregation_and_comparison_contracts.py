@@ -272,7 +272,7 @@ def test_table_raw_mode_never_adds_totals_query() -> None:
     )
     assert len(queries) == 1
     assert queries[0]["columns"] == ["event_time", "region"]
-    assert queries[0]["metrics"] == []
+    assert "metrics" not in queries[0]
     assert queries[0]["orderby"] == [["event_time", True]]
 
 
