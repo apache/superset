@@ -1647,8 +1647,15 @@ class TestDatasetApi(SupersetTestCase):
 
         self.login(ADMIN_USERNAME)
         uri = f"api/v1/dataset/{dataset.id}"
-        # try to insert a new column ID that already exists
-        data = {"columns": [{"column_name": "id", "type": "INTEGER"}]}
+        existing_id_column = next(
+            column for column in dataset.columns if column.column_name == "id"
+        )
+        data = {
+            "columns": [
+                {"id": existing_id_column.id, "column_name": "id", "type": "INTEGER"},
+                {"column_name": "id", "type": "INTEGER"},
+            ]
+        }
         rv = self.put_assert_metric(uri, data, "put")
         assert rv.status_code == 422
         data = json.loads(rv.data.decode("utf-8"))
@@ -1667,8 +1674,19 @@ class TestDatasetApi(SupersetTestCase):
 
         self.login(ADMIN_USERNAME)
         uri = f"api/v1/dataset/{dataset.id}"
-        # try to insert a new column ID that already exists
-        data = {"metrics": [{"metric_name": "count", "expression": "COUNT(*)"}]}
+        existing_count_metric = next(
+            metric for metric in dataset.metrics if metric.metric_name == "count"
+        )
+        data = {
+            "metrics": [
+                {
+                    "id": existing_count_metric.id,
+                    "metric_name": "count",
+                    "expression": "COUNT(*)",
+                },
+                {"metric_name": "count", "expression": "COUNT(*)"},
+            ]
+        }
         rv = self.put_assert_metric(uri, data, "put")
         assert rv.status_code == 422
         data = json.loads(rv.data.decode("utf-8"))
