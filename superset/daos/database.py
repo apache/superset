@@ -43,6 +43,7 @@ from superset.daos.base import BaseDAO, SKIP_VISIBILITY_FILTER_CLASSES
 from superset.databases.filters import DatabaseFilter
 from superset.databases.ssh_tunnel.models import SSHTunnel
 from superset.databases.utils import make_url_safe
+from superset.exceptions import SupersetException
 from superset.extensions import db
 from superset.models.core import Database, DatabaseUserOAuth2Tokens
 from superset.models.dashboard import Dashboard
@@ -311,17 +312,37 @@ class DatabaseDAO(BaseDAO[Database]):
         )
 
     @staticmethod
-    def _get_odps_schema_kwargs(uri: str, schema: str | None) -> dict[str, str]:
+    def _get_odps_schema_kwargs(
+        uri: str,
+        schema: str | None,
+        connect_args: dict[str, Any] | None = None,
+    ) -> dict[str, str]:
         """
         Build the keyword arguments that locate a table's schema for pyodps.
 
         Mirrors how the pyodps SQLAlchemy dialect resolves the schema it reports:
-        with ``project_as_schema`` set in the URI the schema is a project name,
-        otherwise it's a schema inside the URI's project. Without a schema nothing
-        is passed, so pyodps falls back to the default one.
+        with ``project_as_schema`` set the schema is a project name, otherwise
+        it's a schema inside the URI's project. Without a schema nothing is
+        passed, so pyodps falls back to the default one.
+
+        ``project_as_schema`` is read where pyodps reads it. A value in the
+        database's ``engine_params.connect_args`` replaces the one from the URI
+        when the engine is created, and pyodps takes it by truthiness; ``None``
+        makes pyodps ask the server, so nothing is passed for it. In the URI's
+        query string pyodps treats every value other than ``false`` as true.
+
+        :param uri: The database's SQLAlchemy URI
+        :param schema: Schema the table lives in
+        :param connect_args: The database's ``engine_params.connect_args``
         """
         if not schema:
             return {}
+        if connect_args and "project_as_schema" in connect_args:
+            if connect_args["project_as_schema"] is None:
+                return {}
+            if connect_args["project_as_schema"]:
+                return {"project": schema}
+            return {"schema": schema}
         try:
             query = dict(make_url_safe(uri).query)
         except DatabaseInvalidError:
@@ -332,6 +353,25 @@ class DatabaseDAO(BaseDAO[Database]):
         if str(project_as_schema).lower() != "false":
             return {"project": schema}
         return {"schema": schema}
+
+    @staticmethod
+    def _get_odps_connect_args(database: Database) -> dict[str, Any]:
+        """
+        Return the ``connect_args`` from the database's ``engine_params``.
+
+        An ``extra`` that can't be read gives no ``connect_args``, leaving the
+        URI to settle how the schema is resolved.
+        """
+        try:
+            engine_params = database.get_extra().get("engine_params")
+        except SupersetException:
+            return {}
+        connect_args = (
+            engine_params.get("connect_args")
+            if isinstance(engine_params, dict)
+            else None
+        )
+        return connect_args if isinstance(connect_args, dict) else {}
 
     @classmethod
     def is_odps_partitioned_table(
@@ -380,7 +420,10 @@ class DatabaseDAO(BaseDAO[Database]):
             try:
                 odps_client = ODPS(access_id, access_key, project, endpoint=endpoint)
                 table = odps_client.get_table(
-                    table_name, **cls._get_odps_schema_kwargs(uri, schema)
+                    table_name,
+                    **cls._get_odps_schema_kwargs(
+                        uri, schema, cls._get_odps_connect_args(database)
+                    ),
                 )
                 if table.exist_partition:
                     partition_spec = table.table_schema.partitions

@@ -24,15 +24,29 @@ functions it doesn't support (it drops the ``DATEDIFF`` unit and the
 ``REGEXP_REPLACE`` occurrence, and turns ``NAMED_STRUCT`` into ``STRUCT``).
 SQL Lab runs the regenerated SQL, so those rewrites change what a query does.
 
-This dialect starts from sqlglot's base dialect, which leaves those three
-alone, and changes what MaxCompute needs: backtick-quoted identifiers,
-single- or double-quoted string literals escaped with a backslash, ``STRING``
-for text types, and ``DATEDIFF`` and ``TO_CHAR`` calls kept as written.
+This dialect starts from sqlglot's base dialect, which leaves
+``REGEXP_REPLACE`` and ``NAMED_STRUCT`` alone, and changes what MaxCompute
+needs:
 
-The base dialect still normalizes some other functions to an equivalent
-spelling (``RLIKE`` becomes ``REGEXP_LIKE``, ``INSTR`` becomes
-``STR_POSITION`` and ``DATE_ADD(ds, 1)`` gains an explicit ``'DAY'`` unit), so
-this is not a full MaxCompute pass-through.
+- identifiers are quoted with backticks and text types are ``STRING``;
+- string literals take single or double quotes and are regenerated
+  single-quoted, with quotes escaped by a backslash. Backslash sequences are
+  kept as written (see ``Odps.UNESCAPED_SEQUENCES``);
+- ``DATEDIFF`` and ``TO_CHAR`` calls are kept as written. The base dialect
+  would unquote the ``DATEDIFF`` unit (``'mm'`` becomes ``MM``) and turn
+  ``TO_CHAR(dt, fmt)`` into a cast;
+- ``RLIKE``, ``INSTR``, ``WEEKOFYEAR`` and two-argument ``DATE_ADD`` keep
+  their MaxCompute spelling. The base dialect would generate ``REGEXP_LIKE``,
+  ``STR_POSITION``, ``WEEK_OF_YEAR`` and a third ``'DAY'`` argument.
+
+This is not a full MaxCompute pass-through:
+
+- MaxCompute doesn't escape a quote by doubling it, so ``'it''s'`` is the two
+  adjacent literals ``'it'`` and ``'s'``. Adjacent literals are regenerated as
+  one ``CONCAT`` call, here ``CONCAT('it', 's')``;
+- the base dialect still normalizes other syntax, for example ``NVL`` becomes
+  ``COALESCE``, ``IF`` becomes ``CASE WHEN``, ``SUBSTR`` becomes ``SUBSTRING``,
+  ``POW`` becomes ``POWER`` and ``a REGEXP b`` becomes ``a RLIKE b``.
 """
 
 from __future__ import annotations
@@ -62,10 +76,58 @@ def _anonymous_to_char(args: list[exp.Expr]) -> exp.Anonymous:
     return exp.Anonymous(this="TO_CHAR", expressions=args)
 
 
+def _rlike_sql(self: generator.Generator, expression: exp.RegexpLike) -> str:
+    """
+    Generate ``a RLIKE b``; a call with flags stays a ``REGEXP_LIKE`` call.
+    """
+    if expression.args.get("flag"):
+        return self.function_fallback_sql(expression)
+    return self.binary(expression, "RLIKE")
+
+
+def _instr_sql(self: generator.Generator, expression: exp.StrPosition) -> str:
+    """
+    Generate ``INSTR(str, substr[, start[, nth]])``.
+    """
+    return self.func(
+        "INSTR",
+        expression.this,
+        expression.args.get("substr"),
+        expression.args.get("position"),
+        expression.args.get("occurrence"),
+    )
+
+
+def _date_add_sql(self: generator.Generator, expression: exp.DateAdd) -> str:
+    """
+    Generate ``DATE_ADD`` without the ``'DAY'`` unit the base dialect appends.
+
+    MaxCompute's ``DATE_ADD(startdate, delta)`` takes two arguments. A unit
+    that was written is kept.
+    """
+    unit = expression.args.get("unit")
+    return self.func(
+        "DATE_ADD",
+        expression.this,
+        expression.expression,
+        exp.Literal.string(unit.name) if unit else None,
+    )
+
+
 class Odps(Dialect):
     """
     Superset's ODPS (MaxCompute) dialect, built on sqlglot's base dialect.
     """
+
+    # Keep an escaped backslash as the two characters that were written, and
+    # don't escape backslashes when generating. A backslash sequence sqlglot
+    # doesn't decode (``\d``, ``\%``, ``\001``) stays in the literal as written,
+    # so decoding ``\\`` to one backslash would give ``'\d'`` and ``'\\d'`` the
+    # same value and regenerate both as ``'\\d'``. MaxCompute drops the
+    # backslash of an escape it doesn't define, so those are different strings
+    # there. String literal values in this dialect therefore hold backslash
+    # sequences in their written form.
+    UNESCAPED_SEQUENCES = {"\\\\": "\\\\"}
 
     class Tokenizer(tokens.Tokenizer):
         IDENTIFIERS = ["`"]
@@ -85,4 +147,11 @@ class Odps(Dialect):
         TYPE_MAPPING = {
             **generator.Generator.TYPE_MAPPING,
             exp.DType.TEXT: "STRING",
+        }
+        TRANSFORMS = {
+            **generator.Generator.TRANSFORMS,
+            exp.DateAdd: _date_add_sql,
+            exp.RegexpLike: _rlike_sql,
+            exp.StrPosition: _instr_sql,
+            exp.WeekOfYear: lambda self, e: self.func("WEEKOFYEAR", e.this),
         }

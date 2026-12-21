@@ -806,6 +806,10 @@ LIMIT 100
         "SELECT NAMED_STRUCT('f1', a, 'f2', b) FROM t",
         "SELECT `my col` FROM `p`.`s`.`t`",
         "SELECT * FROM t WHERE pt = TO_CHAR(DATEADD(GETDATE(), -1, 'dd'), 'yyyymmdd')",
+        "SELECT * FROM t WHERE a RLIKE 'x' AND NOT b RLIKE 'y'",
+        "SELECT INSTR(a, 'b'), INSTR(a, 'b', 2, 1) FROM t",
+        "SELECT WEEKOFYEAR(dt) FROM t",
+        "SELECT DATE_ADD(ds, 1), DATE_SUB(ds, 1) FROM t",
     ],
 )
 def test_format_odps_keeps_maxcompute_functions(sql: str) -> None:
@@ -814,7 +818,9 @@ def test_format_odps_keeps_maxcompute_functions(sql: str) -> None:
 
     SQL Lab runs the regenerated SQL, so a dialect that drops the DATEDIFF unit,
     the REGEXP_REPLACE occurrence or the NAMED_STRUCT field names silently
-    changes what the query does.
+    changes what the query does. The same goes for spellings MaxCompute doesn't
+    have: ``REGEXP_LIKE`` for ``RLIKE``, ``STR_POSITION`` for ``INSTR``,
+    ``WEEK_OF_YEAR`` for ``WEEKOFYEAR`` and a third ``DATE_ADD`` argument.
     """
     assert " ".join(SQLScript(sql, "odps").format().split()) == sql
 
@@ -831,24 +837,64 @@ def test_format_odps_keeps_maxcompute_functions(sql: str) -> None:
             r"SELECT 'it\'s' AS b FROM t",
         ),
         (
-            r"SELECT * FROM t WHERE a RLIKE '\\d+'",
-            r"SELECT * FROM t WHERE REGEXP_LIKE(a, '\\d+')",
-        ),
-        (
-            r"SELECT REGEXP_REPLACE(a, '\\d+', 'n') FROM t",
-            r"SELECT REGEXP_REPLACE(a, '\\d+', 'n') FROM t",
+            r"""SELECT "say \"hi\"" AS b FROM t""",
+            """SELECT 'say "hi"' AS b FROM t""",
         ),
     ],
 )
-def test_format_odps_escapes_strings_with_backslash(sql: str, expected: str) -> None:
+def test_format_odps_escapes_quotes_with_backslash(sql: str, expected: str) -> None:
     """
-    Test that ODPS (MaxCompute) string literals keep backslash escaping.
+    Test that ODPS (MaxCompute) string literals escape quotes with a backslash.
 
     MaxCompute escapes with a backslash, not by doubling the quote. Strings are
     regenerated single-quoted, so an apostrophe from a double-quoted literal has
     to come out as ``\\'``: ``''`` would read as two adjacent literals.
     """
     assert " ".join(SQLScript(sql, "odps").format().split()) == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # an escape MaxCompute doesn't define: it drops the backslash, so
+        # doubling it would turn the pattern ``d{4}`` into ``\d{4}``
+        r"SELECT * FROM t WHERE a RLIKE '\d{4}'",
+        r"SELECT * FROM t WHERE a LIKE '100\%'",
+        # an escaped backslash
+        r"SELECT * FROM t WHERE a RLIKE '\\d+'",
+        r"SELECT REGEXP_REPLACE(a, '\\d+', 'n') FROM t",
+        r"SELECT 'a\\' AS b, 'c' AS d FROM t",
+        r"SELECT 'a\\\'b' AS c FROM t",
+        # escapes MaxCompute defines
+        r"SELECT 'a\tb', 'a\nb', 'a\rb', 'a\0b', 'a\001b', 'a\x41b' FROM t",
+    ],
+)
+def test_format_odps_keeps_backslash_sequences(sql: str) -> None:
+    """
+    Test that ODPS (MaxCompute) string literals keep backslash sequences as written.
+
+    The engine gives ``\\d`` and ``\\\\d`` different values, so regenerating one
+    as the other changes what a pattern matches.
+    """
+    assert " ".join(SQLScript(sql, "odps").format().split()) == sql
+
+
+def test_format_odps_folds_adjacent_string_literals() -> None:
+    """
+    Test what a doubled quote inside an ODPS (MaxCompute) literal becomes.
+
+    MaxCompute doesn't escape a quote by doubling it, so ``'it''s'`` is the two
+    adjacent literals ``'it'`` and ``'s'``. They are regenerated as one
+    ``CONCAT`` call, as for any adjacent literals.
+    """
+    assert (
+        " ".join(SQLScript("SELECT 'it''s' AS b FROM t", "odps").format().split())
+        == "SELECT CONCAT('it', 's') AS b FROM t"
+    )
+    assert (
+        " ".join(SQLScript("SELECT 'a' 'b' AS c FROM t", "odps").format().split())
+        == "SELECT CONCAT('a', 'b') AS c FROM t"
+    )
 
 
 def test_format_oracle_group_by_keeps_explicit_expressions() -> None:
