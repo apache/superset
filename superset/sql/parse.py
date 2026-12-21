@@ -3114,8 +3114,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
     # Writes and server administration whose leading word is not reserved, so
     # it can also be an unquoted name. These are matched only in text that
-    # sqlglot keeps opaque, where a column or alias spelled the same way is
-    # classified as a write, which errs toward blocking.
+    # sqlglot keeps opaque, and only where a statement can start: the word in
+    # a select list, after ``FROM`` or ``JOIN``, or as an ``AS`` alias is a
+    # name. Elsewhere a column or alias spelled the same way is classified as
+    # a write, which errs toward blocking.
     _TSQL_UNRESERVED_WRITE_PHRASES: tuple[tuple[str, ...], ...] = (
         ("DISABLE", "TRIGGER"),
         ("ENABLE", "TRIGGER"),
@@ -3135,12 +3137,19 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ("MOUNT", "DATABASE"),
         ("UNMOUNT", "DATABASE"),
         ("QUIESCE", "DATABASE"),
-        # Transaction starts (`ROLLBACK` is reserved and listed above) and
-        # sequence advances.
+        # Transaction starts (`ROLLBACK` is reserved and listed above).
         ("BEGIN", "TRAN"),
         ("BEGIN", "TRANSACTION"),
         ("BEGIN", "DISTRIBUTED"),
-        ("NEXT", "VALUE", "FOR"),
+    )
+
+    # A sequence advance is an expression rather than a statement, so it is
+    # matched at any position of opaque text, select lists included.
+    _TSQL_SEQUENCE_ADVANCE: tuple[str, ...] = ("NEXT", "VALUE", "FOR")
+
+    # Words after which an unreserved word is a name, not a statement head.
+    _TSQL_NAME_POSITION_WORDS: frozenset[str] = frozenset(
+        {"AS", "SELECT", "FROM", "JOIN", ",", "DISTINCT"}
     )
 
     # Tokens whose text is a literal or a quoted name rather than a keyword.
@@ -3277,16 +3286,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 opaque
                 and following is not None
                 and following.token_type in {TokenType.VAR, TokenType.IDENTIFIER}
-                and not (
-                    previous
-                    and previous.text.upper()
-                    in {"AS", "SELECT", "FROM", "JOIN", ",", "DISTINCT"}
-                )
-                and not self._tsql_starts_select_list(tokens, words, index)
+                and not self._tsql_in_name_position(tokens, words, index)
             )
-        if opaque and any(
-            words[index : index + len(phrase)] == list(phrase)
-            for phrase in self._TSQL_UNRESERVED_WRITE_PHRASES
+        if opaque and (
+            words[index : index + len(self._TSQL_SEQUENCE_ADVANCE)]
+            == list(self._TSQL_SEQUENCE_ADVANCE)
+            or (
+                any(
+                    words[index : index + len(phrase)] == list(phrase)
+                    for phrase in self._TSQL_UNRESERVED_WRITE_PHRASES
+                )
+                and not self._tsql_in_name_position(tokens, words, index)
+            )
         ):
             return True
         if word not in self._TSQL_MUTATING_KEYWORDS:
@@ -3357,6 +3368,30 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             if not depth:
                 return start - 1 if start < position else position
         return -1
+
+    def _tsql_in_name_position(
+        self,
+        tokens: list[Token],
+        words: list[str],
+        index: int,
+    ) -> bool:
+        """
+        Check whether an unreserved word sits where only a name can.
+
+        That is the first item of a select list, or the word after ``AS``,
+        ``SELECT``, ``FROM``, ``JOIN``, ``DISTINCT`` or a comma: no statement
+        starts there. Literals and quoted names carry no word, so a string
+        spelled like one of those keywords does not count.
+
+        :param tokens: The tokens of the text sent to the server
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the candidate token
+        :return: True if the token can only be a name
+        """
+        return (
+            index > 0 and words[index - 1] in self._TSQL_NAME_POSITION_WORDS
+        ) or self._tsql_starts_select_list(tokens, words, index)
 
     def _tsql_starts_select_list(
         self,
