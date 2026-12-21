@@ -110,6 +110,11 @@ from superset.utils import json
 
 logger = logging.getLogger(__name__)
 
+_DASHBOARD_TILE_HINT: str = (
+    "Dashboard-only titles (sliceNameOverride) can differ from chart names. "
+    "get_dashboard_layout pairs each tile's slice_name with chart_id."
+)
+
 
 class ChartLike(Protocol):
     """Protocol for chart-like objects with expected attributes."""
@@ -394,8 +399,8 @@ class GetChartInfoRequest(BaseModel):
         Field(
             default=None,
             description=(
-                "Chart identifier - can be numeric ID or UUID string. "
-                "Optional when form_data_key or permalink_key is provided."
+                "ID or UUID. Optional with form_data_key or permalink_key. "
+                + _DASHBOARD_TILE_HINT
             ),
             validation_alias=AliasChoices("identifier", "id", "chart_id"),
         ),
@@ -3171,6 +3176,79 @@ class RadarChartConfig(BaseChartConfig):
             col if col.is_metric else col.model_copy(update={"aggregate": "SUM"})
             for col in self.metrics
         ]
+        return self
+
+
+class SankeyChartConfig(BaseChartConfig):
+    """Config for sankey charts (viz_type ``sankey_v2``).
+
+    Matches the frontend Sankey buildQuery contract: a ``source`` and a
+    ``target`` column define the edges of the flow diagram and one ``metric``
+    weights each edge. When ``sort_by_metric`` is set the query orders by the
+    metric descending.
+    """
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    chart_type: Literal["sankey_v2"] = "sankey_v2"
+    source: ColumnRef = Field(
+        ...,
+        description="Column used as the source (origin) node of each edge",
+    )
+    target: ColumnRef = Field(
+        ...,
+        description="Column used as the target (destination) node of each edge",
+    )
+    metric: ColumnRef = Field(
+        ...,
+        description="Metric weighting each edge (use aggregate e.g. SUM, "
+        "COUNT for ad-hoc, or set saved_metric=True for a saved dataset metric)",
+    )
+    sort_by_metric: bool = Field(
+        False,
+        description="Order edges by the metric descending, so a row_limit keeps "
+        "the heaviest edges. Off by default, matching Explore: the shared "
+        "'Sort by metric' checkbox starts unchecked for Sankey.",
+    )
+    row_limit: int = Field(10000, description="Max edges queried", ge=1, le=100000)
+    filters: List[FilterConfig] | None = Field(
+        None,
+        description="Structured filters (column/op/value). "
+        "Do NOT use adhoc_filters or raw SQL expressions.",
+    )
+    color_scheme: str | None = Field(
+        None,
+        description=(
+            "Superset color scheme ID (e.g. 'supersetColors', 'lyftColors', "
+            "'googleCategory10c', 'd3Category10'). Defaults to 'supersetColors'."
+        ),
+        max_length=100,
+    )
+
+    @model_validator(mode="after")
+    def reject_metric_style_nodes(self) -> "SankeyChartConfig":
+        """source and target are node dimensions, not metrics."""
+        for col, name in ((self.source, "source"), (self.target, "target")):
+            _reject_sql_expression_on_dimension(col, name)
+            if col and col.is_metric:
+                raise ValueError(
+                    f"{name} must be a plain node column, not a metric; "
+                    "drop 'aggregate'/'saved_metric' (metrics belong in "
+                    "the 'metric' field)"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def record_implicit_metric_aggregate(self) -> "SankeyChartConfig":
+        """metric is a metric slot, so a bare column is summed (as in Bubble).
+
+        ``create_metric_object`` applies that default when it builds the
+        form_data. Recording it here keeps the aggregate-compatibility check
+        from skipping the ref, so SUM of a text column is rejected with a
+        clear message instead of failing in the database.
+        """
+        if not self.metric.is_metric:
+            self.metric = self.metric.model_copy(update={"aggregate": "SUM"})
         return self
 
 
@@ -6213,6 +6291,7 @@ ChartConfig = Annotated[
     | FunnelChartConfig
     | HeatmapChartConfig
     | RadarChartConfig
+    | SankeyChartConfig
     | PivotTableChartConfig
     | InteractivePivotChartConfig
     | MixedTimeseriesChartConfig
@@ -6230,8 +6309,7 @@ ChartConfig = Annotated[
         description=(
             "Chart configuration - specify chart_type as 'xy', 'bullet', 'table', "
             "'pie', 'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'funnel', "
-            "'heatmap_v2', "
-            "'radar', "
+            "'heatmap_v2', 'radar', 'sankey_v2', "
             "'pivot_table', "
             "'interactive_pivot', 'mixed_timeseries', 'handlebars', "
             "'big_number', 'histogram', 'box_plot', 'waterfall', or 'gantt'"
@@ -6535,6 +6613,14 @@ class ListChartsRequest(
 
     model_config = ConfigDict(extra="forbid")
 
+    search: str | None = Field(
+        default=None,
+        description=(
+            "Search chart names and descriptions. Cannot be used together "
+            "with 'filters'. " + _DASHBOARD_TILE_HINT
+        ),
+    )
+
     order_column: Annotated[
         str | None,
         Field(
@@ -6565,13 +6651,13 @@ class ListChartsRequest(
         Field(
             default=None,
             description=(
-                "Surface soft-deleted (trashed) charts: 'only' returns just "
-                "trashed charts, 'include' returns live and trashed charts "
-                "together. Omit for live charts only (default). Trashed rows "
-                "carry a non-null deleted_at and are limited to charts the "
-                "caller can edit (admins see all); some restorable charts may "
-                "be missing. Requires the SOFT_DELETE feature flag to have "
-                "produced trashed rows."
+                "Find soft-deleted charts in Recently archived (trash). "
+                "Use 'only' for archived charts or 'include' for live and "
+                "archived charts. Omit for live charts only (default). "
+                "Archived rows have a non-null deleted_at and are limited to "
+                "charts the caller can edit (admins see all). Some restorable "
+                "charts may be missing. Only charts deleted with SOFT_DELETE "
+                "enabled can appear in trash."
             ),
         ),
     ]
@@ -7139,6 +7225,7 @@ class ChartData(BaseModel):
     # Internal handoff to the dashboard tool; not part of the public chart payload.
     _query_row_limits: list[int | None] = PrivateAttr(default_factory=list)
     _query_post_processing: list[list[str]] = PrivateAttr(default_factory=list)
+    _display_labels: dict[str, str] = PrivateAttr(default_factory=dict)
 
     # Enhanced data description
     columns: List[DataColumn] = Field(description="Rich column metadata")
@@ -7699,9 +7786,7 @@ class RestoreChartRequest(BaseModel):
 
     identifier: int | str = Field(
         ...,
-        description=(
-            "Chart identifier - numeric ID or UUID string (charts have no slug)."
-        ),
+        description=("Numeric chart ID or UUID (no slug). " + _DASHBOARD_TILE_HINT),
     )
 
     @field_validator("identifier", mode="before")
@@ -7749,9 +7834,7 @@ class DeleteChartRequest(BaseModel):
 
     identifier: int | str = Field(
         ...,
-        description=(
-            "Chart identifier - numeric ID or UUID string (charts have no slug)."
-        ),
+        description=("Numeric chart ID or UUID (no slug). " + _DASHBOARD_TILE_HINT),
     )
 
     @field_validator("identifier", mode="before")

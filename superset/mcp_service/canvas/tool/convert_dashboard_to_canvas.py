@@ -37,7 +37,10 @@ from superset.commands.dashboard.exceptions import (
     DashboardNotFoundError,
 )
 from superset.mcp_service.canvas.schemas import ConvertDashboardResponse
-from superset.mcp_service.canvas.tool.canvas_ops_common import absolute_url
+from superset.mcp_service.canvas.tool.canvas_ops_common import (
+    absolute_url,
+    payload_result,
+)
 
 
 def _convert_dashboard_to_canvas_impl(
@@ -71,13 +74,7 @@ def _convert_dashboard_to_canvas_impl(
             "errors": ex.normalized_messages(),
         }
     except DefinitionInvalidError as ex:
-        return {
-            "error": str(ex.message),
-            "error_type": "ValidationError",
-            "errors": [
-                {"path": issue.path, "message": issue.message} for issue in ex.issues
-            ],
-        }
+        return payload_result(ex)
     canvas = converted.canvas
     return {
         "id": canvas.id,

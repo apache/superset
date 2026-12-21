@@ -100,6 +100,33 @@ MCP_BUG_REPORT_CONTACT: str | None = None
 #     explicit UNSCOPED sentinel lifts the constraints.
 MCP_DATASET_ROLE_ALLOWLIST: "dict[str, list[str]] | DatasetScopeResolver | None" = None
 
+# Rendered PNG chart previews (get_chart_preview with format="png") drive a
+# headless Chromium per request. They are off unless explicitly enabled, which
+# also makes this the kill switch: set it to False and restart the MCP process
+# to stop all capture work. Only boolean True enables PNG, not strings.
+MCP_PNG_PREVIEW_ENABLED: bool = False
+
+# Positive, finite wall-clock budget for one capture, in seconds, cut to end
+# before the tool call's own deadline. On expiry (or when the client cancels,
+# or the tool call is abandoned) the capture's browser processes are killed,
+# freeing the worker instead of waiting for Playwright's own timeouts.
+# The tool deadline defaults to SQLLAB_TIMEOUT (30 seconds), leaving about 29
+# seconds for capture; raise that deadline too to allow the full 60-second budget.
+MCP_PNG_PREVIEW_TIMEOUT_SECONDS: float = 60
+
+# Maximum simultaneous captures per MCP process; also the capture pool size,
+# read once when the first capture runs. There is no queue: a request over the
+# cap fails at once with a ServerBusy error. Each capture is a full Chromium, so
+# size this to the host's memory, not to the number of callers. Each user may
+# hold only one capture slot. Concurrency must be a positive integer.
+MCP_PNG_PREVIEW_MAX_CONCURRENT: int = 2
+
+# Per-user rate limit: at most this many admitted captures per window, counted
+# per MCP process. A nonnegative integer; 0 disables the limit. The window
+# must be positive and finite. Malformed limits return ConfigurationError.
+MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER: int = 10
+MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS: float = 60
+
 # Maximum admitted warehouse-capable tool calls per application/process. There
 # is no waiting queue: a saturated pool returns a server-busy error. Timed-out
 # calls retain their slots until query/cancellation I/O finishes. Cancellation
@@ -430,7 +457,14 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
     "read_resource_ttl": 60 * 60,  # 1 hour
     "get_prompt_ttl": 60 * 60,  # 1 hour
     "call_tool_ttl": 60 * 60,  # 1 hour
+    # Responses larger than this many bytes are not cached.
     "max_item_size": 1024 * 1024,  # 1MB
+    # Optional keys, unset by default:
+    # - "<operation>_enabled" (list_tools, list_resources, list_prompts,
+    #   read_resource, get_prompt, call_tool): False skips caching for that
+    #   operation.
+    # - "included_tools": cache only these tools. An empty list turns
+    #   tool-call caching off. "excluded_tools" still takes precedence.
     # Every tool whose ToolAnnotations set readOnlyHint=False, i.e. every tool
     # with a side effect. A cache hit is served ahead of per-request
     # auth/RBAC, so caching a mutating tool can replay a stale create/update/
@@ -1033,6 +1067,13 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
         "MCP_STATELESS_HTTP": MCP_STATELESS_HTTP,
         "MCP_RBAC_ENABLED": MCP_RBAC_ENABLED,
         "MCP_DISABLED_TOOLS": set(MCP_DISABLED_TOOLS),
+        "MCP_PNG_PREVIEW_ENABLED": MCP_PNG_PREVIEW_ENABLED,
+        "MCP_PNG_PREVIEW_TIMEOUT_SECONDS": MCP_PNG_PREVIEW_TIMEOUT_SECONDS,
+        "MCP_PNG_PREVIEW_MAX_CONCURRENT": MCP_PNG_PREVIEW_MAX_CONCURRENT,
+        "MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER": MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER,
+        "MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS": (
+            MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS
+        ),
         "MCP_CANVAS_AGENT_PUBLISH": MCP_CANVAS_AGENT_PUBLISH,
         "MCP_STRUCTURED_OUTPUT_ENABLED": MCP_STRUCTURED_OUTPUT_ENABLED,
         "MCP_IGNORED_SCOPES": set(MCP_IGNORED_SCOPES),
