@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import logging
 from typing import Any, TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -27,6 +28,7 @@ from werkzeug.test import TestResponse
 
 from superset import db, security_manager
 from superset.commands.dataset.exceptions import DatasetUpdateFailedError
+from superset.exceptions import SupersetGenericDBErrorException, SupersetParseError
 from superset.utils import json
 from superset.versioning.api_helpers import EntityVersionInfo
 from tests.fixtures.time_range_policy import DEMO_GLOBAL, policy, set_limits_flag
@@ -317,7 +319,8 @@ def _create_dataset(name: str) -> Any:
         database=Database(database_name=f"{name}_db", sqlalchemy_uri="sqlite://"),
     )
     db.session.add(dataset)
-    db.session.flush()
+    # Committed, so a rejected PUT's rollback keeps the dataset.
+    db.session.commit()
     return dataset
 
 
@@ -1668,3 +1671,288 @@ def test_get_dataset_is_not_stored_by_browsers(
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def _put_date_format(
+    client: Any, dataset_id: int, column_id: int, python_date_format: str
+) -> Any:
+    return client.put(
+        f"/api/v1/dataset/{dataset_id}",
+        json={
+            "columns": [
+                {
+                    "id": column_id,
+                    "column_name": "ds",
+                    "is_dttm": True,
+                    "python_date_format": python_date_format,
+                }
+            ]
+        },
+    )
+
+
+def _date_format_dataset(sqlalchemy_uri: str) -> Any:
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    dataset = SqlaTable(
+        table_name="test_put_non_iso_date_format",
+        database=Database(
+            database_name="date_format_db", sqlalchemy_uri=sqlalchemy_uri
+        ),
+        columns=[TableColumn(column_name="ds", type="VARCHAR(10)")],
+    )
+    db.session.add(dataset)
+    # Committed, so a rejected PUT's rollback keeps the dataset.
+    db.session.commit()
+    return dataset
+
+
+def test_put_dataset_accepts_non_iso_python_date_format(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Dataset API: on PostgreSQL, which parses the column with ``TO_TIMESTAMP``,
+    a column's ``python_date_format`` can be set to a non-ISO format such as
+    ``%d/%m/%Y``, and a value that isn't a format is still rejected.
+    """
+    from superset.connectors.sqla.models import TableColumn
+    from superset.models.core import Database
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    mocker.patch.object(Database, "get_default_catalog", return_value=None)
+
+    dataset = _date_format_dataset("postgresql://u:p@host/db")
+    column_id = dataset.columns[0].id
+
+    response = _put_date_format(client, dataset.id, column_id, "%d/%m/%Y")
+    assert response.status_code == 200, response.json
+    db.session.expire_all()
+    stored = db.session.get(TableColumn, column_id)
+    assert stored.python_date_format == "%d/%m/%Y"
+
+    response = _put_date_format(client, dataset.id, column_id, "%d/%m/%Y'")
+    assert response.status_code == 422
+    assert response.json["errors"][0]["extra"]["messages"] == {
+        "columns": {"0": {"python_date_format": ["Invalid date/timestamp format"]}}
+    }
+
+
+def test_put_dataset_rejects_non_iso_python_date_format_on_other_engines(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Dataset API: an engine that can't parse a non-ISO format keeps the
+    ISO-only rule, so ``%d/%m/%Y`` is a 422 there while ISO stays accepted.
+    """
+    from superset.connectors.sqla.models import TableColumn
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+
+    dataset = _date_format_dataset("sqlite://")
+    column_id = dataset.columns[0].id
+
+    response = _put_date_format(client, dataset.id, column_id, "%d/%m/%Y")
+    assert response.status_code == 422, response.json
+    assert "python_date_format" in str(response.json)
+    db.session.expire_all()
+    assert db.session.get(TableColumn, column_id).python_date_format is None
+
+    response = _put_date_format(client, dataset.id, column_id, "%Y-%m-%d")
+    assert response.status_code == 200, response.json
+
+
+def test_put_dataset_keeps_accepting_a_stored_tz_name_date_format(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``%Y-%m-%dT%H:%M:%S%Z`` passed the earlier rule, where a naive date renders
+    ``%Z`` empty, so a dataset storing it still saves on any engine.
+    """
+    from superset.connectors.sqla.models import TableColumn
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+
+    dataset = _date_format_dataset("sqlite://")
+    column_id = dataset.columns[0].id
+
+    response = _put_date_format(client, dataset.id, column_id, "%Y-%m-%dT%H:%M:%S%Z")
+    assert response.status_code == 200, response.json
+    db.session.expire_all()
+    stored = db.session.get(TableColumn, column_id)
+    assert stored.python_date_format == "%Y-%m-%dT%H:%M:%S%Z"
+
+
+def test_put_dataset_rejects_repoint_that_strands_a_non_iso_date_format(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Moving a PostgreSQL dataset with a ``%d/%m/%Y`` column to an engine that
+    can't parse it is a 422, even when the request doesn't mention columns.
+    """
+    from superset.models.core import Database
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    mocker.patch.object(Database, "get_default_catalog", return_value=None)
+
+    dataset = _date_format_dataset("postgresql://u:p@host/db")
+    dataset.columns[0].python_date_format = "%d/%m/%Y"
+    other = Database(database_name="other_db", sqlalchemy_uri="sqlite://")
+    db.session.add(other)
+    db.session.commit()
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}", json={"database_id": other.id}
+    )
+    assert response.status_code == 422, response.json
+    assert "python_date_format" in str(response.json)
+
+
+def test_put_dataset_keeps_saving_a_column_that_omits_its_stored_date_format(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A dataset storing a format its engine can't filter on (saved before these
+    checks) still takes an update to another field of that column; setting
+    the column's format or type checks it as usual.
+    """
+    from superset.connectors.sqla.models import TableColumn
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+
+    dataset = _date_format_dataset("sqlite://")
+    column = dataset.columns[0]
+    column.python_date_format = "%d/%m/%Y"
+    db.session.commit()
+    column_id = column.id
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}",
+        json={"columns": [{"id": column_id, "column_name": "ds", "description": "x"}]},
+    )
+    assert response.status_code == 200, response.json
+    db.session.expire_all()
+    stored = db.session.get(TableColumn, column_id)
+    assert stored.description == "x"
+    assert stored.python_date_format == "%d/%m/%Y"
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}",
+        json={"columns": [{"id": column_id, "column_name": "ds", "type": "TEXT"}]},
+    )
+    assert response.status_code == 422, response.json
+    assert "python_date_format" in str(response.json)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        SupersetGenericDBErrorException(
+            message="002028 (42601): ambiguous column name 'SOME_COLUMN'"
+        ),
+        SupersetParseError(
+            sql="SELECT a. FROM t",
+            engine=None,
+            message="Error parsing near '.' at line 16:38",
+        ),
+    ],
+    ids=["ambiguous_column", "malformed_sql"],
+)
+def test_refresh_dataset_with_unrunnable_sql_returns_422(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Caller-caused SQL errors during a refresh are a 422 with a WARNING,
+    not an unhandled 500 logged at ERROR."""
+    mocker.patch("superset.datasets.api.RefreshDatasetCommand.run", side_effect=error)
+
+    with caplog.at_level(logging.WARNING):
+        response = client.put("/api/v1/dataset/1/refresh")
+
+    assert response.status_code == 422
+    assert "Fatal error" not in response.json["message"]
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def _wrapped(cause: Exception) -> SupersetGenericDBErrorException:
+    try:
+        try:
+            raise cause
+        except Exception as inner:
+            raise SupersetGenericDBErrorException(message="wrapped") from inner
+    except SupersetGenericDBErrorException as wrapped:
+        return wrapped
+
+
+def test_refresh_dataset_wrapped_programming_error_returns_422(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """A driver ProgrammingError wrapped by get_columns_description is user SQL."""
+    from sqlalchemy.exc import ProgrammingError
+
+    mocker.patch(
+        "superset.datasets.api.RefreshDatasetCommand.run",
+        side_effect=_wrapped(ProgrammingError("SELECT 1", None, Exception("orig"))),
+    )
+
+    response = client.put("/api/v1/dataset/1/refresh")
+
+    assert response.status_code == 422
+
+
+def test_refresh_dataset_wrapped_connection_failure_is_not_422(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """A wrapped connection failure is an outage, not a caller-fixable error."""
+    mocker.patch(
+        "superset.datasets.api.RefreshDatasetCommand.run",
+        side_effect=_wrapped(
+            OperationalError("SELECT 1", None, Exception("connection refused"))
+        ),
+    )
+
+    response = client.put("/api/v1/dataset/1/refresh")
+
+    assert response.status_code != 422
+    assert response.status_code >= 400
+
+
+def test_refresh_dataset_self_referential_cause_is_not_422(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """An unmapped driver error re-raised ``from`` itself still terminates."""
+    driver_error = OperationalError("SELECT 1", None, Exception("server closed"))
+    driver_error.__cause__ = driver_error
+    mocker.patch(
+        "superset.datasets.api.RefreshDatasetCommand.run",
+        side_effect=_wrapped(driver_error),
+    )
+
+    response = client.put("/api/v1/dataset/1/refresh")
+
+    assert response.status_code != 422

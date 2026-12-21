@@ -317,3 +317,89 @@ class TestUserApiDelete(SupersetTestCase):
             db.session.rollback()
             self._remove_role_and_group("race_check_admin", "no_such_group")
             self._remove_users(first_id, second_id)
+
+    def _delete_on_a_stale_active_flag(self, isolation_level: str) -> None:
+        if db.session.get_bind().dialect.name == "sqlite":
+            self.skipTest("SQLite has no row locks to make the deletes take turns")
+
+        self._admin_role_for_test("stale_check_admin")
+        inactive = self.create_user(
+            "stale_admin_inactive",
+            "general",
+            "stale_check_admin",
+            email="stale_inactive@a.org",
+        )
+        inactive.active = False
+        active = self.create_user(
+            "stale_admin_active",
+            "general",
+            "stale_check_admin",
+            email="stale_active@a.org",
+        )
+        db.session.commit()
+        inactive_id, active_id = inactive.id, active.id
+        app = current_app._get_current_object()
+        loaded = threading.Event()
+        others_committed = threading.Event()
+        outcome: dict[str, Any] = {}
+
+        def delete_inactive() -> None:
+            with app.app_context():
+                try:
+                    db.session.connection(
+                        execution_options={"isolation_level": isolation_level}
+                    )
+                    user = db.session.get(security_manager.user_model, inactive_id)
+                    assert user.active is False
+                    loaded.set()
+                    # Meanwhile the account is reactivated and the other
+                    # administrator deleted, both committed.
+                    assert others_committed.wait(timeout=30)
+                    UserDAO.delete([user])
+                    db.session.commit()
+                except Exception as ex:  # noqa: BLE001
+                    db.session.rollback()
+                    outcome["error"] = ex
+                finally:
+                    db.session.remove()
+
+        other = threading.Thread(target=delete_inactive)
+        try:
+            with patch.dict(
+                current_app.config, {"AUTH_ROLE_ADMIN": "stale_check_admin"}
+            ):
+                other.start()
+                assert loaded.wait(timeout=30)
+                db.session.get(security_manager.user_model, inactive_id).active = True
+                db.session.commit()
+                # Allowed: the reactivated account is an active administrator.
+                UserDAO.delete([db.session.get(security_manager.user_model, active_id)])
+                db.session.commit()
+                others_committed.set()
+                other.join(timeout=60)
+
+            assert not other.is_alive()
+            db.session.expire_all()
+            assert db.session.get(security_manager.user_model, active_id) is None
+            # The delete that loaded the account while it was inactive has to
+            # fail: refused by the check, or aborted by the database.
+            assert "error" in outcome, "no active administrator is left"
+            remaining = db.session.get(security_manager.user_model, inactive_id)
+            assert remaining is not None
+            assert remaining.active is True
+        finally:
+            others_committed.set()
+            other.join(timeout=60)
+            db.session.rollback()
+            self._remove_role_and_group("stale_check_admin", "no_such_group")
+            self._remove_users(inactive_id, active_id)
+
+    def test_deleting_an_admin_reactivated_after_it_was_loaded_is_refused(
+        self,
+    ) -> None:
+        self._delete_on_a_stale_active_flag("READ COMMITTED")
+
+    def test_deleting_an_admin_reactivated_after_it_was_loaded_repeatable_read(
+        self,
+    ) -> None:
+        self._delete_on_a_stale_active_flag("REPEATABLE READ")

@@ -201,12 +201,21 @@ Skipped fields are not imported. Check the list to make sure nothing you rely on
 
 ## Dashboard Import Overwrite Behavior
 
-When importing a dashboard ZIP with the **overwrite** option enabled, any existing charts that are part of the dashboard are **replaced** rather than duplicated. This applies to:
+When importing a dashboard ZIP with the **overwrite** option enabled, a dashboard whose UUID
+matches one already present in the target instance is replaced by the imported version. The
+charts, datasets and databases it uses are reused as they are when they already exist.
 
-- Charts whose UUID matches a chart already present in the target instance
-- The full chart configuration (query, visualization type, columns, metrics) is replaced by the imported version
+To replace those too, check **Also overwrite all assets (charts, datasets and databases)** in
+the import dialog, send the form field `overwrite_all=true` along with `overwrite=true` to
+`/api/v1/dashboard/import/`, or pass `--overwrite-all` to the `import-dashboards` CLI command
+(which always overwrites dashboards):
 
-If you import without the overwrite flag, existing charts with conflicting UUIDs are left unchanged and the import skips those objects. Use overwrite when you want to push a fully updated dashboard (including chart definitions) from a development or staging environment to production.
+```bash
+superset import-dashboards -p <path / filename> -u 'admin' --overwrite-all
+```
+
+Use this when you want to push a fully updated dashboard (including chart definitions) from a
+development or staging environment to production.
 
 ## Charts and dashboards using semantic views
 

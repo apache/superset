@@ -26531,10 +26531,6 @@ msgid ""
 " view."
 msgstr ""
 
-#, python-format
-msgid "We have the following keys: %s"
-msgstr "Máme následující klíče: %s"
-
 #, fuzzy
 msgid "We were unable to activate or deactivate this report."
 msgstr "Nepodarilo sa nám aktivovať alebo deaktivovať tento report."

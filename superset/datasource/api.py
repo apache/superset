@@ -1062,9 +1062,17 @@ class DatasourceRestApi(BaseSupersetApi):
                     advisory = datasource.advisory_dimension_names(
                         selected_dimensions, dimension_grains
                     )
-                result["compatible_metrics"] = datasource.get_compatible_metrics(
-                    selected_metrics, advisory, dimension_grains
-                )
+                # Unknown or already-spent evidence replaces the member lists
+                # below, so the metrics lookup would be discarded. The dimension
+                # lookup still runs because it feeds dimension_support.
+                if (
+                    evidence is None
+                    or evidence.quality != "unknown"
+                    and evidence.valid_for_ms > 0
+                ):
+                    result["compatible_metrics"] = datasource.get_compatible_metrics(
+                        selected_metrics, advisory, dimension_grains
+                    )
                 support: dict[str, DimensionSupport] = {
                     dimension.name: dimension_support(dimension)
                     for dimension in datasource.get_compatible_dimension_metadata(
@@ -1453,6 +1461,7 @@ class DatasourceRestApi(BaseSupersetApi):
                 if is_semantic_view
                 else {op.value for op in FilterOperator}
             )
+            result: dict[str, Any] = dict(datasource.data)
             declaration: ExplorableCapabilities | None = declared_capabilities(
                 datasource
             )
@@ -1469,7 +1478,6 @@ class DatasourceRestApi(BaseSupersetApi):
                     )
                 )
             )
-            result = dict(datasource.data)
             capabilities: dict[str, Any] = {
                 "is_rls_supported": datasource.is_rls_supported,
                 "query_language": datasource.query_language,
