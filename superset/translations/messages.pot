@@ -11987,6 +11987,9 @@ msgstr ""
 msgid "Options outside the time range limit are disabled."
 msgstr ""
 
+msgid "Options unavailable: the semantic view has changed"
+msgstr ""
+
 msgid "Or choose from all databases"
 msgstr ""
 

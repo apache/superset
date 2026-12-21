@@ -32,7 +32,7 @@ from mcp.types import ImageContent, TextContent
 from superset_core.canvas import WidgetResolver
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
-from superset.canvas.data import PlacementData, run_binding, RuntimeFilter
+from superset.canvas.data import PlacementData, run_binding, RuntimeFilter, source_of
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
@@ -176,7 +176,7 @@ def _with_rows(
 ) -> PlacementData:
     """Run the widget's query, if it has one, and record what came back."""
     binding = props.get("dataBinding")
-    if not isinstance(binding, dict) or not binding.get("datasetId"):
+    if not isinstance(binding, dict) or source_of(binding) is None:
         if keeps_own_data(result.get("widget_type")):
             result.setdefault("warnings", []).append(UNREAD_REASON)
         return PlacementData([], None, None)
@@ -473,7 +473,8 @@ def preview_widget(
     queries: use it when asked what a chart computes. ``filters`` narrows the
     query the way the canvas's filters do, one ``{datasetId, column, values}``
     per select filter value or ``{datasetId, column, timeRange}`` per time
-    range filter value; filters on other datasets don't apply.
+    range filter value (``semanticViewId`` for a semantic view); filters on
+    other sources don't apply.
     """
     result, image = _preview_widget_impl(
         canvas_id,
