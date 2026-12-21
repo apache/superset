@@ -52,6 +52,6 @@ class DeleteDatasetMetricCommand(BaseCommand):
             raise DatasetMetricNotFoundError()
         # Check editorship
         try:
-            security_manager.raise_for_editorship(self._model)
+            security_manager.raise_for_editorship(self._model.table)
         except SupersetSecurityException as ex:
             raise DatasetMetricForbiddenError() from ex

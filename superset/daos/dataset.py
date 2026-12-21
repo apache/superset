@@ -989,7 +989,11 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         dataset = DatasetDAO.find_by_id(dataset_id)
         if not dataset:
             return None
-        return db.session.get(SqlMetric, metric_id)
+        return (
+            db.session.query(SqlMetric)
+            .filter(SqlMetric.table_id == dataset_id, SqlMetric.id == metric_id)
+            .one_or_none()
+        )
 
     @staticmethod
     def get_table_by_name(database_id: int, table_name: str) -> SqlaTable | None:
