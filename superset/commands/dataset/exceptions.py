@@ -289,6 +289,17 @@ class DatasetAccessDeniedError(ForbiddenError):
     message = _("You don't have access to this dataset.")
 
 
+class DatasetRLSWriteRequiredError(ForbiddenError):
+    """
+    An import links a dataset to row level security rules the user can't manage.
+
+    The message is built where the refusal is raised, and names who can run
+    the import, so import error reporting adds no second recovery step.
+    """
+
+    includes_recovery = True
+
+
 class DatasetDuplicateFailedError(CreateFailedError):
     message = _("Dataset could not be duplicated.")
 

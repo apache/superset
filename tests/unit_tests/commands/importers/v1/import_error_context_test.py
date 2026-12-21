@@ -27,6 +27,7 @@ from sqlalchemy.orm.session import Session
 from superset.commands.annotation_layer.importers.v1 import (
     ImportAnnotationLayersCommand,
 )
+from superset.commands.dataset.exceptions import DatasetRLSWriteRequiredError
 from superset.commands.dataset.importers.v1.utils import _rls_write_required
 from superset.commands.exceptions import ForbiddenError
 from superset.commands.importers.v1.errors import (
@@ -178,6 +179,38 @@ def test_row_level_security_refusal_has_one_recovery_sentence() -> None:
     )
     assert message.count("Ask ") == 1
     assert "Reference:" in message
+
+
+def test_row_level_security_refusal_declares_its_recovery_step() -> None:
+    """The refusal's own type says its message ends with a recovery step."""
+    refusal = _rls_write_required("my_table", {"rule_a"})
+
+    assert type(refusal) is DatasetRLSWriteRequiredError
+    assert isinstance(refusal, ForbiddenError)
+    assert DatasetRLSWriteRequiredError.includes_recovery is True
+    assert "includes_recovery" not in vars(refusal)
+    assert ForbiddenError.includes_recovery is False
+
+
+def test_row_level_security_refusal_is_translatable(mocker: MockerFixture) -> None:
+    """The refusal is one translatable message with named parameters."""
+    translate = mocker.patch(
+        "superset.commands.dataset.importers.v1.utils.__",
+        side_effect=lambda message, **params: "translated: " + message % params,
+    )
+
+    refusal = _rls_write_required("my_table", {"rule_b", "rule_a"})
+
+    translate.assert_called_once()
+    assert translate.call_args.kwargs == {
+        "table_name": "'my_table'",
+        "rule_names": "rule_a, rule_b",
+    }
+    assert refusal.message == (
+        "translated: Linking dataset 'my_table' to row level security rules "
+        "rule_a, rule_b requires can_write on Row Level Security. Ask a user "
+        "who can manage row level security rules to run this import."
+    )
 
 
 def test_forbidden_error_without_recovery_step_gets_one() -> None:

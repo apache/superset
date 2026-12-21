@@ -34,6 +34,7 @@ from sqlalchemy.orm.session import Session
 
 from superset import db, security_manager
 from superset.commands.database.export import ExportDatabasesCommand
+from superset.commands.dataset.exceptions import DatasetRLSWriteRequiredError
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
 from superset.commands.dataset.importers.v1.utils import import_dataset
@@ -355,7 +356,7 @@ def test_without_rls_write_a_missing_rule_reads_like_one_to_link(
     to_link = refusal_without_rls_write(database, mocker, existing, names)
 
     assert missing == to_link
-    assert missing[:2] == (ForbiddenError, 403)
+    assert missing[:2] == (DatasetRLSWriteRequiredError, 403)
     assert "rules REGION_RLS requires can_write" in missing[2]
     assert "Ask a user who can manage row level security rules" in missing[2]
     assert region.tables == []
@@ -447,9 +448,9 @@ def test_without_rls_write_links_of_an_inaccessible_match_are_not_revealed(
 
     # Without access, the rule already linked to the match reads like any other.
     assert missing == to_link
-    assert missing[:2] == (ForbiddenError, 403)
+    assert missing[:2] == (DatasetRLSWriteRequiredError, 403)
     assert "rules REGION_RLS, TENANT_RLS requires" in missing[2]
-    assert linked_only[:2] == other[:2] == (ForbiddenError, 403)
+    assert linked_only[:2] == other[:2] == (DatasetRLSWriteRequiredError, 403)
     assert linked_only[2] == other[2].replace("REGION_RLS", "TENANT_RLS")
     assert linked_names(tenant) == ["orders"]
     # Refused before the import, so a soft-deleted match is not restored.
