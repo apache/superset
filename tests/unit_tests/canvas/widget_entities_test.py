@@ -212,6 +212,7 @@ def test_a_draft_commit_fails_if_a_widget_it_changed_was_saved_since(
 
     apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
     widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    saved_widget(session, widget_id).props = {"metric": "orders"}
     saved_widget(session, widget_id).revision = 2
     session.commit()
 
@@ -225,7 +226,40 @@ def test_a_draft_commit_fails_if_a_widget_it_changed_was_saved_since(
         ).run()
 
     assert excinfo.value.widgets == [widget_id]
-    assert saved_widget(session, widget_id).props == {}
+    assert saved_widget(session, widget_id).props == {"metric": "orders"}
+
+
+def test_a_widget_saved_since_with_the_drafts_content_is_no_conflict(
+    client: Any, full_api_access: None, canvas: Any, session: Session
+) -> None:
+    """
+    A draft stages a widget's props, and somebody saves the same props to the
+    widget elsewhere, for example from an extension's own page. Writing the
+    draft's copy would change nothing, so the commit goes ahead and leaves
+    their save, and its revision, as it is.
+    """
+    from superset.commands.canvas.apply_ops import (
+        ApplyCanvasOperationsCommand,
+        saved_widget_rows,
+    )
+
+    apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    # Saved twice since the draft's copy, the last time with its content.
+    saved_widget(session, widget_id).props = {"metric": "revenue"}
+    saved_widget(session, widget_id).revision = 3
+    session.commit()
+    copy = StoredWidget("chart", 1, "Chart", {"metric": "revenue"}, revision=1)
+
+    assert saved_widget_rows({widget_id: copy})[1] == []
+    ApplyCanvasOperationsCommand(
+        100, 2, [], strict=True, widgets={widget_id: copy}
+    ).run()
+
+    # Not written back at the copy's revision + 1, which would set the
+    # revision back to 2 and hide the last save from a copy taken at 2.
+    widget = saved_widget(session, widget_id)
+    assert (widget.props, widget.revision) == ({"metric": "revenue"}, 3)
 
 
 def test_a_widget_saved_during_a_commit_is_a_widget_conflict(
@@ -314,6 +348,7 @@ def test_a_stale_widget_is_a_conflict_before_its_type_checks_it(
 
     apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
     widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    saved_widget(session, widget_id).props = {"metric": "orders"}
     saved_widget(session, widget_id).revision = 2
     session.commit()
 
@@ -1163,3 +1198,83 @@ def test_a_widget_only_conflict_is_rebased_and_then_commits(
     assert canvas.revision == canvas_revision + 1
     assert saved_widget(session, widget_id).props == {"metric": "theirs"}
     assert json.loads(canvas.definition)["nodes"]["notes"]["layout"]["col"] == 13
+
+
+def stage_metric(client: Any, token: str, revision: int, metric: str) -> Any:
+    """Stage ``metric`` on the ``sales`` widget in the draft ``token``."""
+    return client.patch(
+        "/api/v1/canvas/draft",
+        json={
+            "revision": revision,
+            "ops": [{"op": "set_props", "id": "sales", "props": {"metric": metric}}],
+        },
+        headers={"X-Canvas-Draft": token},
+    )
+
+
+def save_elsewhere(session: Session, widget_id: str, metric: str) -> None:
+    """Save ``metric`` to the widget without the draft, as another writer would."""
+    theirs = saved_widget(session, widget_id)
+    theirs.revision += 1
+    theirs.props = {"metric": metric}
+    session.commit()
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_an_edit_on_top_of_a_save_of_the_drafts_content_commits(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+    resume: bool,
+) -> None:
+    """
+    Somebody saves the props a draft staged, and the editor then changes that
+    widget again, with or without resuming the draft first. Their save holds
+    what the draft had, so the new edit is based on it and commits, rather
+    than being dropped as changed elsewhere.
+    """
+    from superset.commands.canvas.draft import CreateCanvasDraftCommand
+
+    apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    token = client.post("/api/v1/canvas/100/draft").json["result"]["token"]
+    assert stage_metric(client, token, 0, "avg").status_code == 200
+    save_elsewhere(session, widget_id, "avg")
+    revision = CreateCanvasDraftCommand(100).run().revision if resume else 1
+
+    assert stage_metric(client, token, revision, "max").status_code == 200
+    published = client.post(
+        "/api/v1/canvas/draft/commit",
+        json={"revision": revision + 1},
+        headers={"X-Canvas-Draft": token},
+    )
+
+    assert published.status_code == 200
+    assert saved_widget(session, widget_id).props == {"metric": "max"}
+
+
+def test_a_draft_whose_edits_were_all_saved_elsewhere_publishes_nothing(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+) -> None:
+    apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+    widget_id = json.loads(canvas.definition)["nodes"]["sales"]["widgetId"]
+    token = client.post("/api/v1/canvas/100/draft").json["result"]["token"]
+    assert stage_metric(client, token, 0, "avg").status_code == 200
+    save_elsewhere(session, widget_id, "avg")
+    canvas_revision = canvas.revision
+
+    published = client.post(
+        "/api/v1/canvas/draft/commit",
+        json={"revision": 1},
+        headers={"X-Canvas-Draft": token},
+    )
+
+    assert published.status_code == 200
+    assert canvas.revision == canvas_revision
+    assert saved_widget(session, widget_id).revision == 2

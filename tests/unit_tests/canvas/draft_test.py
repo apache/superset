@@ -429,6 +429,8 @@ def test_a_draft_that_only_changes_widgets_still_commits(
     dao: Any = drafts.CanvasDAO
     dao.load.return_value = placed
     command = mocker.patch(f"{DRAFT}.ApplyCanvasOperationsCommand")
+    # It reads the saved widgets, which this store has none of.
+    mocker.patch(f"{DRAFT}.widgets_to_write", side_effect=lambda widgets: widgets)
     draft = drafts.CreateCanvasDraftCommand(7).run()
     drafts.ApplyCanvasDraftOperationsCommand(
         draft.token, 0, ops({"op": "set_props", "id": "chart", "props": {}})

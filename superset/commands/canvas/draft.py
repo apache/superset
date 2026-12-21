@@ -73,6 +73,7 @@ from superset.commands.canvas.apply_ops import (
     ApplyCanvasOperationsCommand,
     placement_issues,
     saved_widget_rows,
+    widgets_to_write,
 )
 from superset.commands.canvas.exceptions import (
     CanvasDraftNotFoundError,
@@ -866,10 +867,11 @@ def _stale_widget_edits(
     steps: list[dict[str, Any]],
 ) -> set[str]:
     """
-    The widgets the draft changed that somebody saved since it took its copy.
-    Publishing the copy would undo their save, so each is listed in
-    ``dropped``, its edits leave ``steps``, and the draft reads their widget
-    in its place. The widget's own revision says so, log or no log.
+    The widgets the draft changed that somebody saved since it took its copy,
+    with other content. Publishing the copy would undo their save, so each is
+    listed in ``dropped``, its edits leave ``steps``, and the draft reads their
+    widget in its place. The widget's revision and content say so, log or no
+    log.
     """
     _, stale = saved_widget_rows(draft.widgets)
     for widget_id in stale:
@@ -1025,8 +1027,10 @@ class CommitCanvasDraftCommand:
         draft = load_draft(self._token)
         if self._revision != draft.revision:
             raise DraftConflictError(draft.revision, draft_revision=draft.revision)
-        # A rebase can leave every request empty; that publishes nothing.
-        if any(draft.ops) or draft.widgets:
+        # A rebase can leave every request empty; that publishes nothing. So
+        # does a draft whose widgets were all saved elsewhere as it has them.
+        widgets = widgets_to_write(draft.widgets)
+        if any(draft.ops) or widgets:
             batches = [OPERATIONS.validate_python(group) for group in draft.ops]
             try:
                 applied = ApplyCanvasOperationsCommand(
@@ -1034,7 +1038,7 @@ class CommitCanvasDraftCommand:
                     draft.base_revision,
                     [op for batch in batches for op in batch],
                     strict=True,
-                    widgets=draft.widgets,
+                    widgets=widgets,
                     # Replayed a request at a time, resolving layout once per
                     # request as the draft did. Replaying the whole log as one
                     # batch, or an operation at a time, resolves at boundaries
