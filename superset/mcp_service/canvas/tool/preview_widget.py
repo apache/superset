@@ -32,7 +32,7 @@ from mcp.types import ImageContent, TextContent
 from superset_core.canvas import WidgetResolver
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
-from superset.canvas.data import run_binding, RuntimeFilter
+from superset.canvas.data import PlacementData, run_binding, RuntimeFilter
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
@@ -64,20 +64,21 @@ RENDER_TIMEOUT_SECONDS = 15
 MAX_RENDER_WARNINGS = 10
 MAX_RENDER_WARNING_LENGTH = 500
 RENDERER_FAILURE_MESSAGE = (
-    "No image: the renderer could not verify the chart. The chart was not checked "
-    "visually; don't report it as verified."
+    "The renderer could not check the widget, so it was not checked visually; "
+    "don't report it as verified."
 )
 # How a renderer says it doesn't draw a widget type.
 UNSUPPORTED_STATUSES = frozenset({404, 501})
 UNSUPPORTED_MESSAGE = (
-    "No image: the renderer doesn't draw {widget_type} widgets, so this one was "
-    "not checked visually; don't report it as verified."
+    "The renderer doesn't draw {widget_type} widgets, so this one was not checked "
+    "visually; don't report it as verified."
 )
 NO_RENDERER_MESSAGE = (
     "No outline: this server has no widget renderer, so the widget was not seen. "
     "The answer comes from its query and props."
 )
-# The image alone is what a renderer drew before it was asked for layers.
+# What a caller that names no layers asks for, and all a renderer that
+# doesn't read ``layers`` draws.
 LEGACY_LAYERS: tuple[Layer, ...] = ("image",)
 # The canvas page's content width and grid, for sizing a placement in pixels.
 PAGE_WIDTH = 1360
@@ -102,6 +103,17 @@ def _loggable_url(url: str) -> str:
     return urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
+def _render_url(url: str, widget_type: str) -> str:
+    """``<url>/render/<widget type>``, keeping the URL's query string."""
+    parts = urlsplit(url)
+    path = f"{parts.path.rstrip('/')}/render/{quote(widget_type, safe='')}"
+    return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
+
+
+def _is_pixels(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _pixel_size(definition: dict[str, Any], placement_id: str) -> tuple[int, int]:
     root_layout = definition["root"].get("layout", {})
     columns = root_layout.get("columns", 24)
@@ -124,30 +136,36 @@ def _render(
     size: tuple[int, int],
     dark: bool,
     *,
-    widget_type: str = "echarts",
+    widget_type: str,
     layers: Sequence[Layer] = LEGACY_LAYERS,
+    coltypes: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     theme = current_app.config["THEME_DARK"] if dark else None
     theme = theme or current_app.config["THEME_DEFAULT"]
     colors = definition.get("settings", {}).get("colors", {})
+    body = {
+        "props": props,
+        "rows": rows,
+        "coltypes": coltypes or {},
+        "theme": theme,
+        "scheme": colors.get("scheme"),
+        "labelColors": colors.get("labelColors", {}),
+        "width": size[0],
+        "height": size[1],
+        "widgetType": widget_type,
+        "layers": list(layers),
+    }
     response = requests.post(
-        f"{url.rstrip('/')}/render/{quote(widget_type, safe='')}",
-        json={
-            "props": props,
-            "rows": rows,
-            "theme": theme,
-            "scheme": colors.get("scheme"),
-            "labelColors": colors.get("labelColors", {}),
-            "width": size[0],
-            "height": size[1],
-            "widgetType": widget_type,
-            "layers": list(layers),
-        },
+        _render_url(url, widget_type),
+        # As the canvas page gets the rows: dates as epoch milliseconds.
+        data=json.dumps(body, default=json.json_int_dttm_ser, ignore_nan=True),
+        headers={"Content-Type": "application/json"},
         timeout=RENDER_TIMEOUT_SECONDS,
     )
     if response.status_code in UNSUPPORTED_STATUSES:
         raise UnsupportedWidgetTypeError(response.status_code)
-    response.raise_for_status()
+    if not 200 <= response.status_code < 300:
+        raise requests.HTTPError(response=response)
     return response.json()
 
 
@@ -155,13 +173,13 @@ def _with_rows(
     result: dict[str, Any],
     props: dict[str, Any],
     runtime_filters: list[RuntimeFilter] | None = None,
-) -> list[dict[str, Any]]:
+) -> PlacementData:
     """Run the widget's query, if it has one, and record what came back."""
     binding = props.get("dataBinding")
     if not isinstance(binding, dict) or not binding.get("datasetId"):
         if keeps_own_data(result.get("widget_type")):
             result.setdefault("warnings", []).append(UNREAD_REASON)
-        return []
+        return PlacementData([], None, None)
     data = run_binding(binding, runtime_filters)
     rows = data.rows
     result["row_count"] = len(rows)
@@ -172,7 +190,7 @@ def _with_rows(
         result["query_language"] = data.language
     if not rows:
         result["warnings"] = ["The widget's query returned no rows"]
-    return rows
+    return data
 
 
 def _with_render(
@@ -184,8 +202,9 @@ def _with_render(
     size: tuple[int, int],
     dark: bool,
     *,
-    widget_type: str = "echarts",
+    widget_type: str,
     layers: Sequence[Layer] = LEGACY_LAYERS,
+    coltypes: dict[str, int] | None = None,
 ) -> str | None:
     """Render the widget, record what the renderer read and warned, return the
     PNG when the image was asked for."""
@@ -200,6 +219,7 @@ def _with_render(
             dark,
             widget_type=widget_type,
             layers=layers,
+            coltypes=coltypes,
         )
     except UnsupportedWidgetTypeError as ex:
         # A wrong base URL also answers 404, for every type, and the caller's
@@ -215,8 +235,10 @@ def _with_render(
         result["rendered"] = False
         warnings.append(UNSUPPORTED_MESSAGE.format(widget_type=widget_type))
         return None
-    except (requests.RequestException, ValueError) as ex:
-        # Renderer URLs, response bodies and exception strings are not public.
+    except (requests.RequestException, ValueError, TypeError, RecursionError) as ex:
+        # TypeError: rows the JSON encoder can't write. RecursionError: an
+        # answer nested too deep to decode. Renderer URLs, response bodies and
+        # exception strings are not public.
         logger.warning("Canvas widget renderer failed (%s)", type(ex).__name__)
         result["rendered"] = False
         warnings.append(RENDERER_FAILURE_MESSAGE)
@@ -261,22 +283,23 @@ def _with_layers(
     result: dict[str, Any], rendered: dict[str, Any], layers: Sequence[Layer]
 ) -> str | None:
     """Record what the renderer read of the widget; return the PNG when the
-    image was asked for. A renderer from before layers sends only images."""
+    image was asked for. An image nobody asked for is dropped."""
     if "outline" in layers and (outline := outline_of(rendered.get("outline"))):
         result["outline"] = outline
     if (checks := checks_of(rendered.get("checks"))) is not None:
         result["checks"] = checks
     image = rendered.get("png")
-    if not isinstance(image, str) or not image or "image" not in layers:
-        return None
-    width, height = rendered.get("width"), rendered.get("height")
-    size = (
-        f"{width}x{height} "
-        if isinstance(width, int) and isinstance(height, int)
-        else ""
-    )
-    result["image"] = f"attached, {size}PNG"
-    return image
+    if isinstance(image, str) and image and "image" in layers:
+        width, height = rendered.get("width"), rendered.get("height")
+        size = f"{width}x{height} " if _is_pixels(width) and _is_pixels(height) else ""
+        result["image"] = f"attached, {size}PNG"
+        return image
+    if not {"outline", "checks", "option"} & result.keys():
+        # An answer with nothing the caller can check the widget by.
+        logger.warning("Canvas widget renderer answered with no layer asked for")
+        result["rendered"] = False
+        result["warnings"].append(RENDERER_FAILURE_MESSAGE)
+    return None
 
 
 def _layers(outline: bool, image: bool) -> list[Layer]:
@@ -385,7 +408,7 @@ def _preview_widget_impl(
             "error_type": "WidgetContentError",
         }, None
     try:
-        rows = _with_rows(result, props, runtime_filters)
+        data = _with_rows(result, props, runtime_filters)
     except Exception as ex:  # pylint: disable=broad-except
         result.update(query_error(ex))
         return result, None
@@ -404,12 +427,13 @@ def _preview_widget_impl(
         result,
         url,
         props,
-        rows,
+        data.rows,
         definition,
         size,
         dark,
         widget_type=widget_type,
         layers=_layers(include_outline, include_image),
+        coltypes=data.coltypes,
     )
     return result, image
 

@@ -26,16 +26,20 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-import requests
 
 from superset.app import SupersetApp
 from superset.canvas.data import PlacementData
+from superset.mcp_service.canvas.schemas import PreviewWidgetResponse
 from superset.mcp_service.canvas.tool.preview_widget import (
     _preview_widget_impl,
     NO_RENDERER_MESSAGE,
+    RENDERER_FAILURE_MESSAGE,
     UNSUPPORTED_MESSAGE,
 )
+from superset.mcp_service.constants import DEFAULT_MAX_RESPONSE_BYTES
+from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
 from superset.models.canvas import Canvas
+from superset.utils import json
 
 PREVIEW = "superset.mcp_service.canvas.tool.preview_widget"
 ROWS = [{"region": "EMEA", "revenue": 1200}]
@@ -54,9 +58,12 @@ def answer(status: int = 200, body: Any = None) -> MagicMock:
     """The renderer's HTTP answer."""
     response = MagicMock(status_code=status)
     response.json.return_value = {} if body is None else body
-    if status >= 400:
-        response.raise_for_status.side_effect = requests.HTTPError(str(status))
     return response
+
+
+def sent(post: MagicMock) -> dict[str, Any]:
+    """The JSON body the renderer was sent."""
+    return json.loads(post.call_args.kwargs["data"])
 
 
 def preview(
@@ -91,7 +98,7 @@ def test_any_widget_type_is_drawn_with_the_layers_asked_for() -> None:
     )
 
     url = post.call_args.args[0]
-    body = post.call_args.kwargs["json"]
+    body = sent(post)
     assert url == "http://renderer/render/table"
     assert body["widgetType"] == "table"
     assert body["layers"] == ["checks", "image"]
@@ -113,20 +120,35 @@ def test_include_outline_asks_for_the_widget_as_text() -> None:
         include_outline=True,
     )
 
-    assert post.call_args.kwargs["json"]["layers"] == ["outline", "checks", "image"]
+    assert sent(post)["layers"] == ["outline", "checks", "image"]
     assert result["outline"] == '- table "Revenue"'
 
 
 def test_include_image_false_asks_for_no_picture_and_attaches_none() -> None:
-    # A renderer from before layers sends a picture anyway.
+    checks = [{"kind": "empty", "message": "Nothing shows."}]
+    # A renderer that doesn't read layers sends a picture anyway.
     result, image, post = preview(
-        TABLE, answer(body={"png": "aGk=", **SIZE}), include_image=False
+        TABLE,
+        answer(body={"png": "aGk=", **SIZE, "checks": checks}),
+        include_image=False,
     )
 
-    assert post.call_args.kwargs["json"]["layers"] == ["checks"]
+    assert sent(post)["layers"] == ["checks"]
     assert image is None
     assert "image" not in result
     assert result["rendered"] is True
+    assert result["checks"] == checks
+
+
+def test_an_answer_with_no_layer_asked_for_is_not_a_check() -> None:
+    # Only a picture, which wasn't asked for.
+    result, image, _ = preview(
+        TABLE, answer(body={"png": "aGk=", **SIZE}), include_image=False
+    )
+
+    assert image is None
+    assert result["rendered"] is False
+    assert result["warnings"] == [RENDERER_FAILURE_MESSAGE]
 
 
 @pytest.mark.parametrize("status", [404, 501])
@@ -184,9 +206,10 @@ def test_echarts_requests_and_answers_keep_their_shape() -> None:
     )
 
     assert post.call_args.args[0] == "http://renderer/render/echarts"
-    assert set(post.call_args.kwargs["json"]) == {
+    assert set(sent(post)) == {
         "props",
         "rows",
+        "coltypes",
         "theme",
         "scheme",
         "labelColors",
@@ -208,7 +231,7 @@ def test_an_extension_widget_type_is_addressed_by_its_full_id() -> None:
     _, _, post = preview(node, answer(body={"png": "aGk=", **SIZE}))
 
     assert post.call_args.args[0] == "http://renderer/render/extensions.acme.kpi.kpi"
-    assert post.call_args.kwargs["json"]["rows"] == []
+    assert sent(post)["rows"] == []
 
 
 def test_what_a_renderer_reads_is_kept_to_its_shape_and_size() -> None:
@@ -235,11 +258,45 @@ def test_what_a_renderer_reads_is_kept_to_its_shape_and_size() -> None:
     assert lines[-1] == "# 50 more lines not shown"
 
 
+def test_outline_and_checks_are_cut_to_their_size_in_the_response() -> None:
+    # Escaped in the JSON response, each of these characters takes six bytes.
+    line = "- cell: " + "表" * 100
+    checks = [{"kind": "clipped", "message": "表" * 300}] * 20
+
+    result, _, _ = preview(
+        TABLE,
+        answer(body={"outline": "\n".join([line] * 300), "checks": checks}),
+        include_outline=True,
+    )
+
+    assert result["outline"].splitlines() == [line] * 32 + [
+        "# 268 more lines not shown"
+    ]
+    assert result["checks"] == checks[:4]
+    response = PreviewWidgetResponse.model_validate(result)
+    assert get_response_size_bytes(response) < DEFAULT_MAX_RESPONSE_BYTES
+
+
+def test_one_line_left_out_is_one_line() -> None:
+    outline = "\n".join(f"- row: {i}" for i in range(401))
+
+    result, _, _ = preview(
+        TABLE, answer(body={"outline": outline, "checks": []}), include_outline=True
+    )
+
+    assert result["outline"].splitlines()[-1] == "# 1 more line not shown"
+
+
 def test_an_image_is_attached_only_as_a_string_and_its_size_only_as_numbers() -> None:
     result, image, _ = preview(
         TABLE, answer(body={"png": "aGk=", "width": "wide", "height": {"px": 4}})
     )
     assert image == "aGk="
+    assert result["image"] == "attached, PNG"
+
+    result, _, _ = preview(
+        TABLE, answer(body={"png": "aGk=", "width": True, "height": False})
+    )
     assert result["image"] == "attached, PNG"
 
     result, image, _ = preview(TABLE, answer(body={"png": ["aGk="], **SIZE}))

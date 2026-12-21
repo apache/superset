@@ -26,10 +26,12 @@ assists people when migrating to a new version.
 
 - `preview_widget` sends every widget type to the `CANVAS_WIDGET_RENDERER_URL`
   renderer, not only `echarts`, at `<url>/render/<widget type>`, and the
-  request body gains `widgetType` and `layers`. ECharts requests keep their
-  fields and their answers are read as before. A renderer that answers 404 or
-  501 for a type it doesn't draw needs no change: those previews carry a
-  warning instead of an image, and each such answer is logged at `WARNING`.
+  request body gains `widgetType`, `layers` and `coltypes`. Its rows carry
+  dates as epoch milliseconds, as the canvas page gets them. ECharts requests
+  keep their other fields and their answers are read as before. A renderer
+  that answers 404 or 501 for a type it doesn't draw needs no change: those
+  previews carry a warning instead of an image, and each such answer is logged
+  at `WARNING`.
 - Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since

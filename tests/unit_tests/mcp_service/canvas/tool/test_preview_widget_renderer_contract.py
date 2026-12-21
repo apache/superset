@@ -26,12 +26,15 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 from typing import Any, ClassVar
 from unittest.mock import patch
 from urllib.parse import unquote
 
+import pandas as pd
 import pytest
 
 from superset.app import SupersetApp
@@ -46,6 +49,8 @@ from superset.utils import json
 
 PREVIEW = "superset.mcp_service.canvas.tool.preview_widget"
 ROWS = [{"region": "EMEA", "revenue": 1200}]
+# Each column's GenericDataType, as the canvas page gets it with the rows.
+COLTYPES = {"region": 1, "revenue": 0}
 TABLE = {
     "widgetType": "table",
     "props": {"title": "Revenue", "dataBinding": {"datasetId": 13}},
@@ -64,6 +69,7 @@ REQUEST_FIELDS = {
     "widgetType",
     "props",
     "rows",
+    "coltypes",
     "theme",
     "scheme",
     "labelColors",
@@ -81,11 +87,18 @@ SIZE = (672, 432)
 DRAWN = {"table", "echarts"}
 # Types the stub knows but doesn't draw: the contract's 501. It knows no other.
 NOT_IMPLEMENTED = {"metric-tile"}
+# Text a failure log must not repeat.
+PRIVATE_TEXT = "renderer-private-text"
 # How a broken renderer answers a widget it would draw: status and body.
 FAULTS: dict[str, tuple[int, bytes]] = {
-    "server-error": (500, b""),
-    "not-json": (200, b"<html><body>Bad gateway</body></html>"),
-    "not-an-object": (200, json.dumps([PNG]).encode()),
+    "server-error": (500, PRIVATE_TEXT.encode()),
+    "odd-status": (600, json.dumps({"png": PNG, "note": PRIVATE_TEXT}).encode()),
+    "not-json": (
+        200,
+        f"<html><body>Bad gateway: {PRIVATE_TEXT}</body></html>".encode(),
+    ),
+    "not-an-object": (200, json.dumps([PNG, PRIVATE_TEXT]).encode()),
+    "too-deep": (200, b"[" * 100_000 + b"]" * 100_000),
     "cannot-draw": (
         200,
         json.dumps({"error": "The rows have no revenue column"}).encode(),
@@ -99,7 +112,7 @@ FAULTS: dict[str, tuple[int, bytes]] = {
                 "width": "wide",
                 "height": None,
                 "outline": ["- table"],
-                "checks": "clipped",
+                "checks": [{"kind": ["error"], "message": "x"}, "clipped"],
                 "warnings": "Tooltip prints [object Object]",
                 "option": "bar",
             }
@@ -111,6 +124,7 @@ FAULTS: dict[str, tuple[int, bytes]] = {
 @dataclass
 class Received:
     path: str
+    query: str
     content_type: str
     body: dict[str, Any]
 
@@ -121,7 +135,7 @@ class StubRenderer:
     A renderer following the contract: it draws ``table`` and ``echarts``
     widgets and answers with the layers asked for. ``fault`` makes it break
     the contract the way a broken renderer would: one of ``FAULTS``, or
-    ``"slow"`` to answer only once the test is over.
+    ``"slow"`` to never answer.
     """
 
     url: str = ""
@@ -152,16 +166,17 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length))
+        path, _, query = self.path.partition("?")
         self.stub.received.append(
-            Received(self.path, self.headers.get("Content-Type", ""), body)
+            Received(path, query, self.headers.get("Content-Type", ""), body)
         )
         if self.stub.fault == "slow":
             self.stub.release.wait(10)
             return
-        if not self.path.startswith("/render/"):
+        if not path.startswith("/render/"):
             self._send(404, b"Not Found")
             return
-        widget_type = unquote(self.path.removeprefix("/render/"))
+        widget_type = unquote(path.removeprefix("/render/"))
         if widget_type in NOT_IMPLEMENTED:
             self._send(501, b"Not Implemented")
         elif widget_type not in DRAWN:
@@ -205,11 +220,15 @@ def renderer(
 
 
 def preview(
-    node: dict[str, Any], dark: bool = False, **kwargs: Any
+    node: dict[str, Any],
+    dark: bool = False,
+    rows: list[dict[str, Any]] = ROWS,
+    **kwargs: Any,
 ) -> tuple[dict[str, Any], str | None]:
+    data = PlacementData(rows, None, None, COLTYPES)
     with (
         patch(f"{PREVIEW}.CanvasDAO") as dao,
-        patch(f"{PREVIEW}.run_binding", return_value=PlacementData(ROWS, None, None)),
+        patch(f"{PREVIEW}.run_binding", return_value=data),
     ):
         dao.find_by_id_or_uuid.return_value = Canvas(id=7, slug="sales")
         dao.load.return_value = {
@@ -257,6 +276,7 @@ def test_each_layer_asked_for_comes_back(
     assert request.body["widgetType"] == "table"
     assert request.body["props"] == TABLE["props"]
     assert request.body["rows"] == ROWS
+    assert request.body["coltypes"] == COLTYPES
     assert request.body["theme"] == THEMES["THEME_DEFAULT"]
     assert request.body["scheme"] == COLORS["scheme"]
     assert request.body["labelColors"] == COLORS["labelColors"]
@@ -270,6 +290,56 @@ def test_each_layer_asked_for_comes_back(
     assert image == (PNG if include_image else None)
     assert result.get("image") == ("attached, 672x432 PNG" if include_image else None)
     assert result["warnings"] == []
+
+
+def test_rows_arrive_as_the_canvas_page_gets_them(renderer: StubRenderer) -> None:
+    rows = [
+        {
+            "sold_at": pd.Timestamp("2026-01-02 03:04:05"),
+            "sold_on": date(2026, 1, 2),
+            "price": Decimal("9.5"),
+            "discount": float("nan"),
+        }
+    ]
+
+    result, image = preview(TABLE, rows=rows)
+
+    [request] = renderer.received
+    # Dates as epoch milliseconds, and NaN as null.
+    assert request.body["rows"] == [
+        {
+            "sold_at": 1767323045000.0,
+            "sold_on": 1767312000000.0,
+            "price": 9.5,
+            "discount": None,
+        }
+    ]
+    assert image == PNG
+    assert result["rendered"] is True
+
+
+def test_the_renderer_urls_query_string_is_kept(
+    app: SupersetApp, renderer: StubRenderer
+) -> None:
+    app.config["CANVAS_WIDGET_RENDERER_URL"] = f"{renderer.url}/?token=abc#ignored"
+
+    _, image = preview(TABLE)
+
+    [request] = renderer.received
+    assert (request.path, request.query) == ("/render/table", "token=abc")
+    assert image == PNG
+
+
+def test_a_widget_type_is_sent_url_encoded(renderer: StubRenderer) -> None:
+    widget_type = "extensions.acme.kpi.kpi v2/beta"
+
+    node = {"widgetType": widget_type, "props": {"dataBinding": {"datasetId": 13}}}
+
+    result, _ = preview(node)
+
+    assert renderer.received[0].path == "/render/extensions.acme.kpi.kpi%20v2%2Fbeta"
+    # The stub decodes it, knows no such type and answers 404.
+    assert result["warnings"] == [UNSUPPORTED_MESSAGE.format(widget_type=widget_type)]
 
 
 def test_an_echarts_widget_also_gets_its_option_and_repair_hints(
@@ -357,9 +427,21 @@ def test_a_renderer_that_does_not_answer_in_time_is_given_up_on(
     assert logged(caplog) == ["Canvas widget renderer failed (ReadTimeout)"]
 
 
-@pytest.mark.parametrize("fault", ["server-error", "not-json", "not-an-object"])
+@pytest.mark.parametrize(
+    ("fault", "logged_as"),
+    [
+        ("server-error", "failed (HTTPError)"),
+        ("odd-status", "failed (HTTPError)"),
+        ("not-json", "failed (JSONDecodeError)"),
+        ("not-an-object", "returned an unsuccessful result"),
+        ("too-deep", "failed (RecursionError)"),
+    ],
+)
 def test_a_failed_or_malformed_answer_is_not_a_type_it_does_not_draw(
-    renderer: StubRenderer, caplog: pytest.LogCaptureFixture, fault: str
+    renderer: StubRenderer,
+    caplog: pytest.LogCaptureFixture,
+    fault: str,
+    logged_as: str,
 ) -> None:
     renderer.fault = fault
 
@@ -372,19 +454,25 @@ def test_a_failed_or_malformed_answer_is_not_a_type_it_does_not_draw(
     assert result["warnings"] == [RENDERER_FAILURE_MESSAGE]
     assert "outline" not in result
     assert "checks" not in result
+    # The failure's kind only: no URL, no answer.
     [message] = logged(caplog)
-    assert "CANVAS_WIDGET_RENDERER_URL" not in message
+    assert message == f"Canvas widget renderer {logged_as}"
 
 
-def test_fields_of_the_wrong_type_are_not_passed_on(renderer: StubRenderer) -> None:
+def test_an_answer_with_nothing_of_the_right_type_is_not_a_check(
+    renderer: StubRenderer, caplog: pytest.LogCaptureFixture
+) -> None:
     renderer.fault = "wrong-types"
 
-    result, image = preview(ECHARTS, include_outline=True)
+    with caplog.at_level(logging.WARNING, logger=PREVIEW):
+        result, image = preview(ECHARTS, include_outline=True)
 
     assert image is None
     for name in ("image", "outline", "checks", "option"):
         assert name not in result
-    assert result["warnings"] == []
+    assert result["rendered"] is False
+    assert result["warnings"] == [RENDERER_FAILURE_MESSAGE]
+    assert logged(caplog) == ["Canvas widget renderer answered with no layer asked for"]
 
 
 def test_an_error_the_renderer_reports_is_passed_on(renderer: StubRenderer) -> None:

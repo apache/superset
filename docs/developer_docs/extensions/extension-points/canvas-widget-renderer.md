@@ -37,34 +37,41 @@ that follows this contract.
 
 For any widget type, `preview_widget` sends `POST <url>/render/<widget type>`,
 the type URL-encoded: an extension's widget goes to
-`<url>/render/extensions.<publisher>.<extension>.<type>`. The body is a JSON
-object, sent as `application/json`, with these fields:
+`<url>/render/extensions.<publisher>.<extension>.<type>`. A query string in the
+URL is kept, after the path. The body is a JSON object, sent as
+`application/json`, with these fields:
 
 | Field             | What it holds                                                                                                  |
 | ----------------- | -------------------------------------------------------------------------------------------------------------- |
 | `widgetType`      | The widget type.                                                                                               |
 | `props`           | The widget's props, as saved.                                                                                  |
 | `rows`            | The rows the widget's query returned, as the caller may see them; empty for widgets without a query.           |
+| `coltypes`        | Each column's type, by name: `0` numeric, `1` string, `2` temporal, `3` boolean.                               |
 | `theme`           | The theme to draw with: the dark theme when the caller asked for `dark`.                                       |
 | `scheme`          | The canvas's categorical color scheme, if set; `null` otherwise.                                               |
 | `labelColors`     | The canvas's fixed colors by series label.                                                                     |
 | `width`, `height` | The placement's size on the canvas page, in pixels.                                                            |
 | `layers`          | What to return: `checks` always, `outline` when the caller asks for it, `image` unless the caller declines it. |
 
+The rows come as the canvas page gets them: dates and times as epoch
+milliseconds, which `coltypes` tells apart from numbers, and `NaN` as `null`.
+
 ## Answer
 
 The renderer answers a widget it draws with status 200 and a JSON object.
-Every field is optional:
+Every field is optional, but an answer needs at least one of `png` (when
+`layers` has `image`), `outline` (when it has `outline`), `checks` or
+`option`, or the preview counts the widget as not checked.
 
-| Field             | What it holds                                                                                                       |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `png`             | The widget as a base64 PNG, as a string, when `layers` has `image`.                                                 |
-| `width`, `height` | The PNG's size in pixels, as integers.                                                                              |
-| `outline`         | The widget as text, in the YAML shape of [Playwright's aria snapshots](https://playwright.dev/docs/aria-snapshots), when `layers` has `outline`. |
-| `checks`          | Problems the drawn widget shows, each a `kind` and a plain `message`.                                               |
-| `warnings`        | Short repair hints, as strings.                                                                                     |
-| `error`           | Why the widget couldn't be drawn, when it couldn't. The preview reports it as the widget's error, with no image.    |
-| `option`          | For `echarts` widgets, the option as drawn, as an object: bindings resolved, theme applied.                         |
+| Field             | What it holds                                                                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `png`             | The widget as a base64 PNG, as a string.                                                                                                         |
+| `width`, `height` | The PNG's size in pixels, as integers.                                                                                                           |
+| `outline`         | The widget as text, in the YAML shape of [Playwright's aria snapshots](https://playwright.dev/docs/aria-snapshots).                              |
+| `checks`          | Problems the drawn widget shows, each a `kind` and a plain `message`; an empty list when it shows none.                                          |
+| `warnings`        | Short repair hints, as strings.                                                                                                                  |
+| `error`           | Why the widget couldn't be drawn, when it couldn't, as a message. The preview reports it as the widget's error, with no image.                  |
+| `option`          | For a widget drawn with ECharts, such as `echarts`, the option as drawn, as an object: bindings resolved, theme applied.                         |
 
 A renderer that drives its page with Playwright gets the outline from
 `locator.aria_snapshot()`. The check kinds are:
@@ -88,23 +95,39 @@ check `CANVAS_WIDGET_RENDERER_URL`.
 
 ## When a renderer fails
 
-Any other status of 400 or more, a connection error, no answer within 15
-seconds, an answer that isn't a JSON object, or an `error` that isn't a
-non-blank string: the preview keeps its rows and carries a warning saying the
-renderer could not check the widget. Superset logs what kind of failure it
-was, without the URL or the answer.
+The preview keeps its rows and carries a warning saying the renderer could not
+check the widget when the renderer:
+
+- answers with a status outside 200–299, other than 404 and 501;
+- can't be reached, takes more than 15 seconds to accept the connection, or
+  goes 15 seconds at a time without sending anything;
+- answers with something other than a JSON object;
+- answers with an `error` that isn't a message, such as `true` or a list (an
+  empty `error`, `null`, `false` or `0` counts as none);
+- answers with none of the fields an answer needs.
+
+Superset logs what kind of failure it was, without the URL or the answer.
 
 ## Limits
 
 Superset passes on only the fields above, of the types above, and drops the
-rest:
+rest. It counts sizes the way the tool's response does, as JSON in which every
+non-ASCII character takes six bytes:
 
-- `outline`: up to 400 lines and 40,000 characters. A longer one is cut, with a
-  last line saying how many lines were left out.
-- `checks`: up to twenty, each of a kind above, with a `message` of up to 300
-  characters.
+- `outline`: up to 400 lines and 20,000 bytes. A longer one is cut, and a last
+  line says how many lines were left out.
+- `checks`: up to twenty, of a kind above, each `message` up to 300
+  characters, and up to 8,000 bytes together.
 - `warnings`: up to ten, of up to 500 characters each.
 - `error`: up to 500 characters.
 
 The contract has no actions: it draws and reads a widget, but doesn't operate
 it.
+
+## Security
+
+The request carries rows the caller may see and props that editors wrote,
+such as a markdown widget's text. Draw only from them: a page that loads
+anything else, or holds credentials, would do it from the renderer's place on
+the network and show the result to the caller. Keep the renderer where only
+Superset reaches it.

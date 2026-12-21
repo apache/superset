@@ -32,6 +32,7 @@ from pydantic import (
 )
 
 from superset.canvas.definition.schemas import DraftOperationsRequest, Operation
+from superset.mcp_service.canvas.preview_layers import CheckKind
 
 
 def _keep_raw_ops(value: Any) -> Any:
@@ -156,7 +157,7 @@ class CanvasWriteResponse(_Compact):
 class PreviewCheck(BaseModel):
     """A problem a drawn widget shows."""
 
-    kind: Literal["empty", "overflow", "clipped", "error", "busy"] = Field(
+    kind: CheckKind = Field(
         description="empty: nothing drawn; overflow: content scrolls; clipped: "
         "content cut off; error: an error or invalid field shown; busy: still "
         "loading."

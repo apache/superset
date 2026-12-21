@@ -1438,12 +1438,13 @@ THEME_DEFAULT_MODE: Literal["default", "dark", "system"] = "system"
 
 # Canvas widget previews (the ``preview_widget`` MCP tool) run the widget's
 # query on their own. With a renderer service set here, they also draw the
-# widget: Superset POSTs its type, props, rows, the theme, the canvas colors
-# and the layers asked for (``outline``, ``checks``, ``image``) to
-# ``<url>/render/<widget type>`` and expects ``{"png": <base64>, "outline":
-# "...", "checks": [...]}`` back; ECharts renderers also return ``option`` and
-# ``warnings``. A 404 or 501 means the renderer doesn't draw that type. The
-# developer docs page "Canvas widget renderer" has the full contract.
+# widget: Superset POSTs its type, props, rows and their column types, the
+# theme, the canvas colors and the layers asked for (``outline``, ``checks``,
+# ``image``) to ``<url>/render/<widget type>`` and expects ``{"png":
+# <base64>, "outline": "...", "checks": [...]}`` back; ECharts renderers also
+# return ``option`` and ``warnings``. A 404 or 501 means the renderer doesn't
+# draw that type. The developer docs page "Canvas widget renderer" has the
+# full contract.
 CANVAS_WIDGET_RENDERER_URL: str | None = None
 
 # Canvas drafts expire after this long without a write. They are kept in the
